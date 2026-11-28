@@ -1,0 +1,6521 @@
+{
+  "runId": "retry-handoff-1795874396434",
+  "cases": 54,
+  "passed": 54,
+  "results": [
+    {
+      "name": "normal-priority-handoff-false-json",
+      "passed": true,
+      "elapsedMs": 3940,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 94.28083300000071,
+          "p95": 117.77683400000024,
+          "p99": 117.77683400000024
+        },
+        "durationMs": {
+          "p50": 94.31654200000048,
+          "p95": 117.87520899999981,
+          "p99": 117.87520899999981
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-1": 1,
+            "k1-test-access-3": 1,
+            "k1-test-access-2": 1,
+            "k1-test-access-5": 1,
+            "k1-test-access-6": 1,
+            "k1-test-access-4": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 1,
+              "maxPerMinute": 1,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 1,
+              "maxPerMinute": 1,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 1,
+              "maxPerMinute": 1,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 1,
+              "maxPerMinute": 1,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 1,
+              "maxPerMinute": 1,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 1,
+              "maxPerMinute": 1,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 0,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 0,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 0,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-priority-handoff-false-stream",
+      "passed": true,
+      "elapsedMs": 3031,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 54.88929200000075,
+          "p95": 84.37287500000002,
+          "p99": 84.37287500000002
+        },
+        "durationMs": {
+          "p50": 63.1033750000006,
+          "p95": 103.91841699999986,
+          "p99": 103.91841699999986
+        },
+        "firstTextMs": {
+          "p50": 54.9852920000003,
+          "p95": 84.42641699999967,
+          "p99": 84.42641699999967
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-8": 1,
+            "k1-test-access-7": 1,
+            "k1-test-access-9": 1,
+            "k1-test-access-3": 1,
+            "k1-test-access-1": 1,
+            "k1-test-access-2": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 2,
+              "maxPerMinute": 2,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 2,
+              "maxPerMinute": 2,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 2,
+              "maxPerMinute": 2,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 1,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 1,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 1,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 1,
+              "maxPerMinute": 1,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 1,
+              "maxPerMinute": 1,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 1,
+              "maxPerMinute": 1,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-priority-handoff-true-json",
+      "passed": true,
+      "elapsedMs": 2450,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 54.22095799999988,
+          "p95": 66.16091699999924,
+          "p99": 66.16091699999924
+        },
+        "durationMs": {
+          "p50": 55.11591699999917,
+          "p95": 66.19229199999972,
+          "p99": 66.19229199999972
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-6": 1,
+            "k1-test-access-4": 1,
+            "k1-test-access-5": 1,
+            "k1-test-access-7": 1,
+            "k1-test-access-9": 1,
+            "k1-test-access-8": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 2,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 2,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 2,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 2,
+              "maxPerMinute": 2,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 2,
+              "maxPerMinute": 2,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 2,
+              "maxPerMinute": 2,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 2,
+              "maxPerMinute": 2,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 2,
+              "maxPerMinute": 2,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 2,
+              "maxPerMinute": 2,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-priority-handoff-true-stream",
+      "passed": true,
+      "elapsedMs": 2374,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 38.86391700000058,
+          "p95": 44.76941699999952,
+          "p99": 44.76941699999952
+        },
+        "durationMs": {
+          "p50": 38.90233400000034,
+          "p95": 50.9239579999994,
+          "p99": 50.9239579999994
+        },
+        "firstTextMs": {
+          "p50": 38.88970900000095,
+          "p95": 44.82854199999929,
+          "p99": 44.82854199999929
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-1": 1,
+            "k1-test-access-2": 1,
+            "k1-test-access-3": 1,
+            "k1-test-access-6": 1,
+            "k1-test-access-4": 1,
+            "k1-test-access-5": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 3,
+              "maxPerMinute": 3,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 3,
+              "maxPerMinute": 3,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 3,
+              "maxPerMinute": 3,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 3,
+              "maxPerMinute": 3,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 3,
+              "maxPerMinute": 3,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 3,
+              "maxPerMinute": 3,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 2,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 2,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 2,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-balanced-handoff-false-json",
+      "passed": true,
+      "elapsedMs": 3870,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 130.36675000000105,
+          "p95": 167.34745900000053,
+          "p99": 167.34745900000053
+        },
+        "durationMs": {
+          "p50": 130.43716700000004,
+          "p95": 167.40229199999885,
+          "p99": 167.40229199999885
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-9": 1,
+            "k1-test-access-8": 1,
+            "k1-test-access-7": 1,
+            "k1-test-access-3": 1,
+            "k1-test-access-2": 1,
+            "k1-test-access-1": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 3,
+              "maxPerMinute": 3,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 3,
+              "maxPerMinute": 3,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 3,
+              "maxPerMinute": 3,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-balanced-handoff-false-stream",
+      "passed": true,
+      "elapsedMs": 3905,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 38.76795800000036,
+          "p95": 80.37083399999756,
+          "p99": 80.37083399999756
+        },
+        "durationMs": {
+          "p50": 60.152500000000146,
+          "p95": 84.65683399999762,
+          "p99": 84.65683399999762
+        },
+        "firstTextMs": {
+          "p50": 38.81825000000026,
+          "p95": 80.41745900000024,
+          "p99": 80.41745900000024
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-6": 1,
+            "k1-test-access-5": 1,
+            "k1-test-access-4": 1,
+            "k1-test-access-9": 1,
+            "k1-test-access-7": 1,
+            "k1-test-access-8": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-balanced-handoff-true-json",
+      "passed": true,
+      "elapsedMs": 4815,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 93.02999999999884,
+          "p95": 250.32500000000073,
+          "p99": 250.32500000000073
+        },
+        "durationMs": {
+          "p50": 93.11354199999914,
+          "p95": 250.40812500000175,
+          "p99": 250.40812500000175
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-3": 1,
+            "k1-test-access-2": 1,
+            "k1-test-access-1": 1,
+            "k1-test-access-6": 1,
+            "k1-test-access-5": 1,
+            "k1-test-access-4": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-balanced-handoff-true-stream",
+      "passed": true,
+      "elapsedMs": 5394,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 50.74825000000055,
+          "p95": 100.48641700000007,
+          "p99": 100.48641700000007
+        },
+        "durationMs": {
+          "p50": 61.96399999999994,
+          "p95": 118.25183300000208,
+          "p99": 118.25183300000208
+        },
+        "firstTextMs": {
+          "p50": 50.815458000000945,
+          "p95": 102.20049999999901,
+          "p99": 102.20049999999901
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-9": 1,
+            "k1-test-access-7": 1,
+            "k1-test-access-8": 1,
+            "k1-test-access-2": 1,
+            "k1-test-access-3": 1,
+            "k1-test-access-1": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-health_balanced-handoff-false-json",
+      "passed": true,
+      "elapsedMs": 5235,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 59.36995800000295,
+          "p95": 65.76337500000227,
+          "p99": 65.76337500000227
+        },
+        "durationMs": {
+          "p50": 59.45933299999888,
+          "p95": 65.8357079999987,
+          "p99": 65.8357079999987
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-6": 1,
+            "k1-test-access-4": 1,
+            "k1-test-access-5": 1,
+            "k1-test-access-7": 1,
+            "k1-test-access-9": 1,
+            "k1-test-access-8": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-health_balanced-handoff-false-stream",
+      "passed": true,
+      "elapsedMs": 4228,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 33.499000000003434,
+          "p95": 41.495875000000524,
+          "p99": 41.495875000000524
+        },
+        "durationMs": {
+          "p50": 40.382917000002635,
+          "p95": 46.411707999999635,
+          "p99": 46.411707999999635
+        },
+        "firstTextMs": {
+          "p50": 33.537875000001804,
+          "p95": 41.50962499999878,
+          "p99": 41.50962499999878
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-1": 1,
+            "k1-test-access-3": 1,
+            "k1-test-access-2": 1,
+            "k1-test-access-6": 1,
+            "k1-test-access-4": 1,
+            "k1-test-access-5": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-health_balanced-handoff-true-json",
+      "passed": true,
+      "elapsedMs": 4188,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 75.52058399999805,
+          "p95": 81.8904579999944,
+          "p99": 81.8904579999944
+        },
+        "durationMs": {
+          "p50": 75.59749999999622,
+          "p95": 81.96800000000076,
+          "p99": 81.96800000000076
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-7": 1,
+            "k1-test-access-8": 1,
+            "k1-test-access-9": 1,
+            "k1-test-access-2": 1,
+            "k1-test-access-1": 1,
+            "k1-test-access-3": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 7,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-health_balanced-handoff-true-stream",
+      "passed": true,
+      "elapsedMs": 4240,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 39.822166999998444,
+          "p95": 80.58670800000255,
+          "p99": 80.58670800000255
+        },
+        "durationMs": {
+          "p50": 46.23841700000048,
+          "p95": 86.96674999999959,
+          "p99": 86.96674999999959
+        },
+        "firstTextMs": {
+          "p50": 39.83666699999594,
+          "p95": 80.61254100000224,
+          "p99": 80.61254100000224
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-4": 1,
+            "k1-test-access-6": 1,
+            "k1-test-access-5": 1,
+            "k1-test-access-7": 1,
+            "k1-test-access-8": 1,
+            "k1-test-access-9": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-weighted_least_inflight-handoff-false-json",
+      "passed": true,
+      "elapsedMs": 6227,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 271.0775419999991,
+          "p95": 297.4945000000007,
+          "p99": 297.4945000000007
+        },
+        "durationMs": {
+          "p50": 271.1449169999978,
+          "p95": 297.86579200000415,
+          "p99": 297.86579200000415
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-3": 1,
+            "k1-test-access-2": 1,
+            "k1-test-access-1": 1,
+            "k1-test-access-5": 1,
+            "k1-test-access-6": 1,
+            "k1-test-access-4": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-weighted_least_inflight-handoff-false-stream",
+      "passed": true,
+      "elapsedMs": 2093,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 25.835500000001048,
+          "p95": 27.421500000004016,
+          "p99": 27.421500000004016
+        },
+        "durationMs": {
+          "p50": 31.814416000001074,
+          "p95": 32.485625000001164,
+          "p99": 32.485625000001164
+        },
+        "firstTextMs": {
+          "p50": 25.891749999995227,
+          "p95": 27.548500000004424,
+          "p99": 27.548500000004424
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-7": 1,
+            "k1-test-access-8": 1,
+            "k1-test-access-9": 1,
+            "k1-test-access-3": 1,
+            "k1-test-access-1": 1,
+            "k1-test-access-2": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 9,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 9,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 9,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 9,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-weighted_least_inflight-handoff-true-json",
+      "passed": true,
+      "elapsedMs": 2664,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 46.8326670000024,
+          "p95": 51.47479200000089,
+          "p99": 51.47479200000089
+        },
+        "durationMs": {
+          "p50": 46.855250000000524,
+          "p95": 51.50262500000099,
+          "p99": 51.50262500000099
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-6": 1,
+            "k1-test-access-5": 1,
+            "k1-test-access-4": 1,
+            "k1-test-access-9": 1,
+            "k1-test-access-7": 1,
+            "k1-test-access-8": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 10,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 10,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 10,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 10,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 10,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 10,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "normal-weighted_least_inflight-handoff-true-stream",
+      "passed": true,
+      "elapsedMs": 2881,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 47.70533400000568,
+          "p95": 65.95270900000469,
+          "p99": 65.95270900000469
+        },
+        "durationMs": {
+          "p50": 59.02337500000431,
+          "p95": 83.109375,
+          "p99": 83.109375
+        },
+        "firstTextMs": {
+          "p50": 47.76175000000512,
+          "p95": 65.98995900000591,
+          "p99": 65.98995900000591
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "status": {
+        "200": 6
+      },
+      "counts": {
+        "local": 6,
+        "external": 0,
+        "localDetail": {
+          "requests": 6,
+          "failed": 0,
+          "ok": 6,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-1": 1,
+            "k1-test-access-2": 1,
+            "k1-test-access-3": 1,
+            "k1-test-access-4": 1,
+            "k1-test-access-6": 1,
+            "k1-test-access-5": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 3,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 10,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 10,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 10,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "thinking-stream-protocol",
+      "passed": true,
+      "elapsedMs": 3169,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 43.21579200000269,
+          "p95": 43.21579200000269,
+          "p99": 43.21579200000269
+        },
+        "durationMs": {
+          "p50": 46.99437500000931,
+          "p95": 46.99437500000931,
+          "p99": 46.99437500000931
+        },
+        "firstTextMs": {
+          "p50": 44.1773749999993,
+          "p95": 44.1773749999993,
+          "p99": 44.1773749999993
+        },
+        "firstThinkingMs": {
+          "p50": 43.30425000000105,
+          "p95": 43.30425000000105,
+          "p99": 43.30425000000105
+        }
+      }
+    },
+    {
+      "name": "tool-use-stream-protocol",
+      "passed": true,
+      "elapsedMs": 3041,
+      "metrics": {
+        "ttfbMs": {
+          "p50": 59.191791999997804,
+          "p95": 59.191791999997804,
+          "p99": 59.191791999997804
+        },
+        "durationMs": {
+          "p50": 60.95183399999223,
+          "p95": 60.95183399999223,
+          "p99": 60.95183399999223
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "configured-dfcache-and-onlylocal-route-policy",
+      "passed": true,
+      "elapsedMs": 4098,
+      "normal": 200,
+      "external": 200,
+      "onlylocal": 429,
+      "counts": {
+        "local": 6,
+        "external": 1,
+        "localDetail": {
+          "requests": 6,
+          "failed": 5,
+          "ok": 1,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-9": 1,
+            "k1-test-access-2": 1,
+            "k1-test-access-1": 1,
+            "k1-test-access-3": 1,
+            "k1-test-access-4": 1,
+            "k1-test-access-6": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 9,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 9,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 8,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 6
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "missing-dfcache-route-fails-without-send",
+      "passed": true,
+      "elapsedMs": 3295,
+      "status": 404,
+      "counts": {
+        "local": 0,
+        "external": 0,
+        "localDetail": {
+          "requests": 0,
+          "failed": 0,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {},
+          "inFlight": 0,
+          "maxInFlight": 0,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 9,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 9,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 0
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "all-local-429-json",
+      "passed": true,
+      "elapsedMs": 2194,
+      "counts": {
+        "local": 2,
+        "external": 1,
+        "localDetail": {
+          "requests": 2,
+          "failed": 2,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-5": 1,
+            "k1-test-access-7": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 2
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 316.99199999999837,
+          "p95": 316.99199999999837,
+          "p99": 316.99199999999837
+        },
+        "durationMs": {
+          "p50": 317.0584579999995,
+          "p95": 317.0584579999995,
+          "p99": 317.0584579999995
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "all-local-429-stream",
+      "passed": true,
+      "elapsedMs": 2743,
+      "counts": {
+        "local": 2,
+        "external": 1,
+        "localDetail": {
+          "requests": 2,
+          "failed": 2,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-8": 1,
+            "k1-test-access-9": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 2
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 459.789042000004,
+          "p95": 459.789042000004,
+          "p99": 459.789042000004
+        },
+        "durationMs": {
+          "p50": 469.7010830000072,
+          "p95": 469.7010830000072,
+          "p99": 469.7010830000072
+        },
+        "firstTextMs": {
+          "p50": 461.9790420000063,
+          "p95": 461.9790420000063,
+          "p99": 461.9790420000063
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "all-local-500-json",
+      "passed": true,
+      "elapsedMs": 3742,
+      "counts": {
+        "local": 2,
+        "external": 1,
+        "localDetail": {
+          "requests": 2,
+          "failed": 2,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-1": 1,
+            "k1-test-access-4": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 2
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 369.53995799999393,
+          "p95": 369.53995799999393,
+          "p99": 369.53995799999393
+        },
+        "durationMs": {
+          "p50": 369.63141599998926,
+          "p95": 369.63141599998926,
+          "p99": 369.63141599998926
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "all-local-500-stream",
+      "passed": true,
+      "elapsedMs": 2499,
+      "counts": {
+        "local": 2,
+        "external": 1,
+        "localDetail": {
+          "requests": 2,
+          "failed": 2,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-6": 1,
+            "k1-test-access-7": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 2
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 343.08487500000047,
+          "p95": 343.08487500000047,
+          "p99": 343.08487500000047
+        },
+        "durationMs": {
+          "p50": 354.2801249999902,
+          "p95": 354.2801249999902,
+          "p99": 354.2801249999902
+        },
+        "firstTextMs": {
+          "p50": 344.25791699999536,
+          "p95": 344.25791699999536,
+          "p99": 344.25791699999536
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "all-local-503-json",
+      "passed": true,
+      "elapsedMs": 2117,
+      "counts": {
+        "local": 2,
+        "external": 1,
+        "localDetail": {
+          "requests": 2,
+          "failed": 2,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-9": 1,
+            "k1-test-access-4": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 7,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 2
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 304.4197089999943,
+          "p95": 304.4197089999943,
+          "p99": 304.4197089999943
+        },
+        "durationMs": {
+          "p50": 304.48608400000376,
+          "p95": 304.48608400000376,
+          "p99": 304.48608400000376
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "all-local-503-stream",
+      "passed": true,
+      "elapsedMs": 1612,
+      "counts": {
+        "local": 2,
+        "external": 1,
+        "localDetail": {
+          "requests": 2,
+          "failed": 2,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-7": 1,
+            "k1-test-access-4": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 2
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 317.6164579999895,
+          "p95": 317.6164579999895,
+          "p99": 317.6164579999895
+        },
+        "durationMs": {
+          "p50": 328.41266599998926,
+          "p95": 328.41266599998926,
+          "p99": 328.41266599998926
+        },
+        "firstTextMs": {
+          "p50": 321.31849999999395,
+          "p95": 321.31849999999395,
+          "p99": 321.31849999999395
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "all-local-reset-json",
+      "passed": true,
+      "elapsedMs": 2359,
+      "counts": {
+        "local": 2,
+        "external": 1,
+        "localDetail": {
+          "requests": 2,
+          "failed": 2,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-4": 1,
+            "k1-test-access-2": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 2
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 322.9581659999967,
+          "p95": 322.9581659999967,
+          "p99": 322.9581659999967
+        },
+        "durationMs": {
+          "p50": 323.0400410000002,
+          "p95": 323.0400410000002,
+          "p99": 323.0400410000002
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "all-local-reset-stream",
+      "passed": true,
+      "elapsedMs": 2431,
+      "counts": {
+        "local": 2,
+        "external": 1,
+        "localDetail": {
+          "requests": 2,
+          "failed": 2,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-3": 1,
+            "k1-test-access-5": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 10,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 2
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 321.5645000000077,
+          "p95": 321.5645000000077,
+          "p99": 321.5645000000077
+        },
+        "durationMs": {
+          "p50": 330.78358400000434,
+          "p95": 330.78358400000434,
+          "p99": 330.78358400000434
+        },
+        "firstTextMs": {
+          "p50": 321.67312500000116,
+          "p95": 321.67312500000116,
+          "p99": 321.67312500000116
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "explicit-retry-after-handoff",
+      "passed": true,
+      "elapsedMs": 1390,
+      "counts": {
+        "local": 2,
+        "external": 1,
+        "localDetail": {
+          "requests": 2,
+          "failed": 2,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-8": 1,
+            "k1-test-access-1": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 9,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 2
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "shared-budget-1",
+      "passed": true,
+      "elapsedMs": 1033,
+      "status": 503,
+      "counts": {
+        "local": 1,
+        "external": 0,
+        "localDetail": {
+          "requests": 1,
+          "failed": 1,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-6": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 9,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 1
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "shared-budget-2",
+      "passed": true,
+      "elapsedMs": 900,
+      "status": 200,
+      "counts": {
+        "local": 1,
+        "external": 1,
+        "localDetail": {
+          "requests": 1,
+          "failed": 1,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-9": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 9,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 7,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 1
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "shared-budget-4",
+      "passed": true,
+      "elapsedMs": 1545,
+      "status": 200,
+      "counts": {
+        "local": 2,
+        "external": 1,
+        "localDetail": {
+          "requests": 2,
+          "failed": 2,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-7": 1,
+            "k1-test-access-4": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 10,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 2
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "shared-budget-10",
+      "passed": true,
+      "elapsedMs": 1374,
+      "status": 200,
+      "counts": {
+        "local": 2,
+        "external": 1,
+        "localDetail": {
+          "requests": 2,
+          "failed": 2,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-2": 1,
+            "k1-test-access-5": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 10,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 2
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "handoff-disabled-exhausts-local-before-external",
+      "passed": true,
+      "elapsedMs": 13894,
+      "counts": {
+        "local": 9,
+        "external": 1,
+        "localDetail": {
+          "requests": 9,
+          "failed": 9,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-1": 1,
+            "k1-test-access-4": 1,
+            "k1-test-access-5": 1,
+            "k1-test-access-3": 1,
+            "k1-test-access-8": 1,
+            "k1-test-access-6": 1,
+            "k1-test-access-9": 1,
+            "k1-test-access-7": 1,
+            "k1-test-access-2": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 4,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 10,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 9
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 12728.360583000001,
+          "p95": 12728.360583000001,
+          "p99": 12728.360583000001
+        },
+        "durationMs": {
+          "p50": 12728.574791000006,
+          "p95": 12728.574791000006,
+          "p99": 12728.574791000006
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "retry-20-still-obeys-shared-10",
+      "passed": true,
+      "elapsedMs": 13595,
+      "counts": {
+        "local": 9,
+        "external": 1,
+        "localDetail": {
+          "requests": 9,
+          "failed": 9,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-4": 1,
+            "k1-test-access-5": 1,
+            "k1-test-access-1": 1,
+            "k1-test-access-3": 1,
+            "k1-test-access-8": 1,
+            "k1-test-access-6": 1,
+            "k1-test-access-9": 1,
+            "k1-test-access-7": 1,
+            "k1-test-access-2": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 9
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "external-disabled",
+      "passed": true,
+      "elapsedMs": 2828,
+      "status": 429,
+      "counts": {
+        "local": 3,
+        "external": 0,
+        "localDetail": {
+          "requests": 3,
+          "failed": 3,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-5": 1,
+            "k1-test-access-4": 1,
+            "k1-test-access-1": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 3
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "durationMs": 1009.7797080000164
+    },
+    {
+      "name": "route-denied",
+      "passed": true,
+      "elapsedMs": 2138,
+      "status": 429,
+      "counts": {
+        "local": 3,
+        "external": 0,
+        "localDetail": {
+          "requests": 3,
+          "failed": 3,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-3": 1,
+            "k1-test-access-8": 1,
+            "k1-test-access-6": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 3
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "durationMs": 1006.0592499999912
+    },
+    {
+      "name": "model-denied",
+      "passed": true,
+      "elapsedMs": 2052,
+      "status": 429,
+      "counts": {
+        "local": 3,
+        "external": 0,
+        "localDetail": {
+          "requests": 3,
+          "failed": 3,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-9": 1,
+            "k1-test-access-7": 1,
+            "k1-test-access-2": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 5,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 3
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "durationMs": 1003.7632500000182
+    },
+    {
+      "name": "slow-normal-response-survives-dispatch-deadline",
+      "passed": true,
+      "elapsedMs": 2546,
+      "counts": {
+        "local": 1,
+        "external": 0,
+        "localDetail": {
+          "requests": 1,
+          "failed": 0,
+          "ok": 1,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-5": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 1
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 1517.2503330000036,
+          "p95": 1517.2503330000036,
+          "p99": 1517.2503330000036
+        },
+        "durationMs": {
+          "p50": 1517.3202909999818,
+          "p95": 1517.3202909999818,
+          "p99": 1517.3202909999818
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "slow-local-failure-gets-one-no-wait-external-send",
+      "passed": true,
+      "elapsedMs": 2891,
+      "counts": {
+        "local": 1,
+        "external": 1,
+        "localDetail": {
+          "requests": 1,
+          "failed": 1,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-4": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 8,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 1
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 1541.6078329999873,
+          "p95": 1541.6078329999873,
+          "p99": 1541.6078329999873
+        },
+        "durationMs": {
+          "p50": 1541.6801249999844,
+          "p95": 1541.6801249999844,
+          "p99": 1541.6801249999844
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "ten-second-budget-does-not-guarantee-twenty-retries",
+      "passed": true,
+      "elapsedMs": 10944,
+      "status": 503,
+      "counts": {
+        "local": 5,
+        "external": 0,
+        "localDetail": {
+          "requests": 5,
+          "failed": 5,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-1": 1,
+            "k1-test-access-8": 1,
+            "k1-test-access-6": 1,
+            "k1-test-access-7": 1,
+            "k1-test-access-2": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 5
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "durationMs": 10007.78137500002
+    },
+    {
+      "name": "stream-handoff-respects-distinct-stream-timeout",
+      "passed": true,
+      "elapsedMs": 2685,
+      "counts": {
+        "local": 1,
+        "external": 1,
+        "localDetail": {
+          "requests": 1,
+          "failed": 1,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-8": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 1
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "durationMs": 1546.9664999999804
+    },
+    {
+      "name": "external-request-timeout-is-not-reset-by-late-local-handoff",
+      "passed": true,
+      "elapsedMs": 2568,
+      "status": 503,
+      "counts": {
+        "local": 1,
+        "external": 0,
+        "localDetail": {
+          "requests": 1,
+          "failed": 1,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-6": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 1
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "durationMs": 1515.7702080000017
+    },
+    {
+      "name": "local-and-external-fail-bounded",
+      "passed": true,
+      "elapsedMs": 1833,
+      "status": 503,
+      "counts": {
+        "local": 2,
+        "external": 2,
+        "localDetail": {
+          "requests": 2,
+          "failed": 2,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-7": 1,
+            "k1-test-access-2": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 5,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 2
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 0,
+            "failed": 1,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 1,
+            "ok": 0,
+            "failed": 1,
+            "inFlight": 0,
+            "maxInFlight": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "unhealthy-external-primary-fails-over-to-backup",
+      "passed": true,
+      "elapsedMs": 1939,
+      "counts": {
+        "local": 2,
+        "external": 2,
+        "localDetail": {
+          "requests": 2,
+          "failed": 2,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-2": 1,
+            "k1-test-access-3": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 3,
+              "calls": 1
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 2
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 0,
+            "failed": 1,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          }
+        }
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 320.0191660000128,
+          "p95": 320.0191660000128,
+          "p99": 320.0191660000128
+        },
+        "durationMs": {
+          "p50": 320.0832909999881,
+          "p95": 320.0832909999881,
+          "p99": 320.0832909999881
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "full-external-pool-keeps-healthy-local-retry-capacity",
+      "passed": true,
+      "elapsedMs": 4976,
+      "counts": {
+        "local": 3,
+        "external": 2,
+        "localDetail": {
+          "requests": 3,
+          "failed": 2,
+          "ok": 1,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-9": 1,
+            "k1-test-access-5": 1,
+            "k1-test-access-4": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 1,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 6,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 4,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 1
+            }
+          },
+          "sampledConversationCount": 3
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          },
+          "backup": {
+            "requests": 1,
+            "ok": 1,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 1
+          }
+        }
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 700.4751249999972,
+          "p95": 700.4751249999972,
+          "p99": 700.4751249999972
+        },
+        "durationMs": {
+          "p50": 700.5742500000051,
+          "p95": 700.5742500000051,
+          "p99": 700.5742500000051
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "account-rpm-saturation-is-bounded",
+      "passed": true,
+      "elapsedMs": 21243,
+      "status": {
+        "429": 20
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 1002.9613749999844,
+          "p95": 1005.6937920000055,
+          "p99": 1005.6937920000055
+        },
+        "durationMs": {
+          "p50": 1003.0838749999821,
+          "p95": 1005.8187500000058,
+          "p99": 1005.8187500000058
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "counts": {
+        "local": 0,
+        "external": 0,
+        "localDetail": {
+          "requests": 0,
+          "failed": 0,
+          "ok": 0,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {},
+          "inFlight": 0,
+          "maxInFlight": 0,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 2,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 5,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 2,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 3,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 2,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 0
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "one-bad-account-local-recovery",
+      "passed": true,
+      "elapsedMs": 1650,
+      "status": {
+        "200": 20
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 29.87445800000569,
+          "p95": 44.42425000001094,
+          "p99": 44.42425000001094
+        },
+        "durationMs": {
+          "p50": 29.922500000015134,
+          "p95": 44.454375000001164,
+          "p99": 44.454375000001164
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "counts": {
+        "local": 21,
+        "external": 0,
+        "localDetail": {
+          "requests": 21,
+          "failed": 1,
+          "ok": 20,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-1": 1,
+            "k1-test-access-8": 3,
+            "k1-test-access-6": 3,
+            "k1-test-access-7": 3,
+            "k1-test-access-2": 2,
+            "k1-test-access-3": 3,
+            "k1-test-access-5": 2,
+            "k1-test-access-4": 2,
+            "k1-test-access-9": 2
+          },
+          "inFlight": 0,
+          "maxInFlight": 5,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 3,
+              "maxPerMinute": 2,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 2
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 4,
+              "calls": 3
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 4,
+              "calls": 2
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 5,
+              "maxPerMinute": 4,
+              "calls": 2
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 5,
+              "calls": 3
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 3
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 5,
+              "calls": 3
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 4,
+              "maxPerMinute": 4,
+              "calls": 2
+            }
+          },
+          "sampledConversationCount": 21
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "burst-long-streams-and-external-overflow",
+      "passed": true,
+      "elapsedMs": 5126,
+      "status": {
+        "200": 40
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 1133.1745830000145,
+          "p95": 3136.146000000008,
+          "p99": 3136.2896670000046
+        },
+        "durationMs": {
+          "p50": 2029.1031660000153,
+          "p95": 4032.7291250000126,
+          "p99": 4032.757916999981
+        },
+        "firstTextMs": {
+          "p50": 1133.1858750000247,
+          "p95": 3136.153707999998,
+          "p99": 3136.300125000009
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "counts": {
+        "local": 34,
+        "external": 6,
+        "localDetail": {
+          "requests": 34,
+          "failed": 0,
+          "ok": 34,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-3": 4,
+            "k1-test-access-8": 4,
+            "k1-test-access-5": 4,
+            "k1-test-access-1": 4,
+            "k1-test-access-4": 3,
+            "k1-test-access-7": 4,
+            "k1-test-access-9": 4,
+            "k1-test-access-6": 3,
+            "k1-test-access-2": 4
+          },
+          "inFlight": 0,
+          "maxInFlight": 9,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 6,
+              "maxPerMinute": 6,
+              "calls": 4
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 9,
+              "calls": 4
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 4
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 7,
+              "calls": 3
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 7,
+              "calls": 4
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 8,
+              "calls": 3
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 9,
+              "calls": 4
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 9,
+              "maxPerMinute": 9,
+              "calls": 4
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 7,
+              "calls": 4
+            }
+          },
+          "sampledConversationCount": 34
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 6,
+            "ok": 6,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 6
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "queue-full-short-budget-no-external",
+      "passed": true,
+      "elapsedMs": 2541,
+      "status": {
+        "200": 4,
+        "429": 20
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 200.5211249999993,
+          "p95": 817.8818329999922,
+          "p99": 1430.1561250000086
+        },
+        "durationMs": {
+          "p50": 200.5307089999842,
+          "p95": 817.9556659999944,
+          "p99": 1430.1985830000194
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      },
+      "counts": {
+        "local": 4,
+        "external": 0,
+        "localDetail": {
+          "requests": 4,
+          "failed": 0,
+          "ok": 4,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-4": 1,
+            "k1-test-access-1": 1,
+            "k1-test-access-2": 1,
+            "k1-test-access-7": 1
+          },
+          "inFlight": 0,
+          "maxInFlight": 2,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 7,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 10,
+              "calls": 1
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 8,
+              "maxPerMinute": 7,
+              "calls": 1
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 8,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 10,
+              "maxPerMinute": 10,
+              "calls": 1
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 9,
+              "maxPerMinute": 0,
+              "calls": 0
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 0,
+              "lastMinute": 7,
+              "maxPerMinute": 0,
+              "calls": 0
+            }
+          },
+          "sampledConversationCount": 4
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "per-key-admission-queue-and-recovery",
+      "passed": true,
+      "elapsedMs": 2235,
+      "status": {
+        "200": 2,
+        "429": 18
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 3.0418749999953434,
+          "p95": 417.6499579999945,
+          "p99": 417.6499579999945
+        },
+        "durationMs": {
+          "p50": 3.0512089999974705,
+          "p95": 417.71100000001024,
+          "p99": 417.71100000001024
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "client-cancel-releases-stream-slots",
+      "passed": true,
+      "elapsedMs": 2368,
+      "cancelled": {
+        "aborted": 9
+      },
+      "recovery": {
+        "200": 9
+      }
+    },
+    {
+      "name": "recovery-after-429-burst",
+      "passed": true,
+      "elapsedMs": 2858,
+      "during": {
+        "200": 30
+      },
+      "after": {
+        "200": 30
+      },
+      "counts": {
+        "local": 45,
+        "external": 30,
+        "localDetail": {
+          "requests": 45,
+          "failed": 15,
+          "ok": 30,
+          "midStreamResets": 0,
+          "hangs": 0,
+          "trickles": 0,
+          "byToken": {
+            "k1-test-access-1": 6,
+            "k1-test-access-6": 5,
+            "k1-test-access-2": 5,
+            "k1-test-access-8": 5,
+            "k1-test-access-3": 5,
+            "k1-test-access-9": 5,
+            "k1-test-access-7": 5,
+            "k1-test-access-4": 5,
+            "k1-test-access-5": 4
+          },
+          "inFlight": 0,
+          "maxInFlight": 15,
+          "loopLagMaxMs": 120,
+          "perToken": {
+            "k1-test-access-1": {
+              "inFlight": 0,
+              "maxInFlight": 2,
+              "lastMinute": 14,
+              "maxPerMinute": 14,
+              "calls": 6
+            },
+            "k1-test-access-2": {
+              "inFlight": 0,
+              "maxInFlight": 2,
+              "lastMinute": 17,
+              "maxPerMinute": 16,
+              "calls": 5
+            },
+            "k1-test-access-3": {
+              "inFlight": 0,
+              "maxInFlight": 2,
+              "lastMinute": 15,
+              "maxPerMinute": 15,
+              "calls": 5
+            },
+            "k1-test-access-4": {
+              "inFlight": 0,
+              "maxInFlight": 2,
+              "lastMinute": 15,
+              "maxPerMinute": 15,
+              "calls": 5
+            },
+            "k1-test-access-5": {
+              "inFlight": 0,
+              "maxInFlight": 1,
+              "lastMinute": 14,
+              "maxPerMinute": 14,
+              "calls": 4
+            },
+            "k1-test-access-6": {
+              "inFlight": 0,
+              "maxInFlight": 2,
+              "lastMinute": 15,
+              "maxPerMinute": 15,
+              "calls": 5
+            },
+            "k1-test-access-7": {
+              "inFlight": 0,
+              "maxInFlight": 2,
+              "lastMinute": 17,
+              "maxPerMinute": 16,
+              "calls": 5
+            },
+            "k1-test-access-8": {
+              "inFlight": 0,
+              "maxInFlight": 2,
+              "lastMinute": 15,
+              "maxPerMinute": 15,
+              "calls": 5
+            },
+            "k1-test-access-9": {
+              "inFlight": 0,
+              "maxInFlight": 2,
+              "lastMinute": 14,
+              "maxPerMinute": 14,
+              "calls": 5
+            }
+          },
+          "sampledConversationCount": 45
+        },
+        "externalDetail": {
+          "primary": {
+            "requests": 30,
+            "ok": 30,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 10
+          },
+          "backup": {
+            "requests": 0,
+            "ok": 0,
+            "failed": 0,
+            "inFlight": 0,
+            "maxInFlight": 0
+          }
+        }
+      },
+      "metrics": {
+        "ttfbMs": {
+          "p50": 33.65204200000153,
+          "p95": 39.66462500000489,
+          "p99": 40.419250000006286
+        },
+        "durationMs": {
+          "p50": 33.66620800000965,
+          "p95": 39.7134579999838,
+          "p99": 40.46133400002145
+        },
+        "firstTextMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        },
+        "firstThinkingMs": {
+          "p50": null,
+          "p95": null,
+          "p99": null
+        }
+      }
+    },
+    {
+      "name": "final-idle-resource-recovery",
+      "passed": true,
+      "elapsedMs": 11565,
+      "inFlight": 0,
+      "queue": 0
+    }
+  ],
+  "resources": [
+    {
+      "at": 1795874396791,
+      "rssKiB": 57056,
+      "fd": 40
+    },
+    {
+      "at": 1795874400849,
+      "rssKiB": 52416,
+      "fd": 45
+    },
+    {
+      "at": 1795874404012,
+      "rssKiB": 54480,
+      "fd": 51
+    },
+    {
+      "at": 1795874406583,
+      "rssKiB": 46336,
+      "fd": 51
+    },
+    {
+      "at": 1795874409090,
+      "rssKiB": 47184,
+      "fd": 52
+    },
+    {
+      "at": 1795874413224,
+      "rssKiB": 44400,
+      "fd": 52
+    },
+    {
+      "at": 1795874417277,
+      "rssKiB": 43280,
+      "fd": 52
+    },
+    {
+      "at": 1795874422319,
+      "rssKiB": 38016,
+      "fd": 52
+    },
+    {
+      "at": 1795874428180,
+      "rssKiB": 40896,
+      "fd": 52
+    },
+    {
+      "at": 1795874433598,
+      "rssKiB": 37776,
+      "fd": 51
+    },
+    {
+      "at": 1795874437937,
+      "rssKiB": 42944,
+      "fd": 52
+    },
+    {
+      "at": 1795874442741,
+      "rssKiB": 39328,
+      "fd": 52
+    },
+    {
+      "at": 1795874447297,
+      "rssKiB": 41936,
+      "fd": 51
+    },
+    {
+      "at": 1795874453803,
+      "rssKiB": 37744,
+      "fd": 52
+    },
+    {
+      "at": 1795874456076,
+      "rssKiB": 44912,
+      "fd": 52
+    },
+    {
+      "at": 1795874458905,
+      "rssKiB": 46224,
+      "fd": 52
+    },
+    {
+      "at": 1795874461975,
+      "rssKiB": 43536,
+      "fd": 52
+    },
+    {
+      "at": 1795874465262,
+      "rssKiB": 40784,
+      "fd": 51
+    },
+    {
+      "at": 1795874468435,
+      "rssKiB": 40848,
+      "fd": 49
+    },
+    {
+      "at": 1795874472626,
+      "rssKiB": 45072,
+      "fd": 50
+    },
+    {
+      "at": 1795874476029,
+      "rssKiB": 40480,
+      "fd": 49
+    },
+    {
+      "at": 1795874478361,
+      "rssKiB": 40256,
+      "fd": 49
+    },
+    {
+      "at": 1795874481236,
+      "rssKiB": 42016,
+      "fd": 49
+    },
+    {
+      "at": 1795874485113,
+      "rssKiB": 37072,
+      "fd": 49
+    },
+    {
+      "at": 1795874487713,
+      "rssKiB": 41824,
+      "fd": 48
+    },
+    {
+      "at": 1795874489931,
+      "rssKiB": 44704,
+      "fd": 48
+    },
+    {
+      "at": 1795874491635,
+      "rssKiB": 46992,
+      "fd": 48
+    },
+    {
+      "at": 1795874494129,
+      "rssKiB": 41824,
+      "fd": 48
+    },
+    {
+      "at": 1795874496624,
+      "rssKiB": 42144,
+      "fd": 48
+    },
+    {
+      "at": 1795874498088,
+      "rssKiB": 43200,
+      "fd": 48
+    },
+    {
+      "at": 1795874499190,
+      "rssKiB": 43696,
+      "fd": 48
+    },
+    {
+      "at": 1795874500154,
+      "rssKiB": 44928,
+      "fd": 48
+    },
+    {
+      "at": 1795874501765,
+      "rssKiB": 45344,
+      "fd": 48
+    },
+    {
+      "at": 1795874503206,
+      "rssKiB": 45808,
+      "fd": 48
+    },
+    {
+      "at": 1795874517189,
+      "rssKiB": 38640,
+      "fd": 48
+    },
+    {
+      "at": 1795874530864,
+      "rssKiB": 43424,
+      "fd": 48
+    },
+    {
+      "at": 1795874533762,
+      "rssKiB": 45824,
+      "fd": 48
+    },
+    {
+      "at": 1795874535966,
+      "rssKiB": 46672,
+      "fd": 48
+    },
+    {
+      "at": 1795874538085,
+      "rssKiB": 46048,
+      "fd": 47
+    },
+    {
+      "at": 1795874540699,
+      "rssKiB": 45840,
+      "fd": 47
+    },
+    {
+      "at": 1795874543663,
+      "rssKiB": 43776,
+      "fd": 48
+    },
+    {
+      "at": 1795874554676,
+      "rssKiB": 42528,
+      "fd": 47
+    },
+    {
+      "at": 1795874557435,
+      "rssKiB": 43824,
+      "fd": 48
+    },
+    {
+      "at": 1795874560078,
+      "rssKiB": 43872,
+      "fd": 48
+    },
+    {
+      "at": 1795874561987,
+      "rssKiB": 43920,
+      "fd": 49
+    },
+    {
+      "at": 1795874564003,
+      "rssKiB": 44592,
+      "fd": 49
+    },
+    {
+      "at": 1795874569060,
+      "rssKiB": 47296,
+      "fd": 51
+    },
+    {
+      "at": 1795874590379,
+      "rssKiB": 38784,
+      "fd": 48
+    },
+    {
+      "at": 1795874592203,
+      "rssKiB": 48576,
+      "fd": 54
+    },
+    {
+      "at": 1795874597399,
+      "rssKiB": 72544,
+      "fd": 92
+    },
+    {
+      "at": 1795874600012,
+      "rssKiB": 74160,
+      "fd": 78
+    },
+    {
+      "at": 1795874602318,
+      "rssKiB": 71968,
+      "fd": 70
+    },
+    {
+      "at": 1795874604764,
+      "rssKiB": 76352,
+      "fd": 66
+    },
+    {
+      "at": 1795874607688,
+      "rssKiB": 81392,
+      "fd": 75
+    },
+    {
+      "at": 1795874619227,
+      "rssKiB": 58976,
+      "fd": 46
+    },
+    {
+      "at": 1795874619323,
+      "rssKiB": 59840,
+      "fd": 47
+    }
+  ]
+}

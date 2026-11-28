@@ -2308,6 +2308,8 @@ export interface ExternalPoolsConfig {
   fallbackOnLocalTransientExhausted: boolean
   fallbackOnUnsupportedModel: boolean
   localPoolPreflightEnabled: boolean
+  localRetryHandoffEnabled: boolean
+  localRetryHandoffAfterFailures: number
   externalPoolLocalRescueEnabled: boolean
   externalPoolLocalRescueOnRateLimit: boolean
   externalPoolLocalRescueOnTimeout: boolean

@@ -140,6 +140,20 @@ pub enum AcquireMode {
 }
 
 impl AcquireMode {
+    pub(crate) fn with_remaining_wait(self, remaining: StdDuration) -> Self {
+        match self {
+            Self::WaitForCapacity => Self::WaitForCapacityMax(remaining),
+            Self::WaitForCapacityMax(limit) => Self::WaitForCapacityMax(limit.min(remaining)),
+            Self::FailFastOnCapacityWaitForRedis(limit) => {
+                Self::FailFastOnCapacityWaitForRedis(limit.min(remaining))
+            }
+            Self::WaitForCapacityRedisDegradedMax(limit) => {
+                Self::WaitForCapacityRedisDegradedMax(limit.min(remaining))
+            }
+            Self::FailFastOnCapacity => Self::FailFastOnCapacity,
+        }
+    }
+
     pub(super) fn is_fail_fast(self) -> bool {
         matches!(
             self,

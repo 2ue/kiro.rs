@@ -4501,6 +4501,10 @@ impl ExternalPoolStreamResponseMode {
     }
 }
 
+fn default_local_retry_handoff_after_failures() -> u32 {
+    2
+}
+
 /// 外部备用号池全局策略配置。
 ///
 /// 注意：因质量评分权重为 `f64`，本结构体只实现 `PartialEq` 不实现 `Eq`。
@@ -4656,6 +4660,11 @@ pub struct ExternalPoolsConfig {
     pub fallback_on_unsupported_model: bool,
     #[serde(default = "default_true")]
     pub local_pool_preflight_enabled: bool,
+    /// 连续瞬态失败后为健康外部池提前交接；首发调度不变。阈值钳制在 1–10。
+    #[serde(default = "default_true")]
+    pub local_retry_handoff_enabled: bool,
+    #[serde(default = "default_local_retry_handoff_after_failures")]
+    pub local_retry_handoff_after_failures: u32,
     #[serde(default = "default_true")]
     pub external_pool_local_rescue_enabled: bool,
     #[serde(default = "default_true")]
@@ -4835,6 +4844,8 @@ impl Default for ExternalPoolsConfig {
             fallback_on_local_transient_exhausted: true,
             fallback_on_unsupported_model: false,
             local_pool_preflight_enabled: true,
+            local_retry_handoff_enabled: true,
+            local_retry_handoff_after_failures: default_local_retry_handoff_after_failures(),
             external_pool_local_rescue_enabled: true,
             external_pool_local_rescue_on_rate_limit: true,
             external_pool_local_rescue_on_timeout: true,

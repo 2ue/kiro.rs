@@ -2227,6 +2227,39 @@ impl ExternalFallbackContext {
         (AcquireMode::WaitForCapacity, false)
     }
 
+    fn configure_local_retry_handoff(&self, budget: &InferenceAttemptBudget) {
+        if !self.config.local_retry_handoff_enabled
+            || !self.config.fallback_on_local_transient_exhausted
+        {
+            return;
+        }
+        let manager = self.manager.clone();
+        let config = self.config.clone();
+        let endpoint = self.endpoint.clone();
+        let model = self.payload.model.clone();
+        budget.configure_local_retry_handoff(
+            config.local_retry_handoff_after_failures.clamp(1, 10),
+            Arc::new(move || {
+                let manager = manager.clone();
+                let config = config.clone();
+                let endpoint = endpoint.clone();
+                let model = model.clone();
+                Box::pin(async move {
+                    manager.has_cached_immediately_available_pool_for_route_and_model(
+                        &config, &endpoint, &model,
+                    ) || manager
+                        .has_immediately_available_pool_for_route_and_model(
+                            &config,
+                            &endpoint,
+                            &model,
+                            EXTERNAL_POOL_FALLBACK_READINESS_TIMEOUT,
+                        )
+                        .await
+                })
+            }),
+        );
+    }
+
     fn has_cached_eligible_external_pool_for_model(&self, model: &str) -> bool {
         self.manager.has_cached_eligible_pool_for_route_and_model(
             &self.config,
@@ -2732,19 +2765,7 @@ fn clamp_acquire_mode_to_dispatch_deadline(
     let Some(remaining) = budget.dispatch_remaining() else {
         return mode;
     };
-    match mode {
-        AcquireMode::WaitForCapacity => AcquireMode::WaitForCapacityMax(remaining),
-        AcquireMode::WaitForCapacityMax(max_wait) => {
-            AcquireMode::WaitForCapacityMax(max_wait.min(remaining))
-        }
-        AcquireMode::FailFastOnCapacityWaitForRedis(max_wait) => {
-            AcquireMode::FailFastOnCapacityWaitForRedis(max_wait.min(remaining))
-        }
-        AcquireMode::WaitForCapacityRedisDegradedMax(max_wait) => {
-            AcquireMode::WaitForCapacityRedisDegradedMax(max_wait.min(remaining))
-        }
-        AcquireMode::FailFastOnCapacity => AcquireMode::FailFastOnCapacity,
-    }
+    mode.with_remaining_wait(remaining)
 }
 
 fn capacity_weight_units_for_local_request(provider: &KiroProvider, input_tokens: i32) -> u32 {
@@ -2906,15 +2927,13 @@ fn local_route_reason_requires_immediate_external_capacity(reason: &str) -> bool
 }
 
 /// Route reason taken from the local attempt outcome itself, so a fresh pool snapshot cannot
-/// cancel the fallback. A Cloudflare 524 is one: it is not retried and cools no account, so the
-/// pool still looks dispatchable although this request has nowhere local left to go.
+/// cancel the fallback. The provider has already exhausted its local retry policy; capacity
+/// visible to other requests is not evidence that another send would help this request.
 fn local_attempt_outcome_route_reason(
     classified_reason: &str,
-    error_message: &str,
+    _error_message: &str,
 ) -> Option<&'static str> {
-    if classified_reason == "local_transient_exhausted"
-        && error_message.contains("reason=api_gateway_timeout")
-    {
+    if classified_reason == "local_transient_exhausted" {
         return Some("local_transient_exhausted");
     }
     classified_local_error_route_reason(classified_reason)
@@ -9005,6 +9024,9 @@ async fn call_api_stream_maybe_fail_fast(
     } else {
         (AcquireMode::WaitForCapacity, false)
     };
+    if let Some(external) = external_fallback {
+        external.configure_local_retry_handoff(inference_attempt_budget.as_ref());
+    }
     let acquire_mode =
         clamp_acquire_mode_to_dispatch_deadline(acquire_mode, inference_attempt_budget.as_ref());
     if let Some(kiro_request) =
@@ -9052,6 +9074,9 @@ async fn call_api_maybe_fail_fast(
     } else {
         (AcquireMode::WaitForCapacity, false)
     };
+    if let Some(external) = external_fallback {
+        external.configure_local_retry_handoff(inference_attempt_budget.as_ref());
+    }
     let acquire_mode =
         clamp_acquire_mode_to_dispatch_deadline(acquire_mode, inference_attempt_budget.as_ref());
     if let Some(kiro_request) =

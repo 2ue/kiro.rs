@@ -438,6 +438,8 @@ export function defaultExternalPoolsConfig() {
     fallbackOnLocalTransientExhausted: true,
     fallbackOnUnsupportedModel: false,
     localPoolPreflightEnabled: true,
+    localRetryHandoffEnabled: true,
+    localRetryHandoffAfterFailures: 2,
     externalPoolLocalRescueEnabled: true,
     externalPoolLocalRescueOnRateLimit: true,
     externalPoolLocalRescueOnTimeout: true,

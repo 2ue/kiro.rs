@@ -6581,6 +6581,20 @@ impl ExternalPoolManager {
         // continue past the deadline so the request still lands on a working pool.
         let mut pre_output_failovers_left = EXTERNAL_POOL_PRE_OUTPUT_FAILOVERS_PAST_DEADLINE;
         let mut last_failure_was_pre_output = false;
+        let local_handoff_request_timeout_secs = if route.is_stream() {
+            config
+                .external_pool_stream_request_timeout_secs
+                .max(config.external_pool_request_timeout_secs)
+        } else {
+            config.external_pool_request_timeout_secs
+        };
+        let mut local_handoff_left = route.local_attempted
+            && config.local_retry_handoff_enabled
+            && matches!(
+                route.fallback_reason.as_deref(),
+                Some("local_transient_exhausted" | "local_attempt_reserved_for_fallback")
+            )
+            && !route.local_attempts.is_empty();
         loop {
             if route
                 .early_commit
@@ -6598,6 +6612,18 @@ impl ExternalPoolManager {
             }
             let past_dispatch_deadline =
                 dispatch_deadline.is_some_and(|deadline| Instant::now() >= deadline);
+            let local_handoff_allowed = past_dispatch_deadline
+                && local_handoff_left
+                && (local_handoff_request_timeout_secs == 0
+                    || route.started_at.elapsed()
+                        < Duration::from_secs(local_handoff_request_timeout_secs))
+                && attempts.is_empty()
+                && route.inference_attempt_budget.available_attempts(0) > 0
+                && !route
+                    .inference_attempt_budget
+                    .snapshot()
+                    .downstream_committed;
+            local_handoff_left = false;
             let pre_output_failover_allowed = past_dispatch_deadline
                 && last_failure_was_pre_output
                 && pre_output_failovers_left > 0
@@ -6605,7 +6631,7 @@ impl ExternalPoolManager {
                     .inference_attempt_budget
                     .snapshot()
                     .downstream_committed;
-            if past_dispatch_deadline && !pre_output_failover_allowed {
+            if past_dispatch_deadline && !pre_output_failover_allowed && !local_handoff_allowed {
                 // 已经有具体池的失败时，用它作为最终错误；合成的 deadline 错误会丢掉
                 // attempts 和上游错误详情（与 synthetic capacity error 的处理一致）。
                 if last_error.is_some() {
@@ -6681,6 +6707,9 @@ impl ExternalPoolManager {
             let Some(pool) = selection.selected_pool else {
                 let snapshot = selection.availability;
                 if snapshot.has_temporary_unavailable_pool() {
+                    if local_handoff_allowed {
+                        return self.external_dispatch_deadline_outcome(&route, attempts, &config);
+                    }
                     match self
                         .handle_capacity_unavailable(
                             &route,
@@ -6801,10 +6830,14 @@ impl ExternalPoolManager {
                                 detail: "reselection_coordinator_error",
                             };
                         } else if let Some(next_pool) = reselection.selected_pool {
+                            local_handoff_left = local_handoff_allowed;
                             preselected_pool = Some(next_pool);
                             continue;
                         }
                         excluded.remove(&pool_id);
+                    }
+                    if local_handoff_allowed {
+                        return self.external_dispatch_deadline_outcome(&route, attempts, &config);
                     }
                     match self
                         .handle_capacity_unavailable(
@@ -6842,6 +6875,7 @@ impl ExternalPoolManager {
             drop(queue_guard.take());
             if dispatch_deadline.is_some_and(|deadline| Instant::now() >= deadline)
                 && !pre_output_failover_allowed
+                && !local_handoff_allowed
             {
                 drop(lease);
                 if last_error.is_some() {

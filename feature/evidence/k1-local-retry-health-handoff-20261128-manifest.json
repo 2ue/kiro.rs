@@ -1,0 +1,118 @@
+{
+  "kiro-k1-final-default.log": {
+    "sha256": "bfa6851531f82d05319c352b8beda940ed0bc910e69a1c248643e7556bb0a8fa",
+    "bytes": 343542
+  },
+  "kiro-k1-cargo-no-default.log": {
+    "sha256": "e02290b1ea81be6ae8c4b99496c56f95655e620e7491d45be08025fc47b27e88",
+    "bytes": 336329
+  },
+  "kiro-k1-clippy.log": {
+    "sha256": "60c9ce7ca849e4ca4ead76fd7934eaf42e2c945f9d66459ff771181874905b57",
+    "bytes": 373032
+  },
+  "kiro-k1-clippy-warnings.log": {
+    "sha256": "a73ce30488142883d3c499c7e0ab6cba96733fbd3d69b8afccb911a625f323a0",
+    "bytes": 371000
+  },
+  "kiro-k1-ui-build.log": {
+    "sha256": "46c04dd7dd009ebb7206f09471d3b14e09a94ca343fda6dc4b7017854c8dcb10",
+    "bytes": 5808
+  },
+  "kiro-k1-release.log": {
+    "sha256": "157087ea4306d1ae3e6dbfe37c6d17be13534cce489b67648d0e79fa152d3538",
+    "bytes": 8958
+  },
+  "kiro-k1-http-matrix.json": {
+    "sha256": "1020d299bf2e438521341dca50eaa146d04a75dd2c86692ee602aeb9c267a713",
+    "bytes": 235487
+  },
+  "kiro-k1-soak.json": {
+    "sha256": "233e15b609c82723b2b42efdbcc6ed06ac13e0fe2a15a322ce9eb05cf51d33d2",
+    "bytes": 1337462
+  },
+  "kiro-k1-baseline-http.json": {
+    "sha256": "19d9bc3d29454a6cda82f4aad794231197ee97a4ef6337413f9658540ce245c0",
+    "bytes": 1068
+  },
+  "kiro-k1-load-tooling-tests.log": {
+    "sha256": "8f87659b1d353bc47373df1e02bc8460ff42a81c6318e8eaa3678d7de5a6961b",
+    "bytes": 3187
+  },
+  "kiro-k1-cli-20261128/summary.json": {
+    "sha256": "dbc46f48e001e33fec9612705d09d9bb3cf7ec9e0715241f7f9907acd2082677",
+    "bytes": 2098
+  },
+  "kiro-k1-cli-20261128/thinking/settings.json": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "bytes": 2
+  },
+  "kiro-k1-cli-20261128/thinking/stderr.txt": {
+    "sha256": "c3f8054c8eed55d67af50366893f3f598ea25678db47d53d61b265bb50bea7f8",
+    "bytes": 82
+  },
+  "kiro-k1-cli-20261128/thinking/.claude.json": {
+    "sha256": "2575c7dc8ce17213ac66ad8999ff406243a9f6a3214e11edd3b43e02b6e21ac7",
+    "bytes": 423
+  },
+  "kiro-k1-cli-20261128/thinking/stdout.jsonl": {
+    "sha256": "3567424fcdaff96d46b8b61f88df023aa7364b706c3ad5484c87431bc629b87e",
+    "bytes": 9110
+  },
+  "kiro-k1-cli-20261128/normal/settings.json": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "bytes": 2
+  },
+  "kiro-k1-cli-20261128/normal/stderr.txt": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  "kiro-k1-cli-20261128/normal/.claude.json": {
+    "sha256": "132682a329240ec6645e80d8f09973a6fcf6b8ac93fba2b57d46c73fdce28e03",
+    "bytes": 423
+  },
+  "kiro-k1-cli-20261128/normal/stdout.jsonl": {
+    "sha256": "adbd2634eece8aa2528f2722d8906965b593270b2829bcb483e63bdccb5f1643",
+    "bytes": 6889
+  },
+  "kiro-k1-cli-20261128/tool/settings.json": {
+    "sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "bytes": 2
+  },
+  "kiro-k1-cli-20261128/tool/stderr.txt": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  "kiro-k1-cli-20261128/tool/.claude.json": {
+    "sha256": "9f358cbc3163d080cc41f48a2bbe2ef226609caee456cf4bb13ba3cec49a8504",
+    "bytes": 423
+  },
+  "kiro-k1-cli-20261128/tool/stdout.jsonl": {
+    "sha256": "38403c4f227e5d9e5b5b0b03dfd1d6472c1a0a6bfc5dadb8506ab6f8518573e6",
+    "bytes": 10560
+  },
+  "kiro-k1-cli-20261128/thinking/backups/.claude.json.backup.1795874631118": {
+    "sha256": "6df9ea57659457d8c913d99fe978132c103563cd14794c92770567dc6256295b",
+    "bytes": 84
+  },
+  "kiro-k1-cli-20261128/normal/backups/.claude.json.backup.1795874630517": {
+    "sha256": "c6081b8e76e5b0f358d80cd6c58409f2a8a88a1758abd5a03be7a01f934af8f0",
+    "bytes": 84
+  },
+  "kiro-k1-cli-20261128/tool/backups/.claude.json.backup.1795874631527": {
+    "sha256": "6ec929a0afb270ed8c8e02a50f635bc944424df9e441060eb8a18e01f8df2fec",
+    "bytes": 84
+  },
+  "kiro-k1-artifact-inventory.json": {
+    "sha256": "071f8c1c7b6923f6c5aa5b5d25eabbcc469820e7e05be1ef6158a966ba2504ea",
+    "bytes": 397
+  },
+  "kiro-k1-baseline-app.log": {
+    "sha256": "c7f9d4457e0d6e03ad6356660d69f574fdca765bc8048a8560ebce079324e104",
+    "bytes": 65585
+  },
+  "kiro-k1-candidate-app.log": {
+    "sha256": "2b87cea49293489fccfed1b3613fcf620ffb9e2e3bb5cac1dec2ebc5dcf5d6ee",
+    "bytes": 19834010
+  }
+}

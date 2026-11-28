@@ -1,3 +1,4 @@
+import { Input } from '@/components/ui/input'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -522,6 +523,11 @@ export function ExternalPoolsPage() {
                   <ToggleRow disabled={!externalEnabled || directPolicyActive} label="调度 Redis 降级时使用外部账号" checked={configDraft.fallbackOnSchedulerRedisDegraded} onChange={(v) => setConfigDraft((p) => ({ ...p, fallbackOnSchedulerRedisDegraded: v }))} />
                   <ToggleRow disabled={!externalEnabled || directPolicyActive} label="没有可用账号时使用外部账号" checked={configDraft.fallbackOnNoAvailableCredentials} onChange={(v) => setConfigDraft((p) => ({ ...p, fallbackOnNoAvailableCredentials: v }))} />
                   <ToggleRow disabled={!externalEnabled || directPolicyActive} label="本地临时错误过多时使用外部账号" checked={configDraft.fallbackOnLocalTransientExhausted} onChange={(v) => setConfigDraft((p) => ({ ...p, fallbackOnLocalTransientExhausted: v }))} />
+                  <ToggleRow disabled={!externalEnabled || directPolicyActive} label="连续失败提前交接" checked={configDraft.localRetryHandoffEnabled} onChange={(v) => setConfigDraft((p) => ({ ...p, localRetryHandoffEnabled: v }))} />
+                  <label className="space-y-1 text-sm">本地连续失败交接阈值
+                    <Input type="number" min={1} max={10} value={configDraft.localRetryHandoffAfterFailures}
+                      onChange={(event) => setConfigDraft((p) => ({ ...p, localRetryHandoffAfterFailures: Math.max(1, Math.min(10, Number(event.target.value) || 2)) }))} />
+                  </label>
                   <ToggleRow disabled={!externalEnabled || directPolicyActive} label="模型不支持时使用外部账号" checked={configDraft.fallbackOnUnsupportedModel} onChange={(v) => setConfigDraft((p) => ({ ...p, fallbackOnUnsupportedModel: v }))} />
                 </div>
               </FormSection>

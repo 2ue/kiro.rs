@@ -14781,8 +14781,8 @@ fn a_local_gateway_timeout_falls_back_even_while_the_pool_looks_dispatchable() {
             "local_transient_exhausted",
             "upstream_failure class=server_error upstream_status=500 public_status=500 reason=api_server_error",
         ),
-        None,
-        "an ordinary 5xx still lets a dispatchable pool retry locally first"
+        Some("local_transient_exhausted"),
+        "a terminal retry outcome must not be cancelled by another request's capacity snapshot"
     );
     assert_eq!(
         local_attempt_outcome_route_reason("local_scheduler_redis_degraded", gateway_timeout),
