@@ -1,8 +1,10 @@
 # Roadmap
 
-Last reviewed: 2026-11-14 Asia/Shanghai
+Last reviewed: 2026-11-28 Asia/Shanghai
 
 ## Done
+
+- [本地重试健康交接与共享等待预算](topics/local-retry-health-handoff.md)：保留正常首次调度，只读 k1 取证，本地实现、HTTP54/54、CLI3/3、15min持续负载23,664/23,664完成，未发布。
 
 - Account model allowlist/denylist modes: mutually exclusive account policies, single/batch editors,
   system catalog choices, bounded cache and coalesced batch dispatch notifications released in

@@ -98,7 +98,7 @@ function nowIso() {
 }
 
 function pickScenario(url) {
-  return url.searchParams.get("scenario") || process.env.KIRO_MOCK_SCENARIO || DEFAULT_SCENARIO;
+  return url.searchParams.get("scenario") || control.scenario || process.env.KIRO_MOCK_SCENARIO || DEFAULT_SCENARIO;
 }
 
 function json(res, status, body, headers = {}) {
@@ -303,7 +303,9 @@ function buildStreamFrames({ body, scenario }) {
     ];
   }
 
-  const assistantText = longAssistantText(body);
+  const assistantText = scenario === "thinking"
+    ? "<thinking>I checked the local scheduling fixture.</thinking>pong"
+    : longAssistantText(body);
   const chunks = scenario === "long-stream"
     ? splitIntoChunks(Array.from({ length: 24 }, (_, i) => `chunk-${String(i + 1).padStart(2, "0")}`).join(" "), 12)
     : splitIntoChunks(assistantText, 3);

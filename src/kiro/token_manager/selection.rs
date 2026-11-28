@@ -125,6 +125,51 @@ pub(crate) fn select_candidate<'a>(
     order_by_mode(mode, &available, model, now_ms, config, bound_sessions)
 }
 
+pub(super) fn select_retry_candidate<'a>(
+    mode: LoadBalancingMode,
+    dispatchable: Vec<&'a CredentialEntry>,
+    model: Option<&str>,
+    now_ms: i64,
+    config: &Config,
+    bound_sessions: &HashMap<u64, u32>,
+) -> Option<&'a CredentialEntry> {
+    let mut available = prefer_catalog_listed(dispatchable, model);
+    retain_non_degraded(&mut available, model, now_ms, config);
+    retain_retry_healthy(&mut available, model, now_ms);
+    retain_warmup_quota(&mut available, config);
+    retain_top_fast_tier(&mut available);
+    if mode.fills_priority_tiers_in_order() {
+        retain_preferred_priority_tier(&mut available);
+    }
+    order_by_mode(mode, &available, model, now_ms, config, bound_sessions)
+}
+
+/// Retry uses the same model health observations as scored scheduling. Healthy first sends
+/// retain the configured policy; long successful streams do not count as a failure.
+pub(super) fn retain_retry_healthy(
+    available: &mut Vec<&CredentialEntry>,
+    model: Option<&str>,
+    now_ms: i64,
+) {
+    let risk = |entry: &CredentialEntry| {
+        let health = super::strategy::entry_effective_health(entry, model);
+        if health
+            .last_error_at_ms
+            .is_some_and(|last| now_ms.saturating_sub(last) <= 120_000)
+        {
+            health.recent_error_rate.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    let best = available
+        .iter()
+        .map(|entry| risk(entry))
+        .fold(1.0_f64, f64::min);
+    // A quarter-point gap avoids churning between equally unhealthy candidates.
+    available.retain(|entry| risk(entry) < 0.5 || risk(entry) <= best + 0.25);
+}
+
 /// Sessions count as active on a credential for this long after their last request.
 pub(crate) const ACTIVE_SESSION_WINDOW_SECS: i64 = 10 * 60;
 
@@ -479,6 +524,58 @@ mod tests {
         let mut config = Config::default();
         config.credential_degrade_probe_percent = 0;
         config
+    }
+
+    #[test]
+    fn retry_health_runs_after_model_and_degrade_eligibility() {
+        let mut entries = [test_entry(1, 15, 10.0), test_entry(2, 10, 0.0)];
+        entries[1].health.recent_error_rate = 0.8;
+        entries[1].health.last_error_at_ms = Some(1000);
+        let chosen = select_retry_candidate(
+            LoadBalancingMode::Balanced,
+            entries.iter().collect(),
+            None,
+            2000,
+            &config_without_probe(),
+            &HashMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            chosen.id, 2,
+            "low transient error rate must not hide an empty-turn degraded candidate"
+        );
+    }
+
+    #[test]
+    fn retry_health_prefers_recently_reliable_models_without_removing_all_capacity() {
+        let mut entries = [test_entry(1, 15, 0.0), test_entry(2, 10, 0.0)];
+        entries[0].health.recent_error_rate = 0.9;
+        entries[0].health.last_error_at_ms = Some(1000);
+        let mut candidates = entries.iter().collect();
+        retain_retry_healthy(&mut candidates, None, 2000);
+        assert_eq!(candidates.iter().map(|e| e.id).collect::<Vec<_>>(), vec![2]);
+        entries[1].health.recent_error_rate = 0.85;
+        entries[1].health.last_error_at_ms = Some(1000);
+        let mut candidates = entries.iter().collect();
+        retain_retry_healthy(&mut candidates, None, 2000);
+        assert_eq!(candidates.len(), 2);
+        let mut candidates = entries.iter().collect();
+        retain_retry_healthy(&mut candidates, None, 122_000);
+        assert_eq!(
+            candidates.len(),
+            2,
+            "old failures must not permanently starve accounts"
+        );
+    }
+
+    #[test]
+    fn retry_health_does_not_penalize_long_successful_streams() {
+        let mut entries = [test_entry(1, 15, 0.0), test_entry(2, 10, 0.0)];
+        entries[0].health.latency_ewma_ms = Some(300_000.0);
+        entries[0].in_flight_requests = 2;
+        let mut candidates = entries.iter().collect();
+        retain_retry_healthy(&mut candidates, None, 2000);
+        assert_eq!(candidates.len(), 2);
     }
 
     /// 整档劣化：同档位所有账号都被摘除时必须全部放行，否则请求会去排队，

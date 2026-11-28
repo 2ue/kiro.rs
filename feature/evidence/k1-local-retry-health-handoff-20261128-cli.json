@@ -1,0 +1,89 @@
+[
+  {
+    "name": "normal",
+    "passed": true,
+    "exitCode": 0,
+    "resultSubtype": "success",
+    "usage": {
+      "input_tokens": 56,
+      "cache_creation_input_tokens": 1429,
+      "cache_read_input_tokens": 0,
+      "output_tokens": 111,
+      "output_tokens_details": {
+        "thinking_tokens": 0
+      },
+      "server_tool_use": {
+        "web_search_requests": 0,
+        "web_fetch_requests": 0
+      },
+      "service_tier": "standard",
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 1429
+      },
+      "inference_geo": "",
+      "iterations": [],
+      "speed": "standard"
+    },
+    "thinking": false,
+    "events": 13
+  },
+  {
+    "name": "thinking",
+    "passed": true,
+    "exitCode": 0,
+    "resultSubtype": "success",
+    "usage": {
+      "input_tokens": 63,
+      "cache_creation_input_tokens": 3261,
+      "cache_read_input_tokens": 0,
+      "output_tokens": 64,
+      "output_tokens_details": {
+        "thinking_tokens": 10
+      },
+      "server_tool_use": {
+        "web_search_requests": 0,
+        "web_fetch_requests": 0
+      },
+      "service_tier": "standard",
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 3261
+      },
+      "inference_geo": "",
+      "iterations": [],
+      "speed": "standard"
+    },
+    "thinking": true,
+    "events": 21
+  },
+  {
+    "name": "tool",
+    "passed": true,
+    "exitCode": 0,
+    "resultSubtype": "success",
+    "usage": {
+      "input_tokens": 50,
+      "cache_creation_input_tokens": 2284,
+      "cache_read_input_tokens": 3384,
+      "output_tokens": 131,
+      "output_tokens_details": {
+        "thinking_tokens": 0
+      },
+      "server_tool_use": {
+        "web_search_requests": 0,
+        "web_fetch_requests": 0
+      },
+      "service_tier": "standard",
+      "cache_creation": {
+        "ephemeral_1h_input_tokens": 0,
+        "ephemeral_5m_input_tokens": 2284
+      },
+      "inference_geo": "",
+      "iterations": [],
+      "speed": "standard"
+    },
+    "thinking": false,
+    "events": 22
+  }
+]

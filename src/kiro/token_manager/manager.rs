@@ -6829,6 +6829,7 @@ impl MultiTokenManager {
         model: Option<&str>,
         excluded_ids: &HashSet<u64>,
         request_weight_units: u32,
+        admission: DispatchAdmission,
     ) -> Option<(u64, KiroCredentials)> {
         if let Err(err) = self.refresh_scheduler_state_from_redis() {
             tracing::warn!("选择凭据前同步 Redis 调度状态失败: {}", err);
@@ -6876,8 +6877,12 @@ impl MultiTokenManager {
                     )
             })
             .collect::<Vec<_>>();
+        let select = match admission {
+            DispatchAdmission::New => select_candidate,
+            DispatchAdmission::Retry => super::selection::select_retry_candidate,
+        };
         let mode = *self.load_balancing_mode.lock();
-        let selection = select_candidate(
+        let selection = select(
             mode,
             dispatchable,
             model,
@@ -7798,6 +7803,7 @@ impl MultiTokenManager {
                                     model,
                                     &excluded,
                                     request_weight_units,
+                                    admission,
                                 )
                             })
                             .or_else(|| {
@@ -7805,6 +7811,7 @@ impl MultiTokenManager {
                                     model,
                                     &local_excluded_ids,
                                     request_weight_units,
+                                    admission,
                                 )
                             });
 

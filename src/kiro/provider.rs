@@ -1391,6 +1391,100 @@ mod tests {
     };
     use crate::model::config::Config;
 
+    #[tokio::test]
+    async fn adaptive_handoff_requires_transient_failures_and_remaining_uncommitted_send() {
+        use crate::kiro::call_trace::KiroCredentialAttempt;
+        let budget = InferenceAttemptBudget::new(4);
+        budget.set_local_retry_handoff_after_failures(2);
+        let attempt = |id, kind: &str| {
+            KiroCredentialAttempt::new(
+                id,
+                id as u64,
+                None,
+                None,
+                "retry",
+                Some(kind),
+                None::<String>,
+                1,
+            )
+        };
+        let attempts = vec![attempt(0, "rate_limit"), attempt(1, "server_error")];
+        assert!(
+            KiroProvider::retry_handoff_error(Some(&budget), &attempts[..1])
+                .await
+                .is_none()
+        );
+        assert!(
+            KiroProvider::retry_handoff_error(Some(&budget), &attempts)
+                .await
+                .is_some()
+        );
+        let invalid = vec![attempt(0, "rate_limit"), attempt(1, "invalid_request")];
+        assert!(
+            KiroProvider::retry_handoff_error(Some(&budget), &invalid)
+                .await
+                .is_none()
+        );
+        budget.set_local_retry_handoff_after_failures(0);
+        assert!(
+            KiroProvider::retry_handoff_error(Some(&budget), &attempts)
+                .await
+                .is_none()
+        );
+        budget.set_local_retry_handoff_after_failures(2);
+        budget.mark_downstream_committed();
+        assert!(
+            KiroProvider::retry_handoff_error(Some(&budget), &attempts)
+                .await
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn adaptive_handoff_only_checks_capacity_after_failure_and_keeps_full_pool_local() {
+        use crate::kiro::call_trace::KiroCredentialAttempt;
+        let checks = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let budget = InferenceAttemptBudget::new(10);
+        let calls = checks.clone();
+        budget.configure_local_retry_handoff(
+            2,
+            Arc::new(move || {
+                calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                Box::pin(async { false })
+            }),
+        );
+        let attempts = vec![
+            KiroCredentialAttempt::new(
+                0,
+                1,
+                None,
+                None,
+                "retry",
+                Some("rate_limit"),
+                None::<String>,
+                1
+            );
+            2
+        ];
+        assert!(
+            KiroProvider::retry_handoff_error(Some(&budget), &[])
+                .await
+                .is_none()
+        );
+        assert!(
+            KiroProvider::retry_handoff_error(Some(&budget), &attempts[..1])
+                .await
+                .is_none()
+        );
+        assert_eq!(checks.load(std::sync::atomic::Ordering::Relaxed), 0);
+        assert!(
+            KiroProvider::retry_handoff_error(Some(&budget), &attempts)
+                .await
+                .is_none()
+        );
+        assert_eq!(checks.load(std::sync::atomic::Ordering::Relaxed), 1);
+    }
+
     #[test]
     fn upstream_capture_route_keeps_selected_route_and_effective_version() {
         let mut config = Config::default();
@@ -11444,6 +11538,64 @@ impl KiroProvider {
         }
     }
 
+    async fn retry_handoff_error(
+        budget: Option<&InferenceAttemptBudget>,
+        attempts: &[KiroCredentialAttempt],
+    ) -> Option<anyhow::Error> {
+        let budget = budget?;
+        let threshold = budget.local_retry_handoff_after_failures();
+        if threshold == 0 || budget.available_attempts(0) == 0 {
+            return None;
+        }
+        let failures = attempts
+            .iter()
+            .rev()
+            .take_while(|attempt| {
+                matches!(
+                    attempt.error_type.as_deref(),
+                    Some(
+                        "rate_limit"
+                            | "server_error"
+                            | "upstream_timeout"
+                            | "network_error"
+                            | "send_error"
+                            | "body_read_error"
+                            | "protocol_error"
+                    )
+                )
+            })
+            .count();
+        let deadline_spent = budget
+            .dispatch_remaining()
+            .is_some_and(|remaining| remaining.is_zero());
+        if (failures >= threshold as usize || (failures > 0 && deadline_spent))
+            && budget.local_retry_handoff_ready().await
+        {
+            Some(Self::traced_error(
+                "local transient retry handoff: external capacity ready",
+                attempts,
+            ))
+        } else {
+            None
+        }
+    }
+
+    async fn wait_before_retry(
+        attempt: usize,
+        budget: Option<&InferenceAttemptBudget>,
+        attempts: &[KiroCredentialAttempt],
+    ) -> anyhow::Result<()> {
+        if let Some(error) = Self::retry_handoff_error(budget, attempts).await {
+            return Err(error);
+        }
+        let delay = Self::retry_delay(attempt);
+        let delay = budget
+            .and_then(InferenceAttemptBudget::dispatch_remaining)
+            .map_or(delay, |remaining| delay.min(remaining));
+        sleep(delay).await;
+        Ok(())
+    }
+
     fn inference_attempt_rejected_error(
         rejection: InferenceAttemptRejection,
         attempts: &[KiroCredentialAttempt],
@@ -15551,6 +15703,18 @@ impl KiroProvider {
         let mut next_attempt: usize = 0;
         let mut total_send_attempts: usize = 0;
         while next_attempt < max_retries {
+            if let Some(error) =
+                Self::retry_handoff_error(inference_attempt_budget, &attempts).await
+            {
+                return Err(error);
+            }
+            if next_attempt > 0
+                && inference_attempt_budget
+                    .and_then(InferenceAttemptBudget::dispatch_remaining)
+                    .is_some_and(|remaining| remaining.is_zero())
+            {
+                break;
+            }
             let attempt = next_attempt;
             next_attempt += 1;
             if max_sends.is_some_and(|limit| total_send_attempts >= limit) {
@@ -15580,7 +15744,11 @@ impl KiroProvider {
                     model.as_deref(),
                     conversation_id.as_deref(),
                     &excluded_ids,
-                    acquire_mode,
+                    inference_attempt_budget
+                        .and_then(InferenceAttemptBudget::dispatch_remaining)
+                        .map_or(acquire_mode, |remaining| {
+                            acquire_mode.with_remaining_wait(remaining)
+                        }),
                     admission,
                     capacity_weight_units,
                     Some(auxiliary_attempt_budget.clone()),
@@ -16100,7 +16268,8 @@ impl KiroProvider {
                             request_id,
                         );
                         if identity_refreshed {
-                            sleep(Self::retry_delay(attempt)).await;
+                            Self::wait_before_retry(attempt, inference_attempt_budget, &attempts)
+                                .await?;
                             continue;
                         }
                         if let Some(last) = attempts.last_mut() {
@@ -16302,7 +16471,8 @@ impl KiroProvider {
                         );
                         if identity_refreshed {
                             last_error = Some(anyhow::anyhow!(message));
-                            sleep(Self::retry_delay(attempt)).await;
+                            Self::wait_before_retry(attempt, inference_attempt_budget, &attempts)
+                                .await?;
                             continue;
                         }
                         if let Some(last) = attempts.last_mut() {
@@ -16420,7 +16590,8 @@ impl KiroProvider {
                     can_retry &= retry_target_available;
                     last_error = Some(anyhow::anyhow!(message.clone()));
                     if can_retry {
-                        sleep(Self::retry_delay(attempt)).await;
+                        Self::wait_before_retry(attempt, inference_attempt_budget, &attempts)
+                            .await?;
                         continue;
                     }
                     if let Some(last) = attempts.last_mut() {
@@ -16510,7 +16681,8 @@ impl KiroProvider {
                     );
                     self.finish_attempt(&mut ctx);
                     if attempt + 1 < max_retries && retry_target_available {
-                        sleep(Self::retry_delay(attempt)).await;
+                        Self::wait_before_retry(attempt, inference_attempt_budget, &attempts)
+                            .await?;
                         continue;
                     }
                     if let Some(last) = attempts.last_mut() {
@@ -17319,7 +17491,8 @@ impl KiroProvider {
                     self.finish_attempt(&mut ctx);
                     if can_retry && retry_target_available {
                         last_error = Some(anyhow::anyhow!(message.clone()));
-                        sleep(Self::retry_delay(attempt)).await;
+                        Self::wait_before_retry(attempt, inference_attempt_budget, &attempts)
+                            .await?;
                         continue;
                     }
                     if let Some(last) = attempts.last_mut() {
@@ -18115,6 +18288,11 @@ impl KiroProvider {
                 }
                 can_retry &= retry_target_available;
                 self.finish_attempt(&mut ctx);
+                if let Some(error) =
+                    Self::retry_handoff_error(inference_attempt_budget, &attempts).await
+                {
+                    return Err(error);
+                }
                 if can_retry {
                     // 狂暴模式的核心诉求是「遇 429 立刻换号」，同一轮内不做任何等待；
                     // 只有跨轮次时才按配置的轮次间隔退避一次。
@@ -18125,7 +18303,8 @@ impl KiroProvider {
                     } else if !berserk_applies {
                         // 狂暴模式同轮内换号不退避（不同账号不共享配额）；
                         // 其余情况一律保留既有的指数退避。
-                        sleep(Self::retry_delay(attempt)).await;
+                        Self::wait_before_retry(attempt, inference_attempt_budget, &attempts)
+                            .await?;
                     }
                     continue;
                 }
@@ -18201,6 +18380,9 @@ impl KiroProvider {
             return Err(Self::traced_error(message, &attempts));
         }
 
+        if let Some(error) = Self::retry_handoff_error(inference_attempt_budget, &attempts).await {
+            return Err(error);
+        }
         // 所有重试都失败
         Self::log_attempt_chain(request_id, api_type, &attempts, "fail");
         let message = last_error.map(|err| err.to_string()).unwrap_or_else(|| {

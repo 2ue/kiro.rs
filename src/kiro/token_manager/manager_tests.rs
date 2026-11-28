@@ -16587,7 +16587,7 @@ fn redis_full_hint_keeps_a_credential_out_of_selection_until_a_slot_frees() {
     let no_exclusions = HashSet::new();
     let pick = |manager: &MultiTokenManager| {
         manager
-            .select_next_credential_excluding(None, &no_exclusions, 1)
+            .select_next_credential_excluding(None, &no_exclusions, 1, DispatchAdmission::New)
             .map(|(id, _)| id)
     };
     let first = pick(&manager).expect("an idle credential is selectable");

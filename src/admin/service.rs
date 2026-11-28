@@ -9320,6 +9320,9 @@ fn validate_external_pools_config(config: &ExternalPoolsConfig) -> Result<(), St
     if config.external_pool_retry_status_codes.len() > 100 {
         return Err("externalPoolRetryStatusCodes 不能超过 100 个".to_string());
     }
+    if !(1..=10).contains(&config.local_retry_handoff_after_failures) {
+        return Err("localRetryHandoffAfterFailures 必须在 1 到 10 之间".to_string());
+    }
     if config.external_pool_same_pool_retry_count > 10 {
         return Err("externalPoolSamePoolRetryCount 不能大于 10".to_string());
     }

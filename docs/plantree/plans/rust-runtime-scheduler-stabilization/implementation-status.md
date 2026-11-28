@@ -1,6 +1,6 @@
 # Implementation Status
 
-Last reviewed: 2026-11-11 Asia/Shanghai
+Last reviewed: 2026-11-28 Asia/Shanghai
 
 2026-11-23 completed follow-up: [账号模型白名单/黑名单及防风暴](topics/account-model-filter-modes.md)。三个分支已实现并发布；精确源码及全量检查见[发布证据](../../../../feature/evidence/account-model-filter-modes-20261123.md)。本项无剩余实现或发布 TODO。
 
@@ -13,6 +13,14 @@ Last reviewed: 2026-11-11 Asia/Shanghai
 - 最终本地门禁：价格 `24/24`、手动价格输入 `1/1`、schema guard `2/2`、隔离 PostgreSQL 迁移/持久化/schema `3/3`；默认和无默认特性 Rust 全量测试各 `3206 passed / 18 ignored`，`kiro_loadtest` 各 `31/31`。最后一轮告警修复后，价格、输入校验和 schema guard 定向测试重跑通过。
 - 固定 Rust `1.92.0` 的 Clippy 基线、格式检查、locked release build、UI build 和 release inventory 均通过。Claude CLI `2.1.280` 已连接本地候选服务，但请求收到 `401 Invalid API key`，所以没有可报告的真实模型调用结果。
 - 本轮启动的 `127.0.0.1:19023` 候选服务已退出；隔离 PostgreSQL 容器已移除。工作树中的 `ui/node_modules` 是既有未跟踪目录，不属于本次提交。
+
+## 当前执行：本地重试健康交接（2026-11-28）
+
+- Current Phase：现网只读取证、本地实现、旧行为复现、HTTP 54/54、CLI 3/3完成；15min持续负载23,664/23,664完成；原实例恢复、假进程清理完成。
+- Next Target：本地实现与验证完成，按后续指令发布 main 与 forced-main。
+- Active TODO：发布前检查、main → forced-main 合并、两个发布任务与镜像核验。
+- 约束：正常首发调度保持；17 机器不写入、不压测；仅 main → forced-main 合并与双分支发布。
+- 方案：[本地重试健康交接与共享等待预算](topics/local-retry-health-handoff.md)。
 
 ## 当前交接：端点/Region/版本生命周期（2026-11-11）
 

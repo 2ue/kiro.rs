@@ -175,6 +175,22 @@ impl AuxiliaryAttemptBudget {
     }
 }
 
+pub(crate) type RetryHandoffReadiness =
+    Arc<dyn Fn() -> futures::future::BoxFuture<'static, bool> + Send + Sync>;
+
+struct LocalRetryHandoffPolicy {
+    failures: u32,
+    readiness: RetryHandoffReadiness,
+}
+
+impl std::fmt::Debug for LocalRetryHandoffPolicy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LocalRetryHandoffPolicy")
+            .field("failures", &self.failures)
+            .finish_non_exhaustive()
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct InferenceAttemptBudget {
     /// 请求级发送上限。
@@ -192,6 +208,7 @@ pub(crate) struct InferenceAttemptBudget {
     auxiliary: Arc<AuxiliaryAttemptBudget>,
     started_at: Instant,
     dispatch_deadline: OnceLock<Instant>,
+    local_retry_handoff: Mutex<Option<LocalRetryHandoffPolicy>>,
     /// Request entry route (e.g. `/cc/v1/messages`) used to apply per-credential route
     /// rules on every local dispatch of this request, including stream retries and MCP calls.
     dispatch_route: OnceLock<String>,
@@ -231,6 +248,7 @@ impl InferenceAttemptBudget {
             auxiliary: Arc::new(AuxiliaryAttemptBudget::new(auxiliary_max_attempts)),
             started_at: Instant::now(),
             dispatch_deadline: OnceLock::new(),
+            local_retry_handoff: Mutex::new(None),
             dispatch_route: OnceLock::new(),
             empty_turn_credential_ids: Mutex::new(HashSet::new()),
             credential_dispatch_elapsed_ms: AtomicU64::new(0),
@@ -316,6 +334,41 @@ impl InferenceAttemptBudget {
     /// Local credentials later dispatches of this request should skip.
     pub(crate) fn empty_turn_credential_ids(&self) -> HashSet<u64> {
         self.empty_turn_credential_ids.lock().clone()
+    }
+
+    pub(crate) fn configure_local_retry_handoff(
+        &self,
+        failures: u32,
+        readiness: RetryHandoffReadiness,
+    ) {
+        *self.local_retry_handoff.lock() = (failures > 0).then_some(LocalRetryHandoffPolicy {
+            failures,
+            readiness,
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_local_retry_handoff_after_failures(&self, failures: u32) {
+        self.configure_local_retry_handoff(failures, Arc::new(|| Box::pin(async { true })));
+    }
+
+    pub(crate) fn local_retry_handoff_after_failures(&self) -> u32 {
+        self.local_retry_handoff
+            .lock()
+            .as_ref()
+            .map_or(0, |policy| policy.failures)
+    }
+
+    pub(crate) async fn local_retry_handoff_ready(&self) -> bool {
+        let readiness = self
+            .local_retry_handoff
+            .lock()
+            .as_ref()
+            .map(|policy| policy.readiness.clone());
+        match readiness {
+            Some(readiness) => readiness().await,
+            None => false,
+        }
     }
 
     pub(crate) fn dispatch_deadline(&self) -> Option<Instant> {

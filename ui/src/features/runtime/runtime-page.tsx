@@ -960,6 +960,17 @@ export function RuntimePage() {
                     onChange={setExternalPools('localPoolPreflightEnabled')}
                   />
                   <TogField
+                    label="连续失败提前转外部池"
+                    desc="本地连续瞬态失败达到阈值，且外部池可立即接流量时，提前交接剩余尝试；正常首发不变。"
+                    checked={draft.externalPools.localRetryHandoffEnabled}
+                    onChange={setExternalPools('localRetryHandoffEnabled')}
+                  />
+                  <label className="space-y-1.5 text-sm">
+                    <span className="text-muted-foreground">本地连续失败交接阈值</span>
+                    <Input type="number" min={1} max={10} value={draft.externalPools.localRetryHandoffAfterFailures}
+                      onChange={(event) => setExternalPools('localRetryHandoffAfterFailures')(Math.max(1, Math.min(10, Number(event.target.value) || 2)))} />
+                  </label>
+                  <TogField
                     label="外部池失败后本地救援"
                     desc="外部池作为兜底路径失败后，允许最后再尝试一次本地凭据；外部直连策略命中时不会启用该救援。"
                     checked={draft.externalPools.externalPoolLocalRescueEnabled}
