@@ -1,0 +1,16 @@
+{
+  "baseline": "ff4525f401d823ac8ec941ef003c687bd2bb8310",
+  "toolchain": "rustc 1.98.0",
+  "features": "no-default-features",
+  "commands": [
+    "cargo test --no-default-features --bin kiro-rs anthropic::",
+    "cargo test --no-default-features --bin kiro-rs external_pool::"
+  ],
+  "results": [
+    "test result: ok. 1361 passed; 0 failed; 3 ignored; 0 measured; 1876 filtered out; finished in 81.74s",
+    "test result: ok. 442 passed; 0 failed; 7 ignored; 0 measured; 2791 filtered out; finished in 10.37s"
+  ],
+  "scope": "empty-billing-final",
+  "fullRun": "earlier full run interrupted; not counted as pass",
+  "productionModified": false
+}

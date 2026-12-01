@@ -1914,6 +1914,9 @@ impl ExternalPoolFinalError {
 
 #[derive(Debug, Clone, Default)]
 struct ExternalUsageCapture {
+    delivery: crate::anthropic::response_delivery::Delivery,
+    delivery_tracked: bool,
+    enforce_delivery_billing: bool,
     request_input_tokens: Option<i32>,
     estimated_output_tokens: i32,
     downstream_stop_reason: Option<String>,
@@ -1935,6 +1938,113 @@ struct ExternalUsageCapture {
     upstream_response_model: Option<String>,
     debug_stream: ExternalUsageDebugStreamCapture,
     wire_debug: ExternalWireDebugCapture,
+}
+
+fn settle_external_non_stream_delivery(
+    mut projected: ProjectedNonStreamBody,
+) -> ProjectedNonStreamBody {
+    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&projected.body) else {
+        projected.usage_capture.delivery_tracked = true;
+        projected.usage_capture.reported = Some(crate::anthropic::response_delivery::zero_usage());
+        projected
+            .usage_capture
+            .raw
+            .get_or_insert_with(crate::anthropic::response_delivery::zero_usage);
+        return projected;
+    };
+    let delivery = crate::anthropic::response_delivery::Delivery::from_body(&value);
+    projected.usage_capture.delivery = delivery.clone();
+    projected.usage_capture.delivery_tracked = true;
+    projected
+        .usage_capture
+        .raw
+        .get_or_insert_with(crate::anthropic::response_delivery::zero_usage);
+    let abnormal = projected.usage_capture.downstream_stop_reason.as_deref() == Some("refusal");
+    if !delivery.has_answer() || abnormal {
+        let usage = delivery.settle(
+            projected
+                .usage_capture
+                .reported
+                .unwrap_or_else(crate::anthropic::response_delivery::zero_usage),
+            abnormal,
+        );
+        projected.usage_capture.reported = Some(usage);
+        for pointer in ["/usage", "/message/usage", "/data/usage", "/response/usage"] {
+            if let Some(target) = value.pointer_mut(pointer) {
+                *target = usage.to_anthropic_usage_json();
+            }
+        }
+        if let Ok(body) = serde_json::to_vec(&value) {
+            projected.body = Bytes::from(body);
+        }
+    }
+    projected
+}
+
+fn settle_external_sse_delivery(
+    output: &[u8],
+    capture: Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
+) -> Vec<u8> {
+    let Some(capture) = capture else {
+        return output.to_vec();
+    };
+    if !capture.lock().enforce_delivery_billing {
+        return output.to_vec();
+    }
+    let mut out = Vec::with_capacity(output.len());
+    let mut offset = 0;
+    while let Some((index, delimiter_len)) = find_sse_event_delimiter(&output[offset..]) {
+        let end = offset + index + delimiter_len;
+        let event = &output[offset..end];
+        if let Some(mut value) = external_sse_data_value(event) {
+            let mut state = capture.lock();
+            state.delivery.observe_value(&value);
+            state.delivery_tracked = true;
+            let abnormal = state.stream_error_message.is_some()
+                || state.downstream_stop_reason.as_deref() == Some("refusal");
+            if value["type"] == "error" && state.delivery.has_answer() {
+                let usage = state.delivery.partial_usage();
+                state.reported = Some(usage);
+                let settlement = json!({"type":"message_delta","delta":{},"usage":usage.to_anthropic_usage_json()});
+                out.extend(format!("event: message_delta\ndata: {settlement}\n\n").as_bytes());
+            }
+            let initial = value["type"] == "message_start";
+            if initial || !state.delivery.has_answer() || abnormal {
+                let usage = if initial {
+                    crate::anthropic::response_delivery::zero_usage()
+                } else {
+                    state.delivery.partial_usage()
+                };
+                let mut changed = false;
+                for pointer in [
+                    "/usage",
+                    "/message/usage",
+                    "/delta/usage",
+                    "/response/usage",
+                ] {
+                    if let Some(target) = value.pointer_mut(pointer) {
+                        *target = usage.to_anthropic_usage_json();
+                        changed = true;
+                    }
+                }
+                if changed && !initial {
+                    state.reported = Some(usage);
+                }
+                if changed {
+                    out.extend(rewrite_external_sse_data_value(event, &value));
+                } else {
+                    out.extend(event);
+                }
+            } else {
+                out.extend(event);
+            }
+        } else {
+            out.extend(event);
+        }
+        offset = end;
+    }
+    out.extend(&output[offset..]);
+    out
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -7557,6 +7667,7 @@ impl ExternalPoolManager {
                 .then(|| Duration::from_secs(config.external_pool_stream_idle_timeout_secs));
             let stream_usage_projection = projection_context.clone();
             let usage_capture = Arc::new(SyncMutex::new(ExternalUsageCapture {
+                enforce_delivery_billing: true,
                 stream_response_mode: Some(stream_plan.response_mode),
                 zero_usage_repair: zero_usage_repair::ZeroUsageRepairContext::for_attempt(
                     route,
@@ -8062,6 +8173,7 @@ impl ExternalPoolManager {
                     outbound_model.clone(),
                 ));
             }
+            let projected = settle_external_non_stream_delivery(projected);
             let downstream_stop_reason = projected.usage_capture.downstream_stop_reason.clone();
             let billing = external_pool_billing_from_capture(route, pool, projected.usage_capture);
             let mut builder = Response::builder().status(status);
@@ -10238,13 +10350,17 @@ impl ExternalPoolManager {
                 .filter(|tokens| *tokens > 0)
                 .unwrap_or_else(|| estimated_external_request_input_tokens(route, None))
         };
-        let usage = billing
-            .as_ref()
-            .filter(|_| status == UsageRecordStatus::Success)
-            .map(|billing| billing.reported_usage);
+        let usage = billing.as_ref().map(|billing| billing.reported_usage);
         let input_tokens = request_input_tokens;
-        let standard_usage =
-            external_standard_usage_for_status(status, request_input_tokens, usage);
+        let standard_usage = external_standard_usage_for_status(
+            if billing.is_some() {
+                UsageRecordStatus::Success
+            } else {
+                status
+            },
+            request_input_tokens,
+            usage,
+        );
         let compat_input_tokens = standard_usage.input_tokens;
         let billable_input_tokens = standard_usage.billable_input_tokens;
         let output_tokens = standard_usage.output_tokens;
@@ -10254,17 +10370,14 @@ impl ExternalPoolManager {
         let cache_creation_1h_input_tokens = standard_usage.cache_creation_1h_input_tokens;
         let pricing_available = billing
             .as_ref()
-            .filter(|_| status == UsageRecordStatus::Success)
             .is_some_and(|billing| billing.pricing_available);
         let estimated_cost_usd = billing
             .as_ref()
-            .filter(|_| status == UsageRecordStatus::Success)
             .filter(|billing| billing.pricing_available)
             .map(|billing| billing.billable_cost_usd)
             .unwrap_or(0.0);
         let pricing_model = billing
             .as_ref()
-            .filter(|_| status == UsageRecordStatus::Success)
             .and_then(|billing| billing.pricing_model.clone());
         let usage_source = external_record_usage_source(billing.as_ref(), usage.is_some());
         let duration_ms = route.started_at.elapsed().as_millis() as u64;
@@ -10292,10 +10405,7 @@ impl ExternalPoolManager {
             credential_label: None,
             status,
             usage_source,
-            raw_usage: billing
-                .as_ref()
-                .filter(|_| status == UsageRecordStatus::Success)
-                .map(|billing| billing.raw_usage),
+            raw_usage: billing.as_ref().map(|billing| billing.raw_usage),
             total_input_tokens: input_tokens,
             compat_input_tokens,
             billable_input_tokens,
@@ -10485,6 +10595,22 @@ fn record_external_stream_end(
 }
 
 impl ExternalStreamUsageGuard {
+    fn partial_billing(&self) -> Option<ExternalPoolBilling> {
+        let capture = self.usage_capture.as_ref()?;
+        let mut snapshot = capture.lock().clone();
+        if !snapshot.delivery_tracked {
+            return None;
+        }
+        snapshot.reported = Some(snapshot.delivery.partial_usage());
+        snapshot.raw = snapshot
+            .raw
+            .or(Some(crate::anthropic::response_delivery::zero_usage()));
+        snapshot
+            .stream_error_message
+            .get_or_insert_with(|| "partial_delivery".to_string());
+        external_pool_billing_from_capture(&self.route, &self.pool, snapshot)
+    }
+
     fn upstream_response_model(&self) -> Option<String> {
         self.usage_capture
             .as_ref()
@@ -10537,6 +10663,10 @@ impl ExternalStreamUsageGuard {
         if self.completed {
             return;
         }
+        if let Some(capture) = &self.usage_capture {
+            capture.lock().delivery_tracked = true;
+        }
+
         let stream_error_message = self
             .usage_capture
             .as_ref()
@@ -10606,7 +10736,7 @@ impl ExternalStreamUsageGuard {
                         .as_ref()
                         .and_then(|capture| capture.lock().raw_upstream_error.clone()),
                 },
-                None,
+                self.partial_billing(),
                 None,
                 self.upstream_response_model(),
             );
@@ -10749,7 +10879,7 @@ impl ExternalStreamUsageGuard {
                 )),
                 raw_upstream_error: None,
             },
-            None,
+            self.partial_billing(),
             None,
             self.upstream_response_model(),
         );
@@ -10814,7 +10944,7 @@ impl ExternalStreamUsageGuard {
                 public_error: None,
                 raw_upstream_error: None,
             },
-            None,
+            self.partial_billing(),
             None,
             self.upstream_response_model(),
         );
@@ -15866,6 +15996,7 @@ fn process_sse_event_with_plan_and_transcript(
         capture.lock().upstream_response_model.get_or_insert(model);
     }
     let output = model_rewrite.rewritten.unwrap_or(output);
+    let output = settle_external_sse_delivery(&output, capture);
     record_external_wire_debug_sse_bytes(
         &output,
         capture,
@@ -16994,6 +17125,15 @@ fn external_pool_billing_from_capture(
         .raw_usage_source
         .select(legacy_raw, capture.upstream_usage.snapshot());
     let reported = capture.reported.or(capture.raw).unwrap_or(raw);
+    let reported = if capture.delivery_tracked {
+        capture.delivery.settle(
+            reported,
+            capture.stream_error_message.is_some()
+                || capture.downstream_stop_reason.as_deref() == Some("refusal"),
+        )
+    } else {
+        reported
+    };
     let shaped = capture
         .shaped
         .or(capture.reported)
@@ -17011,6 +17151,14 @@ fn external_pool_billing_from_capture(
         reported,
         capture.projected,
     );
+    if capture.delivery_tracked
+        && (!capture.delivery.has_answer()
+            || capture.stream_error_message.is_some()
+            || capture.downstream_stop_reason.as_deref() == Some("refusal"))
+    {
+        billing.cost_floor_applied = false;
+        billing.cost_floor_delta_usd = 0.0;
+    }
     billing.stream_response_mode = stream_response_mode;
     billing.usage_estimated = capture.usage_estimated;
     billing.usage_estimate_reason = capture.usage_estimate_reason;
@@ -17059,7 +17207,15 @@ fn external_pool_billing_from_stream_estimate(
         Some(estimated.request_input_tokens),
         (raw, raw_cost_usage),
         estimated.shaped,
-        estimated.reported,
+        if capture.delivery_tracked {
+            capture.delivery.settle(
+                estimated.reported,
+                capture.stream_error_message.is_some()
+                    || capture.downstream_stop_reason.as_deref() == Some("refusal"),
+            )
+        } else {
+            estimated.reported
+        },
         estimated.projected,
     );
     billing.stream_response_mode = capture

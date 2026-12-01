@@ -23479,3 +23479,57 @@ async fn model_filter_rejected_bursts_have_no_capacity_io_or_cache_reload_fanout
     assert_eq!(manager.redis.external_pool_hot_path_round_trips(), 0);
     postgres.drop_test_schema().await.unwrap();
 }
+
+#[test]
+fn empty_delivery_non_stream_overrides_cache_cost_and_thinking_usage() {
+    let body = Bytes::from_static(br#"{"type":"message","content":[{"type":"thinking","thinking":"plan"},{"type":"text","text":" "}],"stop_reason":"refusal","usage":{"input_tokens":900,"cache_creation_input_tokens":100,"output_tokens":73}}"#);
+    let processed = settle_external_non_stream_delivery(maybe_project_non_stream_usage(body, None));
+    let value: serde_json::Value = serde_json::from_slice(&processed.body).unwrap();
+    assert_eq!(value["usage"]["input_tokens"], 0);
+    assert_eq!(value["usage"]["output_tokens"], 0);
+    assert_eq!(value["usage"]["cache_creation_input_tokens"], 0);
+    assert!(processed.usage_capture.raw.unwrap().input_tokens > 0);
+}
+
+#[test]
+fn external_partial_refusal_bills_only_delivered_text_after_projection() {
+    let body = Bytes::from_static(br#"{"type":"message","content":[{"type":"text","text":"abcd"}],"stop_reason":"refusal","usage":{"input_tokens":900,"output_tokens":900}}"#);
+    let processed = settle_external_non_stream_delivery(maybe_project_non_stream_usage(body, None));
+    let value: serde_json::Value = serde_json::from_slice(&processed.body).unwrap();
+    assert_eq!(value["usage"]["input_tokens"], 0);
+    assert_eq!(value["usage"]["output_tokens"], 1);
+}
+
+#[test]
+fn external_sse_provisional_usage_zero_and_partial_settlement_cannot_be_reinflated() {
+    let capture = Arc::new(SyncMutex::new(ExternalUsageCapture {
+        enforce_delivery_billing: true,
+        ..Default::default()
+    }));
+    let start = b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":900,\"output_tokens\":0}}}\n\n";
+    let out = settle_external_sse_delivery(start, Some(&capture));
+    let value = external_sse_data_value(&out).unwrap();
+    assert_eq!(value["message"]["usage"]["input_tokens"], 0);
+    settle_external_sse_delivery(b"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"abcd\"}}\n\n", Some(&capture));
+    capture.lock().downstream_stop_reason = Some("refusal".into());
+    let out = settle_external_sse_delivery(b"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"},\"usage\":{\"input_tokens\":900,\"output_tokens\":999}}\n\n", Some(&capture));
+    let value = external_sse_data_value(&out).unwrap();
+    assert_eq!(value["usage"]["output_tokens"], 1);
+    assert_eq!(value["usage"]["input_tokens"], 0);
+}
+
+#[test]
+fn empty_delivery_billing_keeps_raw_cost_diagnostic_but_billable_cost_zero() {
+    let route = test_route("claude-opus-4-6");
+    let pool = test_pool("http://pool.example.com", false);
+    let body = Bytes::from_static(br#"{"type":"message","content":[],"stop_reason":"refusal","usage":{"input_tokens":900,"cache_read_input_tokens":500,"output_tokens":0}}"#);
+    let processed = settle_external_non_stream_delivery(maybe_project_non_stream_usage(body, None));
+    let billing =
+        external_pool_billing_from_capture(&route, &pool, processed.usage_capture).unwrap();
+    assert_eq!(billing.reported_usage.billable_input_tokens, 0);
+    assert_eq!(billing.reported_usage.cache_read_input_tokens, 0);
+    assert_eq!(billing.billable_cost_usd, 0.0);
+    assert_eq!(billing.reported_cost_usd, 0.0);
+    assert_eq!(billing.raw_usage.input_tokens, 900);
+    assert!(!billing.cost_floor_applied);
+}

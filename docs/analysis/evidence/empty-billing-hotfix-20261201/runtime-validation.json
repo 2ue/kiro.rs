@@ -1,0 +1,201 @@
+{
+  "direct": [
+    {
+      "mode": "empty",
+      "stream": false,
+      "status": 200,
+      "requestId": "req_01hxZKvtSLsSvufynjybdP3N",
+      "usage": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "output_tokens_details": null,
+        "server_tool_use": null
+      }
+    },
+    {
+      "mode": "partial",
+      "stream": false,
+      "status": 200,
+      "requestId": "req_01sjjudDtZgw8wvFFzLTzdZM",
+      "usage": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 0,
+        "output_tokens": 1,
+        "output_tokens_details": null,
+        "server_tool_use": null
+      }
+    },
+    {
+      "mode": "normal",
+      "stream": false,
+      "status": 200,
+      "requestId": "req_01A6cJacVF3TTXpbN45uocN4",
+      "usage": {
+        "input_tokens": 900,
+        "cache_creation_input_tokens": 100,
+        "cache_read_input_tokens": 500,
+        "output_tokens": 999
+      }
+    },
+    {
+      "mode": "empty",
+      "stream": true,
+      "status": 200,
+      "requestId": "req_01KVCjkTk71uFs7dGVqrh4De",
+      "usage": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "output_tokens_details": null,
+        "server_tool_use": null
+      }
+    },
+    {
+      "mode": "partial",
+      "stream": true,
+      "status": 200,
+      "requestId": "req_01hKd6thHapBVXJAye3N5AN4",
+      "usage": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 0,
+        "output_tokens": 1,
+        "output_tokens_details": null,
+        "server_tool_use": null
+      }
+    },
+    {
+      "mode": "normal",
+      "stream": true,
+      "status": 200,
+      "requestId": "req_01XQn9SnPJ9viKjKCHEBWCnd",
+      "usage": {
+        "input_tokens": 900,
+        "cache_creation_input_tokens": 100,
+        "cache_read_input_tokens": 500,
+        "output_tokens": 999
+      }
+    }
+  ],
+  "cli": [
+    {
+      "mode": "normal",
+      "returncode": 0,
+      "durationMs": 9996,
+      "resultTypes": [
+        "success"
+      ],
+      "resultUsage": [
+        {
+          "input_tokens": 900,
+          "cache_creation_input_tokens": 100,
+          "cache_read_input_tokens": 500,
+          "output_tokens": 999,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 0,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "",
+          "iterations": [],
+          "speed": "standard"
+        }
+      ],
+      "hasNormalAnswer": true,
+      "hasPartialAnswer": false,
+      "safeguardsVisible": false
+    },
+    {
+      "mode": "empty",
+      "returncode": 1,
+      "durationMs": 12531,
+      "resultTypes": [
+        "success"
+      ],
+      "resultUsage": [
+        {
+          "input_tokens": 0,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 0,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "",
+          "iterations": [],
+          "speed": "standard"
+        }
+      ],
+      "hasNormalAnswer": false,
+      "hasPartialAnswer": false,
+      "safeguardsVisible": false
+    },
+    {
+      "mode": "partial",
+      "returncode": 1,
+      "durationMs": 12801,
+      "resultTypes": [
+        "success"
+      ],
+      "resultUsage": [
+        {
+          "input_tokens": 0,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "output_tokens": 1,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 0,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "",
+          "iterations": [],
+          "speed": "standard"
+        }
+      ],
+      "hasNormalAnswer": false,
+      "hasPartialAnswer": true,
+      "safeguardsVisible": false
+    }
+  ],
+  "burst": {
+    "requests": 12,
+    "passed": 12,
+    "concurrency": 2,
+    "durationMs": 350
+  },
+  "success": true,
+  "initialBurst": {
+    "concurrency": 8,
+    "result": "existing ingress 429; not counted as pass"
+  },
+  "upstream": "controlled local HTTP fixture; real Claude CLI 2.1.280",
+  "binarySha256": "04508b464ccfc82f8cc7585a9135c881c2f7a29ba68e1cb1bc0b8c16d9fc91ab"
+}

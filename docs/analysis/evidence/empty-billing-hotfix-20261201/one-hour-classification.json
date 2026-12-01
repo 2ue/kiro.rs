@@ -1,0 +1,295 @@
+{
+  "window": {
+    "end": "2026-12-01T10:54:00+00:00",
+    "start": "2026-12-01T09:54:00+00:00"
+  },
+  "total": 22486,
+  "limit": 60000,
+  "limitReached": false,
+  "rows": [
+    {
+      "scenario": "tool_turn_not_empty",
+      "status": "success",
+      "stopReason": "tool_use",
+      "requests": 6787,
+      "zeroOutput": 0,
+      "withCost": 6787,
+      "estimatedCostSum": 2253.9103184600053,
+      "first": "2026-12-01T09:54:00.625216+00:00",
+      "last": "2026-12-01T10:53:58.236529+00:00",
+      "source": "local_inferred_tool_use"
+    },
+    {
+      "scenario": "other_success",
+      "status": "success",
+      "stopReason": "end_turn",
+      "requests": 5426,
+      "zeroOutput": 0,
+      "withCost": 5426,
+      "estimatedCostSum": 406.4202661999965,
+      "first": "2026-12-01T09:54:00.276415+00:00",
+      "last": "2026-12-01T10:53:58.970808+00:00",
+      "source": "local_inferred_end_turn"
+    },
+    {
+      "scenario": "other_success",
+      "status": "success",
+      "stopReason": "end_turn",
+      "requests": 4689,
+      "zeroOutput": 0,
+      "withCost": 4689,
+      "estimatedCostSum": 180.52748653000066,
+      "first": "2026-12-01T09:54:02.306866+00:00",
+      "last": "2026-12-01T10:53:59.710708+00:00",
+      "source": null
+    },
+    {
+      "scenario": "refusal_zero_reported_output",
+      "status": "success",
+      "stopReason": "refusal",
+      "requests": 3117,
+      "zeroOutput": 3117,
+      "withCost": 3117,
+      "estimatedCostSum": 392.32230368499893,
+      "first": "2026-12-01T09:54:01.410398+00:00",
+      "last": "2026-12-01T10:53:59.598821+00:00",
+      "source": "upstream_content_filtered"
+    },
+    {
+      "scenario": "refusal_zero_reported_output",
+      "status": "success",
+      "stopReason": "refusal",
+      "requests": 1021,
+      "zeroOutput": 1021,
+      "withCost": 1021,
+      "estimatedCostSum": 12.308799674999966,
+      "first": "2026-12-01T09:54:05.967006+00:00",
+      "last": "2026-12-01T10:53:59.392116+00:00",
+      "source": null
+    },
+    {
+      "scenario": "other_success",
+      "status": "success",
+      "stopReason": "stop_sequence",
+      "requests": 990,
+      "zeroOutput": 0,
+      "withCost": 990,
+      "estimatedCostSum": 225.60462332,
+      "first": "2026-12-01T09:54:05.444601+00:00",
+      "last": "2026-12-01T10:53:59.795033+00:00",
+      "source": null
+    },
+    {
+      "scenario": "other_error",
+      "status": "error",
+      "stopReason": null,
+      "requests": 253,
+      "zeroOutput": 253,
+      "withCost": 0,
+      "estimatedCostSum": 0,
+      "first": "2026-12-01T09:54:31.599117+00:00",
+      "last": "2026-12-01T10:52:34.152837+00:00",
+      "source": null
+    },
+    {
+      "scenario": "tool_turn_not_empty",
+      "status": "success",
+      "stopReason": "tool_use",
+      "requests": 112,
+      "zeroOutput": 0,
+      "withCost": 112,
+      "estimatedCostSum": 6.250501625000001,
+      "first": "2026-12-01T09:54:05.792305+00:00",
+      "last": "2026-12-01T10:45:39.890063+00:00",
+      "source": null
+    },
+    {
+      "scenario": "other_success",
+      "status": "success",
+      "stopReason": "end_turn",
+      "requests": 37,
+      "zeroOutput": 0,
+      "withCost": 37,
+      "estimatedCostSum": 0.7135442699999999,
+      "first": "2026-12-01T09:55:07.484164+00:00",
+      "last": "2026-12-01T10:53:44.216197+00:00",
+      "source": "local_inferred_tool_use"
+    },
+    {
+      "scenario": "other_success",
+      "status": "success",
+      "stopReason": "end_turn",
+      "requests": 15,
+      "zeroOutput": 0,
+      "withCost": 15,
+      "estimatedCostSum": 11.5918484,
+      "first": "2026-12-01T09:55:23.154931+00:00",
+      "last": "2026-12-01T10:51:51.489497+00:00",
+      "source": "local_explicit_stop_reason"
+    },
+    {
+      "scenario": "client_disconnected",
+      "status": "client_dropped",
+      "stopReason": null,
+      "requests": 11,
+      "zeroOutput": 11,
+      "withCost": 0,
+      "estimatedCostSum": 0,
+      "first": "2026-12-01T09:58:09.956235+00:00",
+      "last": "2026-12-01T10:44:34.576211+00:00",
+      "source": null
+    },
+    {
+      "scenario": "other_error",
+      "status": "stream_error",
+      "stopReason": null,
+      "requests": 10,
+      "zeroOutput": 10,
+      "withCost": 0,
+      "estimatedCostSum": 0,
+      "first": "2026-12-01T09:54:06.884005+00:00",
+      "last": "2026-12-01T10:39:15.928869+00:00",
+      "source": null
+    },
+    {
+      "scenario": "other_success",
+      "status": "success",
+      "stopReason": "stop_sequence",
+      "requests": 10,
+      "zeroOutput": 0,
+      "withCost": 10,
+      "estimatedCostSum": 0.6671384,
+      "first": "2026-12-01T10:22:09.836587+00:00",
+      "last": "2026-12-01T10:24:09.6016+00:00",
+      "source": "local_inferred_end_turn"
+    },
+    {
+      "scenario": "refusal_positive_reported_output",
+      "status": "success",
+      "stopReason": "refusal",
+      "requests": 7,
+      "zeroOutput": 0,
+      "withCost": 7,
+      "estimatedCostSum": 7.3166398,
+      "first": "2026-12-01T10:01:55.745745+00:00",
+      "last": "2026-12-01T10:53:17.43866+00:00",
+      "source": "upstream_content_filtered"
+    },
+    {
+      "scenario": "refusal_positive_reported_output",
+      "status": "success",
+      "stopReason": "refusal",
+      "requests": 1,
+      "zeroOutput": 0,
+      "withCost": 1,
+      "estimatedCostSum": 0.079286,
+      "first": "2026-12-01T10:12:36.203167+00:00",
+      "last": "2026-12-01T10:12:36.203167+00:00",
+      "source": null
+    },
+    {
+      "kind": "error",
+      "status": "error",
+      "type": "api_error",
+      "message": "upstream_failure class=invalid_request upstream_status=400 public_status=400 body_bytes=166 retry_after_secs=unknown content_type=other reason=model_invalid_bad_request",
+      "count": 120,
+      "sampleRequestId": "req_011YTaTdZ9cH31a3bnY7Rez1"
+    },
+    {
+      "kind": "error",
+      "status": "error",
+      "type": "api_error",
+      "message": "upstream_failure class=invalid_request upstream_status=400 public_status=400 body_bytes=104 retry_after_secs=unknown content_type=json reason=model_invalid_bad_request",
+      "count": 92,
+      "sampleRequestId": "req_0118L4PYBCqAS3B38JeZTXje"
+    },
+    {
+      "kind": "error",
+      "status": "error",
+      "type": "api_error",
+      "message": "upstream_failure class=invalid_request upstream_status=400 public_status=400 body_bytes=159 retry_after_secs=unknown content_type=other reason=CONTENT_LENGTH_EXCEEDS_THRESHOLD",
+      "count": 20,
+      "sampleRequestId": "req_011qoriwPaiKpkfoKVzNhQuR"
+    },
+    {
+      "kind": "error",
+      "status": "error",
+      "type": "request_rejection",
+      "message": "request rejected before upstream dispatch",
+      "count": 12,
+      "sampleRequestId": "req_014knYzErbJroQ9gycxvpi31"
+    },
+    {
+      "kind": "error",
+      "status": "client_dropped",
+      "type": "client_dropped",
+      "message": "downstream client dropped before upstream stream completed",
+      "count": 11,
+      "sampleRequestId": "req_01bE7CuFSSiAKotNhdYQNjr6"
+    },
+    {
+      "kind": "error",
+      "status": "stream_error",
+      "type": "api_error",
+      "message": "{\"message\":\"Improperly formed request.\"}",
+      "count": 6,
+      "sampleRequestId": "req_012VX2awymFArDW2YLin1W4H"
+    },
+    {
+      "kind": "error",
+      "status": "stream_error",
+      "type": "api_error",
+      "message": "upstream stream read error: error decoding response body",
+      "count": 3,
+      "sampleRequestId": "req_019kpqAWyYD5c25zgxsXpXTe"
+    },
+    {
+      "kind": "error",
+      "status": "error",
+      "type": "api_error",
+      "message": "upstream_failure class=invalid_request upstream_status=400 public_status=400 body_bytes=134 retry_after_secs=unknown content_type=other reason=malformed_request",
+      "count": 3,
+      "sampleRequestId": "req_01hrr6YKVDBAKF4xzKJtZjV4"
+    },
+    {
+      "kind": "error",
+      "status": "error",
+      "type": "api_error",
+      "message": "upstream_failure class=invalid_request upstream_status=400 public_status=400 body_bytes=97 retry_after_secs=unknown content_type=json reason=CONTENT_LENGTH_EXCEEDS_THRESHOLD",
+      "count": 2,
+      "sampleRequestId": "req_019Wcdcmp9Nqs86BmTibQ8Wb"
+    },
+    {
+      "kind": "error",
+      "status": "error",
+      "type": "api_error",
+      "message": "upstream_failure class=quota_exhausted upstream_status=402 public_status=402 body_bytes=74 retry_after_secs=unknown content_type=json reason=api_quota_exhausted",
+      "count": 2,
+      "sampleRequestId": "req_01G1QTU6KpqgUhaiybiSnQ7C"
+    },
+    {
+      "kind": "error",
+      "status": "stream_error",
+      "type": "api_error",
+      "message": "{\"message\":\"Encountered unexpectedly high load when processing the request, please try again.\",\"reason\":\"MODEL_TEMPORARILY_UNAVAILABLE\"}",
+      "count": 1,
+      "sampleRequestId": "req_01d1CRYCYQDxbMPe6ZGoGrLN"
+    },
+    {
+      "kind": "error",
+      "status": "error",
+      "type": "api_error",
+      "message": "upstream_failure class=invalid_request upstream_status=400 public_status=400 body_bytes=257 retry_after_secs=unknown content_type=other reason=bad_request",
+      "count": 1,
+      "sampleRequestId": "req_011ciqJ4AEd5Sbnw7wbKkZfr"
+    },
+    {
+      "kind": "error",
+      "status": "error",
+      "type": "api_error",
+      "message": "upstream_failure class=auth_error upstream_status=403 public_status=403 body_bytes=119 retry_after_secs=unknown content_type=other reason=api_auth_error",
+      "count": 1,
+      "sampleRequestId": "req_01oFJHH3LuT39PgXo7AWPfKL"
+    }
+  ]
+}

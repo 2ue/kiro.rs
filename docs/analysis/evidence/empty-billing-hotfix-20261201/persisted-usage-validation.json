@@ -1,0 +1,80 @@
+[
+  {
+    "id": "req_01hxZKvtSLsSvufynjybdP3N",
+    "status": "success",
+    "downstreamStopReason": "refusal",
+    "billableInputTokens": 0,
+    "cacheCreationInputTokens": 0,
+    "cacheReadInputTokens": 0,
+    "outputTokens": 0,
+    "estimatedCostUsd": 0.0,
+    "originalCostUsd": 0.01821,
+    "mode": "empty",
+    "stream": false
+  },
+  {
+    "id": "req_01sjjudDtZgw8wvFFzLTzdZM",
+    "status": "success",
+    "downstreamStopReason": "refusal",
+    "billableInputTokens": 0,
+    "cacheCreationInputTokens": 0,
+    "cacheReadInputTokens": 0,
+    "outputTokens": 1,
+    "estimatedCostUsd": 1.5e-05,
+    "originalCostUsd": 0.01821,
+    "mode": "partial",
+    "stream": false
+  },
+  {
+    "id": "req_01A6cJacVF3TTXpbN45uocN4",
+    "status": "success",
+    "downstreamStopReason": "end_turn",
+    "billableInputTokens": 1000,
+    "cacheCreationInputTokens": 100,
+    "cacheReadInputTokens": 500,
+    "outputTokens": 999,
+    "estimatedCostUsd": 0.01821,
+    "originalCostUsd": 0.01821,
+    "mode": "normal",
+    "stream": false
+  },
+  {
+    "id": "req_01KVCjkTk71uFs7dGVqrh4De",
+    "status": "success",
+    "downstreamStopReason": "refusal",
+    "billableInputTokens": 0,
+    "cacheCreationInputTokens": 0,
+    "cacheReadInputTokens": 0,
+    "outputTokens": 0,
+    "estimatedCostUsd": 0.0,
+    "originalCostUsd": 0.01821,
+    "mode": "empty",
+    "stream": true
+  },
+  {
+    "id": "req_01hKd6thHapBVXJAye3N5AN4",
+    "status": "success",
+    "downstreamStopReason": "refusal",
+    "billableInputTokens": 0,
+    "cacheCreationInputTokens": 0,
+    "cacheReadInputTokens": 0,
+    "outputTokens": 1,
+    "estimatedCostUsd": 1.5e-05,
+    "originalCostUsd": 0.01821,
+    "mode": "partial",
+    "stream": true
+  },
+  {
+    "id": "req_01XQn9SnPJ9viKjKCHEBWCnd",
+    "status": "success",
+    "downstreamStopReason": "end_turn",
+    "billableInputTokens": 1000,
+    "cacheCreationInputTokens": 100,
+    "cacheReadInputTokens": 500,
+    "outputTokens": 999,
+    "estimatedCostUsd": 0.01821,
+    "originalCostUsd": 0.01821,
+    "mode": "normal",
+    "stream": true
+  }
+]

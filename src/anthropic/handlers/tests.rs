@@ -3938,6 +3938,8 @@ enum HandlerEventStreamFault {
     UsageOnlyEveryAttempt,
     /// Every attempt: an empty assistantResponseEvent with messageStatus=COMPLETED plus usage.
     CompletedWithoutContentEveryAttempt,
+    ZeroOutputRefusal,
+    PartialOutputRefusal,
     /// Several blank assistant frames, then real text and COMPLETED. Must not count as empty.
     BlankFramesThenText,
     /// Only heartbeat events for about 2.5 seconds, then real text and COMPLETED.
@@ -4410,6 +4412,18 @@ async fn handler_eventstream_fault_upstream(
         }
         HandlerEventStreamFault::CompletedWithoutContentEveryAttempt => {
             handler_eventstream_bytes_response(handler_eventstream_completed_without_content_body())
+        }
+        HandlerEventStreamFault::ZeroOutputRefusal
+        | HandlerEventStreamFault::PartialOutputRefusal => {
+            let mut body = Vec::new();
+            if matches!(state.fault, HandlerEventStreamFault::PartialOutputRefusal) {
+                body.extend(eventstream_test_frame(
+                    "assistantResponseEvent",
+                    json!({"content":"abcd"}),
+                ));
+            }
+            body.extend(eventstream_test_frame("metadataEvent", json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER","explanation":"fixture refusal"}}, "tokenUsage":{"uncachedInputTokens":1000,"outputTokens":900,"cacheWriteInputTokens":500}})));
+            handler_eventstream_bytes_response(body)
         }
         HandlerEventStreamFault::BlankFramesThenText => {
             handler_eventstream_bytes_response(handler_eventstream_blank_frames_then_text_body())
@@ -5962,7 +5976,7 @@ fn usage_numbers(value: &serde_json::Value) -> Vec<i64> {
 
 /// 59138 2026-11-09：流式空回里有 190 次超过 15 秒保留期，先发了 200 和带输入估算的
 /// message_start，接入方可能据此计费。开关打开（默认）时这个 message_start 的 usage 全为 0；
-/// 关掉时保持原来的输入估算。
+/// 计费不变量优先，旧开关关闭也不再发送可收费的输入估算。
 async fn run_hold_expired_empty_turn_message_start_carries_no_usage() {
     for zero_usage in [true, false] {
         let upstream = HandlerEventStreamFaultUpstream::start(
@@ -5996,17 +6010,10 @@ async fn run_hold_expired_empty_turn_message_start_carries_no_usage() {
         let usage = message_start_usage(&body);
         let numbers = usage_numbers(&usage);
         assert!(!numbers.is_empty(), "usage keeps its fields: {usage}");
-        if zero_usage {
-            assert!(
-                numbers.iter().all(|value| *value == 0),
-                "no non-zero usage reaches the client: {usage}"
-            );
-        } else {
-            assert!(
-                usage["input_tokens"].as_i64().unwrap_or(0) > 0,
-                "switch off keeps the previous input estimate: {usage}"
-            );
-        }
+        assert!(
+            numbers.iter().all(|value| *value == 0),
+            "empty delivery is always unbillable: {usage}"
+        );
         // The local record of the failed turn is unaffected.
         let record = usage_record_for_request(&usage_recorder, &request_id);
         assert_ne!(record.status, UsageRecordStatus::Success);
@@ -10795,6 +10802,8 @@ fn reported_usage_rewrite_shapes_high_cache_downstream_usage() {
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::new(),
     };
     let usage = CacheUsage {
@@ -10911,6 +10920,8 @@ fn unreported_kiro_rs_tool_usage_caps_standard_cache_fields_only_for_local_cache
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::new(),
     };
     let usage = CacheUsage {
@@ -11018,6 +11029,8 @@ fn upstream_metadata_raw_usage_is_shaped_by_high_cache_reported_usage() {
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::new(),
     };
     let raw_usage = CacheUsage {
@@ -11128,6 +11141,8 @@ fn cc_local_prompt_cache_stream_reported_usage_caps_prod_like_input() {
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::new(),
     };
     let credential_usage =
@@ -11253,6 +11268,8 @@ fn success_usage_record_uses_raw_usage_for_actual_input_diagnostic() {
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::new(),
     };
     let credential_usage = usage_context.attach_credential(Some(9), None, false, false, Vec::new());
@@ -11359,6 +11376,8 @@ fn kiro_rs_tool_local_prompt_cache_uses_strategy_usage_without_legacy_reported_u
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::new(),
     };
 
@@ -11495,6 +11514,8 @@ fn local_latency_trace_records_markers_without_changing_first_output_semantics()
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::new(),
     };
 
@@ -11843,6 +11864,8 @@ fn path_overrides_independently_control_reported_usage_fields() {
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::new(),
     };
     let cc_context = RequestUsageContext {
@@ -12029,6 +12052,8 @@ fn creation_control_preserves_reported_usage_input_policy() {
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::new(),
     };
     let credential_usage = usage_context.attach_credential(Some(1), None, false, false, Vec::new());
@@ -12133,6 +12158,8 @@ fn provider_error_hint_extracts_credential_for_failure_records() {
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::new(),
     };
     usage_context
@@ -12228,6 +12255,8 @@ fn failure_usage_record_keeps_large_request_estimate_out_of_standard_fields() {
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::new(),
     };
 
@@ -13092,6 +13121,8 @@ fn local_prompt_cache_updates_even_when_context_tokens_are_estimated() {
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::new(),
     }
     .attach_credential(Some(1), None, false, false, Vec::new());
@@ -13209,6 +13240,8 @@ fn high_cache_zero_metadata_fallback_updates_local_prompt_cache() {
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::new(),
     }
     .attach_credential(Some(1), None, false, false, Vec::new());
@@ -17407,6 +17440,8 @@ fn stable_segment_usage_context(policy: StableSegmentCachePolicy) -> RequestUsag
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::new(),
     }
 }
@@ -19176,4 +19211,35 @@ fn return_request_model_switch_controls_whether_external_client_model_is_kept() 
         response_client_model(&features, Some("claude-fable-5-2".to_string())),
         None
     );
+}
+
+#[test]
+fn refusal_delivery_billing_end_to_end_stream_and_non_stream() {
+    run_handler_fixture_on_large_stack_thread("refusal-delivery-billing", || async {
+        for stream in [true, false] {
+            for partial in [false, true] {
+                let fault = if partial {
+                    HandlerEventStreamFault::PartialOutputRefusal
+                } else {
+                    HandlerEventStreamFault::ZeroOutputRefusal
+                };
+                let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+                let (app, recorder) = handler_eventstream_fault_router(&upstream.base_url);
+                let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+                assert!(body.contains("refusal"), "{body}");
+                assert_eq!(upstream.hits(), 1);
+                let record = usage_record_for_request(&recorder, &request_id);
+                assert_eq!(record.billable_input_tokens, 0);
+                assert_eq!(record.cache_creation_input_tokens, 0);
+                assert_eq!(record.cache_read_input_tokens, 0);
+                if partial {
+                    assert_eq!(record.output_tokens, 1);
+                } else {
+                    assert_eq!(record.output_tokens, 0);
+                    assert_eq!(record.estimated_cost_usd, 0.0);
+                }
+            }
+        }
+    });
 }
