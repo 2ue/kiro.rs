@@ -1,3 +1,5 @@
+import { storage } from '@/lib/storage'
+import { readInventoryProgress, type InventoryProgress } from '@/lib/inventory-progress'
 import { api } from '@/api/http'
 import type {
   InventoryActionResponse,
@@ -128,4 +130,27 @@ export async function previewMoveToInventory(payload: MoveToInventoryRequest): P
 export async function moveToInventory(payload: MoveToInventoryRequest): Promise<MoveToInventoryResponse> {
   const { data } = await api.post<MoveToInventoryResponse>('/credentials/move-to-inventory', payload, { timeout: 600_000 })
   return data
+}
+
+async function inventoryProgressRequest<T>(path: string, payload: unknown, onProgress: (progress: InventoryProgress) => void): Promise<T> {
+  const response = await fetch(`/api/admin/${path}?progress=true`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': storage.getApiKey() || '' },
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) window.dispatchEvent(new CustomEvent('kiro-admin-auth-failed'))
+    const error = await response.json().catch(() => null)
+    throw new Error(error?.error?.message || error?.message || `库存操作失败（${response.status}）`)
+  }
+  if (!response.body) throw new Error('未收到库存操作进度')
+  return readInventoryProgress<T>(response.body, onProgress)
+}
+
+export function importInventoryWithProgress(payload: InventoryImportRequest, onProgress: (progress: InventoryProgress) => void) {
+  return inventoryProgressRequest<InventoryImportResponse>('inventory/import', payload, onProgress)
+}
+
+export function moveToInventoryWithProgress(payload: MoveToInventoryRequest, onProgress: (progress: InventoryProgress) => void) {
+  return inventoryProgressRequest<MoveToInventoryResponse>('credentials/move-to-inventory', payload, onProgress)
 }

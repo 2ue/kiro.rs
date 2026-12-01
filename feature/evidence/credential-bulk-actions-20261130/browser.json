@@ -1,0 +1,36 @@
+[
+  {
+    "case": "visible_real_import_progress_and_escape_lock",
+    "ok": true,
+    "completed": 0,
+    "total": 2
+  },
+  {
+    "case": "progress_updates_before_final_result",
+    "ok": true,
+    "completed": 1,
+    "total": 2
+  },
+  {
+    "case": "progress_final_result",
+    "ok": true,
+    "completed": 2,
+    "total": 2
+  },
+  {
+    "case": "independent_batch_action_buttons",
+    "ok": true
+  },
+  {
+    "case": "batch_disable_click_flow",
+    "ok": true
+  },
+  {
+    "case": "batch_enable_click_flow",
+    "ok": true
+  },
+  {
+    "case": "enabled_batch_delete_click_flow_without_disable_prompt",
+    "ok": true
+  }
+]

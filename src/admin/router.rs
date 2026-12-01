@@ -69,7 +69,7 @@ use super::{
 /// - `GET /credentials-paged` - 分页获取凭据状态
 /// - `POST /credentials` - 添加新凭据
 /// - `DELETE /credentials/:id` - 删除凭据
-/// - `POST /credentials/batch-delete` - 按 ID 批量删除已禁用凭据
+/// - `POST /credentials/batch-delete` - 按 ID 批量删除凭据
 /// - `POST /credentials/:id/disabled` - 设置凭据禁用状态
 /// - `POST /credentials/:id/priority` - 设置凭据优先级
 /// - `POST /credentials/:id/reset` - 重置失败计数
@@ -446,13 +446,18 @@ pub fn create_admin_router(state: AdminState) -> Router {
 /// Account, proxy and usage lists are large, repetitive JSON; gzip cuts what a slow link has to
 /// carry by most of it. Applied only when the client sends `Accept-Encoding: gzip`; capture
 /// downloads are already zip archives and pass through as they are.
-fn admin_compression_layer() -> CompressionLayer<And<DefaultPredicate, NotForContentType>> {
+fn admin_compression_layer()
+-> CompressionLayer<And<And<DefaultPredicate, NotForContentType>, NotForContentType>> {
     CompressionLayer::new()
         .gzip(true)
         .no_br()
         .no_deflate()
         .no_zstd()
-        .compress_when(DefaultPredicate::new().and(NotForContentType::const_new("application/zip")))
+        .compress_when(
+            DefaultPredicate::new()
+                .and(NotForContentType::const_new("application/zip"))
+                .and(NotForContentType::const_new("application/x-ndjson")),
+        )
 }
 
 #[cfg(test)]
@@ -483,6 +488,16 @@ mod tests {
                     (
                         [(header::CONTENT_TYPE, "application/zip")],
                         vec![b'z'; 4096],
+                    )
+                        .into_response()
+                }),
+            )
+            .route(
+                "/progress",
+                get(|| async {
+                    (
+                        [(header::CONTENT_TYPE, "application/x-ndjson")],
+                        "{\"type\":\"progress\"}\n".repeat(200),
                     )
                         .into_response()
                 }),
@@ -523,6 +538,12 @@ mod tests {
     #[tokio::test]
     async fn responses_stay_plain_without_accept_encoding() {
         let response = get_with("/json", None).await;
+        assert!(response.headers().get(header::CONTENT_ENCODING).is_none());
+    }
+
+    #[tokio::test]
+    async fn progress_is_not_buffered_by_compression() {
+        let response = get_with("/progress", Some("gzip")).await;
         assert!(response.headers().get(header::CONTENT_ENCODING).is_none());
     }
 

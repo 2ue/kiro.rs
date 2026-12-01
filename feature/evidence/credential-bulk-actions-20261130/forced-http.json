@@ -1,0 +1,71 @@
+{
+  "run_id": "bulk-forced-ui-1796050176",
+  "branch": "forced-ui",
+  "cases": [
+    {
+      "case": "preflight",
+      "ok": true,
+      "port": 19023,
+      "binary_sha256": "8f164bc2e00de74a809e73d84fac9fe247d41439ff25de31dd7a4e694f76e382",
+      "database": "kiro_thinking_budget_20260901",
+      "original_pid": 20070
+    },
+    {
+      "case": "independent_batch_disable_enable_dedup_missing",
+      "ok": true
+    },
+    {
+      "case": "enabled_single_delete",
+      "ok": true
+    },
+    {
+      "case": "mixed_enabled_disabled_batch_delete_without_disable_first",
+      "ok": true
+    },
+    {
+      "case": "explicit_mixed_state_move_preview_and_stream",
+      "ok": true,
+      "progress_events": 3
+    },
+    {
+      "case": "all_disabled_json_action_keeps_enabled_pool_account",
+      "ok": true
+    },
+    {
+      "case": "inventory_stream_true_success_skip_failure_counts",
+      "ok": true
+    },
+    {
+      "case": "stream_validation_error_is_not_success",
+      "ok": true
+    },
+    {
+      "case": "legacy_import_json_compatibility",
+      "ok": true
+    },
+    {
+      "case": "slow_check_first_progress_and_10s_heartbeat",
+      "ok": true,
+      "first_progress_s": 0.007,
+      "heartbeat_s": 10.009,
+      "total_s": 12.215
+    },
+    {
+      "case": "client_disconnect_does_not_replay_or_abort_authorized_batch",
+      "ok": true
+    }
+  ],
+  "cleanup": {
+    "ok": true
+  },
+  "restored_binary": "/tmp/kiro-k1-baseline-20261128/kiro-rs",
+  "restored_counts": [
+    0,
+    0
+  ],
+  "resources_start": {
+    "rss_kib": 32832,
+    "fd": 40
+  },
+  "runtime_restored": true
+}

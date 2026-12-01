@@ -2471,6 +2471,35 @@ fn initial_in_flight_lease_id(redis_enabled: bool) -> u64 {
     namespace.saturating_mul(LOCAL_REDIS_LEASE_COUNTER_SPACE)
 }
 
+struct CredentialRemovalGuard<'a> {
+    manager: &'a MultiTokenManager,
+    id: u64,
+}
+
+impl Drop for CredentialRemovalGuard<'_> {
+    fn drop(&mut self) {
+        let should_unblock = {
+            let mut entries = self.manager.entries.lock();
+            entries
+                .iter_mut()
+                .find(|entry| entry.id == self.id)
+                .is_some_and(|entry| {
+                    entry.removal_in_progress = false;
+                    !entry.disabled
+                })
+        };
+        if should_unblock {
+            if let Err(error) = self
+                .manager
+                .clear_scheduler_dispatch_block_for_credential(self.id)
+            {
+                tracing::warn!(credential_id = self.id, %error, "failed to release temporary removal dispatch block");
+            }
+            self.manager.notify_dispatch_state_changed();
+        }
+    }
+}
+
 impl MultiTokenManager {
     /// 创建多凭据 Token 管理器
     ///
@@ -2621,6 +2650,7 @@ impl MultiTokenManager {
                     runtime_generation: 0,
                     runtime_persistence_degraded: false,
                     runtime_persistence_quarantined: false,
+                    removal_in_progress: false,
                     disabled: cred.disabled, // 从配置文件读取 disabled 状态
                     disabled_reason: if cred.disabled {
                         Some(DisabledReason::Manual)
@@ -5320,7 +5350,7 @@ impl MultiTokenManager {
             // The credential may have been selected immediately before an Admin disable. Do not
             // create a new lease after the disable becomes visible locally; an already-created
             // lease is intentionally allowed to drain through its guard.
-            if entry.disabled {
+            if entry.disabled || entry.removal_in_progress {
                 return false;
             }
             let mut lease_weight_units =
@@ -5376,7 +5406,7 @@ impl MultiTokenManager {
         // Re-check the flag after candidate selection and before reserving local capacity. This
         // closes the small race where disable happens while a request is waiting for the Redis
         // lease confirmation path.
-        if entry.disabled {
+        if entry.disabled || entry.removal_in_progress {
             return false;
         }
         let locally_owned_credential_in_flight = entry
@@ -10829,6 +10859,7 @@ impl MultiTokenManager {
                 runtime_generation: 0,
                 runtime_persistence_degraded: false,
                 runtime_persistence_quarantined: false,
+                removal_in_progress: false,
                 success_count: 0,
                 total_selection_count: 0,
                 last_used_at: None,
@@ -15735,6 +15766,7 @@ impl MultiTokenManager {
                 runtime_generation: persisted_state.map_or(0, |state| state.generation),
                 runtime_persistence_degraded: false,
                 runtime_persistence_quarantined: false,
+                removal_in_progress: false,
                 disabled: persisted_disabled,
                 disabled_reason: persisted_reason,
                 account_quota_blocked: false,
@@ -15833,28 +15865,13 @@ impl MultiTokenManager {
         Ok(())
     }
 
-    /// 删除凭据（Admin API）
-    ///
-    /// # 前置条件
-    /// - 凭据必须已禁用（disabled = true）
-    ///
-    /// # 行为
-    /// 1. 验证凭据存在
-    /// 2. 验证凭据已禁用
-    /// 3. 从 entries 移除
-    /// 4. 如果删除的是当前凭据，切换到优先级最高的可用凭据
-    /// 5. 如果删除后没有凭据，将 current_id 重置为 0
-    /// 6. 软删除 PgSQL 中的凭据行并清理运行态
-    ///
-    /// # 返回
-    /// - `Ok(())` - 删除成功
-    /// - `Err(_)` - 凭据不存在、未禁用或持久化失败
+    /// Deletes enabled or disabled credentials after active leases and refreshes have drained.
     pub fn delete_credential(&self, id: u64) -> anyhow::Result<()> {
         self.delete_credential_after_keeping(id, |_| Ok(()))
             .map_err(KeepThenDeleteError::into_error)
     }
 
-    /// Deletes a disabled credential after `keep` stored its latest copy somewhere else (the
+    /// Deletes a credential after `keep` stored its latest copy somewhere else (the
     /// account inventory). `keep` runs after the same checks as a plain delete and while the
     /// token refresh gate is held, so the copy has the refresh token that is being deleted and no
     /// refresh can rotate it in between. Nothing is deleted when `keep` fails; when the delete
@@ -15865,18 +15882,22 @@ impl MultiTokenManager {
         keep: impl FnOnce(&KiroCredentials) -> anyhow::Result<T>,
     ) -> Result<T, KeepThenDeleteError<T>> {
         {
-            let entries = self.entries.lock();
-            let entry = entries.iter().find(|e| e.id == id).ok_or_else(|| {
-                KeepThenDeleteError::NotKept(anyhow::anyhow!("凭据不存在: {}", id))
-            })?;
-
-            if !entry.disabled {
+            let mut entries = self.entries.lock();
+            let entry = entries
+                .iter_mut()
+                .find(|entry| entry.id == id)
+                .ok_or_else(|| {
+                    KeepThenDeleteError::NotKept(anyhow::anyhow!("凭据不存在: {}", id))
+                })?;
+            if entry.removal_in_progress {
                 return Err(KeepThenDeleteError::NotKept(anyhow::anyhow!(
-                    "只能删除已禁用的凭据（请先禁用凭据 #{}）",
+                    "账号 #{} 正在删除或移入库存，请稍后重试",
                     id
                 )));
             }
+            entry.removal_in_progress = true;
         }
+        let _removal_guard = CredentialRemovalGuard { manager: self, id };
 
         self.set_scheduler_dispatch_block_for_credential(id)
             .map_err(KeepThenDeleteError::NotKept)?;

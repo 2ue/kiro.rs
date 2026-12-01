@@ -1,3 +1,5 @@
+import type { InventoryProgress } from '@/lib/inventory-progress'
+import { InventoryProgressPanel } from './inventory-progress'
 import { useEffect, useMemo, useState } from 'react'
 import { Check, Download, FileUp, Pencil, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
@@ -55,6 +57,7 @@ export function namedGroups(groups: InventoryGroupItem[] | undefined): string[] 
 // ============================================================================
 
 export function InventoryImportModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const [progress, setProgress] = useState<InventoryProgress | null>(null)
   const [text, setText] = useState('')
   const [authRegion, setAuthRegion] = useState('us-east-1')
   const [apiRegion, setApiRegion] = useState('us-east-1')
@@ -72,7 +75,7 @@ export function InventoryImportModal({ open, onClose }: { open: boolean; onClose
 
   useEffect(() => {
     if (!open) {
-      setText(''); setResult(null); setError(''); setSource(''); setGroup('')
+      setProgress(null); setText(''); setResult(null); setError(''); setSource(''); setGroup('')
       setProxy(initialProxyAssignment('single')); setCheck(true); setImportProxy(false)
     }
   }, [open])
@@ -116,7 +119,8 @@ export function InventoryImportModal({ open, onClose }: { open: boolean; onClose
     const proxyError = validateProxyAssignmentValue(proxy, { requireSingle: true })
     if (proxyError) { setError(proxyError); return }
     try {
-      const response = await importInventory.mutateAsync({
+      setProgress({ total: parsed.length, completed: 0, success: 0, skipped: 0, failed: 0, currentIndex: 1, phase: 'importing' })
+      const response = await importInventory.mutateAsync({ onProgress: setProgress, payload: {
         credentials: parsed,
         check,
         source: source.trim() || undefined,
@@ -128,7 +132,7 @@ export function InventoryImportModal({ open, onClose }: { open: boolean; onClose
           ...(proxy.mode === 'round_robin' ? { proxyResourceIds: proxy.resourceIds.map(Number) } : {}),
           ...(proxy.mode === 'direct_url' ? { proxyUrl: proxy.url.trim(), proxyUsername: proxy.username || undefined, proxyPassword: proxy.password || undefined } : {}),
         },
-      })
+      } })
       setResult(response)
       toast.success(`入库 ${response.imported}，跳过 ${response.skipped}，失败 ${response.failed}`)
     } catch (e) {
@@ -139,13 +143,14 @@ export function InventoryImportModal({ open, onClose }: { open: boolean; onClose
   return (
     <ModalShell
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!importInventory.isPending) onClose() }}
       title="导入到库存"
       description="库存账号不参与调度，只做保管和自动续期。优先级、并发等调度参数在推送到账号池时再选。"
       width="max-w-5xl"
+      pinned={progress && <InventoryProgressPanel progress={progress} running={importInventory.isPending} />}
       footer={result ? (
         <>
-          <Button variant="outline" onClick={() => setResult(null)}>继续导入</Button>
+          <Button variant="outline" onClick={() => { setResult(null); setProgress(null) }}>继续导入</Button>
           <Button onClick={onClose}>完成</Button>
         </>
       ) : (
@@ -157,6 +162,7 @@ export function InventoryImportModal({ open, onClose }: { open: boolean; onClose
         </>
       )}
     >
+      <fieldset disabled={importInventory.isPending} className="contents">
       {result ? (
         <div className="space-y-3 text-sm">
           <div className="flex flex-wrap gap-2">
@@ -242,6 +248,7 @@ export function InventoryImportModal({ open, onClose }: { open: boolean; onClose
           {error && <Callout tone="error">{error}</Callout>}
         </div>
       )}
+      </fieldset>
     </ModalShell>
   )
 }

@@ -14,6 +14,7 @@ pub(super) fn credential_is_usable_for_model(
     tiers: &SubscriptionModelLists,
 ) -> bool {
     !entry.disabled
+        && !entry.removal_in_progress
         && !entry.account_quota_blocked
         && entry
             .credentials
