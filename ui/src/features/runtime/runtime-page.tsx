@@ -34,6 +34,7 @@ import {
 import { extractErrorMessage } from '@/lib/utils'
 import {
   defaultImageProcessing,
+  defaultEmptyResponsePolicy,
   defaultBodyConversion,
   defaultExternalPoolsConfig,
   defaultMissingMaxTokens,
@@ -71,8 +72,8 @@ import {
 } from '@/hooks/use-credentials'
 import { useModelCapabilities } from '@/hooks/use-usage'
 import { knownRoutes } from '@/features/prompt-injection/injection-model'
-import type { KiroAgentModeStrategy, LoadBalancingMode, ModelMappingConfig, PayloadGuardMode, RuntimeConfig } from '@/types/api'
 import { ForcedModelMappingSection } from './forced-model-mapping-section'
+import type { EmptyResponseScenario, EmptyResponseRule, EmptyResponseAction, EmptyResponsePolicy, KiroAgentModeStrategy, LoadBalancingMode, ModelMappingConfig, PayloadGuardMode, RuntimeConfig } from '@/types/api'
 import { VersionEndpointSection } from './version-endpoint-section'
 import {
   normalizeDefinedCacheRoute,
@@ -227,6 +228,47 @@ function TogField({
   )
 }
 
+const emptyResponseScenarios: Array<[EmptyResponseScenario, string]> = [
+  ['usage_only', '仅 usage / metadata'], ['no_frames', '没有任何事件帧'],
+  ['empty_body', '响应体为空'], ['incomplete_body', '响应体截断'],
+  ['missing_completion', '流式缺少完成信号'], ['non_stream_missing_completion', '非流式缺少完成信号'], ['incomplete_tool', '工具参数不完整'],
+  ['read_error', '读取失败'], ['idle_timeout', '流式静默超时'],
+  ['first_output_timeout', '首输出超时'], ['filtered_output', '过滤后无输出'],
+  ['model_access_restricted', '账号无模型访问资格'], ['content_refusal', '内容分类拒答'],
+]
+function EmptyResponsePolicyFields({ value, budget, onChange }: { value: EmptyResponsePolicy; budget: number; onChange: (v: EmptyResponsePolicy) => void }) {
+  const update = (scenario: EmptyResponseScenario, rule: EmptyResponseRule | undefined) => {
+    const scenarios = { ...value.scenarios }
+    if (rule) scenarios[scenario] = rule
+    onChange({ ...value, scenarios })
+  }
+  return <div className="space-y-4 md:col-span-2 rounded-xl border p-4">
+    <TogField label="本地 Kiro 空回恢复" desc="关闭时本地 Kiro 空回恢复停止，按错误终态结束；内容拒答保留原终态。外部池沿用其独立首输出策略。已输出正文、思考或有效工具，或协议已开始提交时，禁止整轮重放；允许空回也不会计费。" checked={value.enabled} onChange={(enabled) => onChange({ ...value, enabled })} />
+    {emptyResponseScenarios.map(([scenario, label]) => {
+      const rule = value.scenarios[scenario] ?? defaultEmptyResponsePolicy().scenarios[scenario]!
+      const base: EmptyResponseRule = rule
+      return <div key={scenario} className="grid gap-3 border-t pt-3 md:grid-cols-4">
+        <div className="space-y-1"><div className="text-sm font-semibold">{label}</div>
+          <Select disabled={!value.enabled} value={rule.action} onValueChange={(action) => update(scenario, { ...base, action: action as EmptyResponseAction })}>
+            <SelectTrigger size="sm"><SelectValue /></SelectTrigger><SelectContent>
+              {scenario !== 'content_refusal' && <SelectItem value="retry">重试</SelectItem>}
+              <SelectItem value="return_empty">允许空回</SelectItem><SelectItem value="error">返回错误</SelectItem>
+            </SelectContent></Select>
+        </div>
+        <NumField label="额外重试次数" suffix="次" desc="0 = 只首发；2 = 最多三次，仍受请求总预算约束。" min={0} max={99} value={base.maxRetries} disabled={!value.enabled || rule?.action !== 'retry'} onChange={(maxRetries) => update(scenario, { ...base, maxRetries })} />
+        <TogField label="强制换号" desc="硬排除失败账号，Fast、优先级和会话粘滞都不能选回。" checked={base.forceDifferentCredential} disabled={!value.enabled || rule?.action !== 'retry'} onChange={(forceDifferentCredential) => update(scenario, { ...base, forceDifferentCredential })} />
+        <div className="space-y-1"><div className="text-sm font-semibold">次数耗尽</div>
+          <Select disabled={!value.enabled || rule?.action !== 'retry'} value={base.onExhausted} onValueChange={(onExhausted) => update(scenario, { ...base, onExhausted: onExhausted as 'return_empty' | 'error' })}>
+            <SelectTrigger size="sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="error">返回错误</SelectItem><SelectItem value="return_empty">允许空回</SelectItem></SelectContent>
+          </Select>
+        </div>
+        <div className="md:col-span-4 text-xs leading-5 text-muted-foreground">生效：{!value.enabled ? '主开关关闭' : rule.action === 'retry' ? `最多 ${Math.min(rule.maxRetries + 1, budget)} 次发送；${rule.forceDifferentCredential ? '强制换号' : '不强制换号'}` : rule.action === 'error' ? '返回错误' : '允许实际零输出终态'}。限制：请求总预算 {budget} 次；已提交任何协议字节、实际输出、路由/模型不匹配、额度/RPM/并发不足会阻止重试。</div>
+      </div>
+    })}
+    <div className="text-xs leading-5 text-muted-foreground">内容拒答保留原终态。账号资格限制与内容分类独立处理；模型、路由、额度、RPM、并发限制始终有效。允许空回只作用于实际零输出；部分已输出后失败按实际输出计费。</div>
+  </div>
+}
+
 function TwoCol({ children }: { children: ReactNode }) {
   return <div className="grid gap-4 md:grid-cols-2">{children}</div>
 }
@@ -300,6 +342,7 @@ function StartupProxySection({ config }: { config: RuntimeConfig }) {
 function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
   const next: RuntimeConfig = {
     ...draft,
+    emptyResponsePolicy: { enabled: draft.emptyResponsePolicy.enabled, scenarios: Object.fromEntries(Object.entries(draft.emptyResponsePolicy.scenarios).map(([key, rule]) => [key, { ...rule, maxRetries: toWhole(rule!.maxRetries, 0, 99) }])) },
     credentialRpm: toWhole(draft.credentialRpm),
     requestAdmission: {
       rpm: toWhole(draft.requestAdmission.rpm, 0, 1_000_000),
@@ -552,6 +595,7 @@ export function RuntimePage() {
         kiroEndpointFallbackOrder: (config.data.kiroEndpointFallbackOrder ?? []).filter((name) => SUPPORTED_OAUTH_ENDPOINT_FALLBACKS.has(name)),
         imageProcessing: normalizeImageProcessing(config.data.imageProcessing ?? defaultImageProcessing()),
         bodyConversion,
+        emptyResponsePolicy: config.data.emptyResponsePolicy ?? defaultEmptyResponsePolicy(),
         promptInjection: normalizePromptInjection(config.data.promptInjection),
         routeFeatures: normalizeRouteFeatures(config.data.routeFeatures),
         missingMaxTokens: normalizeMissingMaxTokens(config.data.missingMaxTokens ?? defaultMissingMaxTokens()),
@@ -906,9 +950,8 @@ export function RuntimePage() {
                 <NumField label="流式保活间隔" desc="上游暂时没有新内容时，每隔多久向客户端发一次保活心跳，防止客户端或中间代理因空闲断开；默认 5 秒。" value={draft.streamKeepaliveIntervalSecs} min={1} max={300} suffix="秒" onChange={set('streamKeepaliveIntervalSecs')} />
                 <NumField label="首输出前静默保留" desc="上游还没有输出时，最多多少秒内不向客户端写入，以便失败时无感换号；超过后开始下发并保活，不再换号。0 表示一直保留到首个输出；默认 15 秒。" value={draft.streamPreOutputHoldSecs} min={0} max={60} suffix="秒" onChange={set('streamPreOutputHoldSecs')} />
                 <NumField label="首输出等待上限" desc="上游返回响应头后最多等待多少秒出现首个内容；超时断开上游并释放账号，未写入时换号重试，已写入时返回过载错误让客户端重试。0 表示关闭（默认）。开启时应大于慢模型的首输出耗时，建议不低于 300 秒。" value={draft.streamFirstOutputTimeoutSecs} min={0} max={3600} suffix="秒" onChange={set('streamFirstOutputTimeoutSecs')} />
-                <TogField label="首输出前流式换号" desc="仅在还没向客户端发送任何 SSE 事件前生效；已输出 message_start、文本或工具调用后不会重试。" checked={draft.kiroUpstreamStreamRetryEnabled} onChange={set('kiroUpstreamStreamRetryEnabled')} />
-                <NumField label="首输出前普通错误最多尝试" desc="包含第一次调用；默认 6。流式和非流式共用，覆盖首输出前的流读取错误、静默或首输出超时、2xx 错误事件和 EventStream 不完整。实际次数还受下方推理发送硬上限约束。" value={draft.kiroUpstreamStreamRetryMaxAttempts} min={1} max={100} suffix="次" disabled={!draft.kiroUpstreamStreamRetryEnabled} onChange={set('kiroUpstreamStreamRetryMaxAttempts')} />
-                <NumField label="usage-only 最多尝试" desc="只有 usage/metadata、没有 assistant、reasoning 或 tool 输出时的独立上限，包含第一次调用；默认 2。设置为 1 可关闭空回换号，实际次数仍受推理发送硬上限约束。" value={draft.kiroUpstreamUsageOnlyRetryMaxAttempts} min={1} max={100} suffix="次" disabled={!draft.kiroUpstreamStreamRetryEnabled} onChange={set('kiroUpstreamUsageOnlyRetryMaxAttempts')} />
+                <TogField label="非空回通用协议错误重试" desc="仅控制未归类为空回的上游状态/协议错误；空回恢复统一在「冷却与空回策略」配置。" checked={draft.kiroUpstreamStreamRetryEnabled} onChange={set('kiroUpstreamStreamRetryEnabled')} />
+                <NumField label="首输出前普通错误最多尝试" desc="仅用于未归类为空回的通用状态/协议错误，包含第一次；空回场景使用统一策略次数。" value={draft.kiroUpstreamStreamRetryMaxAttempts} min={1} max={100} suffix="次" disabled={!draft.kiroUpstreamStreamRetryEnabled} onChange={set('kiroUpstreamStreamRetryMaxAttempts')} />
                 <NumField label="单请求推理发送硬上限" desc="本地换号、首输出前重试、请求体重试、外部池故障转移和本地救援共享；默认 4，与账号数量无关。" value={draft.inferenceUpstreamMaxAttempts} min={1} max={10} suffix="次" onChange={set('inferenceUpstreamMaxAttempts')} />
                 <NumField label="单请求辅助发送硬上限" desc="Token 刷新与企业 Profile 探测共享；默认 2，与账号数量无关，不计入推理发送次数。" value={draft.auxiliaryUpstreamMaxAttempts} min={1} max={10} suffix="次" onChange={set('auxiliaryUpstreamMaxAttempts')} />
                 <NumField label="单实例辅助并发上限" desc="限制同时进行的 Token 刷新、Profile 探测和模型目录请求；饱和时立即拒绝，不进入无界等待队列。" value={draft.auxiliaryUpstreamMaxConcurrentRequests} min={1} max={256} suffix="路" onChange={set('auxiliaryUpstreamMaxConcurrentRequests')} />
@@ -923,8 +966,6 @@ export function RuntimePage() {
                   当前辅助通道：进行中 {draft.auxiliaryUpstreamRuntime.inFlight}，历史峰值 {draft.auxiliaryUpstreamRuntime.peakInFlight}，饱和拒绝 {draft.auxiliaryUpstreamRuntime.rejected}。Refresh client 缓存 {draft.auxiliaryUpstreamRuntime.refreshClientCacheEntries}/{draft.auxiliaryUpstreamRuntime.refreshClientCacheMaxEntries}，构建 {draft.auxiliaryUpstreamRuntime.refreshClientBuilds}，命中 {draft.auxiliaryUpstreamRuntime.refreshClientHits}，未命中 {draft.auxiliaryUpstreamRuntime.refreshClientMisses}，容量拒绝 {draft.auxiliaryUpstreamRuntime.refreshClientCacheSaturated}。
                   <br />Token refresh authority {draft.tokenRefreshAdmissionRuntime.authority}，准入 {draft.tokenRefreshAdmissionRuntime.admitted}，RPM 拒绝 {draft.tokenRefreshAdmissionRuntime.rateLimited}，协调拒绝 {draft.tokenRefreshAdmissionRuntime.coordinationRejected}，Redis 错误 {draft.tokenRefreshAdmissionRuntime.redisErrors}，剩余 {draft.tokenRefreshAdmissionRuntime.remainingMilliTokens / 1000} tokens。
                 </div>
-                <TogField label="静默超时可换号" desc="上游流在首输出前长时间无内容时允许换号。" checked={draft.kiroUpstreamStreamRetryOnIdleTimeout} disabled={!draft.kiroUpstreamStreamRetryEnabled} onChange={set('kiroUpstreamStreamRetryOnIdleTimeout')} />
-                <TogField label="读取错误可换号" desc="首输出前连接中断、流读取失败时允许换号。" checked={draft.kiroUpstreamStreamRetryOnReadError} disabled={!draft.kiroUpstreamStreamRetryEnabled} onChange={set('kiroUpstreamStreamRetryOnReadError')} />
                 <TogField label="状态错误可换号" desc="首输出前收到 2xx JSON 错误体或上游错误状态事件时允许换号；请求体 400 仍按请求错误处理。" checked={draft.kiroUpstreamStreamRetryOnStatusError} disabled={!draft.kiroUpstreamStreamRetryEnabled} onChange={set('kiroUpstreamStreamRetryOnStatusError')} />
                 <NumField label="本地 provider 尝试上限" desc="单次本地调用最多尝试多少个凭据；0 表示默认 3，且仍受共享硬上限约束。" value={draft.credentialRetryMaxAttempts} min={0} suffix="次" onChange={set('credentialRetryMaxAttempts')} />
                 <TogField label="提示逻辑错误换号" desc="开启后，部分模型已解析成功但上游返回提示/工具协议 400 的请求，会换未尝试账号重试。" checked={draft.credentialPromptLogicRetryEnabled} onChange={set('credentialPromptLogicRetryEnabled')} />
@@ -1366,6 +1407,7 @@ export function RuntimePage() {
 
             {activeSection === 'cooldown' && (
               <TwoCol>
+                <EmptyResponsePolicyFields value={draft.emptyResponsePolicy} budget={draft.inferenceUpstreamMaxAttempts} onChange={set('emptyResponsePolicy')} />
                 <NumField label="默认暂停时间" desc="临时错误后暂停多久" value={draft.credentialTransientCooldownSecs} min={1} suffix="秒" onChange={set('credentialTransientCooldownSecs')} />
                 <NumField label="限流后暂停" desc="收到 429 限流响应后的初始冷却，受最大冷却时长约束" value={draft.credentialRateLimitCooldownSecs} min={1} suffix="秒" onChange={set('credentialRateLimitCooldownSecs')} />
                 <NumField label="服务繁忙后暂停" desc="收到 5xx 服务端错误后的初始冷却" value={draft.credentialServerErrorCooldownSecs} min={1} suffix="秒" onChange={set('credentialServerErrorCooldownSecs')} />

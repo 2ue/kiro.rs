@@ -1,0 +1,37 @@
+{
+  "version": "0.0.274",
+  "tag": "v0.0.274",
+  "head": "ef936041876cd924a45434490bf232b076275247",
+  "qualityRun": "https://github.com/2ue/kiro.rs/actions/runs/46686969498",
+  "publishRun": "https://github.com/2ue/kiro.rs/actions/runs/46690856463",
+  "quality": "success",
+  "publish": "success",
+  "manifestDigest": "sha256:735cb0e32df3cb1682c4bc8223ff0c98f68380d996c77b3a2ad08de8349e87ab",
+  "latestMatches": true,
+  "platforms": [
+    {
+      "architecture": "amd64",
+      "os": "linux",
+      "digest": "sha256:db1d03b5ab174179fa20b96ed1e0004df87b3ff8edac12b91d2faa5b3d1ab9b5"
+    },
+    {
+      "architecture": "arm64",
+      "os": "linux",
+      "digest": "sha256:db4557f451040a3d547281a4b57aa540d3c42df2b9315c15c925f502d00118ff"
+    }
+  ],
+  "imageLabels": {
+    "org.opencontainers.image.description": "Kiro.rs Docker Image",
+    "org.opencontainers.image.revision": "ef936041876cd924a45434490bf232b076275247",
+    "org.opencontainers.image.source": "https://github.com/2ue/kiro.rs",
+    "org.opencontainers.image.version": "0.0.274"
+  },
+  "scope": [
+    "empty delivery billing",
+    "thinking delivery billing",
+    "raw usage cost credits retention",
+    "per-key billable credits",
+    "unsigned history reasoning protocol"
+  ],
+  "productionDeployment": false
+}

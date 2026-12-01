@@ -108,6 +108,18 @@ pub struct MetadataEvent {
 }
 
 impl MetadataEvent {
+    pub fn model_access_restricted(&self) -> bool {
+        self.content_filter_refusal().is_some()
+            && self.stop_details.as_ref().and_then(|d| d.refusal.as_ref()).is_some_and(|r| {
+                r.category.as_deref().is_none_or(|c| c.trim().is_empty())
+                    && r.explanation.as_deref().is_some_and(|e| {
+                        let e = e.trim();
+                        e == "Your access to this model is restricted."
+                            || e.starts_with("Your access to this model is restricted. You can continue using other available models.")
+                    })
+            })
+    }
+
     #[cfg(test)]
     pub fn with_token_usage(token_usage: Option<MetadataTokenUsage>) -> Self {
         Self {
@@ -368,5 +380,44 @@ mod tests {
             serde_json::from_str(r#"{"redactedContent":"opaque"}"#).unwrap();
         assert_eq!(redacted.redacted_content.as_deref(), Some("opaque"));
         assert!(redacted.text.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod access_restriction_tests {
+    use super::*;
+    #[test]
+    fn model_access_restriction_requires_the_exact_qualification_fingerprint() {
+        for (category, explanation, expected) in [
+            (
+                None,
+                "Your access to this model is restricted. You can continue using other available models. Contact support if you believe this is a mistake.",
+                true,
+            ),
+            (None, "Your access to this model is restricted.", true),
+            (
+                Some("CYBER"),
+                "Your access to this model is restricted.",
+                false,
+            ),
+            (
+                None,
+                "The selected model cannot continue this conversation.",
+                false,
+            ),
+            (None, "restricted content", false),
+        ] {
+            let event = MetadataEvent {
+                stop_reason: Some("CONTENT_FILTERED".into()),
+                stop_details: Some(MetadataStopDetails {
+                    refusal: Some(MetadataRefusal {
+                        category: category.map(str::to_owned),
+                        explanation: Some(explanation.into()),
+                    }),
+                }),
+                ..Default::default()
+            };
+            assert_eq!(event.model_access_restricted(), expected);
+        }
     }
 }

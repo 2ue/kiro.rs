@@ -1,4 +1,6 @@
 import type {
+  EmptyResponsePolicy,
+  EmptyResponseScenario,
   CacheHitShapingPolicyPatch,
   CachePolicyConfig,
   CacheRoutePolicyPatch,
@@ -26,6 +28,11 @@ import type {
   RuntimeConfig,
   WeightedCapacityConfig,
 } from '@/types/api'
+
+export function defaultEmptyResponsePolicy(): EmptyResponsePolicy {
+  const names: EmptyResponseScenario[] = ['usage_only', 'no_frames', 'empty_body', 'incomplete_body', 'missing_completion', 'non_stream_missing_completion', 'incomplete_tool', 'read_error', 'idle_timeout', 'first_output_timeout', 'filtered_output', 'model_access_restricted', 'content_refusal']
+  return { enabled: true, scenarios: Object.fromEntries(names.map((scenario) => [scenario, { action: scenario === 'content_refusal' ? 'return_empty' : scenario === 'filtered_output' || scenario === 'non_stream_missing_completion' ? 'error' : 'retry', maxRetries: scenario === 'content_refusal' || scenario === 'filtered_output' || scenario === 'non_stream_missing_completion' ? 0 : scenario === 'usage_only' || scenario === 'model_access_restricted' ? 1 : 5, forceDifferentCredential: scenario !== 'content_refusal', onExhausted: 'error' }])) }
+}
 
 const DEFAULT_OUTPUT_UPLIFT_MIN_TOKENS = 1000
 const DEFAULT_OUTPUT_UPLIFT_PERCENT = 50
@@ -782,6 +789,7 @@ export const emptyRuntimeConfig: RuntimeConfig = {
   credentialDegradeProbePercent: 2,
   credentialDegradeEmptyTurnWeight: 2,
   credentialDegradeStreamWeight: 1,
+  emptyResponsePolicy: defaultEmptyResponsePolicy(),
   emptyTurnErrorStatusCode: 502,
   emptyTurnRetryBackoffMode: 'none',
   emptyTurnRetryBaseDelayMs: 100,

@@ -1,0 +1,30 @@
+{
+  "version": "0.0.281",
+  "tag": "forced-v0.0.281",
+  "head": "4b518af6de661566b0e5c217f3c54fdd8f11a418",
+  "qualityRun": "https://github.com/2ue/kiro.rs/actions/runs/46688928796",
+  "publishRun": "https://github.com/2ue/kiro.rs/actions/runs/46692099926",
+  "quality": "success",
+  "publish": "success",
+  "manifestDigest": "sha256:e552cc7fd1b0c14ab48dbe2a40694a0091c4f0c14cffbadf037d47f5f6ae33c3",
+  "latestMatches": true,
+  "platforms": [
+    {
+      "architecture": "amd64",
+      "os": "linux",
+      "digest": "sha256:ad0a6b7aa7975b6d34730bda03a3bb2b7629f7dcd36d2a56f1b9c3de8b032a42"
+    },
+    {
+      "architecture": "arm64",
+      "os": "linux",
+      "digest": "sha256:ad51d8e534c4ff743a33f875d5c12f5f29a36ed67439c8938718ad6ba7ea33f9"
+    }
+  ],
+  "imageLabels": {
+    "org.opencontainers.image.description": "Kiro.rs forced model mapping Docker Image",
+    "org.opencontainers.image.revision": "4b518af6de661566b0e5c217f3c54fdd8f11a418",
+    "org.opencontainers.image.source": "https://github.com/2ue/kiro.rs",
+    "org.opencontainers.image.version": "0.0.281"
+  },
+  "productionDeployment": false
+}

@@ -1905,6 +1905,7 @@ pub struct StreamContext {
     saw_upstream_metadata: bool,
     /// 上游内容过滤拒答说明（`metadataEvent.stopReason = CONTENT_FILTERED`）。
     upstream_content_filter_refusal: Option<String>,
+    upstream_model_access_restricted: bool,
     /// 是否见过上游 contextUsageEvent。
     saw_upstream_context_usage: bool,
     /// 是否见过上游 meteringEvent。
@@ -2140,6 +2141,7 @@ impl StreamContext {
             invalid_completed_tool_input: false,
             saw_upstream_metadata: false,
             upstream_content_filter_refusal: None,
+            upstream_model_access_restricted: false,
             saw_upstream_context_usage: false,
             saw_upstream_metering: false,
             saw_upstream_output_limit: false,
@@ -2445,7 +2447,27 @@ impl StreamContext {
         self.saw_upstream_metadata
     }
 
-    #[cfg(test)]
+    pub fn upstream_model_access_restricted(&self) -> bool {
+        self.upstream_model_access_restricted
+    }
+
+    pub fn has_delivered_answer(&self) -> bool {
+        self.delivery.has_answer()
+    }
+
+    pub fn accept_empty_terminal(&mut self) {
+        self.stream_error = None;
+        self.last_stream_error = None;
+        self.tool_input_buffers.clear();
+        self.tool_input_scanners.clear();
+        self.pending_tool_starts.clear();
+        self.pending_code_executions.clear();
+        self.thinking_buffer.clear();
+        self.invoke_sniff_buffer.clear();
+        self.tool_transcript_sanitizer = Default::default();
+        self.thinking_transcript_sanitizer = Default::default();
+    }
+
     pub fn upstream_content_filter_refusal(&self) -> Option<&str> {
         self.upstream_content_filter_refusal.as_deref()
     }
@@ -2921,6 +2943,7 @@ impl StreamContext {
             }
             Event::ToolUse(tool_use) => self.process_tool_use(tool_use),
             Event::Metadata(metadata) => {
+                self.upstream_model_access_restricted |= metadata.model_access_restricted();
                 if let Some(refusal) = metadata.content_filter_refusal() {
                     tracing::warn!(refusal = %refusal, "上游内容过滤拒答，按 stop_reason=refusal 结束");
                     self.state_manager.set_stop_reason(REFUSAL_STOP_REASON);

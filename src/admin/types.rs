@@ -1959,6 +1959,7 @@ pub struct RuntimeConfigResponse {
     pub credential_degrade_empty_turn_weight: f64,
     pub credential_degrade_stream_weight: f64,
     pub empty_turn_error_status_code: u16,
+    pub empty_response_policy: crate::model::empty_response::EmptyResponsePolicy,
     pub empty_turn_retry_backoff_mode: String,
     pub empty_turn_retry_base_delay_ms: u64,
     pub empty_turn_retry_max_delay_ms: u64,
@@ -2152,6 +2153,8 @@ pub struct UpdateRuntimeConfigRequest {
     pub credential_degrade_stream_weight: Option<f64>,
     #[serde(default)]
     pub empty_turn_error_status_code: Option<u16>,
+    #[serde(default)]
+    pub empty_response_policy: Option<crate::model::empty_response::EmptyResponsePolicy>,
     #[serde(default)]
     pub empty_turn_retry_backoff_mode: Option<String>,
     #[serde(default)]

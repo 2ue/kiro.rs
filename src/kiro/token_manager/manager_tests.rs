@@ -17573,3 +17573,34 @@ fn model_filter_batch_mutations_coalesce_dispatch_wakeups() {
     manager.notify_dispatch_state_changed();
     assert_eq!(manager.capacity_signal.capacity_epoch(), epoch + 1);
 }
+
+#[test]
+fn empty_response_hard_exclusion_precedes_fast_priority_and_sticky_and_never_relaxes() {
+    let mut config = Config::default();
+    config.credential_warmup_requests = 0;
+    let mut first = api_key_credential("empty-hard-fast");
+    first.id = Some(1);
+    first.fast = 10;
+    first.priority = 0;
+    let mut second = api_key_credential("empty-hard-low");
+    second.id = Some(2);
+    second.fast = 0;
+    second.priority = 10;
+    let manager = MultiTokenManager::new(config, vec![first, second], None, None, false).unwrap();
+    for admission in [DispatchAdmission::New, DispatchAdmission::Retry] {
+        let excluded = HashSet::from([1]);
+        assert_eq!(
+            manager
+                .select_next_credential_excluding(None, &excluded, 1, admission)
+                .map(|(id, _)| id),
+            Some(2)
+        );
+        assert!(manager.get_bound_credential(1, None, &excluded).is_none());
+        let all = HashSet::from([1, 2]);
+        assert!(
+            manager
+                .select_next_credential_excluding(None, &all, 1, admission)
+                .is_none()
+        );
+    }
+}

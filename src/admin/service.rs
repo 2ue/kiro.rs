@@ -7351,6 +7351,7 @@ impl AdminService {
             credential_degrade_empty_turn_weight: config.credential_degrade_empty_turn_weight,
             credential_degrade_stream_weight: config.credential_degrade_stream_weight,
             empty_turn_error_status_code: config.empty_turn_error_status_code,
+            empty_response_policy: config.effective_empty_response_policy(),
             empty_turn_retry_backoff_mode: config.empty_turn_retry_backoff_mode.clone(),
             empty_turn_retry_base_delay_ms: config.empty_turn_retry_base_delay_ms,
             empty_turn_retry_max_delay_ms: config.empty_turn_retry_max_delay_ms,
@@ -7716,6 +7717,13 @@ impl AdminService {
             empty_turn_weight: credential_degrade_empty_turn_weight,
             stream_weight: credential_degrade_stream_weight,
         } = resolve_degrade_settings(&req, &current_config);
+        let empty_response_policy = req
+            .empty_response_policy
+            .clone()
+            .unwrap_or_else(|| current_config.effective_empty_response_policy());
+        empty_response_policy
+            .validate()
+            .map_err(AdminServiceError::InvalidCredential)?;
         let EmptyTurnSettings {
             status_code: empty_turn_error_status_code,
             backoff_mode: empty_turn_retry_backoff_mode,
@@ -8346,6 +8354,7 @@ impl AdminService {
                 config.credential_degrade_empty_turn_weight = credential_degrade_empty_turn_weight;
                 config.credential_degrade_stream_weight = credential_degrade_stream_weight;
                 config.empty_turn_error_status_code = empty_turn_error_status_code;
+                config.empty_response_policy = empty_response_policy.clone();
                 config.empty_turn_retry_backoff_mode = empty_turn_retry_backoff_mode.clone();
                 config.empty_turn_retry_base_delay_ms = empty_turn_retry_base_delay_ms;
                 config.empty_turn_retry_max_delay_ms = empty_turn_retry_max_delay_ms;
