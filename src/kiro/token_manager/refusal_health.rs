@@ -188,10 +188,11 @@ impl MultiTokenManager {
                     .await
             });
         }
-        if model_access_restricted && config.model_discovery_enabled {
-            if let Some(observer) = self.model_access_observer.get() {
-                observer(id);
-            }
+        if model_access_restricted
+            && config.model_discovery_enabled
+            && let Some(observer) = self.model_access_observer.get()
+        {
+            observer(id);
         }
     }
 
