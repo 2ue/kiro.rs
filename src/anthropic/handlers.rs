@@ -443,6 +443,8 @@ struct RequestUsageContext {
     /// Set once a usage record has been written for this request, shared by every clone, so a
     /// guard that fires on cancellation never writes a second record.
     recorded: Arc<AtomicBool>,
+    billing_override: Arc<Mutex<Option<super::cache::CacheUsage>>>,
+    delivered: Arc<Mutex<super::response_delivery::Delivery>>,
 }
 
 #[derive(Clone)]
@@ -3641,6 +3643,7 @@ impl RequestUsageContext {
     }
 
     fn mark_stream_events(&self, events: &[SseEvent]) {
+        self.delivered.lock().observe(events);
         // All latency fields describe the same downstream batch. Sampling once prevents a
         // millisecond boundary between these markers from making first thinking and first output
         // disagree for a single event batch.
@@ -5312,6 +5315,15 @@ impl CredentialUsageContext {
     }
 
     fn record_success_from_stream(&self, ctx: &StreamContext) {
+        *self.request.billing_override.lock() = ctx.final_reported_usage();
+        *self.request.delivered.lock() = ctx.delivered_content();
+        if ctx.has_partial_delivery() {
+            self.request
+                .error_metadata
+                .lock()
+                .get_or_insert_with(|| json!({}))["deliveryBilling"] =
+                json!({"partialDelivery": true});
+        }
         let Some(usage) = ctx.final_usage() else {
             return;
         };
@@ -5779,14 +5791,32 @@ impl CredentialUsageContext {
         public_error: Option<UsagePublicError>,
         kiro_metering_usage: Option<f64>,
     ) {
-        let standard_usage = standard_usage_for_status(status, usage);
+        let delivery = self.request.delivered.lock().clone();
+        let billing_override = *self.request.billing_override.lock();
+        let empty_delivery = billing_override.is_some() && !delivery.has_answer();
+        let empty_success = status == UsageRecordStatus::Success && empty_delivery;
+        let status = if empty_success {
+            UsageRecordStatus::Error
+        } else {
+            status
+        };
+        let error_type = error_type.or_else(|| empty_success.then(|| "empty_response".to_string()));
+        let error_message = error_message.or_else(|| {
+            empty_success.then(|| {
+                "response completed without delivered text, thinking, or valid tool content"
+                    .to_string()
+            })
+        });
+        let standard_usage = billing_override.unwrap_or_else(|| {
+            if status != UsageRecordStatus::Success && delivery.has_answer() {
+                delivery.partial_usage()
+            } else {
+                standard_usage_for_status(status, usage)
+            }
+        });
         let pricing_model = self.request.pricing_model();
-        let pricing = self
-            .request
-            .pricing_catalog
-            .estimate(pricing_model, standard_usage);
-        let original_pricing =
-            raw_usage.map(|usage| self.request.pricing_catalog.estimate(pricing_model, usage));
+        let pricing = self.request.pricing_catalog.estimate(pricing_model, standard_usage);
+        let original_pricing = raw_usage.map(|usage| self.request.pricing_catalog.estimate(pricing_model, usage));
         let include_payload_diagnostics =
             should_persist_payload_diagnostics(status, self.request.payload_guard_report.as_ref());
         let payload_breakdown = if include_payload_diagnostics {
@@ -6678,6 +6708,8 @@ fn prepare_usage_context_with_inference_attempt_budget(
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
+        billing_override: Arc::new(Mutex::new(None)),
+        delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::with_inference_attempt_budget(inference_attempt_budget),
     }
 }
@@ -12284,6 +12316,7 @@ fn finish_stream_with_recorded_error(
         decoder,
         downstream_committed,
     );
+    *usage_guard.context().request.billing_override.lock() = Some(ctx.delivered_usage_on_failure());
     usage_guard.context().record_stream_failure_from_context(
         status,
         ctx.final_usage(),
@@ -13595,6 +13628,7 @@ fn create_sse_stream(
                                 .request
                                 .mark_stream_events(&final_events);
                             if had_stream_error {
+                                *state.usage_guard.context().request.billing_override.lock() = Some(state.ctx.delivered_usage_on_failure());
                                 state.usage_guard.context().record_stream_failure_from_context(
                                     UsageRecordStatus::StreamError,
                                     state.ctx.final_usage(),
@@ -15757,6 +15791,18 @@ async fn handle_non_stream_request(
         usage_source,
         raw_usage,
     );
+    let delivery = super::response_delivery::Delivery::from_content(&content);
+    let reported_usage = delivery.settle(reported_usage, content_filter_refusal.is_some());
+    *credential_usage.request.delivered.lock() = delivery;
+    *credential_usage.request.billing_override.lock() = Some(reported_usage);
+    if content_filter_refusal.is_some() && reported_usage.output_tokens > 0 {
+        credential_usage
+            .request
+            .error_metadata
+            .lock()
+            .get_or_insert_with(|| json!({}))["deliveryBilling"] = json!({"partialDelivery": true});
+    }
+
     credential_usage
         .request
         .latency
@@ -15772,7 +15818,11 @@ async fn handle_non_stream_request(
 
     // 构建 Anthropic 响应
     let usage_json = reported_usage.to_anthropic_usage_json_with_thinking_tokens(
-        thinking_tokens_from_content(&content, reported_usage.output_tokens),
+        if content_filter_refusal.is_some() || reported_usage.output_tokens <= 0 {
+            None
+        } else {
+            thinking_tokens_from_content(&content, reported_usage.output_tokens)
+        },
     );
     let response_body = json!({
            "id": envelope::message_id(),

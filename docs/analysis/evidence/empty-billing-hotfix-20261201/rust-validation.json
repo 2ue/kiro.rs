@@ -1,0 +1,20 @@
+{
+  "updated": "2026-12-01",
+  "noDefaultFeatures": true,
+  "storageEnabled": true,
+  "deliveryBilling": {
+    "passed": 9,
+    "failed": 0
+  },
+  "anthropic": {
+    "passed": 1364,
+    "failed": 0,
+    "ignored": 3
+  },
+  "externalPool": {
+    "passed": 442,
+    "failed": 0,
+    "ignored": 7
+  },
+  "candidateSha256": "606248f820b288e88e50772e156d79cb1824b81a9a28e20d690e959d9f724a67"
+}

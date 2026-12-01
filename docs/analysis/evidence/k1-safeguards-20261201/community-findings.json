@@ -1,0 +1,62 @@
+[
+  {
+    "url": "https://github.com/ZyphrZero/kiro.rs/issues/158",
+    "date": "2026-11-11",
+    "kind": "user_report",
+    "finding": "Normal multi-tool requests refused as REASONING_EXTRACTION; author proposes thinking replay cause; no official threshold evidence."
+  },
+  {
+    "url": "https://github.com/ZyphrZero/kiro.rs/issues/164#issuecomment-6849870898",
+    "date": "2026-11-13",
+    "kind": "user_followup",
+    "finding": "Reporter states upgrading to 0.9.9 fixes the observed normal-coding safeguards."
+  },
+  {
+    "url": "https://github.com/ZyphrZero/kiro.rs/pull/167",
+    "date": "2026-11-13",
+    "kind": "merged_code",
+    "finding": "Native reasoningContent replay, omit unsupported/unsigned history; no duplicate thinking prompt when native effort sent; no reasoning-as-text fallback."
+  },
+  {
+    "url": "https://github.com/ZyphrZero/kiro.rs/releases/tag/v0.9.9",
+    "date": "2026-11-13",
+    "kind": "release_notes",
+    "finding": "Includes #167, excludes #165; explicitly no real Kiro signature-acceptance validation."
+  },
+  {
+    "url": "https://github.com/ZyphrZero/kiro.rs/pull/165",
+    "date": "2026-11-12",
+    "kind": "closed_proposal",
+    "finding": "Disable thinking per model; author explicitly calls causal explanation inference and real upstream effect unverified."
+  },
+  {
+    "url": "https://github.com/ZyphrZero/kiro.rs/issues/180",
+    "date": "2026-11-23",
+    "kind": "user_report",
+    "finding": "Frequent normal-conversation safeguards still reported after 0.9.9; comments disagree about cause."
+  },
+  {
+    "url": "https://github.com/Stallion-X/kiro.rs/pull/9",
+    "date": "2026-11-30",
+    "kind": "merged_code_author_e2e_report",
+    "finding": "Drops unsupported native thinking text replay plus custom prompt augmentation; author reports real isolated OMP success; multiple variables changed."
+  },
+  {
+    "url": "https://github.com/kirodotdev/Kiro/issues/11635#issuecomment-6021573597",
+    "date": "2026-10-06",
+    "kind": "maintainer_reply",
+    "finding": "Temporary model access restrictions related to account activity are handled by support; no threshold or duration disclosed."
+  },
+  {
+    "url": "https://github.com/kirodotdev/Kiro/issues/12310",
+    "date": "2026-11-06",
+    "kind": "user_report",
+    "finding": "Opus restricted due to excessive content refusals on 4 seats, Reply OK still refused, Sonnet works, older clients show empty response."
+  },
+  {
+    "url": "https://github.com/kirodotdev/Kiro/issues/12310#issuecomment-6692542022",
+    "date": "2026-11-06",
+    "kind": "maintainer_reply",
+    "finding": "Acknowledges trivial prompts blocked and missing duration/older-client empty output; marks bug to investigate."
+  }
+]

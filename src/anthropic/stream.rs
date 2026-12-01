@@ -1785,6 +1785,7 @@ pub struct StreamContext {
     pub output_tokens: i32,
     /// Chunk-invariant estimates count only content actually emitted downstream.
     output_token_estimate: StreamTokenEstimate,
+    delivery: super::response_delivery::Delivery,
     thinking_token_estimate: StreamTokenEstimate,
     /// 工具块索引映射 (tool_id -> block_index)
     pub tool_block_indices: HashMap<String, i32>,
@@ -2077,6 +2078,7 @@ impl StreamContext {
             metadata_usage: None,
             output_tokens: 0,
             output_token_estimate: StreamTokenEstimate::default(),
+            delivery: Default::default(),
             thinking_token_estimate: StreamTokenEstimate::default(),
             tool_block_indices: HashMap::new(),
             tool_input_buffers: HashMap::new(),
@@ -2299,6 +2301,7 @@ impl StreamContext {
             Some(filter) => filter.apply(events),
             None => events,
         };
+        self.delivery.observe(&events);
         if let Some(capture) = self.downstream_text_capture.as_mut() {
             capture.observe(&events);
         }
@@ -2838,10 +2841,10 @@ impl StreamContext {
     where
         F: FnOnce(super::cache::CacheUsage) -> super::cache::CacheUsage,
     {
-        // message_start is emitted before final context/metadata usage is known.
-        // The final message_delta remains authoritative, but an input estimate
-        // here keeps live clients from showing zero tokens during long runs.
-        let usage = usage_mapper(self.initial_usage_for_downstream()).to_anthropic_usage_json();
+        // Before any answer is delivered the request is unbillable. The final
+        // message_delta settles usage; a provisional estimate must not become a charge.
+        let _ = usage_mapper(self.initial_usage_for_downstream());
+        let usage = super::response_delivery::zero_usage().to_anthropic_usage_json();
         json!({
             "type": "message_start",
             "message": {
@@ -3086,6 +3089,21 @@ impl StreamContext {
         self.final_usage
     }
 
+    pub(crate) fn delivered_usage_on_failure(&self) -> super::cache::CacheUsage {
+        self.delivery.partial_usage()
+    }
+
+    pub(crate) fn delivered_content(&self) -> super::response_delivery::Delivery {
+        self.delivery.clone()
+    }
+
+    pub(crate) fn has_partial_delivery(&self) -> bool {
+        self.delivery.has_answer()
+            && (self.has_stream_error()
+                || self.last_stream_error.is_some()
+                || self.upstream_content_filter_refusal.is_some())
+    }
+
     pub fn final_reported_usage(&self) -> Option<super::cache::CacheUsage> {
         self.final_reported_usage
     }
@@ -3162,6 +3180,13 @@ impl StreamContext {
     }
 
     /// 处理助手响应事件
+    #[cfg(test)]
+    fn process_assistant_response_for_test(&mut self, content: &str) -> Vec<SseEvent> {
+        let events = self.process_assistant_response(content);
+        self.delivery.observe(&events);
+        events
+    }
+
     fn process_assistant_response(&mut self, content: &str) -> Vec<SseEvent> {
         if content.is_empty() {
             return Vec::new();
@@ -4527,8 +4552,29 @@ impl StreamContext {
             i32,
         ) -> super::cache::CacheUsage,
     {
+        let abnormal = self.has_stream_error() || self.upstream_content_filter_refusal.is_some();
         let events = self.generate_final_events_unfiltered(usage_mapper);
-        self.apply_output_filters(events)
+        let mut events = self.apply_output_filters(events);
+        let abnormal = abnormal || self.last_stream_error.is_some();
+        let usage = self.delivery.settle(
+            self.final_reported_usage
+                .unwrap_or_else(super::response_delivery::zero_usage),
+            abnormal,
+        );
+        self.final_reported_usage = Some(usage);
+        for event in &mut events {
+            if event.event == "message_delta" && (abnormal || !self.delivery.has_answer()) {
+                event.data["usage"] = usage.to_anthropic_usage_json();
+            }
+        }
+        if self.delivery.has_answer() && events.iter().any(|event| event.event == "error") {
+            let index = events
+                .iter()
+                .position(|event| event.event == "error")
+                .unwrap();
+            events.insert(index, SseEvent::new("message_delta", json!({"type":"message_delta", "delta":{}, "usage":usage.to_anthropic_usage_json()})));
+        }
+        events
     }
 
     fn generate_final_events_unfiltered<F>(&mut self, usage_mapper: F) -> Vec<SseEvent>
@@ -5461,11 +5507,9 @@ mod tests {
         assert_eq!(collect_text_content(&events), "");
         assert_eq!(ctx.suppressed_tool_context_leak_blocks(), 1);
         assert!(events.iter().any(|event| event.event == "error"));
-        assert!(
-            events
-                .iter()
-                .all(|event| event.event != "message_delta" && event.event != "message_stop")
-        );
+        assert!(events.iter().all(|event| event.event != "message_stop"
+            && (event.event != "message_delta"
+                || event.data["delta"].get("stop_reason").is_none())));
         assert_eq!(
             ctx.stream_error_detail(),
             Some((
@@ -5962,7 +6006,7 @@ mod tests {
                 },
             )));
         }
-        all_events.extend(ctx.process_assistant_response("answer"));
+        all_events.extend(ctx.process_assistant_response_for_test("answer"));
         all_events.extend(ctx.generate_final_events());
 
         assert_eq!(
@@ -6079,7 +6123,7 @@ mod tests {
                 redacted_content: None,
             },
         )));
-        all_events.extend(ctx.process_assistant_response("answer"));
+        all_events.extend(ctx.process_assistant_response_for_test("answer"));
         all_events.extend(ctx.generate_final_events());
 
         assert_eq!(collect_thinking_content(&all_events), "hello world");
@@ -6157,7 +6201,7 @@ mod tests {
                 redacted_content: None,
             })),
         );
-        events.extend(ctx.process_assistant_response("answer"));
+        events.extend(ctx.process_assistant_response_for_test("answer"));
         events.extend(ctx.generate_final_events());
 
         let thinking_start = events
@@ -6217,7 +6261,7 @@ mod tests {
                     },
                 )));
             }
-            events.extend(ctx.process_assistant_response("visible answer"));
+            events.extend(ctx.process_assistant_response_for_test("visible answer"));
             events.extend(ctx.generate_final_events());
 
             // The safe prefix streams out; the internal transcript never does, the signature is
@@ -6262,7 +6306,7 @@ mod tests {
                     redacted_content: None,
                 },
             )));
-            events.extend(ctx.process_assistant_response("visible"));
+            events.extend(ctx.process_assistant_response_for_test("visible"));
             events.extend(ctx.generate_final_events());
             assert_eq!(collect_thinking_content(&events), "ordinary reasoning");
             assert!(
@@ -6305,7 +6349,7 @@ mod tests {
             );
             events.extend(emitted);
         }
-        events.extend(ctx.process_assistant_response("visible"));
+        events.extend(ctx.process_assistant_response_for_test("visible"));
         events.extend(ctx.generate_final_events());
 
         assert!(!ctx.has_stream_error());
@@ -6366,7 +6410,7 @@ mod tests {
                 }
                 events.extend(emitted);
             }
-            events.extend(ctx.process_assistant_response("answer"));
+            events.extend(ctx.process_assistant_response_for_test("answer"));
             events.extend(ctx.generate_final_events());
 
             assert_eq!(
@@ -6482,7 +6526,7 @@ mod tests {
                     redacted_content: Some(redacted.to_string()),
                 },
             )));
-            events.extend(ctx.process_assistant_response("visible"));
+            events.extend(ctx.process_assistant_response_for_test("visible"));
             events.extend(ctx.generate_final_events());
             let block = events
                 .iter()
@@ -6517,7 +6561,7 @@ mod tests {
                     redacted_content: Some(redacted.clone()),
                 },
             )));
-            events.extend(ctx.process_assistant_response("visible"));
+            events.extend(ctx.process_assistant_response_for_test("visible"));
             events.extend(ctx.generate_final_events());
             let block = events
                 .iter()
@@ -6543,7 +6587,7 @@ mod tests {
             );
             let mut events = ctx.generate_initial_events();
             for ch in response.chars() {
-                events.extend(ctx.process_assistant_response(&ch.to_string()));
+                events.extend(ctx.process_assistant_response_for_test(&ch.to_string()));
             }
             events.extend(ctx.generate_final_events());
             assert_eq!(collect_thinking_content(&events), "safe prefix\n");
@@ -6653,7 +6697,8 @@ mod tests {
             PromptCacheSimulationMode::Disabled,
         );
 
-        let mut events = ctx.process_assistant_response("<thinking>secret</thinking>\n\nvisible");
+        let mut events =
+            ctx.process_assistant_response_for_test("<thinking>secret</thinking>\n\nvisible");
         events.extend(ctx.generate_final_events());
 
         assert!(
@@ -6682,7 +6727,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("hello"));
+        all_events.extend(ctx.process_assistant_response_for_test("hello"));
         all_events.extend(ctx.process_kiro_event(&Event::Metadata(
             MetadataEvent::with_token_usage(Some(MetadataTokenUsage {
                 uncached_input_tokens: 100,
@@ -6710,7 +6755,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("fake response"));
+        all_events.extend(ctx.process_assistant_response_for_test("fake response"));
         all_events.extend(
             ctx.process_kiro_event(&Event::ContextUsage(ContextUsageEvent {
                 context_usage_percentage: 0.0,
@@ -6745,7 +6790,7 @@ mod tests {
 
         let mut ctx = StreamContext::new_with_thinking("test-model", 12, false, HashMap::new());
         let _initial_events = ctx.generate_initial_events();
-        let mut events = ctx.process_assistant_response("hello");
+        let mut events = ctx.process_assistant_response_for_test("hello");
         events.extend(
             ctx.process_kiro_event(&Event::Metadata(MetadataEvent::with_token_usage(Some(
                 MetadataTokenUsage {
@@ -6783,7 +6828,7 @@ mod tests {
 
         let mut ctx = StreamContext::new_with_thinking("test-model", 12, false, HashMap::new());
         let _initial_events = ctx.generate_initial_events();
-        let mut events = ctx.process_assistant_response("hello");
+        let mut events = ctx.process_assistant_response_for_test("hello");
         events.extend(
             ctx.process_kiro_event(&Event::Metadata(MetadataEvent::with_token_usage(Some(
                 MetadataTokenUsage {
@@ -6878,15 +6923,15 @@ mod tests {
         let start_cache_read = start_usage["cache_read_input_tokens"]
             .as_i64()
             .expect("start cache read");
-        assert!((1..=96).contains(&start_input));
+        assert_eq!(start_input, 0);
         assert_eq!(start_usage["output_tokens"], 0);
         assert_eq!(start_usage["cache_creation_input_tokens"], 0);
-        assert!(start_cache_read > 0);
+        assert_eq!(start_cache_read, 0);
         assert!(start_usage.get("cache_creation_5m_input_tokens").is_none());
         assert!(start_usage.get("cache_creation_1h_input_tokens").is_none());
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("hello"));
+        all_events.extend(ctx.process_assistant_response_for_test("hello"));
         all_events.extend(ctx.generate_final_events());
 
         let message_delta = all_events
@@ -6974,11 +7019,11 @@ mod tests {
         let start_cache_read = start_usage["cache_read_input_tokens"]
             .as_i64()
             .expect("start cache read");
-        assert!((1..=96).contains(&start_input));
-        assert!(start_cache_read > 0);
+        assert_eq!(start_input, 0);
+        assert_eq!(start_cache_read, 0);
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("hello"));
+        all_events.extend(ctx.process_assistant_response_for_test("hello"));
         all_events.extend(ctx.generate_final_events());
 
         let message_delta = all_events
@@ -7027,22 +7072,15 @@ mod tests {
             .find(|event| event.event == "message_start")
             .expect("message_start should exist");
         let start_usage = &message_start.data["message"]["usage"];
-        assert!(
-            start_usage["input_tokens"]
-                .as_i64()
-                .is_some_and(|tokens| (1..=96).contains(&tokens))
-        );
+        assert_eq!(start_usage["input_tokens"], 0);
         assert_eq!(start_usage["cache_read_input_tokens"], 0);
-        let start_input = start_usage["input_tokens"]
-            .as_i64()
-            .expect("start input should be numeric");
         assert_eq!(
             start_usage["cache_creation_input_tokens"],
-            serde_json::json!(100_000_i64.saturating_sub(start_input))
+            serde_json::json!(0)
         );
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("hello"));
+        all_events.extend(ctx.process_assistant_response_for_test("hello"));
         all_events.extend(ctx.generate_final_events());
 
         let message_delta = all_events
@@ -7101,7 +7139,7 @@ mod tests {
         );
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("hello"));
+        all_events.extend(ctx.process_assistant_response_for_test("hello"));
         all_events.extend(ctx.generate_final_events());
 
         let message_delta = all_events
@@ -7151,7 +7189,7 @@ mod tests {
         assert!(start_usage["cache_creation_input_tokens"].as_i64().unwrap() <= 400_000);
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("hello"));
+        all_events.extend(ctx.process_assistant_response_for_test("hello"));
         all_events.extend(ctx.generate_final_events());
         let message_delta = all_events
             .iter()
@@ -7172,7 +7210,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("hello"));
+        all_events.extend(ctx.process_assistant_response_for_test("hello"));
         all_events.extend(
             ctx.process_kiro_event(&Event::MessageMetadata(MessageMetadataEvent {
                 conversation_id: Some("conv-1".to_string()),
@@ -7218,7 +7256,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("ok"));
+        all_events.extend(ctx.process_assistant_response_for_test("ok"));
         all_events.extend(
             ctx.process_kiro_event(&Event::ContextUsage(ContextUsageEvent {
                 context_usage_percentage: 12.5,
@@ -7252,7 +7290,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("near limit"));
+        all_events.extend(ctx.process_assistant_response_for_test("near limit"));
         all_events.extend(
             ctx.process_kiro_event(&Event::ContextUsage(ContextUsageEvent {
                 context_usage_percentage: 100.0,
@@ -7303,7 +7341,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("near token limit"));
+        all_events.extend(ctx.process_assistant_response_for_test("near token limit"));
         all_events.extend(
             ctx.process_kiro_event(&Event::MessageMetadata(MessageMetadataEvent {
                 conversation_id: Some("conv-max".to_string()),
@@ -7509,7 +7547,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("hello"));
+        all_events.extend(ctx.process_assistant_response_for_test("hello"));
         all_events.extend(ctx.process_kiro_event(&Event::Metadata(
             MetadataEvent::with_token_usage(Some(MetadataTokenUsage {
                 uncached_input_tokens: 1200,
@@ -7537,7 +7575,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("partial"));
+        all_events.extend(ctx.process_assistant_response_for_test("partial"));
         all_events.extend(
             ctx.process_kiro_event(&Event::InvalidState(InvalidStateEvent {
                 reason: "Expired".to_string(),
@@ -7551,10 +7589,9 @@ mod tests {
             "open text block should be closed before error"
         );
         assert!(
-            all_events
-                .iter()
-                .all(|e| e.event != "message_delta" && e.event != "message_stop"),
-            "error streams should not also emit normal message_delta/message_stop"
+            all_events.iter().all(|e| e.event != "message_stop"
+                && (e.event != "message_delta" || e.data["delta"].get("stop_reason").is_none())),
+            "partial usage settlement must not claim successful completion"
         );
         let error = all_events
             .iter()
@@ -7627,7 +7664,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response(
+        all_events.extend(ctx.process_assistant_response_for_test(
             "visible text before protocol tail <function_calls>\n<inv",
         ));
         ctx.record_stream_error("api_error", "upstream stream read error");
@@ -7639,10 +7676,10 @@ mod tests {
             "non-protocol or incomplete XML must remain byte-for-byte visible"
         );
         assert!(
-            all_events
-                .iter()
-                .all(|event| event.event != "message_delta" && event.event != "message_stop"),
-            "error streams should not also emit normal final message events"
+            all_events.iter().all(|event| event.event != "message_stop"
+                && (event.event != "message_delta"
+                    || event.data["delta"].get("stop_reason").is_none())),
+            "partial usage settlement must not claim successful completion"
         );
         let error_index = all_events
             .iter()
@@ -7693,7 +7730,7 @@ mod tests {
             ctx.claude_code_noop_delta_keepalive_event().is_none(),
             "no content block is open before the first real content"
         );
-        let _text_events = ctx.process_assistant_response("hello");
+        let _text_events = ctx.process_assistant_response_for_test("hello");
 
         let text_keepalive = ctx
             .claude_code_noop_delta_keepalive_event()
@@ -7791,7 +7828,7 @@ mod tests {
         let mut ctx = StreamContext::new_with_thinking("test-model", 1, false, HashMap::new());
 
         let _initial_events = ctx.generate_initial_events();
-        let first_text_events = ctx.process_assistant_response("before tool");
+        let first_text_events = ctx.process_assistant_response_for_test("before tool");
         assert!(
             first_text_events
                 .iter()
@@ -7819,7 +7856,7 @@ mod tests {
         );
 
         // 之后再来文本增量，应自动创建新的 text block 而不是往已 stop 的块里写 delta
-        let text_events = ctx.process_assistant_response("hello");
+        let text_events = ctx.process_assistant_response_for_test("hello");
         let new_text_start_index = text_events.iter().find_map(|e| {
             if e.event == "content_block_start" && e.data["content_block"]["type"] == "text" {
                 e.data["index"].as_i64()
@@ -7851,7 +7888,7 @@ mod tests {
         let mut ctx = StreamContext::new_with_thinking("test-model", 1, true, HashMap::new());
         let _initial_events = ctx.generate_initial_events();
 
-        let events = ctx.process_assistant_response("好");
+        let events = ctx.process_assistant_response_for_test("好");
 
         assert!(
             events.iter().any(|event| {
@@ -7872,7 +7909,7 @@ mod tests {
         let mut ctx = StreamContext::new_with_thinking("test-model", 1, true, HashMap::new());
         let _initial_events = ctx.generate_initial_events();
 
-        let events = ctx.process_assistant_response("\n\n<th");
+        let events = ctx.process_assistant_response_for_test("\n\n<th");
 
         assert!(
             events.iter().all(|event| {
@@ -7891,7 +7928,7 @@ mod tests {
         let mut ctx = StreamContext::new_with_thinking("test-model", 1, true, HashMap::new());
         let _initial_events = ctx.generate_initial_events();
 
-        let ev1 = ctx.process_assistant_response("有修改：");
+        let ev1 = ctx.process_assistant_response_for_test("有修改：");
         assert!(
             ev1.iter().any(|e| {
                 e.event == "content_block_delta"
@@ -8110,7 +8147,7 @@ mod tests {
         let mut all_events = Vec::new();
 
         // thinking 内容以 `</thinking>` 结尾，但后面没有 `\n\n`（模拟紧跟 tool_use 的场景）
-        all_events.extend(ctx.process_assistant_response("<thinking>abc</thinking>"));
+        all_events.extend(ctx.process_assistant_response_for_test("<thinking>abc</thinking>"));
 
         let tool_events = ctx.process_tool_use(&crate::kiro::model::events::ToolUseEvent {
             name: "Write".to_string(),
@@ -8433,7 +8470,7 @@ mod tests {
         for round in 0..5 {
             let mut ctx = StreamContext::new_with_thinking("test-model", 1, true, HashMap::new());
             let mut all_events = ctx.generate_initial_events();
-            all_events.extend(ctx.process_assistant_response("<thinking>\nfirst plan"));
+            all_events.extend(ctx.process_assistant_response_for_test("<thinking>\nfirst plan"));
             all_events.extend(
                 ctx.process_tool_use(&crate::kiro::model::events::ToolUseEvent {
                     name: "Read".to_string(),
@@ -8442,7 +8479,7 @@ mod tests {
                     stop: true,
                 }),
             );
-            all_events.extend(ctx.process_assistant_response(" resumed</thinking>\n\nok"));
+            all_events.extend(ctx.process_assistant_response_for_test(" resumed</thinking>\n\nok"));
             all_events.extend(ctx.generate_final_events());
 
             let thinking_starts = all_events
@@ -8535,9 +8572,9 @@ mod tests {
         for round in 0..5 {
             let mut ctx = StreamContext::new_with_thinking("test-model", 1, true, HashMap::new());
             let mut all_events = ctx.generate_initial_events();
-            all_events.extend(
-                ctx.process_assistant_response("<thinking>\nplanning the Read call for round"),
-            );
+            all_events.extend(ctx.process_assistant_response_for_test(
+                "<thinking>\nplanning the Read call for round",
+            ));
             all_events.extend(
                 ctx.process_tool_use(&crate::kiro::model::events::ToolUseEvent {
                     name: "Read".to_string(),
@@ -8546,8 +8583,9 @@ mod tests {
                     stop: true,
                 }),
             );
-            all_events
-                .extend(ctx.process_assistant_response(" still thinking</thinking>\n\nDone."));
+            all_events.extend(
+                ctx.process_assistant_response_for_test(" still thinking</thinking>\n\nDone."),
+            );
             all_events.extend(ctx.generate_final_events());
 
             assert_content_blocks_are_serial(&all_events);
@@ -8579,7 +8617,8 @@ mod tests {
     fn unclosed_xml_thinking_before_tool_use_at_stream_end_stays_serial() {
         let mut ctx = StreamContext::new_with_thinking("test-model", 1, true, HashMap::new());
         let mut all_events = ctx.generate_initial_events();
-        all_events.extend(ctx.process_assistant_response("<thinking>\nabout to call Read"));
+        all_events
+            .extend(ctx.process_assistant_response_for_test("<thinking>\nabout to call Read"));
         all_events.extend(
             ctx.process_tool_use(&crate::kiro::model::events::ToolUseEvent {
                 name: "Read".to_string(),
@@ -8608,7 +8647,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("<thinking>abc</thinking>"));
+        all_events.extend(ctx.process_assistant_response_for_test("<thinking>abc</thinking>"));
         all_events.extend(ctx.generate_final_events());
 
         assert!(
@@ -8627,7 +8666,7 @@ mod tests {
         let mut ctx = StreamContext::new_with_thinking("test-model", 1, true, HashMap::new());
         let _initial_events = ctx.generate_initial_events();
 
-        let events = ctx.process_assistant_response("<thinking>\nHello world");
+        let events = ctx.process_assistant_response_for_test("<thinking>\nHello world");
 
         // 找到所有 thinking_delta 事件
         let thinking_deltas: Vec<_> = events
@@ -8656,8 +8695,8 @@ mod tests {
         let mut ctx = StreamContext::new_with_thinking("test-model", 1, true, HashMap::new());
         let _initial_events = ctx.generate_initial_events();
 
-        let events1 = ctx.process_assistant_response("<thinking>");
-        let events2 = ctx.process_assistant_response("\nHello world");
+        let events1 = ctx.process_assistant_response_for_test("<thinking>");
+        let events2 = ctx.process_assistant_response_for_test("\nHello world");
 
         let mut all_events = Vec::new();
         all_events.extend(events1);
@@ -8688,7 +8727,7 @@ mod tests {
         let mut ctx = StreamContext::new_with_thinking("test-model", 1, true, HashMap::new());
         let _initial_events = ctx.generate_initial_events();
 
-        let events = ctx.process_assistant_response("<thinking>abc</thinking>\n\ntext");
+        let events = ctx.process_assistant_response_for_test("<thinking>abc</thinking>\n\ntext");
 
         let thinking_deltas: Vec<_> = events
             .iter()
@@ -8717,7 +8756,7 @@ mod tests {
         let mut ctx = StreamContext::new_with_thinking("test-model", 1, true, HashMap::new());
         let _initial_events = ctx.generate_initial_events();
 
-        let events = ctx.process_assistant_response("<thinking>\nabc</thinking>\n\n你好");
+        let events = ctx.process_assistant_response_for_test("<thinking>\nabc</thinking>\n\n你好");
 
         let text_deltas: Vec<_> = events
             .iter()
@@ -8743,7 +8782,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all = Vec::new();
-        all.extend(ctx.process_assistant_response("<think>\nabc</think>\n\nHello"));
+        all.extend(ctx.process_assistant_response_for_test("<think>\nabc</think>\n\nHello"));
         all.extend(ctx.generate_final_events());
 
         assert_eq!(collect_thinking_content(&all), "abc");
@@ -8762,11 +8801,11 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all = Vec::new();
-        all.extend(ctx.process_assistant_response("<thi"));
-        all.extend(ctx.process_assistant_response("nk>"));
-        all.extend(ctx.process_assistant_response("\nabc</thi"));
-        all.extend(ctx.process_assistant_response("nk>"));
-        all.extend(ctx.process_assistant_response("\n\nHello"));
+        all.extend(ctx.process_assistant_response_for_test("<thi"));
+        all.extend(ctx.process_assistant_response_for_test("nk>"));
+        all.extend(ctx.process_assistant_response_for_test("\nabc</thi"));
+        all.extend(ctx.process_assistant_response_for_test("nk>"));
+        all.extend(ctx.process_assistant_response_for_test("\n\nHello"));
         all.extend(ctx.generate_final_events());
 
         assert_eq!(collect_thinking_content(&all), "abc");
@@ -8779,7 +8818,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all = Vec::new();
-        all.extend(ctx.process_assistant_response("<think>abc</think>"));
+        all.extend(ctx.process_assistant_response_for_test("<think>abc</think>"));
         all.extend(ctx.generate_final_events());
 
         assert_eq!(collect_thinking_content(&all), "abc");
@@ -8799,7 +8838,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all = Vec::new();
-        all.extend(ctx.process_assistant_response("<think>abc</think>"));
+        all.extend(ctx.process_assistant_response_for_test("<think>abc</think>"));
         all.extend(
             ctx.process_tool_use(&crate::kiro::model::events::ToolUseEvent {
                 name: "Write".to_string(),
@@ -8859,11 +8898,9 @@ mod tests {
 
     fn assert_protocol_contamination_error(events: &[SseEvent], ctx: &StreamContext) {
         assert!(events.iter().any(|event| event.event == "error"));
-        assert!(
-            events
-                .iter()
-                .all(|event| event.event != "message_delta" && event.event != "message_stop")
-        );
+        assert!(events.iter().all(|event| event.event != "message_stop"
+            && (event.event != "message_delta"
+                || event.data["delta"].get("stop_reason").is_none())));
         assert_eq!(
             ctx.stream_error_detail(),
             Some((
@@ -9074,7 +9111,7 @@ mod tests {
         let _ = ctx.generate_initial_events();
         let mut events = Vec::new();
         for chunk in chunks {
-            events.extend(ctx.process_assistant_response(chunk));
+            events.extend(ctx.process_assistant_response_for_test(chunk));
         }
         events.extend(ctx.generate_final_events());
         events
@@ -9360,7 +9397,7 @@ mod tests {
                 invoke_test_tools(),
             );
             let _ = ctx.generate_initial_events();
-            let mut events = ctx.process_assistant_response(&strict_exec_envelope("ls"));
+            let mut events = ctx.process_assistant_response_for_test(&strict_exec_envelope("ls"));
             events.extend(ctx.process_tool_use(&ToolUseEvent {
                 name: "exec_command".to_string(),
                 tool_use_id: format!("toolu_structured_{round}"),
@@ -9419,7 +9456,7 @@ mod tests {
             invoke_test_tools(),
         );
         let _ = ctx.generate_initial_events();
-        let immediate = ctx.process_assistant_response(bare);
+        let immediate = ctx.process_assistant_response_for_test(bare);
         assert_eq!(collect_text_content(&immediate), bare);
         assert!(ctx.invoke_sniff_buffer.is_empty());
 
@@ -9432,7 +9469,7 @@ mod tests {
             invoke_test_tools(),
         );
         let _ = ctx.generate_initial_events();
-        let mut events = ctx.process_assistant_response(unclosed);
+        let mut events = ctx.process_assistant_response_for_test(unclosed);
         assert!(collect_text_content(&events).is_empty());
         assert_eq!(ctx.invoke_sniff_buffer, unclosed);
         events.extend(ctx.generate_final_events());
@@ -9451,8 +9488,10 @@ mod tests {
             invoke_test_tools(),
         );
         let _ = ctx.generate_initial_events();
-        let mut all =
-            ctx.process_assistant_response(&format!("{}SHOULD_NOT_APPEAR", "count\n".repeat(40)));
+        let mut all = ctx.process_assistant_response_for_test(&format!(
+            "{}SHOULD_NOT_APPEAR",
+            "count\n".repeat(40)
+        ));
         all.extend(ctx.generate_final_events());
         let text = collect_text_content(&all);
         assert!(!text.contains("SHOULD_NOT_APPEAR"));
@@ -9470,9 +9509,9 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all = Vec::new();
-        all.extend(ctx.process_assistant_response("<thinking>\nabc</thinking>\n"));
-        all.extend(ctx.process_assistant_response("\n"));
-        all.extend(ctx.process_assistant_response("你好"));
+        all.extend(ctx.process_assistant_response_for_test("<thinking>\nabc</thinking>\n"));
+        all.extend(ctx.process_assistant_response_for_test("\n"));
+        all.extend(ctx.process_assistant_response_for_test("你好"));
         all.extend(ctx.generate_final_events());
 
         let thinking = collect_thinking_content(&all);
@@ -9493,8 +9532,8 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all = Vec::new();
-        all.extend(ctx.process_assistant_response("<thinking>\nabc</thinking>"));
-        all.extend(ctx.process_assistant_response("\n\n你好"));
+        all.extend(ctx.process_assistant_response_for_test("<thinking>\nabc</thinking>"));
+        all.extend(ctx.process_assistant_response_for_test("\n\n你好"));
         all.extend(ctx.generate_final_events());
 
         let thinking = collect_thinking_content(&all);
@@ -9515,10 +9554,10 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all = Vec::new();
-        all.extend(ctx.process_assistant_response("\n\n"));
-        all.extend(ctx.process_assistant_response("<thinking>"));
-        all.extend(ctx.process_assistant_response("\n"));
-        all.extend(ctx.process_assistant_response("abc</thinking>\n\ntext"));
+        all.extend(ctx.process_assistant_response_for_test("\n\n"));
+        all.extend(ctx.process_assistant_response_for_test("<thinking>"));
+        all.extend(ctx.process_assistant_response_for_test("\n"));
+        all.extend(ctx.process_assistant_response_for_test("abc</thinking>\n\ntext"));
         all.extend(ctx.generate_final_events());
 
         let thinking = collect_thinking_content(&all);
@@ -9540,18 +9579,18 @@ mod tests {
 
         let mut all = Vec::new();
         // \n\n<thinking>\n 拆成多段
-        all.extend(ctx.process_assistant_response("\n"));
-        all.extend(ctx.process_assistant_response("\n"));
-        all.extend(ctx.process_assistant_response("<thin"));
-        all.extend(ctx.process_assistant_response("king>"));
-        all.extend(ctx.process_assistant_response("\n"));
-        all.extend(ctx.process_assistant_response("hello"));
+        all.extend(ctx.process_assistant_response_for_test("\n"));
+        all.extend(ctx.process_assistant_response_for_test("\n"));
+        all.extend(ctx.process_assistant_response_for_test("<thin"));
+        all.extend(ctx.process_assistant_response_for_test("king>"));
+        all.extend(ctx.process_assistant_response_for_test("\n"));
+        all.extend(ctx.process_assistant_response_for_test("hello"));
         // </thinking>\n\n 拆成多段
-        all.extend(ctx.process_assistant_response("</thi"));
-        all.extend(ctx.process_assistant_response("nking>"));
-        all.extend(ctx.process_assistant_response("\n"));
-        all.extend(ctx.process_assistant_response("\n"));
-        all.extend(ctx.process_assistant_response("world"));
+        all.extend(ctx.process_assistant_response_for_test("</thi"));
+        all.extend(ctx.process_assistant_response_for_test("nking>"));
+        all.extend(ctx.process_assistant_response_for_test("\n"));
+        all.extend(ctx.process_assistant_response_for_test("\n"));
+        all.extend(ctx.process_assistant_response_for_test("world"));
         all.extend(ctx.generate_final_events());
 
         let thinking = collect_thinking_content(&all);
@@ -9572,7 +9611,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("<thinking>\nabc</thinking>"));
+        all_events.extend(ctx.process_assistant_response_for_test("<thinking>\nabc</thinking>"));
         all_events.extend(ctx.generate_final_events());
 
         let message_delta = all_events
@@ -9627,7 +9666,8 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("<thinking>\nabc</thinking>\n\nHello"));
+        all_events
+            .extend(ctx.process_assistant_response_for_test("<thinking>\nabc</thinking>\n\nHello"));
         all_events.extend(ctx.generate_final_events());
 
         let message_delta = all_events
@@ -9647,7 +9687,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response(
+        all_events.extend(ctx.process_assistant_response_for_test(
             "<thinking>\nI should answer briefly.</thinking>\n\nHello",
         ));
         all_events.extend(ctx.generate_final_events());
@@ -9674,7 +9714,7 @@ mod tests {
             let mut ctx = StreamContext::new_with_thinking("test-model", 12, true, HashMap::new());
             let mut events = ctx.generate_initial_events();
             for chunk in chunks {
-                events.extend(ctx.process_assistant_response(chunk));
+                events.extend(ctx.process_assistant_response_for_test(chunk));
             }
             events.extend(ctx.generate_final_events());
             events
@@ -9686,7 +9726,7 @@ mod tests {
                 .clone()
         }
 
-        let payload = "<thinking>逐步 reason carefully</thinking>最终 answer 完成";
+        let payload = "<thinking>逐步 reason carefully.\n</thinking>\n\n最终 answer 完成";
         let single = vec![payload.to_string()];
         let every_character = payload
             .chars()
@@ -9779,7 +9819,7 @@ mod tests {
         let _initial_events = ctx.generate_initial_events();
 
         let mut all_events = Vec::new();
-        all_events.extend(ctx.process_assistant_response("<thinking>\nabc</thinking>"));
+        all_events.extend(ctx.process_assistant_response_for_test("<thinking>\nabc</thinking>"));
         all_events.extend(
             ctx.process_tool_use(&crate::kiro::model::events::ToolUseEvent {
                 name: "test_tool".to_string(),
@@ -9805,7 +9845,7 @@ mod tests {
         let mut ctx = StreamContext::new_with_thinking("test-model", 1, true, HashMap::new());
         let mut events = ctx.generate_initial_events();
         for chunk in chunks {
-            events.extend(ctx.process_assistant_response(chunk));
+            events.extend(ctx.process_assistant_response_for_test(chunk));
         }
         events.extend(ctx.generate_final_events());
         (events, ctx)
@@ -9817,9 +9857,9 @@ mod tests {
             StreamContext::new_with_thinking("claude-sonnet-4.5", 1, true, HashMap::new());
         ctx.set_synthetic_thinking_signatures(true);
         let mut events = ctx.generate_initial_events();
-        events.extend(
-            ctx.process_assistant_response("<thinking>\nprivate thought</thinking>\n\nanswer"),
-        );
+        events.extend(ctx.process_assistant_response_for_test(
+            "<thinking>\nprivate thought</thinking>\n\nanswer",
+        ));
         events.extend(ctx.generate_final_events());
 
         let thinking_start = events
@@ -10061,7 +10101,9 @@ mod tests {
         let mut ctx = StreamContext::new_with_thinking("test-model", 1, true, HashMap::new());
         let mut events = ctx.generate_initial_events();
         events.extend(
-            ctx.process_assistant_response("<thinking>\n需要读取文件。</thinking>我来读取"),
+            ctx.process_assistant_response_for_test(
+                "<thinking>\n需要读取文件。</thinking>我来读取",
+            ),
         );
         events.extend(
             ctx.process_tool_use(&crate::kiro::model::events::ToolUseEvent {
@@ -10238,7 +10280,7 @@ mod tests {
                     redacted_content: None,
                 },
             )));
-            events.extend(ctx.process_assistant_response("visible one "));
+            events.extend(ctx.process_assistant_response_for_test("visible one "));
             events.extend(ctx.process_kiro_event(&Event::ReasoningContent(
                 ReasoningContentEvent {
                     text: format!("second {round}"),
@@ -10246,7 +10288,7 @@ mod tests {
                     redacted_content: None,
                 },
             )));
-            events.extend(ctx.process_assistant_response("visible two"));
+            events.extend(ctx.process_assistant_response_for_test("visible two"));
             events.extend(ctx.generate_final_events());
 
             let signatures = events
@@ -10378,7 +10420,7 @@ mod tests {
         );
         ctx.set_response_tool_policy(&policy);
         let mut events = ctx.generate_initial_events();
-        events.extend(ctx.process_assistant_response("Here is the answer."));
+        events.extend(ctx.process_assistant_response_for_test("Here is the answer."));
         events.extend(ctx.process_kiro_event(&tool_use_fragment(
             "toolu_1",
             "Bash",
@@ -10416,7 +10458,7 @@ mod tests {
             );
             ctx.set_response_tool_policy(policy);
             let mut events = ctx.generate_initial_events();
-            events.extend(ctx.process_assistant_response(
+            events.extend(ctx.process_assistant_response_for_test(
                 "<function_calls><invoke name=\"Bash\"><parameter name=\"command\">ls</parameter></invoke></function_calls>",
             ));
             events.extend(ctx.generate_final_events());
@@ -10505,5 +10547,72 @@ mod phase2_tests {
         let unknown = refusal_stop_details("CONTENT_FILTERED");
         assert_eq!(unknown["category"], serde_json::Value::Null);
         assert_eq!(unknown["explanation"], serde_json::Value::Null);
+    }
+}
+
+#[cfg(test)]
+mod empty_delivery_billing_tests {
+    use super::*;
+
+    #[test]
+    fn zero_output_refusal_is_free_but_delivered_thinking_is_billable() {
+        for thinking in [false, true] {
+            let mut ctx =
+                StreamContext::new_with_thinking("claude-opus-5-5", 1000, thinking, HashMap::new());
+            let initial = ctx.generate_initial_events();
+            assert_eq!(initial[0].data["message"]["usage"]["input_tokens"], 0);
+            if thinking {
+                ctx.process_assistant_response_for_test("<thinking>planning only</thinking>");
+            }
+            let metadata: crate::kiro::model::events::MetadataEvent = serde_json::from_value(json!({
+                "stopReason":"CONTENT_FILTERED", "tokenUsage":{"inputTokens":1000,"outputTokens":73}
+            })).unwrap();
+            ctx.process_kiro_event(&Event::Metadata(metadata));
+            let events = ctx.generate_final_events();
+            let usage = &events
+                .iter()
+                .find(|e| e.event == "message_delta")
+                .unwrap()
+                .data["usage"];
+            assert_eq!(usage["input_tokens"], 0);
+            if thinking {
+                assert!(usage["output_tokens"].as_i64().unwrap() > 0);
+            } else {
+                assert_eq!(usage["output_tokens"], 0);
+            }
+            assert_eq!(
+                ctx.final_reported_usage()
+                    .unwrap()
+                    .cache_creation_input_tokens,
+                0
+            );
+        }
+    }
+
+    #[test]
+    fn partial_error_reports_delivered_text_only_without_normal_stop() {
+        let mut ctx = StreamContext::new_with_thinking("test-model", 1000, false, HashMap::new());
+        ctx.generate_initial_events();
+        ctx.process_assistant_response_for_test("Actual answer before disconnect.");
+        ctx.record_stream_error("api_error", "upstream stream read error");
+        let events = ctx.generate_final_events();
+        let usage = ctx.final_reported_usage().unwrap();
+        assert_eq!(usage.input_tokens, 0);
+        assert!(usage.output_tokens > 0);
+        assert!(events.iter().any(|e| e.event == "error"));
+        assert!(!events.iter().any(|e| e.event == "message_stop"));
+    }
+
+    #[test]
+    fn partial_error_after_thinking_is_billable() {
+        let mut ctx = StreamContext::new_with_thinking("test-model", 1000, true, HashMap::new());
+        ctx.generate_initial_events();
+        let event: crate::kiro::model::events::ReasoningContentEvent =
+            serde_json::from_value(json!({"text":"actual delivered thought"})).unwrap();
+        ctx.process_kiro_event(&Event::ReasoningContent(event));
+        ctx.record_stream_error("api_error", "upstream stream read error");
+        let events = ctx.generate_final_events();
+        assert!(ctx.final_reported_usage().unwrap().output_tokens > 0);
+        assert!(events.iter().any(|e| e.event == "error"));
     }
 }

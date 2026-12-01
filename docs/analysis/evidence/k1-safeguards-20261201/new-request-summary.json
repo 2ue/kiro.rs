@@ -1,0 +1,26 @@
+{
+  "requestId": "req_01PfCT2yeAu6EEVV2vtAbMTW",
+  "createdAt": "2026-12-01T10:55:20.131095+00:00",
+  "endpoint": "/dfcache/ha/v1/messages",
+  "model": "claude-opus-5-5",
+  "credentialId": 3651,
+  "status": "success",
+  "downstreamStopReason": "refusal",
+  "billableInputTokens": 222909,
+  "cacheCreationInputTokens": 218953,
+  "outputTokens": 0,
+  "estimatedCostUsd": 1.110589,
+  "rawRefusalExplanation": "Your access to this model is restricted. You can continue using other available models. Contact support if you believe this is a mistake.",
+  "inferenceAttempts": {
+    "consumed": 1,
+    "exhausted": false,
+    "maxAttempts": 10,
+    "mcpAttempts": 0,
+    "localAttempts": 1,
+    "externalAttempts": 0,
+    "downstreamCommitted": false
+  },
+  "parseErrors": 0,
+  "decodeErrors": 0,
+  "evidence": "exact usage plus refusal warning in subsecond log window; warning currently lacks request ID"
+}

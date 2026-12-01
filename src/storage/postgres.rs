@@ -5516,7 +5516,8 @@ RETURNING id
                        COALESCE(SUM(total_kiro_metering_usage), 0)::float8 AS credits,
                        COALESCE(SUM(billable_input_tokens + total_cache_read_input_tokens + total_output_tokens), 0)::float8 AS tokens
                 FROM usage_rollup_time_buckets
-                WHERE dimension = 'request_api_key' AND dimension_key = $1 AND bucket_start >= $2
+                WHERE dimension IN ('request_api_key', 'request_api_key_credit_adjustment')
+                  AND dimension_key = $1 AND bucket_start >= $2
                 "#,
             )
             .bind(key_id)
@@ -5529,7 +5530,8 @@ RETURNING id
                        COALESCE(SUM(total_kiro_metering_usage), 0)::float8 AS credits,
                        COALESCE(SUM(billable_input_tokens + total_cache_read_input_tokens + total_output_tokens), 0)::float8 AS tokens
                 FROM usage_rollup_totals
-                WHERE dimension = 'request_api_key' AND dimension_key = $1
+                WHERE dimension IN ('request_api_key', 'request_api_key_credit_adjustment')
+                  AND dimension_key = $1
                 "#,
             )
             .bind(key_id)
@@ -10651,6 +10653,26 @@ impl UsageRollupBatchDelta {
                     .entry((bucket_start, dimension.dimension, dimension.key))
                     .or_default()
                     .add(dimension.label, metrics);
+            }
+        }
+
+        if let Some(key) = &record.request_api_key_id {
+            let adjustment = record.billable_kiro_metering_usage() - record.kiro_metering_usage;
+            if adjustment.is_finite() && adjustment != 0.0 {
+                let dimension = "request_api_key_credit_adjustment";
+                let metrics = UsageRollupMetrics {
+                    requests: direction,
+                    total_kiro_metering_usage: adjustment * direction as f64,
+                    ..UsageRollupMetrics::default()
+                };
+                self.totals
+                    .entry((dimension, key.clone()))
+                    .or_default()
+                    .add(None, metrics);
+                self.time_buckets
+                    .entry((bucket_start, dimension, key.clone()))
+                    .or_default()
+                    .add(None, metrics);
             }
         }
 
@@ -15779,6 +15801,112 @@ mod tests {
         net.add(removed);
         assert_eq!(net.total_compat_input_tokens, 0);
         assert_eq!(net.total_cache_read_input_tokens, 0);
+    }
+
+    #[test]
+    fn delivery_billing_credit_adjustments_preserve_raw_rollups_and_reverse_cleanly() {
+        let mut record = usage_record("credit-adjustment", 0);
+        record.kiro_metering_usage = 2.0;
+        record.error_metadata = Some(json!({
+            "deliveryBilling": {"billableKiroMeteringUsage": 0.5}
+        }));
+        let mut delta = UsageRollupBatchDelta::default();
+        delta.add_record(&record, 1);
+        let raw = &delta.totals[&("request_api_key", "request-key-a".to_string())].metrics;
+        let adjustment = &delta.totals[&(
+            "request_api_key_credit_adjustment",
+            "request-key-a".to_string(),
+        )]
+            .metrics;
+        assert_eq!(raw.total_kiro_metering_usage, 2.0);
+        assert_eq!(adjustment.total_kiro_metering_usage, -1.5);
+        assert_eq!(adjustment.requests, 1);
+        assert_eq!(adjustment.total_estimated_cost_usd, 0.0);
+        delta.add_record(&record, -1);
+        assert!(
+            delta.totals.values().all(|aggregate| aggregate
+                .metrics
+                .total_kiro_metering_usage
+                .abs()
+                < 1e-12)
+        );
+        assert!(
+            delta.time_buckets.values().all(|aggregate| aggregate
+                .metrics
+                .total_kiro_metering_usage
+                .abs()
+                < 1e-12)
+        );
+    }
+
+    #[tokio::test]
+    async fn postgres_delivery_billing_key_credits_match_live_settlement() {
+        let Some(config) = test_config() else {
+            eprintln!("跳过 PgSQL 集成测试：未设置 KIRO_RS_TEST_POSTGRES_URL");
+            return;
+        };
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        let usage_store = PostgresUsageStore::new(store.clone());
+        let since = Utc::now() - chrono::Duration::hours(2);
+        let mut records = Vec::new();
+        for (id, billed) in [
+            ("empty", Some(0.0)),
+            ("partial", Some(0.5)),
+            ("normal", Some(2.0)),
+            ("legacy", None),
+        ] {
+            let mut record = usage_record(id, 0);
+            record.kiro_metering_usage = 2.0;
+            record.error_metadata = billed.map(|credits| {
+                json!({
+                    "deliveryBilling": {"billableKiroMeteringUsage": credits}
+                })
+            });
+            records.push(record);
+        }
+        usage_store.record_batch(records).await.unwrap();
+        for cutoff in [None, Some(since)] {
+            let totals = store
+                .request_key_usage_since("request-key-a", cutoff)
+                .await
+                .unwrap();
+            assert!((totals.credits - 4.5).abs() < 1e-12);
+            assert!((totals.cost_usd - 0.004).abs() < 1e-12);
+        }
+        let raw: f64 =
+            sqlx::query_scalar("SELECT SUM(kiro_metering_usage)::float8 FROM usage_records")
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        assert_eq!(raw, 8.0);
+
+        let mut replacement = usage_record("partial", 0);
+        replacement.kiro_metering_usage = 2.0;
+        replacement.error_metadata = Some(json!({
+            "deliveryBilling": {"billableKiroMeteringUsage": 0.25}
+        }));
+        usage_store.record(replacement).await.unwrap();
+        for cutoff in [None, Some(since)] {
+            let totals = store
+                .request_key_usage_since("request-key-a", cutoff)
+                .await
+                .unwrap();
+            assert!(
+                (totals.credits - 4.25).abs() < 1e-12,
+                "credits={}",
+                totals.credits
+            );
+        }
+        usage_store
+            .soft_delete_cleanup_batch(Utc::now() + chrono::Duration::seconds(1), 10)
+            .await
+            .unwrap();
+        let totals = store
+            .request_key_usage_since("request-key-a", None)
+            .await
+            .unwrap();
+        assert_eq!(totals.credits, 0.0);
+        store.drop_test_schema().await.unwrap();
     }
 
     #[test]
