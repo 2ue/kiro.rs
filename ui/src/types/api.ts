@@ -2638,6 +2638,15 @@ export interface RuntimeConfig {
   credentialStreamErrorCooldownSecs: number
   /** 空回（只有用量统计、零帧或空响应体）是否让账号冷却，默认关闭。 */
   credentialEmptyTurnCooldownEnabled: boolean
+  refusalProtection: {
+    enabled: boolean
+    cooldownSeconds: number
+    modelDiscoveryEnabled: boolean
+    discoveryMinIntervalSeconds: number
+    discoveryTimeoutSeconds: number
+    rawDetailMaxBytes: number
+    dedupWindowSeconds: number
+  }
   credentialUpstreamFailureCooldownEnabled: boolean
   credentialDegradeEnabled: boolean
   credentialDegradeSuspendScore: number

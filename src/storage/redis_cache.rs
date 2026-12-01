@@ -2348,7 +2348,6 @@ impl RedisStore {
         Ok((count, claimed))
     }
 
-    #[cfg(test)]
     pub async fn set_nx_ex(
         &self,
         key: impl AsRef<str>,
@@ -2367,7 +2366,6 @@ impl RedisStore {
         Ok(result.as_deref() == Some("OK"))
     }
 
-    #[cfg(test)]
     pub async fn release_lock(
         &self,
         key: impl AsRef<str>,

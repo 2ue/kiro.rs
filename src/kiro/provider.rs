@@ -659,6 +659,8 @@ pub struct KiroProvider {
     self_handle: std::sync::OnceLock<std::sync::Weak<KiroProvider>>,
     /// Tiers whose model list is being fetched, so concurrent calls fetch once.
     tier_list_fetches: Mutex<HashSet<&'static str>>,
+    model_access_reviews: Mutex<HashMap<u64, Instant>>,
+    model_access_review_slots: Arc<tokio::sync::Semaphore>,
     /// Historical thinking signatures the upstream rejected, per conversation.
     rejected_reasoning_signatures: rejected_reasoning::RejectedReasoningSignatures,
 }
@@ -977,6 +979,24 @@ impl KiroApiCompletion {
     /// 上游空回（只有 usage/metadata、零帧或空响应体）。默认只释放占用、不冷却、不记会话软失败，
     /// 由调用方在本请求内排除该账号；全局开关 `credentialEmptyTurnCooldownEnabled` 打开时
     /// 按流式错误冷却。
+    pub fn report_refusal(
+        &self,
+        request_id: &str,
+        raw: serde_json::Value,
+        model_access_restricted: bool,
+    ) {
+        if self.reported.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.in_flight_lease.lock().take();
+        self.token_manager.report_refusal(
+            self.credential_id,
+            request_id,
+            raw,
+            model_access_restricted,
+        );
+    }
+
     pub fn report_empty_turn(&self, reason: impl Into<String>) {
         if self.token_manager.empty_turn_cooldown_enabled() {
             self.report_body_status_failure(reason.into(), true);
@@ -1182,6 +1202,24 @@ impl KiroStreamCompletion {
     /// 上游空回（只有 usage/metadata、零帧或空响应体）。默认只释放占用、不冷却、不记会话软失败，
     /// 由调用方在本请求内排除该账号；全局开关 `credentialEmptyTurnCooldownEnabled` 打开时
     /// 按流式错误冷却。
+    pub fn report_refusal(
+        &self,
+        request_id: &str,
+        raw: serde_json::Value,
+        model_access_restricted: bool,
+    ) {
+        if self.reported.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.in_flight_lease.lock().take();
+        self.token_manager.report_refusal(
+            self.credential_id,
+            request_id,
+            raw,
+            model_access_restricted,
+        );
+    }
+
     pub fn report_empty_turn(&self, reason: impl Into<String>) {
         if self.token_manager.empty_turn_cooldown_enabled() {
             self.report_stream_failure(reason.into(), true);
@@ -11139,6 +11177,8 @@ impl KiroProvider {
             profile_arn_discovery_metrics: ProfileArnDiscoveryMetrics::default(),
             self_handle: std::sync::OnceLock::new(),
             tier_list_fetches: Mutex::new(HashSet::new()),
+            model_access_reviews: Mutex::new(HashMap::new()),
+            model_access_review_slots: Arc::new(tokio::sync::Semaphore::new(2)),
             rejected_reasoning_signatures: Default::default(),
         }
     }
@@ -11148,6 +11188,13 @@ impl KiroProvider {
     pub fn attach_runtime(self: &Arc<Self>) {
         let _ = self.self_handle.set(Arc::downgrade(self));
         self.watch_subscription_changes();
+        let weak = Arc::downgrade(self);
+        self.token_manager
+            .set_model_access_observer(Box::new(move |id| {
+                if let Some(provider) = weak.upgrade() {
+                    provider.spawn_model_access_review(id);
+                }
+            }));
     }
 
     fn self_handle(&self) -> Option<Arc<Self>> {
@@ -13723,6 +13770,109 @@ impl KiroProvider {
         }
     }
 
+    fn spawn_model_access_review(self: &Arc<Self>, id: u64) {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        let config = self
+            .token_manager
+            .runtime_config_snapshot()
+            .refusal_protection
+            .clone()
+            .normalized();
+        if !config.model_discovery_enabled {
+            return;
+        }
+        let Some(review) = self.token_manager.model_access_review_snapshot(id) else {
+            return;
+        };
+        let Some(redis) = self.token_manager.refusal_discovery_redis() else {
+            return;
+        };
+        let Ok(permit) = self.model_access_review_slots.clone().try_acquire_owned() else {
+            return;
+        };
+        {
+            let now = Instant::now();
+            let mut reviews = self.model_access_reviews.lock();
+            reviews.retain(|_, started| {
+                now.duration_since(*started)
+                    < Duration::from_secs(config.discovery_min_interval_seconds)
+            });
+            if reviews.contains_key(&id) || reviews.len() >= 4_096 {
+                return;
+            }
+            reviews.insert(id, now);
+        }
+        let provider = Arc::clone(self);
+        tokio::spawn(async move {
+            let _permit = permit;
+            let claim = format!("model_access_review:{id}");
+            let claimed = tokio::time::timeout(
+                Duration::from_secs(2),
+                redis.set_nx_ex(
+                    claim,
+                    uuid::Uuid::new_v4().to_string(),
+                    config.discovery_min_interval_seconds as usize,
+                ),
+            )
+            .await;
+            if !matches!(claimed, Ok(Ok(true))) {
+                return;
+            }
+            let token = uuid::Uuid::new_v4().to_string();
+            let ttl = config.discovery_timeout_seconds.saturating_add(3) as usize;
+            let global_admission = tokio::time::timeout(Duration::from_secs(2), async {
+                if !redis
+                    .set_nx_ex("model_access_review:rate", &token, 2)
+                    .await?
+                {
+                    return Ok::<_, anyhow::Error>(None);
+                }
+                for slot in 0..2 {
+                    let key = format!("model_access_review:slot:{slot}");
+                    if redis.set_nx_ex(&key, &token, ttl).await? {
+                        return Ok(Some(key));
+                    }
+                }
+                Ok(None)
+            })
+            .await;
+            let Ok(Ok(Some(slot))) = global_admission else {
+                return;
+            };
+            let result = tokio::time::timeout(
+                Duration::from_secs(config.discovery_timeout_seconds),
+                provider.list_available_models_for_credential(id),
+            )
+            .await;
+            let _ = tokio::time::timeout(Duration::from_secs(2), redis.release_lock(slot, &token))
+                .await;
+            match result {
+                Ok(Ok(models)) => {
+                    let model_ids = models.into_iter().map(|model| model.model_id).collect();
+                    let applied = tokio::time::timeout(
+                        Duration::from_secs(10),
+                        provider
+                            .token_manager
+                            .apply_model_access_review(review, model_ids),
+                    )
+                    .await;
+                    if !matches!(applied, Ok(Ok(_))) {
+                        tracing::warn!(
+                            credential_id = id,
+                            "model access review application failed or timed out"
+                        );
+                    }
+                }
+                _ => tracing::warn!(
+                    credential_id = id,
+                    "model access review failed or timed out; account not disabled"
+                ),
+            }
+        });
+    }
+
     /// 使用指定凭据同步 Kiro 可用模型列表。
     ///
     /// 该方法会真实调用上游模型列表接口，但不占用普通请求并发槽。
@@ -13896,19 +14046,22 @@ impl KiroProvider {
                     }
                     anyhow::bail!("ListAvailableModels failed: {diagnostic}");
                 }
-                let parsed: KiroAvailableModelsResponse = serde_json::from_str(&body.text)
-                    .map_err(|error| {
+                let parsed = KiroAvailableModelsResponse::parse_complete_page(&body.text).map_err(
+                    |error| {
                         let preview = body.text.chars().take(512).collect::<String>();
                         anyhow::anyhow!(
                             "ListAvailableModels protocol_error: {error}; body_preview={preview:?}"
                         )
-                    })?;
-                all_models.extend(
-                    parsed
-                        .models
-                        .into_iter()
-                        .filter(|model| !model.model_id.trim().is_empty()),
-                );
+                    },
+                )?;
+                if parsed
+                    .models
+                    .iter()
+                    .any(|model| model.model_id.trim().is_empty())
+                {
+                    anyhow::bail!("ListAvailableModels protocol_error: modelId is empty");
+                }
+                all_models.extend(parsed.models);
                 next_token = parsed
                     .next_token
                     .map(|token| token.trim().to_string())

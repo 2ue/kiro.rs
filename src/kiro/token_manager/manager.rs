@@ -151,6 +151,10 @@ use super::strategy::scheduler_score_with_config;
 #[cfg(test)]
 use chrono::Duration;
 
+#[path = "refusal_health.rs"]
+mod refusal_health;
+pub use refusal_health::RefusalProtectionConfig;
+
 macro_rules! local_scheduler_bail {
     ($kind:expr, $($arg:tt)*) => {
         return Err(LocalSchedulerError::new($kind, format!($($arg)*)).into())
@@ -1121,6 +1125,8 @@ pub struct MultiTokenManager {
     /// Last account-info refresh started after a model rejection, per credential. Bounds the
     /// refresh to one per account per [`MODEL_REJECTION_REFRESH_INTERVAL`].
     model_rejection_refreshes: Mutex<HashMap<u64, Instant>>,
+    refusal_health: Mutex<refusal_health::RefusalHealthState>,
+    model_access_observer: std::sync::OnceLock<refusal_health::ModelAccessObserver>,
     /// Called with `(credential id, new tier)` after a credential's stored subscription changes.
     subscription_tier_observer: std::sync::OnceLock<SubscriptionTierObserver>,
     model_capability_cohort_cache: Mutex<ModelCapabilityCohortCache>,
@@ -2382,7 +2388,8 @@ fn scheduler_account_event_kind(action: &str, reason: DisabledReason) -> Account
         DisabledReason::TooManyFailures
         | DisabledReason::TooManyRefreshFailures
         | DisabledReason::InvalidRefreshToken
-        | DisabledReason::InvalidConfig => AccountEventKind::AutoDisabled,
+        | DisabledReason::InvalidConfig
+        | DisabledReason::NoClaudeModels => AccountEventKind::AutoDisabled,
     }
 }
 
@@ -2850,6 +2857,8 @@ impl MultiTokenManager {
             model_capability_cohort_generation: AtomicU64::new(1),
             model_capability_cohort_changed: Notify::new(),
             model_rejection_refreshes: Mutex::new(HashMap::new()),
+            refusal_health: Mutex::new(Default::default()),
+            model_access_observer: std::sync::OnceLock::new(),
             subscription_tier_observer: std::sync::OnceLock::new(),
             model_capability_cohort_cache: Mutex::new(ModelCapabilityCohortCache::default()),
         };
@@ -14769,6 +14778,13 @@ impl MultiTokenManager {
                 .find(|e| e.id == id)
                 .ok_or_else(|| anyhow::anyhow!("凭据不存在: {}", id))?;
         }
+        if !disabled {
+            self.persist_credential_mutation(id, |credential| {
+                credential.verified_model_catalog = None;
+                credential.verified_model_catalog_expires_at_ms = None;
+                Ok(())
+            })?;
+        }
         self.invalidate_refresh_state_for_credential(id);
         let persisted = self.persist_runtime_patch_value(
             id,
@@ -14976,6 +14992,8 @@ impl MultiTokenManager {
     ) -> anyhow::Result<Vec<String>> {
         let saved = self.persist_credential_mutation(id, |credential| {
             credential.supported_models = supported_models;
+            credential.verified_model_catalog = None;
+            credential.verified_model_catalog_expires_at_ms = None;
             if let Some(mode) = model_filter_mode {
                 credential.model_filter_mode = mode;
             }

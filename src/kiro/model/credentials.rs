@@ -177,6 +177,11 @@ pub struct KiroCredentials {
     /// 凭据支持的模型列表。空列表表示不限制模型调度。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supported_models: Vec<String>,
+    /// 成功完成全部分页的上游目录；Some([]) 表示确认无模型，不等于未知。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_model_catalog: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verified_model_catalog_expires_at_ms: Option<i64>,
     #[serde(default)]
     pub model_filter_mode: crate::model::model_support::ModelFilterMode,
 
@@ -506,6 +511,9 @@ impl KiroCredentials {
             && self.email == other.email
             && self.subscription_title == other.subscription_title
             && self.supported_models == other.supported_models
+            && self.verified_model_catalog == other.verified_model_catalog
+            && self.verified_model_catalog_expires_at_ms
+                == other.verified_model_catalog_expires_at_ms
             && self.model_filter_mode == other.model_filter_mode
             && self.proxy_url == other.proxy_url
             && self.proxy_username == other.proxy_username
@@ -710,9 +718,21 @@ impl KiroCredentials {
             normalize_supported_models(std::mem::take(&mut self.supported_models));
     }
 
+    fn verified_catalog_allows(&self, candidates: &[Option<&str>]) -> bool {
+        let fresh = self
+            .verified_model_catalog_expires_at_ms
+            .is_some_and(|expires| expires > chrono::Utc::now().timestamp_millis());
+        !fresh
+            || self.verified_model_catalog.as_ref().is_none_or(|models| {
+                !models.is_empty() && model_is_supported_by_list(models, candidates)
+            })
+    }
+
     pub fn supports_model(&self, candidates: &[Option<&str>]) -> bool {
-        self.model_filter_mode
-            .allows(&self.supported_models, candidates)
+        self.verified_catalog_allows(candidates)
+            && self
+                .model_filter_mode
+                .allows(&self.supported_models, candidates)
     }
 
     /// Subscription tier of this account (`free`, `pro`, `power`, ...; `unknown` before the
@@ -729,6 +749,9 @@ impl KiroCredentials {
         candidates: &[Option<&str>],
         tier_lists: &SubscriptionModelLists,
     ) -> bool {
+        if !self.verified_catalog_allows(candidates) {
+            return false;
+        }
         if self.model_filter_mode == crate::model::model_support::ModelFilterMode::Denylist
             || !self.supported_models.is_empty()
         {
@@ -877,6 +900,32 @@ mod tests {
     use crate::model::config::Config;
 
     #[test]
+    fn verified_catalog_expires_and_does_not_overwrite_manual_filters() {
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut credential = KiroCredentials {
+            supported_models: vec![
+                "claude-opus-4.8".to_string(),
+                "claude-sonnet-4.6".to_string(),
+            ],
+            verified_model_catalog: Some(vec!["claude-sonnet-4.6".to_string()]),
+            verified_model_catalog_expires_at_ms: Some(now + 300_000),
+            ..Default::default()
+        };
+        assert!(!credential.supports_model(&[Some("claude-opus-4.8")]));
+        assert!(credential.supports_model(&[Some("claude-sonnet-4.6")]));
+        assert_eq!(credential.supported_models.len(), 2);
+        credential.verified_model_catalog_expires_at_ms = Some(now - 1);
+        assert!(credential.supports_model(&[Some("claude-opus-4.8")]));
+        credential.verified_model_catalog_expires_at_ms = Some(now + 300_000);
+        credential.verified_model_catalog = Some(Vec::new());
+        assert!(!credential.supports_model(&[Some("claude-sonnet-4.6")]));
+        credential.verified_model_catalog = None;
+        assert!(credential.supports_model(&[Some("claude-sonnet-4.6")]));
+        credential.model_filter_mode = crate::model::model_support::ModelFilterMode::Denylist;
+        assert!(!credential.supports_model(&[Some("claude-sonnet-4.6")]));
+    }
+
+    #[test]
     fn credential_tags_round_trip_and_normalize() {
         let mut credentials = KiroCredentials {
             tags: vec![
@@ -958,6 +1007,8 @@ mod tests {
             subscription_title: Some("subscription-sensitive-value".to_string()),
             model_filter_mode: Default::default(),
             supported_models: vec!["model-sensitive-value".to_string()],
+            verified_model_catalog: None,
+            verified_model_catalog_expires_at_ms: None,
             proxy_url: Some("http://proxy-user:proxy-pass@example.invalid".to_string()),
             proxy_username: Some("proxy-username-sensitive-value".to_string()),
             proxy_password: Some("proxy-password-sensitive-value".to_string()),
