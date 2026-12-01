@@ -1,0 +1,46 @@
+{
+  "sourceBaseline": "e1a29f7f",
+  "date": "2026-12-01",
+  "cargo": {
+    "converter": {
+      "passed": 202,
+      "failed": 0
+    },
+    "payloadGuard": {
+      "passed": 90,
+      "failed": 0,
+      "ignored": 1
+    },
+    "signature": {
+      "passed": 4,
+      "failed": 0
+    },
+    "format": "passed",
+    "check": "passed",
+    "debugBuild": "passed",
+    "releaseBuild": {
+      "passed": false,
+      "cause": "RustEmbed ui/dist absent in independent worktree"
+    }
+  },
+  "nodeSourceContracts": {
+    "passed": 8,
+    "failed": 6,
+    "sameFailuresOnCleanBaseline": true
+  },
+  "runtime": {
+    "passed": false,
+    "inferenceRequests": 0,
+    "fixtureCredentialsImported": 0,
+    "cause": "Node spawned child remained before exec; controlled run stopped",
+    "serviceRestored": "kiro-empty-billing-final-candidate",
+    "adminHttpStatus": 200,
+    "credentialCount": 0,
+    "defaultEndpointRestoreEvidence": "restored repository default ide; prior exact value unavailable",
+    "fixturePortClosed": true
+  },
+  "buildArtifacts": {
+    "scopedTargetsRemoved": true,
+    "reservationReleased": true
+  }
+}

@@ -6928,7 +6928,10 @@ mod tests {
                 .expect("合并应成功");
 
         let content = &result.assistant_response_message.content;
-        assert!(content.contains("<thinking>"), "应包含 thinking 标签");
+        assert!(
+            !content.contains("<thinking>"),
+            "无签名 thinking 不应转为正文"
+        );
         assert!(
             content.contains("Let me read that file"),
             "应包含第二条消息的 text 内容"
@@ -7069,7 +7072,7 @@ mod tests {
     }
 
     #[test]
-    fn reconstructed_scan_preserves_complete_unsigned_thinking_prefix() {
+    fn reconstructed_scan_omits_unsigned_thinking_history() {
         let fixture = "user Continue\n\nbashHashd1e9567d: discussed inside thinking";
         let message = super::super::types::Message {
             role: "assistant".to_string(),
@@ -7085,22 +7088,17 @@ mod tests {
             ConverterOptions::default(),
         )
         .expect("merge");
-        assert_eq!(
-            merged.assistant_response_message.content,
-            format!("<thinking>{fixture}</thinking>\n\nvisible answer")
-        );
+        assert_eq!(merged.assistant_response_message.content, "visible answer");
     }
 
     #[test]
-    fn reconstructed_scan_preserves_synthetic_signed_thinking_prefix() {
-        // The scaffold starts a line inside the thinking text, so an untrusted scan would cut
-        // from it through `</thinking>`.
+    fn reconstructed_scan_omits_synthetic_signed_thinking_history() {
         let fixture =
             "safe reasoning\nuser Continue\n\nbashHashd1e9567d: discussed inside thinking";
         for signature in [
             // Matching synthetic signature.
             crate::anthropic::signature::synthetic_thinking_signature(fixture),
-            // Mismatched synthetic signature degrades to unsigned and must be trusted too.
+            // A mismatched proxy marker is still not an upstream reasoning signature.
             crate::anthropic::signature::synthetic_thinking_signature("other text"),
         ] {
             let first = super::super::types::Message {
@@ -7125,12 +7123,7 @@ mod tests {
                 ConverterOptions::default(),
             )
             .expect("merge");
-            assert_eq!(
-                merged.assistant_response_message.content,
-                format!(
-                    "<thinking>{fixture}</thinking>\n\nvisible answer\n\n<thinking>{fixture}</thinking>"
-                )
-            );
+            assert_eq!(merged.assistant_response_message.content, "visible answer");
             assert!(
                 merged
                     .assistant_response_message
@@ -7158,10 +7151,7 @@ mod tests {
             ConverterOptions::default(),
         )
         .expect("merge");
-        assert_eq!(
-            merged.assistant_response_message.content,
-            "<thinking>safe reasoning</thinking>\n\n"
-        );
+        assert_eq!(merged.assistant_response_message.content, " ");
         assert_eq!(
             merged
                 .assistant_response_message
@@ -7206,7 +7196,7 @@ mod tests {
     }
 
     #[test]
-    fn unsigned_thinking_keeps_compat_xml_without_native_reasoning_for_five_rounds() {
+    fn unsigned_thinking_is_omitted_without_native_reasoning_for_five_rounds() {
         for round in 0..5 {
             let thinking = format!("unsigned thought {round}");
             // 文本提取的 thinking 块以空字符串 signature 下发；Claude Code 原样回传时
@@ -7231,7 +7221,7 @@ mod tests {
                 .expect("unsigned thinking should convert");
                 assert_eq!(
                     converted.assistant_response_message.content,
-                    format!("<thinking>{thinking}</thinking>\n\nanswer {round}")
+                    format!("answer {round}")
                 );
                 assert!(
                     converted
@@ -7244,7 +7234,7 @@ mod tests {
     }
 
     #[test]
-    fn synthetic_thinking_signature_is_replayed_as_unsigned_xml() {
+    fn synthetic_thinking_signature_is_omitted_from_history() {
         let thinking = "compatibility thought";
         let signature = crate::anthropic::signature::synthetic_thinking_signature(thinking);
         let message = super::super::types::Message {
@@ -7259,15 +7249,12 @@ mod tests {
             convert_assistant_message(&message, &mut HashMap::new(), ConverterOptions::default())
                 .expect("synthetic signature should be accepted as compatibility history");
         let assistant = converted.assistant_response_message;
-        assert_eq!(
-            assistant.content,
-            "<thinking>compatibility thought</thinking>\n\nvisible answer"
-        );
+        assert_eq!(assistant.content, "visible answer");
         assert!(assistant.reasoning_content.is_none());
     }
 
     #[test]
-    fn legacy_kirogo_signature_is_replayed_as_unsigned_xml() {
+    fn legacy_kirogo_signature_is_omitted_from_history() {
         let thinking = "legacy compatibility thought";
         let mut decoded = b"kirogo-thinking-signature-block-0-pad-".to_vec();
         decoded.resize(228, b'0');
@@ -7284,15 +7271,12 @@ mod tests {
             convert_assistant_message(&message, &mut HashMap::new(), ConverterOptions::default())
                 .expect("legacy synthetic signature should remain compatibility history");
         let assistant = converted.assistant_response_message;
-        assert_eq!(
-            assistant.content,
-            "<thinking>legacy compatibility thought</thinking>\n\nvisible answer"
-        );
+        assert_eq!(assistant.content, "visible answer");
         assert!(assistant.reasoning_content.is_none());
     }
 
     #[test]
-    fn mismatched_synthetic_thinking_signature_degrades_to_unsigned_thinking() {
+    fn mismatched_synthetic_thinking_signature_is_omitted_without_failing() {
         let message = super::super::types::Message {
             role: "assistant".to_string(),
             content: serde_json::json!([
@@ -7309,12 +7293,9 @@ mod tests {
 
         let converted =
             convert_assistant_message(&message, &mut HashMap::new(), ConverterOptions::default())
-                .expect("mismatched compatibility signature must degrade, not fail");
+                .expect("mismatched compatibility marker must be omitted without failing");
         let assistant = converted.assistant_response_message;
-        assert_eq!(
-            assistant.content,
-            "<thinking>changed thought</thinking>\n\nvisible answer"
-        );
+        assert_eq!(assistant.content, "visible answer");
         assert!(assistant.reasoning_content.is_none());
     }
 
@@ -7373,6 +7354,148 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn tool_continuation_omits_unsigned_history_independently_of_shaping_and_current_thinking() {
+        use crate::anthropic::payload_guard::sanitize_anthropic_messages_for_external_forwarding;
+        use crate::model::config::PayloadShapingConfig;
+
+        let private_thought = "history-only private reasoning";
+        let synthetic = crate::anthropic::signature::synthetic_thinking_signature(private_thought);
+        let mut legacy = b"kirogo-thinking-signature-block-0-pad-".to_vec();
+        legacy.resize(228, b'0');
+        for signature in [
+            None,
+            Some(String::new()),
+            Some(synthetic),
+            Some(BASE64_STANDARD.encode(legacy)),
+        ] {
+            for shape_history in [false, true] {
+                for current_thinking in ["disabled", "adaptive"] {
+                    let mut block =
+                        serde_json::json!({"type": "thinking", "thinking": private_thought});
+                    if let Some(signature) = &signature {
+                        block["signature"] = serde_json::json!(signature);
+                    }
+                    let mut request: MessagesRequest = serde_json::from_value(serde_json::json!({
+                        "model": "claude-opus-4-7",
+                        "max_tokens": 128,
+                        "thinking": {"type": current_thinking},
+                        "output_config": {"effort": "high"},
+                        "messages": [
+                            {"role": "user", "content": "read a file"},
+                            {"role": "assistant", "content": [
+                                block,
+                                {"type": "text", "text": "Reading the file."},
+                                {"type": "tool_use", "id": "toolu_history", "name": "Bash", "input": {"command": "pwd"}}
+                            ]},
+                            {"role": "user", "content": [
+                                {"type": "tool_result", "tool_use_id": "toolu_history", "content": "/work"}
+                            ]}
+                        ],
+                        "tools": [{"name": "Bash", "input_schema": {"type": "object"}}]
+                    })).expect("tool-continuation request");
+                    if shape_history {
+                        sanitize_anthropic_messages_for_external_forwarding(
+                            &mut request,
+                            PayloadShapingConfig {
+                                enabled: true,
+                                discard_historical_thinking: true,
+                                ..PayloadShapingConfig::default()
+                            },
+                        );
+                        assert!(
+                            request.messages[1]
+                                .content
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|block| block["type"] == "thinking"),
+                            "latest complete tool turn is protected by the pre-conversion guard"
+                        );
+                    }
+                    for compat_profile in
+                        [CompatProfile::ClaudeCode, CompatProfile::AnthropicStrict]
+                    {
+                        let converted = convert_request_with_options(
+                            &request,
+                            ConverterOptions {
+                                compat_profile,
+                                ..ConverterOptions::default()
+                            },
+                        )
+                        .expect("convert protected history");
+                        let assistant = converted
+                            .conversation_state
+                            .history
+                            .iter()
+                            .find_map(|message| match message {
+                                Message::Assistant(message) => {
+                                    Some(&message.assistant_response_message)
+                                }
+                                _ => None,
+                            })
+                            .expect("assistant history");
+                        assert_eq!(assistant.content, "Reading the file.");
+                        assert!(assistant.reasoning_content.is_none());
+                        assert_eq!(
+                            assistant.tool_uses.as_ref().unwrap()[0].tool_use_id,
+                            "toolu_history"
+                        );
+                        assert_eq!(
+                            converted
+                                .conversation_state
+                                .current_message
+                                .user_input_message
+                                .user_input_message_context
+                                .tool_results[0]
+                                .tool_use_id,
+                            "toolu_history"
+                        );
+                        let body = serde_json::to_string(&converted.conversation_state).unwrap();
+                        assert!(!body.contains(private_thought));
+                        assert!(!body.contains("<thinking>"));
+                        let fields = converted
+                            .additional_model_request_fields
+                            .expect("native current-round thinking configuration");
+                        assert_eq!(
+                            fields.output_config.expect("current-round effort").effort,
+                            "high"
+                        );
+                        if current_thinking == "disabled" {
+                            assert!(fields.thinking.is_none());
+                        } else {
+                            assert_eq!(
+                                fields
+                                    .thinking
+                                    .expect("current-round thinking")
+                                    .thinking_type,
+                                "adaptive"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn history_thinking_is_not_extracted_from_literal_visible_text() {
+        let literal = "Example XML: <thinking>literal code sample</thinking>";
+        let message = super::super::types::Message {
+            role: "assistant".to_string(),
+            content: serde_json::json!([
+                {"type": "thinking", "thinking": "private history"},
+                {"type": "text", "text": literal}
+            ]),
+        };
+        let assistant =
+            convert_assistant_message(&message, &mut HashMap::new(), ConverterOptions::default())
+                .expect("literal XML remains visible text")
+                .assistant_response_message;
+        assert_eq!(assistant.content, literal);
+        assert!(assistant.reasoning_content.is_none());
     }
 
     #[test]
