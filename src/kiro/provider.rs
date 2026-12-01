@@ -23,8 +23,7 @@ use crate::anthropic::inference_attempt_budget::{
     InferenceAttemptBudget, InferenceAttemptKind, InferenceAttemptRejection,
 };
 use crate::anthropic::model_capabilities::{
-    KiroReasoningCapabilityState, ModelCapabilitiesCatalog,
-    intersect_authoritative_reasoning_schemas,
+    KiroReasoningCapabilityState, intersect_authoritative_reasoning_schemas,
 };
 use crate::anthropic::payload_guard::kiro_payload_weight;
 use crate::http_client::{
@@ -656,9 +655,6 @@ pub struct KiroProvider {
     profile_arn_discovery_clock: AtomicU64,
     profile_arn_discovery_policy: ProfileArnDiscoveryPolicy,
     profile_arn_discovery_metrics: ProfileArnDiscoveryMetrics,
-    /// Merged Kiro model catalog, attached at startup. Tells an account-specific model
-    /// rejection (the model exists upstream) from an unknown model id.
-    model_catalog: std::sync::OnceLock<Arc<ModelCapabilitiesCatalog>>,
     /// Weak handle to this provider for background work started from `&self` paths.
     self_handle: std::sync::OnceLock<std::sync::Weak<KiroProvider>>,
     /// Tiers whose model list is being fetched, so concurrent calls fetch once.
@@ -6713,46 +6709,21 @@ mod tests {
     }
 
     #[test]
-    fn model_unavailable_retry_requires_reason_and_model() {
-        assert!(KiroProvider::should_retry_model_unavailable_bad_request(
-            "model_unavailable_bad_request",
-            Some("claude-opus-4-8"),
-        ));
-        assert!(!KiroProvider::should_retry_model_unavailable_bad_request(
+    fn model_rejection_retry_requires_reason_and_model() {
+        for reason in ["model_unavailable_bad_request", "model_invalid_bad_request"] {
+            assert!(KiroProvider::should_retry_model_rejection(
+                reason,
+                Some("claude-opus-4-8"),
+            ));
+            assert!(!KiroProvider::should_retry_model_rejection(reason, None));
+            assert!(!KiroProvider::should_retry_model_rejection(
+                reason,
+                Some("  "),
+            ));
+        }
+        assert!(!KiroProvider::should_retry_model_rejection(
             "bad_request",
             Some("claude-opus-4-8"),
-        ));
-        assert!(!KiroProvider::should_retry_model_unavailable_bad_request(
-            "model_unavailable_bad_request",
-            None,
-        ));
-        assert!(!KiroProvider::should_retry_model_unavailable_bad_request(
-            "model_unavailable_bad_request",
-            Some("  "),
-        ));
-    }
-
-    #[test]
-    fn model_404_retry_requires_reason_and_model() {
-        assert!(KiroProvider::should_retry_model_404_bad_request(
-            "model_unavailable_bad_request",
-            Some("claude-opus-4-8"),
-        ));
-        assert!(KiroProvider::should_retry_model_404_bad_request(
-            "model_invalid_bad_request",
-            Some("claude-opus-4-8"),
-        ));
-        assert!(!KiroProvider::should_retry_model_404_bad_request(
-            "bad_request",
-            Some("claude-opus-4-8"),
-        ));
-        assert!(!KiroProvider::should_retry_model_404_bad_request(
-            "model_unavailable_bad_request",
-            None,
-        ));
-        assert!(!KiroProvider::should_retry_model_404_bad_request(
-            "model_invalid_bad_request",
-            Some("  "),
         ));
     }
 
@@ -7659,9 +7630,6 @@ mod tests {
                     .await;
                     let expected_hits = if pool_size == 1 {
                         1
-                    } else if scenario == "invalid_model" {
-                        // One alternate credential for a 400 invalid model.
-                        2
                     } else if retry_action.is_some() {
                         4
                     } else {
@@ -8021,146 +7989,74 @@ mod tests {
         }
     }
 
-    /// A model the merged catalog lists exists upstream, so "invalid model" from one account is
-    /// about that account: the request keeps switching accounts through its attempt budget
-    /// instead of failing after one alternate.
+    /// "Invalid model" from one account says nothing about the others, even when no account's
+    /// own model list names the model: the request keeps switching accounts until the shared
+    /// attempt budget is spent.
     #[tokio::test]
-    async fn invalid_model_known_to_the_catalog_switches_accounts_through_the_budget() {
+    async fn invalid_model_switches_accounts_through_the_shared_budget_for_five_rounds() {
         let server = FakeBadRequestServer::start().await;
-        let credentials = fake_bad_request_credentials(6);
-        let mut config = Config::default();
-        config.kiro_upstream_base_url = Some(server.base_url.clone());
-        config.kiro_upstream_response_timeout_secs = 2;
-        config.credential_retry_max_attempts = 3;
-        let manager = Arc::new(
-            MultiTokenManager::new(config, credentials, None, None, false).expect("token manager"),
-        );
         let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
         endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
-        let request = |round: usize| {
-            serde_json::json!({
+        for round in 0..5 {
+            let mut config = Config::default();
+            config.kiro_upstream_base_url = Some(server.base_url.clone());
+            config.kiro_upstream_response_timeout_secs = 2;
+            config.credential_retry_max_attempts = 3;
+            let provider = KiroProvider::with_proxy(
+                Arc::new(
+                    MultiTokenManager::new(
+                        config,
+                        fake_bad_request_credentials(12),
+                        None,
+                        None,
+                        false,
+                    )
+                    .expect("token manager"),
+                ),
+                None,
+                endpoints.clone(),
+                "ide".to_string(),
+            );
+            let request = serde_json::json!({
                 "testScenario": "invalid_model",
                 "conversationState": {
-                    "conversationId": format!("catalog-known-invalid-{round}"),
+                    "conversationId": format!("invalid-model-budget-{round}"),
                     "currentMessage": {
                         "userInputMessage": { "content": "test", "modelId": "claude-sonnet-4" }
                     }
                 }
             })
-            .to_string()
-        };
-
-        // Without a catalog: one alternate, then fail (the existing bound for unknown ids).
-        let provider = Arc::new(KiroProvider::with_proxy(
-            manager.clone(),
-            None,
-            endpoints.clone(),
-            "ide".to_string(),
-        ));
-        let before = server.state.scenario_hits("invalid_model");
-        let budget = Arc::new(InferenceAttemptBudget::new(5));
-        let _ = provider
-            .call_api_with_context_with_request_id_and_attempt_budget(
-                &request(0),
-                Some("req-unknown"),
-                AcquireMode::WaitForCapacity,
-                1,
-                Some("claude-sonnet-4"),
-                budget,
-                false,
-            )
-            .await;
-        assert_eq!(server.state.scenario_hits("invalid_model") - before, 2);
-
-        // With the model in the catalog: every send of the budget goes to a different account.
-        let catalog =
-            Arc::new(crate::anthropic::model_capabilities::ModelCapabilitiesCatalog::new());
-        catalog.load_persisted_status(
-            crate::anthropic::model_capabilities::ModelCapabilitiesCatalog::seed_status(),
-        );
-        assert!(catalog.contains_model("claude-sonnet-4"));
-        let provider = Arc::new(KiroProvider::with_proxy(
-            Arc::new(
-                MultiTokenManager::new(
-                    {
-                        let mut config = Config::default();
-                        config.kiro_upstream_base_url = Some(server.base_url.clone());
-                        config.kiro_upstream_response_timeout_secs = 2;
-                        config.credential_retry_max_attempts = 3;
-                        config
-                    },
-                    fake_bad_request_credentials(6),
-                    None,
-                    None,
+            .to_string();
+            let before = server.state.scenario_hits("invalid_model");
+            let error = provider
+                .call_api_with_context_with_request_id_and_attempt_budget(
+                    &request,
+                    Some("req-invalid-model-budget"),
+                    AcquireMode::WaitForCapacity,
+                    1,
+                    Some("claude-sonnet-4"),
+                    Arc::new(InferenceAttemptBudget::new(10)),
                     false,
                 )
-                .expect("token manager"),
-            ),
-            None,
-            endpoints,
-            "ide".to_string(),
-        ));
-        provider.attach_runtime(catalog);
-        let before = server.state.scenario_hits("invalid_model");
-        let budget = Arc::new(InferenceAttemptBudget::new(5));
-        let error = provider
-            .call_api_with_context_with_request_id_and_attempt_budget(
-                &request(1),
-                Some("req-known"),
-                AcquireMode::WaitForCapacity,
-                1,
-                Some("claude-sonnet-4"),
-                budget.clone(),
-                false,
-            )
-            .await
-            .err()
-            .expect("every account rejects the model");
-        let hits = server.state.scenario_hits("invalid_model") - before;
-        assert_eq!(hits, 5, "all five budgeted sends were used");
-        let attempts = KiroProvider::attempts_from_error(&error);
-        let accounts: HashSet<u64> = attempts
-            .iter()
-            .map(|attempt| attempt.credential_id)
-            .collect();
-        assert_eq!(accounts.len(), 5, "each send went to a different account");
-    }
-
-    #[test]
-    fn invalid_model_retry_is_unbounded_only_with_a_catalog_listed_alternate() {
-        let model = Some("claude-sonnet-5");
-        assert!(KiroProvider::should_retry_model_400_bad_request(
-            "model_invalid_bad_request",
-            model,
-            0,
-            false
-        ));
-        assert!(!KiroProvider::should_retry_model_400_bad_request(
-            "model_invalid_bad_request",
-            model,
-            1,
-            false
-        ));
-        for attempt in 1..4 {
-            assert!(KiroProvider::should_retry_model_400_bad_request(
-                "model_invalid_bad_request",
-                model,
-                attempt,
-                true
-            ));
+                .await
+                .err()
+                .expect("every account rejects the model");
+            assert_eq!(
+                server.state.scenario_hits("invalid_model") - before,
+                10,
+                "round {round}: all ten budgeted sends were used"
+            );
+            let attempts = KiroProvider::attempts_from_error(&error);
+            let accounts: HashSet<u64> = attempts
+                .iter()
+                .map(|attempt| attempt.credential_id)
+                .collect();
+            assert_eq!(
+                accounts.len(),
+                10,
+                "round {round}: each send used a new account"
+            );
         }
-        assert!(!KiroProvider::should_retry_model_400_bad_request(
-            "model_invalid_bad_request",
-            None,
-            0,
-            true
-        ));
-        assert!(!KiroProvider::should_retry_model_400_bad_request(
-            "malformed_request",
-            model,
-            0,
-            true
-        ));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -11241,17 +11137,15 @@ impl KiroProvider {
             profile_arn_discovery_clock: AtomicU64::new(0),
             profile_arn_discovery_policy: ProfileArnDiscoveryPolicy::default(),
             profile_arn_discovery_metrics: ProfileArnDiscoveryMetrics::default(),
-            model_catalog: std::sync::OnceLock::new(),
             self_handle: std::sync::OnceLock::new(),
             tier_list_fetches: Mutex::new(HashSet::new()),
             rejected_reasoning_signatures: Default::default(),
         }
     }
 
-    /// Attaches the merged model catalog and the provider's own handle; called once at startup
-    /// after the provider is wrapped in an `Arc`.
-    pub fn attach_runtime(self: &Arc<Self>, catalog: Arc<ModelCapabilitiesCatalog>) {
-        let _ = self.model_catalog.set(catalog);
+    /// Attaches the provider's own handle; called once at startup after the provider is wrapped
+    /// in an `Arc`.
+    pub fn attach_runtime(self: &Arc<Self>) {
         let _ = self.self_handle.set(Arc::downgrade(self));
         self.watch_subscription_changes();
     }
@@ -13719,16 +13613,6 @@ impl KiroProvider {
     ) -> Vec<crate::kiro::model::available_models::KiroModelCapabilityCohortKey> {
         self.token_manager
             .model_capability_cohort_keys_for_credentials(credential_ids)
-    }
-
-    /// Whether the merged Kiro model catalog lists `model` (it exists upstream for some account).
-    fn model_is_in_kiro_catalog(&self, model: Option<&str>) -> bool {
-        let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
-            return false;
-        };
-        self.model_catalog
-            .get()
-            .is_some_and(|catalog| catalog.contains_model(model))
     }
 
     /// Tiers whose model list is fetched automatically the first time one of their accounts is
@@ -17643,41 +17527,23 @@ impl KiroProvider {
                     self.finish_attempt(&mut ctx);
                     return Err(Self::traced_error(message, &attempts));
                 }
-                // A model the merged catalog lists exists upstream, so a rejection is about this
-                // account (subscription, region): keep moving like an unavailable model.
-                let alternate_catalog_listed = bad_request_reason == "model_invalid_bad_request"
-                    && (self.model_is_in_kiro_catalog(model.as_deref())
-                        || self
-                            .token_manager
-                            .has_alternate_catalog_listed_credential_cached(
-                                model.as_deref(),
-                                &excluded_ids,
-                                ctx.id,
-                            ));
-                if matches!(
-                    bad_request_reason,
-                    "model_unavailable_bad_request" | "model_invalid_bad_request"
-                ) {
+                let retry_model_rejection =
+                    Self::should_retry_model_rejection(bad_request_reason, model.as_deref());
+                if retry_model_rejection {
                     self.refresh_account_after_model_rejection(ctx.id);
-                    // An account-specific rejection moves on through the request's attempt
-                    // budget instead of the default few retries.
-                    if self.model_is_in_kiro_catalog(model.as_deref()) {
-                        max_retries = Self::model_unavailable_retry_limit(
-                            max_retries,
-                            attempt,
-                            extra_sends,
-                            inference_attempt_budget,
-                            preserve_external_attempt,
-                            max_sends,
-                        );
-                    }
+                    // Model rejections move on through the request's attempt budget, like any
+                    // other account-specific failure.
+                    max_retries = Self::model_unavailable_retry_limit(
+                        max_retries,
+                        attempt,
+                        extra_sends,
+                        inference_attempt_budget,
+                        preserve_external_attempt,
+                        max_sends,
+                    );
                 }
-                if Self::should_retry_model_400_bad_request(
-                    bad_request_reason,
-                    model.as_deref(),
-                    attempt,
-                    alternate_catalog_listed,
-                ) && attempt + 1 < max_retries
+                if retry_model_rejection
+                    && attempt + 1 < max_retries
                     && self.token_manager.has_alternate_usable_credential_cached(
                         model.as_deref(),
                         &excluded_ids,
@@ -17840,20 +17706,20 @@ impl KiroProvider {
                         max_retries,
                     );
                 }
-                if Self::should_retry_model_404_bad_request(bad_request_reason, model.as_deref()) {
+                let retry_model_rejection =
+                    Self::should_retry_model_rejection(bad_request_reason, model.as_deref());
+                if retry_model_rejection {
                     self.refresh_account_after_model_rejection(ctx.id);
-                    if self.model_is_in_kiro_catalog(model.as_deref()) {
-                        max_retries = Self::model_unavailable_retry_limit(
-                            max_retries,
-                            attempt,
-                            extra_sends,
-                            inference_attempt_budget,
-                            preserve_external_attempt,
-                            max_sends,
-                        );
-                    }
+                    max_retries = Self::model_unavailable_retry_limit(
+                        max_retries,
+                        attempt,
+                        extra_sends,
+                        inference_attempt_budget,
+                        preserve_external_attempt,
+                        max_sends,
+                    );
                 }
-                if Self::should_retry_model_404_bad_request(bad_request_reason, model.as_deref())
+                if retry_model_rejection
                     && attempt + 1 < max_retries
                     && self.token_manager.has_alternate_usable_credential_cached(
                         model.as_deref(),
@@ -18904,29 +18770,13 @@ impl KiroProvider {
             || (lower_body.contains("tools.") && lower_body.contains("input_schema"))
     }
 
-    fn should_retry_model_unavailable_bad_request(reason: &str, model: Option<&str>) -> bool {
-        reason == "model_unavailable_bad_request"
-            && model.map(str::trim).is_some_and(|value| !value.is_empty())
-    }
-
-    /// 400 retry policy for model rejections. "Model unavailable" is account/region specific and
-    /// may move to every alternate credential. "Invalid model" is usually deterministic, but a
-    /// newer model can exist only on some accounts (for example a model that appears in the
-    /// catalog after a new account is imported). While another dispatchable credential's catalog
-    /// explicitly lists the model, the rejecting credential is excluded and the request moves on
-    /// within the attempt budget. Without such a known supporter only one blind alternate is
-    /// tried, so a truly unknown model id costs at most two upstream calls.
-    /// The transient model failure recorded for the rejecting credential steers later requests.
-    fn should_retry_model_400_bad_request(
-        reason: &str,
-        model: Option<&str>,
-        attempt: usize,
-        alternate_catalog_listed: bool,
-    ) -> bool {
-        Self::should_retry_model_unavailable_bad_request(reason, model)
-            || (reason == "model_invalid_bad_request"
-                && (attempt == 0 || alternate_catalog_listed)
-                && model.map(str::trim).is_some_and(|value| !value.is_empty()))
+    /// "Model unavailable" and "invalid model" both depend on the account (subscription, region,
+    /// rollout), so either moves to the next credential within the request's attempt budget.
+    fn should_retry_model_rejection(reason: &str, model: Option<&str>) -> bool {
+        matches!(
+            reason,
+            "model_unavailable_bad_request" | "model_invalid_bad_request"
+        ) && model.map(str::trim).is_some_and(|value| !value.is_empty())
     }
 
     /// A session stuck to an unknown-catalog credential that just rejected the model would keep
@@ -18956,13 +18806,6 @@ impl KiroProvider {
             self.token_manager
                 .unbind_session_if_bound_to_deferred(session_id, ctx.id);
         }
-    }
-
-    fn should_retry_model_404_bad_request(reason: &str, model: Option<&str>) -> bool {
-        matches!(
-            reason,
-            "model_unavailable_bad_request" | "model_invalid_bad_request"
-        ) && model.map(str::trim).is_some_and(|value| !value.is_empty())
     }
 
     fn bad_request_reason_label(reason: &str) -> &'static str {
