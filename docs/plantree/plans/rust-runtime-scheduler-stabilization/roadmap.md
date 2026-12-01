@@ -107,6 +107,12 @@ Last reviewed: 2026-11-28 Asia/Shanghai
 
 ## In Progress
 
+- 2026-12-01：基于最新 `origin/main` 0.0.273 / `ff4525f4`，在独立 worktree 实施
+  [空回策略与计费](topics/empty-response-policy-and-billing.md)。证据覆盖一小时 usage、
+  多类抓包、生产源码和社区实际修复；用户提供的 ID 仅是代表样本。
+  按最新授权优先修复计费并发布，协议、场景重试、账号健康分补丁；每批合main，
+  再合forced-main核对差异并独立发布。生产部署与源码/镜像发布分开记录。
+
 - Endpoint/Region/Kiro version lifecycle implementation is landed in the dirty tree. Focused
   version tests (`15/15`), full Rust (`3023 passed / 0 failed / 18 ignored`), and both UI
   builds passed. Same-account endpoint fallback covers inference, models and MCP;

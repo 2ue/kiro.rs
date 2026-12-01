@@ -34,6 +34,7 @@ Authority:
    - [质量感知调度测试矩阵](topics/quality-aware-scheduling-test-matrix.md)
    - [Thinking signature 协议安全](topics/thinking-signature-protocol-safety.md)
    - [空回计费紧急修复](../../../analysis/empty-response-billing-hotfix-20261201.md)
+   - [空回分类、统一恢复策略、账号保护与计费](topics/empty-response-policy-and-billing.md)
    - [生产 Thinking Signature 错误审计 2026-09-28](topics/production-thinking-signature-error-20260928.md)
    - [sub2api-kiro 协议互转优化执行计划](topics/sub2api-kiro-protocol-interop-optimization.md)
    - [OpenAI 官方协议与 Kiro 协议互转改造方案](topics/openai-kiro-protocol-interop-refactor-plan.md)

@@ -1,0 +1,216 @@
+{
+  "schemaVersion": 1,
+  "productionVersion": "0.0.272",
+  "productionRevision": "a0c1fb18f2691d6f95b096f5e852fa9e66fcd154",
+  "notes": [
+    "These are diagnostic fixtures, not input keyword filters.",
+    "HTTP 200 and usage success do not imply semantic success.",
+    "Pure empty response literals are source-backed; recent bounded usage samples did not contain them.",
+    "A per-scenario emptyResponsePolicy separates return-empty/retry/error from mandatory billing. Explicit content-filter refusals preserve the refusal terminal and are not replayed across accounts to bypass classification."
+  ],
+  "fingerprints": [
+    {
+      "code": "model_access_restricted",
+      "evidence": "production_capture_and_exact_log",
+      "match": {
+        "eventType": "metadataEvent",
+        "stopReason": "CONTENT_FILTERED",
+        "explanationContains": "Your access to this model is restricted"
+      },
+      "representativeMessage": "Your access to this model is restricted. You can continue using other available models. Contact support if you believe this is a mistake.",
+      "category": null,
+      "sampleRequestId": "req_01iE8twQE7cPXJd2LeH1sSqp",
+      "recommendedAction": "exclude credential immediately; coalesced account-model discovery; retry eligible healthy credential before semantic commit"
+    },
+    {
+      "code": "content_filtered_reasoning_extraction",
+      "evidence": "production_capture",
+      "match": {
+        "eventType": "metadataEvent",
+        "stopReason": "CONTENT_FILTERED",
+        "refusalCategory": "REASONING_EXTRACTION"
+      },
+      "representativeMessage": "The selected model cannot continue this conversation. Please select a different model, or start a new conversation, or rewind the current conversation to an earlier point and try a different approach.",
+      "category": "REASONING_EXTRACTION",
+      "sampleRequestId": "req_01bSxKKtgi77LxaeWy3W8KcF",
+      "recommendedAction": "preserve content refusal terminal; record diagnostics and apply configurable short account protection; do not rotate credentials to evade content classification"
+    },
+    {
+      "code": "content_filtered_cyber",
+      "evidence": "production_capture",
+      "match": {
+        "eventType": "metadataEvent",
+        "stopReason": "CONTENT_FILTERED",
+        "refusalCategory": "CYBER"
+      },
+      "representativeMessage": "The selected model cannot continue this conversation. Please select a different model, or start a new conversation, or rewind the current conversation to an earlier point and try a different approach.",
+      "category": "CYBER",
+      "sampleRequestId": "req_01Zho4iKmfgLrjFBqa3V8vBo",
+      "recommendedAction": "preserve content refusal terminal; record diagnostics and apply configurable short account protection; do not rotate credentials to evade content classification"
+    },
+    {
+      "code": "content_filtered_bio",
+      "evidence": "production_capture",
+      "match": {
+        "eventType": "metadataEvent",
+        "stopReason": "CONTENT_FILTERED",
+        "refusalCategory": "BIO"
+      },
+      "representativeMessage": "The selected model cannot continue this conversation. Please select a different model, or start a new conversation, or rewind the current conversation to an earlier point and try a different approach.",
+      "category": "BIO",
+      "sampleRequestId": "req_01Bf2MiNqYp6pLgmjseVC5oe",
+      "recommendedAction": "preserve content refusal terminal; record diagnostics and apply configurable short account protection; do not rotate credentials to evade content classification"
+    },
+    {
+      "code": "content_filtered_unknown",
+      "evidence": "schema_supported_not_separately_sampled",
+      "match": {
+        "eventType": "metadataEvent",
+        "stopReason": "CONTENT_FILTERED",
+        "refusalCategory": null,
+        "accessRestrictionMatched": false
+      },
+      "representativeMessage": "CONTENT_FILTERED",
+      "category": null,
+      "sampleRequestId": null,
+      "recommendedAction": "record unknown; no blind 10-account rotation; distinguish from explicit access restriction"
+    },
+    {
+      "code": "empty_usage_only",
+      "evidence": "production_source_contract_no_recent_usage_sample",
+      "match": {
+        "detailEquals": "upstream eventstream ended with only usage/metadata events and no assistant, reasoning, or tool output"
+      },
+      "representativeMessage": "upstream eventstream ended with only usage/metadata events and no assistant, reasoning, or tool output",
+      "category": null,
+      "sampleRequestId": null,
+      "recommendedAction": "retry with per-request exclusion before output; terminal error with zero customer bill"
+    },
+    {
+      "code": "empty_no_frames",
+      "evidence": "production_source_contract_no_recent_usage_sample",
+      "match": {
+        "detailEquals": "upstream eventstream ended without any frames"
+      },
+      "representativeMessage": "upstream eventstream ended without any frames",
+      "category": null,
+      "sampleRequestId": null,
+      "recommendedAction": "empty/incomplete response; bounded retry before commit; zero bill if no delivered useful output"
+    },
+    {
+      "code": "empty_json_body",
+      "evidence": "production_source_contract_no_recent_usage_sample",
+      "match": {
+        "detailEquals": "json_stream_empty_body"
+      },
+      "representativeMessage": "json_stream_empty_body",
+      "category": null,
+      "sampleRequestId": null,
+      "recommendedAction": "empty/incomplete response; bounded retry before commit; zero bill if no delivered useful output"
+    },
+    {
+      "code": "incomplete_json_body",
+      "evidence": "production_source_contract_no_recent_usage_sample",
+      "match": {
+        "detailEquals": "json_stream_incomplete_body"
+      },
+      "representativeMessage": "json_stream_incomplete_body",
+      "category": null,
+      "sampleRequestId": null,
+      "recommendedAction": "empty/incomplete response; bounded retry before commit; zero bill if no delivered useful output"
+    },
+    {
+      "code": "access_denied",
+      "evidence": "usage_attempt_raw",
+      "match": {
+        "httpStatus": 403,
+        "exceptionTypeSuffix": "AccessDeniedException",
+        "messageContains": "User is not authorized to make this call."
+      },
+      "representativeMessage": "User is not authorized to make this call.",
+      "category": null,
+      "sampleRequestId": "req_01NYmsi4SwxV1zUVjHmeuANt",
+      "recommendedAction": "credential auth/access handling; not equivalent to content refusal"
+    },
+    {
+      "code": "rate_limit",
+      "evidence": "usage_attempt_raw",
+      "match": {
+        "httpStatus": 429,
+        "reason": "USER_REQUEST_RATE_EXCEEDED"
+      },
+      "representativeMessage": "Too many requests, please wait before trying again.",
+      "category": null,
+      "sampleRequestId": "req_01T27GVQ4BXRvB47L4qDwBDK",
+      "recommendedAction": "Retry-After/account cooldown and bounded healthy-credential retry"
+    },
+    {
+      "code": "quota_exhausted",
+      "evidence": "usage_attempt_raw",
+      "match": {
+        "httpStatus": 402,
+        "reason": "MONTHLY_REQUEST_COUNT"
+      },
+      "representativeMessage": "You have reached the limit.",
+      "category": null,
+      "sampleRequestId": "req_01G1QTU6KpqgUhaiybiSnQ7C",
+      "recommendedAction": "quota-disable scope and normal bounded failover"
+    },
+    {
+      "code": "invalid_model",
+      "evidence": "usage_attempt_raw",
+      "match": {
+        "httpStatus": 400,
+        "reason": "INVALID_MODEL_ID"
+      },
+      "representativeMessage": "Invalid model ID. Please select a different model to continue.",
+      "category": null,
+      "sampleRequestId": "req_01NYmsi4SwxV1zUVjHmeuANt",
+      "recommendedAction": "model support/catalog validation; do not unconditionally burn 10 accounts"
+    },
+    {
+      "code": "model_temporarily_unavailable",
+      "evidence": "usage_stream_error",
+      "match": {
+        "reason": "MODEL_TEMPORARILY_UNAVAILABLE"
+      },
+      "representativeMessage": "Encountered unexpectedly high load when processing the request, please try again.",
+      "category": null,
+      "sampleRequestId": "req_01d1CRYCYQDxbMPe6ZGoGrLN",
+      "recommendedAction": "transient upstream failure; bounded retry before output"
+    },
+    {
+      "code": "malformed_request",
+      "evidence": "usage_stream_error",
+      "match": {
+        "messageEquals": "Improperly formed request."
+      },
+      "representativeMessage": "Improperly formed request.",
+      "category": null,
+      "sampleRequestId": "req_01Pzoqi7QGaRL6h3eeYGLTDY",
+      "recommendedAction": "request/protocol validation; do not interpret as empty response or account model restriction"
+    },
+    {
+      "code": "stream_read_error",
+      "evidence": "usage_stream_error",
+      "match": {
+        "detailPrefix": "upstream stream read error:"
+      },
+      "representativeMessage": "upstream stream read error: error decoding response body",
+      "category": null,
+      "sampleRequestId": "req_01gqwpyFiQL9MnKvjurqzRfM",
+      "recommendedAction": "bounded transport retry only before output; partial settlement after output"
+    },
+    {
+      "code": "incomplete_tool_input",
+      "evidence": "usage_stream_error",
+      "match": {
+        "detailEquals": "upstream eventstream ended with incomplete tool input buffer(s)"
+      },
+      "representativeMessage": "upstream eventstream ended with incomplete tool input buffer(s)",
+      "category": null,
+      "sampleRequestId": "req_01Kbh3YXuCsrF3JPVjQDVFY1",
+      "recommendedAction": "incomplete tool is not delivered valid tool; do not execute/charge it; no replay once fragments sent"
+    }
+  ]
+}
