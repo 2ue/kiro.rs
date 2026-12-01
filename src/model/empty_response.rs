@@ -12,6 +12,7 @@ pub enum EmptyResponseScenario {
     EmptyBody,
     IncompleteBody,
     MissingCompletion,
+    NonStreamMissingCompletion,
     IncompleteTool,
     ReadError,
     IdleTimeout,
@@ -105,6 +106,7 @@ impl EmptyResponsePolicy {
             S::EmptyBody,
             S::IncompleteBody,
             S::MissingCompletion,
+            S::NonStreamMissingCompletion,
             S::IncompleteTool,
             S::ReadError,
             S::IdleTimeout,
@@ -129,6 +131,13 @@ impl EmptyResponsePolicy {
             }
             if scenario == S::ModelAccessRestricted {
                 rule = EmptyResponseRule::retry(1);
+                if !enabled || !status {
+                    rule.action = EmptyResponseAction::Error;
+                }
+            }
+            if matches!(scenario, S::FilteredOutput | S::NonStreamMissingCompletion) {
+                rule.action = EmptyResponseAction::Error;
+                rule.max_retries = 0;
             }
             if scenario == S::ContentRefusal {
                 rule.action = EmptyResponseAction::ReturnEmpty;
@@ -138,7 +147,7 @@ impl EmptyResponsePolicy {
             scenarios.insert(scenario, rule);
         }
         Self {
-            enabled: true,
+            enabled,
             scenarios,
             needs_legacy_migration: false,
         }
@@ -227,6 +236,20 @@ mod tests {
             policy
                 .resolve(EmptyResponseScenario::NoFrames, EmptyResponseRule::retry(9))
                 .action,
+            EmptyResponseAction::Error
+        );
+    }
+
+    #[test]
+    fn migrated_disabled_policy_does_not_enable_new_qualification_retry() {
+        let policy = EmptyResponsePolicy::from_legacy(false, 6, 2, true, true, true);
+        assert!(!policy.enabled);
+        assert_eq!(
+            policy.scenarios[&EmptyResponseScenario::ModelAccessRestricted].action,
+            EmptyResponseAction::Error
+        );
+        assert_eq!(
+            EmptyResponsePolicy::default().scenarios[&EmptyResponseScenario::FilteredOutput].action,
             EmptyResponseAction::Error
         );
     }

@@ -2608,7 +2608,7 @@ export interface KiroVersionLifecycleSnapshot {
   autoSyncEnabled: boolean
 }
 
-export type EmptyResponseScenario = 'model_access_restricted' | 'content_refusal' | 'usage_only' | 'no_frames' | 'empty_body' | 'incomplete_body' | 'missing_completion' | 'incomplete_tool' | 'read_error' | 'idle_timeout' | 'first_output_timeout' | 'filtered_output'
+export type EmptyResponseScenario = 'model_access_restricted' | 'content_refusal' | 'usage_only' | 'no_frames' | 'empty_body' | 'incomplete_body' | 'missing_completion' | 'non_stream_missing_completion' | 'incomplete_tool' | 'read_error' | 'idle_timeout' | 'first_output_timeout' | 'filtered_output'
 export type EmptyResponseAction = 'retry' | 'return_empty' | 'error'
 export interface EmptyResponseRule {
   action: EmptyResponseAction

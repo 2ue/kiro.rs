@@ -224,7 +224,7 @@ function TogField({
 const emptyResponseScenarios: Array<[EmptyResponseScenario, string]> = [
   ['usage_only', '仅 usage / metadata'], ['no_frames', '没有任何事件帧'],
   ['empty_body', '响应体为空'], ['incomplete_body', '响应体截断'],
-  ['missing_completion', '缺少完成信号'], ['incomplete_tool', '工具参数不完整'],
+  ['missing_completion', '流式缺少完成信号'], ['non_stream_missing_completion', '非流式缺少完成信号'], ['incomplete_tool', '工具参数不完整'],
   ['read_error', '读取失败'], ['idle_timeout', '流式静默超时'],
   ['first_output_timeout', '首输出超时'], ['filtered_output', '过滤后无输出'],
   ['model_access_restricted', '账号无模型访问资格'], ['content_refusal', '内容分类拒答'],
@@ -236,7 +236,7 @@ function EmptyResponsePolicyFields({ value, budget, onChange }: { value: EmptyRe
     onChange({ ...value, scenarios })
   }
   return <div className="space-y-4 md:col-span-2 rounded-xl border p-4">
-    <TogField label="按场景配置空回恢复" desc="关闭时所有空回恢复停止，按错误终态结束；内容拒答保留原终态。已输出正文、思考或有效工具，或协议已开始提交时，禁止整轮重放；允许空回也不会计费。" checked={value.enabled} onChange={(enabled) => onChange({ ...value, enabled })} />
+    <TogField label="本地 Kiro 空回恢复" desc="关闭时本地 Kiro 空回恢复停止，按错误终态结束；内容拒答保留原终态。外部池沿用其独立首输出策略。已输出正文、思考或有效工具，或协议已开始提交时，禁止整轮重放；允许空回也不会计费。" checked={value.enabled} onChange={(enabled) => onChange({ ...value, enabled })} />
     {emptyResponseScenarios.map(([scenario, label]) => {
       const rule = value.scenarios[scenario] ?? defaultEmptyResponsePolicy().scenarios[scenario]!
       const base: EmptyResponseRule = rule

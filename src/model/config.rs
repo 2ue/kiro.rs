@@ -7988,6 +7988,7 @@ impl Config {
         config
             .validate_redis_fault_domains()
             .map_err(anyhow::Error::msg)?;
+        config.empty_response_policy = config.effective_empty_response_policy();
         config
             .empty_response_policy
             .validate()

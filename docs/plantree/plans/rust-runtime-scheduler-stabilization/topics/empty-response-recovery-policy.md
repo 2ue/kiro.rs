@@ -1,4 +1,4 @@
-# 空回恢复策略
+# 本地 Kiro 空回恢复策略
 
 Role: 空回恢复专项执行方案；计费口径由独立紧急补丁负责
 Status: Implemented，聚焦验证完成；等待远端全量与发布，2026-12-02
@@ -18,10 +18,11 @@ Baseline: `e1a29f7f` / `v0.0.274`
 | --- | --- | --- | --- |
 | usage_only | retry，旧专用次数 | 是 | 保留原续写 nudge/新会话标识派生，只用于此场景 |
 | no_frames / empty_body / incomplete_body | retry，旧普通次数 | 是 | 不改变 JSON/解码诊断 |
-| missing_completion / incomplete_tool | retry，旧普通次数 | 是 | 保留完整 `{}` 工具、tool-only、COMPLETED、stop_sequence 与可信侧信道判断 |
+| missing_completion（流式） / incomplete_tool | retry，旧普通次数 | 是 | 保留完整 `{}` 工具、tool-only、COMPLETED、stop_sequence 与可信侧信道判断 |
 | read_error / idle_timeout / first_output_timeout | retry，旧开关只在首次迁移时转换 | 是 | 仅首输出前，已输出禁止重放 |
-| model_access_restricted | retry，默认最多额外 1 次 | 是 | 必须精确匹配上游资格说明，不能靠任意 restricted 子串 |
+| model_access_restricted | 新配置 retry，最多额外 1 次；迁移旧总开关/状态恢复关闭时为 error | 是 | 必须精确匹配上游资格说明，不能靠任意 restricted 子串 |
 | content_refusal | return_empty，保留 refusal | 否 | 内容分类终态禁止跨账号/模型反复尝试；仍保留原文供诊断 |
+| non_stream_missing_completion | error | 否 | 保留非流式unknown/缺少可信完成信号的旧fail-closed；显式配置后才有界恢复 |
 | filtered_output | error | 是 | 过滤后零输出才能判空；不能由拒答标识先判 |
 
 ## 调度硬约束
@@ -30,7 +31,7 @@ Baseline: `e1a29f7f` / `v0.0.274`
 
 ## 验证与发布
 
-用单元测试验证 policy 校验/额外次数语义/主开关回退、资格精确指纹、内容拒答禁止 retry、强制排除高 fast/priority 和 sticky 账号、无候选终止；运行现有流式/非流式特殊场景回归和 UI 构建。所有 Cargo 经 scoped wrapper；运行时复用项目专属 19023，先等计费发布代理完成。发布前 rebase 最终 main，由发布代理独立合并/发版，再同步 forced-main。
+用单元测试验证 policy 校验/额外次数语义/主开关关闭不回退、资格精确指纹、内容拒答禁止 retry、强制排除高 fast/priority 和 sticky 账号、无候选终止；运行现有流式/非流式特殊场景回归和 UI 构建。所有 Cargo 经 scoped wrapper；运行时复用项目专属 19023，先等计费发布代理完成。发布前 rebase 最终 main，由发布代理独立合并/发版，再同步 forced-main。
 
 ## 分拆与风险
 
@@ -58,3 +59,30 @@ Baseline: `e1a29f7f` / `v0.0.274`
 ## 上游重试成本口径
 
 最终 `UsageRecord.raw_usage` / 原始费用字段仍代表末次响应，不把各次上游成本相加冒充一次成功输出。换号前的失败attempt分别在 `error_metadata.upstreamRetryAttempts` 保存credential ID、attempt、reason、metadata tokenUsage、metering和基于该次原始token的originalCostUsd/pricingAvailable；最多100项，受共享推理发送硬上限进一步限制，不保存请求正文。该数组用于对账失败attempt已耗积分，客户计费仍只由实际交付和最终计费模块决定，诊断不叠加客户账单。
+
+默认契约修正：旧总开关关闭迁移后新主开关也关闭；旧总开关或状态恢复关闭时不额外启用模型资格换号。新安装默认开启资格恢复、最多额外1次，这是新增场景默认；`filtered_output` 无论旧普通错误次数如何，默认error/0次额外重试，需明确配置才能重试。管理UI的默认与该后端契约一致。
+
+## 既有配置库存与权威映射
+
+本专项只统一本地 Kiro 空回恢复。外部池的计费已由紧急补丁覆盖，但其恢复和early_commit策略保留独立权威。
+
+| 既有配置 | 原决策用途 / 源码依据 | 本次归宿 | 新主开关关闭时 |
+| --- | --- | --- | --- |
+| `kiroUpstreamStreamRetryEnabled` | 首输出前普通恢复，`handlers.rs LocalStreamRetryConfig::legacy_rule` | 缺新字段时一次迁移为新主开关与场景动作；之后仅控制未归类为空回的通用故障 | 空回不读该旧开关 |
+| `kiroUpstreamStreamRetryMaxAttempts` | 普通总尝试（含首发），同上 | 迁移为对应场景maxRetries = attempts−1；旧控件仅非空通用错误 | 空回不回退旧次数 |
+| `kiroUpstreamUsageOnlyRetryMaxAttempts` | usage-only专用总次数，`retry_non_stream_empty_turn` / EOF专用分支 | 一次性迁移到usage_only.maxRetries；移除旧UI控制 | 不重试 |
+| `kiroUpstreamStreamRetryOnIdleTimeout` / `OnReadError` / `OnStatusError` | 超时/读取/状态错误可重试，`legacy_rule` | 一次性转逐场景action；状态开关继续控制未归类的通用状态错误 | 空回不读旧分支 |
+| `emptyTurnErrorStatusCode` | 失败HTTP 502/503/529，`empty_turn_policy::empty_turn_status` | 保留；只决定错误表示，不决定是否重试/计费 | 继续决定零输出错误状态 |
+| `emptyTurnRetryBackoffMode` / `BaseDelayMs` / `MaxDelayMs` / `JitterPercent` | 空回重试间隔，`empty_turn_policy::empty_turn_retry_delay` | 保留节奏，受共享deadline/hold约束 | 无重试，不等待 |
+| `credentialEmptyTurnCooldownEnabled` | 空回是否全局账号冷却，`KiroApiCompletion::report_empty_turn` / `KiroStreamCompletion::report_empty_turn` | 保留；独立账号健康反馈，不能被恢复开关抹去 | 仍按失败事实反馈/冷却 |
+| `credentialDegradeEnabled`、score、halfLife、successDecay、probe、weights | 模型级有限衰减降权，`token_manager/degrade.rs` / `selection.rs` | 保留；软降权不能覆盖请求硬排除 | 仍记录失败与恢复 |
+| `emptyTurnNudge` 注入 | usage-only重试派生续写，`usage_only_retry_request` / `prepare_usage_only_stream_retry_plan` | 保留路由注入开关，只用于usage-only | 没有重试不注入 |
+| `streamPreOutputHoldSecs` | 静默hold到期提交协议，`SseStreamState` / keepalive分支 | 保留；提交后禁止重放 | 仍生效，不能绕过提交屏障 |
+| `streamFirstOutputTimeoutSecs` / `kiroUpstreamStreamIdleTimeoutSecs` / 总时长 | 首输出/静默/总时长终止，`read_non_stream_body_with_first_output_deadline` / SSE select | 保留期限；场景规则仅决定首输出前恢复 | 仍按deadline终止，不自动重放 |
+| `inferenceUpstreamMaxAttempts` / dispatch deadline | 本地、外部、MCP共享发送budget，`InferenceAttemptBudget` | 保留硬上限；所有额外次数受它限制 | 仍限制其它发送，空回恢复0次 |
+| pool `preOutputStreamRetryMode` (`inherit/enabled/disabled/early_commit`) | 外部池首输出提交，`external_pool`流式入口 | 保留外部独立策略；本地新表不覆盖它 | 外部行为不变 |
+| `externalPoolStreamFirstOutputTimeoutSecs` / 外部全局retry | 外部首输出超时及跨池有界恢复，`external_pool` | 保留，后续如要统一需独立设计 | 外部行为不变 |
+
+三个配置入口均处理缺字段迁移：`Config::default` 直接生成全场景；文件 `Config::load` 在返回前取effective policy；PgSQL `load_runtime_config` 只在缺字段时用短事务SELECT FOR UPDATE重新读取同版配置、定向jsonb_set并推进版本，避免覆盖其它配置和并发重复迁移；`save_runtime_config_returning_version` 与Admin更新归一化并校验后持久化。`Config::apply_runtime_config_migrations` 也支持文件bootstrap；请求快照再取effective policy防旧配置工厂遗漏。UI不负责迁移权威。
+
+远端旧预验发现并修正：非流式unknown completion不能沿用流式missing_completion默认恢复，现以可见独立场景non_stream_missing_completion（默认error）保留差异；EOF可合法冲洗的完整工具JSON视为有效输出，不进入空回恢复。ResponseBodyTooLarge继续固定限额错误，不套read_error换号。过滤场景先累计sanitizer.push/finish保留内容、reasoning/redacted与合法工具，只在最终零输出时应用新空回动作；原混合泄漏硬错误保留。对应HTTP反例、合法工具与PG并发单次迁移测试已增加，等待下一轮远端CI。

@@ -3882,8 +3882,13 @@ fn messages_request_for_model(model: &str) -> MessagesRequest {
 
 #[test]
 fn local_stream_protocol_contamination_retry_uses_status_policy_and_explicit_terminal() {
+    let mut policy = EmptyResponsePolicy::from_legacy(true, 2, 1, false, false, true);
+    policy.scenarios.insert(
+        EmptyResponseScenario::FilteredOutput,
+        EmptyResponseRule::retry(1),
+    );
     let enabled = LocalStreamRetryConfig {
-        empty_response_policy: EmptyResponsePolicy::from_legacy(true, 2, 1, false, false, true),
+        empty_response_policy: policy,
         enabled: true,
         max_attempts: 2,
         usage_only_max_attempts: 1,
@@ -3931,6 +3936,7 @@ enum HandlerEventStreamFault {
     TruncatedFrameBeforeOutput,
     IncompleteStatusBeforeOutput,
     ProtocolContaminationBeforeOutput,
+    ProtocolContaminationAfterText,
     UnknownEventOnly,
     ReasoningOnlyNoStatus,
     MissingCompletionAfterText,
@@ -4306,13 +4312,23 @@ async fn handler_eventstream_fault_upstream(
                 json!({"content":"","messageStatus":"IN_PROGRESS"}),
             ))
         }
-        HandlerEventStreamFault::ProtocolContaminationBeforeOutput => {
-            handler_eventstream_bytes_response(eventstream_test_frame(
+        HandlerEventStreamFault::ProtocolContaminationBeforeOutput
+        | HandlerEventStreamFault::ProtocolContaminationAfterText => {
+            let mut body = Vec::new();
+            if matches!(
+                state.fault,
+                HandlerEventStreamFault::ProtocolContaminationAfterText
+            ) {
+                body.extend(eventstream_test_frame(
+                    "assistantResponseEvent",
+                    json!({"content":"ordinary visible answer\n"}),
+                ));
+            }
+            body.extend(eventstream_test_frame(
                 "assistantResponseEvent",
-                json!({
-                    "content":"user Continue\n\nbashHashd1e9567d: private fault output"
-                }),
-            ))
+                json!({"content":"user Continue\n\nbashHashd1e9567d: private fault output"}),
+            ));
+            handler_eventstream_bytes_response(body)
         }
         HandlerEventStreamFault::EmptyStreamEveryAttempt => {
             handler_eventstream_bytes_response(Vec::new())
@@ -5380,7 +5396,8 @@ fn expected_precommit_retry_reason(fault: HandlerEventStreamFault) -> &'static s
         HandlerEventStreamFault::BadCrcBeforeOutput
         | HandlerEventStreamFault::TruncatedFrameBeforeOutput
         | HandlerEventStreamFault::IncompleteStatusBeforeOutput => "protocol_error:sends=1",
-        HandlerEventStreamFault::ProtocolContaminationBeforeOutput => {
+        HandlerEventStreamFault::ProtocolContaminationBeforeOutput
+        | HandlerEventStreamFault::ProtocolContaminationAfterText => {
             "protocol_contamination:sends=1"
         }
         HandlerEventStreamFault::JsonBodyWithEventStreamContentType => "protocol_error:sends=1",
@@ -5392,7 +5409,18 @@ fn expected_precommit_retry_reason(fault: HandlerEventStreamFault) -> &'static s
 
 async fn assert_handler_eventstream_precommit_retry(fault: HandlerEventStreamFault, round: usize) {
     let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
-    let (app, usage_recorder) = handler_eventstream_fault_router(&upstream.base_url);
+    let (app, usage_recorder) =
+        handler_eventstream_fault_router_with_config(&upstream.base_url, 3, 1, |config| {
+            if matches!(
+                fault,
+                HandlerEventStreamFault::ProtocolContaminationBeforeOutput
+            ) {
+                config.empty_response_policy.scenarios.insert(
+                    EmptyResponseScenario::FilteredOutput,
+                    EmptyResponseRule::retry(1),
+                );
+            }
+        });
     let (status, request_id, body) = call_handler_eventstream_fault(app, true).await;
     let usage_debug = serde_json::to_string(
         &usage_recorder
@@ -19508,4 +19536,28 @@ fn empty_response_policy_migrates_old_fields_once_without_two_runtime_authoritie
     config.kiro_upstream_usage_only_retry_max_attempts = 99;
     assert_eq!(config.effective_empty_response_policy(), policy);
     assert!(!config.apply_runtime_config_migrations());
+}
+
+#[test]
+fn empty_response_filtered_scene_does_not_retry_retained_normal_output() {
+    run_handler_fixture_on_large_stack_thread("filtered-scene-retained-output", || async {
+        let upstream = HandlerEventStreamFaultUpstream::start(
+            HandlerEventStreamFault::ProtocolContaminationAfterText,
+        )
+        .await;
+        let (app, _) =
+            handler_eventstream_fault_router_with_config(&upstream.base_url, 3, 3, |config| {
+                config.empty_response_policy.scenarios.insert(
+                    EmptyResponseScenario::FilteredOutput,
+                    EmptyResponseRule::retry(2),
+                );
+            });
+        let (status, _, _) = call_handler_eventstream_fault(app, false).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(
+            upstream.hits(),
+            1,
+            "normal retained output must keep the original hard error without empty-response replay"
+        );
+    });
 }

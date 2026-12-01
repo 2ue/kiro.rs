@@ -1302,6 +1302,27 @@ impl PostgresStore {
         config.set_config_path_for_runtime(None);
         // 升级过程中旧版本实例可能写回旧的提示词字段；每次加载都转换，热加载也能拿到新结构。
         config.migrate_legacy_prompt_fields();
+        if config.empty_response_policy.needs_legacy_migration {
+            let mut tx = self.pool.begin().await?;
+            let current =
+                sqlx::query("SELECT config FROM runtime_config WHERE id = 'default' FOR UPDATE")
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            let Some(current) = current else {
+                tx.commit().await?;
+                return Ok(None);
+            };
+            config = serde_json::from_value(current.try_get::<serde_json::Value, _>("config")?)?;
+            if config.empty_response_policy.needs_legacy_migration {
+                config.empty_response_policy = config.effective_empty_response_policy();
+                sqlx::query("UPDATE runtime_config SET config = jsonb_set(config, '{emptyResponsePolicy}', $1::jsonb), version = version + 1, updated_at = now() WHERE id = 'default'")
+                    .bind(serde_json::to_value(&config.empty_response_policy)?)
+                    .execute(&mut *tx).await?;
+            }
+            tx.commit().await?;
+            config.set_config_path_for_runtime(None);
+            config.migrate_legacy_prompt_fields();
+        }
         Ok(Some(config))
     }
 
@@ -1314,7 +1335,13 @@ impl PostgresStore {
         &self,
         config: &Config,
     ) -> anyhow::Result<i64> {
-        let value = serde_json::to_value(config)?;
+        let mut config = config.clone();
+        config.empty_response_policy = config.effective_empty_response_policy();
+        config
+            .empty_response_policy
+            .validate()
+            .map_err(anyhow::Error::msg)?;
+        let value = serde_json::to_value(&config)?;
         let row = sqlx::query(
             r#"
             INSERT INTO runtime_config (id, config, updated_at)
@@ -19156,6 +19183,86 @@ mod tests {
             payload_breakdown: None,
             payload_guard_report: None,
         }
+    }
+
+    #[tokio::test]
+    async fn empty_response_runtime_migration_is_single_writer_and_preserves_latest_legacy_caps() {
+        use crate::model::empty_response::{EmptyResponseAction, EmptyResponseScenario};
+        let Some(config) = test_config() else {
+            return;
+        };
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        clean(&store).await;
+        let mut raw = serde_json::to_value(&config).unwrap();
+        raw.as_object_mut().unwrap().remove("emptyResponsePolicy");
+        raw["kiroUpstreamStreamRetryEnabled"] = serde_json::json!(false);
+        raw["kiroUpstreamStreamRetryMaxAttempts"] = serde_json::json!(7);
+        sqlx::query("INSERT INTO runtime_config (id, config, version, updated_at) VALUES ('default', $1, 10, now())")
+            .bind(&raw).execute(&store.pool).await.unwrap();
+        let mut tasks = Vec::new();
+        for _ in 0..8 {
+            let store = store.clone();
+            tasks.push(tokio::spawn(async move {
+                store.load_runtime_config().await.unwrap().unwrap()
+            }));
+        }
+        for task in tasks {
+            let migrated = task.await.unwrap();
+            assert!(!migrated.empty_response_policy.enabled);
+            assert_eq!(
+                migrated.empty_response_policy.scenarios[&EmptyResponseScenario::NoFrames]
+                    .max_retries,
+                6
+            );
+            assert_eq!(
+                migrated.empty_response_policy.scenarios
+                    [&EmptyResponseScenario::ModelAccessRestricted]
+                    .action,
+                EmptyResponseAction::Error
+            );
+        }
+        let version: i64 =
+            sqlx::query_scalar("SELECT version FROM runtime_config WHERE id = 'default'")
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(version, 11);
+        store.load_runtime_config().await.unwrap();
+        let again: i64 =
+            sqlx::query_scalar("SELECT version FROM runtime_config WHERE id = 'default'")
+                .fetch_one(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(again, version);
+
+        sqlx::query("UPDATE runtime_config SET config = $1, version = 20 WHERE id = 'default'")
+            .bind(&raw)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        let mut tx = store.pool.begin().await.unwrap();
+        sqlx::query("SELECT config FROM runtime_config WHERE id = 'default' FOR UPDATE")
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
+        let reader_store = store.clone();
+        let reader =
+            tokio::spawn(async move { reader_store.load_runtime_config().await.unwrap().unwrap() });
+        tokio::task::yield_now().await;
+        raw["kiroUpstreamStreamRetryMaxAttempts"] = serde_json::json!(9);
+        sqlx::query("UPDATE runtime_config SET config = $1 WHERE id = 'default'")
+            .bind(&raw)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let migrated = reader.await.unwrap();
+        assert_eq!(
+            migrated.empty_response_policy.scenarios[&EmptyResponseScenario::NoFrames].max_retries,
+            8
+        );
+        clean(&store).await;
+        store.pool.close().await;
     }
 
     #[tokio::test]

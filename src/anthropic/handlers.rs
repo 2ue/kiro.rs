@@ -231,6 +231,7 @@ impl LocalStreamRetryConfig {
         self.rule_for(reason, "").max_retries.saturating_add(1)
     }
 
+    #[cfg(test)]
     fn allows(&self, reason: StreamRetryReason) -> bool {
         self.rule_for(reason, "").action == EmptyResponseAction::Retry
     }
@@ -282,6 +283,7 @@ fn empty_response_scenario(
         _ if detail.starts_with("upstream stream read error:") => S::ReadError,
         _ if detail == "model_access_restricted" => S::ModelAccessRestricted,
         _ if detail == "content_refusal" => S::ContentRefusal,
+        _ if detail == "non_stream_missing_completion" => S::NonStreamMissingCompletion,
         StreamRetryReason::ProtocolContamination => S::FilteredOutput,
         _ if detail == UPSTREAM_NO_FRAMES_DETAIL => S::NoFrames,
         _ if detail == JSON_STREAM_EMPTY_BODY_DETAIL => S::EmptyBody,
@@ -3455,10 +3457,10 @@ impl RequestUsageContext {
             .expect("checked object")
             .entry("upstreamRetryAttempts")
             .or_insert_with(|| json!([]));
-        if let Some(attempts) = attempts.as_array_mut() {
-            if attempts.len() < 100 {
-                attempts.push(snapshot);
-            }
+        if let Some(attempts) = attempts.as_array_mut()
+            && attempts.len() < 100
+        {
+            attempts.push(snapshot);
         }
     }
 
@@ -11696,7 +11698,7 @@ fn non_stream_has_output(events: &[Event]) -> bool {
             };
             let input = tools.entry(&tool.tool_use_id).or_default();
             input.push_str(&tool.input);
-            tool.stop && parse_non_stream_tool_input(input).is_ok()
+            input.is_empty() || parse_non_stream_tool_input(input).is_ok()
         })
     }
 }
@@ -11764,23 +11766,34 @@ fn non_stream_has_filtered_protocol_output(
         super::transcript_sanitizer::ToolTranscriptSanitizer::new(known_tool_names.iter().cloned());
     let mut thinking =
         super::transcript_sanitizer::ToolTranscriptSanitizer::new(known_tool_names.iter().cloned());
+    let mut has_retained_output = false;
+    let mut tools: HashMap<&str, String> = HashMap::new();
     for event in events {
         match event {
             Event::AssistantResponse(response) => {
-                text.push(&response.content);
+                has_retained_output |= !text.push(&response.content).trim().is_empty();
             }
             Event::Code(code) => {
-                text.push(&code.content);
+                has_retained_output |= !text.push(&code.content).trim().is_empty();
             }
             Event::ReasoningContent(reasoning) => {
-                thinking.push(&reasoning.text);
+                has_retained_output |= !thinking.push(&reasoning.text).trim().is_empty()
+                    || reasoning
+                        .redacted_content
+                        .as_deref()
+                        .is_some_and(|value| !value.trim().is_empty());
+            }
+            Event::ToolUse(tool) => {
+                let input = tools.entry(&tool.tool_use_id).or_default();
+                input.push_str(&tool.input);
+                has_retained_output |=
+                    tool.stop && (input.is_empty() || parse_non_stream_tool_input(input).is_ok());
             }
             _ => {}
         }
     }
-    text.finish();
-    thinking.finish();
-    text.suppressed_blocks() > 0 || thinking.suppressed_blocks() > 0
+    has_retained_output |= !text.finish().trim().is_empty() || !thinking.finish().trim().is_empty();
+    !has_retained_output && (text.suppressed_blocks() > 0 || thinking.suppressed_blocks() > 0)
 }
 
 fn non_stream_status_error_event(events: &[Event]) -> Option<String> {
@@ -12491,15 +12504,15 @@ async fn retry_stream_before_downstream_commit_inner(
                 error = %retry_detail,
                 "本地 Kiro 流式首输出前重试失败"
             );
-            if let Some(config) = state.empty_response_config.as_mut() {
-                if let Some(scenario) = empty_response_scenario(reason, &detail) {
-                    let mut exhausted = config.rule_for(reason, &detail);
-                    exhausted.action = exhausted.on_exhausted;
-                    config
-                        .empty_response_policy
-                        .scenarios
-                        .insert(scenario, exhausted);
-                }
+            if let Some(config) = state.empty_response_config.as_mut()
+                && let Some(scenario) = empty_response_scenario(reason, &detail)
+            {
+                let mut exhausted = config.rule_for(reason, &detail);
+                exhausted.action = exhausted.on_exhausted;
+                config
+                    .empty_response_policy
+                    .scenarios
+                    .insert(scenario, exhausted);
             }
             state
                 .usage_guard
@@ -12858,10 +12871,10 @@ fn create_sse_stream(
                                                 let suppressed_before = state
                                                     .ctx
                                                     .suppressed_tool_context_leak_blocks();
-                                                if let Event::Metadata(metadata) = &event {
-                                                    if metadata.content_filter_refusal().is_some() {
-                                                        state.usage_guard.context().request.merge_error_metadata(Some(json!({ "upstreamRefusal": metadata })));
-                                                    }
+                                                if let Event::Metadata(metadata) = &event
+                                                    && metadata.content_filter_refusal().is_some()
+                                                {
+                                                    state.usage_guard.context().request.merge_error_metadata(Some(json!({ "upstreamRefusal": metadata })));
                                                 }
                                                 let mut sse_events =
                                                     state.ctx.process_kiro_event(&event);
@@ -14369,13 +14382,17 @@ async fn handle_non_stream_request(
             Err(NonStreamBodyError::Http(e)) => {
                 tracing::error!("读取响应体失败: {}", e);
                 let detail = format!("upstream stream read error: {e}");
-                if stream_retry_config.empty_response_policy.enabled
+                let recoverable_read_error = !matches!(
+                    &e,
+                    crate::http_client::HttpSendError::ResponseBodyTooLarge { .. }
+                );
+                if recoverable_read_error
+                    && stream_retry_config.empty_response_policy.enabled
                     && stream_retry_config
                         .empty_response_policy
                         .scenarios
                         .contains_key(&EmptyResponseScenario::ReadError)
-                {
-                    if let Some(response) = retry_non_stream_empty_turn(
+                    && let Some(response) = retry_non_stream_empty_turn(
                         NonStreamEmptyTurnRetry {
                             provider: &provider,
                             request_body,
@@ -14392,21 +14409,21 @@ async fn handle_non_stream_request(
                         &detail,
                     )
                     .await
-                    {
-                        retry_attempt_prefix = merge_credential_attempts(
-                            retry_attempt_prefix,
-                            completion.attempts().to_vec(),
-                        );
-                        api_response = response;
-                        non_stream_status_retry_attempt =
-                            non_stream_status_retry_attempt.saturating_add(1);
-                        continue;
-                    }
+                {
+                    retry_attempt_prefix = merge_credential_attempts(
+                        retry_attempt_prefix,
+                        completion.attempts().to_vec(),
+                    );
+                    api_response = response;
+                    non_stream_status_retry_attempt =
+                        non_stream_status_retry_attempt.saturating_add(1);
+                    continue;
                 }
-                if stream_retry_config
-                    .rule_for(StreamRetryReason::ReadError, &detail)
-                    .final_action(non_stream_status_retry_attempt)
-                    == EmptyResponseAction::ReturnEmpty
+                if recoverable_read_error
+                    && stream_retry_config
+                        .rule_for(StreamRetryReason::ReadError, &detail)
+                        .final_action(non_stream_status_retry_attempt)
+                        == EmptyResponseAction::ReturnEmpty
                 {
                     credential_usage.record_failure(UsageRecordStatus::Error, "api_error", detail);
                     completion.release();
@@ -14608,12 +14625,12 @@ async fn handle_non_stream_request(
         };
 
         for event in &upstream_events {
-            if let Event::Metadata(metadata) = event {
-                if metadata.content_filter_refusal().is_some() {
-                    credential_usage
-                        .request
-                        .merge_error_metadata(Some(json!({ "upstreamRefusal": metadata })));
-                }
+            if let Event::Metadata(metadata) = event
+                && metadata.content_filter_refusal().is_some()
+            {
+                credential_usage
+                    .request
+                    .merge_error_metadata(Some(json!({ "upstreamRefusal": metadata })));
             }
         }
         let (attempt_raw_usage, attempt_metering) = non_stream_raw_failure_usage(&upstream_events);
@@ -15041,41 +15058,32 @@ async fn handle_non_stream_request(
             && stream_retry_config
                 .empty_response_policy
                 .scenarios
-                .contains_key(&EmptyResponseScenario::MissingCompletion)
+                .contains_key(&EmptyResponseScenario::NonStreamMissingCompletion)
         {
-            let detail = "upstream eventstream ended without a trusted completion signal";
-            if stream_retry_config.can_retry(
-                StreamRetryReason::ProtocolError,
+            let detail = "non_stream_missing_completion";
+            if let Some(response) = retry_non_stream_empty_turn(
+                NonStreamEmptyTurnRetry {
+                    provider: &provider,
+                    request_body,
+                    kiro_request,
+                    request_id: &request_id,
+                    external_fallback: external_fallback.as_ref(),
+                    capacity_weight_units,
+                    model,
+                    stream_retry_config: &stream_retry_config,
+                    attempt: non_stream_status_retry_attempt,
+                    usage_context: &usage_context,
+                },
+                &completion,
                 detail,
-                non_stream_status_retry_attempt,
-            ) {
-                if let Some(response) = retry_non_stream_empty_turn(
-                    NonStreamEmptyTurnRetry {
-                        provider: &provider,
-                        request_body,
-                        kiro_request,
-                        request_id: &request_id,
-                        external_fallback: external_fallback.as_ref(),
-                        capacity_weight_units,
-                        model,
-                        stream_retry_config: &stream_retry_config,
-                        attempt: non_stream_status_retry_attempt,
-                        usage_context: &usage_context,
-                    },
-                    &completion,
-                    detail,
-                )
-                .await
-                {
-                    retry_attempt_prefix = merge_credential_attempts(
-                        retry_attempt_prefix,
-                        completion.attempts().to_vec(),
-                    );
-                    api_response = response;
-                    non_stream_status_retry_attempt =
-                        non_stream_status_retry_attempt.saturating_add(1);
-                    continue;
-                }
+            )
+            .await
+            {
+                retry_attempt_prefix =
+                    merge_credential_attempts(retry_attempt_prefix, completion.attempts().to_vec());
+                api_response = response;
+                non_stream_status_retry_attempt = non_stream_status_retry_attempt.saturating_add(1);
+                continue;
             }
         }
 
@@ -15512,7 +15520,7 @@ async fn handle_non_stream_request(
             &credential_usage.request.request_id,
         );
     }
-    if missing_explicit_status && !(accept_empty_usage && !saw_meaningful_upstream_response) {
+    if missing_explicit_status && (saw_meaningful_upstream_response || !accept_empty_usage) {
         let has_trusted_upstream_completion_signal =
             saw_upstream_metadata || saw_upstream_context_usage || saw_upstream_metering;
         // 与流式一致：仅有 usage/metadata 侧信道事件而无任何输出时必须失败，
@@ -15562,7 +15570,7 @@ async fn handle_non_stream_request(
                     &provider.runtime_config_snapshot(),
                     &request_id,
                     model,
-                    EmptyResponseScenario::MissingCompletion,
+                    EmptyResponseScenario::NonStreamMissingCompletion,
                     non_stream_status_retry_attempt,
                 );
             }
