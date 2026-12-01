@@ -66,3 +66,6 @@ Baseline: `origin/main ef936041`，2026-12-02。
 
 
 远端CI首轮发现并定位了一个真实CAS缺陷：手动enable清目录后再单独写runtime patch，底层disabled标志写入会推进凭据revision，内存仅同步runtime而留下旧storage revision，导致下一次目录review拒绝应用。修订将enable、清verified目录和runtime generation推进统一使用现有原子credential/runtime CAS，保留revision/generation双fence；集成回归增加enable后DB与内存revision一致性断言。原失败为3235 passed/1 failed，不将其记录为通过；修订仍待远端CI。
+
+
+管理语义接线：`NoClaudeModels`纳入账号异常结构化原因，优先于残留额度耗尽快照；路由场景复用同一不可用原因集合排除该账号（手动禁用与连续失败仍保留）。UI显示“无可用 Claude 模型”，库存来源筛选支持该移入原因。既有health分类回归扩充该原因并断言路由不可用；仍不本地运行Cargo。目录`models`缺失/null现在全局显式解析失败，合法显式空数组才为空目录；defaultModel/supportedInputTypes等原nullable兼容保留，未知模型namespace仅放弃自动健康写回/NoClaude禁用，不阻断普通目录读取或推理。

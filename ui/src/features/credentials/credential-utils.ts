@@ -398,6 +398,7 @@ const DISABLED_REASON_LABEL: Record<string, string> = {
   TemporarilySuspended: '账号暂停',
   AccountSuspended: '账号封禁',
   AccountLocked: '账号锁定',
+  NoClaudeModels: '无可用 Claude 模型',
 }
 
 export function disabledReasonLabel(reason?: string | null): string {

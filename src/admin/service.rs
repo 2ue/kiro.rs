@@ -11676,7 +11676,12 @@ const ACCOUNT_ERROR_DISABLE_REASONS: &[&str] = &[
     "TemporarilySuspended",
     "AccountSuspended",
     "AccountLocked",
+    "NoClaudeModels",
 ];
+
+fn route_scenario_disabled_reason_is_unusable(reason: &str) -> bool {
+    reason == "QuotaExceeded" || ACCOUNT_ERROR_DISABLE_REASONS.contains(&reason)
+}
 
 fn has_account_error_disable_reason(credential: &CredentialStatusItem) -> bool {
     credential
@@ -11915,13 +11920,6 @@ impl AdminService {
     pub(super) fn route_scenario_local_accounts(
         &self,
     ) -> Vec<(u64, String, super::route_scenarios::RoutePolicy)> {
-        const UNUSABLE: &[&str] = &[
-            "QuotaExceeded",
-            "InvalidRefreshToken",
-            "InvalidConfig",
-            "AccountSuspended",
-            "AccountLocked",
-        ];
         self.token_manager
             .snapshot()
             .entries
@@ -11931,7 +11929,7 @@ impl AdminService {
                     && entry
                         .disabled_reason
                         .as_deref()
-                        .is_some_and(|reason| UNUSABLE.contains(&reason)))
+                        .is_some_and(route_scenario_disabled_reason_is_unusable))
             })
             .map(|entry| {
                 let label = entry
