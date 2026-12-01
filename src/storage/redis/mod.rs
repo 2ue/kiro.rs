@@ -1,0 +1,952 @@
+//! Redis 存储（原 `storage/redis_cache.rs`，按 docs/platform-refactor/03-模块设计.md 第 10 节拆分）。
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+#[cfg(test)]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::time::Duration as StdDuration;
+
+use chrono::{DateTime, Duration as ChronoDuration, Timelike, Utc};
+use redis::aio::{ConnectionManager, PubSub};
+use redis::{AsyncCommands, ToRedisArgs};
+use sha2::{Digest, Sha256};
+use tokio::sync::Semaphore;
+
+use crate::anthropic::usage::{
+    REALTIME_USAGE_WINDOW_SECS, UsageAccountBillingByPool, UsageAccountBillingSummary,
+    UsageAggregate, UsageBreakdownItem, UsageDashboardResponse, UsageDashboardSeries,
+    UsageDashboardSummary, UsageDashboardTop, UsageDashboardWindow, UsageDashboardWindowSpec,
+    UsageRealtimeStats, UsageRecord, UsageRecordQuery, UsageRecordStatus, UsageRecordsPageResult,
+    UsageRouteKind, UsageSeriesPoint, UsageSource, UsageSummary, UsageTopAggregate,
+    usage_dashboard_daily_windows, usage_dashboard_hourly_windows, usage_dashboard_timezone,
+    usage_dashboard_windows,
+};
+use crate::model::config::{Config, RedisConfig};
+
+mod coordination;
+mod usage;
+
+#[allow(unused_imports)]
+pub use coordination::*;
+#[allow(unused_imports)]
+pub use usage::*;
+
+const REDIS_PATTERN_DELETE_SCAN_COUNT: usize = 128;
+const REDIS_PATTERN_DELETE_COMMAND_KEY_LIMIT: usize = 64;
+const REDIS_PATTERN_DELETE_MAX_PASSES: usize = 8;
+/// Lua 侧在遇到非预期 Redis 类型时回填的哨兵值。
+const INVALID_REDIS_TYPE_SENTINEL: &str = "__claude_pool_invalid_redis_type__";
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RedisPatternDeleteStats {
+    pub deleted_keys: usize,
+    pub scan_calls: usize,
+    pub delete_commands: usize,
+    pub max_command_keys: usize,
+    pub scan_passes: usize,
+    pub used_del_fallback: bool,
+    pub cancelled: bool,
+    pub pass_limit_reached: bool,
+}
+
+impl RedisPatternDeleteStats {
+    fn merge(&mut self, other: Self) {
+        self.deleted_keys = self.deleted_keys.saturating_add(other.deleted_keys);
+        self.scan_calls = self.scan_calls.saturating_add(other.scan_calls);
+        self.delete_commands = self.delete_commands.saturating_add(other.delete_commands);
+        self.max_command_keys = self.max_command_keys.max(other.max_command_keys);
+        self.scan_passes = self.scan_passes.saturating_add(other.scan_passes);
+        self.used_del_fallback |= other.used_del_fallback;
+        self.cancelled |= other.cancelled;
+        self.pass_limit_reached |= other.pass_limit_reached;
+    }
+}
+
+#[derive(Clone)]
+pub struct RedisStore {
+    client: redis::Client,
+    manager: ConnectionManager,
+    scheduler_capacity_manager: ConnectionManager,
+    quality_sample_manager: ConnectionManager,
+    role: RedisStoreRole,
+    usage_summary_write_gate: Arc<Semaphore>,
+    key_prefix: String,
+    usage_cleanup_watermark_micros: Arc<AtomicI64>,
+    #[cfg(test)]
+    account_hot_path_round_trips: Arc<AtomicU64>,
+    #[cfg(test)]
+    usage_summary_write_round_trips: Arc<AtomicU64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RedisStoreRole {
+    Business,
+    Observability,
+}
+
+impl RedisStore {
+    #[cfg(test)]
+    pub(crate) async fn ttl_secs_for_test(&self, key: impl AsRef<str>) -> anyhow::Result<i64> {
+        let mut manager = self.manager.clone();
+        Ok(redis::cmd("TTL")
+            .arg(self.key(key))
+            .query_async(&mut manager)
+            .await?)
+    }
+
+    pub async fn del(&self, key: impl AsRef<str>) -> anyhow::Result<()> {
+        let mut manager = self.manager.clone();
+        let _: () = manager.del(self.key(key)).await?;
+        Ok(())
+    }
+
+    pub async fn connect(config: &Config) -> anyhow::Result<Self> {
+        Self::connect_config(&config.redis).await
+    }
+
+    /// Connect a Redis store from an explicit fault-domain configuration.
+    ///
+    /// Business call sites continue to use [`Self::connect`]. The explicit variant lets startup
+    /// construct an optional observability store without cloning or rewriting the business
+    /// configuration.
+    pub async fn connect_config(config: &RedisConfig) -> anyhow::Result<Self> {
+        Self::connect_config_with_role(config, RedisStoreRole::Business).await
+    }
+
+    pub async fn connect_observability(config: &RedisConfig) -> anyhow::Result<Self> {
+        Self::connect_config_with_role(config, RedisStoreRole::Observability).await
+    }
+
+    async fn connect_config_with_role(
+        config: &RedisConfig,
+        role: RedisStoreRole,
+    ) -> anyhow::Result<Self> {
+        let url = config
+            .url
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("必须配置 redis.url"))?;
+        let client = redis::Client::open(url)?;
+        let manager = client.get_connection_manager().await?;
+        let (scheduler_capacity_manager, quality_sample_manager) = match role {
+            RedisStoreRole::Business => (
+                client.get_connection_manager().await?,
+                client.get_connection_manager().await?,
+            ),
+            RedisStoreRole::Observability => (manager.clone(), manager.clone()),
+        };
+        #[cfg(test)]
+        let usage_summary_write_permits =
+            std::env::var("CLAUDE_POOL_TEST_USAGE_SUMMARY_WRITE_PERMITS")
+                .ok()
+                .and_then(|value| value.parse::<usize>().ok())
+                .map(|value| value.clamp(1, 4))
+                .unwrap_or(DEFAULT_USAGE_SUMMARY_WRITE_PERMITS);
+        #[cfg(not(test))]
+        let usage_summary_write_permits = DEFAULT_USAGE_SUMMARY_WRITE_PERMITS;
+        Ok(Self {
+            client,
+            manager,
+            scheduler_capacity_manager,
+            quality_sample_manager,
+            role,
+            usage_summary_write_gate: Arc::new(Semaphore::new(usage_summary_write_permits)),
+            key_prefix: config.key_prefix.trim_end_matches(':').to_string(),
+            usage_cleanup_watermark_micros: Arc::new(AtomicI64::new(0)),
+            #[cfg(test)]
+            account_hot_path_round_trips: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            usage_summary_write_round_trips: Arc::new(AtomicU64::new(0)),
+        })
+    }
+
+    pub(crate) fn is_observability(&self) -> bool {
+        self.role == RedisStoreRole::Observability
+    }
+
+    /// Return the Redis server process identity used to prove fault-domain separation.
+    ///
+    /// Host/port validation cannot detect DNS aliases, tunnels, or load balancers that
+    /// ultimately point at the same Redis process. Startup compares this opaque identity
+    /// once before enabling the optional observability store.
+    pub(crate) async fn server_run_id(&self) -> anyhow::Result<String> {
+        let mut manager = self.manager.clone();
+        let server_info: String = redis::cmd("INFO")
+            .arg("server")
+            .query_async(&mut manager)
+            .await?;
+        server_info
+            .lines()
+            .find_map(|line| {
+                line.trim_end_matches('\r')
+                    .split_once(':')
+                    .filter(|(key, _)| *key == "run_id")
+                    .map(|(_, value)| value.trim().to_string())
+            })
+            .filter(|run_id| !run_id.is_empty())
+            .ok_or_else(|| anyhow::anyhow!("Redis INFO server did not include run_id"))
+    }
+
+    pub fn key(&self, suffix: impl AsRef<str>) -> String {
+        format!(
+            "{}:{}",
+            self.key_prefix,
+            suffix.as_ref().trim_start_matches(':')
+        )
+    }
+
+    pub async fn ping(&self) -> anyhow::Result<()> {
+        let mut manager = self.manager.clone();
+        let _: String = redis::cmd("PING").query_async(&mut manager).await?;
+        Ok(())
+    }
+
+    pub async fn get_json<T: serde::de::DeserializeOwned>(
+        &self,
+        key: impl AsRef<str>,
+    ) -> anyhow::Result<Option<T>> {
+        let mut manager = self.manager.clone();
+        let value: Option<String> = manager.get(self.key(key)).await?;
+        let Some(value) = value else {
+            return Ok(None);
+        };
+        Ok(Some(serde_json::from_str(&value)?))
+    }
+
+    pub fn runtime_config_changed_channel(&self) -> String {
+        self.key("events:runtime_config_changed")
+    }
+
+    pub fn dispatch_wakeup_channel(&self) -> String {
+        self.key("events:dispatch_wakeup")
+    }
+
+    pub fn account_data_changed_channel(&self) -> String {
+        self.key("events:account_data_changed")
+    }
+
+    pub async fn subscribe_runtime_events(&self) -> anyhow::Result<PubSub> {
+        let mut pubsub = self.client.get_async_pubsub().await?;
+        pubsub
+            .subscribe(self.runtime_config_changed_channel())
+            .await?;
+        pubsub.subscribe(self.dispatch_wakeup_channel()).await?;
+        pubsub
+            .subscribe(self.account_data_changed_channel())
+            .await?;
+        Ok(pubsub)
+    }
+
+    pub async fn publish_account_data_changed(
+        &self,
+        reason: &str,
+        pool_id: Option<u64>,
+    ) -> anyhow::Result<u64> {
+        self.publish_account_data_changed_with_origin(reason, pool_id, None)
+            .await
+    }
+
+    pub async fn publish_account_data_changed_with_origin(
+        &self,
+        reason: &str,
+        pool_id: Option<u64>,
+        origin: Option<&str>,
+    ) -> anyhow::Result<u64> {
+        const SCRIPT: &str = r#"
+            local generation = redis.call('INCR', KEYS[1])
+            local payload = cjson.encode({
+                generation = generation,
+                reason = ARGV[1],
+                poolId = ARGV[2],
+                origin = ARGV[3]
+            })
+            redis.call('PUBLISH', KEYS[2], payload)
+            return generation
+        "#;
+        let mut manager = self.manager.clone();
+        let generation: u64 = redis::cmd("EVAL")
+            .arg(SCRIPT)
+            .arg(2)
+            .arg(self.key(ACCOUNT_DATA_GENERATION_KEY))
+            .arg(self.account_data_changed_channel())
+            .arg(reason)
+            .arg(pool_id.map(|id| id.to_string()).unwrap_or_default())
+            .arg(origin.unwrap_or_default())
+            .query_async(&mut manager)
+            .await?;
+        Ok(generation)
+    }
+
+    pub async fn set_json<T: serde::Serialize>(
+        &self,
+        key: impl AsRef<str>,
+        value: &T,
+        ttl_secs: usize,
+    ) -> anyhow::Result<()> {
+        let encoded = serde_json::to_string(value)?;
+        let mut manager = self.manager.clone();
+        let _: () = manager
+            .set_ex(self.key(key), encoded, ttl_secs as u64)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn del_many(&self, keys: &[String]) -> anyhow::Result<usize> {
+        if keys.is_empty() {
+            return Ok(0);
+        }
+        let full_keys = keys.iter().map(|key| self.key(key)).collect::<Vec<_>>();
+        let mut manager = self.manager.clone();
+        let deleted: usize = redis::cmd("DEL")
+            .arg(full_keys)
+            .query_async(&mut manager)
+            .await?;
+        Ok(deleted)
+    }
+
+    pub async fn unlink_count(&self, key: impl AsRef<str>) -> anyhow::Result<(usize, bool)> {
+        let mut manager = self.manager.clone();
+        let key = self.key(key);
+        unlink_keys_with_fallback(&mut manager, std::slice::from_ref(&key)).await
+    }
+
+    pub async fn del_pattern(&self, pattern: impl AsRef<str>) -> anyhow::Result<usize> {
+        let stats = self.delete_pattern_bounded(pattern, None).await?;
+        if stats.pass_limit_reached {
+            anyhow::bail!(
+                "Redis pattern delete did not converge after {} passes",
+                REDIS_PATTERN_DELETE_MAX_PASSES
+            );
+        }
+        Ok(stats.deleted_keys)
+    }
+
+    pub async fn delete_pattern_bounded(
+        &self,
+        pattern: impl AsRef<str>,
+        cancel: Option<&AtomicBool>,
+    ) -> anyhow::Result<RedisPatternDeleteStats> {
+        let full_pattern = self.key(pattern);
+        let mut manager = self.manager.clone();
+        let mut stats = RedisPatternDeleteStats::default();
+        let mut converged = false;
+        for _ in 0..REDIS_PATTERN_DELETE_MAX_PASSES {
+            if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                stats.cancelled = true;
+                break;
+            }
+            stats.scan_passes = stats.scan_passes.saturating_add(1);
+            let mut cursor = 0u64;
+            let mut deleted_this_pass = 0usize;
+            loop {
+                let (next_cursor, keys): (u64, Vec<String>) = redis::cmd("SCAN")
+                    .arg(cursor)
+                    .arg("MATCH")
+                    .arg(&full_pattern)
+                    .arg("COUNT")
+                    .arg(REDIS_PATTERN_DELETE_SCAN_COUNT)
+                    .query_async(&mut manager)
+                    .await?;
+                stats.scan_calls = stats.scan_calls.saturating_add(1);
+                for chunk in keys.chunks(REDIS_PATTERN_DELETE_COMMAND_KEY_LIMIT) {
+                    if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                        stats.cancelled = true;
+                        break;
+                    }
+                    let (removed, used_del_fallback) =
+                        unlink_keys_with_fallback(&mut manager, chunk).await?;
+                    deleted_this_pass = deleted_this_pass.saturating_add(removed);
+                    stats.deleted_keys = stats.deleted_keys.saturating_add(removed);
+                    stats.delete_commands = stats.delete_commands.saturating_add(1);
+                    stats.max_command_keys = stats.max_command_keys.max(chunk.len());
+                    stats.used_del_fallback |= used_del_fallback;
+                    tokio::task::yield_now().await;
+                }
+                if stats.cancelled {
+                    break;
+                }
+                cursor = next_cursor;
+                if cursor == 0 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            if stats.cancelled {
+                break;
+            }
+            if deleted_this_pass == 0 {
+                converged = true;
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        if !stats.cancelled && !converged {
+            stats.pass_limit_reached = true;
+        }
+        Ok(stats)
+    }
+
+    /// Reads one float field of a hash; `None` when the hash or field is absent.
+    pub async fn hash_get_f64(
+        &self,
+        key: impl AsRef<str>,
+        field: &str,
+    ) -> anyhow::Result<Option<f64>> {
+        let mut manager = self.manager.clone();
+        let value: Option<String> = redis::cmd("HGET")
+            .arg(self.key(key))
+            .arg(field)
+            .query_async(&mut manager)
+            .await?;
+        Ok(value.and_then(|value| value.parse::<f64>().ok()))
+    }
+
+    /// Adds to float fields of a hash and marks it with `marker`, atomically; sets the expiry on
+    /// first write.
+    pub async fn hash_incr_by_float(
+        &self,
+        key: impl AsRef<str>,
+        marker: &str,
+        fields: &[(&str, f64)],
+        ttl_secs: Option<u64>,
+    ) -> anyhow::Result<()> {
+        let script = r#"
+            for i = 1, #ARGV - 1, 2 do
+                redis.call('HINCRBYFLOAT', KEYS[1], ARGV[i], ARGV[i + 1])
+            end
+            redis.call('HSETNX', KEYS[1], KEYS[2], 1)
+            local ttl = tonumber(KEYS[3])
+            if ttl > 0 and redis.call('TTL', KEYS[1]) < 0 then
+                redis.call('EXPIRE', KEYS[1], ttl)
+            end
+            return 1
+        "#;
+        let mut command = redis::cmd("EVAL");
+        command
+            .arg(script)
+            .arg(3)
+            .arg(self.key(key))
+            .arg(marker)
+            .arg(ttl_secs.unwrap_or(0));
+        for (field, value) in fields {
+            command.arg(*field).arg(value.to_string());
+        }
+        let mut manager = self.manager.clone();
+        let _: i64 = command.query_async(&mut manager).await?;
+        Ok(())
+    }
+
+    /// Writes `fields` and `marker` into a hash only if the hash does not exist yet; an existing
+    /// hash is left untouched. Returns whether it wrote.
+    pub async fn hash_init_if_absent(
+        &self,
+        key: impl AsRef<str>,
+        marker: &str,
+        fields: &[(&str, f64)],
+        ttl_secs: Option<u64>,
+    ) -> anyhow::Result<bool> {
+        let script = r#"
+            if redis.call('EXISTS', KEYS[1]) == 1 then
+                return 0
+            end
+            for i = 1, #ARGV - 1, 2 do
+                redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1])
+            end
+            redis.call('HSET', KEYS[1], KEYS[2], 1)
+            local ttl = tonumber(KEYS[3])
+            if ttl > 0 then
+                redis.call('EXPIRE', KEYS[1], ttl)
+            end
+            return 1
+        "#;
+        let mut command = redis::cmd("EVAL");
+        command
+            .arg(script)
+            .arg(3)
+            .arg(self.key(key))
+            .arg(marker)
+            .arg(ttl_secs.unwrap_or(0));
+        for (field, value) in fields {
+            command.arg(*field).arg(value.to_string());
+        }
+        let mut manager = self.manager.clone();
+        let written: i64 = command.query_async(&mut manager).await?;
+        Ok(written == 1)
+    }
+
+    /// Replaces a hash with `fields` plus `marker` and sets its expiry.
+    pub async fn hash_replace(
+        &self,
+        key: impl AsRef<str>,
+        marker: &str,
+        fields: &[(&str, f64)],
+        ttl_secs: Option<u64>,
+    ) -> anyhow::Result<()> {
+        let script = r#"
+            redis.call('DEL', KEYS[1])
+            for i = 1, #ARGV - 1, 2 do
+                redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1])
+            end
+            redis.call('HSET', KEYS[1], KEYS[2], 1)
+            local ttl = tonumber(KEYS[3])
+            if ttl > 0 then
+                redis.call('EXPIRE', KEYS[1], ttl)
+            end
+            return 1
+        "#;
+        let mut command = redis::cmd("EVAL");
+        command
+            .arg(script)
+            .arg(3)
+            .arg(self.key(key))
+            .arg(marker)
+            .arg(ttl_secs.unwrap_or(0));
+        for (field, value) in fields {
+            command.arg(*field).arg(value.to_string());
+        }
+        let mut manager = self.manager.clone();
+        let _: i64 = command.query_async(&mut manager).await?;
+        Ok(())
+    }
+
+    pub async fn incr_with_ttl(
+        &self,
+        key: impl AsRef<str>,
+        ttl_secs: usize,
+    ) -> anyhow::Result<u64> {
+        let script = r#"
+            local value = redis.call('INCR', KEYS[1])
+            if value == 1 then
+                redis.call('EXPIRE', KEYS[1], ARGV[1])
+            end
+            return value
+        "#;
+        let mut manager = self.manager.clone();
+        let value: u64 = redis::cmd("EVAL")
+            .arg(script)
+            .arg(1)
+            .arg(self.key(key))
+            .arg(ttl_secs.max(1))
+            .query_async(&mut manager)
+            .await?;
+        Ok(value)
+    }
+}
+
+fn redis_value_i64(values: &[redis::Value], index: usize) -> anyhow::Result<Option<i64>> {
+    values
+        .get(index)
+        .map(redis::from_redis_value::<i64>)
+        .transpose()
+        .map_err(Into::into)
+}
+
+fn redis_value_string(values: &[redis::Value], index: usize) -> anyhow::Result<Option<String>> {
+    values
+        .get(index)
+        .map(redis::from_redis_value::<String>)
+        .transpose()
+        .map_err(Into::into)
+}
+
+async fn unlink_keys_with_fallback(
+    manager: &mut ConnectionManager,
+    keys: &[String],
+) -> anyhow::Result<(usize, bool)> {
+    if keys.is_empty() {
+        return Ok((0, false));
+    }
+
+    let unlink_result: redis::RedisResult<i64> =
+        redis::cmd("UNLINK").arg(keys).query_async(manager).await;
+    match unlink_result {
+        Ok(removed) => Ok((removed.max(0) as usize, false)),
+        Err(error) if redis_unlink_is_unsupported(&error) => {
+            let removed: i64 = redis::cmd("DEL").arg(keys).query_async(manager).await?;
+            Ok((removed.max(0) as usize, true))
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn redis_unlink_is_unsupported(error: &redis::RedisError) -> bool {
+    let message = error.to_string().to_ascii_lowercase();
+    message.contains("unknown command") && message.contains("unlink")
+}
+
+#[cfg(test)]
+mod tests {
+
+    use redis::AsyncCommands;
+
+    use super::*;
+    use crate::model::config::Config;
+
+    #[test]
+    fn guarded_usage_script_commits_snapshot_aggregate_and_seen_in_order_for_five_rounds() {
+        for round in 1..=5 {
+            let script = GUARDED_IDEMPOTENT_USAGE_PIPELINE_SCRIPT;
+            let cap = script
+                .find("if cache_read_bucket_limit > 0")
+                .expect("cache-read cardinality guard");
+            let snapshot = script
+                .find("if not call_succeeded('SETEX'")
+                .expect("snapshot commit");
+            let aggregate = script
+                .find("local command_count = tonumber(ARGV[14])")
+                .expect("aggregate command loop");
+            let seen = script
+                .find("if not call_succeeded('SET', {KEYS[3], '1', 'EX', seen_ttl})")
+                .expect("seen commit marker");
+
+            assert!(cap < snapshot, "round {round}: cap precedes all writes");
+            assert!(
+                snapshot < aggregate,
+                "round {round}: snapshot precedes aggregate"
+            );
+            assert!(
+                aggregate < seen,
+                "round {round}: seen is the final commit marker"
+            );
+            assert!(
+                script[..seen].contains("return invalidate_and_fail(effective_cutoff)"),
+                "round {round}: pre-marker failures invalidate derived cache"
+            );
+            assert_eq!(
+                script.matches("{KEYS[3], '1', 'EX', seen_ttl}").count(),
+                1,
+                "round {round}: no early or duplicate seen write"
+            );
+        }
+    }
+
+    fn test_config() -> Option<Config> {
+        let url = crate::storage::integration_test_url("CLAUDE_POOL_TEST_REDIS_URL")?;
+        let mut config = Config::default();
+        config.redis.url = Some(url);
+        config.redis.key_prefix = format!("claude_pool:test:{}", uuid::Uuid::new_v4());
+        Some(config)
+    }
+
+    async fn redis_matching_key_count(store: &RedisStore, pattern: &str) -> usize {
+        let mut manager = store.manager.clone();
+        let mut cursor = 0u64;
+        let mut count = 0usize;
+        loop {
+            let (next_cursor, keys): (u64, Vec<String>) = redis::cmd("SCAN")
+                .arg(cursor)
+                .arg("MATCH")
+                .arg(store.key(pattern))
+                .arg("COUNT")
+                .arg(64)
+                .query_async(&mut manager)
+                .await
+                .unwrap();
+            count = count.saturating_add(keys.len());
+            cursor = next_cursor;
+            if cursor == 0 {
+                return count;
+            }
+        }
+    }
+
+    #[test]
+    fn redis_unlink_fallback_only_accepts_explicit_unknown_command() {
+        let unsupported = redis::RedisError::from((
+            redis::ErrorKind::ResponseError,
+            "ERR",
+            "unknown command 'UNLINK'".to_string(),
+        ));
+        let transient = redis::RedisError::from((
+            redis::ErrorKind::IoError,
+            "connection reset while running UNLINK",
+        ));
+
+        assert!(redis_unlink_is_unsupported(&unsupported));
+        assert!(!redis_unlink_is_unsupported(&transient));
+    }
+
+    #[tokio::test]
+    async fn redis_pattern_delete_is_bounded_and_cancellable() {
+        let Some(config) = test_config() else {
+            eprintln!("跳过 Redis 集成测试：未设置 CLAUDE_POOL_TEST_REDIS_URL");
+            return;
+        };
+
+        let store = RedisStore::connect(&config).await.unwrap();
+        let mut manager = store.manager.clone();
+        for round in 0..3usize {
+            let key_count = 321 + round * 17;
+            for index in 0..key_count {
+                let _: () = manager
+                    .set(
+                        store.key(format!("bounded-delete:{round}:{index}")),
+                        "value",
+                    )
+                    .await
+                    .unwrap();
+            }
+
+            let stats = store
+                .delete_pattern_bounded("bounded-delete:*", None)
+                .await
+                .unwrap();
+            assert_eq!(stats.deleted_keys, key_count, "round {round}");
+            assert!(stats.scan_calls >= 1);
+            assert!(stats.scan_passes >= 2);
+            assert!(stats.delete_commands >= 6);
+            assert!(stats.max_command_keys <= REDIS_PATTERN_DELETE_COMMAND_KEY_LIMIT);
+            assert!(!stats.cancelled);
+            assert!(!stats.pass_limit_reached);
+            assert_eq!(
+                redis_matching_key_count(&store, "bounded-delete:*").await,
+                0,
+                "round {round} must leave no matching keys"
+            );
+        }
+
+        let cancelled = AtomicBool::new(true);
+        let _: () = manager
+            .set(store.key(USAGE_RECORDS_INDEX_KEY), "index")
+            .await
+            .unwrap();
+        let _: () = manager
+            .set(store.key("usage:records:item:cancelled"), "value")
+            .await
+            .unwrap();
+        let cancelled_stats = store
+            .clear_usage_record_snapshots_bounded(Some(&cancelled))
+            .await
+            .unwrap();
+        assert!(cancelled_stats.cancelled);
+        assert_eq!(cancelled_stats.scan_calls, 0);
+        let index_exists: bool = manager
+            .exists(store.key(USAGE_RECORDS_INDEX_KEY))
+            .await
+            .unwrap();
+        let item_exists: bool = manager
+            .exists(store.key("usage:records:item:cancelled"))
+            .await
+            .unwrap();
+        assert!(!index_exists);
+        assert!(item_exists);
+        store
+            .delete_pattern_bounded("usage:records:item:cancelled", None)
+            .await
+            .unwrap();
+    }
+
+    // ---- 账号被动质量采样：纯逻辑单元测试（不依赖 Redis） ----
+
+    #[test]
+    fn account_quality_decode_rejects_corrupt_payloads_as_neutral() {
+        // 质量数据是调度优化项而非可用性依赖项，任何损坏都必须退化为 None，
+        // 由调用方按中性值处理，绝不能让它影响主请求。
+        for raw in [
+            "",
+            "not json",
+            "[1,2,3]",
+            "\"a string\"",
+            "123",
+            "null",
+            "{\"recent_error_rate\":",
+        ] {
+            assert!(
+                decode_account_quality_state(raw).is_none(),
+                "损坏载荷必须解析为 None: {raw:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn account_quality_decode_clamps_and_drops_invalid_fields() {
+        // 越界失败率被夹紧，负数/非有限延迟被丢弃为 None 而不是变成 0——
+        // 0 毫秒延迟会被评分器当成"极快"，是危险的误判方向。
+        let state = decode_account_quality_state(
+            r#"{
+                "recent_error_rate": 7.5,
+                "ttft_ewma_ms": -3.0,
+                "latency_ewma_ms": 1800.5,
+                "sample_count": 42,
+                "probation_until_ms": 0,
+                "probation_level": 2,
+                "degrade_window_sample_count": 12,
+                "degrade_window_failure_count": 7,
+                "degrade_window_started_at_ms": 1000
+            }"#,
+        )
+        .expect("合法 JSON 对象应能解析");
+
+        assert_eq!(state.recent_error_rate, 1.0, "失败率必须夹紧到 1.0");
+        assert_eq!(state.ttft_ewma_ms, None, "负首字必须丢弃而非置 0");
+        assert_eq!(state.latency_ewma_ms, Some(1800.5));
+        assert_eq!(state.sample_count, 42);
+        assert_eq!(state.probation_until_ms, None, "0 不是有效避让时间戳");
+        assert_eq!(state.probation_level, 2);
+        assert_eq!(state.degrade_window_sample_count, 12);
+        assert_eq!(state.degrade_window_failure_count, 7);
+        assert_eq!(state.degrade_window_started_at_ms, Some(1000));
+
+        let negative = decode_account_quality_state(r#"{"recent_error_rate": -2.0}"#)
+            .expect("合法 JSON 对象应能解析");
+        assert_eq!(negative.recent_error_rate, 0.0);
+
+        // 缺失字段一律走中性默认值，不应报错。
+        let empty = decode_account_quality_state("{}").expect("空对象应能解析");
+        assert_eq!(empty, AccountQualityState::default());
+    }
+
+    #[test]
+    fn account_quality_sample_threshold_guards_cold_start() {
+        // 样本不足时不得参与质量评分，否则一两次抖动就能把账号打下去。
+        let state = AccountQualityState {
+            sample_count: 4,
+            ..Default::default()
+        };
+        assert!(!state.has_enough_samples(5));
+        assert!(state.has_enough_samples(4));
+
+        // min_samples 配成 0 时按 1 处理：零样本永远不参与评分。
+        let cold = AccountQualityState::default();
+        assert!(!cold.has_enough_samples(0));
+        assert!(
+            AccountQualityState {
+                sample_count: 1,
+                ..Default::default()
+            }
+            .has_enough_samples(0)
+        );
+    }
+
+    #[test]
+    fn account_quality_probation_window_is_exclusive_at_expiry() {
+        let state = AccountQualityState {
+            probation_until_ms: Some(1_000),
+            ..Default::default()
+        };
+        assert!(state.is_in_probation(999));
+        assert!(!state.is_in_probation(1_000), "到期瞬间即视为已恢复");
+        assert!(!state.is_in_probation(1_001));
+        assert!(!AccountQualityState::default().is_in_probation(1_000));
+    }
+
+    #[test]
+    fn account_quality_recovery_ramp_is_linear_and_saturating() {
+        // 避让到期后线性回流，避免高优先级账号恢复瞬间被重新打满。
+        let state = AccountQualityState {
+            probation_until_ms: Some(1_000),
+            probation_cleared_at_ms: Some(1_000),
+            ..Default::default()
+        };
+
+        assert_eq!(state.recovery_progress(999, 100), 1.0, "避让期内不参与爬坡");
+        assert_eq!(state.recovery_progress(1_000, 100), 0.0);
+        assert!((state.recovery_progress(1_050, 100) - 0.5).abs() < 1e-9);
+        assert_eq!(state.recovery_progress(1_100, 100), 1.0);
+        assert_eq!(state.recovery_progress(9_999, 100), 1.0, "爬坡完成后不回退");
+
+        // ramp 关闭（<=0）时直接全量恢复。
+        assert_eq!(state.recovery_progress(1_000, 0), 1.0);
+        assert_eq!(state.recovery_progress(1_000, -5), 1.0);
+
+        // 从未避让过的账号不应被爬坡罚分。
+        assert_eq!(
+            AccountQualityState::default().recovery_progress(1_000, 100),
+            1.0
+        );
+    }
+
+    #[test]
+    fn account_quality_key_is_namespaced_per_pool() {
+        assert_eq!(account_quality_key(7), "account:7:quality");
+        assert_ne!(account_quality_key(7), account_quality_key(8));
+    }
+
+    // ---- 账号被动质量采样：Redis Lua 往返测试 ----
+
+    #[tokio::test]
+    async fn redis_account_queue_admission_and_renewal_only_update_their_own_lease() {
+        let Some(config) = test_config() else {
+            eprintln!("跳过 Redis 集成测试：未设置 CLAUDE_POOL_TEST_REDIS_URL");
+            return;
+        };
+
+        let store = RedisStore::connect(&config).await.unwrap();
+        let queue_key = store.key(account_global_queue_key());
+        assert!(
+            store
+                .try_enter_account_dispatch_queue("earlier-waiter", 2, 60)
+                .await
+                .unwrap()
+        );
+        let mut manager = store.scheduler_capacity_manager();
+        let earlier_before: f64 = redis::cmd("ZSCORE")
+            .arg(&queue_key)
+            .arg("earlier-waiter")
+            .query_async(&mut manager)
+            .await
+            .unwrap();
+
+        assert!(
+            store
+                .try_enter_account_dispatch_queue("later-waiter", 2, 120)
+                .await
+                .unwrap()
+        );
+        let earlier_after_admission: f64 = redis::cmd("ZSCORE")
+            .arg(&queue_key)
+            .arg("earlier-waiter")
+            .query_async(&mut manager)
+            .await
+            .unwrap();
+        let later_before_renewal: f64 = redis::cmd("ZSCORE")
+            .arg(&queue_key)
+            .arg("later-waiter")
+            .query_async(&mut manager)
+            .await
+            .unwrap();
+        assert_eq!(earlier_before, earlier_after_admission);
+        assert!(later_before_renewal > earlier_after_admission);
+
+        assert!(
+            store
+                .renew_account_dispatch_queue("earlier-waiter", 180)
+                .await
+                .unwrap(),
+            "an unbounded waiter must be able to renew its own lease"
+        );
+        let earlier_after_renewal: f64 = redis::cmd("ZSCORE")
+            .arg(&queue_key)
+            .arg("earlier-waiter")
+            .query_async(&mut manager)
+            .await
+            .unwrap();
+        let later_after_renewal: f64 = redis::cmd("ZSCORE")
+            .arg(&queue_key)
+            .arg("later-waiter")
+            .query_async(&mut manager)
+            .await
+            .unwrap();
+        assert!(earlier_after_renewal > earlier_after_admission);
+        assert_eq!(later_before_renewal, later_after_renewal);
+        assert!(
+            !store
+                .renew_account_dispatch_queue("missing-waiter", 180)
+                .await
+                .unwrap()
+        );
+
+        assert!(
+            store
+                .leave_account_dispatch_queue("earlier-waiter")
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .leave_account_dispatch_queue("later-waiter")
+                .await
+                .unwrap()
+        );
+    }
+}

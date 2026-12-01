@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use parking_lot::{Mutex, RwLock};
 use tokio::runtime::{Handle, Runtime, RuntimeFlavor};
 
-use super::config::Config;
+use super::Config;
 use crate::storage::postgres::PostgresStore;
 
 type Listener = Arc<dyn Fn(&Config, &Config, RuntimeConfigChangeReason) + Send + Sync>;
@@ -270,8 +270,10 @@ mod tests {
 
     #[test]
     fn concurrent_updates_and_local_installs_preserve_every_mutation() {
-        let mut config = Config::default();
-        config.port = 1000;
+        let config = Config {
+            port: 1000,
+            ..Config::default()
+        };
         let store = RuntimeConfigStore::new(config, None);
         let generations = Arc::new(Mutex::new(Vec::new()));
         let seen = generations.clone();

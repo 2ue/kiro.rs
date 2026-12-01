@@ -1,21 +1,18 @@
 //! 路由定义、预编译匹配与旧配置迁移。
+use crate::common::serde_defaults::default_true;
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::config::{
+use super::prompt_injection::{
+    InjectionId, ItemOverride, ResolvedInjections, RouteFeatureOverride, RouteFeatureSet,
+};
+use super::{
     CachePolicyConfig, CacheRoutePolicy, CacheRoutePolicyPatch, Config, PromptCacheStrategyType,
     ReportedUsageConfig, ReportedUsageFieldPolicy, ReportedUsagePathPolicy,
     ResolvedCacheRoutePolicy, RouteRuleMode, resolve_cache_policy_for_route, route_policy_allows,
 };
-use super::prompt_injection::{
-    InjectionId, ItemOverride, ResolvedInjections, RouteFeatureOverride, RouteFeatureSet,
-};
-
-fn default_true() -> bool {
-    true
-}
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
@@ -132,7 +129,7 @@ pub fn validate_route_prefix(prefix: &str) -> Result<String, String> {
     if is_builtin_route_prefix(&normalized) {
         return Ok(normalized);
     }
-    super::config::normalize_defined_cache_route(&normalized).ok_or_else(|| {
+    super::normalize_defined_cache_route(&normalized).ok_or_else(|| {
         format!(
             "自定义路由前缀必须是 {CUSTOM_ROUTE_PREFIX}{{name}}，name 只允许小写字母、数字、点、下划线或短横线（1–64 个字符）：{prefix}"
         )
@@ -422,7 +419,7 @@ pub fn migrate_path_overrides_to_routes(value: &mut Value) -> bool {
             } else {
                 format!("/dfcache/{}", name.trim().trim_matches('/'))
             };
-            if let Some(prefix) = super::config::normalize_defined_cache_route(&candidate) {
+            if let Some(prefix) = super::normalize_defined_cache_route(&candidate) {
                 let route = routes
                     .entry(prefix.clone())
                     .or_insert_with(|| json!({"prefix": prefix, "name": prefix, "enabled": true}));
@@ -540,7 +537,7 @@ pub fn migrate_path_overrides_to_routes(value: &mut Value) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::config::{AccountsConfig, CapacityMode};
+    use super::super::{AccountsConfig, CapacityMode};
     use super::*;
     use crate::account::AccountOverrides;
 

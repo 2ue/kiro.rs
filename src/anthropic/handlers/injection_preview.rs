@@ -1,6 +1,7 @@
 //! 管理端"注入预览"：按给定的路由和请求条件构造一个合成请求，走和真实请求相同的注入与
 //! 上游 转换代码，返回每个注入项的结果和发给上游的完整文本。不访问上游，不写缓存或 usage。
 
+use crate::common::serde_defaults::default_true;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -60,10 +61,6 @@ pub(crate) struct PromptInjectionPreviewRequest {
     pub language: PreviewLanguage,
     #[serde(default)]
     pub stream: bool,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 fn default_tool_choice() -> PreviewToolChoice {

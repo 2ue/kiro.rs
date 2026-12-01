@@ -8,6 +8,7 @@
 
 pub mod catalog;
 
+use crate::common::serde_defaults::default_true;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -24,10 +25,6 @@ pub const MAX_TEXT_CHARS: usize = 8_000;
 pub const MAX_TOTAL_TEXT_CHARS: usize = 20_000;
 /// 每轮提醒的上限（字节）：控制块清洗只识别 1024 字节以内的提醒块，留出语言名替换的余量。
 pub const MAX_TURN_REMINDER_BYTES: usize = 1_000;
-
-fn default_true() -> bool {
-    true
-}
 
 /// 可写入 Anthropic system 的注入项。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

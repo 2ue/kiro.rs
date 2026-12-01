@@ -1,5 +1,6 @@
 //! Admin API 类型定义
 
+use crate::common::serde_defaults::default_true;
 use serde::{Deserialize, Serialize};
 
 use crate::anthropic::pricing::ModelPricing;
@@ -210,12 +211,8 @@ pub struct ModelCatalogDiscoverResponse {
 pub struct ModelCatalogAdoptRequest {
     pub models: Vec<String>,
     /// 加入后是否对外列出；默认 true。
-    #[serde(default = "default_true_flag")]
+    #[serde(default = "default_true")]
     pub listed: bool,
-}
-
-fn default_true_flag() -> bool {
-    true
 }
 
 #[derive(Debug, Clone, Serialize)]

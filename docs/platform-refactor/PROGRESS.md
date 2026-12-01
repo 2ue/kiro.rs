@@ -4,14 +4,14 @@
 
 ## 当前步骤
 
-R1 骨架与无依赖模块搬移
+R2 模型、计费与平台骨架
 
 ## 步骤状态
 
 | 步骤 | 状态 | 提交 |
 |---|---|---|
 | R0 准备 | 完成 | 见 git log |
-| R1 骨架与无依赖模块搬移 | 未开始 | |
+| R1 骨架与无依赖模块搬移 | 完成 | 见 git log |
 | R2 模型、计费与平台骨架 | 未开始 | |
 | R3 usage 整形独立 | 未开始 | |
 | R4 Claude 适配器（响应侧） | 未开始 | |
@@ -34,12 +34,37 @@ R1 骨架与无依赖模块搬移
 - [x] clippy（1.92.0）N0 = **598**（基线文件允许 625）
 - [x] `docs/platform-refactor/baseline/` 两个脚本的当前输出
 
+## R1 清单
+
+- [x] `model/config.rs` 拆分为 `config/{mod,infra,admission,accounts,cache_policy,reported_usage,model_mapping,route_features,defaults,legacy}.rs`（按 03 第 9 节；以段落为单位拆分、函数体不变；跨文件使用的私有条目提升为 `pub(crate)`）
+- [x] `model/{routes,runtime,arg,prefix_tool_plus_policy,prompt_injection}` 搬到 `config/`（`prefix_tool_plus_policy.rs` 改名 `prefix_tool_plus.rs`）；`model/mod.rs` 保留过渡重导出，R8 删除
+- [x] O12：`default_true` 只保留 `common::serde_defaults::default_true` 一份（原 7 处，含 `admin/types.rs` 的 `default_true_flag`）
+- [x] 检查：编译（含测试、无默认特性）0 错误；告警数与改动前相同（209）；golden 48 例与三个重构快照（含 `Config::default()`）一致；`config::`、`model::` 下 105 个测试通过；fmt 通过
+- [x] `main.rs` → `app/{mod,stages,cli,health,runtime_events,shutdown,startup}.rs`（O11）：`async_main` 按原顺序切成 `cli / storage / services / dispatch / router / serve` 六个阶段函数，函数体为原代码分段，阶段间以结构体传递原局部变量；`main.rs` 只剩模块声明、分配器与 `fn main`
+  - 验证：启动冒烟对比拆分前（R0 提交）与拆分后二进制，`/healthz`、`/readyz` 结构、`/cc/v1/models`、`count_tokens`、无账号时 `messages` 的 529、管理接口 200、未鉴权 401、SIGTERM 优雅关闭（exit 0、关闭完成日志一行）完全一致，只有 `runtimeLagMs` 数值不同；`app::` 下生命周期测试通过
+- [x] `storage/postgres.rs` → `storage/postgres/{mod,schema,config,accounts,catalog,audit,usage_write,usage_cleanup,usage_query}.rs`；`storage/redis_cache.rs` → `storage/redis/{mod,coordination,usage}.rs`（`storage::redis_cache` 过渡重导出，R8 删除）。按 03 第 10 节，以行区间拆分并做逐行覆盖校验，函数体不变
+  - 验证：编译两个特性 0 错误、告警清单与改动前一致；接一次性 PG/Redis 运行 `storage::`、`migration::`、golden、三个快照共 90 个测试全部通过
+- [x] `anthropic/usage.rs` → `usage/{mod,record,query,dashboard,recorder}.rs`（`anthropic::usage` 过渡重导出，R8 删除）；编译两特性 0 错误、告警清单不变；`usage::`、golden、快照 44 个测试通过
+- [x] `accounts/{mod,requests,status}.rs`：账号枚举、`Account`、`AccountEligibility`、`AccountOverrides`、`validate_account_fields`、`mask_account_key`、header override 规范化与黑名单、管理端请求类型、状态与调度观测类型（`account` 下保留 `pub use crate::accounts::*` 过渡，R8 删除）；账号、管理、存储、迁移、golden、快照 158 个测试通过
+- [x] 步骤完成检查：默认特性 1264 通过、无默认特性 1264 通过（各 12 个 ignored，接一次性 PG/Redis）；时序敏感 8 项通过；clippy 1.92.0 告警 598（= N0），基线按新文件路径重新生成；fmt 通过
+
+## 暂停记录
+
+- 2026-12-01 10:47：磁盘剩余 19G，暂停；13:16 用户清理后剩余 126G，继续。
+- 2026-12-01 13:20 起：清理时 `~/.cargo/registry/cache` 被清空，首次编译需重新下载依赖（本项目 361 个 registry 依赖中缺 82 个），下载速度约 2 个/分钟；编译在后台等待下载完成，期间不做需要编译的工作。
+
 ## 测试环境
 
 - 编译目录：共享 `/tmp/kiro-rs-rust-analyzer-target`（`.cargo/config.toml`）。
 - 存储测试：一次性容器 `platform-refactor-test-pg`（127.0.0.1:35432，`claude_pool/claude_pool_test`）与 `platform-refactor-test-redis`（127.0.0.1:36379）。不使用 `kiro-rs-*-local`（其 16 个 Redis 库都有数据）。每次全量测试后 drop 全部 `claude_pool_test_*` schema 并 `FLUSHALL`；全部完成后删除这两个容器。
 
 ## 发现的问题
+
+| # | 问题 | 结论 |
+|---|---|---|
+| 4 | 第一次 R1 全量测试在负载 150–220 时，7 个账号调度用例失败（截止时间、同账号重试、换号、路由规则）；同负载下 R0 3 轮全过、R1 3 轮各失败 1–3 个；负载降到 90 后两边各 3 轮全过，负载 40 时 R1 全量 1264 全过 | 归为负载敏感（这些用例断言毫秒级时限）。R1 只改模块路径与可见性，没有改函数体；高负载下的差异可能来自拆分后单元编译布局不同带来的调度抖动。后续每步完成检查在负载 < 60 时运行全量测试，并在报告中记录负载 |
+| 2 | **文档与代码冲突（待用户确认，R1 中未处理）**：02 章第 4 节规定 `config` 只能依赖 `common`，但 03 章第 9 节把 `RuntimeConfigStore` 放进 `config/runtime.rs`；它持有 `PostgresStore`（加载、保存运行配置），必然依赖 `storage`。`config/runtime.rs -> storage` 违反依赖规则 | 建议：`RuntimeConfigStore` 移到 `app/runtime_config.rs`（运行时装配，`app` 可依赖全部模块），`config` 只保留配置类型；需同步修改 02 第 3 节目录、03 第 9 节与第 11 节、04 第 1 节。等用户确认后执行，R1 其余部分照常推进 |
+| 3 | 依赖检查新增 3 条：`config/routes.rs -> account`（`route_model_rule_allows`）、`config/admission.rs -> anthropic`（`KeyUsageLimit`）、`config/prompt_injection/mod.rs -> model`（测试代码里的旧路径） | 前两条是原有反向依赖，文档已安排在 R2（`route_model_rule_allows` → `models::support`）与 R5（`KeyUsageLimit` 随 `request_key_limits` → `gateway`，届时 `KeyUsageLimit` 类型需留在 `config/admission.rs`）处理；第三条在 R8 删除过渡重导出时一并改为新路径。R9 强制模式前必须清零 |
 
 | # | 问题 | 结论 |
 |---|---|---|

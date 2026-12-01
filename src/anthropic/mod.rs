@@ -59,7 +59,8 @@ pub mod request_key_limits;
 mod router;
 pub(crate) mod transcript_sanitizer;
 pub mod types;
-pub(crate) mod usage;
+/// 重构过渡：旧路径 `anthropic::usage`，R8 删除。
+pub(crate) use crate::usage;
 
 pub(crate) use handlers::{
     PromptInjectionPreviewRequest, PromptInjectionPreviewResponse, preview_prompt_injection,

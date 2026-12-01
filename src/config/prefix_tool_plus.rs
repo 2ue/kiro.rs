@@ -6,9 +6,10 @@
 //!
 //! 全部字段带默认值，默认行为与 前缀追踪 的前缀拆分一致（不放大、不限制）。
 
+use crate::common::serde_defaults::default_true;
 use serde::{Deserialize, Serialize};
 
-use super::config::{PrefixToolCachePolicy, PromptCacheCreationControlConfig};
+use super::{PrefixToolCachePolicy, PromptCacheCreationControlConfig};
 
 /// 单个字段倍数上限。
 pub const MAX_FIELD_MULTIPLIER: f64 = 1_000.0;
@@ -357,10 +358,6 @@ impl PrefixToolPlusCachePolicy {
             }
         }
     }
-}
-
-fn default_true() -> bool {
-    true
 }
 
 fn default_multiplier() -> f64 {
