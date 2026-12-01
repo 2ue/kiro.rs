@@ -149,6 +149,24 @@ fn import_progress(
     }
 }
 
+fn push_progress(
+    items: &[InventoryActionItem],
+    total: usize,
+    current_index: Option<usize>,
+) -> InventoryProgress {
+    let success = items.iter().filter(|item| item.ok).count();
+    let skipped = items.iter().filter(|item| item.deferred).count();
+    InventoryProgress {
+        total,
+        completed: items.len(),
+        success,
+        skipped,
+        failed: items.len() - success - skipped,
+        current_index,
+        phase: "pushing",
+    }
+}
+
 fn move_progress(
     items: &[MoveToInventoryItem],
     total: usize,
@@ -1728,6 +1746,14 @@ impl AdminService {
         &self,
         req: InventoryPushRequest,
     ) -> Result<InventoryActionResponse, AdminServiceError> {
+        self.push_inventory_with_progress(req, |_| {}).await
+    }
+
+    pub async fn push_inventory_with_progress(
+        &self,
+        req: InventoryPushRequest,
+        report: impl Fn(InventoryProgress) + Send + Sync,
+    ) -> Result<InventoryActionResponse, AdminServiceError> {
         if req.ids.is_empty() {
             return Err(AdminServiceError::InvalidCredential(
                 "没有选择账号".to_string(),
@@ -1749,9 +1775,12 @@ impl AdminService {
                 .filter(|id| seen.insert(*id))
                 .collect()
         };
-        let mut items = Vec::new();
-        for (index, id) in dedup(req.ids).into_iter().enumerate() {
-            let row = match super::service::block_on_admin_store_public(store.begin_push(id)) {
+        let ids = dedup(req.ids);
+        let total = ids.len();
+        let mut items = Vec::with_capacity(total);
+        for (index, id) in ids.into_iter().enumerate() {
+            report(push_progress(&items, total, Some(index + 1)));
+            let row = match store.begin_push(id).await {
                 Ok(Some(row)) => row,
                 Ok(None) => {
                     items.push(InventoryActionItem {
@@ -1761,6 +1790,7 @@ impl AdminService {
                         message: Some("账号不在库存中，或已推送、正在推送".to_string()),
                         deferred: false,
                     });
+                    report(push_progress(&items, total, Some(index + 1)));
                     continue;
                 }
                 Err(err) => {
@@ -1771,6 +1801,7 @@ impl AdminService {
                         message: Some(err.to_string()),
                         deferred: false,
                     });
+                    report(push_progress(&items, total, Some(index + 1)));
                     continue;
                 }
             };
@@ -1804,22 +1835,20 @@ impl AdminService {
             .await;
             match outcome {
                 Ok(credential_id) => {
-                    let _ = super::service::block_on_admin_store_public(
-                        store.finish_push(id, credential_id),
-                    );
+                    let persisted = store.finish_push(id, credential_id).await;
                     items.push(InventoryActionItem {
                         id,
-                        ok: true,
+                        ok: persisted.is_ok(),
                         credential_id: Some(credential_id),
-                        message: None,
+                        message: persisted.err().map(|error| {
+                            format!("账号已入池，库存状态更新失败，等待恢复: {error}")
+                        }),
                         deferred: false,
                     });
                 }
                 Err(err) => {
                     let message = err.to_string();
-                    let _ = super::service::block_on_admin_store_public(
-                        store.abort_push(id, &format!("推送失败: {message}")),
-                    );
+                    let _ = store.abort_push(id, &format!("推送失败: {message}")).await;
                     items.push(InventoryActionItem {
                         id,
                         ok: false,
@@ -1829,7 +1858,9 @@ impl AdminService {
                     });
                 }
             }
+            report(push_progress(&items, total, Some(index + 1)));
         }
+        report(push_progress(&items, total, None));
         self.audit(
             "inventory_push",
             "credential_inventory",
@@ -3105,8 +3136,19 @@ pub(super) mod http {
     /// POST /api/admin/inventory/push
     pub async fn push(
         State(state): State<AdminState>,
+        Query(query): Query<ProgressQuery>,
         Json(payload): Json<InventoryPushRequest>,
     ) -> Response {
+        if query.progress {
+            return progress_response(move |sender| async move {
+                state
+                    .service
+                    .push_inventory_with_progress(payload, move |progress| {
+                        report_progress(&sender, progress)
+                    })
+                    .await
+            });
+        }
         respond(state.service.push_inventory(payload).await)
     }
 
@@ -3214,6 +3256,58 @@ pub(super) mod http {
         }
         respond(state.service.move_to_inventory(payload).await)
     }
+    #[cfg(test)]
+    mod progress_tests {
+        use super::*;
+        use futures::StreamExt;
+
+        #[tokio::test]
+        async fn push_ndjson_reports_progress_before_the_operation_finishes() {
+            let (finish, gate) = tokio::sync::oneshot::channel();
+            let response = progress_response(move |sender| async move {
+                report_progress(&sender, super::super::push_progress(&[], 1, Some(1)));
+                gate.await.expect("release pending push");
+                let items = vec![super::super::InventoryActionItem {
+                    id: 1,
+                    ok: true,
+                    credential_id: Some(7),
+                    message: None,
+                    deferred: false,
+                }];
+                report_progress(&sender, super::super::push_progress(&items, 1, Some(1)));
+                report_progress(&sender, super::super::push_progress(&items, 1, None));
+                Ok::<_, AdminServiceError>(super::super::InventoryActionResponse::from_items(items))
+            });
+            assert_eq!(
+                response.headers()[header::CONTENT_TYPE],
+                "application/x-ndjson"
+            );
+            assert_eq!(response.headers()["x-accel-buffering"], "no");
+            let mut stream = response.into_body().into_data_stream();
+            let first = tokio::time::timeout(std::time::Duration::from_secs(1), stream.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let event: serde_json::Value = serde_json::from_slice(&first).unwrap();
+            assert_eq!(event["type"], "progress");
+            assert_eq!(event["progress"]["phase"], "pushing");
+            assert_eq!(event["progress"]["completed"], 0);
+            finish.send(()).unwrap();
+            let mut events = Vec::new();
+            while let Some(chunk) = stream.next().await {
+                events.push(serde_json::from_slice::<serde_json::Value>(&chunk.unwrap()).unwrap());
+            }
+            assert_eq!(events.len(), 3);
+            assert_eq!(events[0]["progress"]["completed"], 1);
+            assert_eq!(
+                events[1]["progress"]["currentIndex"],
+                serde_json::Value::Null
+            );
+            assert_eq!(events[2]["type"], "result");
+            assert_eq!(events[2]["result"]["succeeded"], 1);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3237,6 +3331,38 @@ mod tests {
         assert!(!move_in_scope(3, true, Some(&selected)));
         assert!(!move_in_scope(1, false, None));
         assert!(move_in_scope(2, true, None));
+    }
+
+    #[test]
+    fn push_progress_tracks_each_account_and_keeps_deferred_separate() {
+        let item = |ok, deferred| InventoryActionItem {
+            id: 1,
+            ok,
+            credential_id: None,
+            message: None,
+            deferred,
+        };
+        let start = push_progress(&[], 3, Some(1));
+        assert_eq!(
+            (start.completed, start.current_index, start.phase),
+            (0, Some(1), "pushing")
+        );
+        let progress = push_progress(
+            &[item(true, false), item(false, true), item(false, false)],
+            3,
+            Some(3),
+        );
+        assert_eq!(
+            (
+                progress.total,
+                progress.completed,
+                progress.success,
+                progress.skipped,
+                progress.failed
+            ),
+            (3, 3, 1, 1, 1)
+        );
+        assert_eq!(push_progress(&[], 0, None).phase, "pushing");
     }
 
     #[test]

@@ -33,6 +33,7 @@ Authority:
    - [质量感知调度总览](topics/quality-aware-scheduling-summary.md)
    - [质量感知调度测试矩阵](topics/quality-aware-scheduling-test-matrix.md)
    - [Thinking signature 协议安全](topics/thinking-signature-protocol-safety.md)
+   - [库存推池后的可见性与进度](topics/inventory-push-visibility-and-progress.md)
    - [历史 thinking 与 safeguards 协议修复](../../../analysis/safeguards-thinking-history-protocol-20261201.md)
    - [空回计费紧急修复](../../../analysis/empty-response-billing-hotfix-20261201.md)
    - [空回分类、统一恢复策略、账号保护与计费](topics/empty-response-policy-and-billing.md)

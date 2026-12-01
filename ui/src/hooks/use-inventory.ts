@@ -10,7 +10,7 @@ import {
   importInventoryWithProgress,
   moveToInventoryWithProgress,
   previewMoveToInventory,
-  pushInventory,
+  pushInventoryWithProgress,
   renameInventoryGroup,
   setInventoryGroup,
   setInventoryProxy,
@@ -75,8 +75,8 @@ export function useSetInventoryProxy() {
 export function usePushInventory() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (payload: InventoryPushRequest) => pushInventory(payload),
-    onSuccess: () => invalidateInventory(queryClient, true),
+    mutationFn: ({ payload, onProgress }: { payload: InventoryPushRequest; onProgress: (progress: InventoryProgress) => void }) => pushInventoryWithProgress(payload, onProgress),
+    onSettled: () => invalidateInventory(queryClient, true),
   })
 }
 

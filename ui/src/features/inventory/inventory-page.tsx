@@ -432,7 +432,7 @@ export function InventoryPage() {
     if (top && top.getBoundingClientRect().top < 0) top.scrollIntoView({ block: 'start' })
   }, [listQuery])
 
-  const items = inventory.data?.items ?? []
+  const items = (inventory.data?.items ?? []).filter((item) => item.status !== 'pushed')
   const counts = inventory.data?.counts
   const summary = inventory.data?.summary
   const selectable = items.filter((item) => item.status === 'stored' || item.status === 'invalid')
@@ -590,7 +590,7 @@ export function InventoryPage() {
             : '按各账号最近一次查询'}
           tone="info"
         />
-        <StatCard title="已入池" value={counts?.pushed ?? 0} desc="由账号池接管" tone="info" />
+        <StatCard title="推送中" value={counts?.pushing ?? 0} desc="正在转入账号池" tone="info" />
         <StatCard title="失效" value={counts?.invalid ?? 0} desc="refreshToken 被拒，已停止续期" tone="error" />
       </StatGrid>
 
@@ -602,7 +602,7 @@ export function InventoryPage() {
         <div className="z-20 -mx-4 -mt-1 border-b bg-card px-4 pb-3 pt-1 lg:sticky lg:top-[var(--header-h)]">
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex max-w-full flex-wrap gap-0.5 rounded-lg bg-muted p-0.5" role="radiogroup" aria-label="按状态筛选">
-              {([['__all__', '全部', counts?.total ?? 0, ''] as const, ...(['stored', 'pushed', 'invalid', 'pushing'] as const).map((key) => [key, STATUS_META[key].label, counts?.[key] ?? 0, STATUS_META[key].dot] as const)]).map(([value, label, count, dot]) => {
+              {([['__all__', '全部', counts?.total ?? 0, ''] as const, ...(['stored', 'invalid', 'pushing'] as const).map((key) => [key, STATUS_META[key].label, counts?.[key] ?? 0, STATUS_META[key].dot] as const)]).map(([value, label, count, dot]) => {
                 const active = statusFilter === value
                 return (
                   <button
