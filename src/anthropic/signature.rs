@@ -38,7 +38,8 @@ fn signature_with_marker(marker: &[u8], thinking: &str) -> String {
     STANDARD.encode(payload)
 }
 
-pub(crate) fn synthetic_thinking_signature_matches(thinking: &str, signature: &str) -> bool {
+#[cfg(test)]
+fn synthetic_thinking_signature_matches(thinking: &str, signature: &str) -> bool {
     decode_synthetic(signature)
         .is_some_and(|digest| digest == Sha256::digest(thinking.as_bytes()).as_slice())
 }

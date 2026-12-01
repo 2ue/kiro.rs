@@ -22,9 +22,7 @@ use super::{
     ConversionError, ConverterOptions, EMPTY_USER_CONTENT_PLACEHOLDER, ProxyWarnings,
     TOOL_RESULTS_PROVIDED_PLACEHOLDER,
 };
-use crate::anthropic::signature::{
-    is_synthetic_thinking_signature, synthetic_thinking_signature_matches,
-};
+use crate::anthropic::signature::is_synthetic_thinking_signature;
 use crate::anthropic::transcript_sanitizer::ToolTranscriptSanitizer;
 
 /// 构建历史消息
@@ -313,7 +311,6 @@ fn convert_assistant_message_with_known_tools(
     warnings: &mut ProxyWarnings,
     options: ConverterOptions,
 ) -> Result<HistoryAssistantMessage, ConversionError> {
-    let mut thinking_content = String::new();
     // Kiro accepts one reasoningContent union value per assistant history item, while the
     // Claude Code protocol allows several thinking/redacted_thinking blocks (for example
     // interleaved thinking between tool calls). Collect every Kiro-native block with the number
@@ -366,30 +363,17 @@ fn convert_assistant_message_with_known_tools(
                                     "assistant thinking block is missing thinking text".to_string(),
                                 )
                             })?;
+                            // Unsigned and proxy-signed blocks cannot be replayed as upstream
+                            // reasoning. Reclassifying them as visible text changes their meaning.
                             if let Some(signature) =
                                 block.signature.filter(|signature| !signature.is_empty())
                             {
-                                if is_synthetic_thinking_signature(&signature) {
-                                    // A synthetic signature is a proxy transport marker, not an
-                                    // upstream credential. `thinking.display=omitted` signs the
-                                    // full text but replays an empty string, so a mismatch is
-                                    // expected; degrade to unsigned thinking instead of failing.
-                                    if !synthetic_thinking_signature_matches(&thinking, &signature)
-                                    {
-                                        tracing::debug!(
-                                            thinking_chars = thinking.chars().count(),
-                                            "synthetic thinking signature does not match replayed text; treating block as unsigned"
-                                        );
-                                    }
-                                    thinking_content.push_str(&thinking);
-                                } else {
+                                if !is_synthetic_thinking_signature(&signature) {
                                     native_candidates.push((
                                         ReasoningContent::reasoning_text(thinking, signature),
                                         tool_uses.len(),
                                     ));
                                 }
-                            } else {
-                                thinking_content.push_str(&thinking);
                             }
                         }
                         "redacted_thinking" => {
@@ -469,29 +453,8 @@ fn convert_assistant_message_with_known_tools(
     }
 
     let native_reasoning_content = select_native_reasoning(native_candidates, tool_uses.len());
-    if native_reasoning_content.is_some() && !thinking_content.is_empty() {
-        // Unsigned thinking cannot be replayed as Kiro-native reasoning next to a signed block,
-        // and prior-turn thinking may be omitted under the Claude Code protocol.
-        tracing::warn!(
-            dropped_unsigned_thinking_chars = thinking_content.chars().count(),
-            "dropped unsigned thinking next to Kiro-native reasoning in assistant history"
-        );
-        thinking_content.clear();
-    }
-
-    // 组合 unsigned thinking 和 text 内容
-    // 格式: <thinking>思考内容</thinking>\n\ntext内容
-    // 注意: Kiro API 要求 content 字段不能为空，当只有 tool_use 时需要占位符
-    let final_content = if !thinking_content.is_empty() {
-        if !text_content.is_empty() {
-            format!(
-                "<thinking>{}</thinking>\n\n{}",
-                thinking_content, text_content
-            )
-        } else {
-            format!("<thinking>{}</thinking>", thinking_content)
-        }
-    } else if text_content.is_empty() {
+    // Kiro requires non-empty content even when history only carries reasoning or tools.
+    let final_content = if text_content.is_empty() {
         " ".to_string()
     } else {
         text_content
@@ -580,7 +543,7 @@ fn merge_assistant_messages_with_known_tools(
     assert!(!messages.is_empty());
     let mut all_tool_uses: Vec<ToolUseEntry> = Vec::new();
     let mut native_reasoning_content = None;
-    let mut content_parts: Vec<(String, Option<usize>)> = Vec::new();
+    let mut content_parts = Vec::new();
     let mut sequence_known_tool_names = known_tool_names.clone();
     for message in messages {
         if let Some(blocks) = message.content.as_array() {
@@ -602,8 +565,7 @@ fn merge_assistant_messages_with_known_tools(
         )?;
         let am = converted.assistant_response_message;
         if !am.content.trim().is_empty() {
-            let thinking_prefix_len = generated_thinking_prefix_len(msg, &am.content);
-            content_parts.push((am.content, thinking_prefix_len));
+            content_parts.push(am.content);
         }
         if let Some(tus) = am.tool_uses {
             all_tool_uses.extend(tus);
@@ -623,14 +585,9 @@ fn merge_assistant_messages_with_known_tools(
     // A Kiro assistant history item flattens every Anthropic visible text block into one string and
     // joins consecutive assistant messages with two newlines. Scan that reconstructed visible text
     // as a second line of defence: source block boundaries can otherwise hide a scaffold that only
-    // becomes complete after flattening or joining. Generated `<thinking>` prefixes are preserved as
-    // trusted boundaries because altering their body independently would leave malformed history.
+    // becomes complete after flattening or joining. Native reasoning stays outside this text path.
     let content = if options.compat_profile == CompatProfile::AnthropicStrict {
-        content_parts
-            .into_iter()
-            .map(|(content, _)| content)
-            .collect::<Vec<_>>()
-            .join("\n\n")
+        content_parts.join("\n\n")
     } else {
         let mut final_known_tool_names = sequence_known_tool_names;
         final_known_tool_names.extend(tool_name_map.keys().cloned());
@@ -638,33 +595,16 @@ fn merge_assistant_messages_with_known_tools(
         let final_known_tool_names = final_known_tool_names.into_iter().collect::<Vec<_>>();
         let mut sanitizer = ToolTranscriptSanitizer::new(final_known_tool_names.iter().cloned());
         let mut sanitized = String::new();
-        let mut suppressed_blocks = 0u32;
-        let mut suppressed_chars = 0usize;
-        let mut suppressed_kinds = HashSet::new();
-        for (index, (part, thinking_prefix_len)) in content_parts.into_iter().enumerate() {
-            if let Some(prefix_len) = thinking_prefix_len {
-                sanitized.push_str(&sanitizer.finish());
-                suppressed_blocks = suppressed_blocks.saturating_add(sanitizer.suppressed_blocks());
-                suppressed_chars = suppressed_chars.saturating_add(sanitizer.suppressed_chars());
-                suppressed_kinds.extend(sanitizer.matched_kinds().into_iter().map(str::to_string));
-                sanitizer = ToolTranscriptSanitizer::new(final_known_tool_names.iter().cloned());
-
-                if index > 0 {
-                    sanitized.push_str("\n\n");
-                }
-                sanitized.push_str(&part[..prefix_len]);
-                sanitized.push_str(&sanitizer.push(&part[prefix_len..]));
-            } else {
-                if index > 0 {
-                    sanitized.push_str(&sanitizer.push("\n\n"));
-                }
-                sanitized.push_str(&sanitizer.push(&part));
+        for (index, part) in content_parts.into_iter().enumerate() {
+            if index > 0 {
+                sanitized.push_str(&sanitizer.push("\n\n"));
             }
+            sanitized.push_str(&sanitizer.push(&part));
         }
         sanitized.push_str(&sanitizer.finish());
-        suppressed_blocks = suppressed_blocks.saturating_add(sanitizer.suppressed_blocks());
-        suppressed_chars = suppressed_chars.saturating_add(sanitizer.suppressed_chars());
-        suppressed_kinds.extend(sanitizer.matched_kinds().into_iter().map(str::to_string));
+        let suppressed_blocks = sanitizer.suppressed_blocks();
+        let suppressed_chars = sanitizer.suppressed_chars();
+        let suppressed_kinds = sanitizer.matched_kinds();
         if suppressed_blocks > 0 {
             warnings.sanitized_assistant_history_leaks = warnings
                 .sanitized_assistant_history_leaks
@@ -697,35 +637,6 @@ fn merge_assistant_messages_with_known_tools(
     Ok(HistoryAssistantMessage {
         assistant_response_message: assistant,
     })
-}
-
-fn generated_thinking_prefix_len(msg: &AnthropicMessage, content: &str) -> Option<usize> {
-    let thinking = msg
-        .content
-        .as_array()?
-        .iter()
-        .filter_map(|item| serde_json::from_value::<ContentBlock>(item.clone()).ok())
-        .filter(|block| block.block_type == "thinking")
-        // Must mirror the conversion path: empty and synthetic signatures both become the
-        // generated `<thinking>` prefix; only opaque signatures go native.
-        .filter(|block| {
-            block.signature.as_deref().is_none_or(|signature| {
-                signature.is_empty() || is_synthetic_thinking_signature(signature)
-            })
-        })
-        .filter_map(|block| block.thinking)
-        .collect::<String>();
-    if thinking.is_empty() {
-        return None;
-    }
-
-    let prefix = format!("<thinking>{thinking}</thinking>");
-    if content == prefix {
-        Some(prefix.len())
-    } else {
-        let prefix = format!("{prefix}\n\n");
-        content.starts_with(&prefix).then_some(prefix.len())
-    }
 }
 
 #[cfg(test)]
