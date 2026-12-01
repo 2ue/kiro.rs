@@ -3883,6 +3883,7 @@ fn messages_request_for_model(model: &str) -> MessagesRequest {
 #[test]
 fn local_stream_protocol_contamination_retry_uses_status_policy_and_explicit_terminal() {
     let enabled = LocalStreamRetryConfig {
+        empty_response_policy: Default::default(),
         enabled: true,
         max_attempts: 2,
         usage_only_max_attempts: 1,
@@ -3939,6 +3940,7 @@ enum HandlerEventStreamFault {
     /// Every attempt: an empty assistantResponseEvent with messageStatus=COMPLETED plus usage.
     CompletedWithoutContentEveryAttempt,
     ZeroOutputRefusal,
+    ModelAccessRestrictedThenNormal,
     PartialOutputRefusal,
     /// Several blank assistant frames, then real text and COMPLETED. Must not count as empty.
     BlankFramesThenText,
@@ -4412,6 +4414,16 @@ async fn handler_eventstream_fault_upstream(
         }
         HandlerEventStreamFault::CompletedWithoutContentEveryAttempt => {
             handler_eventstream_bytes_response(handler_eventstream_completed_without_content_body())
+        }
+        HandlerEventStreamFault::ModelAccessRestrictedThenNormal => {
+            if state.hits.load(Ordering::Acquire) > 1 {
+                handler_eventstream_bytes_response(handler_eventstream_normal_body())
+            } else {
+                handler_eventstream_bytes_response(eventstream_test_frame(
+                    "metadataEvent",
+                    json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"explanation":"Your access to this model is restricted. You can continue using other available models. Contact support if you believe this is a mistake."}},"tokenUsage":{"uncachedInputTokens":1000,"outputTokens":0}}),
+                ))
+            }
         }
         HandlerEventStreamFault::ZeroOutputRefusal
         | HandlerEventStreamFault::PartialOutputRefusal => {
@@ -8897,6 +8909,7 @@ fn runtime_config_for_payload_guard(
     max_bytes: usize,
 ) -> RequestRuntimeConfig {
     RequestRuntimeConfig {
+        empty_response_policy: Default::default(),
         extract_thinking: true,
         prompt_cache_simulation_mode: PromptCacheSimulationMode::HighCache,
         prompt_cache_target_read_ratio: 0.98,
@@ -19252,6 +19265,193 @@ fn refusal_delivery_billing_end_to_end_stream_and_non_stream() {
                 }
                 assert!((record.kiro_metering_usage - 0.42).abs() < 1e-6);
             }
+        }
+    });
+}
+
+#[test]
+fn empty_response_policy_uses_exact_scenarios_and_preserves_legacy_switches() {
+    let mut config = LocalStreamRetryConfig {
+        enabled: true,
+        max_attempts: 4,
+        usage_only_max_attempts: 2,
+        empty_response_policy: Default::default(),
+        on_idle_timeout: false,
+        on_read_error: true,
+        on_status_error: true,
+        empty_turn_nudge: None,
+    };
+    assert!(config.can_retry(StreamRetryReason::UsageOnly, "", 1));
+    assert!(!config.can_retry(StreamRetryReason::UsageOnly, "", 2));
+    assert!(!config.can_retry(StreamRetryReason::IdleTimeout, "", 1));
+    let mut rule = EmptyResponseRule::retry(2);
+    rule.force_different_credential = false;
+    config
+        .empty_response_policy
+        .scenarios
+        .insert(EmptyResponseScenario::NoFrames, rule.clone());
+    assert_eq!(
+        config.rule_for(StreamRetryReason::ProtocolError, UPSTREAM_NO_FRAMES_DETAIL),
+        rule
+    );
+    assert!(config.can_retry(
+        StreamRetryReason::ProtocolError,
+        UPSTREAM_NO_FRAMES_DETAIL,
+        2
+    ));
+    assert!(!config.can_retry(
+        StreamRetryReason::ProtocolError,
+        UPSTREAM_NO_FRAMES_DETAIL,
+        3
+    ));
+    assert!(
+        config
+            .rule_for(StreamRetryReason::UsageOnly, "")
+            .force_different_credential
+    );
+    config.empty_response_policy.enabled = false;
+    assert_eq!(
+        config
+            .rule_for(StreamRetryReason::ProtocolError, UPSTREAM_NO_FRAMES_DETAIL)
+            .max_retries,
+        3
+    );
+}
+
+#[tokio::test]
+async fn empty_response_policy_explicit_empty_is_zero_usage_and_preserves_error_default() {
+    let mut config = Config::default();
+    let mut rule = EmptyResponseRule::retry(0);
+    rule.action = EmptyResponseAction::ReturnEmpty;
+    config
+        .empty_response_policy
+        .scenarios
+        .insert(EmptyResponseScenario::NoFrames, rule);
+    let response = empty_response_terminal_response(
+        &config,
+        "req_test",
+        "claude-test",
+        EmptyResponseScenario::NoFrames,
+        1,
+    );
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 8192)
+        .await
+        .unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["content"], json!([]));
+    assert_eq!(value["usage"]["input_tokens"], 0);
+    assert_eq!(value["usage"]["output_tokens"], 0);
+    assert_eq!(
+        empty_response_terminal_response(
+            &config,
+            "req_test",
+            "claude-test",
+            EmptyResponseScenario::EmptyBody,
+            1
+        )
+        .status(),
+        StatusCode::BAD_GATEWAY
+    );
+}
+
+#[test]
+fn empty_response_policy_end_to_end_stream_and_non_stream() {
+    run_handler_fixture_on_large_stack_thread("empty-response-policy-e2e", || async {
+        for stream in [true, false] {
+            for (fault, scenario) in [
+                (
+                    HandlerEventStreamFault::UsageOnlyEveryAttempt,
+                    EmptyResponseScenario::UsageOnly,
+                ),
+                (
+                    HandlerEventStreamFault::EmptyStreamEveryAttempt,
+                    EmptyResponseScenario::NoFrames,
+                ),
+                (
+                    HandlerEventStreamFault::EmptyJsonBodyEveryAttempt,
+                    EmptyResponseScenario::EmptyBody,
+                ),
+            ] {
+                for action in [
+                    EmptyResponseAction::ReturnEmpty,
+                    EmptyResponseAction::Error,
+                    EmptyResponseAction::Retry,
+                ] {
+                    let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+                    let (app, recorder) = handler_eventstream_fault_router_with_config(
+                        &upstream.base_url,
+                        4,
+                        4,
+                        |config| {
+                            let mut rule = EmptyResponseRule::retry(2);
+                            rule.action = action;
+                            rule.on_exhausted = EmptyResponseAction::ReturnEmpty;
+                            config
+                                .empty_response_policy
+                                .scenarios
+                                .insert(scenario, rule.clone());
+                            if scenario == EmptyResponseScenario::EmptyBody {
+                                config
+                                    .empty_response_policy
+                                    .scenarios
+                                    .insert(EmptyResponseScenario::IncompleteBody, rule);
+                            }
+                        },
+                    );
+                    let (status, request_id, body) =
+                        call_handler_eventstream_fault(app, stream).await;
+                    assert_eq!(
+                        status,
+                        if action == EmptyResponseAction::Error {
+                            StatusCode::BAD_GATEWAY
+                        } else {
+                            StatusCode::OK
+                        },
+                        "{fault:?} {action:?} stream={stream} {body}"
+                    );
+                    assert_eq!(
+                        upstream.hits(),
+                        if action == EmptyResponseAction::Retry {
+                            3
+                        } else {
+                            1
+                        },
+                        "{fault:?} {action:?} stream={stream}"
+                    );
+                    assert!(!body.contains("event: error"), "{body}");
+                    let record = usage_record_for_request(&recorder, &request_id);
+                    assert_eq!(record.estimated_cost_usd, 0.0);
+                    assert_eq!(record.output_tokens, 0);
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn empty_response_model_qualification_retries_but_content_refusal_stays_terminal() {
+    run_handler_fixture_on_large_stack_thread("empty-response-qualification", || async {
+        for stream in [true, false] {
+            let upstream = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::ModelAccessRestrictedThenNormal,
+            )
+            .await;
+            let (app, _) =
+                handler_eventstream_fault_router_with_config(&upstream.base_url, 3, 3, |_| {});
+            let (status, _, body) = call_handler_eventstream_fault(app, stream).await;
+            assert_eq!(status, StatusCode::OK, "stream={stream} {body}");
+            assert_eq!(upstream.hits(), 2);
+            assert!(body.contains("recovered-ok"));
+            let upstream =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::ZeroOutputRefusal)
+                    .await;
+            let (app, _) =
+                handler_eventstream_fault_router_with_config(&upstream.base_url, 3, 3, |_| {});
+            let (status, _, body) = call_handler_eventstream_fault(app, stream).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(upstream.hits(), 1);
+            assert!(body.contains("refusal"));
         }
     });
 }

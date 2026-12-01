@@ -34,6 +34,7 @@ Authority:
    - [质量感知调度测试矩阵](topics/quality-aware-scheduling-test-matrix.md)
    - [Thinking signature 协议安全](topics/thinking-signature-protocol-safety.md)
    - [历史 thinking 与 safeguards 协议修复](../../../analysis/safeguards-thinking-history-protocol-20261201.md)
+   - [空回按场景恢复策略](topics/empty-response-recovery-policy.md)
    - [空回计费紧急修复](../../../analysis/empty-response-billing-hotfix-20261201.md)
    - [空回分类、统一恢复策略、账号保护与计费](topics/empty-response-policy-and-billing.md)
    - [生产 Thinking Signature 错误审计 2026-09-28](topics/production-thinking-signature-error-20260928.md)

@@ -2608,6 +2608,19 @@ export interface KiroVersionLifecycleSnapshot {
   autoSyncEnabled: boolean
 }
 
+export type EmptyResponseScenario = 'model_access_restricted' | 'content_refusal' | 'usage_only' | 'no_frames' | 'empty_body' | 'incomplete_body' | 'missing_completion' | 'incomplete_tool' | 'read_error' | 'idle_timeout' | 'first_output_timeout' | 'filtered_output'
+export type EmptyResponseAction = 'retry' | 'return_empty' | 'error'
+export interface EmptyResponseRule {
+  action: EmptyResponseAction
+  maxRetries: number
+  forceDifferentCredential: boolean
+  onExhausted: 'return_empty' | 'error'
+}
+export interface EmptyResponsePolicy {
+  enabled: boolean
+  scenarios: Partial<Record<EmptyResponseScenario, EmptyResponseRule>>
+}
+
 export interface RuntimeConfig {
   proxyUrl?: string | null
   proxyUsername?: string | null
@@ -2634,6 +2647,7 @@ export interface RuntimeConfig {
   credentialDegradeProbePercent: number
   credentialDegradeEmptyTurnWeight: number
   credentialDegradeStreamWeight: number
+  emptyResponsePolicy: EmptyResponsePolicy
   emptyTurnErrorStatusCode: number
   emptyTurnRetryBackoffMode: 'none' | 'fixed' | 'exponential'
   emptyTurnRetryBaseDelayMs: number

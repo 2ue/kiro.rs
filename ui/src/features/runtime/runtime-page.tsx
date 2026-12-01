@@ -67,7 +67,7 @@ import {
   useUpdateRuntimeConfig,
 } from '@/hooks/use-credentials'
 import { useModelCapabilities } from '@/hooks/use-usage'
-import type { KiroAgentModeStrategy, LoadBalancingMode, ModelMappingConfig, PayloadGuardMode, RuntimeConfig } from '@/types/api'
+import type { EmptyResponseScenario, EmptyResponseRule, EmptyResponseAction, EmptyResponsePolicy, KiroAgentModeStrategy, LoadBalancingMode, ModelMappingConfig, PayloadGuardMode, RuntimeConfig } from '@/types/api'
 import { VersionEndpointSection } from './version-endpoint-section'
 import {
   normalizeDefinedCacheRoute,
@@ -220,6 +220,48 @@ function TogField({
   )
 }
 
+const emptyResponseScenarios: Array<[EmptyResponseScenario, string]> = [
+  ['usage_only', '仅 usage / metadata'], ['no_frames', '没有任何事件帧'],
+  ['empty_body', '响应体为空'], ['incomplete_body', '响应体截断'],
+  ['missing_completion', '缺少完成信号'], ['incomplete_tool', '工具参数不完整'],
+  ['read_error', '读取失败'], ['idle_timeout', '流式静默超时'],
+  ['first_output_timeout', '首输出超时'], ['filtered_output', '过滤后无输出'],
+  ['model_access_restricted', '账号无模型访问资格'], ['content_refusal', '内容分类拒答'],
+]
+function EmptyResponsePolicyFields({ value, onChange }: { value: EmptyResponsePolicy; onChange: (v: EmptyResponsePolicy) => void }) {
+  const update = (scenario: EmptyResponseScenario, rule: EmptyResponseRule | undefined) => {
+    const scenarios = { ...value.scenarios }
+    if (rule) scenarios[scenario] = rule
+    else delete scenarios[scenario]
+    onChange({ ...value, scenarios })
+  }
+  return <div className="space-y-4 md:col-span-2 rounded-xl border p-4">
+    <TogField label="按场景配置空回恢复" desc="关闭时使用原有首输出前恢复策略。已输出正文、思考或有效工具，或协议已开始提交时，禁止整轮重放；允许空回也不会计费。" checked={value.enabled} onChange={(enabled) => onChange({ ...value, enabled })} />
+    {emptyResponseScenarios.map(([scenario, label]) => {
+      const rule = value.scenarios[scenario]
+      const base: EmptyResponseRule = rule ?? { action: scenario === 'content_refusal' ? 'return_empty' : 'retry', maxRetries: 1, forceDifferentCredential: true, onExhausted: 'error' }
+      return <div key={scenario} className="grid gap-3 border-t pt-3 md:grid-cols-4">
+        <div className="space-y-1"><div className="text-sm font-semibold">{label}</div>
+          <Select disabled={!value.enabled} value={rule?.action ?? 'inherit'} onValueChange={(action) => update(scenario, action === 'inherit' ? undefined : { ...base, action: action as EmptyResponseAction })}>
+            <SelectTrigger size="sm"><SelectValue /></SelectTrigger><SelectContent>
+              <SelectItem value="inherit">沿用已有策略</SelectItem>
+              {scenario !== 'content_refusal' && <SelectItem value="retry">重试</SelectItem>}
+              <SelectItem value="return_empty">允许空回</SelectItem><SelectItem value="error">返回错误</SelectItem>
+            </SelectContent></Select>
+        </div>
+        <NumField label="额外重试次数" suffix="次" desc="0 = 只首发；2 = 最多三次，仍受请求总预算约束。" min={0} max={10} value={base.maxRetries} disabled={!value.enabled || rule?.action !== 'retry'} onChange={(maxRetries) => update(scenario, { ...base, maxRetries })} />
+        <TogField label="强制换号" desc="硬排除失败账号，Fast、优先级和会话粘滞都不能选回。" checked={base.forceDifferentCredential} disabled={!value.enabled || rule?.action !== 'retry'} onChange={(forceDifferentCredential) => update(scenario, { ...base, forceDifferentCredential })} />
+        <div className="space-y-1"><div className="text-sm font-semibold">次数耗尽</div>
+          <Select disabled={!value.enabled || rule?.action !== 'retry'} value={base.onExhausted} onValueChange={(onExhausted) => update(scenario, { ...base, onExhausted: onExhausted as 'return_empty' | 'error' })}>
+            <SelectTrigger size="sm"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="error">返回错误</SelectItem><SelectItem value="return_empty">允许空回</SelectItem></SelectContent>
+          </Select>
+        </div>
+      </div>
+    })}
+    <div className="text-xs leading-5 text-muted-foreground">内容拒答保留原终态。账号资格限制与内容分类独立处理；模型、路由、额度、RPM、并发限制始终有效。允许空回只作用于实际零输出；部分已输出后失败按实际输出计费。</div>
+  </div>
+}
+
 function TwoCol({ children }: { children: ReactNode }) {
   return <div className="grid gap-4 md:grid-cols-2">{children}</div>
 }
@@ -293,6 +335,7 @@ function StartupProxySection({ config }: { config: RuntimeConfig }) {
 function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
   const next: RuntimeConfig = {
     ...draft,
+    emptyResponsePolicy: { enabled: draft.emptyResponsePolicy.enabled, scenarios: Object.fromEntries(Object.entries(draft.emptyResponsePolicy.scenarios).map(([key, rule]) => [key, { ...rule, maxRetries: toWhole(rule!.maxRetries, 0, 10) }])) },
     credentialRpm: toWhole(draft.credentialRpm),
     requestAdmission: {
       rpm: toWhole(draft.requestAdmission.rpm, 0, 1_000_000),
@@ -544,6 +587,7 @@ export function RuntimePage() {
         kiroEndpointFallbackOrder: (config.data.kiroEndpointFallbackOrder ?? []).filter((name) => SUPPORTED_OAUTH_ENDPOINT_FALLBACKS.has(name)),
         imageProcessing: normalizeImageProcessing(config.data.imageProcessing ?? defaultImageProcessing()),
         bodyConversion,
+        emptyResponsePolicy: config.data.emptyResponsePolicy ?? { enabled: true, scenarios: {} },
         promptInjection: normalizePromptInjection(config.data.promptInjection),
         routeFeatures: normalizeRouteFeatures(config.data.routeFeatures),
         missingMaxTokens: normalizeMissingMaxTokens(config.data.missingMaxTokens ?? defaultMissingMaxTokens()),
@@ -1346,6 +1390,7 @@ export function RuntimePage() {
 
             {activeSection === 'cooldown' && (
               <TwoCol>
+                <EmptyResponsePolicyFields value={draft.emptyResponsePolicy} onChange={set('emptyResponsePolicy')} />
                 <NumField label="默认暂停时间" desc="临时错误后暂停多久" value={draft.credentialTransientCooldownSecs} min={1} suffix="秒" onChange={set('credentialTransientCooldownSecs')} />
                 <NumField label="限流后暂停" desc="收到 429 限流响应后的初始冷却，受最大冷却时长约束" value={draft.credentialRateLimitCooldownSecs} min={1} suffix="秒" onChange={set('credentialRateLimitCooldownSecs')} />
                 <NumField label="服务繁忙后暂停" desc="收到 5xx 服务端错误后的初始冷却" value={draft.credentialServerErrorCooldownSecs} min={1} suffix="秒" onChange={set('credentialServerErrorCooldownSecs')} />

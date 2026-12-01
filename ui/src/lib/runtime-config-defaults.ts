@@ -540,6 +540,7 @@ export const emptyRuntimeConfig: RuntimeConfig = {
   credentialDegradeProbePercent: 2,
   credentialDegradeEmptyTurnWeight: 2,
   credentialDegradeStreamWeight: 1,
+  emptyResponsePolicy: { enabled: true, scenarios: {} },
   emptyTurnErrorStatusCode: 502,
   emptyTurnRetryBackoffMode: 'none',
   emptyTurnRetryBaseDelayMs: 100,

@@ -5491,6 +5491,9 @@ pub struct Config {
     #[serde(default = "default_empty_turn_error_status_code")]
     pub empty_turn_error_status_code: u16,
 
+    #[serde(default)]
+    pub empty_response_policy: crate::model::empty_response::EmptyResponsePolicy,
+
     /// 空回换号重试之间的等待方式：none（不等待）、fixed（固定间隔）、exponential（指数递增）。
     #[serde(default = "default_empty_turn_retry_backoff_mode")]
     pub empty_turn_retry_backoff_mode: String,
@@ -7426,6 +7429,7 @@ impl Default for Config {
             credential_upstream_failure_cooldown_enabled: false,
             credential_degrade_enabled: default_credential_degrade_enabled(),
             empty_turn_error_status_code: default_empty_turn_error_status_code(),
+            empty_response_policy: Default::default(),
             empty_turn_retry_backoff_mode: default_empty_turn_retry_backoff_mode(),
             empty_turn_retry_base_delay_ms: default_empty_turn_retry_base_delay_ms(),
             empty_turn_retry_max_delay_ms: default_empty_turn_retry_max_delay_ms(),
@@ -7952,6 +7956,10 @@ impl Config {
         config.apply_env_overrides();
         config
             .validate_redis_fault_domains()
+            .map_err(anyhow::Error::msg)?;
+        config
+            .empty_response_policy
+            .validate()
             .map_err(anyhow::Error::msg)?;
         config.config_path = Some(path.to_path_buf());
         Ok(config)
