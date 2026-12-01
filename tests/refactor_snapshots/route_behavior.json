@@ -1,0 +1,251 @@
+{
+  "responses": [
+    {
+      "method": "POST",
+      "uri": "/v1/messages",
+      "status": 529,
+      "errorType": "overloaded_error",
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "POST",
+      "uri": "/v1/messages/count_tokens",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": 1,
+      "modelsCount": null
+    },
+    {
+      "method": "GET",
+      "uri": "/v1/models",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": null,
+      "modelsCount": 0
+    },
+    {
+      "method": "GET",
+      "uri": "/v1/models/claude-sonnet-4-6",
+      "status": 404,
+      "errorType": "not_found_error",
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "GET",
+      "uri": "/api/hello",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "POST",
+      "uri": "/cc/v1/messages",
+      "status": 529,
+      "errorType": "overloaded_error",
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "POST",
+      "uri": "/cc/v1/messages/count_tokens",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": 1,
+      "modelsCount": null
+    },
+    {
+      "method": "GET",
+      "uri": "/cc/v1/models",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": null,
+      "modelsCount": 0
+    },
+    {
+      "method": "GET",
+      "uri": "/cc/v1/models/claude-sonnet-4-6",
+      "status": 404,
+      "errorType": "not_found_error",
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "GET",
+      "uri": "/cc/api/hello",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "POST",
+      "uri": "/ha/v1/messages",
+      "status": 529,
+      "errorType": "overloaded_error",
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "POST",
+      "uri": "/ha/v1/messages/count_tokens",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": 1,
+      "modelsCount": null
+    },
+    {
+      "method": "GET",
+      "uri": "/ha/v1/models",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": null,
+      "modelsCount": 0
+    },
+    {
+      "method": "GET",
+      "uri": "/ha/v1/models/claude-sonnet-4-6",
+      "status": 404,
+      "errorType": "not_found_error",
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "GET",
+      "uri": "/ha/api/hello",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "POST",
+      "uri": "/na/v1/messages",
+      "status": 529,
+      "errorType": "overloaded_error",
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "POST",
+      "uri": "/na/v1/messages/count_tokens",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": 1,
+      "modelsCount": null
+    },
+    {
+      "method": "GET",
+      "uri": "/na/v1/models",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": null,
+      "modelsCount": 0
+    },
+    {
+      "method": "GET",
+      "uri": "/na/v1/models/claude-sonnet-4-6",
+      "status": 404,
+      "errorType": "not_found_error",
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "GET",
+      "uri": "/na/api/hello",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "POST",
+      "uri": "/dfcache/demo/v1/messages",
+      "status": 529,
+      "errorType": "overloaded_error",
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "POST",
+      "uri": "/dfcache/demo/v1/messages/count_tokens",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": 1,
+      "modelsCount": null
+    },
+    {
+      "method": "GET",
+      "uri": "/dfcache/demo/v1/models",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": null,
+      "modelsCount": 0
+    },
+    {
+      "method": "GET",
+      "uri": "/dfcache/demo/v1/models/claude-sonnet-4-6",
+      "status": 404,
+      "errorType": "not_found_error",
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "GET",
+      "uri": "/dfcache/demo/api/hello",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "POST",
+      "uri": "/dfcache/missing/v1/messages",
+      "status": 404,
+      "errorType": "not_found_error",
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "POST",
+      "uri": "/dfcache/missing/v1/messages/count_tokens",
+      "status": 404,
+      "errorType": "not_found_error",
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "GET",
+      "uri": "/dfcache/missing/v1/models",
+      "status": 404,
+      "errorType": "not_found_error",
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "GET",
+      "uri": "/dfcache/missing/v1/models/claude-sonnet-4-6",
+      "status": 404,
+      "errorType": "not_found_error",
+      "inputTokens": null,
+      "modelsCount": null
+    },
+    {
+      "method": "GET",
+      "uri": "/dfcache/missing/api/hello",
+      "status": 200,
+      "errorType": null,
+      "inputTokens": null,
+      "modelsCount": null
+    }
+  ],
+  "recordedEndpoints": [
+    "/cc/v1/messages",
+    "/dfcache/demo/v1/messages",
+    "/ha/v1/messages",
+    "/na/v1/messages",
+    "/v1/messages"
+  ]
+}

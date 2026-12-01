@@ -2295,3 +2295,59 @@ fn return_request_model_switch_controls_whether_client_model_is_kept() {
         None
     );
 }
+
+/// R0 整形参数快照：每条内置路由与一条 `/dfcache/x` 路由，流式与非流式各一次，
+/// 记录账号交接请求里的全部整形参数（docs/platform-refactor/06-优化清单.md O8）。
+#[test]
+fn refactor_snapshot_shaping_parameters_per_route() {
+    let state = AppState::new(
+        Arc::new(crate::common::auth::RequestApiKeyStore::new(["test-key"])),
+        Arc::new(UsageRecorder::new(10)),
+        Arc::new(PromptCacheTracker::default()),
+        Arc::new(PromptCacheCreationController::default()),
+        PromptCacheSimulationMode::HighCache,
+    );
+    state.runtime.install_local(|config| {
+        config.routes.route_mut("/dfcache/x").cache_policy = CacheRoutePolicyPatch {
+            cache_type: Some(PromptCacheStrategyType::BoundedHighCache),
+            route_namespace: Some(true),
+            ..Default::default()
+        };
+    });
+    let runtime_config = RequestRuntimeConfig::from_app_state(&state);
+    let mut snapshots = Vec::new();
+    for endpoint in [
+        "/v1/messages",
+        "/cc/v1/messages",
+        "/ha/v1/messages",
+        "/na/v1/messages",
+        "/dfcache/x/v1/messages",
+    ] {
+        for stream in [false, true] {
+            let raw_body = Bytes::from(format!(
+                r#"{{"model":"claude-sonnet-4-6","stream":{stream},"max_tokens":64,"messages":[{{"role":"user","content":"hello"}}]}}"#
+            ));
+            let cache_route = runtime_config.cache_policy_for_path(endpoint);
+            let route = external_route_request_raw(
+                &state,
+                &runtime_config,
+                &cache_route,
+                HeaderMap::new(),
+                raw_body.clone(),
+                endpoint,
+                "req_refactor_snapshot".to_string(),
+                Arc::new(InferenceAttemptBudget::new(4)),
+                None,
+                None,
+                Arc::new(probe_raw_messages_body(&raw_body)),
+            );
+            snapshots.push(crate::refactor_snapshots::shaping_parameter_snapshot(
+                &route,
+            ));
+        }
+    }
+    crate::refactor_snapshots::assert_snapshot(
+        "shaping_parameters.json",
+        &serde_json::Value::Array(snapshots),
+    );
+}

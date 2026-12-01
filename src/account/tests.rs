@@ -22772,3 +22772,272 @@ async fn model_filter_rejected_bursts_have_no_capacity_io_or_cache_reload_fanout
     assert_eq!(manager.redis.account_hot_path_round_trips(), 0);
     postgres.drop_test_schema().await.unwrap();
 }
+
+// ---- 平台化重构 R0：SSE 处理链对照（docs/platform-refactor/06-优化清单.md O6） ----
+
+/// 重构前 `process_sse_event_with_plan_and_transcript` 的冻结副本，R4 用它对照新处理链，
+/// 第一期结束（R8）时删除。函数体与原实现逐字一致，不得修改。
+fn legacy_sse_chain(
+    event: &[u8],
+    projection: Option<&ExternalUsageProjectionContext>,
+    capture: Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
+    stream_error_mask: Option<&ExternalStreamErrorMask>,
+    plan: ExternalStreamProcessingPlan,
+    transcript_state: Option<&mut ExternalAnthropicTranscriptState>,
+    client_model: Option<&str>,
+) -> Vec<u8> {
+    if let Some(capture) = capture {
+        capture.lock().upstream_usage.observe_sse(event);
+    }
+    record_external_usage_debug_sse_event(event, capture, plan);
+    record_external_wire_debug_sse_bytes(
+        event,
+        capture,
+        plan,
+        ExternalWireDebugStreamSide::RawUpstream,
+    );
+    let repaired = capture.and_then(|capture| zero_usage_repair::repair_sse_event(event, capture));
+    let event: &[u8] = repaired.as_deref().unwrap_or(event);
+    let masked = plan
+        .mask_errors
+        .then(|| maybe_mask_external_stream_error_event(event, capture, stream_error_mask))
+        .flatten();
+    let output = if let Some(masked) = masked {
+        transcript_state
+            .map(|state| process_external_transcript_state(state, &masked, capture))
+            .unwrap_or(masked)
+    } else {
+        let processed = if projection.is_some() {
+            rewrite_sse_event_usage(event, projection, capture)
+        } else {
+            if plan.capture_usage {
+                capture_sse_event_usage(event, projection, capture);
+            }
+            event.to_vec()
+        };
+        if let Some(state) = transcript_state {
+            process_external_transcript_state(state, &processed, capture)
+        } else {
+            processed
+        }
+    };
+    let model_rewrite = response_model::process_sse_event_model(&output, client_model);
+    if let (Some(model), Some(capture)) = (model_rewrite.upstream_model, capture) {
+        capture.lock().upstream_response_model.get_or_insert(model);
+    }
+    let output = model_rewrite.rewritten.unwrap_or(output);
+    record_external_wire_debug_sse_bytes(
+        &output,
+        capture,
+        plan,
+        ExternalWireDebugStreamSide::ProcessedDownstream,
+    );
+    update_external_usage_capture_output_estimate(
+        capture,
+        estimate_external_stream_output_tokens(&Bytes::from(output.clone())),
+    );
+    output
+}
+
+/// 对照用的上游事件序列：覆盖普通文本、thinking、工具调用、OpenAI 兼容分片、错误事件、
+/// 零用量、带缓存的 usage、多行 data、CRLF 分隔与空事件。
+fn sse_chain_comparison_streams() -> Vec<Vec<Vec<u8>>> {
+    let text = vec![
+        external_sse_message_start("msg_cmp", 120).into_bytes(),
+        external_sse_ping().into_bytes(),
+        external_sse_text_start().into_bytes(),
+        external_sse_text_delta("hello world").into_bytes(),
+        external_sse_text_stop().into_bytes(),
+        external_sse_message_delta(120, 40).into_bytes(),
+        external_sse_message_stop().into_bytes(),
+    ];
+    let thinking_and_tool = vec![
+        external_sse_message_start("msg_cmp_tool", 300).into_bytes(),
+        br#"event: content_block_start
+data: {"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}
+
+"#
+        .to_vec(),
+        br#"event: content_block_delta
+data: {"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"considering"}}
+
+"#
+        .to_vec(),
+        br#"event: content_block_start
+data: {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"Bash","input":{}}}
+
+"#
+        .to_vec(),
+        br#"event: content_block_delta
+data: {"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"command\":\"ls\"}"}}
+
+"#
+        .to_vec(),
+        br#"event: message_delta
+data: {"type":"message_delta","delta":{"stop_reason":"tool_use","stop_sequence":null},"usage":{"input_tokens":300,"output_tokens":55,"cache_read_input_tokens":4000,"cache_creation_input_tokens":800,"cache_creation":{"ephemeral_5m_input_tokens":800,"ephemeral_1h_input_tokens":0}}}
+
+"#
+        .to_vec(),
+        external_sse_message_stop().into_bytes(),
+    ];
+    let zero_usage = vec![
+        external_sse_message_start("msg_cmp_zero", 0).into_bytes(),
+        external_sse_text_start().into_bytes(),
+        external_sse_text_delta("zero usage reply").into_bytes(),
+        external_sse_message_delta(0, 0).into_bytes(),
+        external_sse_message_stop().into_bytes(),
+    ];
+    let error = vec![
+        external_sse_message_start("msg_cmp_err", 50).into_bytes(),
+        br#"event: error
+data: {"type":"error","error":{"type":"overloaded_error","message":"upstream detail"}}
+
+"#
+        .to_vec(),
+    ];
+    let openai_like = vec![
+        b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"},\"finish_reason\":\"\"}]}\n\n".to_vec(),
+        b"data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3}}\n\n".to_vec(),
+        b"data: [DONE]\n\n".to_vec(),
+    ];
+    let crlf_multiline = vec![
+        b"event: message_start\r\ndata: {\"type\":\"message_start\",\r\ndata: \"message\":{\"id\":\"m\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"upstream-model\",\"usage\":{\"input_tokens\":9,\"output_tokens\":0}}}\r\n\r\n".to_vec(),
+        b"event: content_block_delta\r\ndata:{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"x\"}}\r\n\r\n".to_vec(),
+        b": comment\n\n".to_vec(),
+        b"\n\n".to_vec(),
+    ];
+    vec![
+        text,
+        thinking_and_tool,
+        zero_usage,
+        error,
+        openai_like,
+        crlf_multiline,
+    ]
+}
+
+type SseChain = fn(
+    &[u8],
+    Option<&ExternalUsageProjectionContext>,
+    Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
+    Option<&ExternalStreamErrorMask>,
+    ExternalStreamProcessingPlan,
+    Option<&mut ExternalAnthropicTranscriptState>,
+    Option<&str>,
+) -> Vec<u8>;
+
+/// 用同一组配置分别跑两条处理链，返回每个事件的输出与最终采集状态的摘要。
+fn run_sse_chain(
+    chain: SseChain,
+    events: &[Vec<u8>],
+    with_projection: bool,
+    with_transcript: bool,
+    client_model: Option<&str>,
+) -> (Vec<Vec<u8>>, String) {
+    let previous_seed = fastrand::get_seed();
+    fastrand::seed(7);
+    let route = test_route("claude-sonnet-4-6");
+    let mut pool = test_pool("http://pool.example.com", false);
+    pool.usage_projection_mode = UsageProjectionMode::CurrentPathPolicy;
+    let projection = with_projection
+        .then(|| projection_context(&route, &pool, 0))
+        .flatten();
+    let capture = Arc::new(SyncMutex::new(ExternalUsageCapture::default()));
+    let mask = ExternalStreamErrorMask {
+        request_id: "req_cmp".to_string(),
+        error_id: "req_01cmp".to_string(),
+        pool_id: 1,
+        pool_name: "pool-cmp".to_string(),
+    };
+    let plan = ExternalStreamProcessingPlan::from_mode(StreamResponseMode::EventPassthrough);
+    let mut transcript =
+        with_transcript.then(|| ExternalAnthropicTranscriptState::new(["Bash".to_string()]));
+    let mut outputs = Vec::new();
+    for event in events {
+        outputs.push(chain(
+            event,
+            projection.as_ref(),
+            Some(&capture),
+            Some(&mask),
+            plan,
+            transcript.as_mut(),
+            client_model,
+        ));
+    }
+    if let Some(state) = transcript.as_mut() {
+        outputs.push(state.finish());
+    }
+    fastrand::seed(previous_seed);
+    let capture = capture.lock();
+    let summary = format!(
+        "raw={:?} shaped={:?} reported={:?} projected={} estimated_output={} stop={:?} upstream_model={:?} upstream_usage={:?}",
+        capture.raw,
+        capture.shaped,
+        capture.reported,
+        capture.projected,
+        capture.estimated_output_tokens,
+        capture.downstream_stop_reason,
+        capture.upstream_response_model,
+        capture.upstream_usage.snapshot(),
+    );
+    (outputs, summary)
+}
+
+/// 新处理链入口。R0 指向现有实现；R4 改为指向重写后的单次解析处理链。
+fn current_sse_chain(
+    event: &[u8],
+    projection: Option<&ExternalUsageProjectionContext>,
+    capture: Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
+    stream_error_mask: Option<&ExternalStreamErrorMask>,
+    plan: ExternalStreamProcessingPlan,
+    transcript_state: Option<&mut ExternalAnthropicTranscriptState>,
+    client_model: Option<&str>,
+) -> Vec<u8> {
+    process_sse_event_with_plan_and_transcript(
+        event,
+        projection,
+        capture,
+        stream_error_mask,
+        plan,
+        transcript_state,
+        client_model,
+    )
+}
+
+#[test]
+fn refactor_sse_chain_matches_legacy_byte_for_byte() {
+    for (index, events) in sse_chain_comparison_streams().iter().enumerate() {
+        for with_projection in [false, true] {
+            for with_transcript in [false, true] {
+                for client_model in [None, Some("client-model")] {
+                    let (legacy, legacy_summary) = run_sse_chain(
+                        legacy_sse_chain,
+                        events,
+                        with_projection,
+                        with_transcript,
+                        client_model,
+                    );
+                    let (current, current_summary) = run_sse_chain(
+                        current_sse_chain,
+                        events,
+                        with_projection,
+                        with_transcript,
+                        client_model,
+                    );
+                    let label = format!(
+                        "stream={index} projection={with_projection} transcript={with_transcript} client_model={client_model:?}"
+                    );
+                    assert_eq!(legacy.len(), current.len(), "{label}: event count");
+                    for (event_index, (left, right)) in legacy.iter().zip(&current).enumerate() {
+                        assert_eq!(
+                            String::from_utf8_lossy(left),
+                            String::from_utf8_lossy(right),
+                            "{label}: event {event_index}"
+                        );
+                    }
+                    assert_eq!(legacy_summary, current_summary, "{label}: capture");
+                }
+            }
+        }
+    }
+}

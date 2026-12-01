@@ -1,0 +1,564 @@
+{
+  "runtimeConfigMigrationVersion": 2,
+  "postgres": {
+    "maxConnections": 16,
+    "usageMaxConnections": 6,
+    "migrateOnStart": true,
+    "compressUsageRollupsOnStart": false
+  },
+  "redis": {
+    "keyPrefix": "claude_pool:local"
+  },
+  "observabilityRedis": {
+    "keyPrefix": "claude_pool:observability"
+  },
+  "host": "127.0.0.1",
+  "port": 8080,
+  "apiKey": null,
+  "apiKeys": [],
+  "tlsBackend": "rustls",
+  "proxyUrl": null,
+  "proxyUsername": null,
+  "proxyPassword": null,
+  "adminApiKey": null,
+  "requestAdmission": {
+    "rpm": 300,
+    "maxConcurrentRequests": 32,
+    "maxQueuedRequests": 64,
+    "queueTimeoutMs": 1000
+  },
+  "requestApiKeyPolicies": [],
+  "streamPreOutputHoldSecs": 15,
+  "inferenceUpstreamMaxAttempts": 4,
+  "promptInjection": {
+    "applyToCountTokens": true,
+    "defaults": {
+      "taskQuality": {
+        "enabled": false
+      },
+      "languageConstraint": {
+        "enabled": false
+      },
+      "custom": {
+        "enabled": false
+      },
+      "identityPrompt": {
+        "enabled": false
+      }
+    },
+    "texts": {}
+  },
+  "routeFeatures": {
+    "defaults": {
+      "missingMaxTokens": null,
+      "reasoningCompat": null,
+      "historySanitize": false,
+      "thinkingModelName": false,
+      "thinkingTrigger": "off",
+      "payloadGuard": null,
+      "payloadShaping": null,
+      "imageProcessing": null,
+      "returnRequestModel": true
+    }
+  },
+  "compatProfile": "claude-code",
+  "modelResolutionMode": "compatible",
+  "modelMapping": {
+    "enabled": true,
+    "autoGenerateRules": true,
+    "allowVersionFallback": true,
+    "allowCrossFamilyFallback": false,
+    "rules": []
+  },
+  "promptCacheTargetReadRatio": 0.98,
+  "promptCacheTokenScale": 1.6,
+  "promptCacheMaxSimulatedInputTokens": 300000,
+  "promptCacheCapJitterMinTokens": 12000,
+  "promptCacheCapJitterMaxTokens": 24000,
+  "promptCacheScaleMinInputTokens": 20000,
+  "promptCacheCreationControl": {
+    "enabled": true,
+    "scopeMode": "conversation_model",
+    "minSuccessfulRequestsBetweenCreation": 3,
+    "minCreationIntervalSecs": 60,
+    "minCreationDeltaTokens": 12000,
+    "maxCreationTokensPerEvent": 30000,
+    "creationBudgetWindowSecs": 300,
+    "maxCreationTokensPerWindow": 120000,
+    "expireAfterIdleSecs": 3600
+  },
+  "promptCacheMaxEntriesPerAccount": 200,
+  "promptCacheMaxEntriesGlobal": 20000,
+  "promptCacheEntryTtlSecs": 86400,
+  "promptCacheEstimatedBytesLimit": 268435456,
+  "reportedUsage": {
+    "default": {
+      "enabled": true,
+      "skipNonStreamUsageProjection": false,
+      "strictCacheEligibilityStream": false,
+      "strictCacheEligibilityNonStream": false,
+      "finalCacheReadMaxTokens": 700000,
+      "finalCacheReadJitterMinTokens": 0,
+      "finalCacheReadJitterMaxTokens": 0,
+      "finalCacheCreationMaxTokens": 400000,
+      "finalCacheCreationJitterMinTokens": 20000,
+      "finalCacheCreationJitterMaxTokens": 45000,
+      "finalOutputGuardEnabled": true,
+      "outputUpliftMinTokens": 1000,
+      "outputUpliftPercent": 50,
+      "finalOutputMaxTokens": 200000,
+      "finalOutputJitterMinTokens": 5000,
+      "finalOutputJitterMaxTokens": 12000,
+      "input": {
+        "mode": "raw",
+        "maxTokens": 0,
+        "targetTokens": 0,
+        "normalMaxMultiplier": 1.1,
+        "moveDeltaToCacheRead": false
+      },
+      "output": {
+        "mode": "raw",
+        "maxTokens": 0,
+        "targetTokens": 0,
+        "normalMaxMultiplier": 1.1,
+        "moveDeltaToCacheRead": false
+      },
+      "cacheRead": {
+        "mode": "preserve",
+        "maxTokens": 0,
+        "targetTokens": 0,
+        "normalMaxMultiplier": 1.1,
+        "moveDeltaToCacheRead": false
+      },
+      "cacheCreation": {
+        "mode": "preserve",
+        "maxTokens": 0,
+        "targetTokens": 0,
+        "normalMaxMultiplier": 1.1,
+        "moveDeltaToCacheRead": false
+      }
+    }
+  },
+  "cachePolicy": {
+    "default": {
+      "cacheType": null,
+      "routeNamespace": null,
+      "simulation": null,
+      "creationControl": null,
+      "reportedUsage": null,
+      "bounds": null,
+      "prefixTool": null,
+      "prefixToolPlus": null,
+      "stableSegment": null,
+      "hitShaping": null,
+      "coldRequestGuard": null,
+      "zeroUsageRepair": null,
+      "cacheTtl": null
+    },
+    "currentHighCache": {
+      "cacheType": null,
+      "routeNamespace": null,
+      "simulation": null,
+      "creationControl": null,
+      "reportedUsage": null,
+      "bounds": null,
+      "prefixTool": null,
+      "prefixToolPlus": null,
+      "stableSegment": null,
+      "hitShaping": null,
+      "coldRequestGuard": null,
+      "zeroUsageRepair": null,
+      "cacheTtl": null
+    },
+    "prefixTool": {
+      "cacheType": null,
+      "routeNamespace": null,
+      "simulation": null,
+      "creationControl": null,
+      "reportedUsage": null,
+      "bounds": null,
+      "prefixTool": null,
+      "prefixToolPlus": null,
+      "stableSegment": null,
+      "hitShaping": null,
+      "coldRequestGuard": null,
+      "zeroUsageRepair": null,
+      "cacheTtl": null
+    },
+    "stableSegmentCache": {
+      "cacheType": null,
+      "routeNamespace": null,
+      "simulation": null,
+      "creationControl": null,
+      "reportedUsage": null,
+      "bounds": null,
+      "prefixTool": null,
+      "prefixToolPlus": null,
+      "stableSegment": null,
+      "hitShaping": null,
+      "coldRequestGuard": null,
+      "zeroUsageRepair": null,
+      "cacheTtl": null
+    },
+    "prefixToolPlus": {
+      "cacheType": null,
+      "routeNamespace": null,
+      "simulation": null,
+      "creationControl": null,
+      "reportedUsage": null,
+      "bounds": null,
+      "prefixTool": null,
+      "prefixToolPlus": null,
+      "stableSegment": null,
+      "hitShaping": null,
+      "coldRequestGuard": null,
+      "zeroUsageRepair": null,
+      "cacheTtl": null
+    },
+    "boundedHighCache": {
+      "cacheType": null,
+      "routeNamespace": null,
+      "simulation": null,
+      "creationControl": null,
+      "reportedUsage": null,
+      "bounds": null,
+      "prefixTool": null,
+      "prefixToolPlus": null,
+      "stableSegment": null,
+      "hitShaping": null,
+      "coldRequestGuard": null,
+      "zeroUsageRepair": null,
+      "cacheTtl": null
+    }
+  },
+  "routes": [
+    {
+      "id": 1,
+      "prefix": "",
+      "name": "",
+      "enabled": true,
+      "cachePolicy": {
+        "cacheType": "current_high_cache",
+        "routeNamespace": false,
+        "simulation": null,
+        "creationControl": null,
+        "reportedUsage": null,
+        "bounds": null,
+        "prefixTool": null,
+        "prefixToolPlus": null,
+        "stableSegment": null,
+        "hitShaping": null,
+        "coldRequestGuard": null,
+        "zeroUsageRepair": null,
+        "cacheTtl": null
+      },
+      "reportedUsage": null,
+      "features": {
+        "historySanitize": null,
+        "thinkingModelName": null,
+        "thinkingTrigger": null,
+        "returnRequestModel": null
+      },
+      "promptInjection": {},
+      "accountRule": {
+        "mode": "allow_all",
+        "rules": []
+      },
+      "modelRule": {
+        "mode": "allow_all",
+        "rules": []
+      }
+    },
+    {
+      "id": 2,
+      "prefix": "/cc",
+      "name": "/cc",
+      "enabled": true,
+      "cachePolicy": {
+        "cacheType": "current_high_cache",
+        "routeNamespace": false,
+        "simulation": null,
+        "creationControl": null,
+        "reportedUsage": null,
+        "bounds": null,
+        "prefixTool": null,
+        "prefixToolPlus": null,
+        "stableSegment": null,
+        "hitShaping": null,
+        "coldRequestGuard": null,
+        "zeroUsageRepair": null,
+        "cacheTtl": null
+      },
+      "reportedUsage": {
+        "enabled": true,
+        "skipNonStreamUsageProjection": false,
+        "strictCacheEligibilityStream": false,
+        "strictCacheEligibilityNonStream": false,
+        "finalCacheReadMaxTokens": 700000,
+        "finalCacheReadJitterMinTokens": 0,
+        "finalCacheReadJitterMaxTokens": 0,
+        "finalCacheCreationMaxTokens": 400000,
+        "finalCacheCreationJitterMinTokens": 20000,
+        "finalCacheCreationJitterMaxTokens": 45000,
+        "finalOutputGuardEnabled": true,
+        "outputUpliftMinTokens": 1000,
+        "outputUpliftPercent": 50,
+        "finalOutputMaxTokens": 200000,
+        "finalOutputJitterMinTokens": 5000,
+        "finalOutputJitterMaxTokens": 12000,
+        "input": {
+          "mode": "sample-max",
+          "maxTokens": 96,
+          "targetTokens": 0,
+          "normalMaxMultiplier": 1.1,
+          "moveDeltaToCacheRead": true
+        },
+        "output": {
+          "mode": "raw",
+          "maxTokens": 0,
+          "targetTokens": 0,
+          "normalMaxMultiplier": 1.1,
+          "moveDeltaToCacheRead": false
+        },
+        "cacheRead": {
+          "mode": "preserve",
+          "maxTokens": 0,
+          "targetTokens": 0,
+          "normalMaxMultiplier": 1.1,
+          "moveDeltaToCacheRead": false
+        },
+        "cacheCreation": {
+          "mode": "sample-target",
+          "maxTokens": 0,
+          "targetTokens": 3000,
+          "normalMaxMultiplier": 1.2,
+          "moveDeltaToCacheRead": false
+        }
+      },
+      "features": {
+        "historySanitize": null,
+        "thinkingModelName": null,
+        "thinkingTrigger": null,
+        "returnRequestModel": null
+      },
+      "promptInjection": {},
+      "accountRule": {
+        "mode": "allow_all",
+        "rules": []
+      },
+      "modelRule": {
+        "mode": "allow_all",
+        "rules": []
+      }
+    },
+    {
+      "id": 3,
+      "prefix": "/ha",
+      "name": "/ha",
+      "enabled": true,
+      "cachePolicy": {
+        "cacheType": "current_high_cache",
+        "routeNamespace": false,
+        "simulation": null,
+        "creationControl": null,
+        "reportedUsage": null,
+        "bounds": null,
+        "prefixTool": null,
+        "prefixToolPlus": null,
+        "stableSegment": null,
+        "hitShaping": null,
+        "coldRequestGuard": null,
+        "zeroUsageRepair": null,
+        "cacheTtl": null
+      },
+      "reportedUsage": {
+        "enabled": true,
+        "skipNonStreamUsageProjection": false,
+        "strictCacheEligibilityStream": false,
+        "strictCacheEligibilityNonStream": false,
+        "finalCacheReadMaxTokens": 700000,
+        "finalCacheReadJitterMinTokens": 0,
+        "finalCacheReadJitterMaxTokens": 0,
+        "finalCacheCreationMaxTokens": 400000,
+        "finalCacheCreationJitterMinTokens": 20000,
+        "finalCacheCreationJitterMaxTokens": 45000,
+        "finalOutputGuardEnabled": true,
+        "outputUpliftMinTokens": 1000,
+        "outputUpliftPercent": 50,
+        "finalOutputMaxTokens": 200000,
+        "finalOutputJitterMinTokens": 5000,
+        "finalOutputJitterMaxTokens": 12000,
+        "input": {
+          "mode": "sample-max",
+          "maxTokens": 96,
+          "targetTokens": 0,
+          "normalMaxMultiplier": 1.1,
+          "moveDeltaToCacheRead": true
+        },
+        "output": {
+          "mode": "raw",
+          "maxTokens": 0,
+          "targetTokens": 0,
+          "normalMaxMultiplier": 1.1,
+          "moveDeltaToCacheRead": false
+        },
+        "cacheRead": {
+          "mode": "preserve",
+          "maxTokens": 0,
+          "targetTokens": 0,
+          "normalMaxMultiplier": 1.1,
+          "moveDeltaToCacheRead": false
+        },
+        "cacheCreation": {
+          "mode": "preserve",
+          "maxTokens": 0,
+          "targetTokens": 0,
+          "normalMaxMultiplier": 1.1,
+          "moveDeltaToCacheRead": false
+        }
+      },
+      "features": {
+        "historySanitize": null,
+        "thinkingModelName": null,
+        "thinkingTrigger": null,
+        "returnRequestModel": null
+      },
+      "promptInjection": {},
+      "accountRule": {
+        "mode": "allow_all",
+        "rules": []
+      },
+      "modelRule": {
+        "mode": "allow_all",
+        "rules": []
+      }
+    },
+    {
+      "id": 4,
+      "prefix": "/na",
+      "name": "/na",
+      "enabled": true,
+      "cachePolicy": {
+        "cacheType": "no_cache",
+        "routeNamespace": false,
+        "simulation": null,
+        "creationControl": null,
+        "reportedUsage": null,
+        "bounds": null,
+        "prefixTool": null,
+        "prefixToolPlus": null,
+        "stableSegment": null,
+        "hitShaping": null,
+        "coldRequestGuard": null,
+        "zeroUsageRepair": null,
+        "cacheTtl": null
+      },
+      "reportedUsage": null,
+      "features": {
+        "historySanitize": null,
+        "thinkingModelName": null,
+        "thinkingTrigger": null,
+        "returnRequestModel": null
+      },
+      "promptInjection": {},
+      "accountRule": {
+        "mode": "allow_all",
+        "rules": []
+      },
+      "modelRule": {
+        "mode": "allow_all",
+        "rules": []
+      }
+    }
+  ],
+  "usageRecordLimit": 5000,
+  "highCacheThreshold": 10000,
+  "auditLogRetentionEnabled": false,
+  "auditLogRetentionDays": 15,
+  "usageRecordRetentionEnabled": false,
+  "usageRecordRetentionDays": 90,
+  "accounts": {
+    "enabled": true,
+    "globalMaxConcurrentRequests": 1024,
+    "maxQueuedRequests": 256,
+    "capacityMode": "wait",
+    "dispatchMaxWaitSecs": 60,
+    "retryMaxAttempts": 3,
+    "retryStatusCodes": [
+      404,
+      408,
+      425,
+      429,
+      500,
+      502,
+      503,
+      504,
+      529
+    ],
+    "retryOnNetworkError": true,
+    "retryOnProtocolError": true,
+    "samePoolRetryCount": 1,
+    "samePoolRetryStatusCodes": [
+      408,
+      425,
+      429,
+      500,
+      502,
+      503,
+      504,
+      529
+    ],
+    "samePoolRetryDelayMs": 500,
+    "transientFailurePriorityPenalty": 20,
+    "qualityAwareSchedulingEnabled": false,
+    "qualityEwmaAlpha": 0.2,
+    "qualitySampleTtlSecs": 600,
+    "qualityMinSamples": 5,
+    "qualityPriorityWeight": 1.0,
+    "qualityLoadWeight": 100.0,
+    "qualityErrorWeight": 100.0,
+    "qualityLatencyWeight": 10.0,
+    "qualityProbationWeight": 50.0,
+    "qualityTopK": 3,
+    "degradeWindowSecs": 120,
+    "degradeErrorRateThreshold": 0.5,
+    "degradeProbationSecs": 180,
+    "maxProbationSecs": 900,
+    "probeSharePercent": 5,
+    "recoveryRampSecs": 60,
+    "autoDisableEnabled": false,
+    "autoDisableOnAuthError": true,
+    "autoDisableOnSecurityLock": true,
+    "autoDisableOnQuotaExhausted": false,
+    "autoDisableOnMisconfiguredEndpoint": false,
+    "autoDisableFailureThreshold": 1,
+    "autoDisableWindowSecs": 60,
+    "autoDisableDurationSecs": 0,
+    "rateLimitCooldownSecs": 30,
+    "serverErrorCooldownSecs": 10,
+    "networkErrorCooldownSecs": 10,
+    "protocolErrorCooldownSecs": 10,
+    "modelUnavailableCooldownMode": "model",
+    "modelUnavailableCooldownSecs": 10,
+    "requestTimeoutSecs": 180,
+    "streamRequestTimeoutSecs": 0,
+    "streamIdleTimeoutSecs": 180,
+    "streamFirstOutputTimeoutSecs": 45,
+    "streamPreOutputRetryEnabled": true,
+    "autoDisableOnChannelDisabled": true,
+    "usageProjectionUpliftPercent": 25,
+    "usageProjectionCostFloorEnabled": true,
+    "usageProjectionCostFloorMarginPercent": 10,
+    "usageProjectionOutputUpliftMinTokens": 0,
+    "usageProjectionOutputUpliftPercent": 0,
+    "streamResponseMode": "event_passthrough",
+    "usageDebugEnabled": false,
+    "usageDebugDir": "/tmp/claude-pool/account-usage-debug",
+    "usageDebugMaxBodyBytes": 8192,
+    "usageDebugMaxFiles": 1000,
+    "wireDebugEnabled": false,
+    "wireDebugDir": "/tmp/claude-pool/account-wire-debug",
+    "wireDebugMaxBodyBytes": 8192,
+    "wireDebugMaxFiles": 1000
+  }
+}

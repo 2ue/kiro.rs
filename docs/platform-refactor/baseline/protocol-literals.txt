@@ -1,0 +1,11 @@
+Protocol literal check: 10 violation(s):
+  src/admin/service.rs:3660 "choices"
+  src/storage/postgres.rs:10599 "stop_reason"
+  src/storage/postgres.rs:3701 "stop_reason"
+  src/storage/postgres.rs:3722 "stop_reason"
+  src/storage/postgres.rs:3743 "stop_reason"
+  src/storage/postgres.rs:3774 "stop_reason"
+  src/storage/postgres.rs:3809 "stop_reason"
+  src/storage/postgres.rs:3898 "stop_reason"
+  src/storage/postgres.rs:3933 "stop_reason"
+  src/storage/postgres.rs:7557 "stop_reason"

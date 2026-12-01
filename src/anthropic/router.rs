@@ -566,6 +566,85 @@ mod tests {
         })
     }
 
+    /// R0 路由行为快照：5 个前缀 × messages / count_tokens / models / models/{id}，
+    /// 记录状态码与入口拒绝记录里的 endpoint（docs/platform-refactor/06-优化清单.md O4）。
+    #[tokio::test]
+    async fn refactor_snapshot_route_behavior() {
+        let usage_recorder = Arc::new(UsageRecorder::new(100));
+        let mut config = Config::default();
+        config.routes.route_mut("/dfcache/demo").cache_policy =
+            crate::model::config::CacheRoutePolicyPatch {
+                cache_type: Some(crate::model::config::PromptCacheStrategyType::CurrentHighCache),
+                route_namespace: Some(true),
+                ..Default::default()
+            };
+        let app = create_router(AnthropicRouterDependencies {
+            runtime: RuntimeConfigStore::new(config, None),
+            request_api_keys: Arc::new(RequestApiKeyStore::new(["snapshot-key"])),
+            request_admission: Arc::new(RequestAdmissionController::new(
+                RequestAdmissionConfig::disabled(),
+            )),
+            usage_recorder: usage_recorder.clone(),
+            prompt_cache: Arc::new(PromptCacheTracker::default()),
+            prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
+            pricing_catalog: Arc::new(PricingCatalog::new()),
+            model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
+            account_manager: None,
+        });
+        let body = r#"{"model":"claude-sonnet-4-6","max_tokens":16,"messages":[{"role":"user","content":"ping"}]}"#;
+        let mut rows = Vec::new();
+        for prefix in ["", "/cc", "/ha", "/na", "/dfcache/demo", "/dfcache/missing"] {
+            for (method, path) in [
+                ("POST", "/v1/messages"),
+                ("POST", "/v1/messages/count_tokens"),
+                ("GET", "/v1/models"),
+                ("GET", "/v1/models/claude-sonnet-4-6"),
+                ("GET", "/api/hello"),
+            ] {
+                let uri = format!("{prefix}{path}");
+                let mut builder = Request::builder()
+                    .method(method)
+                    .uri(&uri)
+                    .header("x-api-key", "snapshot-key");
+                let request_body = if method == "POST" {
+                    builder = builder.header("content-type", "application/json");
+                    Body::from(body)
+                } else {
+                    Body::empty()
+                };
+                let response = app
+                    .clone()
+                    .oneshot(builder.body(request_body).unwrap())
+                    .await
+                    .unwrap();
+                let status = response.status().as_u16();
+                let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap();
+                let value: serde_json::Value =
+                    serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+                rows.push(serde_json::json!({
+                    "method": method,
+                    "uri": uri,
+                    "status": status,
+                    "errorType": value.pointer("/error/type"),
+                    "inputTokens": value.get("input_tokens"),
+                    "modelsCount": value.get("data").and_then(|data| data.as_array()).map(Vec::len),
+                }));
+            }
+        }
+        let mut endpoints = usage_recorder
+            .records_snapshot()
+            .into_iter()
+            .map(|record| record.endpoint)
+            .collect::<Vec<_>>();
+        endpoints.sort();
+        crate::refactor_snapshots::assert_snapshot(
+            "route_behavior.json",
+            &serde_json::json!({ "responses": rows, "recordedEndpoints": endpoints }),
+        );
+    }
+
     async fn message_status(app: &Router, endpoint: &str) -> StatusCode {
         let response = app
             .clone()
