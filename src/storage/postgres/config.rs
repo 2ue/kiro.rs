@@ -575,3 +575,13 @@ pub(super) fn remap_configuration_account_ids(
     }
     Ok(())
 }
+
+impl crate::config::runtime::RuntimeConfigPersistence for PostgresStore {
+    fn load(&self) -> futures::future::BoxFuture<'_, anyhow::Result<Option<Config>>> {
+        Box::pin(self.load_runtime_config())
+    }
+
+    fn save(&self, config: Config) -> futures::future::BoxFuture<'_, anyhow::Result<i64>> {
+        Box::pin(async move { self.save_runtime_config_returning_version(&config).await })
+    }
+}

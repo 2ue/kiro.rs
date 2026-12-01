@@ -1,4 +1,11 @@
 #[cfg(test)]
+use crate::models::support::{
+    SUPPORTED_MODELS_CACHE_MAX_LISTS, SupportedModelsCache, normalize_account_allowlist_models,
+    supported_models_match,
+};
+use crate::models::support::{account_model_filter_allows, normalize_account_support_candidates};
+
+#[cfg(test)]
 use crate::common::upstream_usage::RawUsageSource;
 use crate::common::upstream_usage::UpstreamUsage;
 use std::{
@@ -78,7 +85,7 @@ use crate::{
     model::model_processing::{
         ModelProcessingConfig, ModelProcessingError, ModelProcessingInput, process_model,
     },
-    model::model_support::{expand_claude_supported_model_variants, normalize_model_id},
+    model::model_support::normalize_model_id,
     storage::{
         account_events::{
             AccountEvent, AccountEventKind, AccountEventThrottle, AccountSource,
@@ -11741,266 +11748,6 @@ fn account_outbound_body(
     account_prepare_request(route, pool).map(|prepared| prepared.body)
 }
 
-fn normalize_account_support_candidates<'a>(
-    candidates: impl IntoIterator<Item = &'a str>,
-) -> Vec<String> {
-    normalize_account_models(candidates, false)
-}
-
-fn normalize_account_allowlist_models<'a>(
-    models: impl IntoIterator<Item = &'a str>,
-) -> Vec<String> {
-    normalize_account_models(models, true)
-}
-
-fn normalize_account_models<'a>(
-    models: impl IntoIterator<Item = &'a str>,
-    add_family_alias: bool,
-) -> Vec<String> {
-    let mut normalized = Vec::new();
-    for model in models {
-        let Some(model) = normalize_routing_model_id(model) else {
-            continue;
-        };
-        let variants = if add_family_alias {
-            account_model_allowlist_variants(&model)
-        } else {
-            account_model_request_variants(&model)
-        };
-        for variant in variants {
-            if !normalized.iter().any(|existing| existing == &variant) {
-                normalized.push(variant);
-            }
-        }
-    }
-    normalized
-}
-
-/// Account allowlists are expressed in Claude Code model names, while a
-/// resolved route may carry a 上游 model id. Keep this expansion local to
-/// account matching so the local credential model-support contract stays
-/// exact-only.
-fn account_model_request_variants(model: &str) -> Vec<String> {
-    account_model_variants(model, false)
-}
-
-fn account_model_allowlist_variants(model: &str) -> Vec<String> {
-    account_model_variants(model, true)
-}
-
-fn account_model_variants(model: &str, add_family_alias: bool) -> Vec<String> {
-    let (base, thinking, one_m) = split_account_model_suffix(model);
-    let mut variants = vec![model.to_string()];
-
-    let mut add_base_variants = |value: &str| {
-        let value = value.trim();
-        if value.is_empty() {
-            return;
-        }
-        let official_model = official_claude_model_reference(value);
-        let seeds = if let Some(official_model) = official_model.as_deref() {
-            expand_claude_supported_model_variants(vec![official_model.to_string()])
-        } else {
-            Vec::new()
-        };
-        if seeds.is_empty() {
-            push_account_model_variant(
-                &mut variants,
-                apply_account_model_suffix(value, thinking, one_m),
-            );
-        } else {
-            for seed in seeds {
-                push_account_model_variant(
-                    &mut variants,
-                    apply_account_model_suffix(&seed, thinking, one_m),
-                );
-                if let Some(short) = seed.strip_prefix("claude-") {
-                    push_account_model_variant(
-                        &mut variants,
-                        apply_account_model_suffix(short, thinking, one_m),
-                    );
-                }
-            }
-        }
-
-        // These are compatibility identifiers, not concrete version choices.
-        // They let an allowlist expressed as a concrete Claude family accept
-        // a Claude Code alias without changing the outbound model id.
-        if add_family_alias
-            && let Some(family) = official_claude_family(value)
-            && is_account_official_claude_model(value)
-        {
-            push_account_model_variant(
-                &mut variants,
-                apply_account_model_suffix(family, thinking, one_m),
-            );
-            let without_claude = value.strip_prefix("claude-").unwrap_or(value);
-            push_account_model_variant(
-                &mut variants,
-                apply_account_model_suffix(without_claude, thinking, one_m),
-            );
-        }
-    };
-
-    // Accounts use their own Claude Code mapping rules. This helper only
-    // expands dated/base, thinking and [1m] spellings;
-    // it must never select a local 上游 model version.
-    add_base_variants(&base);
-
-    variants
-}
-
-/// Returns true only for the Claude model shapes that are safe to family-map.
-///
-/// External-pool allowlists may contain arbitrary provider-specific names. A
-/// substring such as `tenant-haiku-model` must therefore remain exact-only;
-/// accepting every `claude-*` value here would make a custom name match a
-/// different model family through `map_model`.
-fn is_account_official_claude_model(model: &str) -> bool {
-    let Some(rest) = model.strip_prefix("claude-") else {
-        return false;
-    };
-    let parts = rest.split('-').collect::<Vec<_>>();
-    let is_family = |value: &str| matches!(value, "opus" | "sonnet" | "haiku");
-    let all_digits = |value: &str| !value.is_empty() && value.chars().all(|ch| ch.is_ascii_digit());
-    let valid_version = all_digits;
-    let valid_date = |value: &str| is_yyyymmdd(value);
-
-    match parts.as_slice() {
-        ["3", "5", family] => is_family(family),
-        ["3", "5", family, date] => is_family(family) && valid_date(date),
-        [family, version] => is_family(family) && valid_version(version),
-        [family, major, third] => {
-            is_family(family) && all_digits(major) && (all_digits(third) || valid_date(third))
-        }
-        [family, major, minor, date] => {
-            is_family(family) && all_digits(major) && all_digits(minor) && valid_date(date)
-        }
-        _ => false,
-    }
-}
-
-fn official_claude_family(model: &str) -> Option<&'static str> {
-    let normalized = model.trim().to_ascii_lowercase();
-    if !matches!(
-        normalized.as_str(),
-        "opus" | "opusplan" | "sonnet" | "haiku"
-    ) && !is_account_official_claude_model(&normalized)
-    {
-        return None;
-    }
-    match normalized.as_str() {
-        "opus" | "opusplan" => Some("opus"),
-        "sonnet" => Some("sonnet"),
-        "haiku" => Some("haiku"),
-        _ if normalized.starts_with("claude-opus-") => Some("opus"),
-        _ if normalized.starts_with("claude-sonnet-") => Some("sonnet"),
-        _ if normalized.starts_with("claude-haiku-") => Some("haiku"),
-        _ => None,
-    }
-}
-
-/// Return a canonical `claude-*` spelling for an official Claude Code model
-/// reference, including the short family forms used by pool allowlists.
-fn official_claude_model_reference(model: &str) -> Option<String> {
-    let normalized = model.trim().to_ascii_lowercase();
-    if matches!(
-        normalized.as_str(),
-        "opus" | "opusplan" | "sonnet" | "haiku"
-    ) {
-        return Some(format!("claude-{normalized}"));
-    }
-    if is_account_official_claude_model(&normalized) {
-        return Some(normalized);
-    }
-    let short = normalized
-        .strip_prefix("opus-")
-        .or_else(|| normalized.strip_prefix("sonnet-"))
-        .or_else(|| normalized.strip_prefix("haiku-"))?;
-    let family = normalized.split('-').next()?;
-    let candidate = format!("claude-{family}-{short}");
-    is_account_official_claude_model(&candidate).then_some(candidate)
-}
-
-fn is_yyyymmdd(value: &str) -> bool {
-    value.len() == 8 && value.chars().all(|ch| ch.is_ascii_digit())
-}
-
-fn split_account_model_suffix(model: &str) -> (String, bool, bool) {
-    let mut base = model;
-    let one_m = base.strip_suffix("[1m]").is_some();
-    if one_m {
-        base = base.strip_suffix("[1m]").unwrap_or(base);
-    }
-    let thinking = base.strip_suffix("-thinking").is_some();
-    if thinking {
-        base = base.strip_suffix("-thinking").unwrap_or(base);
-    }
-    (base.to_string(), thinking, one_m)
-}
-
-fn apply_account_model_suffix(base: &str, thinking: bool, one_m: bool) -> String {
-    let mut model = base.to_string();
-    if thinking {
-        model.push_str("-thinking");
-    }
-    if one_m {
-        model.push_str("[1m]");
-    }
-    model
-}
-
-fn push_account_model_variant(variants: &mut Vec<String>, model: String) {
-    if model.is_empty() || variants.iter().any(|existing| existing == &model) {
-        return;
-    }
-    variants.push(model);
-}
-
-fn account_model_filter_allows(
-    mode: crate::model::model_support::ModelFilterMode,
-    models: &[String],
-    candidates: Option<&[String]>,
-    mapping_mode: ModelMappingMode,
-    mapping_rules: &[ModelMappingRule],
-) -> bool {
-    use crate::model::model_support::ModelFilterMode;
-    let listed = models;
-    if listed.is_empty() {
-        return true;
-    }
-    let Some(candidates) = candidates else {
-        return mode == ModelFilterMode::Denylist;
-    };
-    let matches = |values: &[String]| supported_models_match(listed, Some(values));
-    let matched = matches(candidates);
-    if mode == ModelFilterMode::Allowlist {
-        return matched;
-    }
-    if matched {
-        return false;
-    }
-    // 仅黑名单检查映射目标，保留旧白名单对请求模型的解释。
-    !candidates.iter().any(|candidate| {
-        process_model(
-            ModelProcessingInput {
-                original_model: Some(candidate),
-                processed_model: Some(candidate),
-            },
-            ModelProcessingConfig {
-                mode: mapping_mode.processing_mode(),
-                rules: mapping_rules,
-                require_mapping_match: false,
-            },
-        )
-        .is_ok_and(|result| {
-            matches(&normalize_account_support_candidates([result
-                .model
-                .as_str()]))
-        })
-    })
-}
-
 fn account_resolved_model_allowed(pool: &Account, route: &AccountRouteRequest) -> bool {
     if pool.model_filter_mode != crate::model::model_support::ModelFilterMode::Denylist {
         return true;
@@ -12020,83 +11767,6 @@ fn account_matches_supported_models_normalized(
         pool.model_mapping_mode,
         &pool.model_mapping_rules,
     )
-}
-
-/// 调度每次扫描都要问每个账号"是否支持本次请求的模型"，而账号的 `supportedModels` 列表通常
-/// 几百个账号共用同一份；每次都把列表展开成匹配变体会在调度锁下产生成百上千次字符串分配
-/// （main 分支现网 850 账号时占到进程 CPU 的 54%）。展开结果只取决于列表内容，这里按内容
-/// 缓存在线程局部：命中时比较存储的列表与传入列表，列表变化永远不会用到过期展开。
-fn supported_models_match(
-    supported_models: &[String],
-    model_candidates: Option<&[String]>,
-) -> bool {
-    if supported_models.is_empty() {
-        return true;
-    }
-    let Some(model_candidates) = model_candidates else {
-        return false;
-    };
-    SUPPORTED_MODELS_CACHE.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        let expanded = cache.expanded(supported_models);
-        model_candidates
-            .iter()
-            .any(|candidate| expanded.variants.contains(candidate))
-    })
-}
-
-thread_local! {
-    static SUPPORTED_MODELS_CACHE: std::cell::RefCell<SupportedModelsCache> =
-        std::cell::RefCell::new(SupportedModelsCache::default());
-}
-
-/// 每线程最多缓存多少份不同的 `supportedModels` 列表；超过就整体重建（列表种类通常个位数）。
-const SUPPORTED_MODELS_CACHE_MAX_LISTS: usize = 128;
-
-#[derive(Default)]
-struct SupportedModelsCache {
-    /// 上一次命中的列表：连续扫描的账号大多共用同一份，先比它省去哈希。
-    last: Option<std::rc::Rc<ExpandedSupportedModels>>,
-    lists: HashMap<u64, Vec<std::rc::Rc<ExpandedSupportedModels>>>,
-}
-
-struct ExpandedSupportedModels {
-    models: Vec<String>,
-    variants: HashSet<String>,
-}
-
-impl SupportedModelsCache {
-    fn expanded(&mut self, models: &[String]) -> std::rc::Rc<ExpandedSupportedModels> {
-        if let Some(last) = self.last.as_ref().filter(|last| last.models == models) {
-            return last.clone();
-        }
-        let key = {
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            models.hash(&mut hasher);
-            hasher.finish()
-        };
-        let cached = self
-            .lists
-            .get(&key)
-            .and_then(|bucket| bucket.iter().find(|list| list.models == models))
-            .cloned();
-        let list = cached.unwrap_or_else(|| {
-            if self.lists.len() >= SUPPORTED_MODELS_CACHE_MAX_LISTS {
-                self.lists.clear();
-            }
-            let list = std::rc::Rc::new(ExpandedSupportedModels {
-                models: models.to_vec(),
-                variants: normalize_account_allowlist_models(models.iter().map(String::as_str))
-                    .into_iter()
-                    .collect(),
-            });
-            self.lists.entry(key).or_default().push(list.clone());
-            list
-        });
-        self.last = Some(list.clone());
-        list
-    }
 }
 
 fn account_route_policy_allows(
@@ -12195,8 +11865,7 @@ fn account_matches_supported_models(
 }
 
 fn normalize_account_model_cooldown_key_model(model: &str) -> Option<String> {
-    let normalized = model.trim().to_ascii_lowercase();
-    (!normalized.is_empty()).then_some(normalized)
+    crate::models::id::normalize_model_id(model)
 }
 
 fn account_model_cooldown_key(pool_id: u64, normalized_model: &str) -> String {
@@ -16377,59 +16046,20 @@ fn account_billing(
         .or(route.model_hint.as_deref())
         .or_else(|| route.payload.as_ref().map(|payload| payload.model.as_str()))
         .unwrap_or("unknown");
-    let raw_estimate = route
-        .pricing_catalog
-        .estimate(pricing_model, raw_cost_usage);
-    let shaped_estimate = route.pricing_catalog.estimate(pricing_model, shaped_usage);
-    let reported_estimate = route
-        .pricing_catalog
-        .estimate(pricing_model, reported_usage);
-    let pricing_available =
-        raw_estimate.available && shaped_estimate.available && reported_estimate.available;
-    let raw_cost_usd = if pricing_available {
-        raw_estimate.cost_usd
-    } else {
-        0.0
-    };
-    let shaped_cost_usd = if pricing_available {
-        shaped_estimate.cost_usd
-    } else {
-        0.0
-    };
-    let reported_cost_usd = if pricing_available {
-        reported_estimate.cost_usd
-    } else {
-        0.0
-    };
-    let uplifted_cost_usd = reported_cost_usd;
-    let profit_usd = uplifted_cost_usd - raw_cost_usd;
-
-    AccountBilling {
-        request_input_tokens: request_input_tokens.map(|tokens| tokens.max(0)),
-        upstream_response_model: None,
-        raw_usage_source: pool.raw_usage_source,
-        raw_usage: external_usage_snapshot(raw_usage),
-        raw_cost_usage: external_usage_snapshot(raw_cost_usage),
-        shaped_usage: external_usage_snapshot(shaped_usage),
-        reported_usage: external_usage_snapshot(reported_usage),
-        usage_projection_applied,
-        raw_cost_usd,
-        shaped_cost_usd,
-        uplifted_cost_usd,
-        profit_usd,
-        reported_cost_usd,
-        billable_cost_usd: uplifted_cost_usd,
-        cost_floor_delta_usd: (raw_cost_usd - uplifted_cost_usd).max(0.0),
-        cost_floor_applied: pricing_available && uplifted_cost_usd < raw_cost_usd,
-        pricing_available,
-        pricing_model: Some(reported_estimate.model),
-        usage_projection_mode: pool.usage_projection_mode.as_str().to_string(),
-        stream_response_mode: None,
-        usage_estimated: false,
-        usage_estimate_reason: None,
-        usage_candidate_path: None,
-        body_usage_projection_applied: usage_projection_applied,
-    }
+    crate::billing::account_billing::account_billing(
+        &route.pricing_catalog,
+        crate::billing::account_billing::BillingInput {
+            pricing_model,
+            request_input_tokens,
+            raw_usage,
+            raw_cost_usage,
+            shaped_usage,
+            reported_usage,
+            usage_projection_applied,
+            raw_usage_source: pool.raw_usage_source,
+            usage_projection_mode: pool.usage_projection_mode.as_str(),
+        },
+    )
 }
 
 fn build_external_usage_projection_context(
@@ -16453,25 +16083,11 @@ fn build_external_usage_projection_context(
 }
 
 fn count_external_route_input_tokens(payload: &MessagesRequest) -> i32 {
-    crate::token::count_all_tokens(
-        &payload.model,
+    crate::token::count_request_tokens(
         payload.system.as_deref(),
         &payload.messages,
         payload.tools.as_deref(),
     ) as i32
-}
-
-fn external_usage_snapshot(usage: CacheUsage) -> AccountUsageSnapshot {
-    AccountUsageSnapshot {
-        total_input_tokens: usage.total_input_tokens,
-        input_tokens: usage.input_tokens,
-        billable_input_tokens: usage.billable_input_tokens(),
-        output_tokens: usage.output_tokens,
-        cache_read_input_tokens: usage.cache_read_input_tokens,
-        cache_creation_input_tokens: usage.cache_creation_input_tokens,
-        cache_creation_5m_input_tokens: usage.cache_creation_5m_input_tokens,
-        cache_creation_1h_input_tokens: usage.cache_creation_1h_input_tokens,
-    }
 }
 
 fn usage_i32(value: &serde_json::Value, key: &str) -> i32 {
@@ -16596,25 +16212,6 @@ pub(crate) fn passthrough_test_prepare(
     )
 }
 
-pub(crate) fn route_model_rule_allows(rule: &crate::model::routes::RouteRule, model: &str) -> bool {
-    let candidates = normalize_account_support_candidates([model]);
-    let matched = rule.rules.iter().any(|value| {
-        let value = value.trim();
-        if value == "*" {
-            return true;
-        }
-        if let Some(prefix) = value.strip_suffix('*').and_then(normalize_routing_model_id) {
-            return candidates
-                .iter()
-                .any(|candidate| split_account_model_suffix(candidate).0.starts_with(&prefix));
-        }
-        let values = normalize_account_allowlist_models([value]);
-        candidates
-            .iter()
-            .any(|candidate| values.contains(candidate))
-    });
-    rule.allows_match(matched)
-}
 fn route_account_allowed(
     config: &AccountsConfig,
     id: u64,
@@ -16638,11 +16235,6 @@ fn route_account_allowed(
 
 pub(crate) fn normalize_catalog_model(model: &str) -> Option<String> {
     normalize_model_id(model)
-}
-
-fn normalize_routing_model_id(model: &str) -> Option<String> {
-    let normalized = crate::anthropic::model_capabilities::normalize_model_id(model);
-    normalize_model_id(normalized.strip_prefix("anthropic/").unwrap_or(&normalized))
 }
 
 fn filter_models_for_route(

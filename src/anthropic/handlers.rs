@@ -32,8 +32,6 @@ use std::{
 };
 #[path = "handlers/injection_preview.rs"]
 mod injection_preview;
-#[path = "handlers/parsed_body_pipeline.rs"]
-mod parsed_body_pipeline;
 #[path = "handlers/request_entry.rs"]
 mod request_entry;
 pub(crate) use injection_preview::{
@@ -738,12 +736,10 @@ async fn count_tokens_for_endpoint(
         None
     };
 
-    let (total_tokens, calculation) = token::count_all_tokens_with_source(
-        &payload.model,
+    let total_tokens = token::count_request_tokens(
         payload.system.as_deref(),
         &payload.messages,
         payload.tools.as_deref(),
-        capture_request_id.as_deref(),
     );
     let input_tokens = total_tokens.max(1) as i32;
     if let Some(request_id) = capture_request_id.as_deref() {
@@ -752,7 +748,7 @@ async fn count_tokens_for_endpoint(
                 "endpoint": endpoint,
                 "model": payload.model,
                 "inputTokens": input_tokens,
-                "calculation": calculation,
+                "calculation": "local",
             })
         });
     }

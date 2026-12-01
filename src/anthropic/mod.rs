@@ -33,7 +33,6 @@
 //! axum::serve(listener, app).await?;
 //! ```
 
-pub(crate) mod body_capabilities;
 pub(crate) mod body_patch;
 pub(crate) mod body_processing;
 pub(crate) mod bounded_shaping;

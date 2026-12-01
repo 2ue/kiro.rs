@@ -40,20 +40,7 @@ fn process_account_model(
     Ok(Some(result.model))
 }
 
-pub(crate) fn normalize_mapping_rules(rules: Vec<ModelMappingRule>) -> Vec<ModelMappingRule> {
-    rules
-        .into_iter()
-        .filter_map(|mut rule| {
-            rule.source = rule.source.trim().to_ascii_lowercase();
-            rule.target = rule.target.trim().to_string();
-            rule.note = rule.note.and_then(|value| {
-                let value = value.trim().to_string();
-                (!value.is_empty()).then_some(value)
-            });
-            (!rule.source.is_empty() && !rule.target.is_empty()).then_some(rule)
-        })
-        .collect()
-}
+pub(crate) use crate::models::mapping::normalize_mapping_rules;
 
 fn model_processing_error(pool: &Account, err: ModelProcessingError) -> AccountError {
     match err {

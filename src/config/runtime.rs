@@ -8,8 +8,18 @@ use std::time::{Duration, Instant};
 use parking_lot::{Mutex, RwLock};
 use tokio::runtime::{Handle, Runtime, RuntimeFlavor};
 
+use futures::future::BoxFuture;
+
 use super::Config;
-use crate::storage::postgres::PostgresStore;
+
+/// 运行配置的持久化后端。`config` 只定义接口，由 `storage` 实现（PostgreSQL），
+/// 这样配置模块不依赖存储模块（docs/platform-refactor/02-总体方案.md 第 4 节）。
+pub trait RuntimeConfigPersistence: Send + Sync + 'static {
+    /// 读取已保存的运行配置；没有保存过时返回 `None`。
+    fn load(&self) -> BoxFuture<'_, anyhow::Result<Option<Config>>>;
+    /// 保存运行配置，返回保存后的版本号。
+    fn save(&self, config: Config) -> BoxFuture<'_, anyhow::Result<i64>>;
+}
 
 type Listener = Arc<dyn Fn(&Config, &Config, RuntimeConfigChangeReason) + Send + Sync>;
 type Validator = Box<dyn Fn(&Config) -> anyhow::Result<()> + Send + Sync>;
@@ -25,7 +35,7 @@ pub enum RuntimeConfigChangeReason {
 pub struct RuntimeConfigStore {
     config: RwLock<Arc<Config>>,
     generation: AtomicU64,
-    postgres: Option<Arc<PostgresStore>>,
+    postgres: Option<Arc<dyn RuntimeConfigPersistence>>,
     mutation: Mutex<()>,
     validator: RwLock<Option<Validator>>,
     listeners: RwLock<Vec<Listener>>,
@@ -37,7 +47,10 @@ fn next_config_generation() -> u64 {
 }
 
 impl RuntimeConfigStore {
-    pub fn new(mut initial: Config, postgres: Option<Arc<PostgresStore>>) -> Arc<Self> {
+    pub fn new(
+        mut initial: Config,
+        postgres: Option<Arc<dyn RuntimeConfigPersistence>>,
+    ) -> Arc<Self> {
         // 旧配置的路由没有 id：首次加载就补齐，保证控制台拿到的每条路由都有稳定标识。
         initial.routes = initial.routes.clone().assign_route_ids();
         initial.compiled_routes = Some(Arc::new(initial.routes.compile_with_config(&initial)));
@@ -90,7 +103,7 @@ impl RuntimeConfigStore {
             let to_save = updated.clone();
             Some(block_on_runtime_pgsql(
                 "持久化运行时配置到 PgSQL",
-                async move { store.save_runtime_config_returning_version(&to_save).await },
+                async move { store.save(to_save).await },
             )?)
         } else {
             None
@@ -105,7 +118,7 @@ impl RuntimeConfigStore {
         };
         let _mutation = self.mutation.lock();
         let Some(mut config) = block_on_runtime_pgsql("从 PgSQL 重新加载运行时配置", async move {
-            store.load_runtime_config().await
+            store.load().await
         })?
         else {
             return Ok(false);

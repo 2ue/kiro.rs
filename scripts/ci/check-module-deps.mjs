@@ -11,10 +11,10 @@ const ALLOWED = {
   diagnostics: [],
   config: ["common"],
   platform: ["common", "config"],
-  shaping: ["common", "config", "platform"],
+  shaping: ["common", "config", "platform", "billing"],
   models: ["common", "config", "platform"],
   billing: ["common", "config", "platform", "models"],
-  accounts: ["common", "config", "platform", "models"],
+  accounts: ["common", "config", "platform"],
   usage: ["common", "config", "billing", "platform"],
   storage: ["common", "config", "accounts", "usage", "models", "billing", "platform", "diagnostics"],
   dispatch: [
@@ -33,11 +33,8 @@ const ALLOWED = {
   http_client: ["common", "config"],
   ui: ["common", "config"],
 };
-// platform 下的平台适配器额外允许依赖核心纯逻辑模块。
-const ADAPTER_ALLOWED = [
-  "common", "config", "platform", "shaping", "models", "billing", "accounts", "usage",
-  "diagnostics", "http_client",
-];
+// 适配器以中立契约实现协议规则，不依赖入口或调度层。
+const ADAPTER_ALLOWED = ["common", "config", "platform"];
 const ADAPTERS = ["claude", "gemini"];
 
 const enforce = process.argv.includes("--enforce");
@@ -103,17 +100,26 @@ for (const file of walk(root, [])) {
   if (!allowed) continue;
   const source = stripTestModules(readFileSync(file, "utf8"));
   const seen = new Set();
+  if (top === "platform" && !adapter && file !== join(root, "platform", "registry.rs")) {
+    for (const match of source.matchAll(/(?:super|self)::(claude|gemini)\b/g)) {
+      const key = `${file} -> platform::${match[1]}`;
+      if (!seen.has(key)) violations.push(key);
+      seen.add(key);
+    }
+  }
   for (const match of source.matchAll(/crate::([a-z_]+)(?:::([a-z_]+))?/g)) {
     const target = match[1];
-    if (target === top) {
-      // 适配器之间互不引用（02 D1）。
-      if (adapter && target === "platform" && ADAPTERS.includes(match[2]) && match[2] !== adapter) {
+    if (target === "platform" && ADAPTERS.includes(match[2])) {
+      const sameAdapter = adapter === match[2];
+      const compositionRoot = file === join(root, "platform", "registry.rs");
+      if (!sameAdapter && !compositionRoot) {
         const key = `${file} -> platform::${match[2]}`;
         if (!seen.has(key)) violations.push(key);
         seen.add(key);
       }
       continue;
     }
+    if (target === top) continue;
     if (allowed.includes(target)) continue;
     const key = `${file} -> ${target}`;
     if (seen.has(key)) continue;

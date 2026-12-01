@@ -128,16 +128,7 @@ pub fn resolve_cache_write_ttl(
 /// `input_tokens` here means the billable uncached portion reported in Anthropic
 /// responses, while `total_input_tokens` keeps the full prompt token count used
 /// by 上游 metadata/context accounting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CacheUsage {
-    pub total_input_tokens: i32,
-    pub input_tokens: i32,
-    pub output_tokens: i32,
-    pub cache_creation_input_tokens: i32,
-    pub cache_read_input_tokens: i32,
-    pub cache_creation_5m_input_tokens: i32,
-    pub cache_creation_1h_input_tokens: i32,
-}
+pub use crate::common::contracts::usage::CacheUsage;
 
 impl CacheUsage {
     pub fn to_anthropic_usage_json(self) -> serde_json::Value {

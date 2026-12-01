@@ -240,7 +240,6 @@ pub(super) async fn storage(file_config: Config) -> StorageStage {
 pub(super) struct ServicesStage {
     pub(super) request_api_key_store: Arc<RequestApiKeyStore>,
     pub(super) request_admission: Arc<anthropic::request_admission::RequestAdmissionController>,
-    pub(super) proxy_config: Option<http_client::ProxyConfig>,
     pub(super) usage_recorder: Arc<anthropic::usage::UsageRecorder>,
     pub(super) prompt_cache: Arc<anthropic::prompt_cache::PromptCacheTracker>,
     pub(super) prompt_cache_creation_controller:
@@ -275,16 +274,7 @@ pub(super) async fn services(
         std::process::exit(1);
     }
 
-    // 构建代理配置
-    let proxy_config = config.proxy_url.as_ref().map(|url| {
-        let mut proxy = http_client::ProxyConfig::new(url);
-        if let (Some(username), Some(password)) = (&config.proxy_username, &config.proxy_password) {
-            proxy = proxy.with_auth(username, password);
-        }
-        proxy
-    });
-
-    if proxy_config.is_some() {
+    if config.proxy_url.is_some() {
         tracing::info!("已配置 HTTP 代理");
     }
 
@@ -378,7 +368,6 @@ pub(super) async fn services(
     ServicesStage {
         request_api_key_store,
         request_admission,
-        proxy_config,
         usage_recorder,
         prompt_cache,
         prompt_cache_creation_controller,
@@ -531,7 +520,6 @@ pub(super) async fn router(
     observability_redis_store: &Option<Arc<RedisStore>>,
     request_api_key_store: &Arc<RequestApiKeyStore>,
     request_admission: &Arc<anthropic::request_admission::RequestAdmissionController>,
-    proxy_config: Option<http_client::ProxyConfig>,
     usage_recorder: &Arc<anthropic::usage::UsageRecorder>,
     prompt_cache: &Arc<anthropic::prompt_cache::PromptCacheTracker>,
     prompt_cache_creation_controller: &Arc<
@@ -544,15 +532,6 @@ pub(super) async fn router(
     admin_api_key_store: &admin::AdminApiKeyStore,
     runtime_event_health: &Arc<RuntimeEventHealth>,
 ) -> RouterStage {
-    // 初始化 count_tokens 配置
-    token::init_config(token::CountTokensConfig {
-        api_url: None,
-        api_key: None,
-        auth_type: Default::default(),
-        proxy: proxy_config,
-        tls_backend: config.tls_backend,
-    });
-
     // 初始化 LLM 明文采集（默认空闲，仅在 Admin API 显式启动后写盘）
     let capture_dir = std::env::var("CLAUDE_POOL_CAPTURE_DIR")
         .ok()

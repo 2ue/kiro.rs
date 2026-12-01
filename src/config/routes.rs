@@ -37,9 +37,6 @@ impl RouteRule {
             RouteRuleMode::DenyList => !matched,
         }
     }
-    pub fn allows_model(&self, model: &str) -> bool {
-        crate::account::route_model_rule_allows(self, model)
-    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]

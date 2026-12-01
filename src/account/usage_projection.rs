@@ -290,8 +290,7 @@ fn build_template(
     let raw_input_tokens = if route.request_input_tokens > 0 {
         route.request_input_tokens
     } else {
-        token::count_all_tokens(
-            &payload.model,
+        token::count_request_tokens(
             payload.system.as_deref(),
             &payload.messages,
             payload.tools.as_deref(),

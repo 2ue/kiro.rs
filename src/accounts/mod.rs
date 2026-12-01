@@ -346,56 +346,7 @@ impl StreamRetryMode {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ModelMappingMode {
-    Passthrough,
-    PassthroughMapping,
-    DirectMapping,
-    ProcessedMapping,
-}
-
-impl Default for ModelMappingMode {
-    fn default() -> Self {
-        Self::PassthroughMapping
-    }
-}
-
-impl ModelMappingMode {
-    pub fn parse(value: &str) -> Self {
-        Self::parse_known(value).unwrap_or_default()
-    }
-
-    pub(crate) fn parse_known(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "passthrough" | "pass_through" => Some(Self::Passthrough),
-            "passthrough_mapping" | "pass_through_mapping" | "passthrough_with_mapping" => {
-                Some(Self::PassthroughMapping)
-            }
-            "direct_mapping" | "direct" => Some(Self::DirectMapping),
-            "processed_mapping" | "processed" => Some(Self::ProcessedMapping),
-            _ => None,
-        }
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Passthrough => "passthrough",
-            Self::PassthroughMapping => "passthrough_mapping",
-            Self::DirectMapping => "direct_mapping",
-            Self::ProcessedMapping => "processed_mapping",
-        }
-    }
-
-    pub(crate) fn processing_mode(self) -> ModelProcessingMode {
-        match self {
-            Self::Passthrough => ModelProcessingMode::Passthrough,
-            Self::PassthroughMapping => ModelProcessingMode::PassthroughMapping,
-            Self::DirectMapping => ModelProcessingMode::MappingThenProcessed,
-            Self::ProcessedMapping => ModelProcessingMode::ProcessedThenMapping,
-        }
-    }
-}
+pub use crate::common::contracts::models::ModelMappingMode;
 
 #[derive(Default, Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

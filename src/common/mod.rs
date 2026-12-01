@@ -8,5 +8,9 @@ pub(crate) mod serde_defaults;
 pub(crate) mod upstream_error;
 
 pub(crate) mod storage_task;
+pub(crate) mod tokens;
 
 pub mod upstream_usage;
+
+pub(crate) mod contracts;
+pub(crate) mod model_id;

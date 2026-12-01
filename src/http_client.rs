@@ -4,17 +4,12 @@
 
 use bytes::{Bytes, BytesMut};
 use futures::StreamExt;
-use reqwest::{Client, Proxy, RequestBuilder, Response};
+use reqwest::{RequestBuilder, Response};
 use serde::Deserialize;
 use std::fmt;
-use std::fs::{File, OpenOptions};
 use std::future::Future;
-use std::io::Write;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::time::Instant;
-
-use crate::model::config::TlsBackend;
 
 #[cfg(test)]
 pub(crate) mod allocation_probe {
@@ -404,6 +399,7 @@ impl ProxyConfig {
     }
 
     /// 设置认证信息
+    #[cfg(test)]
     pub fn with_auth(mut self, username: impl Into<String>, password: impl Into<String>) -> Self {
         self.username = Some(username.into());
         self.password = Some(password.into());
@@ -424,132 +420,10 @@ impl ProxyConfig {
     }
 }
 
-/// 构建 HTTP Client
-///
-/// # Arguments
-/// * `proxy` - 可选的代理配置
-/// * `timeout_secs` - 超时时间（秒）
-///
-/// # Returns
-/// 配置好的 reqwest::Client
-pub fn build_client(
-    proxy: Option<&ProxyConfig>,
-    timeout_secs: u64,
-    tls_backend: TlsBackend,
-) -> anyhow::Result<Client> {
-    let mut builder = Client::builder();
-    if timeout_secs > 0 {
-        builder = builder.timeout(Duration::from_secs(timeout_secs));
-    }
-
-    match tls_backend {
-        TlsBackend::Rustls => {
-            if let Some(keylog_config) = build_keylog_tls_config() {
-                builder = builder.use_preconfigured_tls(keylog_config);
-            } else {
-                builder = builder.use_rustls_tls();
-            }
-        }
-        TlsBackend::NativeTls => {
-            #[cfg(feature = "native-tls")]
-            {
-                builder = builder.use_native_tls();
-            }
-            #[cfg(not(feature = "native-tls"))]
-            {
-                anyhow::bail!("此构建版本未包含 native-tls 后端，请在配置中改用 rustls");
-            }
-        }
-    }
-
-    if let Some(proxy_config) = proxy {
-        let mut proxy = Proxy::all(&proxy_config.url)?;
-
-        // 设置代理认证
-        if let (Some(username), Some(password)) = (&proxy_config.username, &proxy_config.password) {
-            proxy = proxy.basic_auth(username, password);
-        }
-
-        builder = builder.proxy(proxy);
-        tracing::debug!(
-            scheme = proxy_config.scheme_for_log(),
-            "HTTP Client 使用代理"
-        );
-    }
-
-    Ok(builder.build()?)
-}
-
-#[derive(Debug)]
-struct FileKeyLog(Mutex<File>);
-
-impl rustls::KeyLog for FileKeyLog {
-    fn log(&self, label: &str, client_random: &[u8], secret: &[u8]) {
-        let Ok(mut file) = self.0.lock() else {
-            return;
-        };
-        if write!(file, "{label} ").is_err() {
-            return;
-        }
-        for byte in client_random {
-            if write!(file, "{byte:02x}").is_err() {
-                return;
-            }
-        }
-        if write!(file, " ").is_err() {
-            return;
-        }
-        for byte in secret {
-            if write!(file, "{byte:02x}").is_err() {
-                return;
-            }
-        }
-        let _ = writeln!(file);
-        let _ = file.flush();
-    }
-}
-
-fn build_keylog_tls_config() -> Option<rustls::ClientConfig> {
-    let path = std::env::var_os("CLAUDE_POOL_TLS_KEYLOG_FILE")
-        .or_else(|| std::env::var_os("SSLKEYLOGFILE"))
-        .map(std::path::PathBuf::from)?;
-    let file = match OpenOptions::new().create(true).append(true).open(&path) {
-        Ok(file) => file,
-        Err(error) => {
-            tracing::warn!(path = %path.display(), %error, "TLS key log could not be opened; continuing without TLS decryption keys");
-            return None;
-        }
-    };
-
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let native = rustls_native_certs::load_native_certs();
-    for certificate in native.certs {
-        if let Err(error) = roots.add(certificate) {
-            tracing::debug!(%error, "ignored invalid native root certificate while building key-log TLS client");
-        }
-    }
-    for error in native.errors {
-        tracing::debug!(%error, "ignored native root certificate loader error while building key-log TLS client");
-    }
-
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let builder = rustls::ClientConfig::builder_with_provider(provider);
-    let Ok(builder) = builder.with_safe_default_protocol_versions() else {
-        tracing::warn!(
-            "TLS key-log client could not select safe protocol versions; continuing without TLS decryption keys"
-        );
-        return None;
-    };
-    let mut config = builder.with_root_certificates(roots).with_no_client_auth();
-    config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    config.key_log = Arc::new(FileKeyLog(Mutex::new(file)));
-    Some(config)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reqwest::Client;
     use std::sync::Arc;
     use std::time::Instant;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -994,25 +868,6 @@ mod tests {
         }
         assert!(output.contains("scheme: \"http\""));
         assert!(output.contains("username_present: true"));
-    }
-
-    #[test]
-    fn test_build_client_without_proxy() {
-        let client = build_client(None, 30, TlsBackend::Rustls);
-        assert!(client.is_ok());
-    }
-
-    #[test]
-    fn test_build_client_without_total_timeout() {
-        let client = build_client(None, 0, TlsBackend::Rustls);
-        assert!(client.is_ok());
-    }
-
-    #[test]
-    fn test_build_client_with_proxy() {
-        let config = ProxyConfig::new("http://127.0.0.1:7890");
-        let client = build_client(Some(&config), 30, TlsBackend::Rustls);
-        assert!(client.is_ok());
     }
 
     /// 定时器驱动的时钟只在驱动推进时更新：线程被占住几毫秒没让出时，它会落后真实时间，

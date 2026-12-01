@@ -116,7 +116,6 @@ pub(crate) async fn run() {
         &s_storage.observability_redis_store,
         &s_services.request_api_key_store,
         &s_services.request_admission,
-        s_services.proxy_config,
         &s_services.usage_recorder,
         &s_services.prompt_cache,
         &s_services.prompt_cache_creation_controller,
