@@ -2979,6 +2979,17 @@ impl StreamContext {
         self.delivery.partial_usage()
     }
 
+    pub(crate) fn delivered_content(&self) -> super::response_delivery::Delivery {
+        self.delivery.clone()
+    }
+
+    pub(crate) fn has_partial_delivery(&self) -> bool {
+        self.delivery.has_answer()
+            && (self.has_stream_error()
+                || self.last_stream_error.is_some()
+                || self.upstream_content_filter_refusal.is_some())
+    }
+
     pub fn final_reported_usage(&self) -> Option<super::cache::CacheUsage> {
         self.final_reported_usage
     }
@@ -10239,7 +10250,7 @@ mod empty_delivery_billing_tests {
     use super::*;
 
     #[test]
-    fn zero_answer_refusal_and_thinking_only_have_zero_final_usage() {
+    fn zero_output_refusal_is_free_but_delivered_thinking_is_billable() {
         for thinking in [false, true] {
             let mut ctx =
                 StreamContext::new_with_thinking("claude-opus-5-5", 1000, thinking, HashMap::new());
@@ -10259,7 +10270,11 @@ mod empty_delivery_billing_tests {
                 .unwrap()
                 .data["usage"];
             assert_eq!(usage["input_tokens"], 0);
-            assert_eq!(usage["output_tokens"], 0);
+            if thinking {
+                assert!(usage["output_tokens"].as_i64().unwrap() > 0);
+            } else {
+                assert_eq!(usage["output_tokens"], 0);
+            }
             assert_eq!(
                 ctx.final_reported_usage()
                     .unwrap()
@@ -10281,5 +10296,18 @@ mod empty_delivery_billing_tests {
         assert!(usage.output_tokens > 0);
         assert!(events.iter().any(|e| e.event == "error"));
         assert!(!events.iter().any(|e| e.event == "message_stop"));
+    }
+
+    #[test]
+    fn partial_error_after_thinking_is_billable() {
+        let mut ctx = StreamContext::new_with_thinking("test-model", 1000, true, HashMap::new());
+        ctx.generate_initial_events();
+        let event: crate::kiro::model::events::ReasoningContentEvent =
+            serde_json::from_value(json!({"text":"actual delivered thought"})).unwrap();
+        ctx.process_kiro_event(&Event::ReasoningContent(event));
+        ctx.record_stream_error("api_error", "upstream stream read error");
+        let events = ctx.generate_final_events();
+        assert!(ctx.final_reported_usage().unwrap().output_tokens > 0);
+        assert!(events.iter().any(|e| e.event == "error"));
     }
 }

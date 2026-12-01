@@ -21939,7 +21939,7 @@ async fn external_stream_empty_finish_reason_drop_mid_stream_records_client_drop
         "{record:?}"
     );
     assert_eq!(record.error_type.as_deref(), Some("client_dropped"));
-    assert_eq!(record.output_tokens, 0);
+    assert!(record.output_tokens > 0);
 
     postgres.drop_test_schema().await.unwrap();
 }
@@ -22481,12 +22481,14 @@ async fn early_commit_does_not_replay_after_content_was_forwarded() {
     assert!(body.contains("partial-content"), "{body}");
     assert!(!body.contains("should-not-replay"), "{body}");
     assert!(!body.contains("mid-stream failure"));
-    // 提交内容后出错仍按原有语义以 error 事件结束，不计费。
+    // 提交内容后出错仍以 error 事件结束，按已交付内容计费。
     assert_eq!(events.last().unwrap().0, "error", "{body}");
     assert_eq!(backup.snapshot(), 0);
     let record = wait_for_usage_record(&recorder, request_id).await;
     assert_ne!(record.status, UsageRecordStatus::Success);
-    assert!(record.external_pool_billing.is_none());
+    assert!(record.external_pool_billing.is_some());
+    assert!(record.output_tokens > 0);
+    assert_eq!(record.billable_input_tokens, 0);
     postgres.drop_test_schema().await.unwrap();
 }
 
@@ -22633,7 +22635,7 @@ async fn external_stream_returns_client_model_instead_of_upstream_model() {
     assert_eq!(starts.len(), 1, "{body}");
     assert_eq!(starts[0]["message"]["model"], CLIENT_REQUESTED_MODEL);
     assert_eq!(starts[0]["message"]["id"], "msg_client_model_stream");
-    assert_eq!(starts[0]["message"]["usage"]["input_tokens"], 12);
+    assert_eq!(starts[0]["message"]["usage"]["input_tokens"], 0);
     // 用量记录保留上游实际返回的模型。
     let record = wait_for_usage_record(&recorder, "req_client_model_stream").await;
     assert_eq!(
@@ -23481,12 +23483,12 @@ async fn model_filter_rejected_bursts_have_no_capacity_io_or_cache_reload_fanout
 }
 
 #[test]
-fn empty_delivery_non_stream_overrides_cache_cost_and_thinking_usage() {
+fn delivered_thinking_refusal_charges_only_delivered_output() {
     let body = Bytes::from_static(br#"{"type":"message","content":[{"type":"thinking","thinking":"plan"},{"type":"text","text":" "}],"stop_reason":"refusal","usage":{"input_tokens":900,"cache_creation_input_tokens":100,"output_tokens":73}}"#);
     let processed = settle_external_non_stream_delivery(maybe_project_non_stream_usage(body, None));
     let value: serde_json::Value = serde_json::from_slice(&processed.body).unwrap();
     assert_eq!(value["usage"]["input_tokens"], 0);
-    assert_eq!(value["usage"]["output_tokens"], 0);
+    assert!(value["usage"]["output_tokens"].as_i64().unwrap() > 0);
     assert_eq!(value["usage"]["cache_creation_input_tokens"], 0);
     assert!(processed.usage_capture.raw.unwrap().input_tokens > 0);
 }

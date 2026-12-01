@@ -1584,6 +1584,7 @@ struct ExternalForwardResponse {
     outbound_model: Option<String>,
     outbound_body: Bytes,
     billing: Option<ExternalPoolBilling>,
+    empty_delivery: bool,
     downstream_stop_reason: Option<String>,
     stream_usage_capture: Option<Arc<SyncMutex<ExternalUsageCapture>>>,
     stream_usage_projection: Option<ExternalUsageProjectionContext>,
@@ -1917,6 +1918,7 @@ struct ExternalUsageCapture {
     delivery: crate::anthropic::response_delivery::Delivery,
     delivery_tracked: bool,
     enforce_delivery_billing: bool,
+    upstream_start_usage: Option<serde_json::Value>,
     request_input_tokens: Option<i32>,
     estimated_output_tokens: i32,
     downstream_stop_reason: Option<String>,
@@ -2000,6 +2002,9 @@ fn settle_external_sse_delivery(
             let mut state = capture.lock();
             state.delivery.observe_value(&value);
             state.delivery_tracked = true;
+            if value["type"] == "message_start" {
+                state.upstream_start_usage = value.pointer("/message/usage").cloned();
+            }
             let abnormal = state.stream_error_message.is_some()
                 || state.downstream_stop_reason.as_deref() == Some("refusal");
             if value["type"] == "error" && state.delivery.has_answer() {
@@ -7111,6 +7116,7 @@ impl ExternalPoolManager {
                         attempts.clone(),
                         forwarded.billing,
                         forwarded.downstream_stop_reason,
+                        forwarded.empty_delivery,
                     );
                     return ExternalPoolForwardOutcome::Response(forwarded.response);
                 }
@@ -8061,6 +8067,7 @@ impl ExternalPoolManager {
                 outbound_model,
                 outbound_body,
                 billing: None,
+                empty_delivery: false,
                 downstream_stop_reason: None,
                 stream_usage_capture: Some(stream_usage_capture),
                 stream_usage_projection,
@@ -8174,6 +8181,7 @@ impl ExternalPoolManager {
                 ));
             }
             let projected = settle_external_non_stream_delivery(projected);
+            let empty_delivery = !projected.usage_capture.delivery.has_answer();
             let downstream_stop_reason = projected.usage_capture.downstream_stop_reason.clone();
             let billing = external_pool_billing_from_capture(route, pool, projected.usage_capture);
             let mut builder = Response::builder().status(status);
@@ -8222,6 +8230,7 @@ impl ExternalPoolManager {
                 outbound_model,
                 outbound_body,
                 billing,
+                empty_delivery,
                 downstream_stop_reason,
                 stream_usage_capture: None,
                 stream_usage_projection: projection_context,
@@ -10126,6 +10135,7 @@ impl ExternalPoolManager {
         attempts: Vec<ExternalPoolAttempt>,
         billing: Option<ExternalPoolBilling>,
         downstream_stop_reason: Option<String>,
+        empty_delivery: bool,
     ) {
         self.reset_pool_auto_disable_failure_counts(pool.id);
         // 成功回灌：此前外部池只有失败信号靠 TTL 过期，成功请求对调度零反馈，
@@ -10140,9 +10150,16 @@ impl ExternalPoolManager {
             route,
             Some(pool),
             attempts,
-            UsageRecordStatus::Success,
-            None,
-            None,
+            if empty_delivery {
+                UsageRecordStatus::Error
+            } else {
+                UsageRecordStatus::Success
+            },
+            empty_delivery.then(|| "empty_response".to_string()),
+            empty_delivery.then(|| {
+                "response completed without delivered text, thinking, or valid tool content"
+                    .to_string()
+            }),
             None,
             UsageErrorDiagnostics::default(),
             billing,
@@ -10421,14 +10438,10 @@ impl ExternalPoolManager {
             // unavailable raw price with the shaped/billable estimate: that
             // would make the generic "original cost" field silently change
             // meaning.
-            original_cost_usd: if status == UsageRecordStatus::Success {
-                billing
-                    .as_ref()
-                    .map(|billing| billing.raw_cost_usd)
-                    .unwrap_or(estimated_cost_usd)
-            } else {
-                0.0
-            },
+            original_cost_usd: billing
+                .as_ref()
+                .map(|billing| billing.raw_cost_usd)
+                .unwrap_or(0.0),
             kiro_metering_usage: 0.0,
             pricing_available,
             pricing_model,
@@ -10811,6 +10824,9 @@ impl ExternalStreamUsageGuard {
             self.attempts.clone(),
             billing,
             downstream_stop_reason,
+            self.usage_capture
+                .as_ref()
+                .is_some_and(|capture| !capture.lock().delivery.has_answer()),
         );
         self.completed = true;
     }
@@ -16102,8 +16118,9 @@ fn drain_sse_events_for_downstream(
         {
             continue;
         }
-        match early_commit
-            .upstream_start_usage()
+        match capture
+            .and_then(|capture| capture.lock().upstream_start_usage.clone())
+            .or_else(|| early_commit.upstream_start_usage())
             .and_then(|start| early_commit::backfill_message_delta_usage(&processed, &start))
         {
             Some(backfilled) => out.extend(backfilled),

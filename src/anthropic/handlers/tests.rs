@@ -4423,6 +4423,10 @@ async fn handler_eventstream_fault_upstream(
                 ));
             }
             body.extend(eventstream_test_frame("metadataEvent", json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER","explanation":"fixture refusal"}}, "tokenUsage":{"uncachedInputTokens":1000,"outputTokens":900,"cacheWriteInputTokens":500}})));
+            body.extend(eventstream_test_frame(
+                "meteringEvent",
+                json!({"usage":0.42}),
+            ));
             handler_eventstream_bytes_response(body)
         }
         HandlerEventStreamFault::BlankFramesThenText => {
@@ -19234,11 +19238,19 @@ fn refusal_delivery_billing_end_to_end_stream_and_non_stream() {
                 assert_eq!(record.cache_creation_input_tokens, 0);
                 assert_eq!(record.cache_read_input_tokens, 0);
                 if partial {
+                    assert_eq!(record.status, UsageRecordStatus::Success);
                     assert_eq!(record.output_tokens, 1);
                 } else {
+                    assert_eq!(record.status, UsageRecordStatus::Error);
+                    assert_eq!(record.error_type.as_deref(), Some("empty_response"));
                     assert_eq!(record.output_tokens, 0);
                     assert_eq!(record.estimated_cost_usd, 0.0);
                 }
+                assert!(record.raw_usage.as_ref().unwrap().output_tokens > 0);
+                if record.pricing_available {
+                    assert!(record.original_cost_usd > 0.0);
+                }
+                assert!((record.kiro_metering_usage - 0.42).abs() < 1e-6);
             }
         }
     });

@@ -37,6 +37,10 @@ impl Delivery {
                     let block = &d["content_block"];
                     match block["type"].as_str() {
                         Some("text") => self.text(block["text"].as_str().unwrap_or("")),
+                        Some("thinking") => self.text(block["thinking"].as_str().unwrap_or("")),
+                        Some("redacted_thinking") => {
+                            self.text(block["data"].as_str().unwrap_or(""))
+                        }
                         Some("tool_use" | "server_tool_use") => {
                             self.pending_tools.insert(
                                 index,
@@ -62,6 +66,9 @@ impl Delivery {
                 }
                 "content_block_delta" => match d["delta"]["type"].as_str() {
                     Some("text_delta") => self.text(d["delta"]["text"].as_str().unwrap_or("")),
+                    Some("thinking_delta") => {
+                        self.text(d["delta"]["thinking"].as_str().unwrap_or(""))
+                    }
                     Some("input_json_delta") => {
                         if let Some((chars, input, valid)) = self.pending_tools.get_mut(&index) {
                             let part = d["delta"]["partial_json"].as_str().unwrap_or("");
@@ -106,6 +113,8 @@ impl Delivery {
         for block in content {
             match block["type"].as_str() {
                 Some("text" | "output_text") => delivery.text(block["text"].as_str().unwrap_or("")),
+                Some("thinking") => delivery.text(block["thinking"].as_str().unwrap_or("")),
+                Some("redacted_thinking") => delivery.text(block["data"].as_str().unwrap_or("")),
                 Some(
                     "tool_use"
                     | "server_tool_use"
@@ -139,6 +148,11 @@ impl Delivery {
                 {
                     if let Some(text) = source.get("content").and_then(Value::as_str) {
                         self.text(text);
+                    }
+                    for field in ["reasoning_content", "reasoning"] {
+                        if let Some(text) = source.get(field).and_then(Value::as_str) {
+                            self.text(text);
+                        }
                     }
                     if let Some(calls) = source.get("tool_calls").and_then(Value::as_array) {
                         for call in calls {
@@ -264,13 +278,19 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn thinking_and_placeholder_are_not_answers() {
+    fn delivered_thinking_is_billable_but_omitted_thinking_and_placeholders_are_not() {
         let d = Delivery::from_content(&[
             json!({"type":"thinking","thinking":"plan"}),
             json!({"type":"text","text":" "}),
         ]);
-        assert!(!d.has_answer());
-        assert_eq!(d.partial_usage().output_tokens, 0);
+        assert!(d.has_answer());
+        assert!(d.partial_usage().output_tokens > 0);
+        let omitted = Delivery::from_content(&[
+            json!({"type":"thinking","thinking":"","signature":"signed"}),
+            json!({"type":"text","text":" "}),
+        ]);
+        assert!(!omitted.has_answer());
+        assert_eq!(omitted.partial_usage().output_tokens, 0);
     }
 
     #[test]
@@ -322,7 +342,7 @@ mod billing_regressions {
     use serde_json::json;
 
     #[test]
-    fn settlement_is_chunk_invariant_and_ignores_thinking_tokens() {
+    fn settlement_is_chunk_invariant() {
         let mut split = Delivery::default();
         for part in ["ab", "cd", "中文"] {
             split.observe_value(&json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":part}}));

@@ -4,7 +4,7 @@
       "mode": "empty",
       "stream": false,
       "status": 200,
-      "requestId": "req_01hxZKvtSLsSvufynjybdP3N",
+      "requestId": "req_01Kt2oF3a2iNRSMo2KYyXRzm",
       "usage": {
         "cache_creation_input_tokens": 0,
         "cache_read_input_tokens": 0,
@@ -15,10 +15,38 @@
       }
     },
     {
+      "mode": "omitted",
+      "stream": false,
+      "status": 200,
+      "requestId": "req_019uFWjCPeFGHiFaMS25wk1h",
+      "usage": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "output_tokens_details": null,
+        "server_tool_use": null
+      }
+    },
+    {
+      "mode": "thinking",
+      "stream": false,
+      "status": 200,
+      "requestId": "req_01KARvGAj4NtWrTxkHimydD3",
+      "usage": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 0,
+        "output_tokens": 6,
+        "output_tokens_details": null,
+        "server_tool_use": null
+      }
+    },
+    {
       "mode": "partial",
       "stream": false,
       "status": 200,
-      "requestId": "req_01sjjudDtZgw8wvFFzLTzdZM",
+      "requestId": "req_01CP1FMYEqdxcDhAQcxPzbkk",
       "usage": {
         "cache_creation_input_tokens": 0,
         "cache_read_input_tokens": 0,
@@ -32,7 +60,7 @@
       "mode": "normal",
       "stream": false,
       "status": 200,
-      "requestId": "req_01A6cJacVF3TTXpbN45uocN4",
+      "requestId": "req_01ers4o4RpX5pgw5doRJrG22",
       "usage": {
         "input_tokens": 900,
         "cache_creation_input_tokens": 100,
@@ -44,7 +72,7 @@
       "mode": "empty",
       "stream": true,
       "status": 200,
-      "requestId": "req_01KVCjkTk71uFs7dGVqrh4De",
+      "requestId": "req_01vPm9ghmXo5TtSAKrXUoU96",
       "usage": {
         "cache_creation_input_tokens": 0,
         "cache_read_input_tokens": 0,
@@ -55,10 +83,38 @@
       }
     },
     {
+      "mode": "omitted",
+      "stream": true,
+      "status": 200,
+      "requestId": "req_01aTYGCsGBEdvLaW4Ej6GET9",
+      "usage": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "output_tokens_details": null,
+        "server_tool_use": null
+      }
+    },
+    {
+      "mode": "thinking",
+      "stream": true,
+      "status": 200,
+      "requestId": "req_01mRxXLNcxjwdgCWJopHR7jU",
+      "usage": {
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "input_tokens": 0,
+        "output_tokens": 6,
+        "output_tokens_details": null,
+        "server_tool_use": null
+      }
+    },
+    {
       "mode": "partial",
       "stream": true,
       "status": 200,
-      "requestId": "req_01hKd6thHapBVXJAye3N5AN4",
+      "requestId": "req_01HSYxS3iMT81N1456UPSHno",
       "usage": {
         "cache_creation_input_tokens": 0,
         "cache_read_input_tokens": 0,
@@ -72,7 +128,7 @@
       "mode": "normal",
       "stream": true,
       "status": 200,
-      "requestId": "req_01XQn9SnPJ9viKjKCHEBWCnd",
+      "requestId": "req_01xV3gg9nQ3PnoerxebncDTC",
       "usage": {
         "input_tokens": 900,
         "cache_creation_input_tokens": 100,
@@ -85,7 +141,7 @@
     {
       "mode": "normal",
       "returncode": 0,
-      "durationMs": 9996,
+      "durationMs": 347,
       "resultTypes": [
         "success"
       ],
@@ -119,7 +175,7 @@
     {
       "mode": "empty",
       "returncode": 1,
-      "durationMs": 12531,
+      "durationMs": 298,
       "resultTypes": [
         "success"
       ],
@@ -151,9 +207,43 @@
       "safeguardsVisible": false
     },
     {
+      "mode": "thinking",
+      "returncode": 1,
+      "durationMs": 352,
+      "resultTypes": [
+        "success"
+      ],
+      "resultUsage": [
+        {
+          "input_tokens": 0,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "output_tokens": 6,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 0,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "",
+          "iterations": [],
+          "speed": "standard"
+        }
+      ],
+      "hasNormalAnswer": false,
+      "hasPartialAnswer": false,
+      "safeguardsVisible": false
+    },
+    {
       "mode": "partial",
       "returncode": 1,
-      "durationMs": 12801,
+      "durationMs": 337,
       "resultTypes": [
         "success"
       ],
@@ -189,13 +279,7 @@
     "requests": 12,
     "passed": 12,
     "concurrency": 2,
-    "durationMs": 350
+    "durationMs": 117
   },
-  "success": true,
-  "initialBurst": {
-    "concurrency": 8,
-    "result": "existing ingress 429; not counted as pass"
-  },
-  "upstream": "controlled local HTTP fixture; real Claude CLI 2.1.280",
-  "binarySha256": "04508b464ccfc82f8cc7585a9135c881c2f7a29ba68e1cb1bc0b8c16d9fc91ab"
+  "success": true
 }

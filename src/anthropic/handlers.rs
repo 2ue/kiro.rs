@@ -5113,6 +5113,14 @@ impl CredentialUsageContext {
 
     fn record_success_from_stream(&self, ctx: &StreamContext) {
         *self.request.billing_override.lock() = ctx.final_reported_usage();
+        *self.request.delivered.lock() = ctx.delivered_content();
+        if ctx.has_partial_delivery() {
+            self.request
+                .error_metadata
+                .lock()
+                .get_or_insert_with(|| json!({}))["deliveryBilling"] =
+                json!({"partialDelivery": true});
+        }
         let Some(usage) = ctx.final_usage() else {
             return;
         };
@@ -5568,7 +5576,22 @@ impl CredentialUsageContext {
         kiro_metering_usage: Option<f64>,
     ) {
         let delivery = self.request.delivered.lock().clone();
-        let standard_usage = self.request.billing_override.lock().unwrap_or_else(|| {
+        let billing_override = *self.request.billing_override.lock();
+        let empty_delivery = billing_override.is_some() && !delivery.has_answer();
+        let empty_success = status == UsageRecordStatus::Success && empty_delivery;
+        let status = if empty_success {
+            UsageRecordStatus::Error
+        } else {
+            status
+        };
+        let error_type = error_type.or_else(|| empty_success.then(|| "empty_response".to_string()));
+        let error_message = error_message.or_else(|| {
+            empty_success.then(|| {
+                "response completed without delivered text, thinking, or valid tool content"
+                    .to_string()
+            })
+        });
+        let standard_usage = billing_override.unwrap_or_else(|| {
             if status != UsageRecordStatus::Success && delivery.has_answer() {
                 delivery.partial_usage()
             } else {
@@ -15109,9 +15132,17 @@ async fn handle_non_stream_request(
         usage_source,
         raw_usage,
     );
-    let reported_usage = super::response_delivery::Delivery::from_content(&content)
-        .settle(reported_usage, content_filter_refusal.is_some());
+    let delivery = super::response_delivery::Delivery::from_content(&content);
+    let reported_usage = delivery.settle(reported_usage, content_filter_refusal.is_some());
+    *credential_usage.request.delivered.lock() = delivery;
     *credential_usage.request.billing_override.lock() = Some(reported_usage);
+    if content_filter_refusal.is_some() && reported_usage.output_tokens > 0 {
+        credential_usage
+            .request
+            .error_metadata
+            .lock()
+            .get_or_insert_with(|| json!({}))["deliveryBilling"] = json!({"partialDelivery": true});
+    }
 
     credential_usage
         .request

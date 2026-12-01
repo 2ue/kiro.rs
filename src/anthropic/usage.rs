@@ -678,6 +678,65 @@ pub struct UsageRecord {
     pub payload_guard_report: Option<serde_json::Value>,
 }
 
+impl UsageRecord {
+    pub(crate) fn billable_kiro_metering_usage(&self) -> f64 {
+        self.error_metadata
+            .as_ref()
+            .and_then(|metadata| metadata.pointer("/deliveryBilling/billableKiroMeteringUsage"))
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite() && *value >= 0.0)
+            .unwrap_or(self.kiro_metering_usage)
+    }
+
+    fn settle_key_credits(&mut self) {
+        let raw = self.kiro_metering_usage;
+        if !raw.is_finite() || raw <= 0.0 {
+            return;
+        }
+        let delivered_tokens = i64::from(self.compat_input_tokens.max(0))
+            + i64::from(self.cache_read_input_tokens.max(0))
+            + i64::from(self.cache_creation_input_tokens.max(0))
+            + i64::from(self.output_tokens.max(0));
+        let credits = if delivered_tokens == 0 {
+            0.0
+        } else if self.status == UsageRecordStatus::Success
+            && !self.error_metadata.as_ref().is_some_and(|metadata| {
+                metadata
+                    .pointer("/deliveryBilling/partialDelivery")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+            })
+        {
+            raw
+        } else if self.original_cost_usd.is_finite() && self.original_cost_usd > 0.0 {
+            raw * (self.estimated_cost_usd / self.original_cost_usd).clamp(0.0, 1.0)
+        } else {
+            let raw_tokens = self.raw_usage.as_ref().map(|usage| {
+                i64::from(usage.input_tokens.max(0))
+                    + i64::from(usage.cache_read_input_tokens.max(0))
+                    + i64::from(usage.cache_creation_input_tokens.max(0))
+                    + i64::from(usage.output_tokens.max(0))
+            });
+            raw * raw_tokens
+                .filter(|tokens| *tokens > 0)
+                .map(|tokens| (delivered_tokens as f64 / tokens as f64).clamp(0.0, 1.0))
+                .unwrap_or(0.0)
+        };
+        let metadata = self
+            .error_metadata
+            .get_or_insert_with(|| serde_json::json!({}));
+        if !metadata.is_object() {
+            *metadata = serde_json::json!({});
+        }
+        if !metadata["deliveryBilling"].is_object() {
+            metadata["deliveryBilling"] = serde_json::json!({});
+        }
+        metadata["deliveryBilling"]["billableKiroMeteringUsage"] =
+            serde_json::json!(if credits.is_finite() { credits } else { 0.0 });
+        metadata["deliveryBilling"]["rawKiroMeteringUsage"] = serde_json::json!(raw);
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RequestRejectionUsageContext {
     pub model: Option<String>,
@@ -2450,6 +2509,12 @@ fn normalize_error_diagnostics(mut record: UsageRecord) -> UsageRecord {
         return record;
     }
 
+    let partial_delivery = record.error_metadata.as_ref().is_some_and(|metadata| {
+        metadata
+            .pointer("/deliveryBilling/partialDelivery")
+            .and_then(Value::as_bool)
+            == Some(true)
+    });
     let (error_message, message_truncated) =
         truncate_error_text(record.error_message.take(), ERROR_DIAGNOSTIC_MAX_TEXT_BYTES);
     let (error_detail, detail_truncated) =
@@ -2468,6 +2533,18 @@ fn normalize_error_diagnostics(mut record: UsageRecord) -> UsageRecord {
         public_message_truncated,
         ERROR_DIAGNOSTIC_MAX_METADATA_BYTES,
     );
+    if partial_delivery {
+        let metadata = record
+            .error_metadata
+            .get_or_insert_with(|| serde_json::json!({}));
+        if !metadata.is_object() {
+            *metadata = serde_json::json!({});
+        }
+        if !metadata["deliveryBilling"].is_object() {
+            metadata["deliveryBilling"] = serde_json::json!({});
+        }
+        metadata["deliveryBilling"]["partialDelivery"] = Value::Bool(true);
+    }
     record.raw_upstream_error = record
         .raw_upstream_error
         .take()
@@ -2863,7 +2940,7 @@ impl UsageRecorder {
             key_id.to_string(),
             KeyUsageDelta {
                 cost_usd: record.estimated_cost_usd,
-                credits: record.kiro_metering_usage,
+                credits: record.billable_kiro_metering_usage(),
                 tokens: tokens as f64,
             },
         );
@@ -2878,7 +2955,8 @@ impl UsageRecorder {
             }
             return UsageRecordOutcome::RejectedShuttingDown;
         }
-        let record = normalize_error_diagnostics(record);
+        let mut record = normalize_error_diagnostics(record);
+        record.settle_key_credits();
         crate::diagnostics::capture::record("request_summary", Some(&record.id), || {
             serde_json::to_value(&record).unwrap_or(Value::Null)
         });
@@ -4949,6 +5027,85 @@ mod tests {
 
     fn record(id: &str, cache_read: i32, source: UsageSource) -> UsageRecord {
         record_with_time(id, cache_read, source, Utc::now().to_rfc3339())
+    }
+
+    #[test]
+    fn delivery_billing_key_credits_preserve_raw_and_settle_empty_partial_and_normal() {
+        for round in 0..5 {
+            let mut usage = record("credit-settlement", 0, UsageSource::UpstreamMetadata);
+            usage.kiro_metering_usage = 2.0;
+            assert_eq!(
+                usage.billable_kiro_metering_usage(),
+                2.0,
+                "legacy round {round}"
+            );
+            usage.status = UsageRecordStatus::Error;
+            usage.compat_input_tokens = 0;
+            usage.cache_creation_input_tokens = 0;
+            usage.output_tokens = 0;
+            usage.original_cost_usd = 1.0;
+            usage.estimated_cost_usd = 0.0;
+            usage.settle_key_credits();
+            assert_eq!(
+                usage.billable_kiro_metering_usage(),
+                0.0,
+                "empty round {round}"
+            );
+            assert_eq!(usage.kiro_metering_usage, 2.0);
+
+            usage.output_tokens = 10;
+            usage.estimated_cost_usd = 0.25;
+            usage.settle_key_credits();
+            assert_eq!(
+                usage.billable_kiro_metering_usage(),
+                0.5,
+                "partial round {round}"
+            );
+            let persisted = serde_json::to_value(&usage).unwrap();
+            let restored: UsageRecord = serde_json::from_value(persisted).unwrap();
+            assert_eq!(restored.billable_kiro_metering_usage(), 0.5);
+            assert_eq!(restored.kiro_metering_usage, 2.0);
+
+            usage.status = UsageRecordStatus::Success;
+            usage.settle_key_credits();
+            assert_eq!(
+                usage.billable_kiro_metering_usage(),
+                2.0,
+                "normal round {round}"
+            );
+            usage.error_metadata.as_mut().unwrap()["deliveryBilling"]["partialDelivery"] =
+                json!(true);
+            usage.settle_key_credits();
+            assert_eq!(
+                usage.billable_kiro_metering_usage(),
+                0.5,
+                "partial refusal round {round}"
+            );
+            assert_eq!(
+                usage.error_metadata.as_ref().unwrap()["deliveryBilling"]["partialDelivery"],
+                true
+            );
+        }
+    }
+
+    #[test]
+    fn delivery_billing_key_credits_unpriced_partial_uses_raw_tokens() {
+        let mut usage = record("unpriced-partial", 0, UsageSource::UpstreamMetadata);
+        usage.status = UsageRecordStatus::StreamError;
+        usage.kiro_metering_usage = 2.0;
+        usage.compat_input_tokens = 0;
+        usage.cache_creation_input_tokens = 0;
+        usage.output_tokens = 10;
+        usage.original_cost_usd = 0.0;
+        usage.estimated_cost_usd = 0.0;
+        usage.raw_usage = Some(ExternalPoolUsageSnapshot {
+            input_tokens: 50,
+            output_tokens: 50,
+            ..ExternalPoolUsageSnapshot::default()
+        });
+        usage.settle_key_credits();
+        assert!((usage.billable_kiro_metering_usage() - 0.2).abs() < 1e-12);
+        assert_eq!(usage.kiro_metering_usage, 2.0);
     }
 
     #[test]
