@@ -19,6 +19,7 @@ Authority:
 1. [Roadmap](roadmap.md)
 2. [Implementation status](implementation-status.md)
 3. Topics:
+   - [拒答账号保护与模型目录复核](topics/refusal-account-health.md)
    - [本地重试健康交接与共享等待预算](topics/local-retry-health-handoff.md)
    - [外部池与本地凭证调度](topics/external-pool-local-first-scheduler.md)
    - [本地账号与外部池路由并发场景](topics/local-external-route-concurrency-scenarios-20260925.md)
@@ -33,6 +34,7 @@ Authority:
    - [质量感知调度总览](topics/quality-aware-scheduling-summary.md)
    - [质量感知调度测试矩阵](topics/quality-aware-scheduling-test-matrix.md)
    - [Thinking signature 协议安全](topics/thinking-signature-protocol-safety.md)
+   - [库存推池后的可见性与进度](topics/inventory-push-visibility-and-progress.md)
    - [历史 thinking 与 safeguards 协议修复](../../../analysis/safeguards-thinking-history-protocol-20261201.md)
    - [空回按场景恢复策略](topics/empty-response-recovery-policy.md)
    - [空回计费紧急修复](../../../analysis/empty-response-billing-hotfix-20261201.md)

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { readInventoryProgress } from '../src/lib/inventory-progress.ts'
+import { combineInventoryPushProgress, readInventoryProgress } from '../src/lib/inventory-progress.ts'
 
 const stream = (chunks: Uint8Array[]) => new ReadableStream<Uint8Array>({ start(controller) { for (const chunk of chunks) controller.enqueue(chunk); controller.close() } })
 const bytes = (text: string) => new TextEncoder().encode(text)
@@ -34,4 +34,20 @@ test('progress arrives while an individual account is still running', async () =
   const result = readInventoryProgress(body, value => received.push(value.currentIndex!))
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(received, [1]); release(); assert.deepEqual(await result, { total: 2 })
+})
+
+test('push progress continues across batches without hiding failed accounts', () => {
+  const previous = { completed: 20, success: 17, skipped: 1, failed: 2 }
+  const combined = combineInventoryPushProgress(25, previous, {
+    total: 5, completed: 2, success: 1, skipped: 0, failed: 1, currentIndex: 3, phase: 'pushing',
+  })
+  assert.deepEqual(combined, {
+    total: 25, completed: 22, success: 18, skipped: 1, failed: 3, currentIndex: 23, phase: 'pushing',
+  })
+  const finished = combineInventoryPushProgress(25, previous, {
+    total: 5, completed: 5, success: 4, skipped: 0, failed: 1, currentIndex: null, phase: 'pushing',
+  })
+  assert.equal(finished.completed, 25)
+  assert.equal(finished.currentIndex, null)
+  assert.equal(finished.success + finished.skipped + finished.failed, finished.completed)
 })

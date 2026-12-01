@@ -63,10 +63,35 @@ where
 pub struct KiroAvailableModelsResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_model: Option<KiroAvailableModel>,
-    #[serde(default, deserialize_with = "null_as_empty_vec")]
     pub models: Vec<KiroAvailableModel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_token: Option<String>,
+}
+
+impl KiroAvailableModelsResponse {
+    pub(crate) fn parse_complete_page(body: &str) -> anyhow::Result<Self> {
+        let value: serde_json::Value = serde_json::from_str(body)?;
+        let models = value
+            .get("models")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| anyhow::anyhow!("model catalog models must be an explicit array"))?;
+        for model in models {
+            let id = model
+                .get("modelId")
+                .or_else(|| model.get("id"))
+                .and_then(serde_json::Value::as_str)
+                .filter(|id| !id.trim().is_empty())
+                .ok_or_else(|| anyhow::anyhow!("model catalog item has no modelId"))?;
+            if id.chars().any(char::is_whitespace)
+                || !id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_.:/".contains(&byte))
+            {
+                anyhow::bail!("model catalog item has an invalid modelId");
+            }
+        }
+        serde_json::from_value(value).map_err(Into::into)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -121,6 +146,35 @@ pub struct KiroModelPromptCaching {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complete_catalog_pages_distinguish_explicit_empty_from_invalid_lists() {
+        for body in [
+            r#"{}"#,
+            r#"{"models":null}"#,
+            r#"{"models":{}}"#,
+            r#"{"models":[null]}"#,
+            r#"{"models":[{"modelId":""}]}"#,
+            r#"{"models":[{"modelId":"not a model"}]}"#,
+        ] {
+            assert!(
+                KiroAvailableModelsResponse::parse_complete_page(body).is_err(),
+                "{body}"
+            );
+        }
+        assert!(
+            KiroAvailableModelsResponse::parse_complete_page(r#"{"models":[],"nextToken":null}"#)
+                .unwrap()
+                .models
+                .is_empty()
+        );
+        assert!(
+            KiroAvailableModelsResponse::parse_complete_page(
+                r#"{"models":[{"modelId":"claude-sonnet-4.6","supportedInputTypes":null}]}"#
+            )
+            .is_ok()
+        );
+    }
 
     #[test]
     fn deserializes_null_list_fields_returned_for_new_client_versions() {

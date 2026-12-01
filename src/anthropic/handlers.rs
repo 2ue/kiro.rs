@@ -13491,6 +13491,11 @@ fn create_sse_stream(
                                                 if let Event::Metadata(metadata) = &event
                                                     && metadata.content_filter_refusal().is_some()
                                                 {
+                                                    state.completion.report_refusal(
+                                                        &state.usage_guard.context().request.request_id,
+                                                        json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
+                                                        metadata.model_access_restricted(),
+                                                    );
                                                     state.usage_guard.context().request.merge_error_metadata(Some(json!({ "upstreamRefusal": metadata })));
                                                 }
                                                 let mut sse_events =
@@ -15252,6 +15257,11 @@ async fn handle_non_stream_request(
                 credential_usage
                     .request
                     .merge_error_metadata(Some(json!({ "upstreamRefusal": metadata })));
+                completion.report_refusal(
+                    &credential_usage.request.request_id,
+                    json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
+                    metadata.model_access_restricted(),
+                );
             }
         }
         let (attempt_raw_usage, attempt_metering) = non_stream_raw_failure_usage(&upstream_events);
@@ -15923,6 +15933,11 @@ async fn handle_non_stream_request(
             Event::Metadata(metadata) => {
                 saw_upstream_metadata = true;
                 if let Some(refusal) = metadata.content_filter_refusal() {
+                    completion.report_refusal(
+                        &credential_usage.request.request_id,
+                        json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
+                        metadata.model_access_restricted(),
+                    );
                     tracing::warn!(refusal = %refusal, "非流式响应上游内容过滤拒答，按 stop_reason=refusal 结束");
                     stop_reason = super::stream::REFUSAL_STOP_REASON.to_string();
                     saw_meaningful_upstream_response = true;

@@ -5,7 +5,23 @@ export interface InventoryProgress {
   skipped: number
   failed: number
   currentIndex?: number | null
-  phase: 'importing' | 'moving' | 'checking'
+  phase: 'importing' | 'moving' | 'checking' | 'pushing'
+}
+
+export function combineInventoryPushProgress(
+  total: number,
+  previous: Pick<InventoryProgress, 'completed' | 'success' | 'skipped' | 'failed'>,
+  current: InventoryProgress,
+): InventoryProgress {
+  return {
+    total,
+    completed: previous.completed + current.completed,
+    success: previous.success + current.success,
+    skipped: previous.skipped + current.skipped,
+    failed: previous.failed + current.failed,
+    currentIndex: current.currentIndex == null ? null : previous.completed + current.currentIndex,
+    phase: 'pushing',
+  }
 }
 
 type ProgressEvent<T> =

@@ -17604,3 +17604,91 @@ fn empty_response_hard_exclusion_precedes_fast_priority_and_sticky_and_never_rel
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn model_access_review_catalog_fences_missing_models_and_stale_admin_resets() {
+    run_isolated_postgres_fixture(|store| async move {
+        let credential = store
+            .insert_credential(&api_key_credential("model-access-review-cas"))
+            .await
+            .unwrap();
+        let id = credential.id.unwrap();
+        let manager = MultiTokenManager::new_with_stores(
+            Config::default(),
+            vec![credential],
+            None,
+            None,
+            false,
+            Some(store.clone()),
+            None,
+        )
+        .unwrap();
+        let review = manager.model_access_review_snapshot(id).unwrap();
+        assert!(
+            manager
+                .apply_model_access_review(review, vec!["claude-sonnet-4.6".to_string()])
+                .await
+                .unwrap()
+        );
+        assert!(
+            !manager.entries.lock()[0]
+                .credentials
+                .supports_model(&[Some("claude-opus-4.8")])
+        );
+        let review = manager.model_access_review_snapshot(id).unwrap();
+        manager.set_disabled(id, false).unwrap();
+        assert!(
+            manager.entries.lock()[0]
+                .credentials
+                .verified_model_catalog
+                .is_none()
+        );
+        assert!(
+            !manager
+                .apply_model_access_review(review, Vec::new())
+                .await
+                .unwrap()
+        );
+        assert!(!manager.entries.lock()[0].disabled);
+        let persisted = store.load_credential(id).await.unwrap().unwrap();
+        assert_eq!(
+            manager.entries.lock()[0].credentials.storage_revision,
+            persisted.storage_revision,
+            "enabling and clearing verified catalog must apply the same authoritative revision"
+        );
+
+        let review = manager.model_access_review_snapshot(id).unwrap();
+        assert!(
+            manager
+                .apply_model_access_review(review, vec!["unrecognized.provider/novel".to_string()])
+                .await
+                .is_err()
+        );
+        assert!(!manager.entries.lock()[0].disabled);
+        let review = manager.model_access_review_snapshot(id).unwrap();
+        assert!(
+            manager
+                .apply_model_access_review(review, vec!["qwen3-coder".to_string()])
+                .await
+                .unwrap()
+        );
+        {
+            let entries = manager.entries.lock();
+            assert!(entries[0].disabled);
+            assert_eq!(
+                entries[0].disabled_reason,
+                Some(DisabledReason::NoClaudeModels)
+            );
+        }
+        assert!(manager.auto_heal_candidate_ids().is_none());
+        manager.set_disabled(id, false).unwrap();
+        assert!(
+            manager.entries.lock()[0]
+                .credentials
+                .verified_model_catalog
+                .is_none()
+        );
+        assert!(!manager.entries.lock()[0].disabled);
+    })
+    .await;
+}

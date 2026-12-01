@@ -1,6 +1,6 @@
-import type { InventoryProgress } from '@/lib/inventory-progress'
+import { combineInventoryPushProgress, type InventoryProgress } from '@/lib/inventory-progress'
 import { InventoryProgressPanel } from './inventory-progress'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Download, FileUp, Pencil, Trash2, X } from 'lucide-react'
 import { toast } from 'sonner'
 import { Badge, Button, Checkbox, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Textarea } from '@/components/ui'
@@ -276,7 +276,9 @@ export function InventoryPushModal({ open, ids, items, onClose, onDone }: {
   const [restoreOrigin, setRestoreOrigin] = useState(true)
   const [result, setResult] = useState<InventoryActionResponse | null>(null)
   const [error, setError] = useState('')
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
+  const [progress, setProgress] = useState<InventoryProgress | null>(null)
+  const [running, setRunning] = useState(false)
+  const submitting = useRef(false)
   const proxyResources = useProxyResources()
   const proxies = (proxyResources.data?.resources || []).filter((resource) => resource.enabled)
   const push = usePushInventory()
@@ -290,51 +292,74 @@ export function InventoryPushModal({ open, ids, items, onClose, onDone }: {
   }, [open])
 
   const submit = async () => {
+    if (submitting.current) return
     setError('')
     const proxyError = validateProxyAssignment(defaults)
     if (proxyError) { setError(proxyError); return }
     const importDefaults = parameterDefaultsToImportDefaults(defaults)
     const rotation = importDefaults.proxyResourceIds ?? []
     const pushed: InventoryActionItem[] = []
-    setProgress({ done: 0, total: ids.length })
+    let settled = { completed: 0, success: 0, skipped: 0, failed: 0 }
+    let interrupted = false
+    submitting.current = true
+    setRunning(true)
+    setProgress({ total: ids.length, completed: 0, success: 0, skipped: 0, failed: 0, currentIndex: 1, phase: 'pushing' })
     try {
       for (let start = 0; start < ids.length; start += PUSH_CHUNK) {
         // Each request rotates from its first account: continue where the last chunk stopped.
         const offset = rotation.length ? start % rotation.length : 0
-        const response = await push.mutateAsync({
+        const previous = settled
+        const response = await push.mutateAsync({ payload: {
           ids: ids.slice(start, start + PUSH_CHUNK),
           defaults: rotation.length
             ? { ...importDefaults, proxyResourceIds: [...rotation.slice(offset), ...rotation.slice(0, offset)] }
             : importDefaults,
           autoDiscoverSupportedModels: autoDiscover,
           restoreOriginSettings: restoreOrigin,
-        })
+        }, onProgress: (current) => setProgress(combineInventoryPushProgress(ids.length, previous, current)) })
         pushed.push(...response.items)
-        setProgress({ done: Math.min(start + PUSH_CHUNK, ids.length), total: ids.length })
+        settled = {
+          completed: settled.completed + response.items.length,
+          success: settled.success + response.succeeded,
+          skipped: settled.skipped + (response.deferred ?? 0),
+          failed: settled.failed + response.failed,
+        }
+        setProgress({
+          total: ids.length,
+          ...settled,
+          currentIndex: null,
+          phase: 'pushing',
+        })
       }
     } catch (e) {
+      interrupted = true
       setError(`${pushed.length > 0 ? `已处理 ${pushed.length} 个后中断：` : ''}${extractErrorMessage(e)}`)
+    } finally {
+      submitting.current = false
+      setRunning(false)
+      onDone()
     }
-    if (pushed.length === 0) { setProgress(null); return }
-    const succeeded = pushed.filter((item) => item.ok).length
-    setResult({ total: pushed.length, succeeded, failed: pushed.length - succeeded, items: pushed })
-    if (succeeded === pushed.length) toast.success(`已推送 ${succeeded} 个账号到账号池`)
-    else toast.warning(`推送成功 ${succeeded}，失败 ${pushed.length - succeeded}`)
-    onDone()
+    if (pushed.length === 0 && !interrupted) return
+    const succeeded = settled.success
+    setResult({ total: pushed.length, succeeded, failed: settled.failed, deferred: settled.skipped, items: pushed })
+    if (interrupted) toast.warning(`推送中断，已确认成功 ${succeeded} 个，请刷新库存核对其余账号`)
+    else if (succeeded === pushed.length) toast.success(`已推送 ${succeeded} 个账号到账号池`)
+    else toast.warning(`推送成功 ${succeeded}，失败 ${settled.failed}${settled.skipped ? `，暂缓 ${settled.skipped}` : ''}`)
   }
 
   return (
     <ModalShell
       open={open}
-      onClose={onClose}
+      onClose={() => { if (!running) onClose() }}
       title={`推送 ${ids.length} 个账号到账号池`}
-      description="推送后账号由账号池接管：账号池负责续期和调度，库存只保留记录并显示账号池里的状态。"
+      description="推送成功后账号由账号池负责续期和调度，并从库存列表移除；推送失败的账号留在库存。"
       width="max-w-5xl"
+      pinned={<InventoryProgressPanel progress={progress} running={running} />}
       footer={result ? <Button onClick={onClose}>完成</Button> : (
         <>
-          <Button variant="outline" onClick={onClose} disabled={push.isPending}>取消</Button>
-          <Button onClick={() => void submit()} disabled={push.isPending || ids.length === 0}>
-            {push.isPending ? `推送中… ${progress ? `${progress.done}/${progress.total}` : ''}` : '推送到账号池'}
+          <Button variant="outline" onClick={onClose} disabled={running}>取消</Button>
+          <Button onClick={() => void submit()} disabled={running || ids.length === 0}>
+            {running ? '推送中…' : '推送到账号池'}
           </Button>
         </>
       )}
@@ -346,13 +371,13 @@ export function InventoryPushModal({ open, ids, items, onClose, onDone }: {
             return (
               <div key={item.id} className="flex items-start justify-between gap-3 px-3 py-2">
                 <span className="min-w-0 truncate">库存 #{item.id} {account?.email || ''}</span>
-                <span className={item.ok ? 'text-success' : 'text-destructive'}>{item.ok ? `已入池 #${item.credentialId}` : item.message}</span>
+                <span className={item.ok ? 'text-success' : 'text-destructive'}>{item.ok ? `推送成功 · 账号 #${item.credentialId}` : item.message}</span>
               </div>
             )
           })}
         </div>
       ) : (
-        <div className="space-y-4 text-sm">
+        <fieldset disabled={running} className="space-y-4 text-sm">
           <Callout tone="info">
             {partial && `已加载 ${items.length} / ${ids.length} 个账号的信息，下面的统计只含已加载的部分。`}
             {keepsProxy.length > 0 && `${keepsProxy.length} 个账号保留原来的代理（代理仍可用）。`}
@@ -381,9 +406,9 @@ export function InventoryPushModal({ open, ids, items, onClose, onDone }: {
               <span>自动发现模型限制（API Key 账号）</span>
             </label>
           </FormSection>
-          {error && <Callout tone="error">{error}</Callout>}
-        </div>
+        </fieldset>
       )}
+      {error && <Callout tone="error">{error}</Callout>}
     </ModalShell>
   )
 }
@@ -675,7 +700,7 @@ function GroupRow({ group }: { group: InventoryGroupItem & { name: string } }) {
         <span className="min-w-0 truncate font-medium" title={group.name}>{group.name}</span>
       )}
       <div className="flex shrink-0 items-center gap-1">
-        <span className="tabular-nums text-muted-foreground">在库 {group.stored} · 已入池 {group.pushed}{group.invalid ? ` · 失效 ${group.invalid}` : ''}</span>
+        <span className="tabular-nums text-muted-foreground">在库 {group.stored}{group.pushing ? ` · 推送中 ${group.pushing}` : ''}{group.invalid ? ` · 失效 ${group.invalid}` : ''}</span>
         {editing ? (
           <>
             <Button variant="ghost" size="icon-xs" onClick={() => void save()} disabled={rename.isPending} aria-label="保存"><Check /></Button>

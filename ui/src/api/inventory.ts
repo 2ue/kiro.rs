@@ -154,3 +154,7 @@ export function importInventoryWithProgress(payload: InventoryImportRequest, onP
 export function moveToInventoryWithProgress(payload: MoveToInventoryRequest, onProgress: (progress: InventoryProgress) => void) {
   return inventoryProgressRequest<MoveToInventoryResponse>('credentials/move-to-inventory', payload, onProgress)
 }
+
+export function pushInventoryWithProgress(payload: InventoryPushRequest, onProgress: (progress: InventoryProgress) => void) {
+  return inventoryProgressRequest<InventoryActionResponse>('inventory/push', payload, onProgress)
+}

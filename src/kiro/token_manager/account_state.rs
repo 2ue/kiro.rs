@@ -168,6 +168,8 @@ pub(super) enum DisabledReason {
     AccountSuspended,
     /// 上游明确返回账号锁定
     AccountLocked,
+    /// 完整成功目录确认账号已无 Claude 模型。
+    NoClaudeModels,
 }
 
 impl DisabledReason {
@@ -182,6 +184,7 @@ impl DisabledReason {
             DisabledReason::TemporarilySuspended => "TemporarilySuspended",
             DisabledReason::AccountSuspended => "AccountSuspended",
             DisabledReason::AccountLocked => "AccountLocked",
+            DisabledReason::NoClaudeModels => "NoClaudeModels",
         }
     }
 
@@ -196,6 +199,7 @@ impl DisabledReason {
             "TemporarilySuspended" => Some(DisabledReason::TemporarilySuspended),
             "AccountSuspended" => Some(DisabledReason::AccountSuspended),
             "AccountLocked" => Some(DisabledReason::AccountLocked),
+            "NoClaudeModels" => Some(DisabledReason::NoClaudeModels),
             _ => None,
         }
     }
@@ -211,6 +215,7 @@ impl DisabledReason {
             DisabledReason::TemporarilySuspended => "临时风控/暂停",
             DisabledReason::AccountSuspended => "账号暂停/封禁",
             DisabledReason::AccountLocked => "账号锁定",
+            DisabledReason::NoClaudeModels => "无可用 Claude 模型",
         }
     }
 }

@@ -1416,6 +1416,10 @@ fn version_equivalent_score(
     )
 }
 
+pub(crate) fn is_recognized_claude_model(model: &str) -> bool {
+    parse_claude_minor_version(model).is_some()
+}
+
 fn parse_claude_minor_version(model: &str) -> Option<ClaudeMinorVersion> {
     let (base, _) = strip_model_compat_suffixes(model);
     for family in ["opus", "sonnet", "haiku", "fable"] {

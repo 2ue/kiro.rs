@@ -5463,6 +5463,9 @@ pub struct Config {
     #[serde(default)]
     pub credential_empty_turn_cooldown_enabled: bool,
 
+    #[serde(default)]
+    pub refusal_protection: crate::kiro::token_manager::RefusalProtectionConfig,
+
     /// 上游故障是否让账号进入冷却（默认关闭）。
     ///
     /// 上游故障指换任何账号都可能遇到、与账号本身无关的错误：上游 5xx、上游在响应里发出的
@@ -7430,6 +7433,7 @@ impl Default for Config {
             ),
             credential_stream_error_cooldown_secs: default_credential_stream_error_cooldown_secs(),
             credential_empty_turn_cooldown_enabled: false,
+            refusal_protection: Default::default(),
             credential_upstream_failure_cooldown_enabled: false,
             credential_degrade_enabled: default_credential_degrade_enabled(),
             empty_turn_error_status_code: default_empty_turn_error_status_code(),
