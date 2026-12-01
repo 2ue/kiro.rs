@@ -421,6 +421,11 @@ export function InventoryPage() {
   })
 
   useEffect(() => { setPage(1) }, [filter, sortQuery, pageSize])
+  useEffect(() => {
+    if (!inventory.isPlaceholderData && inventory.data && page > inventory.data.totalPages) {
+      setPage(Math.max(1, inventory.data.totalPages))
+    }
+  }, [inventory.data, inventory.isPlaceholderData, page])
   // A dissolved or renamed group is no longer a valid filter.
   useEffect(() => {
     if (groupFilter === ALL_GROUPS || groupFilter === UNGROUPED || !groups.data) return
