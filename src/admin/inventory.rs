@@ -119,6 +119,55 @@ fn credential_json(credential: &KiroCredentials) -> Result<serde_json::Value, Ad
 // API types
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryProgress {
+    pub total: usize,
+    pub completed: usize,
+    pub success: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub current_index: Option<usize>,
+    pub phase: &'static str,
+}
+
+fn import_progress(
+    items: &[InventoryImportItem],
+    total: usize,
+    current_index: Option<usize>,
+) -> InventoryProgress {
+    let success = items.iter().filter(|item| item.ok).count();
+    let skipped = items.iter().filter(|item| item.skipped).count();
+    InventoryProgress {
+        total,
+        completed: items.len(),
+        success,
+        skipped,
+        failed: items.len() - success - skipped,
+        current_index,
+        phase: "importing",
+    }
+}
+
+fn move_progress(
+    items: &[MoveToInventoryItem],
+    total: usize,
+    current_index: Option<usize>,
+    phase: &'static str,
+) -> InventoryProgress {
+    let success = items.iter().filter(|item| item.ok).count();
+    let skipped = items.iter().filter(|item| item.skipped).count();
+    InventoryProgress {
+        total,
+        completed: items.len(),
+        success,
+        skipped,
+        failed: items.len() - success - skipped,
+        current_index,
+        phase,
+    }
+}
+
 /// Region and proxy for an inventory import. Scheduling parameters are chosen at push time.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -731,11 +780,11 @@ pub struct InventoryExportQuery {
     pub auth: Option<String>,
 }
 
-/// Moves disabled pool accounts into the inventory (also the body of the preview).
+/// Moves pool accounts into the inventory (also the body of the preview).
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveToInventoryRequest {
-    /// Only these pool accounts, and only the disabled ones; every disabled account when empty.
+    /// Explicit ids include enabled accounts; empty ids retain the all-disabled action.
     #[serde(default)]
     pub ids: Vec<u64>,
     /// Disabled reason codes to move (`__none__` for accounts without one); every reason when
@@ -778,14 +827,15 @@ pub struct MovePreviewReason {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveToInventoryPreview {
-    /// Disabled accounts in scope.
+    /// All accounts in scope, including enabled accounts explicitly selected.
+    pub total: usize,
     pub disabled: usize,
     pub moving: usize,
     /// Selected but skipped as the same account as one the inventory holds or moves first.
     pub duplicates: usize,
     /// Left out: a reason not selected, or an account error.
     pub excluded: usize,
-    /// Selected accounts that are not disabled; they are never moved.
+    /// Enabled accounts in scope.
     pub not_disabled: usize,
     pub reasons: Vec<MovePreviewReason>,
     /// Existing group names, for the group picker.
@@ -1066,6 +1116,14 @@ impl AdminService {
         &self,
         req: InventoryImportRequest,
     ) -> Result<InventoryImportResponse, AdminServiceError> {
+        self.import_inventory_with_progress(req, |_| {}).await
+    }
+
+    pub async fn import_inventory_with_progress(
+        &self,
+        req: InventoryImportRequest,
+        report: impl Fn(InventoryProgress) + Send + Sync,
+    ) -> Result<InventoryImportResponse, AdminServiceError> {
         if req.credentials.is_empty() {
             return Err(AdminServiceError::InvalidCredential(
                 "没有可导入的账号".to_string(),
@@ -1104,6 +1162,7 @@ impl AdminService {
         let mut seen_in_batch = HashSet::new();
         for (index, mut request) in req.credentials.into_iter().enumerate() {
             let import_index = index + 1;
+            report(import_progress(&items, total, Some(import_index)));
             apply_inventory_defaults(
                 &mut request,
                 &req.defaults,
@@ -1228,6 +1287,7 @@ impl AdminService {
                 message,
             });
         }
+        report(import_progress(&items, total, None));
         self.audit(
             "inventory_import",
             "credential_inventory",
@@ -1982,25 +2042,18 @@ impl AdminService {
         Ok((body, filename.to_string(), count, skipped))
     }
 
-    /// Disabled pool accounts in scope, and how many selected accounts are not disabled.
+    /// Selected pool accounts in any state; with no explicit ids, only disabled accounts.
     fn move_candidates(&self, ids: &[u64]) -> (Vec<CredentialStatusItem>, usize) {
         let wanted: Option<HashSet<u64>> = (!ids.is_empty()).then(|| ids.iter().copied().collect());
-        let mut disabled = Vec::new();
+        let mut candidates = Vec::new();
         let mut not_disabled = 0;
         for item in self.inventory_credential_items() {
-            if wanted
-                .as_ref()
-                .is_some_and(|wanted| !wanted.contains(&item.id))
-            {
-                continue;
-            }
-            if item.disabled {
-                disabled.push(item);
-            } else {
-                not_disabled += 1;
+            if move_in_scope(item.id, item.disabled, wanted.as_ref()) {
+                not_disabled += usize::from(!item.disabled);
+                candidates.push(item);
             }
         }
-        (disabled, not_disabled)
+        (candidates, not_disabled)
     }
 
     pub fn preview_move_to_inventory(
@@ -2054,7 +2107,8 @@ impl AdminService {
         let mut reasons: Vec<MovePreviewReason> = reasons.into_values().collect();
         reasons.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.reason.cmp(&b.reason)));
         Ok(MoveToInventoryPreview {
-            disabled: disabled.len(),
+            total: disabled.len(),
+            disabled: disabled.len() - not_disabled,
             moving,
             duplicates: duplicates.len(),
             excluded: disabled.len() - moving - duplicates.len(),
@@ -2064,7 +2118,7 @@ impl AdminService {
         })
     }
 
-    /// Moves disabled pool accounts into the inventory, one at a time: the latest copy is written
+    /// Moves pool accounts into the inventory, one at a time: the latest copy is written
     /// to the inventory first (in `pushing`), then the pool account is deleted, then the row
     /// becomes `stored` (`invalid` for a rejected refresh token). A failed delete undoes the
     /// inventory write; a crash in between is settled by `reconcile_inventory_pushes`.
@@ -2072,22 +2126,37 @@ impl AdminService {
         &self,
         req: MoveToInventoryRequest,
     ) -> Result<MoveToInventoryResponse, AdminServiceError> {
+        self.move_to_inventory_with_progress(req, |_| {}).await
+    }
+
+    pub async fn move_to_inventory_with_progress(
+        &self,
+        req: MoveToInventoryRequest,
+        report: impl Fn(InventoryProgress) + Send + Sync,
+    ) -> Result<MoveToInventoryResponse, AdminServiceError> {
         let group = normalize_group_name(req.group.as_deref())?;
         let (disabled, _) = self.move_candidates(&req.ids);
         if !disabled.iter().any(|item| is_moved(item, &req)) {
             return Err(AdminServiceError::InvalidCredential(
-                "没有可移入库存的已禁用账号（检查选中的禁用原因）".to_string(),
+                "没有符合当前选择条件的账号可移入库存".to_string(),
             ));
         }
         let store = self.inventory_store();
         let mut items = Vec::with_capacity(disabled.len());
         let mut excluded = 0;
         let moved_at = Utc::now();
+        let total = disabled.iter().filter(|item| is_moved(item, &req)).count();
         for item in &disabled {
             if !is_moved(item, &req) {
                 excluded += 1;
                 continue;
             }
+            report(move_progress(
+                &items,
+                total,
+                Some(items.len() + 1),
+                "moving",
+            ));
             items.push(self.move_one_to_inventory(
                 &store,
                 item,
@@ -2096,8 +2165,14 @@ impl AdminService {
                 moved_at,
             ));
         }
+        report(move_progress(&items, total, None, "moving"));
         if req.check {
-            for item in items.iter_mut().filter(|item| item.ok) {
+            for index in 0..items.len() {
+                if !items[index].ok {
+                    continue;
+                }
+                report(move_progress(&items, total, Some(index + 1), "checking"));
+                let item = &mut items[index];
                 let Some(inventory_id) = item.inventory_id else {
                     continue;
                 };
@@ -2361,7 +2436,14 @@ fn move_duplicates<'a>(
     duplicates
 }
 
-/// Whether a disabled account is moved with these options.
+fn move_in_scope(id: u64, disabled: bool, wanted: Option<&HashSet<u64>>) -> bool {
+    match wanted {
+        Some(ids) => ids.contains(&id),
+        None => disabled,
+    }
+}
+
+/// Whether an account is moved with these options.
 fn is_moved(item: &CredentialStatusItem, req: &MoveToInventoryRequest) -> bool {
     let reason = item
         .disabled_reason
@@ -2906,6 +2988,53 @@ pub(super) mod http {
     use crate::admin::middleware::AdminState;
     use crate::admin::types::TestCredentialRequest;
 
+    #[derive(Default, serde::Deserialize)]
+    pub struct ProgressQuery {
+        #[serde(default)]
+        progress: bool,
+    }
+
+    fn progress_response<F, Fut, T>(run: F) -> Response
+    where
+        F: FnOnce(tokio::sync::mpsc::UnboundedSender<serde_json::Value>) -> Fut + Send + 'static,
+        Fut: std::future::Future<Output = Result<T, AdminServiceError>> + Send + 'static,
+        T: serde::Serialize + Send + 'static,
+    {
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let outcome = run(sender.clone()).await;
+            let event = match outcome {
+                Ok(result) => serde_json::json!({ "type": "result", "result": result }),
+                Err(error) => serde_json::json!({ "type": "error", "message": error.to_string() }),
+            };
+            let _ = sender.send(event);
+        });
+        let stream = futures::stream::unfold(receiver, |mut receiver| async move {
+            let line =
+                match tokio::time::timeout(std::time::Duration::from_secs(10), receiver.recv())
+                    .await
+                {
+                    Ok(Some(event)) => format!("{}\n", event),
+                    Ok(None) => return None,
+                    Err(_) => "\n".to_string(),
+                };
+            Some((Ok::<_, std::convert::Infallible>(line), receiver))
+        });
+        Response::builder()
+            .header(header::CONTENT_TYPE, "application/x-ndjson")
+            .header(header::CACHE_CONTROL, "no-cache, no-transform")
+            .header("x-accel-buffering", "no")
+            .body(Body::from_stream(stream))
+            .expect("valid inventory progress response")
+    }
+
+    fn report_progress(
+        sender: &tokio::sync::mpsc::UnboundedSender<serde_json::Value>,
+        progress: super::InventoryProgress,
+    ) {
+        let _ = sender.send(serde_json::json!({ "type": "progress", "progress": progress }));
+    }
+
     fn respond<T: serde::Serialize>(result: Result<T, AdminServiceError>) -> Response {
         match result {
             Ok(value) => Json(value).into_response(),
@@ -2932,8 +3061,19 @@ pub(super) mod http {
     /// POST /api/admin/inventory/import
     pub async fn import(
         State(state): State<AdminState>,
+        Query(query): Query<ProgressQuery>,
         Json(payload): Json<InventoryImportRequest>,
     ) -> Response {
+        if query.progress {
+            return progress_response(move |sender| async move {
+                state
+                    .service
+                    .import_inventory_with_progress(payload, move |progress| {
+                        report_progress(&sender, progress)
+                    })
+                    .await
+            });
+        }
         respond(state.service.import_inventory(payload).await)
     }
 
@@ -3059,8 +3199,19 @@ pub(super) mod http {
     /// POST /api/admin/credentials/move-to-inventory
     pub async fn move_from_pool(
         State(state): State<AdminState>,
+        Query(query): Query<ProgressQuery>,
         Json(payload): Json<MoveToInventoryRequest>,
     ) -> Response {
+        if query.progress {
+            return progress_response(move |sender| async move {
+                state
+                    .service
+                    .move_to_inventory_with_progress(payload, move |progress| {
+                        report_progress(&sender, progress)
+                    })
+                    .await
+            });
+        }
         respond(state.service.move_to_inventory(payload).await)
     }
 }
@@ -3076,6 +3227,44 @@ mod tests {
             refresh_token: refresh.map(str::to_string),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn move_scope_includes_enabled_selections_without_widening_the_all_disabled_action() {
+        let selected = HashSet::from([1, 2]);
+        assert!(move_in_scope(1, false, Some(&selected)));
+        assert!(move_in_scope(2, true, Some(&selected)));
+        assert!(!move_in_scope(3, true, Some(&selected)));
+        assert!(!move_in_scope(1, false, None));
+        assert!(move_in_scope(2, true, None));
+    }
+
+    #[test]
+    fn import_progress_keeps_success_skips_and_failures_separate() {
+        let item = |ok, skipped| InventoryImportItem {
+            index: 1,
+            ok,
+            skipped,
+            inventory_id: None,
+            email: None,
+            message: None,
+        };
+        let progress = import_progress(
+            &[item(true, false), item(false, true), item(false, false)],
+            5,
+            Some(4),
+        );
+        assert_eq!(
+            (
+                progress.total,
+                progress.completed,
+                progress.success,
+                progress.skipped,
+                progress.failed,
+                progress.current_index
+            ),
+            (5, 3, 1, 1, 1, Some(4))
+        );
     }
 
     #[test]

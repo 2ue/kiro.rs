@@ -1,3 +1,5 @@
+import type { InventoryProgress } from '@/lib/inventory-progress'
+import type { InventoryImportRequest } from '@/types/api'
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import {
   checkInventory,
@@ -5,8 +7,8 @@ import {
   deleteInventoryGroup,
   getInventory,
   getInventoryGroups,
-  importInventory,
-  moveToInventory,
+  importInventoryWithProgress,
+  moveToInventoryWithProgress,
   previewMoveToInventory,
   pushInventory,
   renameInventoryGroup,
@@ -46,7 +48,10 @@ export function useInventory(query: InventoryListQuery) {
 
 export function useImportInventory() {
   const queryClient = useQueryClient()
-  return useMutation({ mutationFn: importInventory, onSuccess: () => invalidateInventory(queryClient) })
+  return useMutation({
+    mutationFn: ({ payload, onProgress }: { payload: InventoryImportRequest; onProgress: (progress: InventoryProgress) => void }) => importInventoryWithProgress(payload, onProgress),
+    onSettled: () => invalidateInventory(queryClient),
+  })
 }
 
 export function useCheckInventory() {
@@ -118,7 +123,7 @@ export function useDeleteInventoryGroup() {
   return useMutation({ mutationFn: (name: string) => deleteInventoryGroup(name), onSuccess: () => invalidateInventory(queryClient) })
 }
 
-/** 禁用账号入库的预览；选项变化时重新计算。 */
+/** 账号入库预览；选项变化时重新计算。 */
 export function useMoveToInventoryPreview(payload: MoveToInventoryRequest, enabled: boolean) {
   return useQuery({
     queryKey: ['move-to-inventory-preview', payload.ids ?? null, payload.excludeAbnormal, payload.reasons ?? null],
@@ -132,8 +137,8 @@ export function useMoveToInventoryPreview(payload: MoveToInventoryRequest, enabl
 export function useMoveToInventory() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: (payload: MoveToInventoryRequest) => moveToInventory(payload),
-    onSuccess: () => {
+    mutationFn: ({ payload, onProgress }: { payload: MoveToInventoryRequest; onProgress: (progress: InventoryProgress) => void }) => moveToInventoryWithProgress(payload, onProgress),
+    onSettled: () => {
       invalidateInventory(queryClient, true)
       queryClient.invalidateQueries({ queryKey: ['move-to-inventory-preview'] })
     },

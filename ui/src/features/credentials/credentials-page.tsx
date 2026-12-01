@@ -7,6 +7,7 @@ import {
   Fingerprint,
   KeyRound,
   Plus,
+  Power,
   RefreshCw,
   RotateCcw,
   Server,
@@ -253,7 +254,7 @@ export function CredentialsPage() {
   const [batchOpen, setBatchOpen] = useState(false)
   const [batchEditOpen, setBatchEditOpen] = useState(false)
   const [exportOpen, setExportOpen] = useState(false)
-  /** 禁用账号入库弹窗：ids 为空表示全部已禁用账号。 */
+  /** ids 不传表示全部已禁用账号；传入时处理全部选中账号。 */
   const [moveToInventory, setMoveToInventory] = useState<{ ids?: number[] } | null>(null)
   const [kiroApiKeyOpen, setKiroApiKeyOpen] = useState(false)
   const [verifyOpen, setVerifyOpen] = useState(false)
@@ -429,8 +430,6 @@ export function CredentialsPage() {
     }
   }, [hasAnyFilters, listQuery])
   const selectedCredentials = currentCredentials.filter((c) => selectedIds.has(c.id))
-  const selectedDisabledCount = selectedCredentials.filter((c) => c.disabled).length
-  const selectedEnabledCount = selectedCredentials.length - selectedDisabledCount
   const selectedPriorityOverrideCount = selectedCredentials.filter((c) => c.priority !== 0).length
   const selectedConcurrencyOverrideCount = selectedCredentials.filter((c) => typeof c.maxConcurrentRequestsOverride === 'number').length
   const selectedRpmOverrideCount = selectedCredentials.filter((c) => typeof c.rpmOverride === 'number').length
@@ -757,27 +756,26 @@ export function CredentialsPage() {
 
   const batchDelete = async () => {
     if (batchRefreshing || batchDeleteCredentials.isPending) return
-    const disabledIds = Array.from(selectedIds).filter((id) => currentCredentials.find((c) => c.id === id)?.disabled)
-    if (!disabledIds.length) return toast.error('选中项中没有已禁用账号')
-    const skippedCount = selectedIds.size - disabledIds.length
+    const ids = Array.from(selectedIds)
+    if (!ids.length) return toast.error('请先选择账号')
     const firstConfirmed = await confirmDialog({
       title: '批量删除账号',
-      message: `将删除 ${disabledIds.length} 个已禁用账号${skippedCount ? `，跳过 ${skippedCount} 个未禁用账号` : ''}。删除后无法恢复。是否继续？`,
+      message: `将永久删除选中的 ${ids.length} 个账号及其运行数据。删除后无法恢复。是否继续？`,
       confirmText: '继续删除',
       tone: 'danger',
     })
     if (!firstConfirmed) return
     const secondConfirmed = await confirmDialog({
       title: '再次确认删除',
-      message: `这是最后一次确认：永久删除这 ${disabledIds.length} 个账号及其运行数据？`,
+      message: `这是最后一次确认：永久删除这 ${ids.length} 个账号及其运行数据？`,
       confirmText: '确认永久删除',
       tone: 'danger',
     })
     if (!secondConfirmed) return
     setBatchRefreshing(true)
     try {
-      const result = await batchDeleteCredentials.mutateAsync(disabledIds)
-      setSelectedIds(new Set())
+      const result = await batchDeleteCredentials.mutateAsync(ids)
+      setSelectedIds(new Set(result.errors.map((item) => item.id)))
       if (result.failed === 0) toast.success(`成功删除 ${result.success} 个账号`)
       else {
         const firstError = result.errors[0]?.message
@@ -790,35 +788,21 @@ export function CredentialsPage() {
     }
   }
 
-  const batchDisableAndDelete = async () => {
-    if (batchRefreshing || batchDeleteCredentials.isPending) return
+  const batchSetDisabled = async (disabled: boolean) => {
+    if (batchRefreshing || batchUpdateCredentials.isPending) return
     const ids = Array.from(selectedIds)
-    if (!ids.length) return toast.error('请先选择账号')
-    const firstConfirmed = await confirmDialog({
-      title: '禁用并删除账号',
-      message: `将先禁用 ${ids.length} 个账号，其中 ${selectedEnabledCount} 个当前可用账号会立即停止接收新请求。正在执行的请求会继续完成；仍有请求执行的账号不会被删除，但会保持禁用状态。是否继续？`,
-      confirmText: '继续禁用并删除',
-      tone: 'danger',
-    })
-    if (!firstConfirmed) return
-    const secondConfirmed = await confirmDialog({
-      title: '再次确认危险操作',
-      message: `这是最后一次确认：禁用并尝试永久删除这 ${ids.length} 个账号及其运行数据？`,
-      confirmText: '确认禁用并删除',
-      tone: 'danger',
-    })
-    if (!secondConfirmed) return
+    if (!ids.length) return
+    const action = disabled ? '禁用' : '启用'
+    if (!await confirmDialog({ title: `批量${action}账号`, message: `将${action}选中的 ${ids.length} 个账号。${disabled ? '正在执行的请求会继续完成。' : ''}`, confirmText: `确认${action}`, tone: disabled ? 'danger' : 'default' })) return
     setBatchRefreshing(true)
     try {
-      const result = await batchDeleteCredentials.mutateAsync({ ids, disableFirst: true })
-      setSelectedIds(new Set())
-      if (result.failed === 0) toast.success(`成功禁用并删除 ${result.success} 个账号`)
-      else {
-        const firstError = result.errors[0]?.message
-        toast.warning(`禁用并删除：已删除 ${result.success}，未删除 ${result.failed}${firstError ? `；首个失败：${firstError}` : ''}`)
-      }
-    } catch (e) {
-      toast.error(`禁用并删除失败: ${extractErrorMessage(e)}`)
+      const result = await batchUpdateCredentials.mutateAsync({ ids, disabled })
+      const failedIds = new Set(result.items.filter((item) => !item.ok).map((item) => item.id))
+      setSelectedIds(failedIds)
+      if (!result.failed) toast.success(`已${action} ${result.success} 个账号`)
+      else toast.warning(`${action}：成功 ${result.success}，失败 ${result.failed}；${result.items.find((item) => !item.ok)?.error || ''}`)
+    } catch (error) {
+      toast.error(`批量${action}失败：${extractErrorMessage(error)}`)
     } finally {
       setBatchRefreshing(false)
     }
@@ -1315,31 +1299,18 @@ export function CredentialsPage() {
             <Button variant="outline" size="xs" onClick={batchResetFailure}>
               <RotateCcw className="h-3.5 w-3.5" />恢复异常
             </Button>
-            <Button
-              variant="outline" size="xs"
-              className="text-destructive hover:bg-destructive/10"
-              onClick={batchDisableAndDelete}
-              disabled={selectedIds.size === 0 || batchRefreshing || batchDeleteCredentials.isPending}
-            >
-              {batchDeleteCredentials.isPending ? <Spinner size="sm" /> : <Trash2 className="h-3.5 w-3.5" />}
-              禁用并删除 ({selectedIds.size})
+            <Button variant="outline" size="xs" onClick={() => void batchSetDisabled(false)} disabled={batchRefreshing || batchUpdateCredentials.isPending}>
+              <Power className="h-3.5 w-3.5" />启用 ({selectedIds.size})
             </Button>
-            <Button
-              variant="outline" size="xs"
-              onClick={() => setMoveToInventory({ ids: selectedCredentials.filter((c) => c.disabled).map((c) => c.id) })}
-              disabled={selectedDisabledCount === 0 || batchRefreshing}
-              title="只处理选中项里已禁用的账号"
-            >
-              <Archive className="h-3.5 w-3.5" />移入库存 ({selectedDisabledCount})
+            <Button variant="outline" size="xs" onClick={() => void batchSetDisabled(true)} disabled={batchRefreshing || batchUpdateCredentials.isPending}>
+              <Power className="h-3.5 w-3.5" />禁用 ({selectedIds.size})
             </Button>
-            <Button
-              variant="outline" size="xs"
-              className="text-destructive hover:bg-destructive/10"
-              onClick={batchDelete}
-              disabled={selectedDisabledCount === 0 || batchRefreshing || batchDeleteCredentials.isPending}
-            >
+            <Button variant="outline" size="xs" onClick={() => setMoveToInventory({ ids: Array.from(selectedIds) })} disabled={batchRefreshing}>
+              <Archive className="h-3.5 w-3.5" />移入库存 ({selectedIds.size})
+            </Button>
+            <Button variant="outline" size="xs" className="text-destructive hover:bg-destructive/10" onClick={batchDelete} disabled={batchRefreshing || batchDeleteCredentials.isPending}>
               {batchDeleteCredentials.isPending ? <Spinner size="sm" /> : <Trash2 className="h-3.5 w-3.5" />}
-              {batchDeleteCredentials.isPending ? '删除中...' : `删除已禁用 (${selectedDisabledCount})`}
+              {batchDeleteCredentials.isPending ? '删除中...' : `删除 (${selectedIds.size})`}
             </Button>
             <Button variant="ghost" size="xs" onClick={() => setSelectedIds(new Set())}>取消</Button>
           </div>

@@ -608,7 +608,6 @@ export function CredentialCard({
   }
 
   const handleDelete = () => {
-    if (!credential.disabled) { toast.error('请先禁用账号再删除'); return }
     deleteCredential.mutate(credential.id, {
       onSuccess: (res) => { toast.success(res.message); setShowDeleteConfirm(false) },
       onError: (e) => toast.error(`删除失败: ${extractErrorMessage(e)}`),
@@ -953,8 +952,8 @@ export function CredentialCard({
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
-            <DropdownMenuItem destructive disabled={!credential.disabled} onSelect={() => { if (credential.disabled) setShowDeleteConfirm(true) }}>
-              <Trash2 /> {credential.disabled ? '删除' : '删除（需先禁用）'}
+            <DropdownMenuItem destructive onSelect={() => setShowDeleteConfirm(true)}>
+              <Trash2 /> 删除
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -1451,11 +1450,10 @@ export function CredentialCard({
           <p>此操作会永久删除该账号，无法撤销。</p>
           <div className="rounded-lg bg-muted/30 px-3 py-2">
             <div className="font-semibold">{displayCredentialLabel}</div>
-            <div className="mt-1 text-xs text-muted-foreground">只有已禁用账号允许删除。</div>
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="ghost" size="sm" onClick={() => setShowDeleteConfirm(false)} disabled={deleteCredential.isPending}>取消</Button>
-            <Button variant="destructive" size="sm" onClick={handleDelete} disabled={deleteCredential.isPending || !credential.disabled}>
+            <Button variant="destructive" size="sm" onClick={handleDelete} disabled={deleteCredential.isPending}>
               {deleteCredential.isPending && <Spinner size="sm" />}确认删除
             </Button>
           </div>

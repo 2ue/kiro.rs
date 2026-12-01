@@ -4998,7 +4998,8 @@ impl AdminService {
                 MAX_CREDENTIALS_LIST_PAGE_LIMIT
             )));
         }
-        if req.priority.is_none()
+        if req.disabled.is_none()
+            && req.priority.is_none()
             && req.fast.is_none()
             && req.route_policy.is_none()
             && req.regions.is_none()
@@ -5059,7 +5060,15 @@ impl AdminService {
         let mut model_filter_changed = false;
         for id in ids {
             let mut error: Option<String> = None;
-            if let Some(filter) = &model_filter {
+            if let Some(disabled) = req.disabled
+                && let Err(err) = self.set_disabled(id, disabled)
+            {
+                error = Some(err.to_string());
+            }
+
+            if error.is_none()
+                && let Some(filter) = &model_filter
+            {
                 match self.token_manager.set_credential_model_filter_deferred(
                     id,
                     filter.model_filter_mode,
@@ -5070,7 +5079,9 @@ impl AdminService {
                 }
             }
 
-            if let Some(priority) = priority {
+            if error.is_none()
+                && let Some(priority) = priority
+            {
                 if let Err(err) = self
                     .token_manager
                     .set_priority(id, priority)
@@ -5209,6 +5220,7 @@ impl AdminService {
                 "total": items.len(),
                 "success": success,
                 "failed": failed,
+                "disabled": req.disabled,
                 "priority": priority.is_some(),
                 "regions": regions.is_some(),
                 "concurrency": concurrency.is_some(),
@@ -5311,7 +5323,7 @@ impl AdminService {
         })
     }
 
-    /// 按指定 ID 批量删除凭据。每个 ID 都会在服务端重新校验禁用状态。
+    /// 按指定 ID 批量删除凭据，启用和禁用账号均可。
     pub fn batch_delete_credentials(
         &self,
         request: BatchDeleteCredentialsRequest,
@@ -8471,10 +8483,10 @@ impl AdminService {
         let msg = e.to_string();
         if msg.contains("不存在") {
             AdminServiceError::NotFound { id }
-        } else if msg.contains("只能删除已禁用的凭据") || msg.contains("请先禁用凭据")
+        } else if msg.contains("正在执行")
+            || msg.contains("正在刷新 Token")
+            || msg.contains("正在删除或移入库存")
         {
-            AdminServiceError::InvalidCredential(msg)
-        } else if msg.contains("正在执行") || msg.contains("正在刷新 Token") {
             AdminServiceError::Conflict(msg)
         } else {
             AdminServiceError::InternalError(msg)
@@ -12041,7 +12053,7 @@ impl AdminService {
         self.credential_from_request(req, false)
     }
 
-    /// Every pool account with its quota snapshot, for choosing the disabled accounts to move into
+    /// Every pool account with its quota snapshot, for choosing accounts to move into
     /// the inventory.
     pub(super) fn inventory_credential_items(&self) -> Vec<CredentialStatusItem> {
         self.credential_status_items(CredentialStatusBuildOptions {
@@ -12051,7 +12063,7 @@ impl AdminService {
         .7
     }
 
-    /// Removes a disabled pool account after `keep` stored its latest copy in the inventory, with
+    /// Removes a pool account after `keep` stored its latest copy in the inventory, with
     /// the clean-up of a delete. The account event records the move, not a deletion reason.
     pub(super) fn remove_credential_into_inventory<T>(
         &self,

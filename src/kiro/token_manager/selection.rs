@@ -481,6 +481,7 @@ mod tests {
             runtime_generation: 0,
             runtime_persistence_degraded: false,
             runtime_persistence_quarantined: false,
+            removal_in_progress: false,
             disabled: false,
             disabled_reason: None,
             account_quota_blocked: false,

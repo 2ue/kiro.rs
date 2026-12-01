@@ -1922,6 +1922,61 @@ fn delete_credential_clears_pending_persistence_for_that_id() {
 }
 
 #[test]
+fn enabled_credential_can_be_deleted_without_a_disable_transition() {
+    let mut credential = api_key_credential("enabled-delete");
+    credential.id = Some(1);
+    let manager =
+        MultiTokenManager::new(Config::default(), vec![credential], None, None, false).unwrap();
+    manager
+        .delete_credential_after_keeping(1, |latest| {
+            assert!(!latest.disabled);
+            assert!(manager.acquire_in_flight_lease_for_test(1).is_none());
+            Ok(())
+        })
+        .unwrap();
+    assert!(manager.entries.lock().is_empty());
+}
+
+#[test]
+fn failed_move_does_not_disable_or_strand_an_enabled_account() {
+    let mut credential = api_key_credential("enabled-move-fails");
+    credential.id = Some(1);
+    let manager =
+        MultiTokenManager::new(Config::default(), vec![credential], None, None, false).unwrap();
+    let result = manager.delete_credential_after_keeping(1, |_| -> anyhow::Result<()> {
+        assert!(manager.acquire_in_flight_lease_for_test(1).is_none());
+        anyhow::bail!("inventory write failed")
+    });
+    assert!(result.is_err());
+    let lease = manager
+        .acquire_in_flight_lease_for_test(1)
+        .expect("failed move must release temporary dispatch hold");
+    assert!(!manager.entries.lock()[0].disabled);
+    drop(lease);
+    manager.delete_credential(1).unwrap();
+}
+
+#[test]
+fn busy_enabled_delete_is_rejected_without_mutating_enabled_state() {
+    let mut credential = api_key_credential("enabled-delete-busy");
+    credential.id = Some(1);
+    let manager =
+        MultiTokenManager::new(Config::default(), vec![credential], None, None, false).unwrap();
+    let lease = manager.acquire_in_flight_lease_for_test(1).unwrap();
+    assert!(
+        manager
+            .delete_credential(1)
+            .unwrap_err()
+            .to_string()
+            .contains("正在执行")
+    );
+    assert!(!manager.entries.lock()[0].disabled);
+    assert!(!manager.entries.lock()[0].removal_in_progress);
+    drop(lease);
+    manager.delete_credential(1).unwrap();
+}
+
+#[test]
 fn disabled_credential_cannot_acquire_new_in_flight_lease() {
     let mut credential = api_key_credential("disabled-no-new-lease");
     credential.id = Some(1);
@@ -7232,6 +7287,7 @@ fn test_health_balanced_score_parameters_are_effective() {
         runtime_generation: 0,
         runtime_persistence_degraded: false,
         runtime_persistence_quarantined: false,
+        removal_in_progress: false,
         disabled: false,
         disabled_reason: None,
         account_quota_blocked: false,
@@ -7271,6 +7327,7 @@ fn test_health_balanced_score_parameters_are_effective() {
         runtime_generation: 0,
         runtime_persistence_degraded: false,
         runtime_persistence_quarantined: false,
+        removal_in_progress: false,
         disabled: false,
         disabled_reason: None,
         account_quota_blocked: false,

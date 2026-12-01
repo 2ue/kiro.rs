@@ -57,6 +57,8 @@ pub(super) struct CredentialEntry {
     /// Pending persistence includes an explicit state transition that is unsafe to dispatch
     /// before PgSQL confirms it (for example Disable or an Admin runtime patch).
     pub(super) runtime_persistence_quarantined: bool,
+    /// An Admin deletion/move is reserving the latest credential; no new local leases.
+    pub(super) removal_in_progress: bool,
     /// 是否已禁用
     pub(super) disabled: bool,
     /// 禁用原因（用于区分手动禁用 vs 自动禁用，便于自愈）

@@ -597,6 +597,7 @@ export interface SetCredentialRegionsRequest {
 
 export interface BatchUpdateCredentialsRequest {
   ids: number[]
+  disabled?: boolean
   priority?: SetPriorityRequest
   fast?: SetCredentialFastRequest
   routePolicy?: SetCredentialRoutePolicyRequest
@@ -3347,6 +3348,7 @@ export interface MovePreviewReason {
 }
 
 export interface MoveToInventoryPreview {
+  total: number
   disabled: number
   moving: number
   duplicates: number

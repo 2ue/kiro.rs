@@ -1521,6 +1521,8 @@ pub struct SetCredentialProxyRequest {
 pub struct BatchUpdateCredentialsRequest {
     pub ids: Vec<u64>,
     #[serde(default)]
+    pub disabled: Option<bool>,
+    #[serde(default)]
     pub priority: Option<SetPriorityRequest>,
     #[serde(default)]
     pub fast: Option<SetCredentialFastRequest>,
@@ -2765,6 +2767,17 @@ mod tests {
         assert!(req.regions.is_none());
         assert!(req.proxy.is_none());
         assert!(req.proxy_resource_ids.is_empty());
+    }
+
+    #[test]
+    fn batch_update_accepts_enabled_and_disabled_states_independently() {
+        for disabled in [true, false] {
+            let req: BatchUpdateCredentialsRequest =
+                serde_json::from_value(serde_json::json!({"ids":[1,2],"disabled":disabled}))
+                    .unwrap();
+            assert_eq!(req.disabled, Some(disabled));
+            assert!(req.priority.is_none());
+        }
     }
 
     #[test]

@@ -33,6 +33,8 @@
 
 - [账号列表两层分类](topics/credential-classification.md) 已本地实现并验证：启用状态与账号状况分层、运行状态 AND 多选、卡片和导出对齐、修复历史认证错误误判；Rust 管理模块 135 项、前端 80 项、生产构建和本地 mock 浏览器验证通过。已授权准备 main 和 forced-main 两条发布线。
 
+- [账号批量操作与库存进度](topics/credential-bulk-actions.md)：批量启用/禁用、启用账号可直接删除和移库、库存导入与移库逐项进度，随 main `v0.0.272`、forced-main `forced-v0.0.279` 发布。[验证证据](../../../../feature/evidence/credential-bulk-actions-20261130/README.md)。
+
 ## In Progress
 
 - [弹窗、抽屉与二次确认层级](topics/modal-layer-ordering.md)：共用层叠容器已实现，UI 构建、91 项前端测试与嵌套弹窗命中验证通过；准备 main、claude-main、forced-main 三条发布线。
