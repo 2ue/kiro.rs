@@ -60,3 +60,6 @@ Baseline: `origin/main ef936041`，2026-12-02。
 新增但**未运行**的Rust测试覆盖：计数固定窗口/去重/观测满保护、长冷却不缩短、配置边界与UTF-8截断；目录显式空与null/缺字段/坏项区别；目录TTL、手动过滤器交集；PgSQL review CAS、手动恢复fence、未知命名不禁用、NoClaudeModels不自动自愈及人工恢复清目录。既有provider分页成功/循环/全局20次预算回归继续适用。
 
 远端独立分支CI仍需证明全部测试、Clippy和构建。跨实例同时拒答/Redis故障/进程取消期间slot回收属于尚未实测的验证缺口；当前提交不能称为已完成发布验收。合入main后需再比较forced-main的账号字段/调度分支，不覆盖forced特有代码。
+
+
+补充入场边界：本地singleflight占位和账号Redis claim先阻止同账号并发；全局rate/slot拒绝且没有发送模型请求时，使用本attempt token比较删除账号claim和自有rate claim，再按started时间匹配移除本地占位，允许后续请求复核。Redis错误导致释放结果不明确时保留有界TTL。任务取消/进程退出遗留的全局槽由timeout+3秒TTL释放；不会排无界队列。此边界随静态修订提交，仍等待远端验证。

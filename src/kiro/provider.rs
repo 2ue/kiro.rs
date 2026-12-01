@@ -13792,8 +13792,9 @@ impl KiroProvider {
         let Ok(permit) = self.model_access_review_slots.clone().try_acquire_owned() else {
             return;
         };
+        let review_started = Instant::now();
         {
-            let now = Instant::now();
+            let now = review_started;
             let mut reviews = self.model_access_reviews.lock();
             reviews.retain(|_, started| {
                 now.duration_since(*started)
@@ -13808,11 +13809,12 @@ impl KiroProvider {
         tokio::spawn(async move {
             let _permit = permit;
             let claim = format!("model_access_review:{id}");
+            let account_token = uuid::Uuid::new_v4().to_string();
             let claimed = tokio::time::timeout(
                 Duration::from_secs(2),
                 redis.set_nx_ex(
-                    claim,
-                    uuid::Uuid::new_v4().to_string(),
+                    &claim,
+                    &account_token,
                     config.discovery_min_interval_seconds as usize,
                 ),
             )
@@ -13839,6 +13841,22 @@ impl KiroProvider {
             })
             .await;
             let Ok(Ok(Some(slot))) = global_admission else {
+                // No model request was admitted. Release only claims owned by this attempt,
+                // otherwise a full global gate would suppress an account's first review.
+                let released = tokio::time::timeout(Duration::from_secs(2), async {
+                    let released = redis.release_lock(&claim, &account_token).await?;
+                    let _ = redis
+                        .release_lock("model_access_review:rate", &token)
+                        .await?;
+                    Ok::<_, anyhow::Error>(released)
+                })
+                .await;
+                if matches!(released, Ok(Ok(_))) {
+                    let mut reviews = provider.model_access_reviews.lock();
+                    if reviews.get(&id) == Some(&review_started) {
+                        reviews.remove(&id);
+                    }
+                }
                 return;
             };
             let result = tokio::time::timeout(
