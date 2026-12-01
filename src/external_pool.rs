@@ -7115,8 +7115,7 @@ impl ExternalPoolManager {
                         &pool,
                         attempts.clone(),
                         forwarded.billing,
-                        forwarded.downstream_stop_reason,
-                        forwarded.empty_delivery,
+                        (forwarded.downstream_stop_reason, forwarded.empty_delivery),
                     );
                     return ExternalPoolForwardOutcome::Response(forwarded.response);
                 }
@@ -10134,8 +10133,7 @@ impl ExternalPoolManager {
         pool: &ExternalPool,
         attempts: Vec<ExternalPoolAttempt>,
         billing: Option<ExternalPoolBilling>,
-        downstream_stop_reason: Option<String>,
-        empty_delivery: bool,
+        (downstream_stop_reason, empty_delivery): (Option<String>, bool),
     ) {
         self.reset_pool_auto_disable_failure_counts(pool.id);
         // 成功回灌：此前外部池只有失败信号靠 TTL 过期，成功请求对调度零反馈，
@@ -10823,10 +10821,12 @@ impl ExternalStreamUsageGuard {
             &self.pool,
             self.attempts.clone(),
             billing,
-            downstream_stop_reason,
-            self.usage_capture
-                .as_ref()
-                .is_some_and(|capture| !capture.lock().delivery.has_answer()),
+            (
+                downstream_stop_reason,
+                self.usage_capture
+                    .as_ref()
+                    .is_some_and(|capture| !capture.lock().delivery.has_answer()),
+            ),
         );
         self.completed = true;
     }
