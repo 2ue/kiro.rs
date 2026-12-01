@@ -1430,12 +1430,27 @@ fn suspended_account_with_an_exhausted_quota_snapshot_is_an_account_error() {
         "AccountLocked",
         "InvalidRefreshToken",
         "InvalidConfig",
+        "NoClaudeModels",
     ] {
         let mut suspended = credential_item(1, true, None, 0, 0.0, Some(100.0));
         suspended.disabled_reason = Some(reason.to_string());
         assert!(is_account_error(&suspended), "{reason}");
         assert!(!is_quota_exhausted(&suspended), "{reason}");
+        assert_eq!(
+            credential_health_status(&suspended),
+            "account_error",
+            "{reason}"
+        );
+        assert!(
+            route_scenario_disabled_reason_is_unusable(reason),
+            "{reason}"
+        );
     }
+    assert!(!route_scenario_disabled_reason_is_unusable("Manual"));
+    assert!(!route_scenario_disabled_reason_is_unusable(
+        "TooManyFailures"
+    ));
+    assert!(route_scenario_disabled_reason_is_unusable("QuotaExceeded"));
 
     // A quota disable stays quota exhausted even when a snapshot is missing.
     let mut quota = credential_item(2, true, None, 0, 0.0, None);
