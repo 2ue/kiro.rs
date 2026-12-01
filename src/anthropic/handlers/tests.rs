@@ -3883,7 +3883,7 @@ fn messages_request_for_model(model: &str) -> MessagesRequest {
 #[test]
 fn local_stream_protocol_contamination_retry_uses_status_policy_and_explicit_terminal() {
     let enabled = LocalStreamRetryConfig {
-        empty_response_policy: Default::default(),
+        empty_response_policy: EmptyResponsePolicy::from_legacy(true, 2, 1, false, false, true),
         enabled: true,
         max_attempts: 2,
         usage_only_max_attempts: 1,
@@ -3904,6 +3904,7 @@ fn local_stream_protocol_contamination_retry_uses_status_policy_and_explicit_ter
     );
 
     let disabled = LocalStreamRetryConfig {
+        empty_response_policy: EmptyResponsePolicy::from_legacy(true, 2, 1, false, false, false),
         on_status_error: false,
         ..enabled.clone()
     };
@@ -4830,6 +4831,7 @@ fn handler_eventstream_fault_router_with_manager(
 ) -> (Router, Arc<UsageRecorder>, Arc<MultiTokenManager>) {
     assert!(credential_count > 0);
     let mut config = Config::default();
+    config.empty_response_policy = crate::model::empty_response::legacy_empty_response_policy();
     config.kiro_upstream_base_url = Some(base_url.to_string());
     // The non-stream exact-limit fixture intentionally reads and decodes a 16 MiB
     // EventStream body.  Under the full all-target test tree, CPU contention can
@@ -19275,7 +19277,7 @@ fn empty_response_policy_uses_exact_scenarios_and_preserves_legacy_switches() {
         enabled: true,
         max_attempts: 4,
         usage_only_max_attempts: 2,
-        empty_response_policy: Default::default(),
+        empty_response_policy: EmptyResponsePolicy::from_legacy(true, 4, 2, false, true, true),
         on_idle_timeout: false,
         on_read_error: true,
         on_status_error: true,
@@ -19313,8 +19315,8 @@ fn empty_response_policy_uses_exact_scenarios_and_preserves_legacy_switches() {
     assert_eq!(
         config
             .rule_for(StreamRetryReason::ProtocolError, UPSTREAM_NO_FRAMES_DETAIL)
-            .max_retries,
-        3
+            .action,
+        EmptyResponseAction::Error
     );
 }
 
@@ -19454,4 +19456,56 @@ fn empty_response_model_qualification_retries_but_content_refusal_stays_terminal
             assert!(body.contains("refusal"));
         }
     });
+}
+
+#[test]
+fn empty_response_incomplete_tools_keep_legal_empty_object_and_classify_fragments() {
+    use crate::kiro::model::events::ToolUseEvent;
+    let tool = |input: &str, stop| {
+        Event::ToolUse(ToolUseEvent {
+            tool_use_id: "call".into(),
+            name: "Bash".into(),
+            input: input.into(),
+            stop,
+        })
+    };
+    assert!(!non_stream_events_have_incomplete_tool_input(&[tool(
+        "{}", false
+    )]));
+    assert!(!non_stream_events_have_incomplete_tool_input(&[tool(
+        "", false
+    )]));
+    assert!(!non_stream_events_have_incomplete_tool_input(&[
+        tool("{", false),
+        tool("}", true)
+    ]));
+    assert!(non_stream_events_have_incomplete_tool_input(&[tool(
+        "{", false
+    )]));
+}
+
+#[test]
+fn empty_response_policy_migrates_old_fields_once_without_two_runtime_authorities() {
+    let mut config = Config::default();
+    config.empty_response_policy = crate::model::empty_response::legacy_empty_response_policy();
+    config.kiro_upstream_stream_retry_max_attempts = 4;
+    config.kiro_upstream_usage_only_retry_max_attempts = 3;
+    config.kiro_upstream_stream_retry_on_idle_timeout = false;
+    assert!(config.apply_runtime_config_migrations());
+    let policy = config.effective_empty_response_policy();
+    assert_eq!(
+        policy.scenarios[&EmptyResponseScenario::UsageOnly].max_retries,
+        2
+    );
+    assert_eq!(
+        policy.scenarios[&EmptyResponseScenario::NoFrames].max_retries,
+        3
+    );
+    assert_eq!(
+        policy.scenarios[&EmptyResponseScenario::IdleTimeout].action,
+        EmptyResponseAction::Error
+    );
+    config.kiro_upstream_usage_only_retry_max_attempts = 99;
+    assert_eq!(config.effective_empty_response_policy(), policy);
+    assert!(!config.apply_runtime_config_migrations());
 }

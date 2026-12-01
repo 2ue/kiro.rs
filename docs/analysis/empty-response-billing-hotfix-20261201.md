@@ -1,3 +1,5 @@
+> 2026-12-02 更新：按最终指令，已完成的计费与协议修复同轮合并发布；main `v0.0.274` / `ef936041`，镜像workflow `46690856463` 已成功发布 amd64、arm64 和 manifest。后续重试与账号健康继续独立批次；下文的原始分阶段说明按本条最新发布事实读取。
+
 # 空回计费紧急修复
 
 日期：2026-12-01。工作树：`kiro.rs-empty-response-billing`，分支 `fix/empty-response-billing`。基线：最新 `origin/main` 0.0.273 / `ff4525f4`。

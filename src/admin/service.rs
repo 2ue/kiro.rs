@@ -7131,7 +7131,7 @@ impl AdminService {
             credential_degrade_empty_turn_weight: config.credential_degrade_empty_turn_weight,
             credential_degrade_stream_weight: config.credential_degrade_stream_weight,
             empty_turn_error_status_code: config.empty_turn_error_status_code,
-            empty_response_policy: config.empty_response_policy.clone(),
+            empty_response_policy: config.effective_empty_response_policy(),
             empty_turn_retry_backoff_mode: config.empty_turn_retry_backoff_mode.clone(),
             empty_turn_retry_base_delay_ms: config.empty_turn_retry_base_delay_ms,
             empty_turn_retry_max_delay_ms: config.empty_turn_retry_max_delay_ms,
@@ -7499,7 +7499,7 @@ impl AdminService {
         let empty_response_policy = req
             .empty_response_policy
             .clone()
-            .unwrap_or_else(|| current_config.empty_response_policy.clone());
+            .unwrap_or_else(|| current_config.effective_empty_response_policy());
         empty_response_policy
             .validate()
             .map_err(AdminServiceError::InvalidCredential)?;

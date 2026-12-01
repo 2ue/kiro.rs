@@ -1271,7 +1271,7 @@ impl RequestRuntimeConfig {
             stream_first_output_timeout_secs: config
                 .stream_first_output_timeout_secs
                 .min(crate::model::config::STREAM_FIRST_OUTPUT_TIMEOUT_MAX_SECS),
-            empty_response_policy: config.empty_response_policy.clone(),
+            empty_response_policy: config.effective_empty_response_policy(),
             kiro_upstream_stream_retry_enabled: config.kiro_upstream_stream_retry_enabled,
             kiro_upstream_stream_retry_max_attempts: config
                 .kiro_upstream_stream_retry_max_attempts
@@ -3425,6 +3425,41 @@ impl RequestUsageContext {
         };
         let mut current = self.error_metadata.lock();
         *current = merge_error_metadata_values(current.take(), Some(metadata));
+    }
+
+    fn record_upstream_attempt_snapshot(&self, mut snapshot: serde_json::Value) {
+        if let Some(metadata) = snapshot
+            .get("tokenUsage")
+            .filter(|value| value.is_object())
+            .and_then(|value| {
+                serde_json::from_value::<crate::kiro::model::events::MetadataTokenUsage>(
+                    value.clone(),
+                )
+                .ok()
+            })
+        {
+            let raw = raw_usage_from_metadata_or_estimate(Some(&metadata), 0, 0);
+            let pricing = self
+                .pricing_catalog
+                .estimate(self.upstream_model.as_deref().unwrap_or(&self.model), raw);
+            snapshot["originalCostUsd"] = json!(pricing.cost_usd);
+            snapshot["pricingAvailable"] = json!(pricing.available);
+        }
+        let mut current = self.error_metadata.lock();
+        let metadata = current.get_or_insert_with(|| json!({}));
+        if !metadata.is_object() {
+            return;
+        }
+        let attempts = metadata
+            .as_object_mut()
+            .expect("checked object")
+            .entry("upstreamRetryAttempts")
+            .or_insert_with(|| json!([]));
+        if let Some(attempts) = attempts.as_array_mut() {
+            if attempts.len() < 100 {
+                attempts.push(snapshot);
+            }
+        }
     }
 
     fn set_capacity_weight_units(&self, units: u32) {
@@ -11701,6 +11736,53 @@ fn non_stream_events_have_unrepairable_tool_input(events: &[Event]) -> bool {
     false
 }
 
+fn non_stream_events_have_incomplete_tool_input(events: &[Event]) -> bool {
+    let mut pending: HashMap<&str, String> = HashMap::new();
+    for event in events {
+        if let Event::ToolUse(tool) = event {
+            pending
+                .entry(&tool.tool_use_id)
+                .or_default()
+                .push_str(&tool.input);
+            if tool.stop {
+                pending.remove(tool.tool_use_id.as_str());
+            }
+        }
+    }
+    pending.values().any(|input| {
+        !input.is_empty()
+            && super::stream::classify_tool_input_json(input)
+                == super::stream::ToolInputJson::Invalid
+    })
+}
+
+fn non_stream_has_filtered_protocol_output(
+    events: &[Event],
+    known_tool_names: &HashSet<String>,
+) -> bool {
+    let mut text =
+        super::transcript_sanitizer::ToolTranscriptSanitizer::new(known_tool_names.iter().cloned());
+    let mut thinking =
+        super::transcript_sanitizer::ToolTranscriptSanitizer::new(known_tool_names.iter().cloned());
+    for event in events {
+        match event {
+            Event::AssistantResponse(response) => {
+                text.push(&response.content);
+            }
+            Event::Code(code) => {
+                text.push(&code.content);
+            }
+            Event::ReasoningContent(reasoning) => {
+                thinking.push(&reasoning.text);
+            }
+            _ => {}
+        }
+    }
+    text.finish();
+    thinking.finish();
+    text.suppressed_blocks() > 0 || thinking.suppressed_blocks() > 0
+}
+
 fn non_stream_status_error_event(events: &[Event]) -> Option<String> {
     events.iter().find_map(|event| match event {
         Event::Error {
@@ -12049,6 +12131,8 @@ async fn retry_non_stream_empty_turn(
     let config = retry.stream_retry_config;
     let reason = if detail == super::stream::UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL {
         StreamRetryReason::UsageOnly
+    } else if detail == RESPONSE_PROTOCOL_CONTAMINATION_DETAIL {
+        StreamRetryReason::ProtocolContamination
     } else if detail.starts_with("upstream stream read error:") {
         StreamRetryReason::ReadError
     } else {
@@ -12210,6 +12294,15 @@ async fn retry_stream_before_downstream_commit_inner(
         return StreamRetryOutcome::NotRetried(state);
     }
 
+    state
+        .usage_guard
+        .context()
+        .request
+        .record_upstream_attempt_snapshot(json!({
+            "credentialId": state.completion.credential_id(), "attempt": state.attempt_number,
+            "reason": reason.as_str(), "tokenUsage": state.ctx.metadata_usage(),
+            "metering": state.ctx.kiro_metering_usage(),
+        }));
     let next_attempt = state.attempt_number.saturating_add(1);
     tracing::warn!(
         request_id = %plan.request_id,
@@ -14524,7 +14617,9 @@ async fn handle_non_stream_request(
             }
         }
         let (attempt_raw_usage, attempt_metering) = non_stream_raw_failure_usage(&upstream_events);
-        credential_usage.request.merge_error_metadata(Some(json!({ "upstreamAttemptUsage": { "credentialId": completion.credential_id(), "tokenUsage": attempt_raw_usage, "metering": attempt_metering } })));
+        if !non_stream_has_output(&upstream_events) || upstream_events.iter().any(|event| matches!(event, Event::Metadata(metadata) if metadata.content_filter_refusal().is_some())) {
+            credential_usage.request.record_upstream_attempt_snapshot(json!({ "credentialId": completion.credential_id(), "attempt": non_stream_status_retry_attempt, "tokenUsage": attempt_raw_usage, "metering": attempt_metering }));
+        }
         let model_access_restricted = upstream_events.iter().any(|event| matches!(event, Event::Metadata(metadata) if metadata.model_access_restricted()));
         let pre_output_failure =
             if model_access_restricted && !non_stream_has_output(&upstream_events) {
@@ -14796,7 +14891,14 @@ async fn handle_non_stream_request(
             }
         }
 
-        if non_stream_events_have_unrepairable_tool_input(&upstream_events)
+        let has_invalid_tool = non_stream_events_have_unrepairable_tool_input(&upstream_events)
+            || (stream_retry_config.empty_response_policy.enabled
+                && stream_retry_config
+                    .empty_response_policy
+                    .scenarios
+                    .contains_key(&EmptyResponseScenario::IncompleteTool)
+                && non_stream_events_have_incomplete_tool_input(&upstream_events));
+        if has_invalid_tool
             && !has_nonempty_output
             && stream_retry_config
                 .rule_for(
@@ -14834,7 +14936,7 @@ async fn handle_non_stream_request(
             StreamRetryReason::ProtocolError,
             super::stream::UPSTREAM_INVALID_TOOL_INPUT_DETAIL,
             non_stream_status_retry_attempt,
-        ) && non_stream_events_have_unrepairable_tool_input(&upstream_events)
+        ) && has_invalid_tool
         {
             let next_attempt = non_stream_status_retry_attempt.saturating_add(1);
             tracing::warn!(
@@ -14893,6 +14995,40 @@ async fn handle_non_stream_request(
                         "非流式工具参数问题的换号重试未能发出"
                     );
                 }
+            }
+        }
+
+        if stream_retry_config.empty_response_policy.enabled
+            && stream_retry_config
+                .empty_response_policy
+                .scenarios
+                .contains_key(&EmptyResponseScenario::FilteredOutput)
+            && non_stream_has_filtered_protocol_output(&upstream_events, &known_tool_names)
+        {
+            let detail = RESPONSE_PROTOCOL_CONTAMINATION_DETAIL;
+            if let Some(response) = retry_non_stream_empty_turn(
+                NonStreamEmptyTurnRetry {
+                    provider: &provider,
+                    request_body,
+                    kiro_request,
+                    request_id: &request_id,
+                    external_fallback: external_fallback.as_ref(),
+                    capacity_weight_units,
+                    model,
+                    stream_retry_config: &stream_retry_config,
+                    attempt: non_stream_status_retry_attempt,
+                    usage_context: &usage_context,
+                },
+                &completion,
+                detail,
+            )
+            .await
+            {
+                retry_attempt_prefix =
+                    merge_credential_attempts(retry_attempt_prefix, completion.attempts().to_vec());
+                api_response = response;
+                non_stream_status_retry_attempt = non_stream_status_retry_attempt.saturating_add(1);
+                continue;
             }
         }
 
@@ -15505,11 +15641,36 @@ async fn handle_non_stream_request(
             suppressed_tool_context_leak_chars,
             suppressed_tool_context_leak_kinds.clone(),
         );
-        credential_usage.record_failure(
+        let allow_empty = !super::response_delivery::Delivery::from_content(&content).has_answer()
+            && tool_uses.is_empty()
+            && stream_retry_config
+                .rule_for(
+                    StreamRetryReason::ProtocolContamination,
+                    RESPONSE_PROTOCOL_CONTAMINATION_DETAIL,
+                )
+                .final_action(non_stream_status_retry_attempt)
+                == EmptyResponseAction::ReturnEmpty;
+        credential_usage.record_stream_failure_from_context(
             UsageRecordStatus::Error,
-            "api_error",
-            RESPONSE_PROTOCOL_CONTAMINATION_DETAIL,
+            None,
+            Some((
+                "api_error".into(),
+                RESPONSE_PROTOCOL_CONTAMINATION_DETAIL.into(),
+            )),
+            metadata_usage.as_ref(),
+            context_input_tokens,
+            kiro_metering_usage,
         );
+        if allow_empty {
+            completion.release();
+            return empty_response_terminal_response(
+                &provider.runtime_config_snapshot(),
+                &request_id,
+                model,
+                EmptyResponseScenario::FilteredOutput,
+                non_stream_status_retry_attempt,
+            );
+        }
         completion.release();
         return envelope::error_response_with_id(
             StatusCode::BAD_GATEWAY,

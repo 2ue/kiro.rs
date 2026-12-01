@@ -10,7 +10,7 @@ Baseline: `e1a29f7f` / `v0.0.274`
 
 本次把现有 usage-only、零帧、空/截断 JSON、缺少完成信号、工具参数不完整、读取失败、idle/首输出超时及模型资格故障收敛为 `emptyResponsePolicy`。一个主开关，逐场景选择 `retry` / `return_empty` / `error`，可配置额外重试次数、强制换号与次数耗尽动作。额外次数 0 表示仅首发，2 表示最多三次；仍受请求共享发送预算、截止时间、首输出静默保留窗口约束，不把多层次数相乘。
 
-默认沿用旧首输出前重试次数与场景开关。新策略启用后场景覆盖优先；关闭表示取消新覆盖，回到现有行为。`return_empty` 仅接受整轮没有实际输出的响应；协议错误且已有输出保持原错误，不能丢弃输出伪装空回。下游空回零费、usage 原始用量/费用/积分保留，由计费专项保障。
+旧配置没有新字段时，一次性把旧首输出前开关/次数/场景开关迁移为完整显式场景规则并持久化；此后空回只读新策略。主开关关闭时禁止空回恢复，不回退旧控件。管理界面显示实际动作、额外次数、强制换号和请求预算/提交/模型路由等限制。旧通用状态/协议错误控件只控制未归类为空回的故障。`return_empty` 仅接受整轮没有实际输出的响应；协议错误且已有输出保持原错误，不能丢弃输出伪装空回。下游空回零费、usage 原始用量/费用/积分保留，由计费专项保障。
 
 ## 分类与默认动作
 
@@ -19,7 +19,7 @@ Baseline: `e1a29f7f` / `v0.0.274`
 | usage_only | retry，旧专用次数 | 是 | 保留原续写 nudge/新会话标识派生，只用于此场景 |
 | no_frames / empty_body / incomplete_body | retry，旧普通次数 | 是 | 不改变 JSON/解码诊断 |
 | missing_completion / incomplete_tool | retry，旧普通次数 | 是 | 保留完整 `{}` 工具、tool-only、COMPLETED、stop_sequence 与可信侧信道判断 |
-| read_error / idle_timeout / first_output_timeout | retry，继承对应旧开关 | 是 | 仅首输出前，已输出禁止重放 |
+| read_error / idle_timeout / first_output_timeout | retry，旧开关只在首次迁移时转换 | 是 | 仅首输出前，已输出禁止重放 |
 | model_access_restricted | retry，默认最多额外 1 次 | 是 | 必须精确匹配上游资格说明，不能靠任意 restricted 子串 |
 | content_refusal | return_empty，保留 refusal | 否 | 内容分类终态禁止跨账号/模型反复尝试；仍保留原文供诊断 |
 | filtered_output | error | 是 | 过滤后零输出才能判空；不能由拒答标识先判 |
@@ -48,3 +48,13 @@ Baseline: `e1a29f7f` / `v0.0.274`
 
 硬排除集合从请求预算交给 provider，再进入 manager 的候选过滤与 sticky 检查，发生在 fast/priority 之前；使用现有 dispatch_model_filter，保持 resolved upstream model。forced-main 的 forced_model/summary/identity/interleaved过滤保持其原实现；合并不能用请求model替换最终上游model。thinking是否交付用计费补丁统一Delivery观测；合并最终计费main后再验证。
 
+
+## 统一权威修订与当前验证边界（2026-12-02）
+
+初版叠加覆盖会形成两套控制；已按最新评审改为一次性迁移，管理界面取消inherit与usage-only/idle/read独立开关，关闭主开关不再走旧恢复。完整显式默认和字段缺失迁移使用同一后端构造；保留旧非法工具、合法空对象工具、tool-only、stop_sequence和提交屏障判断。补齐非流式未完成非法工具与过滤后零输出场景，过滤后仍有有效正文或thinking不得转空。最后收敛变更只完成rustfmt/diff和UI TypeScript检查，尚待远端Rust CI，158项通过针对收敛前实现，不能当成最终SHA全量证明。
+
+紧急计费与已完成协议按最终指令合批：main `v0.0.274`，release commit `ef936041`，镜像workflow `46690856463` 已成功（amd64/arm64/manifest）。本重试专项继续独立后批，不重写该发布head。
+
+## 上游重试成本口径
+
+最终 `UsageRecord.raw_usage` / 原始费用字段仍代表末次响应，不把各次上游成本相加冒充一次成功输出。换号前的失败attempt分别在 `error_metadata.upstreamRetryAttempts` 保存credential ID、attempt、reason、metadata tokenUsage、metering和基于该次原始token的originalCostUsd/pricingAvailable；最多100项，受共享推理发送硬上限进一步限制，不保存请求正文。该数组用于对账失败attempt已耗积分，客户计费仍只由实际交付和最终计费模块决定，诊断不叠加客户账单。

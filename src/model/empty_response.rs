@@ -70,46 +70,110 @@ impl EmptyResponseRule {
 pub struct EmptyResponsePolicy {
     pub enabled: bool,
     pub scenarios: BTreeMap<EmptyResponseScenario, EmptyResponseRule>,
+    #[serde(skip)]
+    pub(crate) needs_legacy_migration: bool,
 }
 
 impl Default for EmptyResponsePolicy {
     fn default() -> Self {
-        Self {
-            enabled: true,
-            scenarios: BTreeMap::new(),
-        }
+        Self::from_legacy(true, 6, 2, true, true, true)
+    }
+}
+
+pub fn legacy_empty_response_policy() -> EmptyResponsePolicy {
+    EmptyResponsePolicy {
+        enabled: true,
+        scenarios: BTreeMap::new(),
+        needs_legacy_migration: true,
     }
 }
 
 impl EmptyResponsePolicy {
+    pub fn from_legacy(
+        enabled: bool,
+        attempts: u32,
+        usage_attempts: u32,
+        idle: bool,
+        read: bool,
+        status: bool,
+    ) -> Self {
+        use EmptyResponseScenario as S;
+        let mut scenarios = BTreeMap::new();
+        for scenario in [
+            S::UsageOnly,
+            S::NoFrames,
+            S::EmptyBody,
+            S::IncompleteBody,
+            S::MissingCompletion,
+            S::IncompleteTool,
+            S::ReadError,
+            S::IdleTimeout,
+            S::FirstOutputTimeout,
+            S::FilteredOutput,
+            S::ModelAccessRestricted,
+            S::ContentRefusal,
+        ] {
+            let attempts = if scenario == S::UsageOnly {
+                usage_attempts
+            } else {
+                attempts
+            };
+            let mut rule = EmptyResponseRule::retry(attempts.clamp(1, 100).saturating_sub(1));
+            let allowed = match scenario {
+                S::IdleTimeout | S::FirstOutputTimeout => idle,
+                S::ReadError => read,
+                _ => status,
+            };
+            if !enabled || !allowed {
+                rule.action = EmptyResponseAction::Error;
+            }
+            if scenario == S::ModelAccessRestricted {
+                rule = EmptyResponseRule::retry(1);
+            }
+            if scenario == S::ContentRefusal {
+                rule.action = EmptyResponseAction::ReturnEmpty;
+                rule.max_retries = 0;
+                rule.force_different_credential = false;
+            }
+            scenarios.insert(scenario, rule);
+        }
+        Self {
+            enabled: true,
+            scenarios,
+            needs_legacy_migration: false,
+        }
+    }
+
     pub fn resolve(
         &self,
         scenario: EmptyResponseScenario,
-        legacy: EmptyResponseRule,
+        _legacy: EmptyResponseRule,
     ) -> EmptyResponseRule {
-        if self.enabled {
-            let mut rule = self.scenarios.get(&scenario).cloned().unwrap_or(legacy);
-            if self.scenarios.contains_key(&scenario) {
-                rule.max_retries = rule.max_retries.min(10);
-            }
-            if rule.on_exhausted == EmptyResponseAction::Retry {
-                rule.on_exhausted = EmptyResponseAction::Error;
-            }
-            if scenario == EmptyResponseScenario::ContentRefusal
-                && rule.action == EmptyResponseAction::Retry
-            {
-                rule.action = EmptyResponseAction::Error;
-            }
-            rule
-        } else {
-            legacy
+        let mut rule = self.scenarios.get(&scenario).cloned().unwrap_or_else(|| {
+            Self::default()
+                .scenarios
+                .remove(&scenario)
+                .expect("all empty response scenarios have defaults")
+        });
+        rule.max_retries = rule.max_retries.min(99);
+        if rule.on_exhausted == EmptyResponseAction::Retry {
+            rule.on_exhausted = EmptyResponseAction::Error;
         }
+        if scenario == EmptyResponseScenario::ContentRefusal
+            && rule.action == EmptyResponseAction::Retry
+        {
+            rule.action = EmptyResponseAction::Error;
+        }
+        if !self.enabled && scenario != EmptyResponseScenario::ContentRefusal {
+            rule.action = EmptyResponseAction::Error;
+        }
+        rule
     }
 
     pub fn validate(&self) -> Result<(), String> {
         for (scenario, rule) in &self.scenarios {
-            if rule.max_retries > 10 {
-                return Err("空回场景额外重试次数不能超过 10".into());
+            if rule.max_retries > 99 {
+                return Err("空回场景额外重试次数不能超过 99".into());
             }
             if rule.on_exhausted == EmptyResponseAction::Retry {
                 return Err("空回耗尽动作只能是报错或返回空回".into());
@@ -141,26 +205,29 @@ mod tests {
     }
 
     #[test]
-    fn switch_and_missing_scenarios_keep_existing_behaviour() {
-        let mut policy = EmptyResponsePolicy::default();
-        let legacy = EmptyResponseRule::retry(1);
+    fn explicit_rules_are_authoritative_and_master_off_never_falls_back() {
+        let mut policy = EmptyResponsePolicy::from_legacy(true, 4, 2, false, true, true);
         assert_eq!(
-            policy.resolve(EmptyResponseScenario::NoFrames, legacy.clone()),
-            legacy
+            policy
+                .resolve(EmptyResponseScenario::NoFrames, EmptyResponseRule::retry(9))
+                .max_retries,
+            3
         );
-        let mut override_rule = EmptyResponseRule::retry(0);
-        override_rule.action = EmptyResponseAction::ReturnEmpty;
-        policy
-            .scenarios
-            .insert(EmptyResponseScenario::NoFrames, override_rule.clone());
         assert_eq!(
-            policy.resolve(EmptyResponseScenario::NoFrames, legacy.clone()),
-            override_rule
+            policy
+                .resolve(
+                    EmptyResponseScenario::IdleTimeout,
+                    EmptyResponseRule::retry(9)
+                )
+                .action,
+            EmptyResponseAction::Error
         );
         policy.enabled = false;
         assert_eq!(
-            policy.resolve(EmptyResponseScenario::NoFrames, legacy.clone()),
-            legacy
+            policy
+                .resolve(EmptyResponseScenario::NoFrames, EmptyResponseRule::retry(9))
+                .action,
+            EmptyResponseAction::Error
         );
     }
 
@@ -175,7 +242,7 @@ mod tests {
         policy.scenarios.clear();
         policy.scenarios.insert(
             EmptyResponseScenario::UsageOnly,
-            EmptyResponseRule::retry(11),
+            EmptyResponseRule::retry(100),
         );
         assert!(policy.validate().is_err());
         policy.scenarios.insert(

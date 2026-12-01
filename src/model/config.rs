@@ -5491,7 +5491,7 @@ pub struct Config {
     #[serde(default = "default_empty_turn_error_status_code")]
     pub empty_turn_error_status_code: u16,
 
-    #[serde(default)]
+    #[serde(default = "crate::model::empty_response::legacy_empty_response_policy")]
     pub empty_response_policy: crate::model::empty_response::EmptyResponsePolicy,
 
     /// 空回换号重试之间的等待方式：none（不等待）、fixed（固定间隔）、exponential（指数递增）。
@@ -7767,8 +7767,13 @@ impl Config {
     /// Apply one-way runtime config migrations that keep old PgSQL configs aligned
     /// with current built-in route semantics.
     pub fn apply_runtime_config_migrations(&mut self) -> bool {
+        let migrated_empty_response = self.empty_response_policy.needs_legacy_migration;
+        if migrated_empty_response {
+            self.empty_response_policy = self.effective_empty_response_policy();
+        }
+
         // 旧的提示词字段要按迁移前的版本号先做 v2–v12 的文本替换，所以在版本号推进前转换。
-        let mut changed = self.migrate_legacy_prompt_fields();
+        let mut changed = migrated_empty_response | self.migrate_legacy_prompt_fields();
         changed |= self.cache_policy.migrate_builtin_no_cache_routes();
         if self.runtime_config_migration_version < 1 {
             if self.payload_guard_mode == PayloadGuardMode::Preemptive {
@@ -7933,6 +7938,32 @@ impl Config {
         self.claude_models_only = migrated.claude_models_only;
         tracing::info!("旧提示词配置已转换为 promptInjection / routeFeatures");
         true
+    }
+
+    pub fn effective_empty_response_policy(
+        &self,
+    ) -> crate::model::empty_response::EmptyResponsePolicy {
+        if self.empty_response_policy.needs_legacy_migration {
+            let mut policy = crate::model::empty_response::EmptyResponsePolicy::from_legacy(
+                self.kiro_upstream_stream_retry_enabled,
+                self.kiro_upstream_stream_retry_max_attempts,
+                self.kiro_upstream_usage_only_retry_max_attempts,
+                self.kiro_upstream_stream_retry_on_idle_timeout,
+                self.kiro_upstream_stream_retry_on_read_error,
+                self.kiro_upstream_stream_retry_on_status_error,
+            );
+            policy
+                .scenarios
+                .extend(self.empty_response_policy.scenarios.clone());
+            policy
+        } else {
+            let mut policy = crate::model::empty_response::EmptyResponsePolicy::default();
+            policy.enabled = self.empty_response_policy.enabled;
+            policy
+                .scenarios
+                .extend(self.empty_response_policy.scenarios.clone());
+            policy
+        }
     }
 
     /// 从文件加载配置
