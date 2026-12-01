@@ -12868,21 +12868,17 @@ fn create_sse_stream(
                                                 && !state.usage_guard.context().request.has_first_output();
                                         match Event::from_frame(frame) {
                                             Ok(event) => {
-                                                if let Event::Metadata(metadata) = &event {
-                                                    if metadata.content_filter_refusal().is_some() {
-                                                        state.completion.report_refusal(
-                                                            &state.usage_guard.context().request.request_id,
-                                                            json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
-                                                            metadata.model_access_restricted(),
-                                                        );
-                                                    }
-                                                }
                                                 let suppressed_before = state
                                                     .ctx
                                                     .suppressed_tool_context_leak_blocks();
                                                 if let Event::Metadata(metadata) = &event
                                                     && metadata.content_filter_refusal().is_some()
                                                 {
+                                                    state.completion.report_refusal(
+                                                        &state.usage_guard.context().request.request_id,
+                                                        json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
+                                                        metadata.model_access_restricted(),
+                                                    );
                                                     state.usage_guard.context().request.merge_error_metadata(Some(json!({ "upstreamRefusal": metadata })));
                                                 }
                                                 let mut sse_events =
