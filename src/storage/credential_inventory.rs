@@ -306,7 +306,7 @@ fn row_from_pg(row: sqlx::postgres::PgRow) -> anyhow::Result<InventoryRow> {
 /// Filter of `list` and `export_rows`. Binds: $1 status, $2 search pattern, $3 searched id,
 /// $4 group name, $5 rows without a group only, $6 origin disabled reason, $7 moved from the
 /// pool only, $8 imported only.
-const LIST_WHERE_SQL: &str = "deleted_at IS NULL \
+const LIST_WHERE_SQL: &str = "deleted_at IS NULL AND status <> 'pushed' \
      AND ($1::text IS NULL OR status = $1) \
      AND ($2::text IS NULL OR email ILIKE $2 OR note ILIKE $2 OR source ILIKE $2 \
           OR group_name ILIKE $2 \
@@ -617,7 +617,7 @@ impl InventoryStore {
     /// Every auth kind in the inventory, for the filter options.
     pub async fn auth_kinds(&self) -> anyhow::Result<Vec<String>> {
         Ok(sqlx::query_scalar(
-            "SELECT DISTINCT auth_kind FROM credential_inventory WHERE deleted_at IS NULL ORDER BY 1",
+            "SELECT DISTINCT auth_kind FROM credential_inventory WHERE deleted_at IS NULL AND status <> 'pushed' ORDER BY 1",
         )
         .fetch_all(&self.pool)
         .await?)
@@ -627,7 +627,7 @@ impl InventoryStore {
     pub async fn subscription_titles(&self) -> anyhow::Result<Vec<String>> {
         Ok(sqlx::query_scalar(
             "SELECT DISTINCT COALESCE(account_info->>'subscriptionTitle', '') \
-             FROM credential_inventory WHERE deleted_at IS NULL",
+             FROM credential_inventory WHERE deleted_at IS NULL AND status <> 'pushed'",
         )
         .fetch_all(&self.pool)
         .await?)
@@ -636,7 +636,7 @@ impl InventoryStore {
     pub async fn group_counts(&self) -> anyhow::Result<Vec<InventoryGroupCounts>> {
         let rows = sqlx::query(
             "SELECT group_name, status, count(*) AS n FROM credential_inventory \
-             WHERE deleted_at IS NULL GROUP BY group_name, status",
+             WHERE deleted_at IS NULL AND status <> 'pushed' GROUP BY group_name, status",
         )
         .fetch_all(&self.pool)
         .await?;
@@ -697,7 +697,7 @@ impl InventoryStore {
             let ids: Vec<i64> = ids.iter().map(|id| *id as i64).collect();
             let rows = sqlx::query(&format!(
                 "SELECT {ROW_COLUMNS} FROM credential_inventory \
-                 WHERE id = ANY($1) AND deleted_at IS NULL ORDER BY id ASC"
+                 WHERE id = ANY($1) AND deleted_at IS NULL AND status <> 'pushed' ORDER BY id ASC"
             ))
             .bind(&ids)
             .fetch_all(&self.pool)
@@ -983,15 +983,20 @@ impl InventoryStore {
 
     /// The pool now owns the account: drop the secrets and keep a pointer to the pool account.
     pub async fn finish_push(&self, id: u64, credential_id: u64) -> anyhow::Result<()> {
-        sqlx::query(
+        let result = sqlx::query(
             "UPDATE credential_inventory SET status = 'pushed', data = NULL, \
-               pushed_credential_id = $2, pushed_at = now(), last_check_error = NULL, updated_at = now() \
-             WHERE id = $1 AND deleted_at IS NULL",
+               pushed_credential_id = $2, pushed_at = COALESCE(pushed_at, now()), last_check_error = NULL, updated_at = now() \
+             WHERE id = $1 AND deleted_at IS NULL \
+               AND (status IN ('stored', 'invalid', 'pushing') OR (status = 'pushed' AND pushed_credential_id = $2))",
         )
         .bind(id as i64)
         .bind(credential_id as i64)
         .execute(&self.pool)
         .await?;
+        anyhow::ensure!(
+            result.rows_affected() == 1,
+            "库存推送状态已变化或记录不存在: {id}"
+        );
         Ok(())
     }
 
@@ -1784,6 +1789,155 @@ mod tests {
             let order = InventorySort::parse(Some(sort)).order_by(true);
             assert!(order.ends_with("ASC NULLS LAST, id DESC"), "{order}");
         }
+    }
+
+    #[tokio::test]
+    async fn pushed_ledger_is_hidden_from_inventory_queries_and_kept_for_recovery() {
+        let Some((postgres, store)) = test_store().await else {
+            return;
+        };
+        let data = json!({"refreshToken":"inventory-query-fixture"});
+        let stored = store
+            .insert(new_row("visible-stored", &data, Some("visible")))
+            .await
+            .unwrap()
+            .id;
+        let invalid = store
+            .insert(new_row("visible-invalid", &data, Some("visible")))
+            .await
+            .unwrap()
+            .id;
+        sqlx::query("UPDATE credential_inventory SET status = 'invalid' WHERE id = $1")
+            .bind(invalid as i64)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        let pushing = store
+            .insert(new_row("visible-pushing", &data, Some("pending")))
+            .await
+            .unwrap()
+            .id;
+        store.begin_push(pushing).await.unwrap().unwrap();
+        let pushed = store
+            .insert(NewInventoryRow {
+                auth_kind: "ledger_only",
+                ..new_row("hidden-pushed", &data, Some("ledger-only"))
+            })
+            .await
+            .unwrap()
+            .id;
+        store.save_check(pushed, Some(&json!({"subscriptionTitle":"LEDGER ONLY","remaining":999.0,"usageLimit":1000.0})), None, None).await.unwrap();
+        store.begin_push(pushed).await.unwrap().unwrap();
+        store.finish_push(pushed, 77).await.unwrap();
+
+        let mut pages = Vec::new();
+        for offset in 0..3 {
+            let (rows, total) = store
+                .list(&InventoryListFilter {
+                    limit: 1,
+                    offset,
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            assert_eq!(total, 3);
+            pages.extend(rows.into_iter().map(|row| row.id));
+        }
+        assert_eq!(
+            pages.into_iter().collect::<HashSet<_>>(),
+            HashSet::from([stored, invalid, pushing])
+        );
+        let pushed_filter = InventoryListFilter {
+            status: Some(STATUS_PUSHED.into()),
+            limit: 100,
+            ..Default::default()
+        };
+        let (rows, total) = store.list(&pushed_filter).await.unwrap();
+        assert!(rows.is_empty());
+        assert_eq!(total, 0);
+        let counts = store
+            .filtered_counts(&InventoryListFilter::default())
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                counts.total,
+                counts.stored,
+                counts.invalid,
+                counts.pushing,
+                counts.pushed
+            ),
+            (3, 1, 1, 1, 0)
+        );
+        let groups = store.group_counts().await.unwrap();
+        assert!(
+            !groups
+                .iter()
+                .any(|group| group.name.as_deref() == Some("ledger-only"))
+        );
+        assert_eq!(
+            groups
+                .iter()
+                .find(|group| group.name.as_deref() == Some("pending"))
+                .unwrap()
+                .counts
+                .pushing,
+            1
+        );
+        assert_eq!(store.auth_kinds().await.unwrap(), vec!["social"]);
+        assert!(
+            !store
+                .subscription_titles()
+                .await
+                .unwrap()
+                .contains(&"LEDGER ONLY".to_string())
+        );
+        let summary = store
+            .filtered_summary(&InventoryListFilter::default())
+            .await
+            .unwrap();
+        assert_eq!(summary.iter().map(|row| row.accounts).sum::<u64>(), 2);
+        assert!(!summary.iter().any(|row| row.title == "LEDGER ONLY"));
+        let (ids, count) = store
+            .filtered_ids(&InventoryListFilter::default(), 100)
+            .await
+            .unwrap();
+        assert_eq!(count, 2);
+        assert_eq!(
+            ids.into_iter().collect::<HashSet<_>>(),
+            HashSet::from([stored, invalid])
+        );
+        assert!(
+            store
+                .export_rows(Some(&[pushed]), &InventoryListFilter::default())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            !store
+                .export_rows(None, &InventoryListFilter::default())
+                .await
+                .unwrap()
+                .iter()
+                .any(|row| row.id == pushed)
+        );
+        assert!(store.finish_push(u64::MAX / 2, 77).await.is_err());
+        store.finish_push(pushed, 77).await.unwrap();
+        assert!(store.finish_push(pushed, 78).await.is_err());
+        let ledger = store.get(pushed).await.unwrap().unwrap();
+        assert_eq!(ledger.status, STATUS_PUSHED);
+        assert!(ledger.data.is_none());
+        assert_eq!(ledger.pushed_credential_id, Some(77));
+        assert!(ledger.pushed_at.is_some());
+        assert_eq!(
+            store
+                .find_duplicates(Some("hidden-pushed"), None)
+                .await
+                .unwrap(),
+            vec![(pushed, STATUS_PUSHED.to_string())]
+        );
+        postgres.drop_test_schema().await.unwrap();
     }
 
     #[tokio::test]

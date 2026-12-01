@@ -4,7 +4,7 @@ import type { InventoryProgress } from '@/lib/inventory-progress'
 export function InventoryProgressPanel({ progress, running }: { progress: InventoryProgress | null; running: boolean }) {
   if (!progress) return null
   const percent = progress.total ? Math.round(progress.completed / progress.total * 100) : 0
-  const action = progress.phase === 'checking' ? '查询' : progress.phase === 'moving' ? '移入' : '导入'
+  const action = progress.phase === 'checking' ? '查询' : progress.phase === 'moving' ? '移入' : progress.phase === 'pushing' ? '推送' : '导入'
   return (
     <div className="space-y-2 rounded-lg border bg-muted/20 p-3" aria-live="polite">
       <div className="flex items-center justify-between text-sm">
