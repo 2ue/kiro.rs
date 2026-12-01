@@ -883,6 +883,103 @@ fn local_non_stream_success_commits_shared_attempt_budget_before_usage_for_five_
     });
 }
 
+/// Accounts list upstream Kiro ids. A request whose model resolves to a different id (an alias,
+/// or a remap onto the usable catalog) must be dispatched on the resolved id, not rejected
+/// because no account lists the request name.
+async fn run_local_dispatch_filters_accounts_by_resolved_upstream_model_for_five_rounds() {
+    let upstream = MultimodalHandlerUpstream::start().await;
+    let mut config = Config::default();
+    config.kiro_upstream_base_url = Some(upstream.base_url.clone());
+    config.kiro_upstream_response_timeout_secs = 2;
+    config.credential_retry_max_attempts = 1;
+    let credentials = vec![KiroCredentials {
+        id: Some(1),
+        access_token: Some("upstream-model-dispatch-token".to_string()),
+        profile_arn: Some(
+            "arn:aws:codewhisperer:us-east-1:123456789012:profile/UPSTREAM_MODEL".to_string(),
+        ),
+        expires_at: Some((Utc::now() + chrono::Duration::hours(1)).to_rfc3339()),
+        auth_method: Some("social".to_string()),
+        rate_limit_auto_disable_enabled: Some(false),
+        supported_models: vec!["claude-opus-4.6".to_string()],
+        ..Default::default()
+    }];
+    let manager = Arc::new(
+        MultiTokenManager::new(config.clone(), credentials, None, None, false)
+            .expect("build upstream-model token manager"),
+    );
+    let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+    endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
+    let provider = Arc::new(KiroProvider::with_proxy(
+        manager,
+        None,
+        endpoints,
+        "ide".to_string(),
+    ));
+    let router = create_router_with_provider(
+        AnthropicRouterDependencies {
+            request_api_keys: Arc::new(RequestApiKeyStore::new(["b07-handler-key"])),
+            request_admission: Arc::new(RequestAdmissionController::new(
+                RequestAdmissionConfig::disabled(),
+            )),
+            kiro_provider: Some(provider),
+            usage_recorder: Arc::new(UsageRecorder::new(1_000)),
+            prompt_cache: Arc::new(PromptCacheTracker::default()),
+            prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
+            pricing_catalog: Arc::new(PricingCatalog::new()),
+            model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
+            external_pool_manager: None,
+        },
+        AnthropicRouterConfig::from_runtime_config(&config),
+    );
+
+    for round in 1..=5 {
+        for (stream, requested) in [
+            (false, "claude-opus-4-8"),
+            (true, "claude-opus-4-8"),
+            (false, "claude-opus-4-8-thinking"),
+            (true, "claude-opus-4-8-thinking"),
+        ] {
+            let before = upstream.hits();
+            let response = router
+                .clone()
+                .oneshot(multimodal_handler_request(
+                    "/v1/messages",
+                    json!({
+                        "model": requested,
+                        "max_tokens": 32,
+                        "stream": stream,
+                        "messages": [{"role": "user", "content": format!("round {round}")}]
+                    })
+                    .to_string(),
+                ))
+                .await
+                .expect("local request");
+            assert_eq!(
+                response.status(),
+                StatusCode::OK,
+                "round {round}: {requested} stream={stream}"
+            );
+            axum::body::to_bytes(response.into_body(), 256 * 1024)
+                .await
+                .expect("read local response");
+            assert_eq!(upstream.hits(), before + 1, "round {round}: {requested}");
+            let body = upstream.bodies_snapshot().pop().expect("upstream body");
+            assert!(
+                body.contains("\"modelId\":\"claude-opus-4.6\""),
+                "round {round}: {requested} must be sent as the listed upstream id: {body}"
+            );
+        }
+    }
+}
+
+#[test]
+fn local_dispatch_filters_accounts_by_resolved_upstream_model_for_five_rounds() {
+    run_handler_fixture_on_large_stack_thread("upstream-model-dispatch", || async {
+        run_local_dispatch_filters_accounts_by_resolved_upstream_model_for_five_rounds().await;
+    });
+}
+
 async fn run_local_body_prepare_unsupported_image_media_type_records_diagnostic_for_five_rounds() {
     let upstream = MultimodalHandlerUpstream::start().await;
     let (app, usage_recorder) = multimodal_handler_test_router_with_usage(&upstream.base_url);

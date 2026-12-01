@@ -905,6 +905,9 @@ struct ExternalFallbackContext {
     payload: MessagesRequest,
     request_input_tokens: i32,
     model_resolution: Option<ModelResolution>,
+    /// Upstream Kiro model id of the local resolution; local pool state is keyed by it, while
+    /// external routing keeps the request model.
+    local_upstream_model: Option<String>,
     reported_usage: ReportedUsageConfig,
     prompt_cache: Arc<super::prompt_cache::PromptCacheTracker>,
     prompt_cache_creation_controller:
@@ -2112,6 +2115,7 @@ fn build_external_fallback_context(
         payload: payload.clone(),
         request_input_tokens: 0,
         model_resolution: None,
+        local_upstream_model: None,
         reported_usage: reported_usage_config_for_policy(policy.reported_usage.clone()),
         prompt_cache: state.prompt_cache.clone(),
         prompt_cache_creation_controller: state.prompt_cache_creation_controller.clone(),
@@ -2152,8 +2156,15 @@ fn build_external_fallback_context(
 }
 
 impl ExternalFallbackContext {
+    /// Model id that local pool state is queried with.
+    fn local_model(&self) -> &str {
+        self.local_upstream_model
+            .as_deref()
+            .unwrap_or(self.payload.model.as_str())
+    }
+
     fn current_local_dispatchable(&self, model: Option<&str>) -> Option<usize> {
-        let model = model.or(Some(self.payload.model.as_str()));
+        let model = model.or(Some(self.local_model()));
         let state = self
             .provider
             .local_pool_route_state_fresh_for_route(model, Some(&self.endpoint));
@@ -2393,9 +2404,9 @@ impl ExternalFallbackContext {
             Some(request_id),
         )
         .await?;
-        let route_model = model.unwrap_or(&self.payload.model);
+        // `model` is the local upstream id; external pools route on the request model.
         if !self
-            .external_pool_ready_for_route_reason(reason.as_str(), route_model)
+            .external_pool_ready_for_route_reason(reason.as_str(), &self.payload.model)
             .await
         {
             return None;
@@ -2533,10 +2544,9 @@ impl ExternalFallbackContext {
             );
             return None;
         };
-        let local_state = self.provider.local_pool_route_state_fresh_for_route(
-            Some(&self.payload.model),
-            Some(&self.endpoint),
-        );
+        let local_state = self
+            .provider
+            .local_pool_route_state_fresh_for_route(Some(self.local_model()), Some(&self.endpoint));
         let typed_auxiliary_route_reason = match call_failure_kind {
             Some(KiroCallFailureKind::AuxiliaryAttemptsExhausted) => {
                 Some("local_auxiliary_attempts_exhausted")
@@ -8467,6 +8477,7 @@ async fn post_messages_inner(
         }
     };
     if let Some(external) = external_fallback.as_mut() {
+        external.local_upstream_model = model_resolution.upstream_model.clone();
         external.model_resolution = Some(external_route_model_resolution(model_resolution.clone()));
     }
 
@@ -9876,7 +9887,7 @@ async fn handle_stream_request(
         maybe_local_pool_preflight_external_outcome_for_local_request(
             external_fallback.as_ref(),
             &request_id,
-            Some(model),
+            Some(preflight_model),
         )
         .await
     {
@@ -9890,7 +9901,7 @@ async fn handle_stream_request(
                         &external.config,
                         &err,
                         Some(local_reason.as_str()),
-                        external.current_local_dispatchable(Some(model)),
+                        external.current_local_dispatchable(Some(preflight_model)),
                         external.inference_attempt_budget.as_ref(),
                     ) {
                         tracing::warn!(
@@ -9912,7 +9923,7 @@ async fn handle_stream_request(
                             &request_id,
                             external,
                             capacity_weight_units,
-                            Some(model),
+                            Some(preflight_model),
                         )
                         .await
                         {
@@ -9964,7 +9975,7 @@ async fn handle_stream_request(
             Some(&request_id),
             external_fallback.as_ref(),
             capacity_weight_units,
-            Some(model),
+            Some(preflight_model),
             usage_context.latency.inference_attempt_budget.clone(),
         )
         .await
@@ -10022,7 +10033,7 @@ async fn handle_stream_request(
                         Some(&request_id),
                         external_fallback.as_ref(),
                         capacity_weight_units,
-                        Some(model),
+                        Some(preflight_model),
                         usage_context.latency.inference_attempt_budget.clone(),
                     )
                     .await
@@ -10138,7 +10149,7 @@ async fn handle_stream_request(
                         Some(&request_id),
                         external_fallback.as_ref(),
                         capacity_weight_units,
-                        Some(model),
+                        Some(preflight_model),
                         usage_context.latency.inference_attempt_budget.clone(),
                     )
                     .await
@@ -10207,7 +10218,7 @@ async fn handle_stream_request(
                                                     &err,
                                                     local_fallback_reason.as_deref(),
                                                     external
-                                                        .current_local_dispatchable(Some(model)),
+                                                        .current_local_dispatchable(Some(preflight_model)),
                                                     external.inference_attempt_budget.as_ref(),
                                                 )
                                             {
@@ -10232,7 +10243,7 @@ async fn handle_stream_request(
                                                     &request_id,
                                                     external,
                                                     capacity_weight_units,
-                                                    Some(model),
+                                                    Some(preflight_model),
                                                 )
                                                 .await
                                                 {
@@ -10347,7 +10358,8 @@ async fn handle_stream_request(
                                             &external.config,
                                             &err,
                                             local_fallback_reason.as_deref(),
-                                            external.current_local_dispatchable(Some(model)),
+                                            external
+                                                .current_local_dispatchable(Some(preflight_model)),
                                             external.inference_attempt_budget.as_ref(),
                                         )
                                     {
@@ -10372,7 +10384,7 @@ async fn handle_stream_request(
                                             &request_id,
                                             external,
                                             capacity_weight_units,
-                                            Some(model),
+                                            Some(preflight_model),
                                         )
                                         .await
                                         {
@@ -10500,7 +10512,7 @@ async fn handle_stream_request(
                             request_id: request_id.clone(),
                             external_fallback: external_fallback.clone(),
                             capacity_weight_units,
-                            dispatch_model_filter: Some(model.to_string()),
+                            dispatch_model_filter: Some(preflight_model.to_string()),
                             base_usage_context,
                             context_template,
                         })
@@ -10527,7 +10539,7 @@ async fn handle_stream_request(
                 request_id: request_id.clone(),
                 external_fallback: external_fallback.clone(),
                 capacity_weight_units,
-                dispatch_model_filter: Some(model.to_string()),
+                dispatch_model_filter: Some(preflight_model.to_string()),
                 base_usage_context,
                 context_template,
             })
@@ -13378,7 +13390,7 @@ async fn handle_non_stream_request(
         maybe_local_pool_preflight_external_outcome_for_local_request(
             external_fallback.as_ref(),
             &request_id,
-            Some(model),
+            Some(preflight_model),
         )
         .await
     {
@@ -13392,7 +13404,7 @@ async fn handle_non_stream_request(
                         &external.config,
                         &err,
                         Some(local_reason.as_str()),
-                        external.current_local_dispatchable(Some(model)),
+                        external.current_local_dispatchable(Some(preflight_model)),
                         external.inference_attempt_budget.as_ref(),
                     ) {
                         tracing::warn!(
@@ -13414,7 +13426,7 @@ async fn handle_non_stream_request(
                             &request_id,
                             external,
                             capacity_weight_units,
-                            Some(model),
+                            Some(preflight_model),
                         )
                         .await
                         {
@@ -13466,7 +13478,7 @@ async fn handle_non_stream_request(
             Some(&request_id),
             external_fallback.as_ref(),
             capacity_weight_units,
-            Some(model),
+            Some(preflight_model),
             usage_context.latency.inference_attempt_budget.clone(),
         )
         .await
@@ -13524,7 +13536,7 @@ async fn handle_non_stream_request(
                         Some(&request_id),
                         external_fallback.as_ref(),
                         capacity_weight_units,
-                        Some(model),
+                        Some(preflight_model),
                         usage_context.latency.inference_attempt_budget.clone(),
                     )
                     .await
@@ -13637,7 +13649,7 @@ async fn handle_non_stream_request(
                         Some(&request_id),
                         external_fallback.as_ref(),
                         capacity_weight_units,
-                        Some(model),
+                        Some(preflight_model),
                         usage_context.latency.inference_attempt_budget.clone(),
                     )
                     .await
@@ -13703,7 +13715,7 @@ async fn handle_non_stream_request(
                                                     &err,
                                                     local_fallback_reason.as_deref(),
                                                     external
-                                                        .current_local_dispatchable(Some(model)),
+                                                        .current_local_dispatchable(Some(preflight_model)),
                                                     external.inference_attempt_budget.as_ref(),
                                                 )
                                             {
@@ -13728,7 +13740,7 @@ async fn handle_non_stream_request(
                                                 &request_id,
                                                 external,
                                                 capacity_weight_units,
-                                                Some(model),
+                                                Some(preflight_model),
                                             )
                                             .await
                                             {
@@ -13834,7 +13846,8 @@ async fn handle_non_stream_request(
                                             &external.config,
                                             &err,
                                             local_fallback_reason.as_deref(),
-                                            external.current_local_dispatchable(Some(model)),
+                                            external
+                                                .current_local_dispatchable(Some(preflight_model)),
                                             external.inference_attempt_budget.as_ref(),
                                         )
                                     {
@@ -13859,7 +13872,7 @@ async fn handle_non_stream_request(
                                             &request_id,
                                             external,
                                             capacity_weight_units,
-                                            Some(model),
+                                            Some(preflight_model),
                                         )
                                         .await
                                         {
@@ -14191,7 +14204,7 @@ async fn handle_non_stream_request(
                     Some(&request_id),
                     external_fallback.as_ref(),
                     capacity_weight_units,
-                    Some(model),
+                    Some(preflight_model),
                     attempt_budget.clone(),
                 )
                 .await;
@@ -14319,7 +14332,7 @@ async fn handle_non_stream_request(
                     Some(&request_id),
                     external_fallback.as_ref(),
                     capacity_weight_units,
-                    Some(model),
+                    Some(preflight_model),
                     attempt_budget.clone(),
                 )
                 .await;
@@ -14380,7 +14393,7 @@ async fn handle_non_stream_request(
                 Some(&request_id),
                 external_fallback.as_ref(),
                 capacity_weight_units,
-                Some(model),
+                Some(preflight_model),
                 attempt_budget.clone(),
             )
             .await;
