@@ -53,6 +53,10 @@ R2 模型、计费与平台骨架
 - 2026-12-01 10:47：磁盘剩余 19G，暂停；13:16 用户清理后剩余 126G，继续。
 - 2026-12-01 13:20 起：清理时 `~/.cargo/registry/cache` 被清空，首次编译需重新下载依赖（本项目 361 个 registry 依赖中缺 82 个），下载速度约 2 个/分钟；编译在后台等待下载完成，期间不做需要编译的工作。
 
+## 并行工作
+
+- Gemini 协议纯函数草稿：分支 `feat/gemini-protocol-draft`，worktree `../2ue_kiro.rs-gemini-draft`，目录 `src/gemini_draft/`（9 个文件，86 个单测通过，只在测试构建中编译）。已提交，G4 时迁入 `src/platform/gemini/` 并接入适配器 trait。
+
 ## 测试环境
 
 - 编译目录：共享 `/tmp/kiro-rs-rust-analyzer-target`（`.cargo/config.toml`）。
