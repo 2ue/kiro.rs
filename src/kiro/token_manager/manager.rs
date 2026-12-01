@@ -14778,31 +14778,40 @@ impl MultiTokenManager {
                 .find(|e| e.id == id)
                 .ok_or_else(|| anyhow::anyhow!("凭据不存在: {}", id))?;
         }
-        if !disabled {
-            self.persist_credential_mutation(id, |credential| {
-                credential.verified_model_catalog = None;
-                credential.verified_model_catalog_expires_at_ms = None;
-                Ok(())
-            })?;
-        }
         self.invalidate_refresh_state_for_credential(id);
-        let persisted = self.persist_runtime_patch_value(
-            id,
-            CredentialRuntimeStatePatch {
-                failure_count: (!disabled).then_some(0),
-                refresh_failure_count: (!disabled).then_some(0),
-                disabled_reason: if disabled {
-                    CredentialRuntimeDisabledReasonPatch::Set(
-                        DisabledReason::Manual.as_str().to_string(),
-                    )
-                } else {
-                    CredentialRuntimeDisabledReasonPatch::Clear
-                },
-                credential_disabled: Some(disabled),
-                advance_generation: true,
-                ..Default::default()
+        let patch = CredentialRuntimeStatePatch {
+            failure_count: (!disabled).then_some(0),
+            refresh_failure_count: (!disabled).then_some(0),
+            disabled_reason: if disabled {
+                CredentialRuntimeDisabledReasonPatch::Set(
+                    DisabledReason::Manual.as_str().to_string(),
+                )
+            } else {
+                CredentialRuntimeDisabledReasonPatch::Clear
             },
-        )?;
+            credential_disabled: Some(disabled),
+            advance_generation: true,
+            ..Default::default()
+        };
+        let persisted = if disabled {
+            self.persist_runtime_patch_value(id, patch)?
+        } else {
+            let base = self
+                .entries
+                .lock()
+                .iter()
+                .find(|entry| entry.id == id)
+                .map(Self::credential_from_entry)
+                .ok_or_else(|| anyhow::anyhow!("凭据不存在: {}", id))?;
+            let mut requested = base.clone();
+            requested.disabled = false;
+            requested.verified_model_catalog = None;
+            requested.verified_model_catalog_expires_at_ms = None;
+            // Clearing the catalog and enabling must share a credential/runtime CAS. A separate
+            // runtime patch advances the persisted credential revision without returning it.
+            self.persist_credential_update_with_runtime_patch(&base, &requested, patch)?;
+            true
+        };
 
         {
             let mut entries = self.entries.lock();

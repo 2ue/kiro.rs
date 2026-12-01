@@ -63,3 +63,6 @@ Baseline: `origin/main ef936041`，2026-12-02。
 
 
 补充入场边界：本地singleflight占位和账号Redis claim先阻止同账号并发；全局rate/slot拒绝且没有发送模型请求时，使用本attempt token比较删除账号claim和自有rate claim，再按started时间匹配移除本地占位，允许后续请求复核。Redis错误导致释放结果不明确时保留有界TTL。任务取消/进程退出遗留的全局槽由timeout+3秒TTL释放；不会排无界队列。此边界随静态修订提交，仍等待远端验证。
+
+
+远端CI首轮发现并定位了一个真实CAS缺陷：手动enable清目录后再单独写runtime patch，底层disabled标志写入会推进凭据revision，内存仅同步runtime而留下旧storage revision，导致下一次目录review拒绝应用。修订将enable、清verified目录和runtime generation推进统一使用现有原子credential/runtime CAS，保留revision/generation双fence；集成回归增加enable后DB与内存revision一致性断言。原失败为3235 passed/1 failed，不将其记录为通过；修订仍待远端CI。

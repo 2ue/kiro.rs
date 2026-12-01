@@ -17611,6 +17611,12 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
                 .unwrap()
         );
         assert!(!manager.entries.lock()[0].disabled);
+        let persisted = store.load_credential(id).await.unwrap().unwrap();
+        assert_eq!(
+            manager.entries.lock()[0].credentials.storage_revision,
+            persisted.storage_revision,
+            "enabling and clearing verified catalog must apply the same authoritative revision"
+        );
 
         let review = manager.model_access_review_snapshot(id).unwrap();
         assert!(
