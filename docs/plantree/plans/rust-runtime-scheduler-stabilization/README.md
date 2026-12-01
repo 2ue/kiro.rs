@@ -19,6 +19,7 @@ Authority:
 1. [Roadmap](roadmap.md)
 2. [Implementation status](implementation-status.md)
 3. Topics:
+   - [拒答账号保护与模型目录复核](topics/refusal-account-health.md)
    - [本地重试健康交接与共享等待预算](topics/local-retry-health-handoff.md)
    - [外部池与本地凭证调度](topics/external-pool-local-first-scheduler.md)
    - [本地账号与外部池路由并发场景](topics/local-external-route-concurrency-scenarios-20260925.md)

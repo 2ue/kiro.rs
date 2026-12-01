@@ -1949,6 +1949,7 @@ pub struct RuntimeConfigResponse {
     pub credential_network_error_cooldown_secs: u64,
     pub credential_stream_error_cooldown_secs: u64,
     pub credential_empty_turn_cooldown_enabled: bool,
+    pub refusal_protection: crate::kiro::token_manager::RefusalProtectionConfig,
     pub credential_upstream_failure_cooldown_enabled: bool,
     pub credential_degrade_enabled: bool,
     pub credential_degrade_suspend_score: f64,
@@ -2131,6 +2132,8 @@ pub struct UpdateRuntimeConfigRequest {
     pub credential_stream_error_cooldown_secs: Option<u64>,
     #[serde(default)]
     pub credential_empty_turn_cooldown_enabled: Option<bool>,
+    #[serde(default)]
+    pub refusal_protection: Option<crate::kiro::token_manager::RefusalProtectionConfig>,
     #[serde(default)]
     pub credential_upstream_failure_cooldown_enabled: Option<bool>,
     #[serde(default)]

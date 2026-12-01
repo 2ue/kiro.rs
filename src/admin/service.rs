@@ -2009,6 +2009,8 @@ impl AdminService {
             email: req.email,
             subscription_title: None,
             supported_models: req.supported_models,
+            verified_model_catalog: None,
+            verified_model_catalog_expires_at_ms: None,
             model_filter_mode: req.model_filter_mode,
             proxy_url: req.proxy_url,
             proxy_username: req.proxy_username,
@@ -7120,6 +7122,7 @@ impl AdminService {
             credential_network_error_cooldown_secs: config.credential_network_error_cooldown_secs,
             credential_stream_error_cooldown_secs: config.credential_stream_error_cooldown_secs,
             credential_empty_turn_cooldown_enabled: config.credential_empty_turn_cooldown_enabled,
+            refusal_protection: config.refusal_protection.clone().normalized(),
             credential_upstream_failure_cooldown_enabled: config
                 .credential_upstream_failure_cooldown_enabled,
             credential_degrade_enabled: config.credential_degrade_enabled,
@@ -7482,6 +7485,11 @@ impl AdminService {
         let credential_empty_turn_cooldown_enabled = req
             .credential_empty_turn_cooldown_enabled
             .unwrap_or(current_config.credential_empty_turn_cooldown_enabled);
+        let refusal_protection = req
+            .refusal_protection
+            .clone()
+            .unwrap_or_else(|| current_config.refusal_protection.clone())
+            .normalized();
         let credential_upstream_failure_cooldown_enabled = req
             .credential_upstream_failure_cooldown_enabled
             .unwrap_or(current_config.credential_upstream_failure_cooldown_enabled);
@@ -8108,6 +8116,7 @@ impl AdminService {
                     credential_stream_error_cooldown_secs;
                 config.credential_empty_turn_cooldown_enabled =
                     credential_empty_turn_cooldown_enabled;
+                config.refusal_protection = refusal_protection;
                 config.credential_upstream_failure_cooldown_enabled =
                     credential_upstream_failure_cooldown_enabled;
                 config.credential_degrade_enabled = credential_degrade_enabled;

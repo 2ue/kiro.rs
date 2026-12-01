@@ -177,11 +177,21 @@ fn apply_scheduler_state_to_entry(
     now_ms: i64,
     now: Instant,
 ) {
-    entry.cooldown_until = state
+    let local_refusal = entry
+        .cooldown_reason
+        .as_deref()
+        .is_some_and(|reason| matches!(reason, "content_refusal" | "model_access_restricted"))
+        && entry.cooldown_until.is_some_and(|until| until > now);
+    let remote_until = state
         .cooldown
         .as_ref()
         .and_then(|cooldown| instant_from_epoch_ms(cooldown.until_ms, now_ms, now));
-    entry.cooldown_reason = state.cooldown.and_then(|cooldown| cooldown.reason);
+    if !local_refusal
+        || remote_until.is_some_and(|until| entry.cooldown_until.is_none_or(|local| until >= local))
+    {
+        entry.cooldown_until = remote_until;
+        entry.cooldown_reason = state.cooldown.and_then(|cooldown| cooldown.reason);
+    }
     entry.model_cooldowns.clear();
     entry.model_health.clear();
     for model_state in state.model_states {

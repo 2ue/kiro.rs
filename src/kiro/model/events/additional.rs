@@ -108,6 +108,18 @@ pub struct MetadataEvent {
 }
 
 impl MetadataEvent {
+    pub fn model_access_restricted(&self) -> bool {
+        self.content_filter_refusal().is_some()
+            && self.stop_details.as_ref().and_then(|d| d.refusal.as_ref()).is_some_and(|r| {
+                r.category.as_deref().is_none_or(|c| c.trim().is_empty())
+                    && r.explanation.as_deref().is_some_and(|e| {
+                        let e = e.trim();
+                        e == "Your access to this model is restricted."
+                            || e.starts_with("Your access to this model is restricted. You can continue using other available models.")
+                    })
+            })
+    }
+
     #[cfg(test)]
     pub fn with_token_usage(token_usage: Option<MetadataTokenUsage>) -> Self {
         Self {

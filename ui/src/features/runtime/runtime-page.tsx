@@ -314,6 +314,15 @@ function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
     credentialAutoHealMinIntervalSecs: toWhole(draft.credentialAutoHealMinIntervalSecs, 0),
     credentialAutoHealMaxConsecutiveRounds: toWhole(draft.credentialAutoHealMaxConsecutiveRounds, 0),
     credentialEmptyTurnCooldownEnabled: Boolean(draft.credentialEmptyTurnCooldownEnabled),
+    refusalProtection: {
+      enabled: Boolean(draft.refusalProtection.enabled),
+      cooldownSeconds: toWhole(draft.refusalProtection.cooldownSeconds, 1, 3600),
+      modelDiscoveryEnabled: Boolean(draft.refusalProtection.modelDiscoveryEnabled),
+      discoveryMinIntervalSeconds: toWhole(draft.refusalProtection.discoveryMinIntervalSeconds, 30, 86400),
+      discoveryTimeoutSeconds: toWhole(draft.refusalProtection.discoveryTimeoutSeconds, 1, 60),
+      rawDetailMaxBytes: toWhole(draft.refusalProtection.rawDetailMaxBytes, 256, 8192),
+      dedupWindowSeconds: toWhole(draft.refusalProtection.dedupWindowSeconds, 1, 3600),
+    },
     credentialUpstreamFailureCooldownEnabled: Boolean(draft.credentialUpstreamFailureCooldownEnabled),
     credentialDegradeEnabled: Boolean(draft.credentialDegradeEnabled),
     credentialDegradeSuspendScore: Math.min(1000, Math.max(0, Number(draft.credentialDegradeSuspendScore) || 0)),
@@ -525,6 +534,10 @@ export function RuntimePage() {
       const hydratedDraft: RuntimeConfig = {
         ...emptyRuntimeConfig,
         ...config.data,
+        refusalProtection: {
+          ...emptyRuntimeConfig.refusalProtection,
+          ...config.data.refusalProtection,
+        },
         requestAdmission: {
           ...emptyRuntimeConfig.requestAdmission,
           ...config.data.requestAdmission,
@@ -1351,6 +1364,13 @@ export function RuntimePage() {
                 <NumField label="服务繁忙后暂停" desc="收到 5xx 服务端错误后的初始冷却" value={draft.credentialServerErrorCooldownSecs} min={1} suffix="秒" onChange={set('credentialServerErrorCooldownSecs')} />
                 <NumField label="网络错误基础冷却" desc="连接超时、DNS 失败等网络层错误后的冷却" value={draft.credentialNetworkErrorCooldownSecs} min={1} suffix="秒" onChange={set('credentialNetworkErrorCooldownSecs')} />
                 <NumField label="流式中断后暂停" desc="流式响应中途中断后的冷却" value={draft.credentialStreamErrorCooldownSecs} min={1} suffix="秒" onChange={set('credentialStreamErrorCooldownSecs')} />
+                <TogField label="拒答后保护账号" desc="收到明确拒答后，账号暂停接收新请求。保护期间所有档位和优先级都不能选中它；只记录窗口次数，不按累计次数永久禁用。" checked={draft.refusalProtection.enabled} onChange={(enabled) => set('refusalProtection')({ ...draft.refusalProtection, enabled })} />
+                <NumField label="拒答保护时间" desc="账号级保护，默认30秒。并发中的正常请求可以完成，但不会提前解除保护。" value={draft.refusalProtection.cooldownSeconds} min={1} max={3600} suffix="秒" onChange={(cooldownSeconds) => set('refusalProtection')({ ...draft.refusalProtection, cooldownSeconds })} />
+                <TogField label="模型受限后复核目录" desc="仅明确模型访问受限时后台获取完整目录；确认没有Claude模型后按独立原因禁用账号。失败或缺失目录不会禁用。" checked={draft.refusalProtection.modelDiscoveryEnabled} onChange={(modelDiscoveryEnabled) => set('refusalProtection')({ ...draft.refusalProtection, modelDiscoveryEnabled })} />
+                <NumField label="同账号目录复核间隔" desc="跨实例合并同账号查询；额外受全局2个并发与已有辅助请求额度约束。" value={draft.refusalProtection.discoveryMinIntervalSeconds} min={30} max={86400} suffix="秒" onChange={(discoveryMinIntervalSeconds) => set('refusalProtection')({ ...draft.refusalProtection, discoveryMinIntervalSeconds })} />
+                <NumField label="目录复核最长时间" desc="超过期限只记录失败，不按空目录禁用账号。" value={draft.refusalProtection.discoveryTimeoutSeconds} min={1} max={60} suffix="秒" onChange={(discoveryTimeoutSeconds) => set('refusalProtection')({ ...draft.refusalProtection, discoveryTimeoutSeconds })} />
+                <NumField label="拒答原文保存上限" desc="按字节保留拒答原因，不保存整个业务请求。usage中的原始上游成本与积分继续保留。" value={draft.refusalProtection.rawDetailMaxBytes} min={256} max={8192} suffix="字节" onChange={(rawDetailMaxBytes) => set('refusalProtection')({ ...draft.refusalProtection, rawDetailMaxBytes })} />
+                <NumField label="拒答计数窗口" desc="固定窗口内同一逻辑请求只计一次；原始次数单独记录。窗口到期清零，持续流量不会永久累加。" value={draft.refusalProtection.dedupWindowSeconds} min={1} max={3600} suffix="秒" onChange={(dedupWindowSeconds) => set('refusalProtection')({ ...draft.refusalProtection, dedupWindowSeconds })} />
                 <TogField label="空回也让账号冷却" desc="空回指上游返回成功但没有任何内容：只有用量统计、一帧数据都没有、或响应体为空。默认关闭：只在当次请求里换号，不冷却账号、不影响其他请求。打开后按「流式中断后暂停」冷却该账号。" checked={draft.credentialEmptyTurnCooldownEnabled} onChange={set('credentialEmptyTurnCooldownEnabled')} />
                 <TogField label="上游故障也让账号冷却" desc="上游故障指换任何账号都可能遇到的错误：上游 5xx、响应里的异常或错误事件、数据流解码或读取失败、网络超时。默认关闭：只在当次请求里换号，不冷却账号、不影响其他请求；账号走自己的代理时，网络超时仍会冷却。限流、鉴权、额度、风控这类账号问题不受影响，照常冷却。打开后恢复旧行为：上游故障也按各自的暂停时长冷却。" checked={draft.credentialUpstreamFailureCooldownEnabled} onChange={set('credentialUpstreamFailureCooldownEnabled')} />
                 <TogField label="空回时暂时摘除账号" desc="账号反复空回（上游返回成功但没有内容）或流被截断时，累计一个「劣化分」。分数到线后，这个账号暂时不接新请求，流量自动转给同档或下一档的健康账号；它仍保留少量试探流量，连续成功后自动回来。不会冷却账号，也不改账号的 Fast 和优先级。所有账号都劣化时照常全部使用，不会因此排队。" checked={draft.credentialDegradeEnabled} onChange={set('credentialDegradeEnabled')} />

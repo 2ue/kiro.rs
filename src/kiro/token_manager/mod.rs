@@ -31,6 +31,7 @@ pub(crate) use auxiliary::{
 };
 pub use concurrency::InFlightLeaseGuard;
 pub(crate) use manager::AutomaticTokenRecoveryOutcome;
+pub use manager::RefusalProtectionConfig;
 #[cfg(test)]
 pub(crate) use manager::UPSTREAM_FAULT_STREAK_COOLDOWN;
 #[allow(unused_imports)]

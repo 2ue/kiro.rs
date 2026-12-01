@@ -12541,6 +12541,15 @@ fn create_sse_stream(
                                                 && !state.usage_guard.context().request.has_first_output();
                                         match Event::from_frame(frame) {
                                             Ok(event) => {
+                                                if let Event::Metadata(metadata) = &event {
+                                                    if metadata.content_filter_refusal().is_some() {
+                                                        state.completion.report_refusal(
+                                                            &state.usage_guard.context().request.request_id,
+                                                            json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
+                                                            metadata.model_access_restricted(),
+                                                        );
+                                                    }
+                                                }
                                                 let suppressed_before = state
                                                     .ctx
                                                     .suppressed_tool_context_leak_blocks();
@@ -14206,6 +14215,18 @@ async fn handle_non_stream_request(
             }
         };
 
+        for event in &upstream_events {
+            if let Event::Metadata(metadata) = event {
+                if metadata.content_filter_refusal().is_some() {
+                    completion.report_refusal(
+                        &credential_usage.request.request_id,
+                        json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
+                        metadata.model_access_restricted(),
+                    );
+                }
+            }
+        }
+
         let pre_output_failure = match first_output_timeout {
             Some(detail) => Some((StreamRetryReason::FirstOutputTimeout, detail)),
             None => non_stream_status_error_event(&upstream_events)
@@ -14658,6 +14679,11 @@ async fn handle_non_stream_request(
             Event::Metadata(metadata) => {
                 saw_upstream_metadata = true;
                 if let Some(refusal) = metadata.content_filter_refusal() {
+                    completion.report_refusal(
+                        &credential_usage.request.request_id,
+                        json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
+                        metadata.model_access_restricted(),
+                    );
                     tracing::warn!(refusal = %refusal, "非流式响应上游内容过滤拒答，按 stop_reason=refusal 结束");
                     stop_reason = super::stream::REFUSAL_STOP_REASON.to_string();
                     saw_meaningful_upstream_response = true;
