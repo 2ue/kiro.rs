@@ -367,13 +367,12 @@ fn convert_assistant_message_with_known_tools(
                             // reasoning. Reclassifying them as visible text changes their meaning.
                             if let Some(signature) =
                                 block.signature.filter(|signature| !signature.is_empty())
+                                && !is_synthetic_thinking_signature(&signature)
                             {
-                                if !is_synthetic_thinking_signature(&signature) {
-                                    native_candidates.push((
-                                        ReasoningContent::reasoning_text(thinking, signature),
-                                        tool_uses.len(),
-                                    ));
-                                }
+                                native_candidates.push((
+                                    ReasoningContent::reasoning_text(thinking, signature),
+                                    tool_uses.len(),
+                                ));
                             }
                         }
                         "redacted_thinking" => {
