@@ -10555,6 +10555,38 @@ mod empty_delivery_billing_tests {
     use super::*;
 
     #[test]
+    fn forced_delivery_billing_counts_only_thinking_text_kept_after_conversion() {
+        for keep_text in [false, true] {
+            let mut ctx =
+                StreamContext::new_with_thinking("test-model", 100, false, HashMap::new());
+            ctx.set_interleaved_text_as_thinking(Some(keep_text));
+            ctx.apply_output_filters(vec![
+                SseEvent::new(
+                    "content_block_start",
+                    json!({"index":0,"content_block":{"type":"text","text":""}}),
+                ),
+                SseEvent::new(
+                    "content_block_delta",
+                    json!({"index":0,"delta":{"type":"text_delta","text":"progress before tool"}}),
+                ),
+                SseEvent::new("content_block_stop", json!({"index":0})),
+                SseEvent::new(
+                    "content_block_start",
+                    json!({"index":1,"content_block":{"type":"tool_use","name":"Run"}}),
+                ),
+            ]);
+            assert_eq!(ctx.delivery.has_answer(), keep_text);
+            let mut content = vec![
+                json!({"type":"text","text":"progress before tool"}),
+                json!({"type":"tool_use","name":"Run","input":{}}),
+            ];
+            super::super::interleaved_thinking::convert_content_with_text(&mut content, keep_text);
+            let thought = super::super::response_delivery::Delivery::from_content(&content[..1]);
+            assert_eq!(thought.has_answer(), keep_text);
+        }
+    }
+
+    #[test]
     fn zero_output_refusal_is_free_but_delivered_thinking_is_billable() {
         for thinking in [false, true] {
             let mut ctx =

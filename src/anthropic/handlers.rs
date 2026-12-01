@@ -5815,8 +5815,12 @@ impl CredentialUsageContext {
             }
         });
         let pricing_model = self.request.pricing_model();
-        let pricing = self.request.pricing_catalog.estimate(pricing_model, standard_usage);
-        let original_pricing = raw_usage.map(|usage| self.request.pricing_catalog.estimate(pricing_model, usage));
+        let pricing = self
+            .request
+            .pricing_catalog
+            .estimate(pricing_model, standard_usage);
+        let original_pricing =
+            raw_usage.map(|usage| self.request.pricing_catalog.estimate(pricing_model, usage));
         let include_payload_diagnostics =
             should_persist_payload_diagnostics(status, self.request.payload_guard_report.as_ref());
         let payload_breakdown = if include_payload_diagnostics {
