@@ -15,6 +15,9 @@ const CredentialsPage = React.lazy(() =>
 const ExternalPoolsPage = React.lazy(() =>
   import('@/features/external-pools/external-pools-page').then((m) => ({ default: m.ExternalPoolsPage }))
 )
+const ExternalPoolsConfigPage = React.lazy(() =>
+  import('@/features/external-pools/external-pools-config-page').then((m) => ({ default: m.ExternalPoolsConfigPage }))
+)
 const ProxiesPage = React.lazy(() =>
   import('@/features/proxies/proxies-page').then((m) => ({ default: m.ProxiesPage }))
 )
@@ -96,6 +99,7 @@ const router = createBrowserRouter(
         { path: 'external-pool-risk', element: <Lazy><ExternalPoolRiskPage /></Lazy> },
         { path: 'audit', element: <Lazy><AuditPage /></Lazy> },
         // 设置域
+        { path: 'external-pools-config', element: <Lazy><ExternalPoolsConfigPage /></Lazy> },
         { path: 'runtime', element: <Lazy><RuntimePage /></Lazy> },
         { path: 'cache-policies', element: <Lazy><CachePoliciesPage /></Lazy> },
         { path: 'prompt-injection', element: <Lazy><PromptInjectionPage /></Lazy> },

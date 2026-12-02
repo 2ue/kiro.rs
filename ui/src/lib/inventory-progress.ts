@@ -5,6 +5,7 @@ export interface InventoryProgress {
   skipped: number
   failed: number
   currentIndex?: number | null
+  activeCount?: number
   phase: 'importing' | 'moving' | 'checking' | 'pushing'
 }
 
@@ -20,6 +21,7 @@ export function combineInventoryPushProgress(
     skipped: previous.skipped + current.skipped,
     failed: previous.failed + current.failed,
     currentIndex: current.currentIndex == null ? null : previous.completed + current.currentIndex,
+    ...(current.activeCount !== undefined ? { activeCount: current.activeCount } : {}),
     phase: 'pushing',
   }
 }

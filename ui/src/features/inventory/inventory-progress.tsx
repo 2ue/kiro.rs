@@ -12,7 +12,8 @@ export function InventoryProgressPanel({ progress, running }: { progress: Invent
         <span className="tabular-nums">{percent}%</span>
       </div>
       <progress className="h-2 w-full accent-primary" max={Math.max(1, progress.total)} value={progress.completed} aria-label={`${action}完成进度`} />
-      {running && progress.currentIndex && <p className="text-xs text-muted-foreground">正在{action}第 {progress.currentIndex} / {progress.total} 个账号</p>}
+      {running && (progress.activeCount ?? 0) > 1 && <p className="text-xs text-muted-foreground">正在并发推送 {progress.activeCount} 个账号（不同代理）</p>}
+      {running && (progress.activeCount ?? 0) <= 1 && progress.currentIndex && <p className="text-xs text-muted-foreground">正在{action}第 {progress.currentIndex} / {progress.total} 个账号</p>}
       <div className="flex gap-2"><Badge tone="success">成功 {progress.success}</Badge><Badge tone="warning">跳过 {progress.skipped}</Badge><Badge tone="error">失败 {progress.failed}</Badge></div>
     </div>
   )

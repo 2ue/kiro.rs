@@ -1,0 +1,16 @@
+{
+  "passed": true,
+  "errors": [],
+  "checks": [
+    "default serial payload",
+    "incremental progress visible before result",
+    "running blocks duplicate submission and dismissal",
+    "200 accounts in ten sequential batches with continuous count",
+    "optional parallel payload and active count",
+    "quantity and parameters persist",
+    "parallel option resets to serial on reopening",
+    "pushed rows excluded",
+    "mobile no overflow"
+  ],
+  "backend": "mock NDJSON; proxy mutual exclusion verified separately by Rust executor tests"
+}

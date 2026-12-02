@@ -1,0 +1,13 @@
+
+running 8 tests
+test contract::serial_default_and_parallel_opt_in ... ok
+test inventory_push_queue::tests::serial_mode_keeps_input_order_and_one_active_account ... ok
+test actual_proxy_registry_serializes_separate_push_requests ... ok
+test actual_proxy_identity_ignores_auth_and_normalizes_url ... ok
+test inventory_push_queue::tests::concurrent_push_requests_share_the_same_proxy_lane ... ok
+test production_push_orchestration_is_send_and_reports_only_active_indexes ... ok
+test inventory_push_queue::tests::proxy_limit_and_item_failure_do_not_drop_later_accounts ... ok
+test inventory_push_queue::tests::different_proxies_overlap_and_same_proxy_is_serial ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+

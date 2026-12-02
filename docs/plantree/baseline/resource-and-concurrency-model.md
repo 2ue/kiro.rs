@@ -223,3 +223,7 @@ The following required outcomes are not current baseline behavior. Detailed targ
 - guarantee lease, memory, queue-slot, file-descriptor, and background-task recovery for success, error, timeout, cancellation, disconnect, retry, and shutdown;
 - add repeatable performance and resource-regression gates covering fast, slow, large-body, sudden-concurrency, mass-failure, dependency-failure, and restart profiles without exhausting the developer machine;
 - record peak RSS, allocator behavior, open file descriptors, task/connection counts, queue age/depth, event-loop delay, and filesystem residue as first-class test evidence.
+
+## 库存推送增量（2026-12-02，未提交工作区）
+
+main `d7087b2a` 与 forced-main `804e66a0` 上的工作区新增可选 `parallelByProxy`（默认 false）；NDJSON 进度新增可选 `activeCount`，旧导入／移库事件不输出该字段。开启后单请求最多并发 8 个实际代理组，同地址串行、直连串行；代理锁只协调同进程的库存推送。每 20 个账号的前端批次仍依次发送。完整 crate 验证受磁盘准入阻塞，详见 [库存推送主题](../plans/admin-observability-routing-config/topics/inventory-quick-push.md)。

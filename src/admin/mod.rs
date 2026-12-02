@@ -20,6 +20,7 @@ mod capture_handlers;
 mod error;
 mod handlers;
 mod inventory;
+mod inventory_push_queue;
 mod middleware;
 mod public_pool;
 mod route_scenarios;

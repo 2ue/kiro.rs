@@ -1,0 +1,243 @@
+
+#![allow(dead_code)]
+use std::sync::{Arc, LazyLock, Weak};
+use std::collections::{HashMap,HashSet};
+use serde_json::json;
+#[path="@QUEUE_SOURCE@"]
+mod inventory_push_queue;
+use inventory_push_queue::{ProxyLane,run_proxy_queues};
+const MAX_IMPORT:usize=500;
+const PUSH_PROXY_CONCURRENCY:usize=8;
+static PUSH_PROXY_LANES: LazyLock<
+    parking_lot::Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
+> = LazyLock::new(Default::default);
+
+fn push_proxy_lane(key: &str) -> ProxyLane {
+    let mut lanes = PUSH_PROXY_LANES.lock();
+    lanes.retain(|_, lane| lane.strong_count() > 0);
+    if let Some(lane) = lanes.get(key).and_then(Weak::upgrade) {
+        return lane;
+    }
+    let lane = Arc::default();
+    lanes.insert(key.to_owned(), Arc::downgrade(&lane));
+    lane
+}
+
+
+#[derive(Debug)]enum AdminServiceError {InvalidCredential(String),InternalError(String)}
+impl std::fmt::Display for AdminServiceError {fn fmt(&self,f:&mut std::fmt::Formatter<'_>)->std::fmt::Result {write!(f,"{self:?}")}}
+struct Defaults {proxy_resource_ids:Vec<u64>}
+struct InventoryPushRequest {ids:Vec<u64>,defaults:Defaults,parallel_by_proxy:bool}
+#[derive(Clone)]struct InventoryActionItem {id:u64,ok:bool,credential_id:Option<u64>,message:Option<String>,deferred:bool}
+struct InventoryActionResponse {items:Vec<InventoryActionItem>}
+impl InventoryActionResponse {fn from_items(items:Vec<InventoryActionItem>)->Self{Self{items}}}
+struct InventoryProgress {total:usize,completed:usize,current_index:Option<usize>,active_count:Option<usize>}
+fn push_progress(items:&[InventoryActionItem],total:usize,current_index:Option<usize>)->InventoryProgress{InventoryProgress{total,completed:items.len(),current_index,active_count:None}}
+fn push_proxy_key(proxy: Option<&crate::http_client::ProxyConfig>) -> String {
+    let Some(proxy) = proxy else {
+        return "direct".to_string();
+    };
+    // Resource and inline definitions of the same endpoint must share one lane.
+    let identity = url::Url::parse(&proxy.url)
+        .map(|mut value| {
+            let _ = value.set_username("");
+            let _ = value.set_password(None);
+            value.to_string()
+        })
+        .unwrap_or_else(|_| proxy.url.trim().to_string());
+    sha256_hex(&identity)
+}
+
+fn dedup(ids:Vec<u64>)->Vec<u64>{let mut seen=HashSet::new();ids.into_iter().filter(|id|seen.insert(*id)).collect()}
+struct InventoryStore;
+impl InventoryStore {async fn get(&self,id:u64)->Result<Option<u64>,String>{Ok(Some(id))}}
+struct Manager;
+impl Manager {fn inventory_push_proxy(&self,id:u64)->Result<Option<http_client::ProxyConfig>,String>{Ok(Some(http_client::ProxyConfig::new(&format!("http://proxy-{}.example",id%2))))}}
+struct AdminService;
+impl AdminService {
+fn inventory_store(&self)->InventoryStore {InventoryStore}
+fn inventory_token_manager(&self)->Arc<Manager> {Arc::new(Manager)}
+fn inventory_push_request(&self,row:&u64,_:&InventoryPushRequest,_:&[u64],_:usize)->Result<u64,AdminServiceError>{Ok(*row)}
+fn inventory_credential_from_request(&self,row:u64)->Result<u64,AdminServiceError>{Ok(row)}
+async fn push_inventory_account(&self,_:&InventoryStore,id:u64,_:usize,_:&InventoryPushRequest,_:&[u64],_:String)->InventoryActionItem {
+ tokio::time::sleep(std::time::Duration::from_millis(if id==1 {5}else{1})).await;
+ InventoryActionItem{id,ok:true,credential_id:Some(id),message:None,deferred:false}
+}
+fn audit(&self,_:&str,_:&str,_:Option<u64>,_:bool,_:Option<String>,_:serde_json::Value){}
+    pub async fn push_inventory_with_progress(
+        &self,
+        req: InventoryPushRequest,
+        report: impl Fn(InventoryProgress) + Send + Sync,
+    ) -> Result<InventoryActionResponse, AdminServiceError> {
+        if req.ids.is_empty() {
+            return Err(AdminServiceError::InvalidCredential(
+                "没有选择账号".to_string(),
+            ));
+        }
+        if req.ids.len() > MAX_IMPORT {
+            return Err(AdminServiceError::InvalidCredential(format!(
+                "单次最多推送 {MAX_IMPORT} 个账号"
+            )));
+        }
+        let store = self.inventory_store();
+        let manager = self.inventory_token_manager();
+        let rotation: Vec<u64> = {
+            let mut seen = HashSet::new();
+            req.defaults
+                .proxy_resource_ids
+                .iter()
+                .copied()
+                .filter(|id| seen.insert(*id))
+                .collect()
+        };
+        let ids = dedup(req.ids.clone());
+        let total = ids.len();
+        let mut initial_progress = push_progress(&[], total, None);
+        initial_progress.active_count = Some(0);
+        report(initial_progress);
+        let progress_state = parking_lot::Mutex::new((
+            Vec::<InventoryActionItem>::with_capacity(total),
+            std::collections::BTreeSet::new(),
+        ));
+        let progress = |item: Option<InventoryActionItem>, index: usize, starting: bool| {
+            let mut state = progress_state.lock();
+            if starting {
+                state.1.insert(index + 1);
+            } else {
+                state.1.remove(&(index + 1));
+                if let Some(item) = item {
+                    state.0.push(item);
+                }
+            }
+            let mut event = push_progress(&state.0, total, state.1.first().copied());
+            event.active_count = Some(state.1.len());
+            report(event);
+        };
+        let mut jobs = Vec::with_capacity(total);
+        for (index, id) in ids.into_iter().enumerate() {
+            let prepared = async {
+                let row = store
+                    .get(id)
+                    .await
+                    .map_err(|error| AdminServiceError::InternalError(error.to_string()))?
+                    .ok_or_else(|| {
+                        AdminServiceError::InvalidCredential("库存账号不存在".to_string())
+                    })?;
+                let request = self.inventory_push_request(&row, &req, &rotation, index)?;
+                let credentials = self.inventory_credential_from_request(request.clone())?;
+                let proxy = manager
+                    .inventory_push_proxy(credentials)
+                    .map_err(|error| AdminServiceError::InvalidCredential(error.to_string()))?;
+                Ok::<_, AdminServiceError>(push_proxy_key(proxy.as_ref()))
+            }
+            .await;
+            let key = prepared
+                .as_ref()
+                .cloned()
+                .unwrap_or_else(|_| "invalid".to_string());
+            let lane = push_proxy_lane(&key);
+            jobs.push((key, (index, id, prepared, lane)));
+        }
+        let concurrency = if req.parallel_by_proxy {
+            PUSH_PROXY_CONCURRENCY
+        } else {
+            1
+        };
+        let mut ordered = run_proxy_queues(jobs, concurrency, |(index, id, prepared, lane)| {
+            let store = &store;
+            let progress = &progress;
+            let req = &req;
+            let rotation = &rotation;
+            async move {
+                let _lane = lane.lock().await;
+                progress(None, index, true);
+                let item = match prepared {
+                    Ok(key) => {
+                        self.push_inventory_account(store, id, index, req, rotation, key)
+                            .await
+                    }
+                    Err(error) => InventoryActionItem {
+                        id,
+                        ok: false,
+                        credential_id: None,
+                        message: Some(error.to_string()),
+                        deferred: false,
+                    },
+                };
+                progress(Some(item.clone()), index, false);
+                (index, item)
+            }
+        })
+        .await;
+        ordered.sort_by_key(|(index, _)| *index);
+        let items: Vec<_> = ordered.into_iter().map(|(_, item)| item).collect();
+        let mut final_progress = push_progress(&items, total, None);
+        final_progress.active_count = Some(0);
+        report(final_progress);
+        self.audit(
+            "inventory_push",
+            "credential_inventory",
+            None,
+            true,
+            None,
+            json!({ "pushed": items.iter().filter(|i| i.ok).map(|i| json!({ "inventoryId": i.id, "credentialId": i.credential_id })).collect::<Vec<_>>() }),
+        );
+        Ok(InventoryActionResponse::from_items(items))
+    }
+
+
+}
+#[tokio::test]
+async fn production_push_orchestration_is_send_and_reports_only_active_indexes() {
+ let svc=AdminService;
+ let events=std::sync::Mutex::new(Vec::new());
+ let req=InventoryPushRequest{ids:vec![1,2,3,4],defaults:Defaults{proxy_resource_ids:vec![]},parallel_by_proxy:true};
+ fn assert_send<T:Send>(future:T)->T{future}
+ let result=assert_send(svc.push_inventory_with_progress(req,|p|{events.lock().unwrap().push((p.completed,p.current_index,p.active_count))})).await.unwrap();
+ assert_eq!(result.items.iter().map(|i|i.id).collect::<Vec<_>>(),[1,2,3,4]);
+ let events=events.lock().unwrap();
+ assert!(events.iter().any(|p|p.2==Some(2)));
+ assert!(events.iter().any(|p|p.0==2&&p.1==Some(1)&&p.2==Some(1)));
+ assert_eq!(events.last(),Some(&(4,None,Some(0))));
+ assert!(events.windows(2).all(|w|w[0].0<=w[1].0));
+}
+
+#[tokio::test]
+async fn actual_proxy_registry_serializes_separate_push_requests() {
+ let one=push_proxy_lane("shared-proxy-registry-test");
+ let two=push_proxy_lane("shared-proxy-registry-test");
+ assert!(Arc::ptr_eq(&one,&two));
+ let active=std::sync::atomic::AtomicUsize::new(0);
+ let work=|lane:ProxyLane| {let active=&active;async move {
+  let _guard=lane.lock().await;
+  assert_eq!(active.fetch_add(1,std::sync::atomic::Ordering::SeqCst),0);
+  tokio::task::yield_now().await;
+  active.fetch_sub(1,std::sync::atomic::Ordering::SeqCst);
+ }};
+ tokio::join!(work(one),work(two));
+}
+
+mod http_client {#[derive(Clone)]pub struct ProxyConfig {pub url:String} impl ProxyConfig {pub fn new(url:&str)->Self{Self{url:url.into()}}}}
+fn sha256_hex(input:&str)->String {use sha2::{Digest,Sha256};format!("{:x}",Sha256::digest(input.as_bytes()))}
+#[derive(Debug,Clone,Default,serde::Deserialize)]struct BatchCredentialImportDefaults {}
+fn default_true()->bool{true}
+
+mod contract {use super::*;use serde::Deserialize;#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InventoryPushRequest {
+    pub ids: Vec<u64>,
+    #[serde(default)]
+    pub defaults: BatchCredentialImportDefaults,
+    #[serde(default)]
+    pub auto_discover_supported_models: bool,
+    /// Accounts moved in from the pool get their own priority, RPM, concurrency and model list
+    /// back; the push defaults only fill what they did not have.
+    #[serde(default = "default_true")]
+    pub restore_origin_settings: bool,
+    #[serde(default)]
+    pub parallel_by_proxy: bool,
+}
+
+#[test]fn serial_default_and_parallel_opt_in(){let x:InventoryPushRequest=serde_json::from_str(r#"{"ids":[1]}"#).unwrap();assert!(!x.parallel_by_proxy);let x:InventoryPushRequest=serde_json::from_str(r#"{"ids":[1],"parallelByProxy":true}"#).unwrap();assert!(x.parallel_by_proxy);}}
+
+#[test]fn actual_proxy_identity_ignores_auth_and_normalizes_url(){use http_client::ProxyConfig;assert_eq!(push_proxy_key(Some(&ProxyConfig::new("http://user:pass@PROXY.example:80"))),push_proxy_key(Some(&ProxyConfig::new("http://proxy.example/"))));assert_ne!(push_proxy_key(Some(&ProxyConfig::new("http://other.example/"))),push_proxy_key(None));assert_eq!(push_proxy_key(None),"direct");}

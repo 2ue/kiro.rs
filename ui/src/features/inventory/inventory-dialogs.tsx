@@ -1,7 +1,8 @@
 import { combineInventoryPushProgress, type InventoryProgress } from '@/lib/inventory-progress'
 import { InventoryProgressPanel } from './inventory-progress'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Check, Download, FileUp, Pencil, Trash2, X } from 'lucide-react'
+import { Check, Download, FileUp, Pencil, Save, Trash2, X } from 'lucide-react'
+import { loadPushPreferences, type InventoryPushPreferences } from './inventory-push-preferences'
 import { toast } from 'sonner'
 import { Badge, Button, Checkbox, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Textarea } from '@/components/ui'
 import { Callout, Field, FieldGrid, ModalShell, useConfirm } from '@/components/patterns'
@@ -264,16 +265,22 @@ const PUSH_CHUNK = 20
  * 推送到账号池。`ids` 是要推送的账号；`items` 是其中已加载的账号，只用于提示
  * （跨页全选时可能只是一部分）。
  */
-export function InventoryPushModal({ open, ids, items, onClose, onDone }: {
+export function InventoryPushModal({ open, ids, items, autoStart = false, preferences, onSavePreferences, onClose, onDone }: {
   open: boolean
   ids: number[]
   items: InventoryItem[]
+  autoStart?: boolean
+  preferences?: InventoryPushPreferences
+  onSavePreferences?: (value: InventoryPushPreferences) => boolean
   onClose: () => void
   onDone: () => void
 }) {
-  const [defaults, setDefaults] = useState(initialParameterDefaults)
-  const [autoDiscover, setAutoDiscover] = useState(false)
-  const [restoreOrigin, setRestoreOrigin] = useState(true)
+  const [initialPreferences] = useState(() => preferences ?? loadPushPreferences(initialParameterDefaults()))
+  const [defaults, setDefaults] = useState(initialPreferences.defaults)
+  const [autoDiscover, setAutoDiscover] = useState(initialPreferences.autoDiscover)
+  const [restoreOrigin, setRestoreOrigin] = useState(initialPreferences.restoreOrigin)
+  const [parallelByProxy, setParallelByProxy] = useState(false)
+  const autoStarted = useRef(false)
   const [result, setResult] = useState<InventoryActionResponse | null>(null)
   const [error, setError] = useState('')
   const [progress, setProgress] = useState<InventoryProgress | null>(null)
@@ -288,35 +295,43 @@ export function InventoryPushModal({ open, ids, items, onClose, onDone }: {
   const fromPool = items.filter((item) => item.origin).length
 
   useEffect(() => {
-    if (!open) { setDefaults(initialParameterDefaults()); setResult(null); setError(''); setAutoDiscover(false); setRestoreOrigin(true); setProgress(null) }
+    if (!open) { setResult(null); setError(''); setProgress(null); autoStarted.current = false }
   }, [open])
 
+  const remember = () => onSavePreferences?.({ ...initialPreferences, defaults, autoDiscover, restoreOrigin })
   const submit = async () => {
+    const targetIds = ids
     if (submitting.current) return
     setError('')
     const proxyError = validateProxyAssignment(defaults)
     if (proxyError) { setError(proxyError); return }
-    const importDefaults = parameterDefaultsToImportDefaults(defaults)
+    let importDefaults
+    try { importDefaults = parameterDefaultsToImportDefaults(defaults) }
+    catch (error) { setError(extractErrorMessage(error)); return }
+    if (!targetIds.length) return
+    remember()
+    setResult(null)
     const rotation = importDefaults.proxyResourceIds ?? []
     const pushed: InventoryActionItem[] = []
     let settled = { completed: 0, success: 0, skipped: 0, failed: 0 }
     let interrupted = false
     submitting.current = true
     setRunning(true)
-    setProgress({ total: ids.length, completed: 0, success: 0, skipped: 0, failed: 0, currentIndex: 1, phase: 'pushing' })
+    setProgress({ total: targetIds.length, completed: 0, success: 0, skipped: 0, failed: 0, currentIndex: 1, phase: 'pushing' })
     try {
-      for (let start = 0; start < ids.length; start += PUSH_CHUNK) {
+      for (let start = 0; start < targetIds.length; start += PUSH_CHUNK) {
         // Each request rotates from its first account: continue where the last chunk stopped.
         const offset = rotation.length ? start % rotation.length : 0
         const previous = settled
         const response = await push.mutateAsync({ payload: {
-          ids: ids.slice(start, start + PUSH_CHUNK),
+          ids: targetIds.slice(start, start + PUSH_CHUNK),
           defaults: rotation.length
             ? { ...importDefaults, proxyResourceIds: [...rotation.slice(offset), ...rotation.slice(0, offset)] }
             : importDefaults,
           autoDiscoverSupportedModels: autoDiscover,
           restoreOriginSettings: restoreOrigin,
-        }, onProgress: (current) => setProgress(combineInventoryPushProgress(ids.length, previous, current)) })
+          parallelByProxy,
+        }, onProgress: (current) => setProgress(combineInventoryPushProgress(targetIds.length, previous, current)) })
         pushed.push(...response.items)
         settled = {
           completed: settled.completed + response.items.length,
@@ -325,7 +340,7 @@ export function InventoryPushModal({ open, ids, items, onClose, onDone }: {
           failed: settled.failed + response.failed,
         }
         setProgress({
-          total: ids.length,
+          total: targetIds.length,
           ...settled,
           currentIndex: null,
           phase: 'pushing',
@@ -347,17 +362,36 @@ export function InventoryPushModal({ open, ids, items, onClose, onDone }: {
     else toast.warning(`推送成功 ${succeeded}，失败 ${settled.failed}${settled.skipped ? `，暂缓 ${settled.skipped}` : ''}`)
   }
 
+  useEffect(() => {
+    if (open && autoStart && !autoStarted.current) {
+      autoStarted.current = true
+      void submit()
+    }
+  }, [open, autoStart])
+
+  const saveOnly = () => {
+    try {
+      const proxyError = validateProxyAssignment(defaults)
+      if (proxyError) { setError(proxyError); return }
+      parameterDefaultsToImportDefaults(defaults)
+      const saved = remember()
+      setError('')
+      if (saved !== false) toast.success('推送参数已保存，快捷推送将沿用这些参数')
+    } catch (error) { setError(extractErrorMessage(error)) }
+  }
+
   return (
     <ModalShell
       open={open}
       onClose={() => { if (!running) onClose() }}
-      title={`推送 ${ids.length} 个账号到账号池`}
+      title={`推送 ${progress?.total ?? ids.length} 个账号到账号池`}
       description="推送成功后账号由账号池负责续期和调度，并从库存列表移除；推送失败的账号留在库存。"
       width="max-w-5xl"
       pinned={<InventoryProgressPanel progress={progress} running={running} />}
       footer={result ? <Button onClick={onClose}>完成</Button> : (
         <>
           <Button variant="outline" onClick={onClose} disabled={running}>取消</Button>
+          <Button variant="outline" disabled={running} onClick={saveOnly}><Save />记住参数</Button>
           <Button onClick={() => void submit()} disabled={running || ids.length === 0}>
             {running ? '推送中…' : '推送到账号池'}
           </Button>
@@ -371,7 +405,7 @@ export function InventoryPushModal({ open, ids, items, onClose, onDone }: {
             return (
               <div key={item.id} className="flex items-start justify-between gap-3 px-3 py-2">
                 <span className="min-w-0 truncate">库存 #{item.id} {account?.email || ''}</span>
-                <span className={item.ok ? 'text-success' : 'text-destructive'}>{item.ok ? `推送成功 · 账号 #${item.credentialId}` : item.message}</span>
+                <span className={item.ok ? 'text-success' : item.deferred ? 'text-warning' : 'text-destructive'}>{item.ok ? `推送成功 · 账号 #${item.credentialId}` : item.message}</span>
               </div>
             )
           })}
@@ -382,7 +416,7 @@ export function InventoryPushModal({ open, ids, items, onClose, onDone }: {
             {partial && `已加载 ${items.length} / ${ids.length} 个账号的信息，下面的统计只含已加载的部分。`}
             {keepsProxy.length > 0 && `${keepsProxy.length} 个账号保留原来的代理（代理仍可用）。`}
             {needsProxy > 0 && `${needsProxy} 个账号没有可用代理，使用下面选择的代理。`}
-            区域沿用库存里的设置；下面的区域只填补账号缺失的值。
+            区域沿用库存里的设置；下面的区域只填补账号缺失的值。推送时自动记住参数，后续快捷推送直接沿用。
             {ids.length > PUSH_CHUNK && ` 每 ${PUSH_CHUNK} 个一批推送。`}
           </Callout>
           <CredentialParameterDefaultsPanel
@@ -392,6 +426,10 @@ export function InventoryPushModal({ open, ids, items, onClose, onDone }: {
             hideProxy={!partial && needsProxy === 0}
           />
           <FormSection title="推送选项">
+            <label className="mb-3 flex items-start gap-2">
+              <Checkbox checked={parallelByProxy} onCheckedChange={value => setParallelByProxy(value === true)} className="mt-0.5" />
+              <span>按代理并发推送<span className="mt-1 block text-xs text-muted-foreground">默认串行。开启后不同代理可同时推送，同一代理依次推送；最多同时使用 8 个代理，直连账号共用一条串行队列。</span></span>
+            </label>
             {(partial || fromPool > 0) && (
               <label className="mb-2 flex items-start gap-2">
                 <Checkbox checked={restoreOrigin} onCheckedChange={(value) => setRestoreOrigin(value === true)} className="mt-0.5" />

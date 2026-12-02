@@ -3379,6 +3379,8 @@ export interface InventoryUpdateRequest {
 
 export interface InventoryPushRequest {
   ids: number[]
+  /** 默认串行；开启后不同代理并发，同一代理串行。 */
+  parallelByProxy?: boolean
   defaults?: BatchCredentialImportDefaults
   autoDiscoverSupportedModels?: boolean
   /** 从账号池移入的账号恢复原来的优先级、RPM、并发和模型列表；默认 true。 */
