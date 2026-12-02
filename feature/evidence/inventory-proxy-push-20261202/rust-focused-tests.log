@@ -10,4 +10,3 @@ test inventory_push_queue::tests::proxy_limit_and_item_failure_do_not_drop_later
 test inventory_push_queue::tests::different_proxies_overlap_and_same_proxy_is_serial ... ok
 
 test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
-

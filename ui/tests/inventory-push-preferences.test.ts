@@ -36,4 +36,3 @@ test('quick push forces stored state while preserving the active group, search, 
   assert.deepEqual(quickPushIds({ ids: [9, 3, 9, 5, 1], total: 5, truncated: false }, 3), [9, 3, 5])
   assert.deepEqual(quickPushIds({ ids: [4], total: 1, truncated: false }, 200), [4])
 })
-
