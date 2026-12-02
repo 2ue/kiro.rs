@@ -38,9 +38,7 @@ use tokio::time::{Instant, timeout};
 
 use crate::{
     anthropic::{
-        cache::{
-            CacheAmplification, CacheSimulation, CacheUsage, RawUsage, ReportedCacheUsagePolicy,
-        },
+        cache::CacheUsage,
         envelope,
         inference_attempt_budget::{
             InferenceAttemptBudget, InferenceAttemptKind, InferenceAttemptRejection,
@@ -51,10 +49,7 @@ use crate::{
             breakdown_anthropic_messages_request,
         },
         pricing::PricingCatalog,
-        prompt_cache::{
-            PrefixToolPromptCachePlan, PromptCacheBounds, PromptCacheProfile, PromptCacheScope,
-            PromptCacheTracker, StableSegmentPromptCachePlan,
-        },
+        prompt_cache::PromptCacheTracker,
         prompt_cache_creation_control::PromptCacheCreationController,
         request_facts::{
             RawMessagesBodyProbe, deserialize_messages_request_with_probe, probe_raw_messages_body,
@@ -78,9 +73,7 @@ use crate::{
     http_client::{HttpSendError, response_bytes_with_limit_and_body_timeout},
     model::config::{
         AccountsConfig, CapacityMode, ModelMappingRule, ModelUnavailableCooldownMode,
-        PrefixToolCachePolicy, PromptCacheCreationControlConfig, PromptCacheSimulationMode,
-        PromptCacheStrategyType, ReportedUsageConfig, RouteRuleMode, StableSegmentCachePolicy,
-        StreamResponseMode, route_rule_matches,
+        PromptCacheStrategyType, RouteRuleMode, StreamResponseMode, route_rule_matches,
     },
     model::model_processing::{
         ModelProcessingConfig, ModelProcessingError, ModelProcessingInput, process_model,
@@ -233,10 +226,6 @@ pub(crate) struct AccountRouteRequestPreparationCache {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct ExternalRequestPreparationOperationCounts {
     pub(crate) raw_payload_parses: u64,
-    pub(crate) normalized_base_builds: u64,
-    pub(crate) normalized_original_value_parses: u64,
-    pub(crate) normalized_json_serializations: u64,
-    pub(crate) payload_guard_serializations: u64,
     pub(crate) known_tool_name_builds: u64,
     pub(crate) usage_projection_builds: u64,
 }
@@ -245,12 +234,21 @@ pub(crate) struct ExternalRequestPreparationOperationCounts {
 #[derive(Default)]
 struct ExternalRequestPreparationOperationCountState {
     raw_payload_parses: AtomicU64,
-    normalized_base_builds: AtomicU64,
-    normalized_original_value_parses: AtomicU64,
-    normalized_json_serializations: AtomicU64,
-    payload_guard_serializations: AtomicU64,
     known_tool_name_builds: AtomicU64,
     usage_projection_builds: AtomicU64,
+}
+
+impl std::ops::Deref for AccountRouteRequest {
+    type Target = crate::shaping::policy::ResolvedShapingPolicy;
+    fn deref(&self) -> &Self::Target {
+        &self.shaping
+    }
+}
+#[cfg(test)]
+impl std::ops::DerefMut for AccountRouteRequest {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        Arc::make_mut(&mut self.shaping)
+    }
 }
 
 impl AccountRouteRequestPreparationCache {
@@ -259,36 +257,6 @@ impl AccountRouteRequestPreparationCache {
         self.operation_counts
             .raw_payload_parses
             .fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn record_normalized_base_build(&self) {
-        #[cfg(test)]
-        self.operation_counts
-            .normalized_base_builds
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn record_normalized_original_value_parse(&self) {
-        #[cfg(test)]
-        self.operation_counts
-            .normalized_original_value_parses
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn record_normalized_json_serialization(&self) {
-        #[cfg(test)]
-        self.operation_counts
-            .normalized_json_serializations
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
-    fn record_payload_guard_serializations(&self, count: usize) {
-        #[cfg(test)]
-        self.operation_counts
-            .payload_guard_serializations
-            .fetch_add(count as u64, Ordering::Relaxed);
-        #[cfg(not(test))]
-        let _ = count;
     }
 
     fn record_known_tool_name_build(&self) {
@@ -312,22 +280,6 @@ impl AccountRouteRequestPreparationCache {
                 .operation_counts
                 .raw_payload_parses
                 .load(Ordering::Relaxed),
-            normalized_base_builds: self
-                .operation_counts
-                .normalized_base_builds
-                .load(Ordering::Relaxed),
-            normalized_original_value_parses: self
-                .operation_counts
-                .normalized_original_value_parses
-                .load(Ordering::Relaxed),
-            normalized_json_serializations: self
-                .operation_counts
-                .normalized_json_serializations
-                .load(Ordering::Relaxed),
-            payload_guard_serializations: self
-                .operation_counts
-                .payload_guard_serializations
-                .load(Ordering::Relaxed),
             known_tool_name_builds: self
                 .operation_counts
                 .known_tool_name_builds
@@ -342,6 +294,7 @@ impl AccountRouteRequestPreparationCache {
 
 #[derive(Clone)]
 pub struct AccountRouteRequest {
+    pub shaping: Arc<crate::shaping::policy::ResolvedShapingPolicy>,
     /// Final entry bytes after optional route patches.
     pub effective_raw_body: Bytes,
     /// Probe bound to `effective_raw_body`; shared across every failover candidate.
@@ -356,35 +309,14 @@ pub struct AccountRouteRequest {
     pub model_hint: Option<String>,
     /// 调用方请求体里的原始模型名；返回给调用方的 `model` 一律用它，不暴露映射后或上游实际的模型。
     pub client_model: Option<String>,
-    /// 路由缓存策略里的零用量估算规则。
-    pub zero_usage_repair: crate::model::config::ZeroUsageRepairPolicy,
     pub stream_hint: Option<bool>,
     pub request_input_tokens: i32,
     pub upstream_model: Option<String>,
     pub model_resolution_source: Option<String>,
     pub model_resolution_note: Option<String>,
     pub route_subtype: UsageRouteSubtype,
-    pub reported_usage: ReportedUsageConfig,
     pub prompt_cache: Arc<PromptCacheTracker>,
     pub prompt_cache_creation_controller: Arc<PromptCacheCreationController>,
-    pub prompt_cache_strategy_type: PromptCacheStrategyType,
-    pub prompt_cache_simulation_mode: PromptCacheSimulationMode,
-    pub prompt_cache_route_namespace: Option<String>,
-    /// Route cache TTL mode for accounts (`cacheTtl.account`).
-    pub cache_ttl_mode: crate::model::config::CacheTtlMode,
-    pub prompt_cache_target_read_ratio: f64,
-    pub prompt_cache_token_scale: f64,
-    pub prompt_cache_max_simulated_input_tokens: i32,
-    pub prompt_cache_cap_jitter_min_tokens: i32,
-    pub prompt_cache_cap_jitter_max_tokens: i32,
-    pub prompt_cache_scale_min_input_tokens: i32,
-    pub prompt_cache_creation_control: PromptCacheCreationControlConfig,
-    pub prompt_cache_bounds: PromptCacheBounds,
-    pub prefix_tool_cache_policy: PrefixToolCachePolicy,
-    pub prefix_tool_plus_cache_policy: crate::model::config::PrefixToolPlusCachePolicy,
-    pub stable_segment_cache_policy: StableSegmentCachePolicy,
-    /// 路由的 hitShaping 参数；`bounded_high_cache` 账号投影收口时使用（读取倍数上限、读写最小值）。
-    pub cache_hit_shaping_policy: crate::model::config::CacheHitShapingPolicy,
     pub model_capabilities: Arc<ModelCapabilitiesCatalog>,
     pub pricing_catalog: Arc<PricingCatalog>,
     pub request_id: String,
@@ -15248,654 +15180,31 @@ fn find_sse_event_delimiter(buffer: &[u8]) -> Option<(usize, usize)> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ProjectedExternalUsage {
-    request_input_tokens: i32,
-    shaped: CacheUsage,
-    reported: CacheUsage,
-}
-
 fn project_usage_value(
     usage: &mut serde_json::Value,
     projection: Option<&ExternalUsageProjectionContext>,
     commit_cache_state: bool,
     response_output_estimate: Option<i32>,
-) -> Option<ProjectedExternalUsage> {
+) -> Option<crate::shaping::projection::ProjectedExternalUsage> {
     let projection = projection?;
     if projection.mode != UsageProjectionMode::CurrentPathPolicy {
         return None;
     }
-    let upstream_raw_usage = cache_usage_from_any_value(usage);
-    let response_output_estimate = response_output_estimate.unwrap_or(0).max(0);
-    let output_tokens = upstream_raw_usage
-        .map(|usage| usage.output_tokens.max(response_output_estimate))
-        .unwrap_or_else(|| usage_i32(usage, "output_tokens").max(response_output_estimate));
-    let upstream_cache_read_evidence =
-        projection.observe_cache_read_evidence(usage_i32(usage, "cache_read_input_tokens") > 0);
-    let computed = projection
-        .simulated_usage
-        .map(|simulation| {
-            CacheSimulation::to_usage(simulation, projection.raw_input_tokens, output_tokens)
-        })
-        .unwrap_or_else(|| CacheUsage {
-            total_input_tokens: projection.raw_input_tokens,
-            input_tokens: projection.raw_input_tokens,
-            output_tokens,
-            cache_creation_input_tokens: 0,
-            cache_read_input_tokens: 0,
-            cache_creation_5m_input_tokens: 0,
-            cache_creation_1h_input_tokens: 0,
-        });
-    let plus_shaper = projection.prefix_tool_plus.map(|plus| plus.shaper());
-    let computed = plus_shaper
-        .map(|shaper| shaper.amplify(computed))
-        .unwrap_or(computed);
-    if commit_cache_state {
-        projection.mark_committed(computed);
-    }
-    let controlled = if let Some(shaper) = plus_shaper {
-        match shaper.frequency_control() {
-            Some(config) if projection.cache_state_enabled => projection
-                .prompt_cache_creation_controller
-                .preview_success_with_mode(
-                    projection.scope.as_ref(),
-                    config,
-                    computed,
-                    projection.credential_key.as_deref(),
-                    Some(projection.model.as_str()),
-                    true,
-                ),
-            _ => computed,
-        }
-    } else if projection.cache_state_enabled && projection.reported_policy.is_some() {
-        projection
-            .prompt_cache_creation_controller
-            .preview_success_with_context(
-                projection.scope.as_ref(),
-                projection.prompt_cache_creation_control,
-                computed,
-                projection.credential_key.as_deref(),
-                Some(projection.model.as_str()),
-            )
-    } else {
-        computed
-    };
-    let raw_usage = RawUsage::uncached(projection.raw_input_tokens, output_tokens);
-    let shaped = projection
-        .reported_policy
-        .clone()
-        .map(|policy| {
-            controlled.with_reported_cache_usage_policy_and_raw_evidence(
-                policy,
-                raw_usage,
-                upstream_cache_read_evidence,
-            )
-        })
-        .unwrap_or(controlled);
-    let shaped = projection
-        .reported_policy
-        .clone()
-        .map(|policy| {
-            let shaped = policy.apply_final_input_guard(shaped);
-            policy.apply_final_standard_cache_guards(shaped)
-        })
-        .unwrap_or(shaped);
-    let shaped = plus_shaper
-        .map(|shaper| {
-            shaper.finalize(
-                computed,
-                controlled,
-                projection
-                    .pricing_catalog
-                    .model_pricing(projection.model.as_str()),
-                raw_usage.to_cache_usage(),
-            )
-        })
-        .unwrap_or(shaped);
-    let projected = shaped
-        .with_account_usage_uplift(projection.uplift_percent)
-        .with_account_output_uplift(
-            projection.output_uplift_min_tokens,
-            projection.output_uplift_percent,
-        );
-    let projected = projection
-        .reported_policy
-        .clone()
-        .map(|policy| policy.apply_final_standard_cache_guards(projected))
-        .unwrap_or(projected);
-    let projected = projection
-        .reported_policy
-        .clone()
-        .map(|policy| policy.apply_final_output_guard_to_usage(projected))
-        .unwrap_or(projected);
-    let parsed_or_estimated_raw = upstream_raw_usage.unwrap_or(CacheUsage {
-        total_input_tokens: projection.raw_input_tokens,
-        input_tokens: projection.raw_input_tokens,
-        output_tokens,
-        cache_creation_input_tokens: 0,
-        cache_read_input_tokens: 0,
-        cache_creation_5m_input_tokens: 0,
-        cache_creation_1h_input_tokens: 0,
-    });
-    let raw_for_floor = effective_external_raw_usage_for_estimate_repair(
-        parsed_or_estimated_raw,
-        projection.raw_input_tokens,
+    let projected = crate::shaping::projection::project_usage(
+        cache_usage_from_any_value(usage),
+        usage_i32(usage, "output_tokens"),
+        usage_i32(usage, "cache_read_input_tokens") > 0,
+        Some(projection),
+        commit_cache_state,
         response_output_estimate,
-    );
-    let projected = apply_account_usage_cost_floor(projected, raw_for_floor, projection);
-    let projected = apply_account_bounded_final_caps(projected, controlled, projection);
-    // The route's cache TTL mode decides the final 5m/1h split, after every shaping step.
-    let write_ttl = projection.resolve_write_ttl(upstream_raw_usage.as_ref());
-    let projected = projected.with_cache_creation_ttl(write_ttl);
-    let projected_json = projected.to_anthropic_usage_json();
-    let obj = usage.as_object_mut()?;
-    let projected_obj = projected_json.as_object()?;
-    for (key, value) in projected_obj {
-        obj.insert(key.clone(), value.clone());
-    }
-    obj.remove("cache_creation_5m_input_tokens");
-    obj.remove("cache_creation_1h_input_tokens");
-    apply_projected_cache_creation_breakdown(obj, projected);
-    Some(ProjectedExternalUsage {
-        request_input_tokens: projection.raw_input_tokens,
-        shaped,
-        reported: projected,
-    })
+    )?;
+    crate::platform::claude::usage::write_projected_usage(usage, projected.reported)?;
+    Some(projected)
 }
 
-fn effective_external_raw_usage_for_estimate_repair(
-    raw: CacheUsage,
-    request_input_tokens: i32,
-    response_output_estimate: i32,
-) -> CacheUsage {
-    let request_input_tokens = request_input_tokens.max(0);
-    let response_output_estimate = response_output_estimate.max(0);
-    let raw_total = raw
-        .input_tokens
-        .max(0)
-        .saturating_add(raw.cache_read_input_tokens.max(0))
-        .saturating_add(raw.cache_creation_input_tokens.max(0));
-    let raw_has_cache = raw.cache_read_input_tokens > 0 || raw.cache_creation_input_tokens > 0;
-    let suspicious_small_input = !raw_has_cache
-        && request_input_tokens >= 512
-        && (raw_total <= 1 || i64::from(raw_total) * 20 < i64::from(request_input_tokens));
-
-    if !suspicious_small_input && raw.output_tokens >= response_output_estimate {
-        return raw;
-    }
-
-    let input_tokens = if suspicious_small_input {
-        request_input_tokens.max(raw.input_tokens.max(0))
-    } else {
-        raw.input_tokens.max(0)
-    };
-    let output_tokens = raw.output_tokens.max(response_output_estimate);
-
-    CacheUsage {
-        total_input_tokens: input_tokens
-            .saturating_add(raw.cache_read_input_tokens.max(0))
-            .saturating_add(raw.cache_creation_input_tokens.max(0)),
-        input_tokens,
-        output_tokens,
-        cache_creation_input_tokens: raw.cache_creation_input_tokens.max(0),
-        cache_read_input_tokens: raw.cache_read_input_tokens.max(0),
-        cache_creation_5m_input_tokens: raw.cache_creation_5m_input_tokens.max(0),
-        cache_creation_1h_input_tokens: raw.cache_creation_1h_input_tokens.max(0),
-    }
-}
-
-fn apply_account_usage_final_path_guards(
-    usage: CacheUsage,
-    projection: &ExternalUsageProjectionContext,
-) -> CacheUsage {
-    let Some(policy) = projection.reported_policy.clone() else {
-        return usage;
-    };
-    let usage = policy.apply_final_input_guard(usage);
-    let usage = policy.apply_final_standard_cache_guards(usage);
-    policy.apply_final_output_guard_to_usage(usage)
-}
-
-/// `bounded_high_cache`：计费补偿之后按上下限收口（input 上限、最终读写上限、
-/// 读取倍数上限、creation control 单次上限、读写最小值），收口之后不再改写。
-/// creation control 未放行本次写入时最终写入为 0（计费补偿补上的写入也会被清掉）。
-/// 其他策略原样返回。
-///
-/// 读取倍数上限的基准与本地链路一致，用本次请求的真实输入（`raw_input_tokens`），
-/// 不用上游 usage（上游可能把放大后的缓存写入计入总量）。
-fn apply_account_bounded_final_caps(
-    usage: CacheUsage,
-    controlled: CacheUsage,
-    projection: &ExternalUsageProjectionContext,
-) -> CacheUsage {
-    if !projection.bounded_final_caps {
-        return usage;
-    }
-    let raw = CacheUsage {
-        total_input_tokens: projection.raw_input_tokens.max(0),
-        input_tokens: projection.raw_input_tokens.max(0),
-        output_tokens: usage.output_tokens,
-        cache_creation_input_tokens: 0,
-        cache_read_input_tokens: 0,
-        cache_creation_5m_input_tokens: 0,
-        cache_creation_1h_input_tokens: 0,
-    };
-    let reported_policy = projection.reported_policy.as_ref();
-    let (max_cache_read_tokens, max_cache_creation_tokens) = reported_policy
-        .map(|policy| policy.final_cache_caps(usage))
-        .unwrap_or((0, 0));
-    let creation_control = projection.prompt_cache_creation_control.normalized();
-    // 与投影里 creation control 的调用条件一致：只有实际经过频次控制时才可能拦下写入。
-    let controls_creation = creation_control.enabled
-        && projection.cache_state_enabled
-        && projection.reported_policy.is_some();
-    let input = crate::anthropic::bounded_shaping::BoundedShapingInput {
-        policy: projection.cache_hit_shaping_policy,
-        has_reusable_prefix: usage.cache_read_input_tokens > 0,
-        creation_allowed: !controls_creation || controlled.cache_creation_input_tokens > 0,
-        raw,
-        pricing: None,
-        input_max_tokens: reported_policy
-            .map(|policy| policy.reported_input_max_tokens())
-            .unwrap_or(0),
-        max_cache_read_tokens,
-        max_cache_creation_tokens,
-        max_creation_event_tokens: if controls_creation {
-            creation_control.max_creation_tokens_per_event.max(0)
-        } else {
-            0
-        },
-        carried_cost_deficit_usd: 0.0,
-        seed: projection.bounded_seed,
-    };
-    crate::anthropic::bounded_shaping::enforce_bounded_usage(usage, &input)
-}
-
-fn apply_account_usage_cost_floor(
-    reported: CacheUsage,
-    raw: CacheUsage,
-    projection: &ExternalUsageProjectionContext,
-) -> CacheUsage {
-    if !projection.cost_floor_enabled {
-        return reported;
-    }
-
-    let raw_estimate = projection.pricing_catalog.estimate(&projection.model, raw);
-    let reported_estimate = projection
-        .pricing_catalog
-        .estimate(&projection.model, reported);
-    if !raw_estimate.available || !reported_estimate.available {
-        return reported;
-    }
-
-    let target_cost = external_usage_cost_floor_target_cost(
-        raw_estimate.cost_usd,
-        projection.cost_floor_margin_percent,
-    );
-    let current_cost = reported_estimate.cost_usd.max(0.0);
-    if current_cost + f64::EPSILON >= target_cost {
-        return reported;
-    }
-
-    let mut candidate = reported;
-    let raw_has_cache_creation = raw.cache_creation_input_tokens > 0;
-    let raw_has_cache_read = raw.cache_read_input_tokens > 0;
-    if external_usage_cache_repair_allowed(projection)
-        && (raw_has_cache_creation || raw_has_cache_read)
-    {
-        if raw_has_cache_creation {
-            candidate = repair_external_usage_cost_floor_field(
-                candidate,
-                raw,
-                projection,
-                target_cost,
-                ExternalUsageRepairField::CacheCreation,
-            );
-            if external_usage_cost_covers(candidate, projection, target_cost) {
-                return candidate;
-            }
-        }
-        candidate = repair_external_usage_cost_floor_field(
-            candidate,
-            raw,
-            projection,
-            target_cost,
-            ExternalUsageRepairField::CacheRead,
-        );
-        return external_usage_best_improved_candidate(
-            reported,
-            candidate,
-            projection,
-            current_cost,
-        );
-    }
-
-    if raw_has_cache_creation || raw_has_cache_read {
-        return reported;
-    }
-
-    candidate = repair_external_usage_cost_floor_field(
-        candidate,
-        raw,
-        projection,
-        target_cost,
-        ExternalUsageRepairField::Input,
-    );
-    external_usage_best_improved_candidate(reported, candidate, projection, current_cost)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ExternalUsageRepairField {
-    Input,
-    CacheCreation,
-    CacheRead,
-}
-
-fn external_usage_cost_floor_target_cost(raw_cost_usd: f64, margin_percent: u32) -> f64 {
-    let margin_percent = margin_percent.min(200) as f64;
-    raw_cost_usd.max(0.0) * (1.0 + margin_percent / 100.0)
-}
-
-fn external_usage_cache_repair_allowed(projection: &ExternalUsageProjectionContext) -> bool {
-    projection.cache_state_enabled && projection.reported_policy.is_some()
-}
-
-fn repair_external_usage_cost_floor_field(
-    usage: CacheUsage,
-    raw: CacheUsage,
-    projection: &ExternalUsageProjectionContext,
-    target_cost: f64,
-    field: ExternalUsageRepairField,
-) -> CacheUsage {
-    let current_cost = match external_usage_cost_usd(usage, projection) {
-        Some(cost) => cost,
-        None => return usage,
-    };
-    if current_cost + f64::EPSILON >= target_cost {
-        return usage;
-    }
-
-    let Some(unit_cost) = external_usage_effective_repair_unit_cost(usage, raw, projection, field)
-        .or_else(|| external_usage_repair_unit_cost(usage, raw, projection, field))
-        .filter(|cost| *cost > 0.0 && cost.is_finite())
-    else {
-        return usage;
-    };
-
-    // Repair each field at most once, then re-apply path guards. This keeps the
-    // compensation bounded by the route policy instead of repeatedly chasing a
-    // target through jittered caps.
-    let missing_cost = target_cost - current_cost;
-    let repair_tokens = (missing_cost / unit_cost)
-        .ceil()
-        .clamp(1.0, i32::MAX as f64) as i32;
-    let candidate = apply_account_usage_final_path_guards(
-        add_external_usage_repair_tokens(usage, raw, repair_tokens, field),
-        projection,
-    );
-    external_usage_best_improved_candidate(usage, candidate, projection, current_cost)
-}
-
-fn external_usage_cost_covers(
-    usage: CacheUsage,
-    projection: &ExternalUsageProjectionContext,
-    target_cost: f64,
-) -> bool {
-    external_usage_cost_usd(usage, projection)
-        .map(|cost| cost + f64::EPSILON >= target_cost)
-        .unwrap_or(false)
-}
-
-fn external_usage_best_improved_candidate(
-    base: CacheUsage,
-    candidate: CacheUsage,
-    projection: &ExternalUsageProjectionContext,
-    base_cost: f64,
-) -> CacheUsage {
-    let Some(candidate_cost) = external_usage_cost_usd(candidate, projection) else {
-        return base;
-    };
-    if candidate_cost <= base_cost + f64::EPSILON {
-        return base;
-    }
-    candidate
-}
-
-fn external_usage_cost_usd(
-    usage: CacheUsage,
-    projection: &ExternalUsageProjectionContext,
-) -> Option<f64> {
-    let estimate = projection
-        .pricing_catalog
-        .estimate(&projection.model, usage);
-    estimate.available.then_some(estimate.cost_usd.max(0.0))
-}
-
-fn add_external_usage_repair_tokens(
-    usage: CacheUsage,
-    raw: CacheUsage,
-    tokens: i32,
-    field: ExternalUsageRepairField,
-) -> CacheUsage {
-    match field {
-        ExternalUsageRepairField::Input => add_input_repair_tokens(usage, tokens),
-        ExternalUsageRepairField::CacheCreation => {
-            add_cache_creation_repair_tokens(usage, raw, tokens)
-        }
-        ExternalUsageRepairField::CacheRead => add_cache_read_repair_tokens(usage, tokens),
-    }
-}
-
-fn add_input_repair_tokens(mut usage: CacheUsage, tokens: i32) -> CacheUsage {
-    usage.input_tokens = usage.input_tokens.max(0).saturating_add(tokens.max(0));
-    update_usage_total_input_tokens(&mut usage);
-    usage
-}
-
-fn add_cache_read_repair_tokens(mut usage: CacheUsage, tokens: i32) -> CacheUsage {
-    usage.cache_read_input_tokens = usage
-        .cache_read_input_tokens
-        .max(0)
-        .saturating_add(tokens.max(0));
-    update_usage_total_input_tokens(&mut usage);
-    usage
-}
-
-fn add_cache_creation_repair_tokens(
-    mut usage: CacheUsage,
-    raw: CacheUsage,
-    tokens: i32,
-) -> CacheUsage {
-    let tokens = tokens.max(0);
-    usage.cache_creation_input_tokens = usage
-        .cache_creation_input_tokens
-        .max(0)
-        .saturating_add(tokens);
-    let (additional_5m, additional_1h) = split_cache_creation_repair_tokens(tokens, raw);
-    usage.cache_creation_5m_input_tokens = usage
-        .cache_creation_5m_input_tokens
-        .max(0)
-        .saturating_add(additional_5m)
-        .min(usage.cache_creation_input_tokens);
-    usage.cache_creation_1h_input_tokens = usage
-        .cache_creation_1h_input_tokens
-        .max(0)
-        .saturating_add(additional_1h)
-        .min(
-            usage
-                .cache_creation_input_tokens
-                .saturating_sub(usage.cache_creation_5m_input_tokens),
-        );
-    update_usage_total_input_tokens(&mut usage);
-    usage
-}
-
-fn split_cache_creation_repair_tokens(tokens: i32, raw: CacheUsage) -> (i32, i32) {
-    let tokens = tokens.max(0);
-    if tokens == 0 {
-        return (0, 0);
-    }
-    let raw_5m = raw.cache_creation_5m_input_tokens.max(0);
-    let raw_1h = raw.cache_creation_1h_input_tokens.max(0);
-    let raw_split_total = raw_5m.saturating_add(raw_1h);
-    if raw_split_total <= 0 {
-        return (tokens, 0);
-    }
-    let one_hour =
-        ((tokens as i64 * raw_1h as i64) + (raw_split_total as i64 / 2)) / raw_split_total as i64;
-    let one_hour = one_hour.clamp(0, tokens as i64) as i32;
-    (tokens.saturating_sub(one_hour), one_hour)
-}
-
-fn update_usage_total_input_tokens(usage: &mut CacheUsage) {
-    usage.total_input_tokens = usage
-        .input_tokens
-        .max(0)
-        .saturating_add(usage.cache_read_input_tokens.max(0))
-        .saturating_add(usage.cache_creation_input_tokens.max(0));
-}
-
-fn external_usage_effective_repair_unit_cost(
-    usage: CacheUsage,
-    raw: CacheUsage,
-    projection: &ExternalUsageProjectionContext,
-    field: ExternalUsageRepairField,
-) -> Option<f64> {
-    let base = projection
-        .pricing_catalog
-        .estimate(&projection.model, usage);
-    if !base.available {
-        return None;
-    }
-
-    let next = apply_account_usage_final_path_guards(
-        add_external_usage_repair_tokens(usage, raw, 1, field),
-        projection,
-    );
-    let estimate = projection.pricing_catalog.estimate(&projection.model, next);
-    if !estimate.available {
-        return None;
-    }
-    let delta = estimate.cost_usd - base.cost_usd;
-    (delta > 0.0 && delta.is_finite()).then_some(delta)
-}
-
-fn external_usage_repair_unit_cost(
-    usage: CacheUsage,
-    raw: CacheUsage,
-    projection: &ExternalUsageProjectionContext,
-    field: ExternalUsageRepairField,
-) -> Option<f64> {
-    let base = projection
-        .pricing_catalog
-        .estimate(&projection.model, usage);
-    if !base.available {
-        return None;
-    }
-
-    let next = add_external_usage_repair_tokens(usage, raw, 1, field);
-    let estimate = projection.pricing_catalog.estimate(&projection.model, next);
-    if !estimate.available {
-        return None;
-    }
-    Some((estimate.cost_usd - base.cost_usd).max(0.0))
-}
-
-fn apply_projected_cache_creation_breakdown(
-    obj: &mut serde_json::Map<String, serde_json::Value>,
-    usage: CacheUsage,
-) {
-    match usage.cache_creation_breakdown_json() {
-        Some(breakdown) => {
-            obj.insert("cache_creation".to_string(), breakdown);
-        }
-        None => {
-            obj.remove("cache_creation");
-        }
-    }
-}
-
-trait AccountUsageUplift {
-    fn with_account_usage_uplift(self, percent: u32) -> Self;
-    fn with_account_output_uplift(self, min_tokens: i32, percent: u32) -> Self;
-}
-
-impl AccountUsageUplift for CacheUsage {
-    fn with_account_usage_uplift(self, percent: u32) -> Self {
-        let percent = percent.min(200);
-        if percent == 0 {
-            return self;
-        }
-
-        let cache_read_input_tokens = uplift_tokens(self.cache_read_input_tokens.max(0), percent);
-        let cache_creation_input_tokens =
-            uplift_tokens(self.cache_creation_input_tokens.max(0), percent);
-        let (cache_creation_5m_input_tokens, cache_creation_1h_input_tokens) =
-            uplift_cache_creation_breakdown(
-                self.cache_creation_5m_input_tokens,
-                self.cache_creation_1h_input_tokens,
-                cache_creation_input_tokens,
-            );
-
-        Self {
-            total_input_tokens: self
-                .input_tokens
-                .max(0)
-                .saturating_add(cache_read_input_tokens)
-                .saturating_add(cache_creation_input_tokens),
-            input_tokens: self.input_tokens,
-            output_tokens: self.output_tokens,
-            cache_creation_input_tokens,
-            cache_read_input_tokens,
-            cache_creation_5m_input_tokens,
-            cache_creation_1h_input_tokens,
-        }
-    }
-
-    fn with_account_output_uplift(self, min_tokens: i32, percent: u32) -> Self {
-        let percent = percent.min(200);
-        let min_tokens = min_tokens.max(0);
-        if percent == 0 || min_tokens == 0 || self.output_tokens < min_tokens {
-            return self;
-        }
-
-        Self {
-            output_tokens: uplift_tokens(self.output_tokens.max(0), percent),
-            ..self
-        }
-    }
-}
-
-fn uplift_tokens(tokens: i32, percent: u32) -> i32 {
-    if tokens <= 0 || percent == 0 {
-        return tokens.max(0);
-    }
-    let numerator = tokens as i64 * (100 + percent.min(200)) as i64;
-    ((numerator + 99) / 100).clamp(0, i32::MAX as i64) as i32
-}
-
-fn uplift_cache_creation_breakdown(
-    base_5m: i32,
-    base_1h: i32,
-    cache_creation_input_tokens: i32,
-) -> (i32, i32) {
-    let cache_creation_input_tokens = cache_creation_input_tokens.max(0);
-    if cache_creation_input_tokens == 0 {
-        return (0, 0);
-    }
-    let base_5m = base_5m.max(0);
-    let base_1h = base_1h.max(0);
-    let base_total = base_5m.saturating_add(base_1h);
-    if base_total == 0 {
-        return (cache_creation_input_tokens, 0);
-    }
-    let five_min = ((cache_creation_input_tokens as i64 * base_5m as i64)
-        + (base_total as i64 / 2))
-        / base_total as i64;
-    let five_min = five_min.clamp(0, cache_creation_input_tokens as i64) as i32;
-    let one_hour = cache_creation_input_tokens.saturating_sub(five_min);
-    (five_min, one_hour)
-}
+use crate::platform::claude::usage::apply_projected_cache_creation_breakdown;
+#[cfg(test)]
+use crate::shaping::cost_floor::uplift_tokens;
 
 fn cache_usage_from_value(value: &serde_json::Value) -> Option<CacheUsage> {
     let input_tokens = usage_i32(value, "input_tokens");
@@ -16097,6 +15406,14 @@ fn usage_i32(value: &serde_json::Value, key: &str) -> i32 {
         .unwrap_or(0)
         .clamp(0, i32::MAX as i64) as i32
 }
+
+#[cfg(test)]
+use crate::config::{
+    PrefixToolCachePolicy, PromptCacheCreationControlConfig, PromptCacheSimulationMode,
+    ReportedUsageConfig,
+};
+#[cfg(test)]
+use crate::shaping::{ReportedCacheUsagePolicy, tracker::PromptCacheBounds};
 
 #[cfg(test)]
 mod terminal_event_tests {

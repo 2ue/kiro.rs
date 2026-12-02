@@ -14,7 +14,6 @@ fn state() -> AppState {
         Arc::new(UsageRecorder::new(10)),
         Arc::new(PromptCacheTracker::default()),
         Arc::new(PromptCacheCreationController::default()),
-        PromptCacheSimulationMode::Disabled,
     )
 }
 
@@ -67,7 +66,6 @@ async fn passthrough_default_bytes_and_headers_reach_mock_upstream() {
         let route = external_route_request_raw(
             &state,
             &runtime,
-            &runtime.cache_policy_for_path("/cc/v1/messages"),
             headers.clone(),
             raw.clone(),
             "/cc/v1/messages",

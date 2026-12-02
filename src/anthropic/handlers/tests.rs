@@ -52,7 +52,6 @@ fn defined_cache_route_requires_explicit_configuration() {
         Arc::new(UsageRecorder::new(10)),
         Arc::new(PromptCacheTracker::default()),
         Arc::new(PromptCacheCreationController::default()),
-        PromptCacheSimulationMode::HighCache,
     );
     state.runtime.install_local(|config| {
         config.routes.route_mut("/dfcache/cc").cache_policy = CacheRoutePolicyPatch {
@@ -77,7 +76,6 @@ fn admin_route_update_is_visible_to_request_path_config_snapshot() {
         Arc::new(UsageRecorder::new(10)),
         Arc::new(PromptCacheTracker::default()),
         Arc::new(PromptCacheCreationController::default()),
-        PromptCacheSimulationMode::HighCache,
     );
     let previous = request_runtime_config(&state);
     state
@@ -97,8 +95,18 @@ fn admin_route_update_is_visible_to_request_path_config_snapshot() {
         current,
         Arc::new(RequestRuntimeConfig::from_app_state(&state)),
     ] {
-        assert_eq!(runtime_config.prompt_cache_target_read_ratio, 0.75);
-        assert_eq!(runtime_config.prompt_cache_token_scale, 2.0);
+        assert_eq!(
+            runtime_config
+                .shaping_policy_for_path("/v1/messages", true)
+                .prompt_cache_target_read_ratio,
+            0.75
+        );
+        assert_eq!(
+            runtime_config
+                .shaping_policy_for_path("/v1/messages", true)
+                .prompt_cache_token_scale,
+            2.0
+        );
         assert_eq!(runtime_config.accounts.request_timeout_secs, 42);
         assert_eq!(
             runtime_config
@@ -235,7 +243,6 @@ fn raw_external_route_request_applies_non_stream_skip_cache_route() {
         Arc::new(UsageRecorder::new(10)),
         Arc::new(PromptCacheTracker::default()),
         Arc::new(PromptCacheCreationController::default()),
-        PromptCacheSimulationMode::HighCache,
     );
     state.runtime.install_local(|config| config.routes = routes);
     let runtime_config = RequestRuntimeConfig::from_app_state(&state);
@@ -254,7 +261,6 @@ fn raw_external_route_request_applies_non_stream_skip_cache_route() {
     let non_stream_route = external_route_request_raw(
             &state,
             &runtime_config,
-            &cache_route,
             HeaderMap::new(),
             Bytes::from_static(
                 br#"{"model":"client-model","stream":false,"messages":[{"role":"user","content":"hello"}]}"#,
@@ -287,7 +293,6 @@ fn raw_external_route_request_applies_non_stream_skip_cache_route() {
     let stream_route = external_route_request_raw(
             &state,
             &runtime_config,
-            &cache_route,
             HeaderMap::new(),
             Bytes::from_static(
                 br#"{"model":"client-model","stream":true,"messages":[{"role":"user","content":"hello"}]}"#,
@@ -320,10 +325,8 @@ fn raw_external_route_request_is_preparse_raw_only() {
         Arc::new(UsageRecorder::new(10)),
         Arc::new(PromptCacheTracker::default()),
         Arc::new(PromptCacheCreationController::default()),
-        PromptCacheSimulationMode::HighCache,
     );
     let runtime_config = RequestRuntimeConfig::from_app_state(&state);
-    let cache_route = runtime_config.cache_policy_for_path("/cc/v1/messages");
     let raw_body = Bytes::from_static(
         br#"{"model":"client-model","stream":true,"messages":[{"role":"user","content":"hello"}]}"#,
     );
@@ -331,7 +334,6 @@ fn raw_external_route_request_is_preparse_raw_only() {
     let route = external_route_request_raw(
         &state,
         &runtime_config,
-        &cache_route,
         HeaderMap::new(),
         raw_body.clone(),
         "/cc/v1/messages",
@@ -855,7 +857,6 @@ async fn messages_without_external_manager_return_529() {
             Arc::new(UsageRecorder::new(10)),
             Arc::new(PromptCacheTracker::default()),
             Arc::new(PromptCacheCreationController::default()),
-            PromptCacheSimulationMode::Disabled,
         );
         let raw = Bytes::from_static(br#"{"model":"claude-sonnet-4-6","max_tokens":16,"messages":[{"role":"user","content":"hello"}]}"#);
         let probe = Arc::new(probe_raw_messages_body(&raw));
@@ -894,7 +895,6 @@ async fn count_tokens_keeps_local_estimation_available_without_an_external_manag
         Arc::new(UsageRecorder::new(10)),
         Arc::new(PromptCacheTracker::default()),
         Arc::new(PromptCacheCreationController::default()),
-        PromptCacheSimulationMode::Disabled,
     );
     let payload = CountTokensRequest {
         model: "claude-sonnet-4-6".to_string(),
@@ -1891,7 +1891,6 @@ fn runtime_config_for_payload_guard(
         Arc::new(UsageRecorder::new(10)),
         Arc::new(PromptCacheTracker::default()),
         Arc::new(PromptCacheCreationController::default()),
-        PromptCacheSimulationMode::HighCache,
     );
     let mut runtime_config = RequestRuntimeConfig::from_app_state(&state);
     runtime_config.payload_guard_enabled = enabled;
@@ -2305,7 +2304,6 @@ fn refactor_snapshot_shaping_parameters_per_route() {
         Arc::new(UsageRecorder::new(10)),
         Arc::new(PromptCacheTracker::default()),
         Arc::new(PromptCacheCreationController::default()),
-        PromptCacheSimulationMode::HighCache,
     );
     state.runtime.install_local(|config| {
         config.routes.route_mut("/dfcache/x").cache_policy = CacheRoutePolicyPatch {
@@ -2327,11 +2325,9 @@ fn refactor_snapshot_shaping_parameters_per_route() {
             let raw_body = Bytes::from(format!(
                 r#"{{"model":"claude-sonnet-4-6","stream":{stream},"max_tokens":64,"messages":[{{"role":"user","content":"hello"}}]}}"#
             ));
-            let cache_route = runtime_config.cache_policy_for_path(endpoint);
             let route = external_route_request_raw(
                 &state,
                 &runtime_config,
-                &cache_route,
                 HeaderMap::new(),
                 raw_body.clone(),
                 endpoint,

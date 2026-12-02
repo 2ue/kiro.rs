@@ -1445,6 +1445,35 @@ pub(crate) fn test_route(model: &str) -> AccountRouteRequest {
     let payload = test_payload(model);
     let request_input_tokens = count_external_route_input_tokens(&payload);
     AccountRouteRequest {
+        shaping: Arc::new(crate::shaping::policy::ResolvedShapingPolicy {
+            zero_usage_repair: Default::default(),
+            reported_usage: {
+                let config = Config::default();
+                ReportedUsageConfig {
+                    default: config
+                        .cache_policy_for_path("/cc/v1/messages")
+                        .policy
+                        .reported_usage,
+                }
+            },
+            prompt_cache_strategy_type: PromptCacheStrategyType::CurrentHighCache,
+            prompt_cache_simulation_mode: PromptCacheSimulationMode::HighCache,
+            prompt_cache_route_namespace: None,
+            cache_ttl_mode: crate::model::config::CacheTtlMode::default(),
+            prompt_cache_target_read_ratio: 0.98,
+            prompt_cache_token_scale: 1.6,
+            prompt_cache_max_simulated_input_tokens: 300_000,
+            prompt_cache_cap_jitter_min_tokens: 12_000,
+            prompt_cache_cap_jitter_max_tokens: 24_000,
+            prompt_cache_scale_min_input_tokens: 20_000,
+            prompt_cache_creation_control: PromptCacheCreationControlConfig::default(),
+            prompt_cache_bounds: PromptCacheBounds::default(),
+            prefix_tool_cache_policy: PrefixToolCachePolicy::default(),
+            prefix_tool_plus_cache_policy: crate::model::config::PrefixToolPlusCachePolicy::default(
+            ),
+            stable_segment_cache_policy: StableSegmentCachePolicy::default(),
+            cache_hit_shaping_policy: crate::model::config::CacheHitShapingPolicy::disabled(),
+        }),
         history_sanitize_enabled: false,
         effective_raw_body: Bytes::from(serde_json::to_vec(&payload).unwrap()),
         effective_raw_probe: None,
@@ -1456,7 +1485,6 @@ pub(crate) fn test_route(model: &str) -> AccountRouteRequest {
 
         model_hint: None,
         client_model: None,
-        zero_usage_repair: Default::default(),
         stream_hint: None,
         request_input_tokens,
         upstream_model: Some(model.to_string()),
@@ -1464,33 +1492,8 @@ pub(crate) fn test_route(model: &str) -> AccountRouteRequest {
         model_resolution_note: None,
         route_subtype: UsageRouteSubtype::Account,
 
-        reported_usage: {
-            let config = Config::default();
-            ReportedUsageConfig {
-                default: config
-                    .cache_policy_for_path("/cc/v1/messages")
-                    .policy
-                    .reported_usage,
-            }
-        },
         prompt_cache: Arc::new(PromptCacheTracker::default()),
         prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
-        prompt_cache_strategy_type: PromptCacheStrategyType::CurrentHighCache,
-        prompt_cache_simulation_mode: PromptCacheSimulationMode::HighCache,
-        prompt_cache_route_namespace: None,
-        cache_ttl_mode: crate::model::config::CacheTtlMode::default(),
-        prompt_cache_target_read_ratio: 0.98,
-        prompt_cache_token_scale: 1.6,
-        prompt_cache_max_simulated_input_tokens: 300_000,
-        prompt_cache_cap_jitter_min_tokens: 12_000,
-        prompt_cache_cap_jitter_max_tokens: 24_000,
-        prompt_cache_scale_min_input_tokens: 20_000,
-        prompt_cache_creation_control: PromptCacheCreationControlConfig::default(),
-        prompt_cache_bounds: PromptCacheBounds::default(),
-        prefix_tool_cache_policy: PrefixToolCachePolicy::default(),
-        prefix_tool_plus_cache_policy: crate::model::config::PrefixToolPlusCachePolicy::default(),
-        stable_segment_cache_policy: StableSegmentCachePolicy::default(),
-        cache_hit_shaping_policy: crate::model::config::CacheHitShapingPolicy::disabled(),
         model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
         pricing_catalog: Arc::new(PricingCatalog::new()),
         request_id: "req_external_billing".to_string(),
@@ -2620,6 +2623,27 @@ async fn early_commit_mode_round_trips_through_postgres() {
 #[tokio::test]
 async fn external_capacity_scheduler_error_uses_request_id_and_error_type() {
     let route = AccountRouteRequest {
+        shaping: Arc::new(crate::shaping::policy::ResolvedShapingPolicy {
+            zero_usage_repair: Default::default(),
+            reported_usage: ReportedUsageConfig::default(),
+            prompt_cache_strategy_type: PromptCacheStrategyType::CurrentHighCache,
+            prompt_cache_simulation_mode: PromptCacheSimulationMode::HighCache,
+            prompt_cache_route_namespace: None,
+            cache_ttl_mode: crate::model::config::CacheTtlMode::default(),
+            prompt_cache_target_read_ratio: 0.98,
+            prompt_cache_token_scale: 1.6,
+            prompt_cache_max_simulated_input_tokens: 300_000,
+            prompt_cache_cap_jitter_min_tokens: 12_000,
+            prompt_cache_cap_jitter_max_tokens: 24_000,
+            prompt_cache_scale_min_input_tokens: 20_000,
+            prompt_cache_creation_control: PromptCacheCreationControlConfig::default(),
+            prompt_cache_bounds: PromptCacheBounds::default(),
+            prefix_tool_cache_policy: PrefixToolCachePolicy::default(),
+            prefix_tool_plus_cache_policy: crate::model::config::PrefixToolPlusCachePolicy::default(
+            ),
+            stable_segment_cache_policy: StableSegmentCachePolicy::default(),
+            cache_hit_shaping_policy: crate::model::config::CacheHitShapingPolicy::disabled(),
+        }),
         history_sanitize_enabled: false,
         effective_raw_body: Bytes::new(),
         effective_raw_probe: None,
@@ -2644,7 +2668,6 @@ async fn external_capacity_scheduler_error_uses_request_id_and_error_type() {
 
         model_hint: None,
         client_model: None,
-        zero_usage_repair: Default::default(),
         stream_hint: None,
         request_input_tokens: 1,
         upstream_model: None,
@@ -2652,25 +2675,8 @@ async fn external_capacity_scheduler_error_uses_request_id_and_error_type() {
         model_resolution_note: None,
         route_subtype: UsageRouteSubtype::Account,
 
-        reported_usage: ReportedUsageConfig::default(),
         prompt_cache: Arc::new(PromptCacheTracker::default()),
         prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
-        prompt_cache_strategy_type: PromptCacheStrategyType::CurrentHighCache,
-        prompt_cache_simulation_mode: PromptCacheSimulationMode::HighCache,
-        prompt_cache_route_namespace: None,
-        cache_ttl_mode: crate::model::config::CacheTtlMode::default(),
-        prompt_cache_target_read_ratio: 0.98,
-        prompt_cache_token_scale: 1.6,
-        prompt_cache_max_simulated_input_tokens: 300_000,
-        prompt_cache_cap_jitter_min_tokens: 12_000,
-        prompt_cache_cap_jitter_max_tokens: 24_000,
-        prompt_cache_scale_min_input_tokens: 20_000,
-        prompt_cache_creation_control: PromptCacheCreationControlConfig::default(),
-        prompt_cache_bounds: PromptCacheBounds::default(),
-        prefix_tool_cache_policy: PrefixToolCachePolicy::default(),
-        prefix_tool_plus_cache_policy: crate::model::config::PrefixToolPlusCachePolicy::default(),
-        stable_segment_cache_policy: StableSegmentCachePolicy::default(),
-        cache_hit_shaping_policy: crate::model::config::CacheHitShapingPolicy::disabled(),
         model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
         pricing_catalog: Arc::new(PricingCatalog::new()),
         request_id: "req_external_capacity".to_string(),
@@ -14870,9 +14876,6 @@ fn raw_failover_shares_tool_and_usage_projection_parsing_across_pools() {
     assert_eq!(counts.raw_payload_parses, 1);
     assert_eq!(counts.known_tool_name_builds, 1);
     assert_eq!(counts.usage_projection_builds, 1);
-    assert_eq!(counts.normalized_base_builds, 0);
-    assert_eq!(counts.normalized_original_value_parses, 0);
-    assert_eq!(counts.normalized_json_serializations, 0);
 }
 
 #[test]

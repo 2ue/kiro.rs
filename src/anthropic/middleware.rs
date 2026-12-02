@@ -21,7 +21,6 @@ use uuid::Uuid;
 use crate::account::AccountManager;
 use crate::common::auth;
 use crate::common::auth::RequestApiKeyStore;
-use crate::model::config::PromptCacheSimulationMode;
 use crate::model::runtime::RuntimeConfigStore;
 
 use super::request_body::MAX_MESSAGES_BODY_SIZE;
@@ -257,8 +256,6 @@ pub struct AppState {
     pub prompt_cache: Arc<PromptCacheTracker>,
     /// 本地 prompt-cache creation 上报频次控制器。
     pub prompt_cache_creation_controller: Arc<PromptCacheCreationController>,
-    /// 旧缓存策略的模拟模式；Config 中没有对应字段。
-    pub prompt_cache_simulation_mode: PromptCacheSimulationMode,
     /// 账号池管理器。
     pub account_manager: Option<Arc<AccountManager>>,
 }
@@ -270,7 +267,6 @@ impl AppState {
         usage_recorder: Arc<UsageRecorder>,
         prompt_cache: Arc<PromptCacheTracker>,
         prompt_cache_creation_controller: Arc<PromptCacheCreationController>,
-        prompt_cache_simulation_mode: PromptCacheSimulationMode,
     ) -> Self {
         Self {
             runtime: RuntimeConfigStore::new(crate::model::config::Config::default(), None),
@@ -280,7 +276,6 @@ impl AppState {
             model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
             prompt_cache,
             prompt_cache_creation_controller,
-            prompt_cache_simulation_mode,
             account_manager: None,
         }
     }
@@ -440,7 +435,6 @@ mod tests {
             Arc::new(UsageRecorder::new(10)),
             Arc::new(PromptCacheTracker::default()),
             Arc::new(PromptCacheCreationController::default()),
-            PromptCacheSimulationMode::HighCache,
         )
     }
 

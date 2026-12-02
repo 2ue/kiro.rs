@@ -2370,3 +2370,38 @@ pub fn resolve_cache_policy_for_route(
         namespace,
     }
 }
+
+impl Config {
+    pub fn legacy_cache_route_policy_default(&self) -> CacheRoutePolicy {
+        CacheRoutePolicy {
+            cache_type: PromptCacheStrategyType::CurrentHighCache,
+            simulation: CacheSimulationPolicy {
+                enabled: true,
+                target_read_ratio: self.prompt_cache_target_read_ratio,
+                token_scale: self.prompt_cache_token_scale,
+                max_simulated_input_tokens: self.prompt_cache_max_simulated_input_tokens,
+                cap_jitter_min_tokens: self.prompt_cache_cap_jitter_min_tokens,
+                cap_jitter_max_tokens: self.prompt_cache_cap_jitter_max_tokens,
+                scale_min_input_tokens: self.prompt_cache_scale_min_input_tokens,
+            }
+            .normalized(),
+            creation_control: self.prompt_cache_creation_control.normalized(),
+            reported_usage: self.reported_usage.default.normalized(),
+
+            bounds: CacheBoundsPolicy {
+                max_entries_per_account: self.prompt_cache_max_entries_per_account,
+                max_entries_global: self.prompt_cache_max_entries_global,
+                entry_ttl_secs: self.prompt_cache_entry_ttl_secs,
+                estimated_bytes_limit: self.prompt_cache_estimated_bytes_limit,
+            },
+            prefix_tool: PrefixToolCachePolicy::default(),
+            stable_segment: StableSegmentCachePolicy::default(),
+            hit_shaping: CacheHitShapingPolicy::default(),
+            cold_request_guard: ColdRequestGuardPolicy::default(),
+            prefix_tool_plus: PrefixToolPlusCachePolicy::default(),
+            cache_ttl: CacheTtlPolicy::default(),
+            zero_usage_repair: ZeroUsageRepairPolicy::default(),
+        }
+        .normalized()
+    }
+}

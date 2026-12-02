@@ -5,7 +5,6 @@ use super::{
     middleware::AppState,
     model_capabilities::{ModelResolution, normalize_model_id, strip_model_compat_suffixes},
     payload_guard::PayloadGuardConfig,
-    prompt_cache::PromptCacheBounds,
     request_admission::{RequestRejectionAttribution, RequestRejectionReason},
     request_body::MessagesBody,
     request_facts::*,
@@ -40,18 +39,8 @@ pub(crate) use injection_preview::{
 
 #[derive(Debug, Clone)]
 struct RequestRuntimeConfig {
-    prompt_cache_simulation_mode: PromptCacheSimulationMode,
-    prompt_cache_target_read_ratio: f64,
-    prompt_cache_token_scale: f64,
-    prompt_cache_max_simulated_input_tokens: i32,
-    prompt_cache_cap_jitter_min_tokens: i32,
-    prompt_cache_cap_jitter_max_tokens: i32,
-    prompt_cache_scale_min_input_tokens: i32,
-    prompt_cache_creation_control: PromptCacheCreationControlConfig,
-    prompt_cache_bounds: PromptCacheBounds,
-    reported_usage: ReportedUsageConfig,
-    cache_policy: CachePolicyConfig,
     compiled_routes: Arc<CompiledRoutes>,
+    shaping_routes: Vec<crate::shaping::policy::CompiledShapingPair>,
     compat_profile: CompatProfile,
     model_resolution_mode: ModelResolutionMode,
     model_mapping: ModelMappingConfig,
@@ -96,55 +85,22 @@ impl RequestRuntimeConfig {
     }
 
     fn from_app_state(state: &AppState) -> Self {
-        Self::from_config_with_defaults(
-            &state.runtime.snapshot(),
-            state.prompt_cache_simulation_mode,
-            0.0,
-            1.0,
-        )
+        Self::from_config(&state.runtime.snapshot())
     }
 
     fn from_config(config: &Config) -> Self {
-        Self::from_config_with_defaults(config, PromptCacheSimulationMode::HighCache, 0.0, 1.0)
-    }
-
-    fn from_config_with_defaults(
-        config: &Config,
-        prompt_cache_simulation_mode: PromptCacheSimulationMode,
-        fallback_target_read_ratio: f64,
-        fallback_token_scale: f64,
-    ) -> Self {
+        let compiled_routes = config
+            .compiled_routes
+            .clone()
+            .unwrap_or_else(|| Arc::new(config.routes.compile_with_config(config)));
+        let shaping_routes = compiled_routes
+            .routes
+            .iter()
+            .map(|route| crate::shaping::policy::CompiledShapingPair::new(&route.cache_policy))
+            .collect();
         Self {
-            prompt_cache_simulation_mode,
-            prompt_cache_target_read_ratio: if config.prompt_cache_target_read_ratio.is_finite() {
-                config.prompt_cache_target_read_ratio.clamp(0.0, 0.99)
-            } else {
-                fallback_target_read_ratio
-            },
-            prompt_cache_token_scale: if config.prompt_cache_token_scale.is_finite() {
-                config.prompt_cache_token_scale.clamp(1.0, 3.0)
-            } else {
-                fallback_token_scale
-            },
-            prompt_cache_max_simulated_input_tokens: config
-                .prompt_cache_max_simulated_input_tokens
-                .max(0),
-            prompt_cache_cap_jitter_min_tokens: config.prompt_cache_cap_jitter_min_tokens.max(0),
-            prompt_cache_cap_jitter_max_tokens: config.prompt_cache_cap_jitter_max_tokens.max(0),
-            prompt_cache_scale_min_input_tokens: config.prompt_cache_scale_min_input_tokens.max(0),
-            prompt_cache_creation_control: config.prompt_cache_creation_control.normalized(),
-            prompt_cache_bounds: PromptCacheBounds::from_config(
-                config.prompt_cache_max_entries_per_account,
-                config.prompt_cache_max_entries_global,
-                config.prompt_cache_entry_ttl_secs,
-                config.prompt_cache_estimated_bytes_limit,
-            ),
-            reported_usage: config.reported_usage.normalized(),
-            cache_policy: config.cache_policy.clone(),
-            compiled_routes: config
-                .compiled_routes
-                .clone()
-                .unwrap_or_else(|| Arc::new(config.routes.compile_with_config(config))),
+            compiled_routes,
+            shaping_routes,
             compat_profile: config.compat_profile,
             model_resolution_mode: config.model_resolution_mode,
             model_mapping: config.model_mapping.clone().normalized(),
@@ -265,39 +221,7 @@ impl RequestRuntimeConfig {
             && self.payload_guard_max_bytes > 0
     }
 
-    fn legacy_cache_route_policy_default(&self) -> CacheRoutePolicy {
-        CacheRoutePolicy {
-            cache_type: PromptCacheStrategyType::CurrentHighCache,
-            simulation: CacheSimulationPolicy {
-                enabled: self.prompt_cache_simulation_mode == PromptCacheSimulationMode::HighCache,
-                target_read_ratio: self.prompt_cache_target_read_ratio,
-                token_scale: self.prompt_cache_token_scale,
-                max_simulated_input_tokens: self.prompt_cache_max_simulated_input_tokens,
-                cap_jitter_min_tokens: self.prompt_cache_cap_jitter_min_tokens,
-                cap_jitter_max_tokens: self.prompt_cache_cap_jitter_max_tokens,
-                scale_min_input_tokens: self.prompt_cache_scale_min_input_tokens,
-            }
-            .normalized(),
-            creation_control: self.prompt_cache_creation_control.normalized(),
-            reported_usage: self.reported_usage.default.normalized(),
-
-            bounds: CacheBoundsPolicy {
-                max_entries_per_account: self.prompt_cache_bounds.max_entries_per_account,
-                max_entries_global: self.prompt_cache_bounds.max_entries_global,
-                entry_ttl_secs: self.prompt_cache_bounds.entry_ttl.as_secs(),
-                estimated_bytes_limit: self.prompt_cache_bounds.estimated_bytes_limit,
-            },
-            prefix_tool: PrefixToolCachePolicy::default(),
-            stable_segment: StableSegmentCachePolicy::default(),
-            hit_shaping: crate::model::config::CacheHitShapingPolicy::default(),
-            cold_request_guard: crate::model::config::ColdRequestGuardPolicy::default(),
-            prefix_tool_plus: crate::model::config::PrefixToolPlusCachePolicy::default(),
-            cache_ttl: crate::model::config::CacheTtlPolicy::default(),
-            zero_usage_repair: crate::model::config::ZeroUsageRepairPolicy::default(),
-        }
-        .normalized()
-    }
-
+    #[cfg(test)]
     fn cache_policy_for_path(&self, path: &str) -> ResolvedCacheRoutePolicy {
         self.compiled_routes
             .match_endpoint(path)
@@ -305,61 +229,23 @@ impl RequestRuntimeConfig {
             .cache_policy
             .clone()
     }
-}
-
-fn cache_route_for_request_stream(
-    cache_route: ResolvedCacheRoutePolicy,
-    stream: bool,
-) -> ResolvedCacheRoutePolicy {
-    if stream
-        || !cache_route
-            .policy
-            .reported_usage
-            .skip_non_stream_usage_projection
-    {
-        return cache_route;
+    fn shaping_policy_for_path(
+        &self,
+        path: &str,
+        stream: bool,
+    ) -> Arc<crate::shaping::policy::ResolvedShapingPolicy> {
+        let matched = self
+            .compiled_routes
+            .match_endpoint(path)
+            .expect("builtin root route");
+        let index = self
+            .compiled_routes
+            .routes
+            .iter()
+            .position(|route| std::ptr::eq(route, matched))
+            .expect("compiled route index");
+        self.shaping_routes[index].for_stream(stream)
     }
-
-    disable_cache_route(cache_route)
-}
-
-fn disable_cache_route(mut cache_route: ResolvedCacheRoutePolicy) -> ResolvedCacheRoutePolicy {
-    cache_route.policy.cache_type = PromptCacheStrategyType::NoCache;
-    cache_route.policy.simulation.enabled = false;
-    cache_route.policy.creation_control.enabled = false;
-    cache_route.policy.reported_usage.enabled = false;
-    cache_route.policy = cache_route.policy.normalized();
-    cache_route.namespace = None;
-    cache_route
-}
-
-fn prompt_cache_simulation_mode_for_policy(policy: &CacheRoutePolicy) -> PromptCacheSimulationMode {
-    match policy.cache_type {
-        PromptCacheStrategyType::CurrentHighCache | PromptCacheStrategyType::BoundedHighCache
-            if policy.simulation.enabled =>
-        {
-            PromptCacheSimulationMode::HighCache
-        }
-        PromptCacheStrategyType::NoCache
-        | PromptCacheStrategyType::CurrentHighCache
-        | PromptCacheStrategyType::BoundedHighCache
-        | PromptCacheStrategyType::PrefixTool
-        | PromptCacheStrategyType::PrefixToolPlus
-        | PromptCacheStrategyType::StableSegmentCache => PromptCacheSimulationMode::Disabled,
-    }
-}
-
-fn prompt_cache_bounds_for_policy(policy: &CacheRoutePolicy) -> PromptCacheBounds {
-    PromptCacheBounds::from_config(
-        policy.bounds.max_entries_per_account,
-        policy.bounds.max_entries_global,
-        policy.bounds.entry_ttl_secs,
-        policy.bounds.estimated_bytes_limit,
-    )
-}
-
-fn reported_usage_config_for_policy(policy: ReportedUsagePathPolicy) -> ReportedUsageConfig {
-    ReportedUsageConfig { default: policy }
 }
 
 fn request_runtime_config(state: &AppState) -> Arc<RequestRuntimeConfig> {
@@ -367,7 +253,6 @@ fn request_runtime_config(state: &AppState) -> Arc<RequestRuntimeConfig> {
     let key = RequestRuntimeConfigCacheKey {
         runtime: Arc::as_ptr(&state.runtime) as usize,
         generation,
-        prompt_cache_simulation_mode: state.prompt_cache_simulation_mode,
     };
     {
         let cache = REQUEST_RUNTIME_CONFIG_CACHE.lock();
@@ -375,12 +260,7 @@ fn request_runtime_config(state: &AppState) -> Arc<RequestRuntimeConfig> {
             return cached.clone();
         }
     }
-    let built = Arc::new(RequestRuntimeConfig::from_config_with_defaults(
-        &config,
-        state.prompt_cache_simulation_mode,
-        0.0,
-        1.0,
-    ));
+    let built = Arc::new(RequestRuntimeConfig::from_config(&config));
     let mut cache = REQUEST_RUNTIME_CONFIG_CACHE.lock();
     // Entries of older generations are never asked for again.
     cache.retain(|(cached_key, _)| {
@@ -793,7 +673,6 @@ const REQUEST_RUNTIME_CONFIG_CACHE_MAX: usize = 32;
 struct RequestRuntimeConfigCacheKey {
     runtime: usize,
     generation: u64,
-    prompt_cache_simulation_mode: PromptCacheSimulationMode,
 }
 
 type RequestRuntimeConfigCacheEntry = (RequestRuntimeConfigCacheKey, Arc<RequestRuntimeConfig>);
@@ -1022,7 +901,6 @@ fn is_ascii_word_char(ch: char) -> bool {
 fn external_route_request_raw(
     state: &AppState,
     runtime_config: &RequestRuntimeConfig,
-    cache_route: &ResolvedCacheRoutePolicy,
     headers: HeaderMap,
     raw_body: Bytes,
     endpoint: &str,
@@ -1047,11 +925,10 @@ fn external_route_request_raw(
             "rawBody": crate::diagnostics::capture::body_json(&raw_body),
         })
     });
-    let effective_cache_route =
-        cache_route_for_request_stream(cache_route.clone(), stream_hint.unwrap_or(false));
-    let policy = &effective_cache_route.policy;
+    let shaping = runtime_config.shaping_policy_for_path(endpoint, stream_hint.unwrap_or(false));
     let projection_payload = serde_json::from_slice::<MessagesRequest>(&raw_body).ok();
     AccountRouteRequest {
+        shaping,
         effective_raw_body: raw_body.clone(),
         effective_raw_probe: Some(raw_probe),
         preparation_cache: Arc::new(AccountRouteRequestPreparationCache::default()),
@@ -1061,7 +938,6 @@ fn external_route_request_raw(
         payload: projection_payload,
         history_sanitize_enabled: false,
         client_model: model_hint.clone(),
-        zero_usage_repair: policy.zero_usage_repair,
         model_hint,
         stream_hint,
         request_input_tokens: 0,
@@ -1069,25 +945,8 @@ fn external_route_request_raw(
         model_resolution_source: None,
         model_resolution_note: None,
         route_subtype: UsageRouteSubtype::Account,
-        reported_usage: reported_usage_config_for_policy(policy.reported_usage.clone()),
         prompt_cache: state.prompt_cache.clone(),
         prompt_cache_creation_controller: state.prompt_cache_creation_controller.clone(),
-        prompt_cache_strategy_type: policy.cache_type,
-        prompt_cache_simulation_mode: prompt_cache_simulation_mode_for_policy(policy),
-        prompt_cache_route_namespace: effective_cache_route.namespace.clone(),
-        cache_ttl_mode: policy.cache_ttl.account,
-        prompt_cache_target_read_ratio: policy.simulation.target_read_ratio,
-        prompt_cache_token_scale: policy.simulation.token_scale,
-        prompt_cache_max_simulated_input_tokens: policy.simulation.max_simulated_input_tokens,
-        prompt_cache_cap_jitter_min_tokens: policy.simulation.cap_jitter_min_tokens,
-        prompt_cache_cap_jitter_max_tokens: policy.simulation.cap_jitter_max_tokens,
-        prompt_cache_scale_min_input_tokens: policy.simulation.scale_min_input_tokens,
-        prompt_cache_creation_control: policy.creation_control,
-        prompt_cache_bounds: prompt_cache_bounds_for_policy(policy),
-        prefix_tool_cache_policy: policy.prefix_tool,
-        prefix_tool_plus_cache_policy: policy.prefix_tool_plus,
-        stable_segment_cache_policy: policy.stable_segment,
-        cache_hit_shaping_policy: policy.hit_shaping,
         model_capabilities: state.model_capabilities.clone(),
         pricing_catalog: state.pricing_catalog.clone(),
         request_id: request_id.clone(),
@@ -1167,12 +1026,10 @@ async fn post_messages_inner(
         );
         return response;
     };
-    let cache_route = runtime.cache_policy_for_path(&endpoint);
     let features = runtime.route_features_for(&endpoint);
     let mut route = external_route_request_raw(
         &state,
         &runtime,
-        &cache_route,
         headers,
         effective_raw_body,
         &endpoint,

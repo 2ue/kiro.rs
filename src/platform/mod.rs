@@ -2,13 +2,24 @@ pub(crate) mod claude;
 pub(crate) mod facts;
 pub(crate) mod pricing;
 
+use std::any::Any;
+
+use bytes::Bytes;
+
+use crate::common::contracts::cache::CacheBlock;
+use crate::common::contracts::facts::RequestFacts;
 use crate::common::contracts::models::{ModelCapabilityItem, ModelResolution};
 pub use crate::common::contracts::platform::{IngressProtocol, Platform};
-use crate::config::{ModelMappingConfig, ModelResolutionMode};
+use crate::common::contracts::usage::{CacheWriteTtl, RequestCacheTtl, UsageCapabilities};
+use crate::config::{
+    ModelMappingConfig, ModelResolutionMode, PrefixToolCachePolicy, StableSegmentCachePolicy,
+};
 
 pub trait PlatformAdapter: Send + Sync + 'static {
     fn platform(&self) -> Platform;
     fn model_rules(&self) -> &'static dyn PlatformModelRules;
+    fn shaping_inputs(&self) -> &'static dyn ShapingInputs;
+    fn usage_capabilities(&self) -> UsageCapabilities;
 }
 
 pub trait PlatformModelRules: Send + Sync {
@@ -27,6 +38,44 @@ pub trait PlatformModelRules: Send + Sync {
     fn normalize_routing_model_id(&self, model: &str) -> Option<String>;
     fn base_model(&self, model: &str) -> String;
     fn pricing_source(&self) -> &'static dyn pricing::PricingSource;
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum CacheBlockStrategy {
+    Full,
+    PrefixTool(PrefixToolCachePolicy),
+    StableSegment(StableSegmentCachePolicy),
+}
+
+pub trait ShapingInputs: Send + Sync {
+    fn conversation_id(&self, facts: &RequestFacts, body: &Bytes) -> Option<String>;
+    fn conversation_id_from_cache(&self, cache: &(dyn Any + Send + Sync)) -> Option<String>;
+    fn input_tokens(&self, facts: &RequestFacts, body: &Bytes) -> i32;
+    fn input_tokens_from_cache(&self, cache: &(dyn Any + Send + Sync)) -> i32;
+    fn cache_blocks(&self, body: &Bytes, strategy: CacheBlockStrategy) -> Option<Vec<CacheBlock>>;
+    fn cache_blocks_from_cache(
+        &self,
+        cache: &(dyn Any + Send + Sync),
+        strategy: CacheBlockStrategy,
+    ) -> Option<Vec<CacheBlock>>;
+    fn qualifies_for_cache(&self, body: &Bytes, strict: bool, model: &str) -> bool;
+    fn qualifies_for_cache_from_cache(
+        &self,
+        cache: &(dyn Any + Send + Sync),
+        strict: bool,
+        top_level_marker: bool,
+        model: &str,
+    ) -> bool;
+    fn min_cacheable_tokens(&self, model: &str) -> i32;
+    fn request_cache_ttl(&self, body: &Bytes) -> RequestCacheTtl;
+    fn request_cache_ttl_from_cache(
+        &self,
+        cache: &(dyn Any + Send + Sync),
+        top_level: Option<CacheWriteTtl>,
+    ) -> RequestCacheTtl;
+    fn suppress_first_turn_fallback_read_from_cache(&self, cache: &(dyn Any + Send + Sync))
+    -> bool;
+    fn canonical_ignored_keys(&self) -> &'static [&'static str];
 }
 
 mod registry;

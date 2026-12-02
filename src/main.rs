@@ -12,6 +12,7 @@ mod migration;
 mod model;
 mod models;
 mod platform;
+mod shaping;
 mod storage;
 pub mod token;
 mod ui;

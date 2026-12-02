@@ -1,7 +1,10 @@
+pub(crate) mod conversation_id;
 pub(crate) mod model_support;
 pub(crate) mod models;
 pub(crate) mod pricing_source;
+pub(crate) mod shaping_inputs;
 pub(crate) mod tokens;
+pub(crate) mod usage;
 
 pub(super) struct ClaudeAdapter;
 
@@ -11,6 +14,16 @@ impl super::PlatformAdapter for ClaudeAdapter {
     }
     fn model_rules(&self) -> &'static dyn super::PlatformModelRules {
         &ClaudeAdapter
+    }
+    fn shaping_inputs(&self) -> &'static dyn super::ShapingInputs {
+        &ClaudeAdapter
+    }
+    fn usage_capabilities(&self) -> crate::common::contracts::usage::UsageCapabilities {
+        crate::common::contracts::usage::UsageCapabilities {
+            has_cache_creation: true,
+            has_cache_write_ttl_split: true,
+            requires_explicit_cache_marker: true,
+        }
     }
 }
 

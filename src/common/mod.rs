@@ -12,5 +12,6 @@ pub(crate) mod tokens;
 
 pub mod upstream_usage;
 
+pub(crate) mod cache_value;
 pub(crate) mod contracts;
 pub(crate) mod model_id;

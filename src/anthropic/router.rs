@@ -13,7 +13,6 @@ use axum::{
 
 use crate::account::AccountManager;
 use crate::common::auth::RequestApiKeyStore;
-use crate::model::config::PromptCacheSimulationMode;
 use crate::model::runtime::RuntimeConfigStore;
 
 use super::{
@@ -84,7 +83,6 @@ pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
         usage_recorder,
         prompt_cache,
         prompt_cache_creation_controller,
-        PromptCacheSimulationMode::HighCache,
     )
     .with_runtime(runtime)
     .with_pricing_catalog(pricing_catalog)
@@ -296,47 +294,37 @@ mod tests {
 
     use super::*;
 
-    fn base_state(mode: PromptCacheSimulationMode) -> AppState {
+    fn base_state() -> AppState {
         AppState::new(
             Arc::new(RequestApiKeyStore::new(["test-key"])),
             Arc::new(UsageRecorder::new(10)),
             Arc::new(PromptCacheTracker::default()),
             Arc::new(PromptCacheCreationController::default()),
-            mode,
         )
     }
 
     #[test]
-    fn route_prompt_cache_states_keep_strategy_out_of_route_registration() {
-        for base_mode in [
-            PromptCacheSimulationMode::Disabled,
-            PromptCacheSimulationMode::HighCache,
-        ] {
-            let (v1_state, na_v1_state, cc_v1_state, ha_v1_state) =
-                route_prompt_cache_states(base_state(base_mode));
+    fn route_prompt_cache_states_share_prompt_cache() {
+        let (v1_state, na_v1_state, cc_v1_state, ha_v1_state) =
+            route_prompt_cache_states(base_state());
 
-            assert_eq!(v1_state.prompt_cache_simulation_mode, base_mode);
-            assert_eq!(na_v1_state.prompt_cache_simulation_mode, base_mode);
-            assert_eq!(cc_v1_state.prompt_cache_simulation_mode, base_mode);
-            assert_eq!(ha_v1_state.prompt_cache_simulation_mode, base_mode);
-            assert!(Arc::ptr_eq(
-                &v1_state.prompt_cache,
-                &na_v1_state.prompt_cache
-            ));
-            assert!(Arc::ptr_eq(
-                &v1_state.prompt_cache,
-                &cc_v1_state.prompt_cache
-            ));
-            assert!(Arc::ptr_eq(
-                &v1_state.prompt_cache,
-                &ha_v1_state.prompt_cache
-            ));
-        }
+        assert!(Arc::ptr_eq(
+            &v1_state.prompt_cache,
+            &na_v1_state.prompt_cache
+        ));
+        assert!(Arc::ptr_eq(
+            &v1_state.prompt_cache,
+            &cc_v1_state.prompt_cache
+        ));
+        assert!(Arc::ptr_eq(
+            &v1_state.prompt_cache,
+            &ha_v1_state.prompt_cache
+        ));
     }
 
     #[tokio::test]
     async fn authentication_is_outer_to_message_admission_for_five_rounds() {
-        let state = base_state(PromptCacheSimulationMode::HighCache);
+        let state = base_state();
         let controller = Arc::new(RequestAdmissionController::new(RequestAdmissionConfig {
             rpm: 0,
             max_concurrent_requests: 1,

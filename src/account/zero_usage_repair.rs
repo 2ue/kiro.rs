@@ -7,9 +7,9 @@
 //! 绝大多数请求 usage 正常，这里只做几次整数比较；请求输入要现数 token 时才解析请求体。
 
 use super::*;
-use crate::model::config::{
-    ReportedUsagePathPolicy, ZeroUsageFallback, ZeroUsageRepairPolicy, ZeroUsageSidePolicy,
-};
+use crate::config::ZeroUsageRepairPolicy;
+pub(super) use crate::shaping::zero_usage::ZeroUsageRepairOutcome;
+use crate::shaping::zero_usage::final_output_cap;
 
 #[derive(Debug, Clone)]
 pub(super) struct ZeroUsageRepairContext {
@@ -18,27 +18,6 @@ pub(super) struct ZeroUsageRepairContext {
     known_request_input_tokens: Option<i32>,
     request_body: Bytes,
     output_cap: Option<i32>,
-}
-
-/// 本次修了哪一侧；用于标记估算与写原因。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct ZeroUsageRepairOutcome {
-    pub(super) input: bool,
-    pub(super) output: bool,
-}
-
-impl ZeroUsageRepairOutcome {
-    pub(super) fn any(self) -> bool {
-        self.input || self.output
-    }
-
-    pub(super) fn reason(self) -> &'static str {
-        match (self.input, self.output) {
-            (true, true) => "zero_upstream_input_output",
-            (true, false) => "zero_upstream_input",
-            _ => "zero_upstream_output",
-        }
-    }
 }
 
 impl ZeroUsageRepairContext {
@@ -85,18 +64,6 @@ impl ZeroUsageRepairContext {
     }
 }
 
-/// 路由最终输出上限：先扣掉最大扣减量，保证不超过任何一次抖动后的有效上限。
-fn final_output_cap(policy: &ReportedUsagePathPolicy) -> Option<i32> {
-    (policy.enabled && policy.final_output_guard_enabled && policy.final_output_max_tokens > 0)
-        .then(|| {
-            let jitter = policy
-                .final_output_jitter_min_tokens
-                .max(policy.final_output_jitter_max_tokens)
-                .max(0);
-            policy.final_output_max_tokens.saturating_sub(jitter).max(1)
-        })
-}
-
 /// 修一个 usage 对象：`prior` 是同一响应前面事件给出的用量（流式 message_start），
 /// `output_estimate` 是按回复内容估算的输出。输入以输入、缓存读、缓存写之和判断是否为 0。
 pub(super) fn repair_usage_value(
@@ -105,7 +72,7 @@ pub(super) fn repair_usage_value(
     output_estimate: i32,
     ctx: &ZeroUsageRepairContext,
 ) -> ZeroUsageRepairOutcome {
-    let mut outcome = ZeroUsageRepairOutcome::default();
+    let outcome = ZeroUsageRepairOutcome::default();
     if !usage.is_object() {
         return outcome;
     }
@@ -114,42 +81,23 @@ pub(super) fn repair_usage_value(
         (Some(prior), None) => prior,
         (None, None) => zero_cache_usage(),
     };
-    let input_total = merged
-        .input_tokens
-        .max(0)
-        .saturating_add(merged.cache_read_input_tokens.max(0))
-        .saturating_add(merged.cache_creation_input_tokens.max(0));
-    let output_estimate = output_estimate.max(0);
-    let mut input_for_ratio = input_total;
     let Some(object) = usage.as_object_mut() else {
         return outcome;
     };
-    if ctx.policy.input.enabled && input_total <= 0 {
-        let value = resolve_side(
-            ctx.request_input_tokens(),
-            &ctx.policy.input,
-            merged.output_tokens.max(output_estimate),
-            None,
-        );
-        if value > 0 {
-            set_usage_tokens(object, "input_tokens", "prompt_tokens", value);
-            input_for_ratio = value;
-            outcome.input = true;
-        }
+    let repaired = crate::shaping::zero_usage::repair(
+        merged,
+        || ctx.request_input_tokens(),
+        output_estimate,
+        &ctx.policy,
+        ctx.output_cap,
+    );
+    if let Some(value) = repaired.input {
+        set_usage_tokens(object, "input_tokens", "prompt_tokens", value);
     }
-    if ctx.policy.output.enabled && merged.output_tokens <= 0 {
-        let value = resolve_side(
-            output_estimate,
-            &ctx.policy.output,
-            input_for_ratio,
-            ctx.output_cap,
-        );
-        if value > 0 {
-            set_usage_tokens(object, "output_tokens", "completion_tokens", value);
-            outcome.output = true;
-        }
+    if let Some(value) = repaired.output {
+        set_usage_tokens(object, "output_tokens", "completion_tokens", value);
     }
-    outcome
+    repaired.outcome
 }
 
 /// 流式：只修最终用量事件（顶层 `usage`，或 `delta.usage`），`message_start` 不动——它的输出
@@ -243,24 +191,6 @@ pub(super) fn mark_estimated(capture: &mut ExternalUsageCapture, outcome: ZeroUs
     capture.usage_estimate_reason = Some(outcome.reason().to_string());
 }
 
-fn resolve_side(estimate: i32, side: &ZeroUsageSidePolicy, other: i32, cap: Option<i32>) -> i32 {
-    let min = side.min_tokens.max(1);
-    let max = side.max_tokens.max(min);
-    let value = if estimate > 0 {
-        estimate
-    } else {
-        match side.fallback {
-            ZeroUsageFallback::Keep => 0,
-            ZeroUsageFallback::Range => fastrand::i32(min..=max),
-            ZeroUsageFallback::Ratio => {
-                let scaled = (f64::from(other.max(0)) * side.ratio_percent / 100.0).round();
-                (scaled.min(f64::from(i32::MAX)) as i32).clamp(min, max)
-            }
-        }
-    };
-    cap.map_or(value, |cap| value.min(cap))
-}
-
 /// 写 Anthropic 字段；上游用 OpenAI 字段名时同步写，避免规范化时取回旧值。
 fn set_usage_tokens(
     object: &mut serde_json::Map<String, serde_json::Value>,
@@ -289,6 +219,7 @@ fn zero_cache_usage() -> CacheUsage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::{ReportedUsagePathPolicy, ZeroUsageFallback, ZeroUsageSidePolicy};
     use serde_json::json;
 
     fn ctx(policy: ZeroUsageRepairPolicy, known_input: Option<i32>) -> ZeroUsageRepairContext {

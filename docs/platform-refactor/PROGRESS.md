@@ -14,8 +14,9 @@
 |---|---|---|
 | R0 准备 | 完成 | `3946a228`；golden/快照/检查基线；clippy N0=598 |
 | R1 骨架搬移 | 完成 | `5b25ec5f`；双矩阵各1264通过、时序8通过、clippy598 |
-| R2 模型、计费与平台骨架 | 全部门禁通过，待本地提交 | [验收证据](history/r2-verification-20261202.md) |
-| R3–R8 | 未开始 | 按既定顺序，R2 完成前不进入 R3 |
+| R2 模型、计费与平台骨架 | 完成：`9474a323` | [验收证据](history/r2-verification-20261202.md) |
+| R3 usage整形独立 | 全部门禁通过，待本地提交 | [验收证据](history/r3-verification-20261202.md) |
+| R4–R8 | 未开始 | 按既定顺序 |
 | R9 | 未开始 | 强制检查/文档/真实发布门禁 |
 | G1–G7 | 未开始 | 平台数据、入口、真实样本、适配器、管理、控制台和端到端验收 |
 
@@ -23,24 +24,24 @@ R2 已集成中立契约、静态注册与 Claude 模型/价格接口、models �
 
 ## 最近验证结果
 
-R2最终：默认1262/0/12 ignored（597.67s）、无默认1262/0/12 ignored（711.07s）、时序8/8（62.54s）、Clippy597≤598、UI179/179及生产构建通过；fmt/diff/文档链接通过。包含48 golden、三类快照和真实PG/Redis迁移测试，预期文件与原72项测试断言未改。模块/协议检查仍为46/10条过渡项，R9清零。
+R3最终：默认1266/0/12 ignored（640.99s）、无默认1266/0/12 ignored（697.81s）、时序8/8（57.38s）、Clippy597≤598、UI179/179及构建4.44s、fmt/diff/链接通过。包含48golden、三类快照和真实存储迁移；源码冻结哈希一致，未改预期。
 
-完整结果、源码/二进制/日志哈希路径与清理见 [R2验收证据](history/r2-verification-20261202.md)。早期失败、中断与单项复测见 [历史归档](history/progress-through-r2-20261202.md)。
+[R3验收证据](history/r3-verification-20261202.md)保留中间矩阵、前三轮时序失败及最终绿结果；[时序只读审核](history/r3-timing-audit-20261202.md)区分确定证据与未确定根因。R2详情见[R2验收](history/r2-verification-20261202.md)，更早见[归档](history/progress-through-r2-20261202.md)。
 
 ## 活跃执行与恢复
 
-无Cargo或测试批次在运行。全部R2验证固定Rust1.92.0、共享 `/tmp/kiro-rs-rust-analyzer-target`，jobs=1且串行；避免PATH中的Homebrew Rust覆盖固定工具链。每步源码完整后再运行门禁。
+当前无Cargo/测试运行。全部验证固定Cargo与RUSTC1.92.0，共享 `/tmp/kiro-rs-rust-analyzer-target`，jobs=1且串行；本轮schema最终0、专用Redis已清理。模块/协议报告48/10过渡项，shaping内部0违规；R9全仓清零。
 
 ## 活跃 TODO
 
-1. R2更新记录并中文本地提交，随后进入R3；不得提前跳步。
-2. R3先收束文档边界：策略预编译位于请求运行时层、协议JSON壳归适配器、纯canonical工具共享且无反向依赖。
-3. 按03/04/05/06逐块迁移R3，保留算法、种子和提交顺序；完成后全门禁再提交。
-4. 各批仅清理本轮隔离测试数据，继续保留共享target与其他任务状态。
-5. 持续推进R4→R9→G1→G7；发布和真实凭据门禁据实提问，不伪造验收。
+1. R3记录并中文本地提交，随后进入R4；不得提前实施后续步骤。
+2. R4按03/04/05增响应侧中立契约，搬Claude stream/usage/model/errors/early/debug/history。
+3. SSE一次解析保留旧各阶段多data行解析与序列化风格，冻结独立旧链证据；预研见 `/tmp/platform-refactor-r4-readonly-notes.md`。
+4. 分块实施后完整门禁，再清理并提交；不放宽clippy/断言/字面量规则。
+5. 持续R5→R9→G1→G7；发布与真实凭据门禁据实提问，不伪造验收。
 
 ## 测试资源与外部事项
 
 一次性 PG `platform-refactor-test-pg`（127.0.0.1:35432，`claude_pool/claude_pool_test`）与 Redis `platform-refactor-test-redis`（127.0.0.1:36379）。只清本轮 `claude_pool_test_*` schema及此一次性Redis；不使用/清理 `kiro-rs-*-local`。全部完成后移除本轮容器。
 
-G3 两个真实 Gemini 账号的配置路径/环境变量名已询问，尚未收到；当前不阻塞R2。草稿 `feat/gemini-protocol-draft@5ecf87ae` 的9文件/86测试仅为G4参考，未完成真实Gemini验收。第一期发布与第二期真实账号/SDK/CLI及发布结果均据实记录，不以本地构建或mock替代。
+G3 两个真实 Gemini 账号的配置路径/环境变量名已询问，尚未收到；当前不阻塞R4。草稿 `feat/gemini-protocol-draft@5ecf87ae` 的9文件/86测试仅为G4参考，未完成真实Gemini验收。第一期发布与第二期真实账号/SDK/CLI及发布结果均据实记录，不以本地构建或mock替代。

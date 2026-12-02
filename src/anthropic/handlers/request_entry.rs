@@ -885,7 +885,6 @@ mod tests {
             recorder,
             Arc::new(PromptCacheTracker::default()),
             Arc::new(PromptCacheCreationController::default()),
-            PromptCacheSimulationMode::HighCache,
         )
     }
 
@@ -913,7 +912,6 @@ mod tests {
     fn missing_max_tokens_default_value_rewrites_body_for_typed_parse() {
         let state = test_state(Arc::new(UsageRecorder::new(10)));
         let runtime_config = RequestRuntimeConfig::from_app_state(&state);
-        let cache_route = runtime_config.cache_policy_for_path("/cc/v1/messages");
         let client = Bytes::from_static(
             br#" {"model":"claude-sonnet-4-5","messages":[{"role":"user","content":"hello"}],"stream":false} "#,
         );
@@ -941,7 +939,6 @@ mod tests {
             let route = external_route_request_raw(
                 &state,
                 &runtime_config,
-                &cache_route,
                 HeaderMap::new(),
                 effective.clone(),
                 "/cc/v1/messages",

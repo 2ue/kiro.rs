@@ -36,3 +36,10 @@ impl ModelPricing {
         self.input_cost_per_token > 0.0 || self.output_cost_per_token > 0.0
     }
 }
+
+impl crate::common::contracts::usage::CacheUsage {
+    pub fn billable_input_tokens(self) -> i32 {
+        self.input_tokens
+            .saturating_add(self.cache_creation_input_tokens)
+    }
+}
