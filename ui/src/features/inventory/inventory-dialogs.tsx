@@ -2,7 +2,7 @@ import { combineInventoryPushProgress, type InventoryProgress } from '@/lib/inve
 import { InventoryProgressPanel } from './inventory-progress'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Check, Download, FileUp, Pencil, Save, Trash2, X } from 'lucide-react'
-import { loadPushPreferences, type InventoryPushPreferences } from './inventory-push-preferences'
+import { loadPushPreferences, MAX_QUICK_PUSH_COUNT, quickPushIds, type InventoryPushPreferences } from './inventory-push-preferences'
 import { toast } from 'sonner'
 import { Badge, Button, Checkbox, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Spinner, Textarea } from '@/components/ui'
 import { Callout, Field, FieldGrid, ModalShell, useConfirm } from '@/components/patterns'
@@ -265,11 +265,11 @@ const PUSH_CHUNK = 20
  * 推送到账号池。`ids` 是要推送的账号；`items` 是其中已加载的账号，只用于提示
  * （跨页全选时可能只是一部分）。
  */
-export function InventoryPushModal({ open, ids, items, autoStart = false, preferences, onSavePreferences, onClose, onDone }: {
+export function InventoryPushModal({ open, ids, items, quickCount, preferences, onSavePreferences, onClose, onDone }: {
   open: boolean
   ids: number[]
   items: InventoryItem[]
-  autoStart?: boolean
+  quickCount?: number
   preferences?: InventoryPushPreferences
   onSavePreferences?: (value: InventoryPushPreferences) => boolean
   onClose: () => void
@@ -280,7 +280,7 @@ export function InventoryPushModal({ open, ids, items, autoStart = false, prefer
   const [autoDiscover, setAutoDiscover] = useState(initialPreferences.autoDiscover)
   const [restoreOrigin, setRestoreOrigin] = useState(initialPreferences.restoreOrigin)
   const [parallelByProxy, setParallelByProxy] = useState(false)
-  const autoStarted = useRef(false)
+  const [count, setCount] = useState(() => String(quickCount ?? ids.length))
   const [result, setResult] = useState<InventoryActionResponse | null>(null)
   const [error, setError] = useState('')
   const [progress, setProgress] = useState<InventoryProgress | null>(null)
@@ -289,20 +289,26 @@ export function InventoryPushModal({ open, ids, items, autoStart = false, prefer
   const proxyResources = useProxyResources()
   const proxies = (proxyResources.data?.resources || []).filter((resource) => resource.enabled)
   const push = usePushInventory()
-  const partial = items.length < ids.length
-  const keepsProxy = items.filter((item) => item.proxyResourceId ? item.proxyUsable : Boolean(item.proxyUrl))
-  const needsProxy = items.length - keepsProxy.length
-  const fromPool = items.filter((item) => item.origin).length
+  const quick = quickCount !== undefined
+  const requestedCount = Number(count)
+  const validCount = !quick || (Number.isInteger(requestedCount) && requestedCount >= 1 && requestedCount <= MAX_QUICK_PUSH_COUNT)
+  const targetIds = quick ? quickPushIds({ ids, total: ids.length, truncated: false }, validCount ? requestedCount : 0) : ids
+  const targetSet = new Set(targetIds)
+  const targetItems = items.filter(item => targetSet.has(item.id))
+  const partial = targetItems.length < targetIds.length
+  const keepsProxy = targetItems.filter((item) => item.proxyResourceId ? item.proxyUsable : Boolean(item.proxyUrl))
+  const needsProxy = targetItems.length - keepsProxy.length
+  const fromPool = targetItems.filter((item) => item.origin).length
 
   useEffect(() => {
-    if (!open) { setResult(null); setError(''); setProgress(null); autoStarted.current = false }
+    if (!open) { setResult(null); setError(''); setProgress(null) }
   }, [open])
 
-  const remember = () => onSavePreferences?.({ ...initialPreferences, defaults, autoDiscover, restoreOrigin })
+  const remember = () => onSavePreferences?.({ ...initialPreferences, count: quick ? requestedCount : initialPreferences.count, defaults, autoDiscover, restoreOrigin })
   const submit = async () => {
-    const targetIds = ids
     if (submitting.current) return
     setError('')
+    if (!validCount) { setError(`推送数量须为 1 到 ${MAX_QUICK_PUSH_COUNT} 的整数`); return }
     const proxyError = validateProxyAssignment(defaults)
     if (proxyError) { setError(proxyError); return }
     let importDefaults
@@ -362,15 +368,9 @@ export function InventoryPushModal({ open, ids, items, autoStart = false, prefer
     else toast.warning(`推送成功 ${succeeded}，失败 ${settled.failed}${settled.skipped ? `，暂缓 ${settled.skipped}` : ''}`)
   }
 
-  useEffect(() => {
-    if (open && autoStart && !autoStarted.current) {
-      autoStarted.current = true
-      void submit()
-    }
-  }, [open, autoStart])
-
   const saveOnly = () => {
     try {
+      if (!validCount) { setError(`推送数量须为 1 到 ${MAX_QUICK_PUSH_COUNT} 的整数`); return }
       const proxyError = validateProxyAssignment(defaults)
       if (proxyError) { setError(proxyError); return }
       parameterDefaultsToImportDefaults(defaults)
@@ -384,7 +384,7 @@ export function InventoryPushModal({ open, ids, items, autoStart = false, prefer
     <ModalShell
       open={open}
       onClose={() => { if (!running) onClose() }}
-      title={`推送 ${progress?.total ?? ids.length} 个账号到账号池`}
+      title={`推送 ${progress?.total ?? targetIds.length} 个账号到账号池`}
       description="推送成功后账号由账号池负责续期和调度，并从库存列表移除；推送失败的账号留在库存。"
       width="max-w-5xl"
       pinned={<InventoryProgressPanel progress={progress} running={running} />}
@@ -392,7 +392,7 @@ export function InventoryPushModal({ open, ids, items, autoStart = false, prefer
         <>
           <Button variant="outline" onClick={onClose} disabled={running}>取消</Button>
           <Button variant="outline" disabled={running} onClick={saveOnly}><Save />记住参数</Button>
-          <Button onClick={() => void submit()} disabled={running || ids.length === 0}>
+          <Button onClick={() => void submit()} disabled={running || !validCount || targetIds.length === 0}>
             {running ? '推送中…' : '推送到账号池'}
           </Button>
         </>
@@ -412,12 +412,15 @@ export function InventoryPushModal({ open, ids, items, autoStart = false, prefer
         </div>
       ) : (
         <fieldset disabled={running} className="space-y-4 text-sm">
+          {quick && <Field label="本次推送数量" description={`当前筛选有 ${ids.length} 个候选，将按排序推送前 ${targetIds.length} 个。`}>
+            <Input aria-label="本次推送数量" type="number" min={1} max={MAX_QUICK_PUSH_COUNT} step={1} value={count} onChange={event => setCount(event.target.value)} className="max-w-48" />
+          </Field>}
           <Callout tone="info">
-            {partial && `已加载 ${items.length} / ${ids.length} 个账号的信息，下面的统计只含已加载的部分。`}
+            {partial && `已加载 ${targetItems.length} / ${targetIds.length} 个账号的信息，下面的统计只含已加载的部分。`}
             {keepsProxy.length > 0 && `${keepsProxy.length} 个账号保留原来的代理（代理仍可用）。`}
             {needsProxy > 0 && `${needsProxy} 个账号没有可用代理，使用下面选择的代理。`}
-            区域沿用库存里的设置；下面的区域只填补账号缺失的值。推送时自动记住参数，后续快捷推送直接沿用。
-            {ids.length > PUSH_CHUNK && ` 每 ${PUSH_CHUNK} 个一批推送。`}
+            区域沿用库存里的设置；下面的区域只填补账号缺失的值。确认推送时记住数量和参数，后续快捷推送会加载这些设置。
+            {targetIds.length > PUSH_CHUNK && ` 每 ${PUSH_CHUNK} 个一批推送。`}
           </Callout>
           <CredentialParameterDefaultsPanel
             defaults={defaults}

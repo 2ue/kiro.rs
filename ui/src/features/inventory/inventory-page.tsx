@@ -306,7 +306,7 @@ function InventoryCard({ item, selected, busy, onToggle, onEdit, onCheck, onTest
 interface InventoryTarget {
   ids: number[]
   items: InventoryItem[]
-  autoStart?: boolean
+  quickCount?: number
 }
 
 const SUBSCRIPTION_LABEL: Record<string, string> = Object.fromEntries([
@@ -486,6 +486,7 @@ export function InventoryPage() {
 
   const rememberPushPreferences = (value: InventoryPushPreferences) => {
     setPushPreferences(value)
+    setQuickCount(String(value.count))
     const saved = savePushPreferences(value)
     if (!saved) toast.warning('浏览器未能记住参数，本次推送仍按当前参数执行')
     return saved
@@ -497,7 +498,7 @@ export function InventoryPage() {
   }
   const quickCountValue = Number(quickCount)
   const validQuickCount = Number.isInteger(quickCountValue) && quickCountValue >= 1 && quickCountValue <= MAX_QUICK_PUSH_COUNT
-  const prepareQuickPush = async (autoStart: boolean) => {
+  const prepareQuickPush = async () => {
     if (quickLock.current || pushTarget || batch.state?.running || !validQuickCount) return
     quickLock.current = true
     setSelectingQuick(true)
@@ -505,9 +506,8 @@ export function InventoryPage() {
     try {
       const response = await getInventoryIds(quickPushQuery(filter, sortQuery))
       if (scope !== quickScope.current) { toast.warning('筛选条件已变化，请重新快捷推送'); return }
-      const ids = quickPushIds(response, quickCountValue)
-      if (!ids.length && autoStart) { toast.info('当前筛选下没有可推送的在库账号，失效账号可手动选择后推送'); return }
-      setPushTarget({ ids, items: items.filter(item => ids.includes(item.id)), autoStart })
+      const ids = quickPushIds(response, MAX_QUICK_PUSH_COUNT)
+      setPushTarget({ ids, items: items.filter(item => ids.includes(item.id)), quickCount: quickCountValue })
     } catch (error) { toast.error(`读取待推送账号失败：${extractErrorMessage(error)}`) }
     finally { quickLock.current = false; setSelectingQuick(false) }
   }
@@ -643,12 +643,12 @@ export function InventoryPage() {
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-1.5 text-xs text-muted-foreground">
             <p className="break-words"><span className="font-medium text-foreground">上次推送参数：</span>{pushPreferenceSummary(pushPreferences)}</p>
-            <p>数量和参数记在当前浏览器；“修改参数”可调整本次推送设置。</p>
+            <p>点击后加载上次参数，可修改数量和设置，确认后再推送。</p>
           </div>
           <div className="flex max-w-full flex-wrap items-end gap-2">
             <label className="space-y-1 text-xs text-muted-foreground"><span>每次推送数量</span><Input aria-label="快捷推送数量" type="number" min={1} max={MAX_QUICK_PUSH_COUNT} value={quickCount} onChange={event => updateQuickCount(event.target.value)} onBlur={() => { if (!validQuickCount) setQuickCount(String(pushPreferences.count || DEFAULT_QUICK_PUSH_COUNT)) }} className="h-9 w-24" /></label>
-            <Button variant="outline" size="sm" onClick={() => void prepareQuickPush(false)} disabled={selectingQuick || Boolean(pushTarget) || batch.state?.running || !validQuickCount || queryText.trim() !== query}><Settings2 />修改参数</Button>
-            <Button size="sm" onClick={() => void prepareQuickPush(true)} disabled={selectingQuick || Boolean(pushTarget) || batch.state?.running || !validQuickCount || inventory.isPlaceholderData || queryText.trim() !== query}>
+            <Button variant="outline" size="sm" onClick={() => void prepareQuickPush()} disabled={selectingQuick || Boolean(pushTarget) || batch.state?.running || !validQuickCount || queryText.trim() !== query}><Settings2 />修改参数</Button>
+            <Button size="sm" onClick={() => void prepareQuickPush()} disabled={selectingQuick || Boolean(pushTarget) || batch.state?.running || !validQuickCount || inventory.isPlaceholderData || queryText.trim() !== query}>
               {selectingQuick ? <Spinner size="sm" /> : <Send />}{selectingQuick ? '读取候选…' : `快捷推送 ${validQuickCount ? quickCountValue : ''} 个`}
             </Button>
           </div>
@@ -851,7 +851,7 @@ export function InventoryPage() {
         open={Boolean(pushTarget)}
         ids={pushTarget?.ids ?? []}
         items={pushTarget.items}
-        autoStart={pushTarget.autoStart}
+        quickCount={pushTarget.quickCount}
         preferences={pushPreferences}
         onSavePreferences={rememberPushPreferences}
         onClose={() => setPushTarget(null)}
