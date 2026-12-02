@@ -76,13 +76,10 @@ pub(super) fn repair_usage_value(
     if !usage.is_object() {
         return outcome;
     }
-    let merged = match (prior, cache_usage_from_any_value(usage)) {
-        (prior, Some(current)) => merge_external_usage(prior, current),
+    let merged = match (prior, usage_codec().read_usage_value(usage)) {
+        (prior, Some(current)) => usage_codec().merge(prior, current),
         (Some(prior), None) => prior,
         (None, None) => zero_cache_usage(),
-    };
-    let Some(object) = usage.as_object_mut() else {
-        return outcome;
     };
     let repaired = crate::shaping::zero_usage::repair(
         merged,
@@ -91,17 +88,13 @@ pub(super) fn repair_usage_value(
         &ctx.policy,
         ctx.output_cap,
     );
-    if let Some(value) = repaired.input {
-        set_usage_tokens(object, "input_tokens", "prompt_tokens", value);
-    }
-    if let Some(value) = repaired.output {
-        set_usage_tokens(object, "output_tokens", "completion_tokens", value);
-    }
+    usage_codec().repair_usage_fields(usage, repaired.input, repaired.output);
     repaired.outcome
 }
 
 /// 流式：只修最终用量事件（顶层 `usage`，或 `delta.usage`），`message_start` 不动——它的输出
 /// 本来就是 0 或 1，下游也会用 message_delta 里大于 0 的值覆盖它。不需要修时返回 `None`。
+#[cfg(test)]
 pub(super) fn repair_sse_event(
     event: &[u8],
     capture: &Arc<SyncMutex<ExternalUsageCapture>>,
@@ -154,6 +147,47 @@ pub(super) fn repair_sse_event(
     Some(out.into_bytes())
 }
 
+pub(super) fn repair_parsed_event(
+    event: &mut crate::common::contracts::sse::ParsedSseEvent,
+    capture: &Arc<SyncMutex<ExternalUsageCapture>>,
+) {
+    if !usage_codec().event_may_have_usage(&event.original) {
+        return;
+    }
+    let (ctx, prior, output_estimate) = {
+        let capture = capture.lock();
+        let Some(ctx) = capture.zero_usage_repair.clone() else {
+            return;
+        };
+        (ctx, capture.raw, capture.estimated_output_tokens)
+    };
+    let mut outcome = ZeroUsageRepairOutcome::default();
+    let indexes = event
+        .data_values()
+        .map(|(index, _)| index)
+        .collect::<Vec<_>>();
+    for index in indexes {
+        let mut value = event.line_value(index).expect("parsed data line").clone();
+        let Some(usage) = usage_codec().repair_slot_mut(&mut value) else {
+            continue;
+        };
+        let repaired = repair_usage_value(usage, prior, output_estimate, &ctx);
+        if repaired.any() {
+            outcome.input |= repaired.input;
+            outcome.output |= repaired.output;
+            crate::dispatch::sse::write_line_json_deferred(
+                event,
+                index,
+                value,
+                crate::common::contracts::sse::SseRewriteStyle::FixedSpace,
+            );
+        }
+    }
+    if outcome.any() {
+        mark_estimated(&mut capture.lock(), outcome);
+    }
+}
+
 /// 非流式上游 usage 全为 0 时已按“缺失用量”估算写回响应体；估算结果里仍为 0 的一侧
 /// （回复内容为空等）再按兜底规则补值，并同步到采集的原始与上报用量。
 pub(super) fn apply_fallback_to_estimated_body(
@@ -168,7 +202,7 @@ pub(super) fn apply_fallback_to_estimated_body(
     if !outcome.any() {
         return;
     }
-    let repaired = cache_usage_from_any_value(usage);
+    let repaired = usage_codec().read_usage_value(usage);
     capture.reported = repaired.or(capture.reported);
     if let (Some(raw), Some(repaired)) = (capture.raw.as_mut(), repaired) {
         if outcome.input {
@@ -189,19 +223,6 @@ pub(super) fn apply_fallback_to_estimated_body(
 pub(super) fn mark_estimated(capture: &mut ExternalUsageCapture, outcome: ZeroUsageRepairOutcome) {
     capture.usage_estimated = true;
     capture.usage_estimate_reason = Some(outcome.reason().to_string());
-}
-
-/// 写 Anthropic 字段；上游用 OpenAI 字段名时同步写，避免规范化时取回旧值。
-fn set_usage_tokens(
-    object: &mut serde_json::Map<String, serde_json::Value>,
-    anthropic_key: &str,
-    openai_key: &str,
-    value: i32,
-) {
-    object.insert(anthropic_key.to_string(), serde_json::Value::from(value));
-    if object.contains_key(openai_key) {
-        object.insert(openai_key.to_string(), serde_json::Value::from(value));
-    }
 }
 
 fn zero_cache_usage() -> CacheUsage {

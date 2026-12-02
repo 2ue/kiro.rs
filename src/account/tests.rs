@@ -6971,6 +6971,16 @@ async fn account_non_stream_response_after_dispatch_deadline_is_not_cut_off() {
         request_timeout_secs: 10,
         ..AccountsConfig::default()
     };
+    // 冷启动不属于本用例要验证的已发送响应等待时间。
+    let warm_pools = manager.load_authoritative_pool_snapshot().await.unwrap();
+    let warm_pool_ids = warm_pools.iter().map(|pool| pool.id).collect::<Vec<_>>();
+    for runtime in manager
+        .load_selection_runtime_snapshots(&warm_pool_ids, &["claude-sonnet-4-6".to_string()])
+        .await
+        .unwrap()
+    {
+        runtime.unwrap();
+    }
     let route = test_route("claude-sonnet-4-6");
     route
         .inference_attempt_budget
@@ -23041,6 +23051,536 @@ fn refactor_sse_chain_matches_legacy_byte_for_byte() {
                     assert_eq!(legacy_summary, current_summary, "{label}: capture");
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn refactor_sse_chain_frozen_output_snapshot() {
+    let streams = sse_chain_comparison_streams();
+    let mut cases = Vec::new();
+    for (index, events) in streams.iter().enumerate() {
+        for with_projection in [false, true] {
+            for with_transcript in [false, true] {
+                for client_model in [None, Some("client-model")] {
+                    let (outputs, summary) = run_sse_chain(
+                        current_sse_chain,
+                        events,
+                        with_projection,
+                        with_transcript,
+                        client_model,
+                    );
+                    cases.push(json!({
+                        "stream": index,
+                        "with_projection": with_projection,
+                        "with_transcript": with_transcript,
+                        "client_model": client_model,
+                        "outputs_hex": outputs.iter().map(hex::encode).collect::<Vec<_>>(),
+                        "summary": summary,
+                    }));
+                }
+            }
+        }
+    }
+    crate::refactor_snapshots::assert_snapshot(
+        "sse_chain.json",
+        &json!({
+            "encoding": "hex",
+            "streams_hex": streams
+                .iter()
+                .map(|events| events.iter().map(hex::encode).collect::<Vec<_>>())
+                .collect::<Vec<_>>(),
+            "cases": cases,
+        }),
+    );
+}
+
+fn run_sse_diagnostic_comparison_chain(
+    chain: SseChain,
+    events: &[Vec<u8>],
+    debug: (bool, bool),
+    with_projection: bool,
+    with_transcript: bool,
+    with_zero_repair: bool,
+    client_model: Option<&str>,
+) -> (Vec<Vec<u8>>, Vec<serde_json::Value>) {
+    let (usage_debug, wire_debug) = debug;
+    let previous_seed = fastrand::get_seed();
+    fastrand::seed(7);
+    let mut route = test_route("claude-sonnet-4-6");
+    payload_mut(&mut route).stream = true;
+    refresh_test_route_derived_state(&mut route);
+    let pool = zero_repair_pool();
+    let projection = with_projection
+        .then(|| projection_context(&route, &pool, 0))
+        .flatten();
+    let zero_usage_repair = with_zero_repair
+        .then(|| {
+            zero_usage_repair::ZeroUsageRepairContext::for_attempt(
+                &route,
+                &pool,
+                projection.as_ref(),
+            )
+        })
+        .flatten();
+    let capture = Arc::new(SyncMutex::new(ExternalUsageCapture {
+        zero_usage_repair,
+        ..ExternalUsageCapture::default()
+    }));
+    let mask = ExternalStreamErrorMask {
+        request_id: "req_diagnostics".to_string(),
+        error_id: "req_01diagnostics".to_string(),
+        pool_id: 1,
+        pool_name: "pool-diagnostics".to_string(),
+    };
+    let mut plan = ExternalStreamProcessingPlan::from_mode(StreamResponseMode::EventPassthrough);
+    plan.usage_debug_enabled = usage_debug;
+    plan.usage_debug_max_body_bytes = 17;
+    plan.wire_debug_enabled = wire_debug;
+    plan.wire_debug_max_body_bytes = 17;
+    let mut transcript =
+        with_transcript.then(|| ExternalAnthropicTranscriptState::new(["Bash".to_string()]));
+    let mut outputs = Vec::new();
+    let mut snapshots = Vec::new();
+    for event in events {
+        outputs.push(chain(
+            event,
+            projection.as_ref(),
+            Some(&capture),
+            Some(&mask),
+            plan,
+            transcript.as_mut(),
+            client_model,
+        ));
+        let capture = capture.lock();
+        snapshots.push(serde_json::json!({
+            "requestInput": capture.request_input_tokens,
+            "raw": account_usage_debug_cache_usage(capture.raw),
+            "shaped": account_usage_debug_cache_usage(capture.shaped),
+            "reported": account_usage_debug_cache_usage(capture.reported),
+            "projected": capture.projected,
+            "estimated": capture.usage_estimated,
+            "estimateReason": capture.usage_estimate_reason,
+            "outputEstimate": capture.estimated_output_tokens,
+            "stopReason": capture.downstream_stop_reason,
+            "model": capture.upstream_response_model,
+            "upstreamUsage": account_usage_debug_cache_usage(capture.upstream_usage.snapshot()),
+            "streamError": capture.stream_error_message,
+            "rawError": capture.raw_upstream_error,
+            "usageDebug": capture.debug_stream,
+            "wireDebug": capture.wire_debug,
+        }));
+    }
+    if let Some(state) = transcript.as_mut() {
+        outputs.push(state.finish());
+    }
+    fastrand::seed(previous_seed);
+    (outputs, snapshots)
+}
+
+#[test]
+fn refactor_sse_chain_diagnostics_and_zero_repair_match_legacy_per_event() {
+    let streams = [
+        vec![
+            b"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"bad \xff suffix\"},\"usage\":{\"output_tokens\":4}}\n\n".to_vec(),
+            b"event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"bad \xff detail\"}}\n\n".to_vec(),
+        ],
+        vec![
+            b"event: ignored\nevent: \nevent: ping\ndata:\ndata: [DONE]\n\n".to_vec(),
+            b"event: error\nevent: ping\ndata: [DONE]\n\n".to_vec(),
+        ],
+        vec![
+            b"event: message_delta\ndata:\t{\"type\":\"message_delta\",\"usage\":{\"input_tokens\":12,\"output_tokens\":3}} \ndata: {\"type\":\"message_delta\",\"delta\":{\"usage\":{\"input_tokens\":17,\"output_tokens\":4},\"stop_reason\":\"stop\"}}\n\n".to_vec(),
+            b"data: {\"type\":\"message_delta\",\"usage\":{\"prompt_tokens\":5,\"completion_tokens\":2}}\n\n".to_vec(),
+        ],
+        vec![
+            b"event: message_start\r\ndata: {\"type\":\"message_start\",\r\ndata:\t\"message\":{\"model\":\"upstream\",\"usage\":{\"input_tokens\":9,\"output_tokens\":1}}}\r\n\r\n".to_vec(),
+            "event: content_block_delta\r\ndata:\u{2003}{\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"中文答复\"}} \r\n\r\n".as_bytes().to_vec(),
+        ],
+        vec![
+            external_sse_message_start("msg_zero_diag", 0).into_bytes(),
+            external_sse_text_start().into_bytes(),
+            external_sse_text_delta(ZERO_USAGE_REPLY_TEXT).into_bytes(),
+            b"event: message_delta\ndata:\t{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"prompt_tokens\":0,\"completion_tokens\":0}}\n\n".to_vec(),
+            external_sse_message_stop().into_bytes(),
+        ],
+        vec![
+            b"data: {\"type\":\"message_\\u0073tart\",\"message\":{\"model\":\"escaped\",\"us\\u0061ge\":{\"input_tokens\":7,\"output_tokens\":1}}}\n\n".to_vec(),
+            b"data: {\"type\":\"err\\u006fr\",\"error\":{\"message\":\"detail\"}}\n\n".to_vec(),
+            b"data: {\"type\":\"message_delta\",\"usage\":{\"input_tokens\":0,\"output_tokens\":0}}".to_vec(),
+        ],
+    ];
+    for (stream_index, events) in streams.iter().enumerate() {
+        for (usage_debug, wire_debug) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            for with_projection in [false, true] {
+                for with_transcript in [false, true] {
+                    for with_zero_repair in [false, true] {
+                        for client_model in [None, Some("client-model")] {
+                            let legacy = run_sse_diagnostic_comparison_chain(
+                                legacy_sse_chain,
+                                events,
+                                (usage_debug, wire_debug),
+                                with_projection,
+                                with_transcript,
+                                with_zero_repair,
+                                client_model,
+                            );
+                            let current = run_sse_diagnostic_comparison_chain(
+                                current_sse_chain,
+                                events,
+                                (usage_debug, wire_debug),
+                                with_projection,
+                                with_transcript,
+                                with_zero_repair,
+                                client_model,
+                            );
+                            let label = format!(
+                                "stream={stream_index} usage_debug={usage_debug} wire_debug={wire_debug} projection={with_projection} transcript={with_transcript} zero={with_zero_repair} model={client_model:?}"
+                            );
+                            assert_eq!(legacy.0, current.0, "{label}: exact output bytes");
+                            assert_eq!(
+                                legacy.1, current.1,
+                                "{label}: per-event diagnostic capture"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn refactor_wire_debug_invalid_utf8_preserves_single_event_index() {
+    let bytes = Bytes::from_static(
+        b"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"bad \xff text\"}}\n\n",
+    );
+    let mut legacy = ExternalWireDebugSseCapture::default();
+    account_wire_debug_observe_sse_event(&bytes, &mut legacy);
+    let mut current = ExternalWireDebugSseCapture::default();
+    let mut parsed = crate::dispatch::sse::parse(bytes);
+    crate::dispatch::sse::ensure_lossy_diagnostics(&mut parsed, |data| {
+        crate::platform::adapter(crate::platform::Platform::Claude)
+            .stream_semantics()
+            .is_done_data(data)
+    });
+    account_wire_debug_observe_parsed_event(&parsed, &mut current);
+    assert_eq!(current.events_seen, 1);
+    assert_eq!(current.semantic.first_visible_text_event_index, Some(1));
+    assert_eq!(
+        serde_json::to_value(legacy).unwrap(),
+        serde_json::to_value(current).unwrap()
+    );
+}
+
+#[tokio::test]
+async fn refactor_claude_error_renderer_preserves_envelope_bytes_and_headers() {
+    let renderer = crate::platform::adapter(crate::platform::Platform::Claude).error_renderer();
+    for status in [
+        StatusCode::BAD_REQUEST,
+        StatusCode::UNAUTHORIZED,
+        StatusCode::PAYMENT_REQUIRED,
+        StatusCode::FORBIDDEN,
+        StatusCode::NOT_FOUND,
+        StatusCode::METHOD_NOT_ALLOWED,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        StatusCode::UNSUPPORTED_MEDIA_TYPE,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        StatusCode::REQUEST_TIMEOUT,
+        StatusCode::CONFLICT,
+        StatusCode::TOO_MANY_REQUESTS,
+        StatusCode::BAD_GATEWAY,
+        StatusCode::from_u16(529).unwrap(),
+    ] {
+        for request_id in ["req_01renderer", "req_中文", "invalid\nheader"] {
+            for headers in [
+                Vec::new(),
+                vec![
+                    ("x-error-id", "err_01renderer".to_string()),
+                    ("x-should-retry", "true".to_string()),
+                    ("request-id", "explicit-override".to_string()),
+                    (
+                        "anthropic-request-id",
+                        "explicit-anthropic-override".to_string(),
+                    ),
+                    ("x-invalid", "bad\nvalue".to_string()),
+                ],
+            ] {
+                let error_type = "api_error";
+                let message = "引号\"、换行\n、反斜线\\以及普通正文";
+                let public = PublicError {
+                    status,
+                    error_type: error_type.to_string(),
+                    message: message.to_string(),
+                    headers,
+                };
+                let legacy = envelope::error_response_with_id_and_headers(
+                    status,
+                    error_type,
+                    message,
+                    request_id,
+                    public.headers.iter().cloned(),
+                );
+                let current = renderer.render(&public, request_id);
+                let label = format!("status={status} request_id={request_id:?}");
+                assert_eq!(legacy.status(), current.status(), "{label}: status");
+                assert_eq!(legacy.headers(), current.headers(), "{label}: headers");
+                let legacy_bytes = axum::body::to_bytes(legacy.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let current_bytes = axum::body::to_bytes(current.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                assert_eq!(legacy_bytes, current_bytes, "{label}: serialized bytes");
+                let expected_value = serde_json::to_value(
+                    crate::anthropic::types::ErrorResponse::new(error_type, message)
+                        .with_request_id(request_id),
+                )
+                .unwrap();
+                assert_eq!(
+                    renderer.response_value(&public, request_id),
+                    expected_value,
+                    "{label}: diagnostic value"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "manual O6 processing-chain CPU comparison"]
+fn refactor_sse_processing_chain_cpu_fixture_benchmark() {
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    let selected =
+        std::env::var("REFACTOR_SSE_BENCH").expect("set REFACTOR_SSE_BENCH=legacy or current");
+    let chain: SseChain = match selected.as_str() {
+        "legacy" => legacy_sse_chain,
+        "current" => current_sse_chain,
+        other => panic!("unsupported REFACTOR_SSE_BENCH value: {other}"),
+    };
+    let batches = std::env::var("REFACTOR_SSE_BENCH_BATCHES")
+        .ok()
+        .map(|value| value.parse::<usize>().expect("positive batch count"))
+        .unwrap_or(128);
+    assert!(batches > 0);
+
+    let frozen = sse_chain_comparison_streams();
+    let mut text = frozen[0].clone();
+    let delta = text[3].clone();
+    text.splice(3..4, std::iter::repeat_n(delta, 16));
+    let mut thinking_and_tool = frozen[1].clone();
+    thinking_and_tool.insert(
+        3,
+        b"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n"
+            .to_vec(),
+    );
+    let streams = [text, thinking_and_tool, frozen[4].clone()];
+    let events_per_batch = streams.iter().map(Vec::len).sum::<usize>();
+    let mut input_hasher = Sha256::new();
+    for stream in &streams {
+        for event in stream {
+            input_hasher.update((event.len() as u64).to_le_bytes());
+            input_hasher.update(event);
+        }
+    }
+    let input_sha256 = hex::encode(input_hasher.finalize());
+    let route = test_route("claude-sonnet-4-6");
+    let pool = zero_repair_pool();
+    let mask = ExternalStreamErrorMask {
+        request_id: "req_cpu_fixture".to_string(),
+        error_id: "req_01cpu_fixture".to_string(),
+        pool_id: 1,
+        pool_name: "cpu-fixture".to_string(),
+    };
+    let plan = ExternalStreamProcessingPlan::from_mode(StreamResponseMode::EventPassthrough);
+    let previous_seed = fastrand::get_seed();
+    let total_started = Instant::now();
+    let mut total_events = 0usize;
+    let mut total_output_bytes = 0usize;
+    let mut total_capture_output_tokens = 0i64;
+    for (with_projection, with_transcript) in
+        [(false, false), (false, true), (true, false), (true, true)]
+    {
+        let started = Instant::now();
+        let mut scenario_bytes = 0usize;
+        let mut scenario_capture_output_tokens = 0i64;
+        for _ in 0..batches {
+            for stream in &streams {
+                fastrand::seed(7);
+                let projection = with_projection
+                    .then(|| projection_context(&route, &pool, 0))
+                    .flatten();
+                let capture = Arc::new(SyncMutex::new(ExternalUsageCapture::default()));
+                let mut transcript = with_transcript
+                    .then(|| ExternalAnthropicTranscriptState::new(["Bash".to_string()]));
+                for event in stream {
+                    let output = chain(
+                        black_box(event),
+                        projection.as_ref(),
+                        Some(&capture),
+                        Some(&mask),
+                        plan,
+                        transcript.as_mut(),
+                        Some("client-model"),
+                    );
+                    scenario_bytes = scenario_bytes.saturating_add(output.len());
+                    black_box(output);
+                }
+                if let Some(state) = transcript.as_mut() {
+                    let output = state.finish();
+                    scenario_bytes = scenario_bytes.saturating_add(output.len());
+                    black_box(output);
+                }
+                let capture = capture.lock();
+                scenario_capture_output_tokens += i64::from(capture.estimated_output_tokens);
+                black_box((
+                    capture.raw,
+                    capture.shaped,
+                    capture.reported,
+                    capture.upstream_usage.snapshot(),
+                    &capture.upstream_response_model,
+                    &capture.stream_error_message,
+                ));
+            }
+        }
+        let scenario_events = batches * events_per_batch;
+        total_events += scenario_events;
+        total_output_bytes += scenario_bytes;
+        total_capture_output_tokens += scenario_capture_output_tokens;
+        eprintln!(
+            "processing_chain={selected} projection={with_projection} history={with_transcript} events={scenario_events} output_bytes={scenario_bytes} capture_output_tokens={scenario_capture_output_tokens} wall_ms={}",
+            started.elapsed().as_millis(),
+        );
+    }
+    fastrand::seed(previous_seed);
+    eprintln!(
+        "processing_chain={selected} input_sha256={input_sha256} batches={batches} events={total_events} output_bytes={total_output_bytes} capture_output_tokens={total_capture_output_tokens} wall_ms={} scope=processing_chain_without_final_yield_guard",
+        total_started.elapsed().as_millis(),
+    );
+    black_box((
+        total_events,
+        total_output_bytes,
+        total_capture_output_tokens,
+    ));
+}
+
+#[test]
+fn refactor_invalid_utf8_debug_cache_matches_legacy_and_reuses_values_across_history() {
+    let bytes = Bytes::from_static(
+        b"event: content_block_delta\r\ndata: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"text_delta\",\"text\":\"bad \xff text\"},\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}\r\ndata: broken\r\ndata: [DONE]\r\ndata:\r\n\r\n",
+    );
+    let mut plan = ExternalStreamProcessingPlan::from_mode(StreamResponseMode::EventPassthrough);
+    plan.usage_debug_enabled = true;
+    plan.usage_debug_max_body_bytes = 17;
+    plan.wire_debug_enabled = true;
+    plan.wire_debug_max_body_bytes = 17;
+    let legacy = Arc::new(SyncMutex::new(ExternalUsageCapture::default()));
+    record_external_usage_debug_sse_event(&bytes, Some(&legacy), plan);
+    record_external_wire_debug_sse_bytes(
+        &bytes,
+        Some(&legacy),
+        plan,
+        ExternalWireDebugStreamSide::RawUpstream,
+    );
+    record_external_wire_debug_sse_bytes(
+        &bytes,
+        Some(&legacy),
+        plan,
+        ExternalWireDebugStreamSide::ProcessedDownstream,
+    );
+
+    let current = Arc::new(SyncMutex::new(ExternalUsageCapture::default()));
+    let mut event = crate::dispatch::sse::parse(bytes.clone());
+    crate::dispatch::sse::ensure_lossy_diagnostics(&mut event, |data| {
+        crate::platform::adapter(crate::platform::Platform::Claude)
+            .stream_semantics()
+            .is_done_data(data)
+    });
+    assert_eq!(event.json_parse_count, 2);
+    let cache = event.lossy_diagnostics.as_ref().unwrap().clone();
+    record_external_usage_debug_parsed_event(&event, Some(&current), plan);
+    record_external_wire_debug_parsed_events(
+        std::slice::from_ref(&event),
+        &bytes,
+        Some(&current),
+        plan,
+        ExternalWireDebugStreamSide::RawUpstream,
+    );
+    let mut history = ExternalAnthropicTranscriptState::new(Vec::<String>::new());
+    let mut output = history.transform.process_parsed(event);
+    assert_eq!(output.len(), 1);
+    assert!(Arc::ptr_eq(
+        &cache,
+        output[0].lossy_diagnostics.as_ref().unwrap()
+    ));
+    crate::dispatch::sse::ensure_lossy_diagnostics(&mut output[0], |data| {
+        crate::platform::adapter(crate::platform::Platform::Claude)
+            .stream_semantics()
+            .is_done_data(data)
+    });
+    assert_eq!(output[0].json_parse_count, 2);
+    assert_eq!(output[0].data_values().count(), 0);
+    assert!(output[0].joined_value().is_none());
+    assert_eq!(crate::dispatch::sse::render(&mut output[0]), bytes);
+    record_external_wire_debug_parsed_events(
+        &output,
+        &bytes,
+        Some(&current),
+        plan,
+        ExternalWireDebugStreamSide::ProcessedDownstream,
+    );
+    let legacy = legacy.lock();
+    let current = current.lock();
+    assert_eq!(
+        serde_json::to_value(&current.debug_stream).unwrap(),
+        serde_json::to_value(&legacy.debug_stream).unwrap()
+    );
+    assert_eq!(
+        serde_json::to_value(&current.wire_debug).unwrap(),
+        serde_json::to_value(&legacy.wire_debug).unwrap()
+    );
+    assert_eq!(current.raw, legacy.raw);
+    assert_eq!(
+        current.upstream_usage.snapshot(),
+        legacy.upstream_usage.snapshot()
+    );
+}
+
+#[test]
+fn refactor_invalid_utf8_diagnostic_cache_is_only_created_for_active_debug_capture() {
+    let bytes = Bytes::from_static(b"data: {\"text\":\"bad \xff\"}\n\n");
+    for with_capture in [false, true] {
+        for (usage_debug, wire_debug) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let capture = Arc::new(SyncMutex::new(ExternalUsageCapture::default()));
+            let mut plan =
+                ExternalStreamProcessingPlan::from_mode(StreamResponseMode::EventPassthrough);
+            plan.usage_debug_enabled = usage_debug;
+            plan.wire_debug_enabled = wire_debug;
+            let batch = process_parsed_sse_event_with_plan_and_transcript(
+                crate::dispatch::sse::parse(bytes.clone()),
+                None,
+                with_capture.then_some(&capture),
+                None,
+                plan,
+                None,
+                None,
+            );
+            assert_eq!(batch.bytes, bytes);
+            assert_eq!(batch.events.len(), 1);
+            let prepared = with_capture && (usage_debug || wire_debug);
+            assert_eq!(batch.events[0].lossy_diagnostics.is_some(), prepared);
+            assert_eq!(batch.events[0].json_parse_count, usize::from(prepared));
+            assert_eq!(batch.events[0].data_values().count(), 0);
+            assert!(batch.events[0].joined_value().is_none());
+            let capture = capture.lock();
+            assert!(capture.raw.is_none());
+            assert!(capture.upstream_usage.snapshot().is_none());
         }
     }
 }

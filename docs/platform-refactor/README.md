@@ -1,6 +1,6 @@
 # claude-pool 平台化重构与 Gemini 接入：实现文档
 
-状态：已确认实施；2026-12-02 已接受中立共享契约、单向依赖与纯计费边界修正。R2/R3已完成，下一步骤为R4，完成情况以 [PROGRESS](PROGRESS.md) 的代码与验证证据为准。
+状态：已确认实施；2026-12-02 已接受中立共享契约、单向依赖与纯计费边界修正。R2–R4本地门禁已完成，下一步骤为R5，完成情况以 [PROGRESS](PROGRESS.md) 的代码与验证证据为准。
 
 ## 目标
 
@@ -24,7 +24,7 @@
 | [09-第二期实施步骤](09-第二期实施步骤.md) | G1–G7 每一步的改动与完成标准 |
 | [10-验收](10-验收.md) | 验收命令、矩阵、需求追溯 |
 
-当前实施状态见 [PROGRESS](PROGRESS.md)，接口及类型归属的最终接受结论见 [R2 接口契约](R2-接口契约修正建议.md)。 R0–R2 的原始进度、暂停与验证历史见 [历史归档](history/progress-through-r2-20261202.md)；归档内旧句柄与状态不作为当前执行依据。R2最终门禁见 [R2验收证据](history/r2-verification-20261202.md)，R3见 [R3验收证据](history/r3-verification-20261202.md)。
+当前实施状态见 [PROGRESS](PROGRESS.md)，接口及类型归属的最终接受结论见 [R2 接口契约](R2-接口契约修正建议.md)。 R0–R2 的原始进度、暂停与验证历史见 [历史归档](history/progress-through-r2-20261202.md)；归档内旧句柄与状态不作为当前执行依据。R2最终门禁见 [R2验收证据](history/r2-verification-20261202.md)，R3见 [R3验收证据](history/r3-verification-20261202.md)。R4最终门禁见 [R4验收证据](history/r4-verification-20261202.md)，中间失败与修正见 [实施记录](history/r4-implementation-checkpoints-20261202.md)。
 
 ## 阅读顺序
 

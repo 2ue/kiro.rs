@@ -1,14 +1,49 @@
 pub(crate) mod conversation_id;
+pub(crate) mod debug;
+pub(crate) mod early_commit;
+pub(crate) mod errors;
+pub(crate) mod features;
 pub(crate) mod model_support;
 pub(crate) mod models;
 pub(crate) mod pricing_source;
+pub(crate) mod response_model;
 pub(crate) mod shaping_inputs;
+pub(crate) mod stream;
 pub(crate) mod tokens;
 pub(crate) mod usage;
 
 pub(super) struct ClaudeAdapter;
 
 impl super::PlatformAdapter for ClaudeAdapter {
+    fn debug_summarizer(&self) -> &'static dyn super::debug::DebugSummarizer {
+        &debug::CLAUDE_DEBUG_SUMMARIZER
+    }
+    fn history_sanitizer(
+        &self,
+        known_tool_names: Vec<String>,
+        request_id: Option<String>,
+        error_id: Option<String>,
+    ) -> Box<dyn super::stream::StreamTransform> {
+        Box::new(features::history_sanitize_stream::ExternalAnthropicTranscriptState::new_with_error_context(known_tool_names, request_id, error_id))
+    }
+    fn stream_semantics(&self) -> &'static dyn super::stream::StreamSemantics {
+        &ClaudeAdapter
+    }
+    fn usage_codec(&self) -> &'static dyn super::usage::UsageCodec {
+        &usage::CLAUDE_USAGE_CODEC
+    }
+    fn error_classifier(&self) -> &'static dyn super::errors::UpstreamErrorClassifier {
+        &ClaudeAdapter
+    }
+    fn error_renderer(&self) -> &'static dyn super::errors::DownstreamErrorRenderer {
+        &ClaudeAdapter
+    }
+    fn response_model_rewriter(&self) -> &'static dyn super::response::ResponseModelRewriter {
+        &ClaudeAdapter
+    }
+    fn early_commit_protocol(&self) -> &'static dyn super::response::EarlyCommitProtocol {
+        &ClaudeAdapter
+    }
     fn platform(&self) -> super::Platform {
         super::Platform::Claude
     }

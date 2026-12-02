@@ -1,3 +1,6 @@
+use crate::common::contracts::errors::{
+    ErrorClassifierConfig, PublicError, UpstreamFailure as AccountError,
+};
 #[cfg(test)]
 use crate::models::support::{
     SUPPORTED_MODELS_CACHE_MAX_LISTS, SupportedModelsCache, normalize_account_allowlist_models,
@@ -19,6 +22,9 @@ use std::{
     time::Duration,
 };
 
+use crate::common::contracts::debug::{
+    ExternalUsageDebugUsageCandidate, ExternalWireDebugSseSemanticSummary,
+};
 use axum::{
     body::Body,
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
@@ -55,8 +61,8 @@ use crate::{
             RawMessagesBodyProbe, deserialize_messages_request_with_probe, probe_raw_messages_body,
         },
         transcript_sanitizer::{
-            RESPONSE_PROTOCOL_CONTAMINATION_DETAIL, ToolTranscriptSanitizer,
-            collect_known_tool_names_from_request, sanitize_response_content,
+            RESPONSE_PROTOCOL_CONTAMINATION_DETAIL, collect_known_tool_names_from_request,
+            sanitize_response_content,
         },
         types::MessagesRequest,
         usage::{
@@ -92,7 +98,6 @@ use crate::{
             AccountLeaseReleaseRequest, AccountQualityState, RedisStore, account_quality_key,
         },
     },
-    token,
 };
 
 /// 重构过渡：账号类型已迁到 `crate::accounts`，R8 删除。
@@ -148,15 +153,11 @@ const ACCOUNT_USAGE_DEBUG_MAX_BODY_BYTES: usize = 1024 * 1024;
 const ACCOUNT_USAGE_DEBUG_DEFAULT_MAX_FILES: u64 = 1_000;
 const ACCOUNT_USAGE_DEBUG_USAGE_SAMPLE_LIMIT: usize = 20;
 const ACCOUNT_USAGE_DEBUG_EVENT_SAMPLE_BYTES: usize = 2 * 1024;
-const ACCOUNT_USAGE_DEBUG_USAGE_JSON_BYTES: usize = 4 * 1024;
 static ACCOUNT_USAGE_DEBUG_WRITE_COUNT: AtomicU64 = AtomicU64::new(0);
 const ACCOUNT_WIRE_DEBUG_DEFAULT_DIR: &str = "/tmp/claude-pool/account-wire-debug";
 const ACCOUNT_WIRE_DEBUG_DEFAULT_MAX_BODY_BYTES: usize = 8 * 1024;
 const ACCOUNT_WIRE_DEBUG_MAX_BODY_BYTES: usize = 1024 * 1024;
 const ACCOUNT_WIRE_DEBUG_DEFAULT_MAX_FILES: u64 = 1_000;
-const ACCOUNT_WIRE_DEBUG_TEXT_PREVIEW_CHARS: usize = 160;
-const ACCOUNT_WIRE_DEBUG_LAST_MESSAGE_LIMIT: usize = 8;
-const ACCOUNT_WIRE_DEBUG_TEXT_SAMPLE_LIMIT: usize = 4;
 const ACCOUNT_WIRE_DEBUG_USAGE_SAMPLE_LIMIT: usize = 20;
 const ACCOUNT_WIRE_DEBUG_EVENT_SAMPLE_BYTES: usize = 2 * 1024;
 static ACCOUNT_WIRE_DEBUG_WRITE_COUNT: AtomicU64 = AtomicU64::new(0);
@@ -922,13 +923,21 @@ impl AccountFinalError {
             external_message = %self.message,
             "account final error"
         );
-        envelope::error_response_with_id_and_headers(
-            public_status,
-            public_error_type,
+        let public_error = PublicError {
+            status: public_status,
+            error_type: public_error_type.to_string(),
             message,
-            request_id,
-            [("x-error-id", self.error_id)],
-        )
+            headers: vec![("x-error-id", self.error_id)],
+        };
+        let renderer = crate::platform::adapter(crate::platform::Platform::Claude).error_renderer();
+        crate::diagnostics::capture::record("client_response", Some(request_id), || {
+            json!({
+                "kind": "error",
+                "status": public_status.as_u16(),
+                "body": renderer.response_value(&public_error, request_id),
+            })
+        });
+        renderer.render(&public_error, request_id)
     }
 
     fn public_status(&self) -> StatusCode {
@@ -1061,6 +1070,7 @@ impl AccountFinalError {
 
 #[derive(Debug, Clone, Default)]
 struct ExternalUsageCapture {
+    downstream_chunks: crate::dispatch::chunk_facts::DownstreamChunkMailbox,
     request_input_tokens: Option<i32>,
     estimated_output_tokens: i32,
     downstream_stop_reason: Option<String>,
@@ -1112,15 +1122,6 @@ struct ExternalUsageDebugRawEventSample {
     usage_candidates: Vec<ExternalUsageDebugUsageCandidate>,
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ExternalUsageDebugUsageCandidate {
-    path: String,
-    raw_json: String,
-    raw_json_truncated: bool,
-    normalized_anthropic_usage: Option<serde_json::Value>,
-}
-
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ExternalWireDebugCapture {
@@ -1146,37 +1147,6 @@ struct ExternalWireDebugSseCapture {
     usage_paths: BTreeMap<String, u64>,
     usage_event_samples: Vec<ExternalUsageDebugRawEventSample>,
     semantic: ExternalWireDebugSseSemanticSummary,
-}
-
-#[derive(Debug, Clone, Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ExternalWireDebugSseSemanticSummary {
-    message_start_events: u64,
-    message_delta_events: u64,
-    message_stop_events: u64,
-    content_block_start_events: u64,
-    content_block_delta_events: u64,
-    content_block_stop_events: u64,
-    text_block_start_events: u64,
-    text_block_start_chars: u64,
-    text_delta_events: u64,
-    text_delta_chars: u64,
-    thinking_block_start_events: u64,
-    thinking_block_start_chars: u64,
-    thinking_delta_events: u64,
-    thinking_delta_chars: u64,
-    redacted_thinking_block_start_events: u64,
-    redacted_thinking_block_start_chars: u64,
-    signature_delta_events: u64,
-    tool_use_block_start_events: u64,
-    server_tool_use_block_start_events: u64,
-    input_json_delta_events: u64,
-    input_json_delta_chars: u64,
-    error_events: u64,
-    ping_events: u64,
-    first_visible_text_event_index: Option<u64>,
-    first_semantic_output_event_index: Option<u64>,
-    last_stop_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1449,17 +1419,6 @@ fn account_usage_debug_bytes(value: &[u8], max_bytes: usize) -> serde_json::Valu
     })
 }
 
-fn truncate_usage_debug_text(value: &str, max_bytes: usize) -> (String, bool) {
-    if value.len() <= max_bytes {
-        return (value.to_string(), false);
-    }
-    let mut end = max_bytes;
-    while end > 0 && !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    (value[..end].to_string(), true)
-}
-
 fn account_usage_debug_cache_usage(value: Option<CacheUsage>) -> Option<serde_json::Value> {
     value.map(|usage| usage.to_anthropic_usage_json())
 }
@@ -1571,226 +1530,15 @@ fn account_wire_debug_bytes(value: &[u8], max_bytes: usize) -> serde_json::Value
 }
 
 fn account_wire_debug_request_summary(body: &[u8]) -> serde_json::Value {
-    let mut body_hasher = Sha256::new();
-    body_hasher.update(body);
-    let body_sha256 = hex::encode(body_hasher.finalize());
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
-        return json!({
-            "parseOk": false,
-            "bodyBytes": body.len(),
-            "bodySha256": body_sha256,
-        });
-    };
-
-    let messages = value
-        .get("messages")
-        .and_then(serde_json::Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or(&[]);
-    let system_items = match value.get("system") {
-        Some(serde_json::Value::Array(items)) => items.len(),
-        Some(_) => 1,
-        None => 0,
-    };
-    let tool_count = value
-        .get("tools")
-        .and_then(serde_json::Value::as_array)
-        .map(Vec::len)
-        .unwrap_or(0);
-    let user_message_count = account_wire_debug_message_role_count(messages, "user");
-    let assistant_message_count = account_wire_debug_message_role_count(messages, "assistant");
-    let last_messages_start = messages
-        .len()
-        .saturating_sub(ACCOUNT_WIRE_DEBUG_LAST_MESSAGE_LIMIT);
-    let last_messages = messages[last_messages_start..]
-        .iter()
-        .enumerate()
-        .map(|(offset, message)| {
-            let index = last_messages_start + offset;
-            let role = message
-                .get("role")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            json!({
-                "index": index,
-                "role": role,
-                "content": account_wire_debug_content_summary(message.get("content")),
-            })
-        })
-        .collect::<Vec<_>>();
-    let last_user_content = messages.iter().rev().find_map(|message| {
-        (message.get("role").and_then(serde_json::Value::as_str) == Some("user"))
-            .then(|| account_wire_debug_content_summary(message.get("content")))
-    });
-
-    json!({
-        "parseOk": true,
-        "bodyBytes": body.len(),
-        "bodySha256": body_sha256,
-        "model": value.get("model").and_then(serde_json::Value::as_str),
-        "stream": value.get("stream").and_then(serde_json::Value::as_bool),
-        "maxTokens": value.get("max_tokens").and_then(serde_json::Value::as_i64),
-        "systemItems": system_items,
-        "toolCount": tool_count,
-        "messageCount": messages.len(),
-        "userMessageCount": user_message_count,
-        "assistantMessageCount": assistant_message_count,
-        "lastUserContent": last_user_content,
-        "lastMessages": last_messages,
-    })
-}
-
-fn account_wire_debug_message_role_count(messages: &[serde_json::Value], role: &str) -> usize {
-    messages
-        .iter()
-        .filter(|message| {
-            message
-                .get("role")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|candidate| candidate == role)
-        })
-        .count()
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .debug_summarizer()
+        .request_summary(&Bytes::copy_from_slice(body))
 }
 
 fn account_wire_debug_response_summary(body: &[u8]) -> serde_json::Value {
-    let mut body_hasher = Sha256::new();
-    body_hasher.update(body);
-    let body_sha256 = hex::encode(body_hasher.finalize());
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
-        return json!({
-            "parseOk": false,
-            "bodyBytes": body.len(),
-            "bodySha256": body_sha256,
-        });
-    };
-    let content = value
-        .get("content")
-        .or_else(|| value.pointer("/message/content"));
-    json!({
-        "parseOk": true,
-        "bodyBytes": body.len(),
-        "bodySha256": body_sha256,
-        "type": value.get("type").and_then(serde_json::Value::as_str),
-        "id": value.get("id").and_then(serde_json::Value::as_str),
-        "model": value.get("model").and_then(serde_json::Value::as_str),
-        "stopReason": external_stop_reason_from_value(&value),
-        "content": account_wire_debug_content_summary(content),
-        "usageCandidates": collect_account_usage_debug_candidates(&value),
-    })
-}
-
-fn account_wire_debug_content_summary(content: Option<&serde_json::Value>) -> serde_json::Value {
-    let Some(content) = content else {
-        return json!({ "kind": "missing" });
-    };
-    match content {
-        serde_json::Value::String(text) => {
-            json!({
-                "kind": "string",
-                "text": account_wire_debug_text_summary(text),
-            })
-        }
-        serde_json::Value::Array(items) => {
-            let mut item_types: BTreeMap<String, u64> = BTreeMap::new();
-            let mut text_part_count = 0u64;
-            let mut text_chars = 0u64;
-            let mut text_bytes = 0u64;
-            let mut text_hasher = Sha256::new();
-            let mut text_samples = Vec::new();
-            let mut thinking_part_count = 0u64;
-            let mut thinking_chars = 0u64;
-            let mut tool_result_count = 0u64;
-            let mut tool_use_count = 0u64;
-            let mut server_tool_use_count = 0u64;
-            for item in items {
-                let item_type = item
-                    .get("type")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("unknown");
-                *item_types.entry(item_type.to_string()).or_default() += 1;
-                match item_type {
-                    "text" => {
-                        if let Some(text) = item.get("text").and_then(serde_json::Value::as_str) {
-                            let chars = text.chars().count() as u64;
-                            text_part_count = text_part_count.saturating_add(1);
-                            text_chars = text_chars.saturating_add(chars);
-                            text_bytes = text_bytes.saturating_add(text.len() as u64);
-                            text_hasher.update(text.as_bytes());
-                            if text_samples.len() < ACCOUNT_WIRE_DEBUG_TEXT_SAMPLE_LIMIT {
-                                text_samples.push(account_wire_debug_text_summary(text));
-                            }
-                        }
-                    }
-                    "thinking" => {
-                        if let Some(thinking) =
-                            item.get("thinking").and_then(serde_json::Value::as_str)
-                        {
-                            thinking_part_count = thinking_part_count.saturating_add(1);
-                            thinking_chars =
-                                thinking_chars.saturating_add(thinking.chars().count() as u64);
-                        }
-                    }
-                    "tool_result" => {
-                        tool_result_count = tool_result_count.saturating_add(1);
-                    }
-                    "tool_use" => {
-                        tool_use_count = tool_use_count.saturating_add(1);
-                    }
-                    "server_tool_use" => {
-                        server_tool_use_count = server_tool_use_count.saturating_add(1);
-                    }
-                    _ => {}
-                }
-            }
-            let text_sha256 = if text_part_count > 0 {
-                Some(hex::encode(text_hasher.finalize()))
-            } else {
-                None
-            };
-            json!({
-                "kind": "array",
-                "items": items.len(),
-                "itemTypes": item_types,
-                "textPartCount": text_part_count,
-                "textChars": text_chars,
-                "textBytes": text_bytes,
-                "textSha256": text_sha256,
-                "textSamples": text_samples,
-                "thinkingPartCount": thinking_part_count,
-                "thinkingChars": thinking_chars,
-                "toolUseCount": tool_use_count,
-                "serverToolUseCount": server_tool_use_count,
-                "toolResultCount": tool_result_count,
-            })
-        }
-        other => json!({
-            "kind": match other {
-                serde_json::Value::Null => "null",
-                serde_json::Value::Bool(_) => "bool",
-                serde_json::Value::Number(_) => "number",
-                serde_json::Value::Object(_) => "object",
-                serde_json::Value::Array(_) => "array",
-                serde_json::Value::String(_) => "string",
-            },
-        }),
-    }
-}
-
-fn account_wire_debug_text_summary(text: &str) -> serde_json::Value {
-    let chars = text.chars().count();
-    let mut hasher = Sha256::new();
-    hasher.update(text.as_bytes());
-    let preview = text
-        .chars()
-        .take(ACCOUNT_WIRE_DEBUG_TEXT_PREVIEW_CHARS)
-        .collect::<String>();
-    json!({
-        "chars": chars,
-        "bytes": text.len(),
-        "sha256": hex::encode(hasher.finalize()),
-        "preview": preview,
-        "previewTruncated": chars > ACCOUNT_WIRE_DEBUG_TEXT_PREVIEW_CHARS,
-    })
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .debug_summarizer()
+        .response_bytes_summary(body)
 }
 
 struct ExternalUsageDebugNonStreamRecordContext<'a> {
@@ -2049,95 +1797,9 @@ fn account_wire_debug_stream_record(ctx: ExternalUsageDebugStreamRecordContext<'
 fn collect_account_usage_debug_candidates(
     value: &serde_json::Value,
 ) -> Vec<ExternalUsageDebugUsageCandidate> {
-    let mut out = Vec::new();
-    collect_account_usage_debug_candidates_inner(value, "$", false, &mut out);
-    out
-}
-
-fn collect_account_usage_debug_candidates_inner(
-    value: &serde_json::Value,
-    path: &str,
-    key_is_usage: bool,
-    out: &mut Vec<ExternalUsageDebugUsageCandidate>,
-) {
-    if out.len() >= ACCOUNT_USAGE_DEBUG_USAGE_SAMPLE_LIMIT {
-        return;
-    }
-    if (key_is_usage || account_usage_debug_value_has_usage_tokens(value)) && value.is_object() {
-        let normalized =
-            cache_usage_from_any_value(value).map(|usage| usage.to_anthropic_usage_json());
-        let raw_json = serde_json::to_string(value).unwrap_or_else(|_| "null".to_string());
-        let (raw_json, raw_json_truncated) =
-            truncate_usage_debug_text(&raw_json, ACCOUNT_USAGE_DEBUG_USAGE_JSON_BYTES);
-        out.push(ExternalUsageDebugUsageCandidate {
-            path: path.to_string(),
-            raw_json,
-            raw_json_truncated,
-            normalized_anthropic_usage: normalized,
-        });
-    }
-    if out.len() >= ACCOUNT_USAGE_DEBUG_USAGE_SAMPLE_LIMIT {
-        return;
-    }
-    match value {
-        serde_json::Value::Object(map) => {
-            for (key, child) in map {
-                if out.len() >= ACCOUNT_USAGE_DEBUG_USAGE_SAMPLE_LIMIT {
-                    break;
-                }
-                let child_path = account_usage_debug_object_path(path, key);
-                collect_account_usage_debug_candidates_inner(
-                    child,
-                    &child_path,
-                    key.eq_ignore_ascii_case("usage"),
-                    out,
-                );
-            }
-        }
-        serde_json::Value::Array(items) => {
-            for (idx, child) in items.iter().enumerate() {
-                if out.len() >= ACCOUNT_USAGE_DEBUG_USAGE_SAMPLE_LIMIT {
-                    break;
-                }
-                let child_path = format!("{path}[{idx}]");
-                collect_account_usage_debug_candidates_inner(child, &child_path, false, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn account_usage_debug_object_path(parent: &str, key: &str) -> String {
-    let needs_brackets = key
-        .chars()
-        .any(|ch| !(ch.is_ascii_alphanumeric() || ch == '_' || ch == '-'));
-    if needs_brackets {
-        format!(
-            "{parent}[{}]",
-            serde_json::to_string(key).unwrap_or_else(|_| "\"\"".to_string())
-        )
-    } else if parent == "$" {
-        format!("$.{key}")
-    } else {
-        format!("{parent}.{key}")
-    }
-}
-
-fn account_usage_debug_value_has_usage_tokens(value: &serde_json::Value) -> bool {
-    let Some(obj) = value.as_object() else {
-        return false;
-    };
-    [
-        "input_tokens",
-        "output_tokens",
-        "cache_creation_input_tokens",
-        "cache_read_input_tokens",
-        "prompt_tokens",
-        "completion_tokens",
-        "total_tokens",
-    ]
-    .into_iter()
-    .any(|key| obj.get(key).is_some())
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .debug_summarizer()
+        .usage_candidates(value)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3560,24 +3222,6 @@ impl AccountQueueGuard {
 impl Drop for AccountQueueGuard {
     fn drop(&mut self) {
         self.release();
-    }
-}
-
-#[derive(Debug, Clone)]
-struct AccountError {
-    status: Option<StatusCode>,
-    message: String,
-    retryable: bool,
-    auto_disable_reason: Option<String>,
-    cooldown: Option<(Duration, String)>,
-    protocol_error: Option<&'static str>,
-    raw_upstream_error: Option<RawUpstreamError>,
-}
-
-impl AccountError {
-    fn with_raw_upstream_error(mut self, raw_upstream_error: Option<RawUpstreamError>) -> Self {
-        self.raw_upstream_error = raw_upstream_error;
-        self
     }
 }
 
@@ -5505,9 +5149,11 @@ impl AccountManager {
         let request_id = route.request_id.clone();
         let error_id = route.error_id.clone();
         let (ready_sender, ready_receiver) = tokio::sync::oneshot::channel();
+        let started_at = route.started_at;
+        let latency_trace = route.latency_trace.clone();
         let (downstream, receiver) = early_commit::ExternalEarlyCommitDownstream::new(
-            route.started_at,
-            route.latency_trace.clone(),
+            crate::platform::adapter(crate::platform::Platform::Claude).early_commit_protocol(),
+            Arc::new(move || latency_trace.mark_downstream_first_byte(started_at)),
             ready_sender,
         );
         route.early_commit = Some(downstream.clone());
@@ -5550,9 +5196,12 @@ impl AccountManager {
                             attempts = err.attempts.len(),
                             "account early-commit request failed after committing the stream; ending with an SSE error event"
                         );
-                        task_downstream
-                            .send_terminal_error(&task_error_id, &task_request_id)
-                            .await;
+                        early_commit::send_terminal_error(
+                            &task_downstream,
+                            &task_error_id,
+                            &task_request_id,
+                        )
+                        .await;
                     } else {
                         let _ = task_downstream.fail_before_response_commit(err.clone());
                     }
@@ -6745,6 +6394,7 @@ impl AccountManager {
                     )
                 })));
             let mut prefix = Vec::<u8>::new();
+            let mut prefix_facts = crate::dispatch::chunk_facts::DownstreamChunkFacts::default();
             let mut buffer = Vec::<u8>::new();
             let mut last_chunk_at = Instant::now();
             let stream_keepalive_interval = account_stream_keepalive_interval(stream_idle_timeout);
@@ -6758,6 +6408,7 @@ impl AccountManager {
                     &mut body_stream,
                     &mut buffer,
                     &mut prefix,
+                    &mut prefix_facts,
                     &lease,
                     route,
                     pool,
@@ -6790,6 +6441,7 @@ impl AccountManager {
                     &mut body_stream,
                     &mut buffer,
                     &mut prefix,
+                    &mut prefix_facts,
                     &lease,
                     route,
                     pool,
@@ -6847,6 +6499,7 @@ impl AccountManager {
                         if let Some(prefix_chunk) = prefix.take().filter(|chunk| !chunk.is_empty())
                         {
                             last_keepalive_at = Instant::now();
+                            usage_capture.lock().downstream_chunks.publish(prefix_facts);
                             return Some((
                                 Ok(Bytes::from(prefix_chunk)),
                                 (
@@ -6861,7 +6514,7 @@ impl AccountManager {
                             ));
                         }
                         loop {
-                            let projected = drain_sse_events_for_downstream(
+                            let projected = drain_sse_batch_for_downstream(
                                 early_commit_downstream.as_deref(),
                                 &mut buffer,
                                 projection_context.as_ref(),
@@ -6871,10 +6524,14 @@ impl AccountManager {
                                 transcript_state.lock().as_mut(),
                                 client_model.as_deref(),
                             );
-                            if !projected.is_empty() {
+                            if !projected.bytes.is_empty() {
                                 last_keepalive_at = Instant::now();
+                                usage_capture
+                                    .lock()
+                                    .downstream_chunks
+                                    .publish(summarize_stream_batch(&projected));
                                 return Some((
-                                    Ok(Bytes::from(projected)),
+                                    Ok(Bytes::from(projected.bytes)),
                                     (
                                         body_stream,
                                         None,
@@ -6901,7 +6558,7 @@ impl AccountManager {
                                                 .mark_first_upstream_chunk(route_started_at);
                                             last_chunk_at = Instant::now();
                                             buffer.extend_from_slice(&chunk);
-                                            let projected = drain_sse_events_for_downstream(
+                                            let projected = drain_sse_batch_for_downstream(
                                                 early_commit_downstream.as_deref(),
                                                 &mut buffer,
                                                 projection_context.as_ref(),
@@ -6911,10 +6568,11 @@ impl AccountManager {
                                                 transcript_state.lock().as_mut(),
                                                 client_model.as_deref(),
                                             );
-                                            if !projected.is_empty() {
+                                            if !projected.bytes.is_empty() {
                                                 last_keepalive_at = Instant::now();
+                                                usage_capture.lock().downstream_chunks.publish(summarize_stream_batch(&projected));
                                                 return Some((
-                                                    Ok(Bytes::from(projected)),
+                                                    Ok(Bytes::from(projected.bytes)),
                                                     (
                                                         body_stream,
                                                         None,
@@ -6945,6 +6603,7 @@ impl AccountManager {
                                                     Some(&usage_capture),
                                                     "external stream event exceeded buffer limit",
                                                 );
+                                    publish_known_stream_event(&usage_capture, event.len());
                                                 return Some((
                                                     Ok::<Bytes, std::io::Error>(Bytes::from(event)),
                                                     (
@@ -6977,6 +6636,7 @@ impl AccountManager {
                                                 Some(&usage_capture),
                                                 "external stream read error",
                                             );
+                                    publish_known_stream_event(&usage_capture, event.len());
                                             return Some((
                                                 Ok(Bytes::from(event)),
                                                 (
@@ -6992,35 +6652,36 @@ impl AccountManager {
                                         }
                                         None => {
                                             let mut tail = if buffer.is_empty() {
-                                                Vec::new()
+                                                crate::dispatch::stream::StreamBatch { events: Vec::new(), bytes: Vec::new() }
                                             } else {
-                                                process_sse_event_with_plan_and_transcript(
-                                                    &buffer,
-                                                    projection_context.as_ref(),
-                                                    Some(&usage_capture),
-                                                    Some(stream_error_mask.as_ref()),
-                                                    stream_plan,
-                                                    transcript_state.lock().as_mut(),
-                                                    client_model.as_deref(),
+                                                process_parsed_sse_event_with_plan_and_transcript(
+                                                    crate::dispatch::sse::parse(Bytes::from(buffer)),
+                                                    projection_context.as_ref(), Some(&usage_capture),
+                                                    Some(stream_error_mask.as_ref()), stream_plan,
+                                                    transcript_state.lock().as_mut(), client_model.as_deref(),
                                                 )
                                             };
                                             {
                                                 let mut transcript_state = transcript_state.lock();
-                                                let finished_tail = transcript_state.as_mut().map(|state| finish_external_transcript_state(state, Some(&usage_capture))).unwrap_or_default();
-                                                record_external_wire_debug_sse_bytes(
-                                                    &finished_tail,
-                                                    Some(&usage_capture),
-                                                    stream_plan,
-                                                    ExternalWireDebugStreamSide::ProcessedDownstream,
-                                                );
-                                                tail.extend(finished_tail);
+                                                let finished = transcript_state.as_mut().map(|state| state.finish_batch())
+                                                    .unwrap_or_else(|| crate::dispatch::stream::StreamBatch { events: Vec::new(), bytes: Vec::new() });
+                                                if let Some(state) = transcript_state.as_mut() {
+                                                    capture_external_transcript_fatal_error(state, Some(&usage_capture));
+                                                }
+                                                record_external_wire_debug_parsed_events(&finished.events, &finished.bytes,
+                                                    Some(&usage_capture), stream_plan, ExternalWireDebugStreamSide::ProcessedDownstream);
+                                                tail.bytes.extend(finished.bytes);
+                                                tail.events.extend(finished.events);
+                                            }
+                                            if !tail.bytes.is_empty() {
+                                                usage_capture.lock().downstream_chunks.publish(summarize_stream_batch(&tail));
                                             }
                                             drop(lease);
-                                            if tail.is_empty() {
+                                            if tail.bytes.is_empty() {
                                                 return None;
                                             }
                                             return Some((
-                                                Ok(Bytes::from(tail)),
+                                                Ok(Bytes::from(tail.bytes)),
                                                 (
                                                     body_stream,
                                                     None,
@@ -7051,6 +6712,7 @@ impl AccountManager {
                                         Some(&usage_capture),
                                         "account lease coordination was lost",
                                     );
+                                    publish_known_stream_event(&usage_capture, event.len());
                                     return Some((
                                         Ok(Bytes::from(event)),
                                         (
@@ -7085,6 +6747,7 @@ impl AccountManager {
                                         Some(&usage_capture),
                                         &format!("model endpoint stream idle timeout after {seconds} seconds"),
                                     );
+                                    publish_known_stream_event(&usage_capture, event.len());
                                     return Some((
                                         Ok(Bytes::from(event)),
                                         (
@@ -7103,10 +6766,10 @@ impl AccountManager {
                                     stream_keepalive_interval,
                                 ) => {
                                     last_keepalive_at = Instant::now();
+                                    let ping = Bytes::from_static(b"event: ping\ndata: {\"type\": \"ping\"}\n\n");
+                                    publish_known_stream_event(&usage_capture, ping.len());
                                     return Some((
-                                        Ok(Bytes::from_static(
-                                            b"event: ping\ndata: {\"type\": \"ping\"}\n\n",
-                                        )),
+                                        Ok(ping),
                                         (
                                             body_stream,
                                             None,
@@ -9520,14 +9183,15 @@ impl AccountManager {
                 match data_stream.next().await {
                     Some(Ok(chunk)) => {
                         if let Some(guard_ref) = guard.as_mut() {
-                            guard_ref.record_downstream_chunk(&chunk);
+                            let facts = guard_ref.take_downstream_chunk_facts(&chunk);
+                            guard_ref.record_downstream_chunk(&chunk, facts);
                             if !chunk.is_empty() {
                                 guard_ref
                                     .route
                                     .inference_attempt_budget
                                     .mark_downstream_committed();
                             }
-                            guard_ref.mark_first_token_if_output(&chunk);
+                            guard_ref.mark_first_token_if_output(&chunk, facts);
                         }
                         Some((Ok(chunk), (data_stream, guard)))
                     }
@@ -9857,30 +9521,68 @@ impl ExternalStreamUsageGuard {
             .and_then(|capture| capture.lock().upstream_response_model.clone())
     }
 
-    fn record_downstream_chunk(&mut self, chunk: &Bytes) {
+    fn take_downstream_chunk_facts(
+        &mut self,
+        chunk: &Bytes,
+    ) -> crate::dispatch::chunk_facts::DownstreamChunkFacts {
+        if let Some(capture) = self.usage_capture.as_ref() {
+            return capture.lock().downstream_chunks.take(chunk.len());
+        }
+        let adapter = crate::platform::adapter(crate::platform::Platform::Claude);
+        let mut facts = crate::dispatch::chunk_facts::DownstreamChunkFacts {
+            byte_len: chunk.len() as u64,
+            ..Default::default()
+        };
+        let mut offset = 0;
+        while let Some((index, delimiter_len)) = find_sse_event_delimiter(&chunk[offset..]) {
+            let end = offset + index + delimiter_len;
+            let parsed = crate::dispatch::sse::parse(chunk.slice(offset..end));
+            let semantics = crate::dispatch::stream::inspect_parsed(&parsed, adapter);
+            if facts.first_output_event.is_none() && semantics.has_first_output {
+                facts.first_output_event = Some(facts.complete_events);
+            }
+            facts.complete_events = facts.complete_events.saturating_add(1);
+            facts.has_terminal_event |= semantics.is_terminal;
+            facts.estimated_output_tokens = facts
+                .estimated_output_tokens
+                .saturating_add(semantics.estimated_output_tokens);
+            offset = end;
+        }
+        facts
+    }
+
+    fn record_downstream_chunk(
+        &mut self,
+        chunk: &Bytes,
+        facts: crate::dispatch::chunk_facts::DownstreamChunkFacts,
+    ) {
+        debug_assert_eq!(facts.byte_len, chunk.len() as u64);
         self.downstream_chunks_forwarded = self.downstream_chunks_forwarded.saturating_add(1);
         self.downstream_bytes_forwarded = self
             .downstream_bytes_forwarded
             .saturating_add(chunk.len() as u64);
-        if !self.terminal_event_forwarded && external_stream_chunk_has_terminal_event(chunk) {
-            self.terminal_event_forwarded = true;
-        }
+        self.terminal_event_forwarded |= facts.has_terminal_event;
     }
 
-    fn mark_first_token_if_output(&mut self, chunk: &Bytes) {
+    fn mark_first_token_if_output(
+        &mut self,
+        chunk: &Bytes,
+        facts: crate::dispatch::chunk_facts::DownstreamChunkFacts,
+    ) {
+        debug_assert_eq!(facts.byte_len, chunk.len() as u64);
         self.estimated_output_tokens = self
             .estimated_output_tokens
-            .saturating_add(estimate_external_stream_output_tokens(chunk));
+            .saturating_add(facts.estimated_output_tokens);
         if self.route.first_token_latency_ms.load(Ordering::Relaxed) > 0 {
             return;
         }
-        if !external_stream_chunk_has_first_output(chunk) {
+        let Some(first_output_event) = facts.first_output_event else {
             self.chunks_before_first_output = self.chunks_before_first_output.saturating_add(1);
             self.events_before_first_output = self
                 .events_before_first_output
-                .saturating_add(count_external_stream_events(chunk));
+                .saturating_add(facts.complete_events);
             return;
-        }
+        };
         let elapsed = self.route.started_at.elapsed().as_millis().max(1) as u64;
         if self
             .route
@@ -9890,7 +9592,7 @@ impl ExternalStreamUsageGuard {
         {
             let events_before = self
                 .events_before_first_output
-                .saturating_add(count_external_stream_events_before_first_output(chunk));
+                .saturating_add(first_output_event);
             self.route.latency_trace.mark_first_output(
                 elapsed,
                 self.chunks_before_first_output,
@@ -10186,171 +9888,6 @@ impl ExternalStreamUsageGuard {
     }
 }
 
-fn external_stream_chunk_has_first_output(chunk: &Bytes) -> bool {
-    external_stream_first_output_index(chunk).is_some()
-}
-
-fn external_stream_first_output_index(chunk: &Bytes) -> Option<usize> {
-    let bytes = chunk.as_ref();
-    let mut offset = 0usize;
-    while let Some((idx, delimiter_len)) = find_sse_event_delimiter(&bytes[offset..]) {
-        let event_end = offset + idx + delimiter_len;
-        if std::str::from_utf8(&bytes[offset..event_end])
-            .ok()
-            .is_some_and(external_sse_event_has_first_output)
-        {
-            return Some(offset);
-        }
-        offset = event_end;
-    }
-    None
-}
-
-fn count_external_stream_events(chunk: &Bytes) -> u32 {
-    count_complete_sse_events(chunk.as_ref())
-}
-
-fn count_external_stream_events_before_first_output(chunk: &Bytes) -> u32 {
-    let Some(index) = external_stream_first_output_index(chunk) else {
-        return count_external_stream_events(chunk);
-    };
-    count_complete_sse_events(&chunk.as_ref()[..index])
-}
-
-fn estimate_external_stream_output_tokens(chunk: &Bytes) -> i32 {
-    let bytes = chunk.as_ref();
-    let mut tokens = 0i32;
-    let mut offset = 0usize;
-    while let Some((idx, delimiter_len)) = find_sse_event_delimiter(&bytes[offset..]) {
-        let event_end = offset + idx + delimiter_len;
-        if let Ok(event) = std::str::from_utf8(&bytes[offset..event_end]) {
-            tokens = tokens.saturating_add(estimate_external_stream_event_output_tokens(event));
-        }
-        offset = event_end;
-    }
-    tokens.max(0)
-}
-
-fn estimate_external_stream_event_output_tokens(event: &str) -> i32 {
-    let mut tokens = 0i32;
-    for line in event.lines() {
-        let Some(data) = line.trim_end_matches('\r').strip_prefix("data:") else {
-            continue;
-        };
-        let data = data.trim();
-        if data.is_empty() || data == "[DONE]" {
-            continue;
-        }
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(data) {
-            tokens = tokens.saturating_add(estimate_external_stream_data_output_tokens(&value));
-        }
-    }
-    tokens.max(0)
-}
-
-fn estimate_external_stream_data_output_tokens(value: &serde_json::Value) -> i32 {
-    let mut tokens = estimate_openai_choices_output_tokens(value).unwrap_or(0);
-    match value.get("type").and_then(|value| value.as_str()) {
-        Some("content_block_start") => {
-            if let Some(block) = value.get("content_block") {
-                tokens =
-                    tokens.saturating_add(estimate_external_content_block_output_tokens(block));
-            }
-        }
-        Some("content_block_delta") => {
-            if let Some(delta) = value.get("delta") {
-                tokens = tokens.saturating_add(estimate_external_delta_output_tokens(delta));
-            }
-        }
-        _ => {}
-    }
-    tokens.max(0)
-}
-
-fn estimate_external_content_block_output_tokens(block: &serde_json::Value) -> i32 {
-    match block.get("type").and_then(|value| value.as_str()) {
-        Some("text") => string_output_tokens(block.get("text")).unwrap_or(0),
-        Some("thinking") => string_output_tokens(block.get("thinking")).unwrap_or(0),
-        Some("redacted_thinking") => string_output_tokens(block.get("data")).unwrap_or(0),
-        Some("tool_use" | "server_tool_use") => 1,
-        _ => 0,
-    }
-}
-
-fn estimate_external_delta_output_tokens(delta: &serde_json::Value) -> i32 {
-    match delta.get("type").and_then(|value| value.as_str()) {
-        Some("text_delta") => string_output_tokens(delta.get("text")).unwrap_or(0),
-        Some("thinking_delta") => string_output_tokens(delta.get("thinking")).unwrap_or(0),
-        Some("input_json_delta") => string_output_tokens(delta.get("partial_json")).unwrap_or(0),
-        _ => 0,
-    }
-}
-
-fn count_complete_sse_events(bytes: &[u8]) -> u32 {
-    let mut count = 0u32;
-    let mut offset = 0usize;
-    while let Some((idx, delimiter_len)) = find_sse_event_delimiter(&bytes[offset..]) {
-        count = count.saturating_add(1);
-        offset = offset.saturating_add(idx).saturating_add(delimiter_len);
-    }
-    count
-}
-
-fn external_sse_event_has_first_output(event: &str) -> bool {
-    for line in event.lines() {
-        let Some(data) = line.trim_end_matches('\r').strip_prefix("data:") else {
-            continue;
-        };
-        let data = data.trim();
-        if data.is_empty() || data == "[DONE]" {
-            continue;
-        }
-        if serde_json::from_str::<serde_json::Value>(data)
-            .ok()
-            .is_some_and(|value| external_sse_data_has_first_output(&value))
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn external_sse_data_has_first_output(value: &serde_json::Value) -> bool {
-    match value.get("type").and_then(|value| value.as_str()) {
-        Some("content_block_delta") => {
-            let Some(delta) = value.get("delta").and_then(|value| value.as_object()) else {
-                return false;
-            };
-            match delta.get("type").and_then(|value| value.as_str()) {
-                Some("text_delta") => delta
-                    .get("text")
-                    .and_then(|value| value.as_str())
-                    .is_some_and(|text| !text.is_empty()),
-                Some("thinking_delta") => delta
-                    .get("thinking")
-                    .and_then(|value| value.as_str())
-                    .is_some_and(|thinking| !thinking.is_empty()),
-                Some("input_json_delta") => delta
-                    .get("partial_json")
-                    .and_then(|value| value.as_str())
-                    .is_some_and(|partial_json| !partial_json.is_empty()),
-                _ => false,
-            }
-        }
-        Some("content_block_start") => value
-            .get("content_block")
-            .and_then(|value| value.get("type"))
-            .and_then(|value| value.as_str())
-            .is_some_and(|block_type| {
-                matches!(
-                    block_type,
-                    "tool_use" | "server_tool_use" | "redacted_thinking"
-                )
-            }),
-        _ => false,
-    }
-}
-
 impl Drop for ExternalStreamUsageGuard {
     fn drop(&mut self) {
         // 下游已经收到终止事件后才关连接（例如读到 message_stop 就 Close 的客户端），
@@ -10361,75 +9898,6 @@ impl Drop for ExternalStreamUsageGuard {
         }
         self.record_client_dropped();
     }
-}
-
-/// 这段下游 chunk 里是否含有流的终止事件。按完整 SSE 事件切分后逐个判断，
-/// 识别 Anthropic 的 `message_stop`、带 `stop_reason` 的 `message_delta`，以及
-/// OpenAI 风格的 `data: [DONE]` / 非空 `finish_reason`。
-fn external_stream_chunk_has_terminal_event(chunk: &Bytes) -> bool {
-    let bytes = chunk.as_ref();
-    let mut offset = 0usize;
-    while let Some((idx, delimiter_len)) = find_sse_event_delimiter(&bytes[offset..]) {
-        let event_end = offset + idx + delimiter_len;
-        if external_sse_event_is_terminal(&bytes[offset..event_end]) {
-            return true;
-        }
-        offset = event_end;
-    }
-    false
-}
-
-fn external_sse_event_is_terminal(event: &[u8]) -> bool {
-    if external_sse_event_name(event).as_deref() == Some("message_stop") {
-        return true;
-    }
-    let Ok(text) = std::str::from_utf8(event) else {
-        return false;
-    };
-    for line in text.split_inclusive('\n') {
-        let Some(data) = line.trim_end_matches(['\r', '\n']).strip_prefix("data:") else {
-            continue;
-        };
-        let data_json = data.trim();
-        if data_json.is_empty() {
-            continue;
-        }
-        if data_json == "[DONE]" {
-            return true;
-        }
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(data_json) else {
-            continue;
-        };
-        match value.get("type").and_then(|value| value.as_str()) {
-            Some("message_stop") => return true,
-            Some("message_delta")
-                if external_sse_stop_reason_is_set(value.pointer("/delta/stop_reason")) =>
-            {
-                return true;
-            }
-            _ => {}
-        }
-        if value
-            .get("choices")
-            .and_then(|value| value.as_array())
-            .is_some_and(|choices| {
-                choices
-                    .iter()
-                    .any(|choice| external_sse_stop_reason_is_set(choice.get("finish_reason")))
-            })
-        {
-            return true;
-        }
-    }
-    false
-}
-
-/// 停止原因只有是非空字符串才算流结束（与 `normalize_external_stop_reason` 同一口径）：
-/// 有些 OpenAI 兼容上游每个分片都带 `"finish_reason": ""`，不能把中途断开记成成功。
-fn external_sse_stop_reason_is_set(reason: Option<&serde_json::Value>) -> bool {
-    reason
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|reason| !reason.trim().is_empty())
 }
 
 fn pool_auto_disable_policy_enabled(policy: AutoDisablePolicy, config: &AccountsConfig) -> bool {
@@ -11048,7 +10516,10 @@ fn route_prefers_early_commit(
                 && account_matches_supported_models_normalized(pool, Some(&support_candidates))
         })
         .collect::<Vec<_>>();
-    !eligible.is_empty()
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .early_commit_protocol()
+        .supported()
+        && !eligible.is_empty()
         && eligible
             .iter()
             .all(|pool| account_stream_early_commit_enabled(pool))
@@ -11113,106 +10584,6 @@ fn external_pre_output_stream_network_error(
     )
 }
 
-fn external_sse_event_name(event: &[u8]) -> Option<String> {
-    let text = std::str::from_utf8(event).ok()?;
-    text.lines().find_map(|line| {
-        line.trim_end_matches('\r')
-            .strip_prefix("event:")
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(|value| value.to_ascii_lowercase())
-    })
-}
-
-fn external_sse_event_is_error_event(event: &[u8]) -> bool {
-    let text = match std::str::from_utf8(event) {
-        Ok(text) => text,
-        Err(_) => return false,
-    };
-    let explicit_error_event = text.lines().any(|line| {
-        line.trim_end_matches('\r')
-            .strip_prefix("event:")
-            .is_some_and(|value| value.trim().eq_ignore_ascii_case("error"))
-    });
-    if explicit_error_event {
-        return true;
-    }
-    for line in text.split_inclusive('\n') {
-        let trimmed_line_end = line.trim_end_matches(['\r', '\n']);
-        let Some(data) = trimmed_line_end.strip_prefix("data:") else {
-            continue;
-        };
-        let data_json = data.trim();
-        if data_json.is_empty() || data_json == "[DONE]" {
-            continue;
-        }
-        if serde_json::from_str::<serde_json::Value>(data_json)
-            .ok()
-            .is_some_and(|value| external_stream_payload_is_error(false, &value))
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn external_sse_event_commits_pre_output_stream(event: &[u8]) -> bool {
-    if let Some("content_block_start" | "message_stop") = external_sse_event_name(event).as_deref()
-    {
-        return true;
-    }
-    let text = match std::str::from_utf8(event) {
-        Ok(text) => text,
-        Err(_) => return false,
-    };
-    for line in text.split_inclusive('\n') {
-        let trimmed_line_end = line.trim_end_matches(['\r', '\n']);
-        let Some(data) = trimmed_line_end.strip_prefix("data:") else {
-            continue;
-        };
-        let data_json = data.trim();
-        if data_json.is_empty() {
-            continue;
-        }
-        if data_json == "[DONE]" {
-            return true;
-        }
-        if serde_json::from_str::<serde_json::Value>(data_json)
-            .ok()
-            .is_some_and(|value| external_sse_data_commits_pre_output_stream(&value))
-        {
-            return true;
-        }
-    }
-    false
-}
-
-fn external_sse_data_commits_pre_output_stream(value: &serde_json::Value) -> bool {
-    match value.get("type").and_then(|value| value.as_str()) {
-        Some("content_block_start" | "message_stop") => return true,
-        Some("content_block_delta") if external_sse_data_has_first_output(value) => return true,
-        _ => {}
-    }
-    external_sse_data_has_first_output(value) || openai_stream_data_commits_pre_output(value)
-}
-
-fn openai_stream_data_commits_pre_output(value: &serde_json::Value) -> bool {
-    let Some(choices) = value.get("choices").and_then(|value| value.as_array()) else {
-        return false;
-    };
-    choices.iter().any(|choice| {
-        choice
-            .get("finish_reason")
-            .is_some_and(|value| !value.is_null())
-            || ["/message/content", "/delta/content", "/text"]
-                .iter()
-                .filter_map(|pointer| choice.pointer(pointer))
-                .any(|candidate| {
-                    estimate_json_output_fragment_tokens(candidate).is_some_and(|tokens| tokens > 0)
-                })
-    })
-}
-
 fn record_external_upstream_chunk(
     request_id: Option<&str>,
     pool_id: u64,
@@ -11254,6 +10625,7 @@ async fn pre_read_external_stream_before_commit<S>(
     body_stream: &mut S,
     buffer: &mut Vec<u8>,
     prefix: &mut Vec<u8>,
+    prefix_facts: &mut crate::dispatch::chunk_facts::DownstreamChunkFacts,
     lease: &AccountLease,
     route: &AccountRouteRequest,
     pool: &Account,
@@ -11287,8 +10659,13 @@ where
     loop {
         while let Some((idx, delimiter_len)) = find_sse_event_delimiter(buffer) {
             let end = idx + delimiter_len;
-            let event = buffer.drain(..end).collect::<Vec<u8>>();
-            if external_sse_event_is_error_event(&event) {
+            let event =
+                crate::dispatch::sse::parse(Bytes::from(buffer.drain(..end).collect::<Vec<_>>()));
+            let semantics = crate::dispatch::stream::inspect_parsed(
+                &event,
+                crate::platform::adapter(crate::platform::Platform::Claude),
+            );
+            if semantics.is_error {
                 tracing::warn!(
                     request_id = %route.request_id,
                     error_id = %route.error_id,
@@ -11304,16 +10681,18 @@ where
                 ));
             }
 
-            let commits_downstream = external_sse_event_commits_pre_output_stream(&event);
-            prefix.extend(process_sse_event_with_plan_and_transcript(
-                &event,
+            let commits_downstream = semantics.commits_pre_output;
+            let batch = process_parsed_sse_event_with_plan_and_transcript(
+                event,
                 projection_context,
                 Some(usage_capture),
                 Some(stream_error_mask),
                 stream_plan,
                 transcript_state.lock().as_mut(),
                 route.client_model.as_deref(),
-            ));
+            );
+            prefix_facts.append_complete(summarize_stream_batch(&batch));
+            prefix.extend(batch.bytes);
             if prefix.len() > ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES {
                 tracing::warn!(
                     request_id = %route.request_id,
@@ -12134,24 +11513,6 @@ fn success_response_looks_like_html(headers: &HeaderMap, body: &[u8]) -> bool {
     prefix.starts_with("<!doctype html") || prefix.starts_with("<html")
 }
 
-fn success_response_looks_like_error_body(body: &[u8]) -> bool {
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
-        return false;
-    };
-    value
-        .get("type")
-        .and_then(|value| value.as_str())
-        .is_some_and(|value| value == "error")
-        || value.get("error").is_some_and(|error| {
-            error.is_object()
-                && (error.get("message").is_some()
-                    || error
-                        .get("type")
-                        .and_then(|value| value.as_str())
-                        .is_some_and(|value| value.ends_with("_error")))
-        })
-}
-
 fn sanitized_external_network_error(context: &str, err: &reqwest::Error) -> String {
     let kind = if err.is_timeout() {
         "timeout"
@@ -12522,87 +11883,8 @@ fn synthetic_external_capacity_error_diagnostics(
     }
 }
 
-fn external_error_message_indicates_model_unavailable(lower_message: &str) -> bool {
-    lower_message.contains("model_not_found")
-        || lower_message.contains("failed to get available channel for model")
-        || lower_message.contains("no available channel")
-        || lower_message.contains("model is unavailable")
-        || lower_message.contains("requested model is not available")
-        || lower_message.contains("model is not available")
-        || lower_message.contains("model is not supported in this region")
-        || lower_message.contains("model is not available for this account")
-        || lower_message.contains("model is not available for this endpoint")
-}
-
-/// Anthropic 官方格式的"模型不存在"：`{"type":"error","error":{"type":"not_found_error",
-/// "message":"model: claude-xxx"}}`。正文里没有 invalid/unknown model 之类的关键字，
-/// 不单独识别就会被当成裸 404 去逐个账号重试。
-fn external_error_body_is_anthropic_model_not_found(body: &[u8]) -> bool {
-    let Ok(value) = serde_json::from_slice::<serde_json::Value>(body) else {
-        return false;
-    };
-    let error = value.get("error").unwrap_or(&value);
-    error.get("type").and_then(serde_json::Value::as_str) == Some("not_found_error")
-        && error
-            .get("message")
-            .and_then(serde_json::Value::as_str)
-            .is_some_and(|message| {
-                message
-                    .trim_start()
-                    .to_ascii_lowercase()
-                    .starts_with("model:")
-            })
-}
-
-fn external_error_message_indicates_invalid_model(lower_message: &str) -> bool {
-    lower_message.contains("invalid model")
-        || lower_message.contains("invalid_model_id")
-        || lower_message.contains("invalid_model")
-        || lower_message.contains("model not found")
-        || lower_message.contains("model_not_found")
-        || lower_message.contains("unsupported model")
-        || lower_message.contains("unknown model")
-        || lower_message.contains("not available for this endpoint")
-}
-
 const EXTERNAL_IMAGE_TOO_LARGE_MESSAGE: &str =
     "external upstream rejected the request because an image exceeds the size limit";
-
-fn external_error_message_indicates_image_too_large(lower_message: &str) -> bool {
-    lower_message.contains("image_size_exceeded") || lower_message.contains("image exceeds")
-}
-
-fn external_error_message_indicates_payload_too_large(lower_message: &str) -> bool {
-    lower_message.contains("content_length_exceeds_threshold")
-        || lower_message.contains("request payload is too large")
-        || lower_message.contains("payload is too large")
-        || lower_message.contains("request body is too large")
-        || lower_message.contains("content length exceeded")
-}
-
-fn external_error_message_indicates_context_window_full(lower_message: &str) -> bool {
-    lower_message.contains("context window is full")
-        || lower_message.contains("input is too long")
-        || lower_message.contains("prompt is too long")
-}
-
-fn classified_external_error(
-    status: StatusCode,
-    message: &'static str,
-    retryable: bool,
-    auto_disable_reason: Option<&'static str>,
-    cooldown: Option<(Duration, &'static str)>,
-) -> AccountError {
-    AccountError {
-        status: Some(status),
-        message: message.to_string(),
-        retryable,
-        auto_disable_reason: auto_disable_reason.map(str::to_string),
-        cooldown: cooldown.map(|(duration, reason)| (duration, reason.to_string())),
-        protocol_error: None,
-        raw_upstream_error: None,
-    }
-}
 
 fn external_retry_after_duration(headers: &HeaderMap) -> Option<Duration> {
     let value = headers.get(header::RETRY_AFTER)?.to_str().ok()?.trim();
@@ -12630,15 +11912,54 @@ fn external_retry_after_duration(headers: &HeaderMap) -> Option<Duration> {
     )
 }
 
-fn account_cooldown_duration(
-    retry_after: Option<Duration>,
-    default_cooldown_secs: u64,
-) -> Duration {
-    retry_after.unwrap_or_else(|| Duration::from_secs(default_cooldown_secs.max(1)))
-}
-
 fn should_record_account_soft_failure(reason: &str) -> bool {
     !matches!(reason, "model_mapping_miss" | "model_unavailable")
+}
+
+fn success_response_looks_like_error_body(body: &[u8]) -> bool {
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .error_classifier()
+        .success_body_is_error(body)
+}
+
+fn external_error_message_indicates_model_unavailable(lower_message: &str) -> bool {
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .error_classifier()
+        .model_unavailable(lower_message)
+}
+
+fn external_error_message_indicates_invalid_model(lower_message: &str) -> bool {
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .error_classifier()
+        .invalid_model(lower_message)
+}
+
+fn error_type_for_external_error(error: &AccountError) -> String {
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .error_classifier()
+        .route_error_type(error)
+}
+
+fn anthropic_error_type_for_external_error(error: &AccountError) -> &'static str {
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .error_renderer()
+        .error_type(error)
+}
+
+#[cfg(test)]
+fn external_stream_payload_is_error(explicit_error_event: bool, value: &serde_json::Value) -> bool {
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .error_classifier()
+        .stream_payload_is_error(explicit_error_event, value)
+}
+
+#[cfg(test)]
+fn cache_usage_from_any_value(value: &serde_json::Value) -> Option<CacheUsage> {
+    usage_codec().read_usage_value(value)
+}
+
+fn merge_external_usage(existing: Option<CacheUsage>, incoming: CacheUsage) -> CacheUsage {
+    usage_codec().merge(existing, incoming)
 }
 
 /// 判断一次账号错误是否应计入该池的被动质量健康度。
@@ -12706,197 +12027,6 @@ fn account_cooldown_reason_label(reason: &str) -> &str {
     }
 }
 
-fn classify_external_error(
-    status: StatusCode,
-    body: Bytes,
-    headers: HeaderMap,
-    config: &AccountsConfig,
-) -> AccountError {
-    let retry_after = external_retry_after_duration(&headers);
-    let raw_upstream_error = RawUpstreamError::from_bytes(
-        "account",
-        Some(status.as_u16()),
-        headers
-            .get(header::CONTENT_TYPE)
-            .and_then(|value| value.to_str().ok()),
-        &body,
-    );
-    let lower = String::from_utf8_lossy(&body).to_ascii_lowercase();
-    if lower.contains("too many requests")
-        || lower.contains("service_request_rate_exceeded")
-        || lower.contains("rate limit")
-        || lower.contains("ratelimit")
-    {
-        return classified_external_error(
-            status,
-            "external upstream rate limited the request",
-            true,
-            None,
-            Some((
-                account_cooldown_duration(retry_after, config.rate_limit_cooldown_secs),
-                "rate_limit",
-            )),
-        )
-        .with_raw_upstream_error(Some(raw_upstream_error));
-    }
-    if lower.contains("database is locked") || lower.contains("sqlite_busy") {
-        return classified_external_error(
-            status,
-            "external upstream database was busy",
-            true,
-            None,
-            Some((
-                account_cooldown_duration(retry_after, config.server_error_cooldown_secs),
-                "database_busy",
-            )),
-        )
-        .with_raw_upstream_error(Some(raw_upstream_error));
-    }
-    if lower.contains("invalid token") {
-        return classified_external_error(
-            status,
-            "external upstream rejected authentication",
-            true,
-            Some("auth_error"),
-            Some((
-                account_cooldown_duration(retry_after, config.protocol_error_cooldown_secs),
-                "auth_error",
-            )),
-        )
-        .with_raw_upstream_error(Some(raw_upstream_error));
-    }
-    if lower.contains("channel affinity") && lower.contains("disabled") {
-        return classified_external_error(
-            status,
-            "external upstream channel is disabled",
-            true,
-            Some("channel_disabled"),
-            Some((
-                account_cooldown_duration(retry_after, config.protocol_error_cooldown_secs),
-                "channel_disabled",
-            )),
-        )
-        .with_raw_upstream_error(Some(raw_upstream_error));
-    }
-    if external_error_message_indicates_model_unavailable(&lower)
-        || (status == StatusCode::NOT_FOUND
-            && (external_error_message_indicates_invalid_model(&lower)
-                || external_error_body_is_anthropic_model_not_found(&body)))
-    {
-        return classified_external_error(
-            status,
-            "external upstream model is unavailable",
-            true,
-            None,
-            (config.model_unavailable_cooldown_mode != ModelUnavailableCooldownMode::Disabled)
-                .then(|| {
-                    (
-                        account_cooldown_duration(
-                            retry_after,
-                            config.model_unavailable_cooldown_secs,
-                        ),
-                        "model_unavailable",
-                    )
-                }),
-        )
-        .with_raw_upstream_error(Some(raw_upstream_error));
-    }
-    if status == StatusCode::BAD_REQUEST {
-        let message = if external_error_message_indicates_image_too_large(&lower) {
-            EXTERNAL_IMAGE_TOO_LARGE_MESSAGE
-        } else if external_error_message_indicates_payload_too_large(&lower) {
-            "external upstream rejected the request because the request payload is too large"
-        } else if external_error_message_indicates_context_window_full(&lower) {
-            "external upstream rejected the request because the prompt is too long"
-        } else {
-            "external upstream rejected the request"
-        };
-        return classified_external_error(status, message, false, None, None)
-            .with_raw_upstream_error(Some(raw_upstream_error));
-    }
-    if status == StatusCode::TOO_MANY_REQUESTS {
-        return classified_external_error(
-            status,
-            "external upstream rate limited the request",
-            true,
-            None,
-            Some((
-                account_cooldown_duration(retry_after, config.rate_limit_cooldown_secs),
-                "rate_limit",
-            )),
-        )
-        .with_raw_upstream_error(Some(raw_upstream_error));
-    }
-    if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-        let reason = if lower.contains("suspended")
-            || lower.contains("risk")
-            || lower.contains("locked")
-            || lower.contains("security precaution")
-        {
-            "security_lock"
-        } else {
-            "auth_error"
-        };
-        return classified_external_error(
-            status,
-            "external upstream rejected account authorization",
-            true,
-            Some(reason),
-            Some((
-                account_cooldown_duration(retry_after, config.protocol_error_cooldown_secs),
-                reason,
-            )),
-        )
-        .with_raw_upstream_error(Some(raw_upstream_error));
-    }
-    if status.as_u16() == 402
-        || lower.contains("quota")
-        || lower.contains("insufficient credit")
-        || lower.contains("insufficient balance")
-        || lower.contains("billing")
-        || lower.contains("payment required")
-        || lower.contains("no credit")
-        || lower.contains("not enough credit")
-    {
-        return classified_external_error(
-            status,
-            "external upstream quota is unavailable",
-            true,
-            Some("quota_exhausted"),
-            Some((
-                account_cooldown_duration(retry_after, config.rate_limit_cooldown_secs),
-                "quota_exhausted",
-            )),
-        )
-        .with_raw_upstream_error(Some(raw_upstream_error));
-    }
-    if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT {
-        return classified_external_error(
-            status,
-            "external upstream server was temporarily unavailable",
-            true,
-            None,
-            Some((
-                account_cooldown_duration(retry_after, config.server_error_cooldown_secs),
-                "server_error",
-            )),
-        )
-        .with_raw_upstream_error(Some(raw_upstream_error));
-    }
-    // 正文没指明模型问题的裸 404，多半是该账号的服务地址或路径配错，换个账号就能成功。
-    // 标为可重试只是把是否换号交还给 retryStatusCodes（默认含 404）；不写冷却、不自动禁用，
-    // 避免请求本身引用了不存在的资源时误伤账号，降权只靠被动质量采样。
-    let retryable = status == StatusCode::NOT_FOUND;
-    classified_external_error(
-        status,
-        "external upstream returned an unexpected error",
-        retryable,
-        None,
-        None,
-    )
-    .with_raw_upstream_error(Some(raw_upstream_error))
-}
-
 fn should_retry_external_payload_guard(route: &AccountRouteRequest, err: &AccountError) -> bool {
     retry_pipeline::should_retry_payload_guard(route, err)
 }
@@ -12921,63 +12051,6 @@ fn auto_disable_reason_enabled(config: &AccountsConfig, reason: &str) -> bool {
         "misconfigured_endpoint" => config.auto_disable_on_misconfigured_endpoint,
         "channel_disabled" => config.auto_disable_on_channel_disabled,
         _ => false,
-    }
-}
-
-fn error_type_for_external_error(err: &AccountError) -> String {
-    if let Some(reason) = err.auto_disable_reason.as_deref() {
-        return reason.to_string();
-    }
-    let lower_message = err.message.to_ascii_lowercase();
-    if external_error_message_indicates_model_unavailable(&lower_message)
-        || (err.status == Some(StatusCode::NOT_FOUND)
-            && external_error_message_indicates_invalid_model(&lower_message))
-    {
-        return "model_unavailable".to_string();
-    }
-    if let Some((_, reason)) = err.cooldown.as_ref().filter(|(_, reason)| {
-        reason == "rate_limit"
-            || reason == "database_busy"
-            || reason == "model_unavailable"
-            || reason == "model_mapping_miss"
-            || reason == "server_error"
-            || reason == "protocol_error"
-            || reason.starts_with("network_error")
-            || reason == "inference_attempt_limit"
-            || reason == "inference_attempt_reserved_for_fallback"
-            || reason == "downstream_committed"
-    }) {
-        return reason
-            .split_whitespace()
-            .next()
-            .unwrap_or("account_error")
-            .to_string();
-    }
-    match err.status {
-        Some(StatusCode::TOO_MANY_REQUESTS) => "rate_limit",
-        Some(status) if status.is_server_error() => "server_error",
-        Some(StatusCode::BAD_REQUEST) => "bad_request",
-        _ => "account_error",
-    }
-    .to_string()
-}
-
-fn anthropic_error_type_for_external_error(err: &AccountError) -> &'static str {
-    match err.status {
-        Some(StatusCode::BAD_REQUEST) => "invalid_request_error",
-        Some(StatusCode::UNAUTHORIZED) => "authentication_error",
-        Some(StatusCode::FORBIDDEN) => "permission_error",
-        Some(StatusCode::TOO_MANY_REQUESTS) => "rate_limit_error",
-        Some(status) if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT => {
-            "api_error"
-        }
-        _ => match error_type_for_external_error(err).as_str() {
-            "rate_limit" => "rate_limit_error",
-            "bad_request" => "invalid_request_error",
-            "auth_error" => "authentication_error",
-            "security_lock" => "permission_error",
-            _ => "api_error",
-        },
     }
 }
 
@@ -13069,15 +12142,15 @@ fn process_non_stream_response_usage_with_repair(
         }
         return ProjectedNonStreamBody::without_protocol_contamination(bytes, usage_capture);
     };
-    usage_capture.upstream_usage.observe_response(&value);
+    usage_codec().observe_raw(&mut usage_capture.upstream_usage, &value);
     usage_capture.downstream_stop_reason = external_stop_reason_from_value(&value);
     usage_capture.upstream_response_model = response_model::body_declared_model(&value);
     let sanitized = route.is_none_or(|route| route.history_sanitize_enabled)
         && sanitize_response_content(&mut value, known_tool_names).blocks > 0;
 
-    if let Some((candidate_path, pointer)) = select_non_stream_usage_candidate(&value) {
+    if let Some((candidate_path, pointer)) = usage_codec().select_non_stream_candidate(&value) {
         usage_capture.usage_candidate_path = Some(candidate_path.to_string());
-        let response_output_estimate = estimate_non_stream_output_tokens(&value);
+        let response_output_estimate = usage_codec().estimate_non_stream_output(&value);
         usage_capture.estimated_output_tokens = response_output_estimate.unwrap_or(0).max(0);
         let mut changed = false;
         {
@@ -13088,7 +12161,7 @@ fn process_non_stream_response_usage_with_repair(
                     protocol_contamination: sanitized,
                 };
             };
-            let normalized = normalize_external_usage_value(usage);
+            let normalized = usage_codec().normalize(usage);
             let repaired = zero_repair
                 .map(|ctx| {
                     zero_usage_repair::repair_usage_value(
@@ -13101,7 +12174,7 @@ fn process_non_stream_response_usage_with_repair(
                 .unwrap_or_default();
             let raw_usage = if repaired.any() {
                 zero_usage_repair::mark_estimated(&mut usage_capture, repaired);
-                cache_usage_from_any_value(usage)
+                usage_codec().read_usage_value(usage)
             } else {
                 normalized.usage
             };
@@ -13114,7 +12187,8 @@ fn process_non_stream_response_usage_with_repair(
             {
                 usage_capture.request_input_tokens = Some(projected.request_input_tokens);
                 usage_capture.shaped = Some(projected.shaped);
-                usage_capture.reported = cache_usage_from_value(usage)
+                usage_capture.reported = usage_codec()
+                    .read_reported_usage(usage)
                     .or(Some(projected.reported))
                     .or(normalized.usage);
                 usage_capture.projected = true;
@@ -13127,10 +12201,8 @@ fn process_non_stream_response_usage_with_repair(
             .or(usage_capture.raw)
             .filter(|_| pointer != "/usage")
         {
-            changed |= set_top_level_usage_value(
-                &mut value,
-                anthropic_usage_value_for_body(reported, usage_capture.projected),
-            );
+            changed |=
+                usage_codec().write_body_usage(&mut value, reported, usage_capture.projected);
         }
 
         let body = if sanitized || changed {
@@ -13147,15 +12219,13 @@ fn process_non_stream_response_usage_with_repair(
         };
     }
 
-    if let Some(estimated) = normal_non_stream_model_response(&value)
+    if let Some(estimated) = usage_codec()
+        .is_non_stream_response(&value)
         .then(|| estimate_non_stream_response_usage(route, projection, &value))
         .flatten()
     {
         apply_estimated_usage_capture(&mut usage_capture, estimated, "missing_upstream_usage");
-        set_top_level_usage_value(
-            &mut value,
-            anthropic_usage_value_for_body(estimated.reported, estimated.projected),
-        );
+        usage_codec().write_body_usage(&mut value, estimated.reported, estimated.projected);
         if let Some(ctx) = zero_repair.as_ref() {
             zero_usage_repair::apply_fallback_to_estimated_body(
                 &mut value,
@@ -13178,10 +12248,7 @@ fn process_non_stream_response_usage_with_repair(
     {
         apply_estimated_usage_capture(&mut usage_capture, estimated, "unrecognized_success_body");
         if value.is_object() {
-            set_top_level_usage_value(
-                &mut value,
-                anthropic_usage_value_for_body(estimated.reported, estimated.projected),
-            );
+            usage_codec().write_body_usage(&mut value, estimated.reported, estimated.projected);
             let body = serde_json::to_vec(&value)
                 .map(Bytes::from)
                 .unwrap_or_else(|_| bytes.clone());
@@ -13202,12 +12269,6 @@ fn process_non_stream_response_usage_with_repair(
         usage_capture,
         protocol_contamination: sanitized,
     }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct NormalizedUsageValue {
-    usage: Option<CacheUsage>,
-    changed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -13234,116 +12295,6 @@ fn apply_estimated_usage_capture(
     usage_capture.estimated_output_tokens = estimated.raw.output_tokens.max(0);
 }
 
-fn select_non_stream_usage_candidate(
-    value: &serde_json::Value,
-) -> Option<(&'static str, &'static str)> {
-    const CANDIDATES: [(&str, &str); 5] = [
-        ("$.usage", "/usage"),
-        ("$.message.usage", "/message/usage"),
-        ("$.delta.usage", "/delta/usage"),
-        ("$.data.usage", "/data/usage"),
-        ("$.response.usage", "/response/usage"),
-    ];
-    CANDIDATES.into_iter().find(|(_, pointer)| {
-        value
-            .pointer(pointer)
-            .and_then(cache_usage_from_any_value)
-            .is_some()
-    })
-}
-
-fn normalize_external_usage_value(usage: &mut serde_json::Value) -> NormalizedUsageValue {
-    if let Some(usage) = cache_usage_from_value(usage) {
-        return NormalizedUsageValue {
-            usage: Some(usage),
-            changed: false,
-        };
-    }
-
-    let Some(openai_usage) = openai_usage_from_value(usage) else {
-        return NormalizedUsageValue {
-            usage: None,
-            changed: false,
-        };
-    };
-    let Some(obj) = usage.as_object_mut() else {
-        return NormalizedUsageValue {
-            usage: Some(openai_usage),
-            changed: false,
-        };
-    };
-    obj.insert("input_tokens".to_string(), json!(openai_usage.input_tokens));
-    obj.insert(
-        "output_tokens".to_string(),
-        json!(openai_usage.output_tokens),
-    );
-    obj.entry("cache_creation_input_tokens".to_string())
-        .or_insert_with(|| json!(0));
-    obj.entry("cache_read_input_tokens".to_string())
-        .or_insert_with(|| json!(0));
-    NormalizedUsageValue {
-        usage: Some(openai_usage),
-        changed: true,
-    }
-}
-
-fn cache_usage_from_any_value(value: &serde_json::Value) -> Option<CacheUsage> {
-    cache_usage_from_value(value).or_else(|| openai_usage_from_value(value))
-}
-
-fn openai_usage_from_value(value: &serde_json::Value) -> Option<CacheUsage> {
-    let input_tokens = usage_i32(value, "prompt_tokens");
-    let output_tokens = usage_i32(value, "completion_tokens");
-    if input_tokens == 0 && output_tokens == 0 {
-        return None;
-    }
-    Some(CacheUsage {
-        total_input_tokens: input_tokens,
-        input_tokens,
-        output_tokens,
-        cache_creation_input_tokens: 0,
-        cache_read_input_tokens: 0,
-        cache_creation_5m_input_tokens: 0,
-        cache_creation_1h_input_tokens: 0,
-    })
-}
-
-fn set_top_level_usage_value(value: &mut serde_json::Value, usage: serde_json::Value) -> bool {
-    let Some(obj) = value.as_object_mut() else {
-        return false;
-    };
-    if obj.get("usage") == Some(&usage) {
-        return false;
-    }
-    obj.insert("usage".to_string(), usage);
-    true
-}
-
-fn anthropic_usage_value_for_body(
-    usage: CacheUsage,
-    include_cache_creation_breakdown: bool,
-) -> serde_json::Value {
-    let mut value = usage.to_anthropic_usage_json();
-    if let Some(obj) = value
-        .as_object_mut()
-        .filter(|_| include_cache_creation_breakdown)
-    {
-        apply_projected_cache_creation_breakdown(obj, usage);
-    }
-    value
-}
-
-fn normal_non_stream_model_response(value: &serde_json::Value) -> bool {
-    value
-        .get("type")
-        .and_then(|value| value.as_str())
-        .is_some_and(|value| value == "message")
-        || value.get("content").is_some()
-        || value.pointer("/message/content").is_some()
-        || value.pointer("/data/content").is_some()
-        || value.pointer("/response/content").is_some()
-}
-
 fn estimate_non_stream_response_usage(
     route: Option<&AccountRouteRequest>,
     projection: Option<&ExternalUsageProjectionContext>,
@@ -13351,7 +12302,7 @@ fn estimate_non_stream_response_usage(
 ) -> Option<EstimatedExternalUsage> {
     let route = route?;
     let request_input_tokens = estimated_external_request_input_tokens(route, projection);
-    let output_tokens = estimate_non_stream_output_tokens(value).unwrap_or(0);
+    let output_tokens = usage_codec().estimate_non_stream_output(value).unwrap_or(0);
     Some(estimated_external_usage_from_parts(
         request_input_tokens,
         output_tokens,
@@ -13368,7 +12319,7 @@ fn estimate_unrecognized_non_stream_response_usage(
     let route = route?;
     let request_input_tokens = estimated_external_request_input_tokens(route, projection);
     let output_tokens = value
-        .and_then(estimate_unrecognized_non_stream_output_tokens)
+        .and_then(|value| usage_codec().estimate_fallback_output(value))
         .unwrap_or(0);
     Some(estimated_external_usage_from_parts(
         request_input_tokens,
@@ -13399,117 +12350,6 @@ fn estimated_external_request_input_tokens(
         })
         .unwrap_or(0)
         .max(0)
-}
-
-fn estimate_unrecognized_non_stream_output_tokens(value: &serde_json::Value) -> Option<i32> {
-    estimate_openai_choices_output_tokens(value).or_else(|| {
-        const STRING_POINTERS: [&str; 7] = [
-            "/output_text",
-            "/text",
-            "/result",
-            "/data/output_text",
-            "/data/text",
-            "/data/result",
-            "/response/output_text",
-        ];
-        STRING_POINTERS
-            .iter()
-            .find_map(|pointer| string_output_tokens(value.pointer(pointer)))
-    })
-}
-
-fn estimate_openai_choices_output_tokens(value: &serde_json::Value) -> Option<i32> {
-    let choices = value.get("choices")?.as_array()?;
-    let mut tokens = 0i32;
-    let mut observed = false;
-    for choice in choices {
-        for pointer in ["/message/content", "/delta/content", "/text"] {
-            let Some(candidate) = choice.pointer(pointer) else {
-                continue;
-            };
-            if let Some(candidate_tokens) = estimate_json_output_fragment_tokens(candidate) {
-                tokens = tokens.saturating_add(candidate_tokens);
-                observed = true;
-            }
-        }
-    }
-    Some(if observed { tokens.max(1) } else { 0 })
-}
-
-fn estimate_json_output_fragment_tokens(value: &serde_json::Value) -> Option<i32> {
-    match value {
-        serde_json::Value::String(text) => {
-            (!text.trim().is_empty()).then(|| (token::count_tokens(text) as i32).max(1))
-        }
-        serde_json::Value::Array(items) if content_items_have_external_output(items) => {
-            Some(token::estimate_output_tokens(items).max(0))
-        }
-        serde_json::Value::Array(_) => Some(0),
-        _ => None,
-    }
-}
-
-fn string_output_tokens(value: Option<&serde_json::Value>) -> Option<i32> {
-    let text = value?.as_str()?;
-    (!text.trim().is_empty()).then(|| (token::count_tokens(text) as i32).max(1))
-}
-
-fn estimate_non_stream_output_tokens(value: &serde_json::Value) -> Option<i32> {
-    const CONTENT_POINTERS: [&str; 4] = [
-        "/content",
-        "/message/content",
-        "/data/content",
-        "/response/content",
-    ];
-    for pointer in CONTENT_POINTERS {
-        let Some(content) = value.pointer(pointer) else {
-            continue;
-        };
-        match content {
-            serde_json::Value::Array(items) if content_items_have_external_output(items) => {
-                return Some(token::estimate_output_tokens(items).max(0));
-            }
-            serde_json::Value::Array(_) => {
-                return Some(0);
-            }
-            serde_json::Value::String(text) => {
-                let output_tokens = if text.trim().is_empty() {
-                    0
-                } else {
-                    (token::count_tokens(text) as i32).max(1)
-                };
-                return Some(output_tokens);
-            }
-            _ => {}
-        }
-    }
-    if non_stream_response_has_stop_reason(value) {
-        return Some(0);
-    }
-    None
-}
-
-fn content_items_have_external_output(items: &[serde_json::Value]) -> bool {
-    items.iter().any(|item| {
-        item.get("text")
-            .and_then(|value| value.as_str())
-            .is_some_and(|text| !text.trim().is_empty())
-            || item
-                .get("thinking")
-                .and_then(|value| value.as_str())
-                .is_some_and(|text| !text.trim().is_empty())
-            || item
-                .get("type")
-                .and_then(|value| value.as_str())
-                .is_some_and(|value| value == "tool_use")
-    })
-}
-
-fn non_stream_response_has_stop_reason(value: &serde_json::Value) -> bool {
-    value.get("stop_reason").is_some()
-        || value.pointer("/message/stop_reason").is_some()
-        || value.pointer("/data/stop_reason").is_some()
-        || value.pointer("/response/stop_reason").is_some()
 }
 
 fn estimated_external_usage_from_parts(
@@ -13548,6 +12388,7 @@ fn estimated_external_usage_from_parts(
     }
 }
 
+#[cfg(test)]
 fn rewrite_sse_event_usage(
     event: &[u8],
     projection: Option<&ExternalUsageProjectionContext>,
@@ -13594,6 +12435,7 @@ fn rewrite_sse_event_usage(
     if changed { out } else { event.to_vec() }
 }
 
+#[cfg(test)]
 fn capture_sse_event_usage(
     event: &[u8],
     projection: Option<&ExternalUsageProjectionContext>,
@@ -13618,6 +12460,7 @@ fn capture_sse_event_usage(
     }
 }
 
+#[cfg(test)]
 fn record_external_usage_debug_sse_event(
     event: &[u8],
     capture: Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
@@ -13769,6 +12612,7 @@ impl ExternalWireDebugSseCapture {
     }
 }
 
+#[cfg(test)]
 fn record_external_wire_debug_sse_bytes(
     bytes: &[u8],
     capture: Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
@@ -13807,6 +12651,7 @@ fn record_external_wire_debug_sse_bytes(
     }
 }
 
+#[cfg(test)]
 fn account_wire_debug_observe_sse_event(event: &[u8], target: &mut ExternalWireDebugSseCapture) {
     let event_index = target.events_seen.saturating_add(1);
     target.events_seen = target.events_seen.saturating_add(1);
@@ -13897,180 +12742,18 @@ fn account_wire_debug_record_sse_semantic(
     event_index: u64,
     value: &serde_json::Value,
 ) {
-    if let Some(stop_reason) = external_stop_reason_from_value(value) {
-        summary.last_stop_reason = Some(stop_reason);
-    }
-    match value.get("type").and_then(serde_json::Value::as_str) {
-        Some("message_start") => {
-            summary.message_start_events = summary.message_start_events.saturating_add(1);
-        }
-        Some("message_delta") => {
-            summary.message_delta_events = summary.message_delta_events.saturating_add(1);
-        }
-        Some("message_stop") => {
-            summary.message_stop_events = summary.message_stop_events.saturating_add(1);
-        }
-        Some("content_block_start") => {
-            summary.content_block_start_events =
-                summary.content_block_start_events.saturating_add(1);
-            let block = value.get("content_block");
-            match block
-                .and_then(|block| block.get("type"))
-                .and_then(serde_json::Value::as_str)
-            {
-                Some("text") => {
-                    summary.text_block_start_events =
-                        summary.text_block_start_events.saturating_add(1);
-                    if let Some(text) = block
-                        .and_then(|block| block.get("text"))
-                        .and_then(serde_json::Value::as_str)
-                    {
-                        let chars = text.chars().count() as u64;
-                        summary.text_block_start_chars =
-                            summary.text_block_start_chars.saturating_add(chars);
-                        if chars > 0 {
-                            account_wire_debug_mark_visible_text(summary, event_index);
-                            account_wire_debug_mark_semantic_output(summary, event_index);
-                        }
-                    }
-                }
-                Some("thinking") => {
-                    summary.thinking_block_start_events =
-                        summary.thinking_block_start_events.saturating_add(1);
-                    if let Some(thinking) = block
-                        .and_then(|block| block.get("thinking"))
-                        .and_then(serde_json::Value::as_str)
-                    {
-                        let chars = thinking.chars().count() as u64;
-                        summary.thinking_block_start_chars =
-                            summary.thinking_block_start_chars.saturating_add(chars);
-                        if chars > 0 {
-                            account_wire_debug_mark_semantic_output(summary, event_index);
-                        }
-                    }
-                }
-                Some("redacted_thinking") => {
-                    summary.redacted_thinking_block_start_events = summary
-                        .redacted_thinking_block_start_events
-                        .saturating_add(1);
-                    if let Some(data) = block
-                        .and_then(|block| block.get("data"))
-                        .and_then(serde_json::Value::as_str)
-                    {
-                        let chars = data.chars().count() as u64;
-                        summary.redacted_thinking_block_start_chars = summary
-                            .redacted_thinking_block_start_chars
-                            .saturating_add(chars);
-                        if chars > 0 {
-                            account_wire_debug_mark_semantic_output(summary, event_index);
-                        }
-                    }
-                }
-                Some("tool_use") => {
-                    summary.tool_use_block_start_events =
-                        summary.tool_use_block_start_events.saturating_add(1);
-                    account_wire_debug_mark_semantic_output(summary, event_index);
-                }
-                Some("server_tool_use") => {
-                    summary.server_tool_use_block_start_events =
-                        summary.server_tool_use_block_start_events.saturating_add(1);
-                    account_wire_debug_mark_semantic_output(summary, event_index);
-                }
-                _ => {}
-            }
-        }
-        Some("content_block_delta") => {
-            summary.content_block_delta_events =
-                summary.content_block_delta_events.saturating_add(1);
-            match value
-                .get("delta")
-                .and_then(|delta| delta.get("type"))
-                .and_then(serde_json::Value::as_str)
-            {
-                Some("text_delta") => {
-                    summary.text_delta_events = summary.text_delta_events.saturating_add(1);
-                    if let Some(text) = value
-                        .pointer("/delta/text")
-                        .and_then(serde_json::Value::as_str)
-                    {
-                        let chars = text.chars().count() as u64;
-                        summary.text_delta_chars = summary.text_delta_chars.saturating_add(chars);
-                        if chars > 0 {
-                            account_wire_debug_mark_visible_text(summary, event_index);
-                            account_wire_debug_mark_semantic_output(summary, event_index);
-                        }
-                    }
-                }
-                Some("thinking_delta") => {
-                    summary.thinking_delta_events = summary.thinking_delta_events.saturating_add(1);
-                    if let Some(thinking) = value
-                        .pointer("/delta/thinking")
-                        .and_then(serde_json::Value::as_str)
-                    {
-                        let chars = thinking.chars().count() as u64;
-                        summary.thinking_delta_chars =
-                            summary.thinking_delta_chars.saturating_add(chars);
-                        if chars > 0 {
-                            account_wire_debug_mark_semantic_output(summary, event_index);
-                        }
-                    }
-                }
-                Some("signature_delta") => {
-                    summary.signature_delta_events =
-                        summary.signature_delta_events.saturating_add(1);
-                }
-                Some("input_json_delta") => {
-                    summary.input_json_delta_events =
-                        summary.input_json_delta_events.saturating_add(1);
-                    if let Some(partial_json) = value
-                        .pointer("/delta/partial_json")
-                        .and_then(serde_json::Value::as_str)
-                    {
-                        let chars = partial_json.chars().count() as u64;
-                        summary.input_json_delta_chars =
-                            summary.input_json_delta_chars.saturating_add(chars);
-                        if chars > 0 {
-                            account_wire_debug_mark_semantic_output(summary, event_index);
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        Some("content_block_stop") => {
-            summary.content_block_stop_events = summary.content_block_stop_events.saturating_add(1);
-        }
-        Some("error") => {
-            summary.error_events = summary.error_events.saturating_add(1);
-        }
-        Some("ping") => {
-            summary.ping_events = summary.ping_events.saturating_add(1);
-        }
-        _ => {}
-    }
-}
-
-fn account_wire_debug_mark_visible_text(
-    summary: &mut ExternalWireDebugSseSemanticSummary,
-    event_index: u64,
-) {
-    if summary.first_visible_text_event_index.is_none() {
-        summary.first_visible_text_event_index = Some(event_index);
-    }
-}
-
-fn account_wire_debug_mark_semantic_output(
-    summary: &mut ExternalWireDebugSseSemanticSummary,
-    event_index: u64,
-) {
-    if summary.first_semantic_output_event_index.is_none() {
-        summary.first_semantic_output_event_index = Some(event_index);
-    }
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .debug_summarizer()
+        .record_sse_value(summary, event_index, value);
 }
 
 #[derive(Debug, Clone, Copy, Default)]
 struct SseUsageProcessingResult {
     changed: bool,
+}
+
+fn usage_codec() -> &'static dyn crate::platform::usage::UsageCodec {
+    crate::platform::adapter(crate::platform::Platform::Claude).usage_codec()
 }
 
 fn process_usage_slots_in_sse_value(
@@ -14081,26 +12764,17 @@ fn process_usage_slots_in_sse_value(
 ) -> SseUsageProcessingResult {
     let mut result = SseUsageProcessingResult::default();
     update_external_usage_capture_stop_reason(capture, external_stop_reason_from_value(value));
-    let mut handled_top_level = false;
-    if let Some(usage) = value.get_mut("usage") {
-        handled_top_level = true;
-        result.changed |= process_single_usage_value(usage, projection, capture, rewrite, true);
-    }
-    if let Some(usage) = value
-        .get_mut("message")
-        .and_then(|message| message.get_mut("usage"))
-    {
-        result.changed |= process_single_usage_value(usage, projection, capture, rewrite, false);
-    }
-    let delta_usage = (!handled_top_level)
-        .then(|| {
-            value
-                .get_mut("delta")
-                .and_then(|delta| delta.get_mut("usage"))
-        })
-        .flatten();
-    if let Some(usage) = delta_usage {
-        result.changed |= process_single_usage_value(usage, projection, capture, rewrite, true);
+    let codec = usage_codec();
+    for slot in codec.read_slots(value).values {
+        if let Some(usage) = codec.slot_value_mut(value, slot.slot) {
+            result.changed |= process_single_usage_value(
+                usage,
+                projection,
+                capture,
+                rewrite,
+                slot.commit == crate::common::contracts::upstream_usage::CommitKind::Commit,
+            );
+        }
     }
     result
 }
@@ -14116,7 +12790,7 @@ fn process_single_usage_value(
     // may return either Anthropic usage fields or prompt/completion token fields.
     // When rewriting is disabled this only changes the parsed event copy, not
     // the bytes forwarded to the downstream client.
-    let normalized = normalize_external_usage_value(usage);
+    let normalized = usage_codec().normalize(usage);
     let raw_usage = normalized.usage;
     let response_output_estimate = external_usage_capture_output_estimate(capture);
     let Some(projected_usage) = project_usage_value(
@@ -14142,537 +12816,6 @@ fn process_single_usage_value(
     rewrite
 }
 
-struct ExternalAnthropicTranscriptState {
-    sanitizer: ToolTranscriptSanitizer,
-    thinking_sanitizer: ToolTranscriptSanitizer,
-    current_text_index: Option<u64>,
-    current_text_visible: bool,
-    current_text_suppressed: bool,
-    buffered_thinking: Option<ExternalBufferedThinkingBlock>,
-    fatal: bool,
-    pending_fatal_error: Option<String>,
-    request_id: Option<String>,
-    error_id: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ExternalBufferedThinkingKind {
-    Thinking,
-    Redacted,
-}
-
-struct ExternalBufferedThinkingBlock {
-    kind: ExternalBufferedThinkingKind,
-    events: Vec<Vec<u8>>,
-    content: String,
-    integrity_values: Vec<String>,
-    buffered_bytes: usize,
-    overflow: bool,
-}
-
-impl ExternalBufferedThinkingBlock {
-    fn new(kind: ExternalBufferedThinkingKind, event: &[u8], content: Option<&str>) -> Self {
-        let mut block = Self {
-            kind,
-            events: Vec::new(),
-            content: String::new(),
-            integrity_values: Vec::new(),
-            buffered_bytes: 0,
-            overflow: false,
-        };
-        block.push_event(event);
-        if let Some(content) = content {
-            block.push_content(content);
-        }
-        block
-    }
-
-    fn reserve(&mut self, bytes: usize) -> bool {
-        if self.overflow
-            || self.buffered_bytes.saturating_add(bytes) > ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES
-        {
-            if !self.overflow {
-                tracing::warn!(
-                    buffered_bytes = self.buffered_bytes.saturating_add(bytes),
-                    max_buffered_bytes = ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES,
-                    "external thinking block exceeded bounded atomic buffer and was suppressed"
-                );
-            }
-            self.overflow = true;
-            self.events.clear();
-            self.content.clear();
-            self.integrity_values.clear();
-            return false;
-        }
-        self.buffered_bytes = self.buffered_bytes.saturating_add(bytes);
-        true
-    }
-
-    fn push_event(&mut self, event: &[u8]) {
-        if self.reserve(event.len()) {
-            self.events.push(event.to_vec());
-        }
-    }
-
-    fn push_content(&mut self, content: &str) {
-        if self.reserve(content.len()) {
-            self.content.push_str(content);
-        }
-    }
-
-    fn push_integrity_value(&mut self, value: &str) {
-        if self.reserve(value.len()) {
-            self.integrity_values.push(value.to_string());
-        }
-    }
-}
-
-impl ExternalAnthropicTranscriptState {
-    #[cfg(test)]
-    fn new(known_tool_names: impl IntoIterator<Item = String>) -> Self {
-        Self::new_with_error_context(known_tool_names, None, None)
-    }
-
-    fn new_with_error_context(
-        known_tool_names: impl IntoIterator<Item = String>,
-        request_id: Option<String>,
-        error_id: Option<String>,
-    ) -> Self {
-        let known_tool_names = known_tool_names.into_iter().collect::<Vec<_>>();
-        Self {
-            sanitizer: ToolTranscriptSanitizer::new(known_tool_names.iter().cloned()),
-            thinking_sanitizer: ToolTranscriptSanitizer::new(known_tool_names),
-            current_text_index: None,
-            current_text_visible: false,
-            current_text_suppressed: false,
-            buffered_thinking: None,
-            fatal: false,
-            pending_fatal_error: None,
-            request_id,
-            error_id,
-        }
-    }
-
-    fn process(&mut self, event: &[u8]) -> Vec<u8> {
-        if self.fatal {
-            return Vec::new();
-        }
-        let Some(mut value) = external_sse_data_value(event) else {
-            return event.to_vec();
-        };
-        let event_type = value
-            .get("type")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default();
-
-        if self.buffered_thinking.is_some() {
-            match event_type {
-                "content_block_delta" => {
-                    let delta_type = value
-                        .pointer("/delta/type")
-                        .and_then(serde_json::Value::as_str);
-                    let content = (delta_type == Some("thinking_delta"))
-                        .then(|| {
-                            value
-                                .pointer("/delta/thinking")
-                                .and_then(serde_json::Value::as_str)
-                        })
-                        .flatten();
-                    let integrity = (delta_type == Some("signature_delta"))
-                        .then(|| {
-                            value
-                                .pointer("/delta/signature")
-                                .and_then(serde_json::Value::as_str)
-                        })
-                        .flatten();
-                    let overflow = {
-                        let block = self
-                            .buffered_thinking
-                            .as_mut()
-                            .expect("buffered thinking exists");
-                        block.push_event(event);
-                        if let Some(content) = content {
-                            block.push_content(content);
-                        }
-                        if let Some(integrity) = integrity {
-                            block.push_integrity_value(integrity);
-                        }
-                        block.overflow
-                    };
-                    if overflow {
-                        self.buffered_thinking = None;
-                        return self.fail_atomic_thinking_buffer();
-                    }
-                    return Vec::new();
-                }
-                "content_block_stop" => {
-                    if let Some(block) = self.buffered_thinking.as_mut() {
-                        block.push_event(event);
-                    }
-                    return self.finish_buffered_thinking(true);
-                }
-                "content_block_start" | "message_delta" | "message_stop" | "error" => {
-                    let mut out = self.finish_buffered_thinking(false);
-                    out.extend(self.process(event));
-                    return out;
-                }
-                "ping" => return event.to_vec(),
-                _ => {
-                    let overflow = if let Some(block) = self.buffered_thinking.as_mut() {
-                        block.push_event(event);
-                        block.overflow
-                    } else {
-                        false
-                    };
-                    if overflow {
-                        self.buffered_thinking = None;
-                        return self.fail_atomic_thinking_buffer();
-                    }
-                    return Vec::new();
-                }
-            }
-        }
-
-        match event_type {
-            "content_block_start" => {
-                let mut out = self.flush_segment(false);
-                if self.fatal {
-                    return out;
-                }
-                let block_type = value
-                    .pointer("/content_block/type")
-                    .and_then(serde_json::Value::as_str);
-                self.reset_text_block();
-                if block_type == Some("text") {
-                    self.current_text_index =
-                        value.get("index").and_then(serde_json::Value::as_u64);
-                    if let Some(text) = value
-                        .pointer("/content_block/text")
-                        .and_then(serde_json::Value::as_str)
-                        .map(str::to_string)
-                    {
-                        let suppressed_before = self.sanitizer.suppressed_blocks();
-                        let safe = self.sanitizer.push(&text);
-                        if self.sanitizer.suppressed_blocks() > suppressed_before {
-                            out.extend(self.fail_protocol_contamination());
-                            return out;
-                        }
-                        self.current_text_visible = !safe.is_empty();
-                        if safe != text {
-                            value["content_block"]["text"] = serde_json::Value::String(safe);
-                            out.extend(rewrite_external_sse_data_value(event, &value));
-                            return out;
-                        }
-                    }
-                } else if matches!(block_type, Some("thinking" | "redacted_thinking")) {
-                    let kind = if block_type == Some("thinking") {
-                        ExternalBufferedThinkingKind::Thinking
-                    } else {
-                        ExternalBufferedThinkingKind::Redacted
-                    };
-                    let content = match kind {
-                        ExternalBufferedThinkingKind::Thinking => value
-                            .pointer("/content_block/thinking")
-                            .and_then(serde_json::Value::as_str),
-                        ExternalBufferedThinkingKind::Redacted => value
-                            .pointer("/content_block/data")
-                            .and_then(serde_json::Value::as_str),
-                    };
-                    let mut buffered = ExternalBufferedThinkingBlock::new(kind, event, content);
-                    if let Some(signature) = value
-                        .pointer("/content_block/signature")
-                        .and_then(serde_json::Value::as_str)
-                        .filter(|signature| !signature.is_empty())
-                    {
-                        buffered.push_integrity_value(signature);
-                    }
-                    if buffered.overflow {
-                        return self.fail_atomic_thinking_buffer();
-                    }
-                    self.buffered_thinking = Some(buffered);
-                    return out;
-                }
-                out.extend_from_slice(event);
-                out
-            }
-            "content_block_delta"
-                if value
-                    .pointer("/delta/type")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("text_delta") =>
-            {
-                if let Some(index) = value.get("index").and_then(serde_json::Value::as_u64) {
-                    self.current_text_index = Some(index);
-                }
-                let Some(text) = value
-                    .pointer("/delta/text")
-                    .and_then(serde_json::Value::as_str)
-                    .map(str::to_string)
-                else {
-                    return event.to_vec();
-                };
-                let before = self.sanitizer.suppressed_blocks();
-                let safe = self.sanitizer.push(&text);
-                let suppressed = self.sanitizer.suppressed_blocks() > before;
-                self.current_text_suppressed |= suppressed;
-                if suppressed {
-                    return self.fail_protocol_contamination();
-                }
-                if safe.is_empty() {
-                    return Vec::new();
-                }
-                self.current_text_visible = true;
-                if safe == text {
-                    return event.to_vec();
-                }
-                value["delta"]["text"] = serde_json::Value::String(safe);
-                rewrite_external_sse_data_value(event, &value)
-            }
-            "content_block_delta" => {
-                let mut out = self.flush_segment(false);
-                if self.fatal {
-                    return out;
-                }
-                match value
-                    .pointer("/delta/type")
-                    .and_then(serde_json::Value::as_str)
-                {
-                    Some("thinking_delta") => {
-                        let Some(thinking) = value
-                            .pointer("/delta/thinking")
-                            .and_then(serde_json::Value::as_str)
-                            .map(str::to_string)
-                        else {
-                            return out;
-                        };
-                        let suppressed_before = self.thinking_sanitizer.suppressed_blocks();
-                        let mut safe = self.thinking_sanitizer.push(&thinking);
-                        safe.push_str(&self.thinking_sanitizer.finish());
-                        if self.thinking_sanitizer.suppressed_blocks() > suppressed_before {
-                            out.extend(self.fail_protocol_contamination());
-                            return out;
-                        }
-                        if !safe.is_empty() {
-                            value["delta"]["thinking"] = serde_json::Value::String(safe);
-                            out.extend(rewrite_external_sse_data_value(event, &value));
-                        }
-                    }
-                    Some("signature_delta") => {
-                        if let Some(signature) = value
-                            .pointer("/delta/signature")
-                            .and_then(serde_json::Value::as_str)
-                        {
-                            let suppressed_before = self.thinking_sanitizer.suppressed_blocks();
-                            let _ = self.thinking_sanitizer.push(signature);
-                            let _ = self.thinking_sanitizer.finish();
-                            if self.thinking_sanitizer.suppressed_blocks() > suppressed_before {
-                                out.extend(self.fail_protocol_contamination());
-                                return out;
-                            }
-                        }
-                        tracing::warn!("suppressed orphan external signature delta");
-                    }
-                    _ => out.extend_from_slice(event),
-                }
-                out
-            }
-            "content_block_stop" => {
-                let mut out = self.flush_segment(false);
-                if self.fatal {
-                    return out;
-                }
-                self.reset_text_block();
-                out.extend_from_slice(event);
-                out
-            }
-            "message_delta" | "message_stop" | "error" => {
-                let mut out = self.flush_segment(true);
-                if self.fatal {
-                    return out;
-                }
-                self.reset_text_block();
-                out.extend_from_slice(event);
-                out
-            }
-            _ => event.to_vec(),
-        }
-    }
-
-    fn finish(&mut self) -> Vec<u8> {
-        if self.fatal {
-            return Vec::new();
-        }
-        let mut out = self.finish_buffered_thinking(false);
-        out.extend(self.flush_segment(true));
-        self.reset_text_block();
-        out
-    }
-
-    fn finish_buffered_thinking(&mut self, complete: bool) -> Vec<u8> {
-        let Some(block) = self.buffered_thinking.take() else {
-            return Vec::new();
-        };
-        if block.overflow {
-            return self.fail_atomic_thinking_buffer();
-        }
-
-        let suppressed_before = self.thinking_sanitizer.suppressed_blocks();
-        let _ = self.thinking_sanitizer.push(&block.content);
-        let _ = self.thinking_sanitizer.finish();
-        for integrity in &block.integrity_values {
-            let _ = self.thinking_sanitizer.push(integrity);
-            let _ = self.thinking_sanitizer.finish();
-        }
-        let polluted = self.thinking_sanitizer.suppressed_blocks() > suppressed_before;
-        let signed = !block.integrity_values.is_empty();
-        if polluted {
-            tracing::warn!(
-                thinking_block_kind = ?block.kind,
-                signed,
-                buffered_bytes = block.buffered_bytes,
-                "suppressed polluted external thinking block atomically"
-            );
-            return self.fail_protocol_contamination();
-        }
-        if !complete || block.events.len() < 2 {
-            return Vec::new();
-        }
-        block.events.concat()
-    }
-
-    fn fail_atomic_thinking_buffer(&mut self) -> Vec<u8> {
-        const DETAIL: &str = "external thinking block exceeded bounded atomic buffer";
-        self.fail_with_processing_error(DETAIL)
-    }
-
-    fn fail_protocol_contamination(&mut self) -> Vec<u8> {
-        self.fail_with_processing_error(RESPONSE_PROTOCOL_CONTAMINATION_DETAIL)
-    }
-
-    fn fail_with_processing_error(&mut self, detail: &str) -> Vec<u8> {
-        self.buffered_thinking = None;
-        self.fatal = true;
-        self.pending_fatal_error = Some(detail.to_string());
-        external_safe_processing_error_event(self.request_id.as_deref(), self.error_id.as_deref())
-    }
-
-    fn take_pending_fatal_error(&mut self) -> Option<String> {
-        self.pending_fatal_error.take()
-    }
-
-    fn flush_segment(&mut self, finish: bool) -> Vec<u8> {
-        let before = self.sanitizer.suppressed_blocks();
-        let pending = if finish {
-            self.sanitizer.finish()
-        } else {
-            self.sanitizer.structured_tool_boundary()
-        };
-        let suppressed = self.sanitizer.suppressed_blocks() > before;
-        self.current_text_suppressed |= suppressed;
-
-        if suppressed {
-            return self.fail_protocol_contamination();
-        }
-
-        let mut out = Vec::new();
-        if let Some(index) = self.current_text_index.filter(|_| !pending.is_empty()) {
-            out.extend(external_text_delta_event(index, &pending));
-            self.current_text_visible = true;
-        }
-        out
-    }
-
-    fn reset_text_block(&mut self) {
-        self.current_text_index = None;
-        self.current_text_visible = false;
-        self.current_text_suppressed = false;
-    }
-}
-
-fn external_sse_data_value(event: &[u8]) -> Option<serde_json::Value> {
-    let text = std::str::from_utf8(event).ok()?;
-    let mut data = String::new();
-    let mut saw_data = false;
-    for line in text.lines() {
-        let Some(value) = line.trim_end_matches('\r').strip_prefix("data:") else {
-            continue;
-        };
-        if saw_data {
-            data.push('\n');
-        }
-        saw_data = true;
-        data.push_str(value.strip_prefix(' ').unwrap_or(value));
-    }
-    let data = data.trim();
-    (!data.is_empty() && data != "[DONE]")
-        .then(|| serde_json::from_str::<serde_json::Value>(data).ok())
-        .flatten()
-}
-
-fn rewrite_external_sse_data_value(event: &[u8], value: &serde_json::Value) -> Vec<u8> {
-    let Ok(text) = std::str::from_utf8(event) else {
-        return event.to_vec();
-    };
-    let Ok(serialized) = serde_json::to_string(value) else {
-        return event.to_vec();
-    };
-    let mut replaced = false;
-    let mut out = Vec::with_capacity(event.len());
-    for line in text.split_inclusive('\n') {
-        let trimmed_line_end = line.trim_end_matches(['\r', '\n']);
-        let line_ending = &line[trimmed_line_end.len()..];
-        let Some(data) = trimmed_line_end.strip_prefix("data:") else {
-            out.extend_from_slice(line.as_bytes());
-            continue;
-        };
-        if replaced {
-            continue;
-        }
-        if data.trim().is_empty() || data.trim() == "[DONE]" {
-            out.extend_from_slice(line.as_bytes());
-            continue;
-        }
-        let leading_ws_len = data.len().saturating_sub(data.trim_start().len());
-        out.extend_from_slice(b"data:");
-        out.extend_from_slice(&data.as_bytes()[..leading_ws_len]);
-        out.extend_from_slice(serialized.as_bytes());
-        out.extend_from_slice(line_ending.as_bytes());
-        replaced = true;
-    }
-    if replaced { out } else { event.to_vec() }
-}
-
-fn external_text_delta_event(index: u64, text: &str) -> Vec<u8> {
-    let value = serde_json::json!({
-        "type": "content_block_delta",
-        "index": index,
-        "delta": {"type": "text_delta", "text": text},
-    });
-    format!("event: content_block_delta\ndata: {value}\n\n").into_bytes()
-}
-
-fn external_safe_processing_error_event(
-    request_id: Option<&str>,
-    error_id: Option<&str>,
-) -> Vec<u8> {
-    let message = error_id
-        .map(|error_id| {
-            envelope::public_message_with_error_id(
-                envelope::PUBLIC_PROCESSING_FAILED_MESSAGE,
-                error_id,
-            )
-        })
-        .unwrap_or_else(|| envelope::PUBLIC_PROCESSING_FAILED_MESSAGE.to_string());
-    let mut value = serde_json::json!({
-        "type": "error",
-        "error": {"type": "api_error", "message": message},
-    });
-    if let Some(request_id) = request_id {
-        value["request_id"] = serde_json::Value::String(request_id.to_string());
-    }
-    format!("event: error\ndata: {value}\n\n").into_bytes()
-}
-
 /// 首输出之后上游不可恢复（断流/idle 超时/lease 丢失/缓冲超限）时写给下游的终止事件。
 /// overloaded_error 让 Claude Code 重试整个请求；缓冲超限用重试无用的 api_error。
 fn external_post_output_terminal_error_event(
@@ -14691,12 +12834,18 @@ fn external_post_output_terminal_error_event(
         envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
         &mask.error_id,
     );
-    let body = json!({
-        "type": "error",
-        "error": {"type": error_type, "message": message},
-        "request_id": mask.request_id,
-    });
-    format!("event: error\ndata: {body}\n\n").into_bytes()
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .error_renderer()
+        .render_stream_event(
+            &PublicError {
+                status: StatusCode::OK,
+                error_type: error_type.to_string(),
+                message,
+                headers: Vec::new(),
+            },
+            Some(&mask.request_id),
+        )
+        .to_vec()
 }
 
 #[cfg(test)]
@@ -14718,6 +12867,7 @@ fn process_sse_event_with_plan(
     )
 }
 
+#[cfg(test)]
 fn process_sse_event_with_plan_and_transcript(
     event: &[u8],
     projection: Option<&ExternalUsageProjectionContext>,
@@ -14727,59 +12877,243 @@ fn process_sse_event_with_plan_and_transcript(
     transcript_state: Option<&mut ExternalAnthropicTranscriptState>,
     client_model: Option<&str>,
 ) -> Vec<u8> {
-    if let Some(capture) = capture {
-        capture.lock().upstream_usage.observe_sse(event);
-    }
-    record_external_usage_debug_sse_event(event, capture, plan);
-    record_external_wire_debug_sse_bytes(
-        event,
+    process_parsed_sse_event_with_plan_and_transcript(
+        crate::dispatch::sse::parse(Bytes::copy_from_slice(event)),
+        projection,
         capture,
+        stream_error_mask,
         plan,
-        ExternalWireDebugStreamSide::RawUpstream,
-    );
-    let repaired = capture.and_then(|capture| zero_usage_repair::repair_sse_event(event, capture));
-    let event: &[u8] = repaired.as_deref().unwrap_or(event);
-    let masked = plan
-        .mask_errors
-        .then(|| maybe_mask_external_stream_error_event(event, capture, stream_error_mask))
-        .flatten();
-    let output = if let Some(masked) = masked {
-        transcript_state
-            .map(|state| process_external_transcript_state(state, &masked, capture))
-            .unwrap_or(masked)
-    } else {
-        let processed = if projection.is_some() {
-            rewrite_sse_event_usage(event, projection, capture)
-        } else {
-            if plan.capture_usage {
-                capture_sse_event_usage(event, projection, capture);
-            }
-            event.to_vec()
-        };
-        if let Some(state) = transcript_state {
-            process_external_transcript_state(state, &processed, capture)
-        } else {
-            processed
-        }
-    };
-    let model_rewrite = response_model::process_sse_event_model(&output, client_model);
-    if let (Some(model), Some(capture)) = (model_rewrite.upstream_model, capture) {
-        capture.lock().upstream_response_model.get_or_insert(model);
-    }
-    let output = model_rewrite.rewritten.unwrap_or(output);
-    record_external_wire_debug_sse_bytes(
-        &output,
-        capture,
-        plan,
-        ExternalWireDebugStreamSide::ProcessedDownstream,
-    );
-    update_external_usage_capture_output_estimate(
-        capture,
-        estimate_external_stream_output_tokens(&Bytes::from(output.clone())),
-    );
-    output
+        transcript_state,
+        client_model,
+    )
+    .bytes
 }
 
+fn process_parsed_sse_event_with_plan_and_transcript(
+    mut event: crate::common::contracts::sse::ParsedSseEvent,
+    projection: Option<&ExternalUsageProjectionContext>,
+    capture: Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
+    stream_error_mask: Option<&ExternalStreamErrorMask>,
+    plan: ExternalStreamProcessingPlan,
+    transcript_state: Option<&mut ExternalAnthropicTranscriptState>,
+    client_model: Option<&str>,
+) -> crate::dispatch::stream::StreamBatch {
+    if capture.is_some() && (plan.usage_debug_enabled || plan.wire_debug_enabled) {
+        crate::dispatch::sse::ensure_lossy_diagnostics(&mut event, |data| {
+            crate::platform::adapter(crate::platform::Platform::Claude)
+                .stream_semantics()
+                .is_done_data(data)
+        });
+    }
+    let mut observer = ExternalStreamObserver {
+        projection,
+        capture,
+        stream_error_mask,
+        plan,
+    };
+    let transform = transcript_state.map(|state| {
+        state.parsed = true;
+        state.transform.as_mut() as &mut dyn crate::platform::stream::StreamTransform
+    });
+    crate::dispatch::stream::process(
+        event,
+        crate::platform::adapter(crate::platform::Platform::Claude),
+        &mut observer,
+        transform,
+        client_model,
+    )
+}
+
+struct ExternalStreamObserver<'a> {
+    projection: Option<&'a ExternalUsageProjectionContext>,
+    capture: Option<&'a Arc<SyncMutex<ExternalUsageCapture>>>,
+    stream_error_mask: Option<&'a ExternalStreamErrorMask>,
+    plan: ExternalStreamProcessingPlan,
+}
+
+impl crate::dispatch::stream::StreamObserver for ExternalStreamObserver<'_> {
+    fn observe_raw(&mut self, event: &crate::common::contracts::sse::ParsedSseEvent) {
+        if let Some(capture) = self.capture
+            && usage_codec().event_may_have_usage(&event.original)
+            && let Some(value) = event.joined_value()
+        {
+            usage_codec().observe_raw(&mut capture.lock().upstream_usage, value);
+        }
+        record_external_usage_debug_parsed_event(event, self.capture, self.plan);
+        record_external_wire_debug_parsed_events(
+            std::slice::from_ref(event),
+            &event.original,
+            self.capture,
+            self.plan,
+            ExternalWireDebugStreamSide::RawUpstream,
+        );
+    }
+    fn repair_zero_usage(&mut self, event: &mut crate::common::contracts::sse::ParsedSseEvent) {
+        if let Some(capture) = self.capture {
+            zero_usage_repair::repair_parsed_event(event, capture);
+        }
+    }
+    fn mask_error(
+        &mut self,
+        event: &mut crate::common::contracts::sse::ParsedSseEvent,
+    ) -> Option<crate::common::contracts::sse::ParsedSseEvent> {
+        if !self.plan.mask_errors {
+            return None;
+        }
+        let mask = self.stream_error_mask?;
+        let adapter = crate::platform::adapter(crate::platform::Platform::Claude);
+        let bytes = crate::dispatch::sse::render(event);
+        if !adapter.error_classifier().event_may_be_error(&bytes) {
+            return None;
+        }
+        let explicit_error = event.valid_utf8
+            && event.lines.iter().any(|line| {
+                std::str::from_utf8(&event.original[line.body_range.clone()])
+                    .ok()
+                    .and_then(|line| line.strip_prefix("event:"))
+                    .is_some_and(|name| {
+                        adapter
+                            .stream_semantics()
+                            .inspect(crate::common::contracts::stream::ParsedStreamEvent {
+                                explicit_event_name: Some(name.trim()),
+                                explicit_error_event: false,
+                                value: None,
+                                done: false,
+                            })
+                            .is_error
+                    })
+            });
+        if !explicit_error
+            && !event.data_values().any(|(_, value)| {
+                adapter
+                    .error_classifier()
+                    .stream_payload_is_error(explicit_error, value)
+            })
+        {
+            return None;
+        }
+        if let Some(capture) = self.capture {
+            let mut capture = capture.lock();
+            capture
+                .stream_error_message
+                .get_or_insert_with(|| SAFE_EXTERNAL_STREAM_ERROR_EVENT.to_string());
+            capture.raw_upstream_error.get_or_insert_with(|| {
+                RawUpstreamError::from_bytes(
+                    "account_stream",
+                    Some(StatusCode::OK.as_u16()),
+                    Some("text/event-stream"),
+                    &bytes,
+                )
+            });
+        }
+        tracing::warn!(request_id = %mask.request_id, error_id = %mask.error_id,
+            pool_id = mask.pool_id, pool_name = %mask.pool_name,
+            error_class = "external_stream_error_event", "account stream error event masked");
+        let public = PublicError {
+            status: StatusCode::OK,
+            error_type: "api_error".to_string(),
+            message: envelope::public_message_with_error_id(
+                envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
+                &mask.error_id,
+            ),
+            headers: Vec::new(),
+        };
+        let value = adapter
+            .error_renderer()
+            .stream_error_value(&public, Some(&mask.request_id));
+        let bytes = adapter
+            .error_renderer()
+            .render_stream_event(&public, Some(&mask.request_id));
+        Some(crate::dispatch::sse::from_rendered_json(bytes, value))
+    }
+    fn process_usage(&mut self, value: &serde_json::Value) -> Option<serde_json::Value> {
+        if self.projection.is_none() && !self.plan.capture_usage {
+            return None;
+        }
+        if usage_codec().read_slots(value).values.is_empty() {
+            update_external_usage_capture_stop_reason(
+                self.capture,
+                external_stop_reason_from_value(value),
+            );
+            return None;
+        }
+        let mut updated = value.clone();
+        process_usage_slots_in_sse_value(
+            &mut updated,
+            self.projection,
+            self.capture,
+            self.projection.is_some(),
+        )
+        .changed
+        .then_some(updated)
+    }
+    fn observe_model(&mut self, model: String) {
+        if let Some(capture) = self.capture {
+            capture.lock().upstream_response_model.get_or_insert(model);
+        }
+    }
+    fn observe_fatal_error(&mut self, detail: String) {
+        if let Some(capture) = self.capture {
+            capture.lock().stream_error_message.get_or_insert(detail);
+        }
+    }
+    fn observe_output(
+        &mut self,
+        events: &[crate::common::contracts::sse::ParsedSseEvent],
+        bytes: &[u8],
+    ) {
+        record_external_wire_debug_parsed_events(
+            events,
+            bytes,
+            self.capture,
+            self.plan,
+            ExternalWireDebugStreamSide::ProcessedDownstream,
+        );
+    }
+    fn observe_output_estimate(&mut self, tokens: i32) {
+        update_external_usage_capture_output_estimate(self.capture, tokens);
+    }
+}
+
+fn record_external_wire_debug_parsed_events(
+    events: &[crate::common::contracts::sse::ParsedSseEvent],
+    bytes: &[u8],
+    capture: Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
+    plan: ExternalStreamProcessingPlan,
+    side: ExternalWireDebugStreamSide,
+) {
+    if !plan.wire_debug_enabled {
+        return;
+    }
+    let Some(capture) = capture else {
+        return;
+    };
+    let mut capture = capture.lock();
+    let target = match side {
+        ExternalWireDebugStreamSide::RawUpstream => &mut capture.wire_debug.raw_upstream_stream,
+        ExternalWireDebugStreamSide::ProcessedDownstream => {
+            &mut capture.wire_debug.processed_downstream_stream
+        }
+    };
+    if matches!(side, ExternalWireDebugStreamSide::ProcessedDownstream) {
+        target.chunks_seen = target.chunks_seen.saturating_add(1);
+        if bytes.is_empty() {
+            target.empty_outputs_seen = target.empty_outputs_seen.saturating_add(1);
+            return;
+        }
+    }
+    target.append_preview(bytes, plan.wire_debug_max_body_bytes);
+    for event in events {
+        let bytes = event.rendered.as_deref().unwrap_or(&event.original);
+        if find_sse_event_delimiter(bytes).is_some() {
+            account_wire_debug_observe_parsed_event(event, target);
+        } else if !bytes.is_empty() {
+            target.json_parse_errors = target.json_parse_errors.saturating_add(1);
+        }
+    }
+}
+
+#[cfg(test)]
 fn process_external_transcript_state(
     state: &mut ExternalAnthropicTranscriptState,
     event: &[u8],
@@ -14790,6 +13124,7 @@ fn process_external_transcript_state(
     output
 }
 
+#[cfg(test)]
 fn finish_external_transcript_state(
     state: &mut ExternalAnthropicTranscriptState,
     capture: Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
@@ -14833,6 +13168,7 @@ fn drain_sse_events(
 /// 提交后流的 SSE 处理：普通模式等同 `drain_sse_events_with_transcript`；提前提交模式下额外
 /// 丢弃重复的 message_start（下游已经收到过），并用上游真实 message_start 的输入侧用量补全
 /// message_delta 缺失的字段（下游收到的 message_start 用量已清零）。
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn drain_sse_events_for_downstream(
     early_commit: Option<&ExternalEarlyCommitDownstream>,
@@ -14841,26 +13177,41 @@ fn drain_sse_events_for_downstream(
     capture: Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
     stream_error_mask: Option<&ExternalStreamErrorMask>,
     plan: ExternalStreamProcessingPlan,
-    mut transcript_state: Option<&mut ExternalAnthropicTranscriptState>,
+    transcript_state: Option<&mut ExternalAnthropicTranscriptState>,
     client_model: Option<&str>,
 ) -> Vec<u8> {
-    let Some(early_commit) = early_commit else {
-        return drain_sse_events_with_transcript(
-            buffer,
-            projection,
-            capture,
-            stream_error_mask,
-            plan,
-            transcript_state,
-            client_model,
-        );
-    };
+    drain_sse_batch_for_downstream(
+        early_commit,
+        buffer,
+        projection,
+        capture,
+        stream_error_mask,
+        plan,
+        transcript_state,
+        client_model,
+    )
+    .bytes
+}
+
+#[allow(clippy::too_many_arguments)]
+fn drain_sse_batch_for_downstream(
+    early_commit: Option<&ExternalEarlyCommitDownstream>,
+    buffer: &mut Vec<u8>,
+    projection: Option<&ExternalUsageProjectionContext>,
+    capture: Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
+    stream_error_mask: Option<&ExternalStreamErrorMask>,
+    plan: ExternalStreamProcessingPlan,
+    mut transcript_state: Option<&mut ExternalAnthropicTranscriptState>,
+    client_model: Option<&str>,
+) -> crate::dispatch::stream::StreamBatch {
+    let mut events = Vec::new();
     let mut out = Vec::new();
     while let Some((idx, delimiter_len)) = find_sse_event_delimiter(buffer) {
         let end = idx + delimiter_len;
-        let event = buffer.drain(..end).collect::<Vec<u8>>();
-        let processed = process_sse_event_with_plan_and_transcript(
-            &event,
+        let event =
+            crate::dispatch::sse::parse(Bytes::from(buffer.drain(..end).collect::<Vec<_>>()));
+        let mut processed = process_parsed_sse_event_with_plan_and_transcript(
+            event,
             projection,
             capture,
             stream_error_mask,
@@ -14868,21 +13219,27 @@ fn drain_sse_events_for_downstream(
             transcript_state.as_deref_mut(),
             client_model,
         );
-        if early_commit.message_start_sent() && early_commit::sse_event_is_message_start(&processed)
+        let protocol =
+            crate::platform::adapter(crate::platform::Platform::Claude).early_commit_protocol();
+        if early_commit.is_some_and(|early| early.message_start_sent())
+            && crate::dispatch::early_commit::is_start_batch(protocol, &processed.events)
         {
             continue;
         }
-        match early_commit
-            .upstream_start_usage()
-            .and_then(|start| early_commit::backfill_message_delta_usage(&processed, &start))
-        {
-            Some(backfilled) => out.extend(backfilled),
-            None => out.extend(processed),
+        if let Some(start) = early_commit.and_then(|early| early.upstream_start_usage()) {
+            crate::dispatch::early_commit::backfill_final_usage_batch(
+                protocol,
+                &mut processed,
+                &start,
+            );
         }
+        out.extend(processed.bytes);
+        events.extend(processed.events);
     }
-    out
+    crate::dispatch::stream::StreamBatch { events, bytes: out }
 }
 
+#[cfg(test)]
 fn drain_sse_events_with_transcript(
     buffer: &mut Vec<u8>,
     projection: Option<&ExternalUsageProjectionContext>,
@@ -14914,6 +13271,7 @@ fn drain_sse_events_with_transcript(
  * external route passes a request-scoped transcript state through the extended functions.
  */
 
+#[cfg(test)]
 fn maybe_mask_external_stream_error_event(
     event: &[u8],
     capture: Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
@@ -14997,17 +13355,6 @@ fn maybe_mask_external_stream_error_event(
     Some(format!("event: error\ndata: {data}\n\n").into_bytes())
 }
 
-fn external_stream_payload_is_error(explicit_error_event: bool, value: &serde_json::Value) -> bool {
-    value
-        .get("type")
-        .and_then(|value| value.as_str())
-        .is_some_and(|value| value == "error")
-        || (explicit_error_event
-            && value.get("error").is_some_and(|error| {
-                error.is_object() || error.as_str().is_some_and(|value| !value.is_empty())
-            }))
-}
-
 fn update_external_usage_capture(
     capture: Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
     raw: Option<CacheUsage>,
@@ -15087,82 +13434,6 @@ fn external_usage_capture_output_estimate(
     (output_tokens > 0).then_some(output_tokens)
 }
 
-fn external_stop_reason_from_value(value: &serde_json::Value) -> Option<String> {
-    const ANTHROPIC_STOP_REASON_POINTERS: [&str; 5] = [
-        "/delta/stop_reason",
-        "/stop_reason",
-        "/message/stop_reason",
-        "/data/stop_reason",
-        "/response/stop_reason",
-    ];
-    for pointer in ANTHROPIC_STOP_REASON_POINTERS {
-        if let Some(reason) = value
-            .pointer(pointer)
-            .and_then(serde_json::Value::as_str)
-            .and_then(normalize_external_stop_reason)
-        {
-            return Some(reason);
-        }
-    }
-    value
-        .get("choices")
-        .and_then(serde_json::Value::as_array)
-        .and_then(|choices| {
-            choices.iter().find_map(|choice| {
-                choice
-                    .get("finish_reason")
-                    .and_then(serde_json::Value::as_str)
-                    .and_then(normalize_external_stop_reason)
-            })
-        })
-}
-
-fn normalize_external_stop_reason(reason: &str) -> Option<String> {
-    let trimmed = reason.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    Some(match trimmed {
-        "stop" => "end_turn".to_string(),
-        "length" => "max_tokens".to_string(),
-        "tool_calls" | "function_call" => "tool_use".to_string(),
-        other => other.to_string(),
-    })
-}
-
-fn merge_external_usage(existing: Option<CacheUsage>, incoming: CacheUsage) -> CacheUsage {
-    let Some(existing) = existing else {
-        return incoming;
-    };
-    let input_tokens = existing.input_tokens.max(incoming.input_tokens);
-    let output_tokens = existing.output_tokens.max(incoming.output_tokens);
-    let cache_read_input_tokens = existing
-        .cache_read_input_tokens
-        .max(incoming.cache_read_input_tokens);
-    let cache_creation_input_tokens = existing
-        .cache_creation_input_tokens
-        .max(incoming.cache_creation_input_tokens);
-    let cache_creation_5m_input_tokens = existing
-        .cache_creation_5m_input_tokens
-        .max(incoming.cache_creation_5m_input_tokens)
-        .min(cache_creation_input_tokens);
-    let cache_creation_1h_input_tokens = existing
-        .cache_creation_1h_input_tokens
-        .max(incoming.cache_creation_1h_input_tokens)
-        .min(cache_creation_input_tokens.saturating_sub(cache_creation_5m_input_tokens));
-    CacheUsage {
-        total_input_tokens: input_tokens
-            .saturating_add(cache_read_input_tokens)
-            .saturating_add(cache_creation_input_tokens),
-        input_tokens,
-        output_tokens,
-        cache_creation_input_tokens,
-        cache_read_input_tokens,
-        cache_creation_5m_input_tokens,
-        cache_creation_1h_input_tokens,
-    }
-}
-
 fn find_sse_event_delimiter(buffer: &[u8]) -> Option<(usize, usize)> {
     let lf = buffer
         .windows(2)
@@ -15190,65 +13461,21 @@ fn project_usage_value(
     if projection.mode != UsageProjectionMode::CurrentPathPolicy {
         return None;
     }
+    let (raw, output, has_cache_read) = usage_codec().projection_input(usage);
     let projected = crate::shaping::projection::project_usage(
-        cache_usage_from_any_value(usage),
-        usage_i32(usage, "output_tokens"),
-        usage_i32(usage, "cache_read_input_tokens") > 0,
+        raw,
+        output,
+        has_cache_read,
         Some(projection),
         commit_cache_state,
         response_output_estimate,
     )?;
-    crate::platform::claude::usage::write_projected_usage(usage, projected.reported)?;
+    usage_codec().write_usage_value(usage, projected.reported)?;
     Some(projected)
 }
 
-use crate::platform::claude::usage::apply_projected_cache_creation_breakdown;
 #[cfg(test)]
 use crate::shaping::cost_floor::uplift_tokens;
-
-fn cache_usage_from_value(value: &serde_json::Value) -> Option<CacheUsage> {
-    let input_tokens = usage_i32(value, "input_tokens");
-    let output_tokens = usage_i32(value, "output_tokens");
-    let mut cache_creation_input_tokens = usage_i32(value, "cache_creation_input_tokens");
-    let cache_read_input_tokens = usage_i32(value, "cache_read_input_tokens");
-    let nested_cache_creation = value.get("cache_creation");
-    let nested_cache_creation_5m_input_tokens = nested_cache_creation
-        .map(|value| usage_i32(value, "ephemeral_5m_input_tokens"))
-        .unwrap_or(0);
-    let nested_cache_creation_1h_input_tokens = nested_cache_creation
-        .map(|value| usage_i32(value, "ephemeral_1h_input_tokens"))
-        .unwrap_or(0);
-    let mut cache_creation_5m_input_tokens = usage_i32(value, "cache_creation_5m_input_tokens")
-        .max(nested_cache_creation_5m_input_tokens);
-    let mut cache_creation_1h_input_tokens = usage_i32(value, "cache_creation_1h_input_tokens")
-        .max(nested_cache_creation_1h_input_tokens);
-    let nested_cache_creation_input_tokens =
-        cache_creation_5m_input_tokens.saturating_add(cache_creation_1h_input_tokens);
-    cache_creation_input_tokens =
-        cache_creation_input_tokens.max(nested_cache_creation_input_tokens);
-    cache_creation_5m_input_tokens =
-        cache_creation_5m_input_tokens.min(cache_creation_input_tokens);
-    cache_creation_1h_input_tokens = cache_creation_1h_input_tokens
-        .min(cache_creation_input_tokens.saturating_sub(cache_creation_5m_input_tokens));
-    if input_tokens == 0
-        && output_tokens == 0
-        && cache_creation_input_tokens == 0
-        && cache_read_input_tokens == 0
-    {
-        return None;
-    }
-    Some(CacheUsage {
-        total_input_tokens: input_tokens
-            .saturating_add(cache_creation_input_tokens)
-            .saturating_add(cache_read_input_tokens),
-        input_tokens,
-        output_tokens,
-        cache_creation_input_tokens,
-        cache_read_input_tokens,
-        cache_creation_5m_input_tokens,
-        cache_creation_1h_input_tokens,
-    })
-}
 
 fn account_billing_from_capture(
     route: &AccountRouteRequest,
@@ -15399,14 +13626,6 @@ fn count_external_route_input_tokens(payload: &MessagesRequest) -> i32 {
     ) as i32
 }
 
-fn usage_i32(value: &serde_json::Value, key: &str) -> i32 {
-    value
-        .get(key)
-        .and_then(|value| value.as_i64())
-        .unwrap_or(0)
-        .clamp(0, i32::MAX as i64) as i32
-}
-
 #[cfg(test)]
 use crate::config::{
     PrefixToolCachePolicy, PromptCacheCreationControlConfig, PromptCacheSimulationMode,
@@ -15414,6 +13633,56 @@ use crate::config::{
 };
 #[cfg(test)]
 use crate::shaping::{ReportedCacheUsagePolicy, tracker::PromptCacheBounds};
+
+struct ExternalAnthropicTranscriptState {
+    transform: Box<dyn crate::platform::stream::StreamTransform>,
+    parsed: bool,
+}
+impl ExternalAnthropicTranscriptState {
+    #[cfg(test)]
+    fn new(known_tool_names: impl IntoIterator<Item = String>) -> Self {
+        Self::new_with_error_context(known_tool_names, None, None)
+    }
+    fn new_with_error_context(
+        known_tool_names: impl IntoIterator<Item = String>,
+        request_id: Option<String>,
+        error_id: Option<String>,
+    ) -> Self {
+        Self {
+            parsed: false,
+            transform: crate::platform::adapter(crate::platform::Platform::Claude)
+                .history_sanitizer(known_tool_names.into_iter().collect(), request_id, error_id),
+        }
+    }
+    #[cfg(test)]
+    fn process(&mut self, event: &[u8]) -> Vec<u8> {
+        self.transform.process(event)
+    }
+    #[cfg(test)]
+    fn finish(&mut self) -> Vec<u8> {
+        if self.parsed {
+            self.transform
+                .finish_parsed()
+                .iter_mut()
+                .flat_map(|event| crate::dispatch::sse::render(event).to_vec())
+                .collect()
+        } else {
+            self.transform.finish()
+        }
+    }
+    fn finish_batch(&mut self) -> crate::dispatch::stream::StreamBatch {
+        self.parsed = true;
+        let mut events = self.transform.finish_parsed();
+        let bytes = events
+            .iter_mut()
+            .flat_map(|event| crate::dispatch::sse::render(event).to_vec())
+            .collect();
+        crate::dispatch::stream::StreamBatch { events, bytes }
+    }
+    fn take_pending_fatal_error(&mut self) -> Option<String> {
+        self.transform.take_pending_fatal_error()
+    }
+}
 
 #[cfg(test)]
 mod terminal_event_tests {
@@ -15577,4 +13846,340 @@ fn filter_models_for_route(
                 })
         })
         .collect()
+}
+
+fn classify_external_error(
+    status: StatusCode,
+    body: Bytes,
+    headers: HeaderMap,
+    config: &AccountsConfig,
+) -> AccountError {
+    let retry_after = external_retry_after_duration(&headers);
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .error_classifier()
+        .classify(
+            status,
+            body,
+            headers,
+            &ErrorClassifierConfig {
+                rate_limit_cooldown_secs: config.rate_limit_cooldown_secs,
+                server_error_cooldown_secs: config.server_error_cooldown_secs,
+                protocol_error_cooldown_secs: config.protocol_error_cooldown_secs,
+                model_unavailable_cooldown_secs: config.model_unavailable_cooldown_secs,
+                model_unavailable_cooldown_enabled: config.model_unavailable_cooldown_mode
+                    != crate::config::ModelUnavailableCooldownMode::Disabled,
+            },
+            retry_after,
+        )
+}
+
+#[cfg(test)]
+fn external_stream_chunk_has_first_output(chunk: &Bytes) -> bool {
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .stream_semantics()
+        .has_first_output_chunk(chunk)
+}
+
+#[cfg(test)]
+fn count_external_stream_events_before_first_output(chunk: &Bytes) -> u32 {
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .stream_semantics()
+        .count_events_before_first_output(chunk)
+}
+
+#[cfg(test)]
+fn estimate_external_stream_output_tokens(chunk: &Bytes) -> i32 {
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .stream_semantics()
+        .estimate_output_chunk(chunk)
+}
+
+#[cfg(test)]
+fn external_stream_chunk_has_terminal_event(chunk: &Bytes) -> bool {
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .stream_semantics()
+        .has_terminal_event_chunk(chunk)
+}
+
+#[cfg(test)]
+fn external_sse_event_commits_pre_output_stream(event: &[u8]) -> bool {
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .stream_semantics()
+        .commits_pre_output_event(event)
+}
+
+fn external_stop_reason_from_value(value: &serde_json::Value) -> Option<String> {
+    crate::platform::adapter(crate::platform::Platform::Claude)
+        .stream_semantics()
+        .stop_reason(value)
+}
+
+fn record_external_usage_debug_parsed_event(
+    parsed: &crate::common::contracts::sse::ParsedSseEvent,
+    capture: Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
+    plan: ExternalStreamProcessingPlan,
+) {
+    if !plan.usage_debug_enabled {
+        return;
+    }
+    let Some(capture) = capture else {
+        return;
+    };
+    let event = parsed.rendered.as_deref().unwrap_or(&parsed.original);
+    let text = String::from_utf8_lossy(event);
+    let mut event_name: Option<String> = None;
+    let mut payload_type: Option<String> = None;
+    let mut usage_candidates = Vec::new();
+    let mut saw_usage = false;
+    let mut data_lines_seen = 0u64;
+    let mut done_events_seen = 0u64;
+    let mut json_parse_errors = parsed
+        .lossy_diagnostics
+        .as_ref()
+        .map_or(0, |diagnostics| diagnostics.json_parse_errors);
+
+    let mut cached_lines = parsed.lines.iter().filter(|line| !line.dropped);
+    for (line_index, line) in text.split_inclusive('\n').enumerate() {
+        let cached = parsed
+            .valid_utf8
+            .then(|| cached_lines.next().expect("rendered line alignment"));
+        let trimmed_line_end = line.trim_end_matches(['\r', '\n']);
+        if let Some(value) = trimmed_line_end.strip_prefix("event:") {
+            let value = value.trim();
+            if !value.is_empty() {
+                event_name = Some(value.to_string());
+            }
+            continue;
+        }
+        let Some(data) = trimmed_line_end.strip_prefix("data:") else {
+            continue;
+        };
+        data_lines_seen = data_lines_seen.saturating_add(1);
+        let data_json = data.trim();
+        if data_json.is_empty() {
+            continue;
+        }
+        if data_json == "[DONE]" {
+            done_events_seen = done_events_seen.saturating_add(1);
+            continue;
+        }
+        let value = if parsed.valid_utf8 {
+            cached.and_then(|line| line.data.as_ref()?.value.as_ref())
+        } else {
+            parsed
+                .lossy_diagnostics
+                .as_ref()
+                .expect("invalid UTF-8 diagnostics are prepared before stream observation")
+                .line_values[line_index]
+                .as_ref()
+        };
+        match value {
+            Some(value) => {
+                payload_type = payload_type.or_else(|| {
+                    value
+                        .get("type")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_string)
+                });
+                let candidates = collect_account_usage_debug_candidates(value);
+                if !candidates.is_empty() {
+                    saw_usage = true;
+                    usage_candidates.extend(candidates);
+                    if usage_candidates.len() > ACCOUNT_USAGE_DEBUG_USAGE_SAMPLE_LIMIT {
+                        usage_candidates.truncate(ACCOUNT_USAGE_DEBUG_USAGE_SAMPLE_LIMIT);
+                    }
+                }
+            }
+            None if parsed.valid_utf8 => {
+                json_parse_errors = json_parse_errors.saturating_add(1);
+            }
+            None => {}
+        }
+    }
+
+    let mut capture = capture.lock();
+    let debug = &mut capture.debug_stream;
+    debug.events_seen = debug.events_seen.saturating_add(1);
+    debug.data_lines_seen = debug.data_lines_seen.saturating_add(data_lines_seen);
+    debug.done_events_seen = debug.done_events_seen.saturating_add(done_events_seen);
+    debug.json_parse_errors = debug.json_parse_errors.saturating_add(json_parse_errors);
+    debug.raw_stream_bytes_seen = debug
+        .raw_stream_bytes_seen
+        .saturating_add(event.len() as u64);
+    if let Some(event_name) = event_name.as_deref().or(payload_type.as_deref()) {
+        *debug.event_types.entry(event_name.to_string()).or_default() += 1;
+    }
+    if saw_usage {
+        debug.usage_events_seen = debug.usage_events_seen.saturating_add(1);
+        for candidate in &usage_candidates {
+            *debug.usage_paths.entry(candidate.path.clone()).or_default() += 1;
+        }
+        if debug.raw_usage_event_samples.len() < ACCOUNT_USAGE_DEBUG_USAGE_SAMPLE_LIMIT {
+            let raw_event_cap = event.len().min(ACCOUNT_USAGE_DEBUG_EVENT_SAMPLE_BYTES);
+            let raw_event_preview = &event[..raw_event_cap];
+            debug
+                .raw_usage_event_samples
+                .push(ExternalUsageDebugRawEventSample {
+                    event: event_name,
+                    payload_type,
+                    raw_event_utf8: String::from_utf8_lossy(raw_event_preview).to_string(),
+                    raw_event_base64: BASE64_STANDARD.encode(raw_event_preview),
+                    raw_event_truncated: event.len() > raw_event_cap,
+                    usage_candidates,
+                });
+        }
+    }
+    let max_preview = plan.usage_debug_max_body_bytes;
+    if max_preview > 0 && debug.raw_stream_preview_base64.len() < max_preview.saturating_mul(2) {
+        let existing = BASE64_STANDARD
+            .decode(debug.raw_stream_preview_base64.as_bytes())
+            .unwrap_or_default();
+        if existing.len() < max_preview {
+            let remaining = max_preview - existing.len();
+            let append = &event[..event.len().min(remaining)];
+            let mut combined = existing;
+            combined.extend_from_slice(append);
+            debug.raw_stream_preview_base64 = BASE64_STANDARD.encode(&combined);
+            debug.raw_stream_preview_utf8 = String::from_utf8_lossy(&combined).to_string();
+            if event.len() > append.len() {
+                debug.raw_stream_preview_truncated = true;
+            }
+        } else {
+            debug.raw_stream_preview_truncated = true;
+        }
+    }
+    if max_preview > 0 && debug.raw_stream_bytes_seen as usize > max_preview {
+        debug.raw_stream_preview_truncated = true;
+    }
+}
+
+fn account_wire_debug_observe_parsed_event(
+    parsed: &crate::common::contracts::sse::ParsedSseEvent,
+    target: &mut ExternalWireDebugSseCapture,
+) {
+    let event = parsed.rendered.as_deref().unwrap_or(&parsed.original);
+    let event_index = target.events_seen.saturating_add(1);
+    target.events_seen = target.events_seen.saturating_add(1);
+    let text = String::from_utf8_lossy(event);
+    let mut event_name: Option<String> = None;
+    let mut payload_type: Option<String> = None;
+    let mut usage_candidates = Vec::new();
+    let mut saw_usage = false;
+    target.json_parse_errors = target.json_parse_errors.saturating_add(
+        parsed
+            .lossy_diagnostics
+            .as_ref()
+            .map_or(0, |diagnostics| diagnostics.json_parse_errors),
+    );
+
+    let mut cached_lines = parsed.lines.iter().filter(|line| !line.dropped);
+    for (line_index, line) in text.split_inclusive('\n').enumerate() {
+        let cached = parsed
+            .valid_utf8
+            .then(|| cached_lines.next().expect("rendered line alignment"));
+        let trimmed_line_end = line.trim_end_matches(['\r', '\n']);
+        if let Some(value) = trimmed_line_end.strip_prefix("event:") {
+            let value = value.trim();
+            if !value.is_empty() {
+                event_name = Some(value.to_string());
+            }
+            continue;
+        }
+        let Some(data) = trimmed_line_end.strip_prefix("data:") else {
+            continue;
+        };
+        target.data_lines_seen = target.data_lines_seen.saturating_add(1);
+        let data_json = data.trim();
+        if data_json.is_empty() {
+            continue;
+        }
+        if data_json == "[DONE]" {
+            target.done_events_seen = target.done_events_seen.saturating_add(1);
+            continue;
+        }
+        let value = if parsed.valid_utf8 {
+            cached.and_then(|line| line.data.as_ref()?.value.as_ref())
+        } else {
+            parsed
+                .lossy_diagnostics
+                .as_ref()
+                .expect("invalid UTF-8 diagnostics are prepared before stream observation")
+                .line_values[line_index]
+                .as_ref()
+        };
+        match value {
+            Some(value) => {
+                payload_type = payload_type.or_else(|| {
+                    value
+                        .get("type")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string)
+                });
+                account_wire_debug_record_sse_semantic(&mut target.semantic, event_index, value);
+                let candidates = collect_account_usage_debug_candidates(value);
+                if !candidates.is_empty() {
+                    saw_usage = true;
+                    usage_candidates.extend(candidates);
+                    if usage_candidates.len() > ACCOUNT_WIRE_DEBUG_USAGE_SAMPLE_LIMIT {
+                        usage_candidates.truncate(ACCOUNT_WIRE_DEBUG_USAGE_SAMPLE_LIMIT);
+                    }
+                }
+            }
+            None if parsed.valid_utf8 => {
+                target.json_parse_errors = target.json_parse_errors.saturating_add(1);
+            }
+            None => {}
+        }
+    }
+
+    if let Some(event_name) = event_name.as_deref().or(payload_type.as_deref()) {
+        *target
+            .event_types
+            .entry(event_name.to_string())
+            .or_default() += 1;
+    }
+    if saw_usage {
+        target.usage_events_seen = target.usage_events_seen.saturating_add(1);
+        for candidate in &usage_candidates {
+            *target
+                .usage_paths
+                .entry(candidate.path.clone())
+                .or_default() += 1;
+        }
+        if target.usage_event_samples.len() < ACCOUNT_WIRE_DEBUG_USAGE_SAMPLE_LIMIT {
+            let raw_event_cap = event.len().min(ACCOUNT_WIRE_DEBUG_EVENT_SAMPLE_BYTES);
+            let raw_event_preview = &event[..raw_event_cap];
+            target
+                .usage_event_samples
+                .push(ExternalUsageDebugRawEventSample {
+                    event: event_name,
+                    payload_type,
+                    raw_event_utf8: String::from_utf8_lossy(raw_event_preview).to_string(),
+                    raw_event_base64: BASE64_STANDARD.encode(raw_event_preview),
+                    raw_event_truncated: event.len() > raw_event_cap,
+                    usage_candidates,
+                });
+        }
+    }
+}
+
+fn summarize_stream_batch(
+    batch: &crate::dispatch::stream::StreamBatch,
+) -> crate::dispatch::chunk_facts::DownstreamChunkFacts {
+    crate::dispatch::stream::summarize_yielded_chunk(
+        &batch.events,
+        &batch.bytes,
+        crate::platform::adapter(crate::platform::Platform::Claude),
+    )
+}
+
+fn publish_known_stream_event(capture: &Arc<SyncMutex<ExternalUsageCapture>>, byte_len: usize) {
+    capture
+        .lock()
+        .downstream_chunks
+        .publish(crate::dispatch::chunk_facts::DownstreamChunkFacts {
+            byte_len: byte_len as u64,
+            complete_events: 1,
+            ..Default::default()
+        });
 }

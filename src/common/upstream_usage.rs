@@ -1,16 +1,8 @@
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+pub(crate) use crate::common::contracts::upstream_usage::ObservedUpstreamUsage as UpstreamUsage;
+pub use crate::common::contracts::upstream_usage::RawUsageSource;
 
+use crate::common::contracts::upstream_usage::{ObservedUpstreamUsage, UsagePatch};
 use crate::common::contracts::usage::CacheUsage;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RawUsageSource {
-    #[default]
-    LegacyMax,
-    UpstreamLast,
-    UpstreamLastMaxCost,
-}
 
 impl RawUsageSource {
     pub fn as_str(self) -> &'static str {
@@ -44,33 +36,20 @@ impl RawUsageSource {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub(crate) struct UpstreamUsage {
-    usage: Option<CacheUsage>,
-}
-
-fn tokens(value: &Value, key: &str) -> Option<i32> {
-    value
-        .get(key)?
-        .as_u64()
-        .map(|n| n.min(i32::MAX as u64) as i32)
-}
-
-impl UpstreamUsage {
+impl ObservedUpstreamUsage {
     pub(crate) fn snapshot(&self) -> Option<CacheUsage> {
         self.usage
     }
 
-    pub(crate) fn observe(&mut self, value: &Value) {
-        let input = tokens(value, "input_tokens").or_else(|| tokens(value, "prompt_tokens"));
-        let output = tokens(value, "output_tokens").or_else(|| tokens(value, "completion_tokens"));
-        let read = tokens(value, "cache_read_input_tokens");
-        let total = tokens(value, "cache_creation_input_tokens");
-        let breakdown = &value["cache_creation"];
-        let short = tokens(breakdown, "ephemeral_5m_input_tokens")
-            .or_else(|| tokens(value, "cache_creation_5m_input_tokens"));
-        let long = tokens(breakdown, "ephemeral_1h_input_tokens")
-            .or_else(|| tokens(value, "cache_creation_1h_input_tokens"));
+    pub(crate) fn apply_patch(&mut self, patch: UsagePatch) {
+        let UsagePatch {
+            input,
+            output,
+            read,
+            total,
+            short,
+            long,
+        } = patch;
         if [input, output, read, total, short, long]
             .iter()
             .all(Option::is_none)
@@ -124,43 +103,6 @@ impl UpstreamUsage {
             .input_tokens
             .saturating_add(usage.cache_read_input_tokens)
             .saturating_add(usage.cache_creation_input_tokens);
-    }
-
-    pub(crate) fn observe_response(&mut self, value: &Value) {
-        for path in [
-            "/usage",
-            "/message/usage",
-            "/delta/usage",
-            "/data/usage",
-            "/response/usage",
-        ] {
-            if let Some(usage) = value.pointer(path) {
-                let mut candidate = Self::default();
-                candidate.observe(usage);
-                if candidate.usage.is_some() {
-                    self.observe(usage);
-                    return;
-                }
-            }
-        }
-    }
-
-    pub(crate) fn observe_sse(&mut self, event: &[u8]) {
-        if !event.windows(7).any(|part| part == b"\"usage\"") {
-            return;
-        }
-        let Ok(text) = std::str::from_utf8(event) else {
-            return;
-        };
-        let data = text
-            .lines()
-            .filter_map(|line| line.strip_prefix("data:"))
-            .map(|line| line.strip_prefix(' ').unwrap_or(line))
-            .collect::<Vec<_>>()
-            .join("\n");
-        if let Ok(value) = serde_json::from_str::<Value>(&data) {
-            self.observe_response(&value);
-        }
     }
 }
 
@@ -227,6 +169,7 @@ mod tests {
 #[cfg(test)]
 mod replay_tests {
     use super::*;
+    use serde_json::Value;
 
     #[test]
     fn upstream_last_replays_171_redacted_real_responses() {

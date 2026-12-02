@@ -7,6 +7,7 @@ mod billing;
 mod common;
 mod config;
 mod diagnostics;
+mod dispatch;
 mod http_client;
 mod migration;
 mod model;

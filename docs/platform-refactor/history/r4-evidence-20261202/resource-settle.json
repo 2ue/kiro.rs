@@ -1,0 +1,302 @@
+{
+  "verdict": "PASS",
+  "problems": [],
+  "scope": "one_queue_overflow_after_client_exit_resource_supplement",
+  "samples": [
+    {
+      "label": "before",
+      "alive": true,
+      "rss_mb": 40.515625,
+      "fd_total": 35,
+      "fd_by_kind": {
+        "downstream": 1,
+        "upstream": 0,
+        "postgres": 6,
+        "redis": 4,
+        "other_tcp": 0,
+        "other": 24
+      },
+      "remote_port_counts": {
+        "35432": 6,
+        "36379": 4,
+        "listener": 1
+      },
+      "tcp_states": {
+        "ESTABLISHED": 10,
+        "LISTEN": 1
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 0,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 4096,
+        "writerAccepted": 0,
+        "writerFinished": 0,
+        "backpressuredPersistRecords": 0,
+        "droppedPersistRecords": 0,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0,
+        "computedBacklog": 0
+      },
+      "accounts_summary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      }
+    },
+    {
+      "label": "after-client-exit-0s",
+      "alive": true,
+      "rss_mb": 71.8125,
+      "fd_total": 78,
+      "fd_by_kind": {
+        "downstream": 1,
+        "upstream": 40,
+        "postgres": 9,
+        "redis": 4,
+        "other_tcp": 0,
+        "other": 24
+      },
+      "remote_port_counts": {
+        "35432": 9,
+        "36379": 4,
+        "listener": 1,
+        "39181": 40
+      },
+      "tcp_states": {
+        "ESTABLISHED": 53,
+        "LISTEN": 1
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 5000,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 2953,
+        "writerAccepted": 6697,
+        "writerFinished": 5490,
+        "backpressuredPersistRecords": 70755,
+        "droppedPersistRecords": 70755,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0,
+        "computedBacklog": 1207
+      },
+      "accounts_summary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      }
+    },
+    {
+      "label": "after-client-exit-10s",
+      "alive": true,
+      "rss_mb": 52.53125,
+      "fd_total": 78,
+      "fd_by_kind": {
+        "downstream": 1,
+        "upstream": 40,
+        "postgres": 9,
+        "redis": 4,
+        "other_tcp": 0,
+        "other": 24
+      },
+      "remote_port_counts": {
+        "35432": 9,
+        "36379": 4,
+        "listener": 1,
+        "39181": 40
+      },
+      "tcp_states": {
+        "ESTABLISHED": 53,
+        "LISTEN": 1
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 5000,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 3657,
+        "writerAccepted": 6697,
+        "writerFinished": 6194,
+        "backpressuredPersistRecords": 70755,
+        "droppedPersistRecords": 70755,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0,
+        "computedBacklog": 503
+      },
+      "accounts_summary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      }
+    },
+    {
+      "label": "after-client-exit-30s",
+      "alive": true,
+      "rss_mb": 32.46875,
+      "fd_total": 78,
+      "fd_by_kind": {
+        "downstream": 1,
+        "upstream": 40,
+        "postgres": 9,
+        "redis": 4,
+        "other_tcp": 0,
+        "other": 24
+      },
+      "remote_port_counts": {
+        "35432": 9,
+        "36379": 4,
+        "listener": 1,
+        "39181": 40
+      },
+      "tcp_states": {
+        "ESTABLISHED": 53,
+        "LISTEN": 1
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 5000,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 4096,
+        "writerAccepted": 6697,
+        "writerFinished": 6697,
+        "backpressuredPersistRecords": 70755,
+        "droppedPersistRecords": 70755,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0,
+        "computedBacklog": 0
+      },
+      "accounts_summary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      }
+    },
+    {
+      "label": "after-client-exit-100s",
+      "alive": true,
+      "rss_mb": 31.203125,
+      "fd_total": 57,
+      "fd_by_kind": {
+        "downstream": 1,
+        "upstream": 19,
+        "postgres": 9,
+        "redis": 4,
+        "other_tcp": 0,
+        "other": 24
+      },
+      "remote_port_counts": {
+        "35432": 9,
+        "36379": 4,
+        "listener": 1,
+        "39181": 19
+      },
+      "tcp_states": {
+        "ESTABLISHED": 32,
+        "LISTEN": 1
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 5000,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 4096,
+        "writerAccepted": 6697,
+        "writerFinished": 6697,
+        "backpressuredPersistRecords": 70755,
+        "droppedPersistRecords": 70755,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0,
+        "computedBacklog": 0
+      },
+      "accounts_summary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      }
+    }
+  ],
+  "limits": [
+    "one_burst_not_long_soak",
+    "100s_does_not_expire_sqlx_10min_idle_pool",
+    "raw_lsof_preserved_for_endpoint_and_state_review",
+    "raw_quick_verdict_unchanged"
+  ]
+}

@@ -1828,7 +1828,12 @@ mod tests {
             0
         );
 
-        let hard_cutoff = Utc::now() + chrono::Duration::seconds(1);
+        let hard_cutoff = sqlx::query_scalar::<_, DateTime<Utc>>(
+            "SELECT clock_timestamp() + INTERVAL '1 second'",
+        )
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
         for expected in [2, 2, 1, 0] {
             assert_eq!(
                 usage_store
@@ -1888,7 +1893,12 @@ mod tests {
             assert_eq!(soft_recovered.processed_rows, 1, "round {round}");
             assert_eq!(soft_recovered.has_remaining, Some(false), "round {round}");
 
-            let hard_cutoff = Utc::now() + chrono::Duration::seconds(1);
+            let hard_cutoff = sqlx::query_scalar::<_, DateTime<Utc>>(
+                "SELECT clock_timestamp() + INTERVAL '1 second'",
+            )
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
             let mut hard_blocker = store.pool().begin().await.unwrap();
             sqlx::query("SELECT id FROM usage_records WHERE id = $1 FOR UPDATE")
                 .bind(&row_id)
@@ -3571,7 +3581,12 @@ mod tests {
             assert_eq!(soft_recovered.processed_rows, 1, "round {round}");
             assert_eq!(soft_recovered.has_remaining, Some(false), "round {round}");
 
-            let hard_cutoff = Utc::now() + chrono::Duration::seconds(1);
+            let hard_cutoff = sqlx::query_scalar::<_, DateTime<Utc>>(
+                "SELECT clock_timestamp() + INTERVAL '1 second'",
+            )
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
             let mut writer_tx = store.pool().begin().await.unwrap();
             acquire_usage_writer_commit_guard(&mut writer_tx)
                 .await

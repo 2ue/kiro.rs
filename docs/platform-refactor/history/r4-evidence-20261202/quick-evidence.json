@@ -1,0 +1,2774 @@
+{
+  "scope": "r4_quick_16_scheduler_5_overload",
+  "runner_exit": "0",
+  "binary_sha256_before": "b09e93c5b6ca3bf7f1b84585b89c4a205e924499abad6c3d331e9b4f74968f81",
+  "binary_sha256_after": "b09e93c5b6ca3bf7f1b84585b89c4a205e924499abad6c3d331e9b4f74968f81",
+  "expected_scheduler": [
+    "normal",
+    "sudden_burst",
+    "sustained_overload",
+    "burst_with_errors_recovering",
+    "burst_with_short_outage",
+    "burst_with_long_outage",
+    "single_account_failing",
+    "connection_resets",
+    "long_stream_burst",
+    "mid_stream_resets",
+    "client_timeouts",
+    "burst_errors_then_recover",
+    "burst_errors_never_recover",
+    "sudden_burst_sustained",
+    "heterogeneous_accounts",
+    "accounts_suspended_then_restored"
+  ],
+  "expected_overload": [
+    "steady_ok",
+    "spike_sub2api",
+    "storm_5xx",
+    "storm_429",
+    "queue_overflow"
+  ],
+  "reports_present": 21,
+  "all_21_strict_pass": true,
+  "cleanup_check_pass": true,
+  "evidence_complete": true,
+  "issues": [],
+  "cases": [
+    {
+      "case": "normal",
+      "kind": "scheduler",
+      "report_sha256": "95948b190664f16463fea12ac824c2b96eb3895b0e4e1111548898bced32bbf0",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 38.625,
+          "fd": 36,
+          "fdByKind": {
+            "total": 36,
+            "downstream": 1,
+            "upstream": 0,
+            "db": 11,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 46.578125,
+          "fd": 51
+        },
+        "end": {
+          "rssMb": 31.40625,
+          "fd": 44,
+          "fdByKind": {
+            "total": 44,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 13,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "normal",
+          "concurrency": 6,
+          "durationMs": 11236,
+          "total": 174,
+          "okRate": 100,
+          "byStatus": {
+            "200": 174
+          },
+          "errorTypes": {},
+          "okP50": 334,
+          "okP95": 444,
+          "p95": 444,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "sudden_burst",
+      "kind": "scheduler",
+      "report_sha256": "80a2b5aae536cb86dea124ffc5a69f026fb15dc0f804abcc937d4b172a5dbdb2",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 31.40625,
+          "fd": 44,
+          "fdByKind": {
+            "total": 44,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 13,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 68.328125,
+          "fd": 143
+        },
+        "end": {
+          "rssMb": 42.484375,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 3,
+          "durationMs": 6387,
+          "total": 45,
+          "okRate": 100,
+          "byStatus": {
+            "200": 45
+          },
+          "errorTypes": {},
+          "okP50": 379,
+          "okP95": 673,
+          "p95": 673,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "burst",
+          "concurrency": 60,
+          "durationMs": 15970,
+          "total": 1555,
+          "okRate": 100,
+          "byStatus": {
+            "200": 1555
+          },
+          "errorTypes": {},
+          "okP50": 512,
+          "okP95": 1138,
+          "p95": 1138,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "after",
+          "concurrency": 3,
+          "durationMs": 9265,
+          "total": 69,
+          "okRate": 100,
+          "byStatus": {
+            "200": 69
+          },
+          "errorTypes": {},
+          "okP50": 337,
+          "okP95": 479,
+          "p95": 479,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "sustained_overload",
+      "kind": "scheduler",
+      "report_sha256": "4a51ba70324730ad3319f267309d11eb0dbcaa74835de07188f4c53c4abd65f8",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 42.265625,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 72.890625,
+          "fd": 143
+        },
+        "end": {
+          "rssMb": 40.15625,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "overload",
+          "concurrency": 60,
+          "durationMs": 44364,
+          "total": 1056,
+          "okRate": 100,
+          "byStatus": {
+            "200": 1056
+          },
+          "errorTypes": {},
+          "okP50": 1623,
+          "okP95": 5299,
+          "p95": 5299,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "after",
+          "concurrency": 3,
+          "durationMs": 9215,
+          "total": 69,
+          "okRate": 100,
+          "byStatus": {
+            "200": 69
+          },
+          "errorTypes": {},
+          "okP50": 331,
+          "okP95": 441,
+          "p95": 441,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "burst_with_errors_recovering",
+      "kind": "scheduler",
+      "report_sha256": "946b1e9490eaa883a6d18dbbccb11f7b0e06f3af33032d89f4b6f1729b416af1",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 40.109375,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 80.859375,
+          "fd": 123
+        },
+        "end": {
+          "rssMb": 34.78125,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 6,
+          "durationMs": 5719,
+          "total": 90,
+          "okRate": 100,
+          "byStatus": {
+            "200": 90
+          },
+          "errorTypes": {},
+          "okP50": 341,
+          "okP95": 531,
+          "p95": 531,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "burst_errors",
+          "concurrency": 40,
+          "durationMs": 17998,
+          "total": 940,
+          "okRate": 99.4,
+          "byStatus": {
+            "200": 934,
+            "502": 6
+          },
+          "errorTypes": {
+            "502:api_error": 6
+          },
+          "okP50": 353,
+          "okP95": 1574,
+          "p95": 1657,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "recovered",
+          "concurrency": 40,
+          "durationMs": 11668,
+          "total": 891,
+          "okRate": 100,
+          "byStatus": {
+            "200": 891
+          },
+          "errorTypes": {},
+          "okP50": 362,
+          "okP95": 1195,
+          "p95": 1195,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "after",
+          "concurrency": 3,
+          "durationMs": 6546,
+          "total": 54,
+          "okRate": 100,
+          "byStatus": {
+            "200": 54
+          },
+          "errorTypes": {},
+          "okP50": 326,
+          "okP95": 498,
+          "p95": 498,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "burst_with_short_outage",
+      "kind": "scheduler",
+      "report_sha256": "9edb893cde858d8855727e2ee0fde4d498c17a75069fd62f6103b2f3f663d19a",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 34.609375,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 73.546875,
+          "fd": 113
+        },
+        "end": {
+          "rssMb": 32.40625,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 6,
+          "durationMs": 5578,
+          "total": 90,
+          "okRate": 100,
+          "byStatus": {
+            "200": 90
+          },
+          "errorTypes": {},
+          "okP50": 331,
+          "okP95": 439,
+          "p95": 439,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "outage",
+          "concurrency": 30,
+          "durationMs": 5469,
+          "total": 60,
+          "okRate": 0,
+          "byStatus": {
+            "529": 60
+          },
+          "errorTypes": {
+            "529:overloaded_error": 60
+          },
+          "okP50": null,
+          "okP95": null,
+          "p95": 2550,
+          "rejectP50": 2461,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "recovered",
+          "concurrency": 30,
+          "durationMs": 11193,
+          "total": 844,
+          "okRate": 100,
+          "byStatus": {
+            "200": 844
+          },
+          "errorTypes": {},
+          "okP50": 355,
+          "okP95": 432,
+          "p95": 432,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "after",
+          "concurrency": 3,
+          "durationMs": 6690,
+          "total": 57,
+          "okRate": 100,
+          "byStatus": {
+            "200": 57
+          },
+          "errorTypes": {},
+          "okP50": 324,
+          "okP95": 363,
+          "p95": 363,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "burst_with_long_outage",
+      "kind": "scheduler",
+      "report_sha256": "667698141bfcd97356d5f9080f0d0125684959ca2ca4b29a4518e167d44d8d8b",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 32.40625,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 61.34375,
+          "fd": 113
+        },
+        "end": {
+          "rssMb": 32.3125,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 6,
+          "durationMs": 5524,
+          "total": 90,
+          "okRate": 100,
+          "byStatus": {
+            "200": 90
+          },
+          "errorTypes": {},
+          "okP50": 330,
+          "okP95": 450,
+          "p95": 450,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "outage",
+          "concurrency": 30,
+          "durationMs": 33421,
+          "total": 389,
+          "okRate": 0,
+          "byStatus": {
+            "429": 389
+          },
+          "errorTypes": {
+            "429:rate_limit_error": 389
+          },
+          "okP50": null,
+          "okP95": null,
+          "p95": 2788,
+          "rejectP50": 2414,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "recovered",
+          "concurrency": 6,
+          "durationMs": 16008,
+          "total": 259,
+          "okRate": 100,
+          "byStatus": {
+            "200": 259
+          },
+          "errorTypes": {},
+          "okP50": 335,
+          "okP95": 435,
+          "p95": 435,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "single_account_failing",
+      "kind": "scheduler",
+      "report_sha256": "97a952faa026d3ee1be6d632a98ae7ba48f34090a8b8eec55463f2bc003ea39e",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 32.296875,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 60.40625,
+          "fd": 95
+        },
+        "end": {
+          "rssMb": 32.28125,
+          "fd": 72,
+          "fdByKind": {
+            "total": 72,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "one_bad_account",
+          "concurrency": 12,
+          "durationMs": 16372,
+          "total": 441,
+          "okRate": 100,
+          "byStatus": {
+            "200": 441
+          },
+          "errorTypes": {},
+          "okP50": 346,
+          "okP95": 607,
+          "p95": 607,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "after",
+          "concurrency": 6,
+          "durationMs": 7728,
+          "total": 85,
+          "okRate": 100,
+          "byStatus": {
+            "200": 85
+          },
+          "errorTypes": {},
+          "okP50": 364,
+          "okP95": 903,
+          "p95": 903,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "connection_resets",
+      "kind": "scheduler",
+      "report_sha256": "3756ab8bde08924e887ec4acb89d378648f5d7c520205c61485b69d353a63326",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 32.25,
+          "fd": 72,
+          "fdByKind": {
+            "total": 72,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 63.1875,
+          "fd": 88
+        },
+        "end": {
+          "rssMb": 34.21875,
+          "fd": 60,
+          "fdByKind": {
+            "total": 60,
+            "downstream": 1,
+            "upstream": 18,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "resets",
+          "concurrency": 20,
+          "durationMs": 13123,
+          "total": 516,
+          "okRate": 99.6,
+          "byStatus": {
+            "200": 514,
+            "502": 2
+          },
+          "errorTypes": {
+            "502:api_error": 2
+          },
+          "okP50": 370,
+          "okP95": 908,
+          "p95": 930,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "after",
+          "concurrency": 6,
+          "durationMs": 7358,
+          "total": 98,
+          "okRate": 100,
+          "byStatus": {
+            "200": 98
+          },
+          "errorTypes": {},
+          "okP50": 353,
+          "okP95": 573,
+          "p95": 573,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "long_stream_burst",
+      "kind": "scheduler",
+      "report_sha256": "62b8845241daa97237c02ee1dad00227f058c0beab214e7792e2f941003f2e0d",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 34.21875,
+          "fd": 60,
+          "fdByKind": {
+            "total": 60,
+            "downstream": 1,
+            "upstream": 18,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 55.703125,
+          "fd": 103
+        },
+        "end": {
+          "rssMb": 31.4375,
+          "fd": 72,
+          "fdByKind": {
+            "total": 72,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "long_streams",
+          "concurrency": 30,
+          "durationMs": 26133,
+          "total": 120,
+          "okRate": 100,
+          "byStatus": {
+            "200": 120
+          },
+          "errorTypes": {},
+          "okP50": 6450,
+          "okP95": 6564,
+          "p95": 6564,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": true
+          }
+        },
+        {
+          "phase": "after",
+          "concurrency": 3,
+          "durationMs": 6820,
+          "total": 51,
+          "okRate": 100,
+          "byStatus": {
+            "200": 51
+          },
+          "errorTypes": {},
+          "okP50": 359,
+          "okP95": 406,
+          "p95": 406,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": true
+          }
+        }
+      ]
+    },
+    {
+      "case": "mid_stream_resets",
+      "kind": "scheduler",
+      "report_sha256": "a62136997a2c8b66dffa7a0f02a47503b29c7da026d15e8f2ef8a67ad0237474",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 31.4375,
+          "fd": 72,
+          "fdByKind": {
+            "total": 72,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 59.1875,
+          "fd": 82
+        },
+        "end": {
+          "rssMb": 31.53125,
+          "fd": 54,
+          "fdByKind": {
+            "total": 54,
+            "downstream": 1,
+            "upstream": 12,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "cut_streams",
+          "concurrency": 15,
+          "durationMs": 12953,
+          "total": 148,
+          "okRate": 71.6,
+          "byStatus": {
+            "200": 106,
+            "stream_error": 42
+          },
+          "errorTypes": {
+            "stream_error:overloaded_error": 42
+          },
+          "okP50": 1400,
+          "okP95": 1503,
+          "p95": 1492,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 2,
+            "require_terminal": false,
+            "allowed_errors": [
+              "overloaded_error",
+              "api_error"
+            ]
+          }
+        },
+        {
+          "phase": "after",
+          "concurrency": 6,
+          "durationMs": 5632,
+          "total": 84,
+          "okRate": 100,
+          "byStatus": {
+            "200": 84
+          },
+          "errorTypes": {},
+          "okP50": 357,
+          "okP95": 451,
+          "p95": 451,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": true
+          }
+        }
+      ]
+    },
+    {
+      "case": "client_timeouts",
+      "kind": "scheduler",
+      "report_sha256": "b1db5a30187ca489ef15c259ebd477572c63b58c5613c3701c90967c75ffb6fd",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 31.53125,
+          "fd": 54,
+          "fdByKind": {
+            "total": 54,
+            "downstream": 1,
+            "upstream": 12,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 57.4375,
+          "fd": 67
+        },
+        "end": {
+          "rssMb": 31.96875,
+          "fd": 48,
+          "fdByKind": {
+            "total": 48,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "impatient_clients",
+          "concurrency": 12,
+          "durationMs": 8186,
+          "total": 120,
+          "okRate": 0,
+          "byStatus": {
+            "client_timeout": 120
+          },
+          "errorTypes": {
+            "client_timeout:-": 120
+          },
+          "okP50": null,
+          "okP95": null,
+          "p95": 842,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 2,
+            "require_terminal": false,
+            "allowed_statuses": [
+              "client_timeout"
+            ]
+          }
+        },
+        {
+          "phase": "after",
+          "concurrency": 6,
+          "durationMs": 5790,
+          "total": 87,
+          "okRate": 100,
+          "byStatus": {
+            "200": 87
+          },
+          "errorTypes": {},
+          "okP50": 336,
+          "okP95": 599,
+          "p95": 599,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "burst_errors_then_recover",
+      "kind": "scheduler",
+      "report_sha256": "741cab0aeabb8016d7b4404bfde97d7cc2207136564ef00437d68203d366027e",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 31.96875,
+          "fd": 48,
+          "fdByKind": {
+            "total": 48,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 74.921875,
+          "fd": 143
+        },
+        "end": {
+          "rssMb": 36.921875,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 3,
+          "durationMs": 6573,
+          "total": 56,
+          "okRate": 100,
+          "byStatus": {
+            "200": 56
+          },
+          "errorTypes": {},
+          "okP50": 325,
+          "okP95": 363,
+          "p95": 363,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "errors",
+          "concurrency": 60,
+          "durationMs": 33162,
+          "total": 714,
+          "okRate": 0,
+          "byStatus": {
+            "502": 714
+          },
+          "errorTypes": {
+            "502:api_error": 714
+          },
+          "okP50": null,
+          "okP95": null,
+          "p95": 3164,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "recovered",
+          "concurrency": 60,
+          "durationMs": 20931,
+          "total": 1697,
+          "okRate": 100,
+          "byStatus": {
+            "200": 1697
+          },
+          "errorTypes": {},
+          "okP50": 542,
+          "okP95": 1816,
+          "p95": 1816,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false,
+            "recovery_within_secs": 10
+          }
+        },
+        {
+          "phase": "after",
+          "concurrency": 3,
+          "durationMs": 10613,
+          "total": 84,
+          "okRate": 100,
+          "byStatus": {
+            "200": 84
+          },
+          "errorTypes": {},
+          "okP50": 342,
+          "okP95": 453,
+          "p95": 453,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "burst_errors_never_recover",
+      "kind": "scheduler",
+      "report_sha256": "644e6467e6fca70cdf94712848a02514514adcf43894344e65886322a9b1d025",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 35.203125,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 71.796875,
+          "fd": 143
+        },
+        "end": {
+          "rssMb": 28.6875,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 3,
+          "durationMs": 6646,
+          "total": 57,
+          "okRate": 100,
+          "byStatus": {
+            "200": 57
+          },
+          "errorTypes": {},
+          "okP50": 325,
+          "okP95": 374,
+          "p95": 374,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "errors",
+          "concurrency": 60,
+          "durationMs": 122804,
+          "total": 2620,
+          "okRate": 0,
+          "byStatus": {
+            "502": 2620
+          },
+          "errorTypes": {
+            "502:api_error": 2620
+          },
+          "okP50": null,
+          "okP95": null,
+          "p95": 3625,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 0,
+            "require_terminal": false,
+            "allowed_errors": [
+              "overloaded_error",
+              "api_error"
+            ],
+            "error_only": true,
+            "bounded_p95": true
+          }
+        },
+        {
+          "phase": "after_failing",
+          "concurrency": 3,
+          "durationMs": 24000,
+          "total": 27,
+          "okRate": 0,
+          "byStatus": {
+            "502": 27
+          },
+          "errorTypes": {
+            "502:api_error": 27
+          },
+          "okP50": null,
+          "okP95": null,
+          "p95": 3464,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 0,
+            "require_terminal": false,
+            "allowed_errors": [
+              "overloaded_error",
+              "api_error"
+            ],
+            "error_only": true,
+            "bounded_p95": true
+          }
+        }
+      ]
+    },
+    {
+      "case": "sudden_burst_sustained",
+      "kind": "scheduler",
+      "report_sha256": "1965b7d596ff4acc5a55c339a913a620634c6cf671dd09a1e744a173162be231",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 28.6875,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 82.984375,
+          "fd": 163
+        },
+        "end": {
+          "rssMb": 37.0625,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 3,
+          "durationMs": 7088,
+          "total": 51,
+          "okRate": 100,
+          "byStatus": {
+            "200": 51
+          },
+          "errorTypes": {},
+          "okP50": 337,
+          "okP95": 884,
+          "p95": 884,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "burst",
+          "concurrency": 80,
+          "durationMs": 92138,
+          "total": 8383,
+          "okRate": 100,
+          "byStatus": {
+            "200": 8383
+          },
+          "errorTypes": {},
+          "okP50": 716,
+          "okP95": 1923,
+          "p95": 1923,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "after",
+          "concurrency": 3,
+          "durationMs": 11315,
+          "total": 81,
+          "okRate": 100,
+          "byStatus": {
+            "200": 81
+          },
+          "errorTypes": {},
+          "okP50": 348,
+          "okP95": 466,
+          "p95": 466,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "heterogeneous_accounts",
+      "kind": "scheduler",
+      "report_sha256": "f3e449b9a40e2a80b68fa08a4f4b8c1282c6928447f3471d38a6e7dd7940a8f6",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 36.921875,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 69.34375,
+          "fd": 107
+        },
+        "end": {
+          "rssMb": 27.46875,
+          "fd": 66,
+          "fdByKind": {
+            "total": 66,
+            "downstream": 1,
+            "upstream": 24,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 6,
+          "durationMs": 6796,
+          "total": 108,
+          "okRate": 100,
+          "byStatus": {
+            "200": 108
+          },
+          "errorTypes": {},
+          "okP50": 333,
+          "okP95": 432,
+          "p95": 432,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "bad_and_slow",
+          "concurrency": 24,
+          "durationMs": 52103,
+          "total": 2241,
+          "okRate": 100,
+          "byStatus": {
+            "200": 2241
+          },
+          "errorTypes": {},
+          "okP50": 344,
+          "okP95": 548,
+          "p95": 548,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.97,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "plus_trickle",
+          "concurrency": 24,
+          "durationMs": 64275,
+          "total": 2847,
+          "okRate": 100,
+          "byStatus": {
+            "200": 2847
+          },
+          "errorTypes": {},
+          "okP50": 365,
+          "okP95": 550,
+          "p95": 550,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.95,
+            "max_stall_secs": 2,
+            "require_terminal": true
+          }
+        },
+        {
+          "phase": "after",
+          "concurrency": 6,
+          "durationMs": 11315,
+          "total": 174,
+          "okRate": 100,
+          "byStatus": {
+            "200": 174
+          },
+          "errorTypes": {},
+          "okP50": 350,
+          "okP95": 388,
+          "p95": 388,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": true
+          }
+        }
+      ]
+    },
+    {
+      "case": "accounts_suspended_then_restored",
+      "kind": "scheduler",
+      "report_sha256": "d205b526b9e734a1b200e7a801a953b823b6053711dd82c0b39d526c3020305c",
+      "summary": {
+        "verdict": "PASS",
+        "stalledSeconds": 0
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 27.46875,
+          "fd": 66,
+          "fdByKind": {
+            "total": 66,
+            "downstream": 1,
+            "upstream": 24,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 67.421875,
+          "fd": 83
+        },
+        "end": {
+          "rssMb": 38.953125,
+          "fd": 62,
+          "fdByKind": {
+            "total": 62,
+            "downstream": 1,
+            "upstream": 20,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 12,
+          "durationMs": 7144,
+          "total": 204,
+          "okRate": 100,
+          "byStatus": {
+            "200": 204
+          },
+          "errorTypes": {},
+          "okP50": 348,
+          "okP95": 455,
+          "p95": 455,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "three_suspended",
+          "concurrency": 20,
+          "durationMs": 61067,
+          "total": 3000,
+          "okRate": 100,
+          "byStatus": {
+            "200": 3000
+          },
+          "errorTypes": {},
+          "okP50": 356,
+          "okP95": 636,
+          "p95": 636,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.97,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        },
+        {
+          "phase": "restored",
+          "concurrency": 20,
+          "durationMs": 40832,
+          "total": 2134,
+          "okRate": 100,
+          "byStatus": {
+            "200": 2134
+          },
+          "errorTypes": {},
+          "okP50": 351,
+          "okP95": 500,
+          "p95": 500,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.97,
+            "max_stall_secs": 2,
+            "require_terminal": false,
+            "require_all_accounts_used": true
+          }
+        },
+        {
+          "phase": "after",
+          "concurrency": 6,
+          "durationMs": 9100,
+          "total": 138,
+          "okRate": 100,
+          "byStatus": {
+            "200": 138
+          },
+          "errorTypes": {},
+          "okP50": 338,
+          "okP95": 400,
+          "p95": 400,
+          "rejectP50": null,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          }
+        }
+      ]
+    },
+    {
+      "case": "steady_ok",
+      "kind": "overload",
+      "report_sha256": "0d904cf19c5be99b1e04522a1a069e5c6bc121f664fabad0032550f7910eeb47",
+      "summary": {
+        "verdict": "PASS",
+        "accounts": 10,
+        "perConcurrency": 4,
+        "perRpm": 0,
+        "globalMax": 1000,
+        "capacity": 40,
+        "rpmLimited": false,
+        "retryMode": "sub2api",
+        "profile": "steady:3.50877:90",
+        "accountsUsed": 10,
+        "accountMaxInFlight": 2,
+        "accountsOverConcurrency": 0,
+        "accountsOverRpm": 0,
+        "unfinishedArrivals": 0,
+        "abortedReason": null,
+        "mockLoopLagMaxMs": 253,
+        "accountsSummary": {
+          "total": 10,
+          "enabled": 10,
+          "dispatchable": 10,
+          "inCooldown": 0,
+          "autoDisabled": 0,
+          "inFlightTotal": 0,
+          "globalInFlight": 0,
+          "queuedRequests": 0
+        }
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 43.59375,
+          "fd": 62,
+          "fdByKind": {
+            "total": 62,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 38,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 50.390625,
+          "fd": 82
+        },
+        "end": {
+          "rssMb": 38.6875,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 58,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "segment": "steady:3.50877:90",
+          "secs": 78,
+          "attempts": 260,
+          "arrivals": 279,
+          "ok": 260,
+          "rejected": 0,
+          "other": 0,
+          "finalFail": 0,
+          "byStatus": {
+            "200": 260
+          },
+          "rejectKinds": {},
+          "otherKinds": {},
+          "okP95Max": 5523,
+          "rejectP95Max": 0,
+          "readyMsMax": 417,
+          "runtimeLagMsMax": 47,
+          "usageBacklogMax": 201,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "upstreamInFlightMax": 17,
+          "okPerSecAvg": 3.3,
+          "okPerSecMin": 0
+        },
+        {
+          "segment": "drain",
+          "secs": 7,
+          "attempts": 11,
+          "arrivals": 0,
+          "ok": 11,
+          "rejected": 0,
+          "other": 0,
+          "finalFail": 0,
+          "byStatus": {
+            "200": 11
+          },
+          "rejectKinds": {},
+          "otherKinds": {},
+          "okP95Max": 5374,
+          "rejectP95Max": 0,
+          "readyMsMax": 67,
+          "runtimeLagMsMax": 22,
+          "usageBacklogMax": 2,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "upstreamInFlightMax": 6,
+          "okPerSecAvg": 1.6,
+          "okPerSecMin": 0
+        }
+      ],
+      "cpu": {
+        "valid_samples": 89,
+        "complete": true,
+        "wall_seconds": 102.0,
+        "user_seconds": 6.509999999999991,
+        "system_seconds": 1.2199999999999989,
+        "cpu_pct_p50": 8.000000000002316,
+        "cpu_pct_p95": 11.000000000000298,
+        "cpu_pct_max": 12.99999999999848,
+        "rss_mb_start": 40.65625,
+        "rss_mb_peak": 50.234375,
+        "rss_mb_end": 34.640625
+      }
+    },
+    {
+      "case": "spike_sub2api",
+      "kind": "overload",
+      "report_sha256": "2122ea8103cd97c9ea860b53b73a59975be525b01ca5581c8ef9868c5ed791f3",
+      "summary": {
+        "verdict": "PASS",
+        "accounts": 10,
+        "perConcurrency": 4,
+        "perRpm": 0,
+        "globalMax": 1000,
+        "capacity": 40,
+        "rpmLimited": false,
+        "retryMode": "sub2api",
+        "profile": "steady:3.50877:45,steady:26.3158:40,steady:3.50877:120",
+        "accountsUsed": 10,
+        "accountMaxInFlight": 4,
+        "accountsOverConcurrency": 0,
+        "accountsOverRpm": 0,
+        "unfinishedArrivals": 0,
+        "abortedReason": null,
+        "mockLoopLagMaxMs": 253,
+        "accountsSummary": {
+          "total": 10,
+          "enabled": 10,
+          "dispatchable": 10,
+          "inCooldown": 0,
+          "autoDisabled": 0,
+          "inFlightTotal": 0,
+          "globalInFlight": 0,
+          "queuedRequests": 0
+        }
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 35.9375,
+          "fd": 60,
+          "fdByKind": {
+            "total": 60,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 36,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 122.75,
+          "fd": 384
+        },
+        "end": {
+          "rssMb": 36.703125,
+          "fd": 384,
+          "fdByKind": {
+            "total": 384,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 360,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "segment": "steady:3.50877:45",
+          "secs": 39,
+          "attempts": 122,
+          "arrivals": 137,
+          "ok": 122,
+          "rejected": 0,
+          "other": 0,
+          "finalFail": 0,
+          "byStatus": {
+            "200": 122
+          },
+          "rejectKinds": {},
+          "otherKinds": {},
+          "okP95Max": 5569,
+          "rejectP95Max": 0,
+          "readyMsMax": 100,
+          "runtimeLagMsMax": 106,
+          "usageBacklogMax": 5,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "upstreamInFlightMax": 16,
+          "okPerSecAvg": 3.1,
+          "okPerSecMin": 1
+        },
+        {
+          "segment": "steady:26.3158:40",
+          "secs": 32,
+          "attempts": 8193,
+          "arrivals": 882,
+          "ok": 337,
+          "rejected": 7856,
+          "other": 0,
+          "finalFail": 11,
+          "byStatus": {
+            "200": 337,
+            "529": 7856
+          },
+          "rejectKinds": {
+            "overloaded_error": 7856
+          },
+          "otherKinds": {},
+          "okP95Max": 36378,
+          "rejectP95Max": 3026,
+          "readyMsMax": 360,
+          "runtimeLagMsMax": 62,
+          "usageBacklogMax": 4160,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 1,
+          "slowRejectSecs": 1,
+          "usageLagSecs": 12,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": 0.972,
+          "freeWhileWaiting": 0.028,
+          "queuedMax": 200,
+          "upstreamInFlightMax": 40,
+          "okPerSecAvg": 10.5,
+          "okPerSecMin": 4
+        },
+        {
+          "segment": "steady:3.50877:120",
+          "secs": 100,
+          "attempts": 10225,
+          "arrivals": 363,
+          "ok": 713,
+          "rejected": 9512,
+          "other": 0,
+          "finalFail": 170,
+          "byStatus": {
+            "200": 713,
+            "529": 9512
+          },
+          "rejectKinds": {
+            "overloaded_error": 9512
+          },
+          "otherKinds": {},
+          "okP95Max": 35715,
+          "rejectP95Max": 30832,
+          "readyMsMax": 320,
+          "runtimeLagMsMax": 69,
+          "usageBacklogMax": 4160,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 1,
+          "slowRejectSecs": 22,
+          "usageLagSecs": 64,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": 0.981,
+          "freeWhileWaiting": 0.019,
+          "queuedMax": 200,
+          "upstreamInFlightMax": 40,
+          "okPerSecAvg": 7.1,
+          "okPerSecMin": 0
+        },
+        {
+          "segment": "drain",
+          "secs": 7,
+          "attempts": 11,
+          "arrivals": 0,
+          "ok": 11,
+          "rejected": 0,
+          "other": 0,
+          "finalFail": 0,
+          "byStatus": {
+            "200": 11
+          },
+          "rejectKinds": {},
+          "otherKinds": {},
+          "okP95Max": 5338,
+          "rejectP95Max": 0,
+          "readyMsMax": 189,
+          "runtimeLagMsMax": 17,
+          "usageBacklogMax": 245,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "upstreamInFlightMax": 6,
+          "okPerSecAvg": 1.6,
+          "okPerSecMin": 0
+        }
+      ],
+      "cpu": {
+        "valid_samples": 186,
+        "complete": true,
+        "wall_seconds": 218.0,
+        "user_seconds": 44.08000000000001,
+        "system_seconds": 5.550000000000004,
+        "cpu_pct_p50": 12.999999999999545,
+        "cpu_pct_p95": 88.99999999999935,
+        "cpu_pct_max": 110.99999999999888,
+        "rss_mb_start": 42.21875,
+        "rss_mb_peak": 122.09375,
+        "rss_mb_end": 36.671875
+      }
+    },
+    {
+      "case": "storm_5xx",
+      "kind": "overload",
+      "report_sha256": "7d4438eaef48b60cb28558889f57c852db0a69f619a95f60960a4d44ad977dbe",
+      "summary": {
+        "verdict": "PASS",
+        "accounts": 10,
+        "perConcurrency": 4,
+        "perRpm": 0,
+        "globalMax": 1000,
+        "capacity": 40,
+        "rpmLimited": false,
+        "retryMode": "sub2api",
+        "profile": "steady:3.50877:30,steady:3.50877:30,steady:3.50877:60",
+        "accountsUsed": 10,
+        "accountMaxInFlight": 4,
+        "accountsOverConcurrency": 0,
+        "accountsOverRpm": 0,
+        "unfinishedArrivals": 0,
+        "abortedReason": null,
+        "mockLoopLagMaxMs": 253,
+        "accountsSummary": {
+          "total": 10,
+          "enabled": 10,
+          "dispatchable": 10,
+          "inCooldown": 0,
+          "autoDisabled": 0,
+          "inFlightTotal": 0,
+          "globalInFlight": 0,
+          "queuedRequests": 0
+        }
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 35.765625,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 58,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 57.09375,
+          "fd": 103
+        },
+        "end": {
+          "rssMb": 46.328125,
+          "fd": 102,
+          "fdByKind": {
+            "total": 102,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 78,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "segment": "steady:3.50877:30",
+          "secs": 25,
+          "attempts": 76,
+          "arrivals": 90,
+          "ok": 76,
+          "rejected": 0,
+          "other": 0,
+          "finalFail": 0,
+          "byStatus": {
+            "200": 76
+          },
+          "rejectKinds": {},
+          "otherKinds": {},
+          "okP95Max": 5607,
+          "rejectP95Max": 0,
+          "readyMsMax": 169,
+          "runtimeLagMsMax": 40,
+          "usageBacklogMax": 4,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "upstreamInFlightMax": 16,
+          "okPerSecAvg": 3,
+          "okPerSecMin": 1
+        },
+        {
+          "segment": "steady:3.50877:30",
+          "secs": 25,
+          "attempts": 77,
+          "arrivals": 87,
+          "ok": 8,
+          "rejected": 0,
+          "other": 69,
+          "finalFail": 69,
+          "byStatus": {
+            "200": 8,
+            "502": 69
+          },
+          "rejectKinds": {},
+          "otherKinds": {
+            "502": 69
+          },
+          "okP95Max": 5290,
+          "rejectP95Max": 0,
+          "readyMsMax": 160,
+          "runtimeLagMsMax": 75,
+          "usageBacklogMax": 7,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "upstreamInFlightMax": 26,
+          "okPerSecAvg": 0.3,
+          "okPerSecMin": 0
+        },
+        {
+          "segment": "steady:3.50877:60",
+          "secs": 49,
+          "attempts": 197,
+          "arrivals": 176,
+          "ok": 195,
+          "rejected": 0,
+          "other": 2,
+          "finalFail": 2,
+          "byStatus": {
+            "200": 195,
+            "502": 2
+          },
+          "rejectKinds": {},
+          "otherKinds": {
+            "502": 2
+          },
+          "okP95Max": 10985,
+          "rejectP95Max": 0,
+          "readyMsMax": 219,
+          "runtimeLagMsMax": 84,
+          "usageBacklogMax": 10,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "upstreamInFlightMax": 25,
+          "okPerSecAvg": 4,
+          "okPerSecMin": 0
+        },
+        {
+          "segment": "drain",
+          "secs": 8,
+          "attempts": 15,
+          "arrivals": 2,
+          "ok": 15,
+          "rejected": 0,
+          "other": 0,
+          "finalFail": 0,
+          "byStatus": {
+            "200": 15
+          },
+          "rejectKinds": {},
+          "otherKinds": {},
+          "okP95Max": 5357,
+          "rejectP95Max": 0,
+          "readyMsMax": 56,
+          "runtimeLagMsMax": 21,
+          "usageBacklogMax": 1,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "upstreamInFlightMax": 12,
+          "okPerSecAvg": 1.9,
+          "okPerSecMin": 0
+        }
+      ],
+      "cpu": {
+        "valid_samples": 113,
+        "complete": true,
+        "wall_seconds": 131.0,
+        "user_seconds": 8.409999999999997,
+        "system_seconds": 1.5600000000000023,
+        "cpu_pct_p50": 8.99999999999892,
+        "cpu_pct_p95": 11.999999999999744,
+        "cpu_pct_max": 14.000000000000767,
+        "rss_mb_start": 54.0625,
+        "rss_mb_peak": 56.8125,
+        "rss_mb_end": 47.359375
+      }
+    },
+    {
+      "case": "storm_429",
+      "kind": "overload",
+      "report_sha256": "597baaa22069642b45232e429062d282686e45798760b3069961cd66054c4b76",
+      "summary": {
+        "verdict": "PASS",
+        "accounts": 10,
+        "perConcurrency": 4,
+        "perRpm": 0,
+        "globalMax": 1000,
+        "capacity": 40,
+        "rpmLimited": false,
+        "retryMode": "sub2api",
+        "profile": "steady:3.50877:30,steady:3.50877:30,steady:3.50877:60",
+        "accountsUsed": 10,
+        "accountMaxInFlight": 4,
+        "accountsOverConcurrency": 0,
+        "accountsOverRpm": 0,
+        "unfinishedArrivals": 0,
+        "abortedReason": null,
+        "mockLoopLagMaxMs": 253,
+        "accountsSummary": {
+          "total": 10,
+          "enabled": 10,
+          "dispatchable": 10,
+          "inCooldown": 0,
+          "autoDisabled": 0,
+          "inFlightTotal": 0,
+          "globalInFlight": 0,
+          "queuedRequests": 0
+        }
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 34.25,
+          "fd": 70,
+          "fdByKind": {
+            "total": 70,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 46,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 73.03125,
+          "fd": 196
+        },
+        "end": {
+          "rssMb": 38.9375,
+          "fd": 196,
+          "fdByKind": {
+            "total": 196,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 172,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "segment": "steady:3.50877:30",
+          "secs": 25,
+          "attempts": 77,
+          "arrivals": 90,
+          "ok": 77,
+          "rejected": 0,
+          "other": 0,
+          "finalFail": 0,
+          "byStatus": {
+            "200": 77
+          },
+          "rejectKinds": {},
+          "otherKinds": {},
+          "okP95Max": 5650,
+          "rejectP95Max": 0,
+          "readyMsMax": 118,
+          "runtimeLagMsMax": 55,
+          "usageBacklogMax": 3,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "upstreamInFlightMax": 15,
+          "okPerSecAvg": 3.1,
+          "okPerSecMin": 2
+        },
+        {
+          "segment": "steady:3.50877:30",
+          "secs": 25,
+          "attempts": 106,
+          "arrivals": 90,
+          "ok": 9,
+          "rejected": 97,
+          "other": 0,
+          "finalFail": 0,
+          "byStatus": {
+            "200": 9,
+            "429": 97
+          },
+          "rejectKinds": {
+            "rate_limit_error": 97
+          },
+          "otherKinds": {},
+          "okP95Max": 4934,
+          "rejectP95Max": 14396,
+          "readyMsMax": 235,
+          "runtimeLagMsMax": 40,
+          "usageBacklogMax": 12,
+          "stallSecs": 14,
+          "idleWhileWaitingSecs": 5,
+          "slowRejectSecs": 19,
+          "usageLagSecs": 0,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": 0.921,
+          "freeWhileWaiting": 0.079,
+          "queuedMax": 48,
+          "upstreamInFlightMax": 40,
+          "okPerSecAvg": 0.4,
+          "okPerSecMin": 0
+        },
+        {
+          "segment": "steady:3.50877:60",
+          "secs": 50,
+          "attempts": 249,
+          "arrivals": 176,
+          "ok": 249,
+          "rejected": 0,
+          "other": 0,
+          "finalFail": 0,
+          "byStatus": {
+            "200": 249
+          },
+          "rejectKinds": {},
+          "otherKinds": {},
+          "okP95Max": 27037,
+          "rejectP95Max": 0,
+          "readyMsMax": 247,
+          "runtimeLagMsMax": 159,
+          "usageBacklogMax": 31,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": 0.975,
+          "freeWhileWaiting": 0.025,
+          "queuedMax": 65,
+          "upstreamInFlightMax": 40,
+          "okPerSecAvg": 5,
+          "okPerSecMin": 1
+        },
+        {
+          "segment": "drain",
+          "secs": 5,
+          "attempts": 10,
+          "arrivals": 0,
+          "ok": 10,
+          "rejected": 0,
+          "other": 0,
+          "finalFail": 0,
+          "byStatus": {
+            "200": 10
+          },
+          "rejectKinds": {},
+          "otherKinds": {},
+          "okP95Max": 6033,
+          "rejectP95Max": 0,
+          "readyMsMax": 255,
+          "runtimeLagMsMax": 27,
+          "usageBacklogMax": 11,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "upstreamInFlightMax": 8,
+          "okPerSecAvg": 2,
+          "okPerSecMin": 0
+        }
+      ],
+      "cpu": {
+        "valid_samples": 110,
+        "complete": true,
+        "wall_seconds": 132.0,
+        "user_seconds": 11.909999999999997,
+        "system_seconds": 2.020000000000003,
+        "cpu_pct_p50": 8.99999999999963,
+        "cpu_pct_p95": 29.999999999999005,
+        "cpu_pct_max": 38.000000000000256,
+        "rss_mb_start": 44.203125,
+        "rss_mb_peak": 72.875,
+        "rss_mb_end": 36.15625
+      }
+    },
+    {
+      "case": "queue_overflow",
+      "kind": "overload",
+      "report_sha256": "3023aaf17569449f9a5c4a60caf2acfca46cf97c0359a5e9de6a46377fa94c9a",
+      "summary": {
+        "verdict": "PASS",
+        "accounts": 10,
+        "perConcurrency": 4,
+        "perRpm": 0,
+        "globalMax": 1000,
+        "capacity": 40,
+        "rpmLimited": false,
+        "retryMode": "sub2api",
+        "profile": "steady:3.50877:20,steady:52.6316:40,steady:3.50877:60",
+        "accountsUsed": 10,
+        "accountMaxInFlight": 4,
+        "accountsOverConcurrency": 0,
+        "accountsOverRpm": 0,
+        "unfinishedArrivals": 0,
+        "abortedReason": null,
+        "mockLoopLagMaxMs": 253,
+        "accountsSummary": {
+          "total": 10,
+          "enabled": 10,
+          "dispatchable": 10,
+          "inCooldown": 0,
+          "autoDisabled": 0,
+          "inFlightTotal": 0,
+          "globalInFlight": 0,
+          "queuedRequests": 0
+        }
+      },
+      "problems": [],
+      "resources": {
+        "start": {
+          "rssMb": 37.375,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 58,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 140.484375,
+          "fd": 384
+        },
+        "end": {
+          "rssMb": 51.625,
+          "fd": 380,
+          "fdByKind": {
+            "total": 380,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 356,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phases": [
+        {
+          "segment": "steady:3.50877:20",
+          "secs": 17,
+          "attempts": 50,
+          "arrivals": 61,
+          "ok": 50,
+          "rejected": 0,
+          "other": 0,
+          "finalFail": 0,
+          "byStatus": {
+            "200": 50
+          },
+          "rejectKinds": {},
+          "otherKinds": {},
+          "okP95Max": 5563,
+          "rejectP95Max": 0,
+          "readyMsMax": 263,
+          "runtimeLagMsMax": 59,
+          "usageBacklogMax": 3,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": 0.95,
+          "freeWhileWaiting": 0.05,
+          "queuedMax": 1,
+          "upstreamInFlightMax": 38,
+          "okPerSecAvg": 2.9,
+          "okPerSecMin": 3
+        },
+        {
+          "segment": "steady:52.6316:40",
+          "secs": 26,
+          "attempts": 15210,
+          "arrivals": 1556,
+          "ok": 290,
+          "rejected": 14920,
+          "other": 0,
+          "finalFail": 0,
+          "byStatus": {
+            "200": 290,
+            "529": 14920
+          },
+          "rejectKinds": {
+            "overloaded_error": 14920
+          },
+          "otherKinds": {},
+          "okP95Max": 18613,
+          "rejectP95Max": 6763,
+          "readyMsMax": 469,
+          "runtimeLagMsMax": 110,
+          "usageBacklogMax": 4160,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 3,
+          "slowRejectSecs": 14,
+          "usageLagSecs": 19,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": 0.942,
+          "freeWhileWaiting": 0.058,
+          "queuedMax": 8,
+          "upstreamInFlightMax": 40,
+          "okPerSecAvg": 11.2,
+          "okPerSecMin": 6
+        },
+        {
+          "segment": "steady:3.50877:60",
+          "secs": 46,
+          "attempts": 41981,
+          "arrivals": 176,
+          "ok": 485,
+          "rejected": 41496,
+          "other": 0,
+          "finalFail": 1064,
+          "byStatus": {
+            "200": 485,
+            "529": 41496
+          },
+          "rejectKinds": {
+            "overloaded_error": 41496
+          },
+          "otherKinds": {},
+          "okP95Max": 33096,
+          "rejectP95Max": 3233,
+          "readyMsMax": 538,
+          "runtimeLagMsMax": 100,
+          "usageBacklogMax": 4160,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 2,
+          "slowRejectSecs": 11,
+          "usageLagSecs": 46,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": 0.965,
+          "freeWhileWaiting": 0.035,
+          "queuedMax": 8,
+          "upstreamInFlightMax": 40,
+          "okPerSecAvg": 10.5,
+          "okPerSecMin": 4
+        },
+        {
+          "segment": "drain",
+          "secs": 8,
+          "attempts": 50,
+          "arrivals": 0,
+          "ok": 45,
+          "rejected": 5,
+          "other": 0,
+          "finalFail": 0,
+          "byStatus": {
+            "200": 45,
+            "529": 5
+          },
+          "rejectKinds": {
+            "overloaded_error": 5
+          },
+          "otherKinds": {},
+          "okP95Max": 8280,
+          "rejectP95Max": 22,
+          "readyMsMax": 72,
+          "runtimeLagMsMax": 23,
+          "usageBacklogMax": 4011,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 8,
+          "notReadySecs": 0,
+          "slotUseWhileWaiting": 1,
+          "freeWhileWaiting": 0,
+          "queuedMax": 1,
+          "upstreamInFlightMax": 40,
+          "okPerSecAvg": 5.6,
+          "okPerSecMin": 0
+        }
+      ],
+      "cpu": {
+        "valid_samples": 104,
+        "complete": true,
+        "wall_seconds": 133.0,
+        "user_seconds": 70.64999999999998,
+        "system_seconds": 6.310000000000002,
+        "cpu_pct_p50": 49.99999999999858,
+        "cpu_pct_p95": 194.99999999999957,
+        "cpu_pct_max": 239.0000000000022,
+        "rss_mb_start": 37.5625,
+        "rss_mb_peak": 140.3125,
+        "rss_mb_end": 50.921875
+      }
+    }
+  ],
+  "not_collected_by_quick": [
+    "TTFB p50/p95/p99",
+    "total_latency_p99",
+    "first_thinking_latency",
+    "first_text_latency",
+    "request_id_error_id_samples"
+  ],
+  "limits": [
+    "mock_upstream_only",
+    "quick_is_not_defaults_or_full",
+    "overload_resources_not_hard_verdict",
+    "only_heterogeneous_accounts_has_quick_fd_rss_recovery_gate"
+  ]
+}

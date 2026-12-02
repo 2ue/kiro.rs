@@ -1,7 +1,13 @@
 pub(crate) mod cache;
+pub(crate) mod debug;
+pub(crate) mod errors;
 pub(crate) mod facts;
 pub(crate) mod models;
 pub(crate) mod platform;
 pub(crate) mod pricing;
 pub(crate) mod projection;
+pub(crate) mod response;
+pub(crate) mod sse;
+pub(crate) mod stream;
+pub(crate) mod upstream_usage;
 pub(crate) mod usage;

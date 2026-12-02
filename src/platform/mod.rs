@@ -1,6 +1,11 @@
 pub(crate) mod claude;
+pub(crate) mod debug;
+pub(crate) mod errors;
 pub(crate) mod facts;
 pub(crate) mod pricing;
+pub(crate) mod response;
+pub(crate) mod stream;
+pub(crate) mod usage;
 
 use std::any::Any;
 
@@ -20,6 +25,19 @@ pub trait PlatformAdapter: Send + Sync + 'static {
     fn model_rules(&self) -> &'static dyn PlatformModelRules;
     fn shaping_inputs(&self) -> &'static dyn ShapingInputs;
     fn usage_capabilities(&self) -> UsageCapabilities;
+    fn response_model_rewriter(&self) -> &'static dyn response::ResponseModelRewriter;
+    fn early_commit_protocol(&self) -> &'static dyn response::EarlyCommitProtocol;
+    fn stream_semantics(&self) -> &'static dyn stream::StreamSemantics;
+    fn usage_codec(&self) -> &'static dyn usage::UsageCodec;
+    fn debug_summarizer(&self) -> &'static dyn debug::DebugSummarizer;
+    fn error_classifier(&self) -> &'static dyn errors::UpstreamErrorClassifier;
+    fn error_renderer(&self) -> &'static dyn errors::DownstreamErrorRenderer;
+    fn history_sanitizer(
+        &self,
+        known_tool_names: Vec<String>,
+        request_id: Option<String>,
+        error_id: Option<String>,
+    ) -> Box<dyn stream::StreamTransform>;
 }
 
 pub trait PlatformModelRules: Send + Sync {

@@ -1,0 +1,29 @@
+{
+  "legacy": {
+    "real": 1.39,
+    "user": 0.99,
+    "sys": 0.03,
+    "input_sha256": "494ce3ca12f40b7c6f52db4a4b7a520a39d2944bd3f8a6b9314a6886c6b252a3",
+    "batches": 128,
+    "events": 16896,
+    "output_bytes": 2305024,
+    "capture_output_tokens": 38912,
+    "log": "/tmp/platform-refactor-r4-o6-cpu-legacy.log",
+    "log_sha256": "a17ced6a679642eaa6956d38e8563f9c2034208ee9a0ed8bcddf48461f0963a3"
+  },
+  "current": {
+    "real": 0.89,
+    "user": 0.73,
+    "sys": 0.0,
+    "input_sha256": "494ce3ca12f40b7c6f52db4a4b7a520a39d2944bd3f8a6b9314a6886c6b252a3",
+    "batches": 128,
+    "events": 16896,
+    "output_bytes": 2305024,
+    "capture_output_tokens": 38912,
+    "log": "/tmp/platform-refactor-r4-o6-cpu-current.log",
+    "log_sha256": "bc8ea2f6066af241367640920c44b9fdacfc031e05658ac85171829286171dda"
+  },
+  "cpu_reduction_fraction": 0.28431372549019607,
+  "scope": "processing_chain_without_final_yield_guard",
+  "limitations": "debug_build_single_short_run_under_variable_host_load_not_end_to_end"
+}
