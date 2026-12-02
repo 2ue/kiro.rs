@@ -1,0 +1,33 @@
+{
+  "passed": true,
+  "pageErrors": [],
+  "checks": [
+    "open sends no push request",
+    "cancel sends no accounts",
+    "editable count and invalid count blocked",
+    "confirm uses count and parameters",
+    "reload remembers settings",
+    "increase from 3 to 25 uses full candidates",
+    "25 accounts split 20/5 with continuous progress",
+    "manual selected account unaffected",
+    "mobile no overflow"
+  ],
+  "pushes": [
+    {
+      "count": 3,
+      "parallelByProxy": false
+    },
+    {
+      "count": 20,
+      "parallelByProxy": false
+    },
+    {
+      "count": 5,
+      "parallelByProxy": false
+    },
+    {
+      "count": 1,
+      "parallelByProxy": false
+    }
+  ]
+}
