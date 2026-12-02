@@ -31,3 +31,7 @@
 - [main 浏览器记录](../../../../../feature/evidence/external-pool-account-browser-20261202/main-browser.json)、[forced-main 浏览器记录](../../../../../feature/evidence/external-pool-account-browser-20261202/forced-browser.json)。
 
 本轮不涉及 Rust 代码或后端 API 变动，未重跑 Rust/真实上游/负载测试。
+
+## 2026-12-02 省略模型列表热修复
+
+生产反馈 `/ui/external-pools` 报 `supportedModels is not iterable`。后端空数组省略字段，前端必填类型和无条件展开不符合响应；已在 main、forced-main 将类型改可选，搜索、模型筛选和候选列表以空数组回退。两分支构建、108 项前端测试与省略字段的浏览器回归通过。[验证证据](../../../../../feature/evidence/external-pool-optional-models-20261202/README.md)。
