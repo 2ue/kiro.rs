@@ -1,0 +1,76 @@
+{
+  "passed": true,
+  "errors": [],
+  "checks": [
+    "independent config route",
+    "cards/list",
+    "combination search",
+    "date/status sort",
+    "pagination and page selection",
+    "partial batch failure and retry without replaying successes",
+    "desktop/mobile no overflow",
+    "config save preserves all fields",
+    "enable/auth/runtime filters",
+    "batch model partial failure retry",
+    "delete last page clamps to valid page",
+    "runtime failure remains unknown"
+  ],
+  "mutationCalls": [
+    {
+      "path": "/external-pools/25/enabled",
+      "method": "POST"
+    },
+    {
+      "path": "/external-pools/24/enabled",
+      "method": "POST"
+    },
+    {
+      "path": "/external-pools/24/enabled",
+      "method": "POST"
+    },
+    {
+      "path": "/external-pools/2",
+      "method": "PUT"
+    },
+    {
+      "path": "/external-pools/3",
+      "method": "PUT"
+    },
+    {
+      "path": "/external-pools/3",
+      "method": "PUT"
+    },
+    {
+      "path": "/external-pools/11",
+      "method": "DELETE"
+    },
+    {
+      "path": "/external-pools/16",
+      "method": "DELETE"
+    },
+    {
+      "path": "/external-pools/21",
+      "method": "DELETE"
+    },
+    {
+      "path": "/external-pools/24",
+      "method": "DELETE"
+    },
+    {
+      "path": "/external-pools/25",
+      "method": "DELETE"
+    },
+    {
+      "path": "/config/runtime",
+      "method": "PUT"
+    }
+  ],
+  "date": "2026-12-02",
+  "branch": "forced-main",
+  "baseCommit": "804e66a015e3c740bec6c5541b1ba65f76766162",
+  "source": "local production UI + intercepted fake admin APIs",
+  "viewportWidths": [
+    1440,
+    390
+  ]
+}

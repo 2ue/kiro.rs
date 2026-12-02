@@ -41,7 +41,7 @@ import { PUBLIC_STATUS_TABS } from './public-pool-model'
 const REFRESH_INTERVAL_MS = 10_000
 
 /** Downstream agents should not learn that external pools exist. */
-const HIDDEN_NAV_KEYS: ReadonlySet<PageKey> = new Set<PageKey>(['external', 'externalPoolRisk'])
+const HIDDEN_NAV_KEYS: ReadonlySet<PageKey> = new Set<PageKey>(['external', 'externalConfig', 'externalPoolRisk'])
 
 const LOAD_BALANCING_LABELS: Record<string, string> = {
   priority: '优先级',

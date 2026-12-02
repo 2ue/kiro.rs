@@ -1,0 +1,11 @@
+{
+  "previewPorts": [
+    19047,
+    19048
+  ],
+  "previewStopped": true,
+  "browserClosed": true,
+  "ownedRawDirectoryRemoved": true,
+  "scopedCargoTargetRemoved": true,
+  "sharedCacheAndOtherSessions": "preserved"
+}

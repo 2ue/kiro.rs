@@ -1,0 +1,10 @@
+dist/assets/inventory-group-picker-B8rclUlH.js       70.79 kB │ gzip:  23.27 kB
+dist/assets/runtime-page-CC5pBa1I.js                 90.11 kB │ gzip:  31.38 kB
+dist/assets/usage-helpers-CtdeqqEj.js               142.97 kB │ gzip:  38.03 kB
+dist/assets/index-BnlCe6xV.js                       817.67 kB │ gzip: 258.59 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 24.51s

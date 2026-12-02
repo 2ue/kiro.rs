@@ -2,6 +2,10 @@
 
 ## Done
 
+- [库存快捷推送与推送进度](topics/inventory-quick-push.md)：2026-12-02 main、forced-main 完成默认 200、数量与参数记忆、逐账号进度、默认串行与可选按代理并发。前端构建、107 项测试、mock 浏览器和定向 Rust 调度测试通过；完整 Cargo 验证受磁盘门槛阻塞，未提交/推送。
+
+- [外部池账号展示与独立配置](topics/external-pool-account-browser.md)：2026-12-02 在 main、forced-main 完成本地实现；独立策略页、卡片/列表、组合筛选、九种排序和批量操作，两分支构建、103 项前端测试、mock 浏览器验证通过，未提交/推送。
+
 - Confirmed current usage records UI sends only generic `q` plus exact `model`, `endpoint`, `conversationId`, route, status, source, stream, and cache-read filters.
 - Confirmed PgSQL generic `q` search includes `data::text ILIKE '%q%'`, which can scan large JSON payloads even when the user searches a request id.
 - Confirmed Redis paged query scans cached records in batches and falls back to PgSQL after a scan limit, so selective filters can be slow despite pagination.

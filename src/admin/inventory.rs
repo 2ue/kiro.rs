@@ -6,8 +6,8 @@
 //! successful push the inventory row keeps no secrets, only the id of the pool account, so a
 //! refresh token is never held (and refreshed) in two places.
 
-use std::collections::HashSet;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, LazyLock, Weak};
 use std::time::Duration as StdDuration;
 
 use chrono::{DateTime, Utc};
@@ -16,6 +16,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::error::AdminServiceError;
+use super::inventory_push_queue::{ProxyLane, run_proxy_queues};
 use super::service::{
     AdminService, balance_response_from_usage_public, credential_health_status_public,
     subscription_filter_key_public, subscription_key_public,
@@ -42,6 +43,36 @@ const MAX_PAGE_SIZE: usize = 1000;
 const MAX_SELECT_ALL: usize = 5000;
 /// A `pushing` row older than this was left by a crash and is reconciled at startup.
 const STALE_PUSH_SECS: i64 = 300;
+const PUSH_PROXY_CONCURRENCY: usize = 8;
+static PUSH_PROXY_LANES: LazyLock<
+    parking_lot::Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
+> = LazyLock::new(Default::default);
+
+fn push_proxy_lane(key: &str) -> ProxyLane {
+    let mut lanes = PUSH_PROXY_LANES.lock();
+    lanes.retain(|_, lane| lane.strong_count() > 0);
+    if let Some(lane) = lanes.get(key).and_then(Weak::upgrade) {
+        return lane;
+    }
+    let lane = Arc::default();
+    lanes.insert(key.to_owned(), Arc::downgrade(&lane));
+    lane
+}
+
+fn push_proxy_key(proxy: Option<&crate::http_client::ProxyConfig>) -> String {
+    let Some(proxy) = proxy else {
+        return "direct".to_string();
+    };
+    // Resource and inline definitions of the same endpoint must share one lane.
+    let identity = url::Url::parse(&proxy.url)
+        .map(|mut value| {
+            let _ = value.set_username("");
+            let _ = value.set_password(None);
+            value.to_string()
+        })
+        .unwrap_or_else(|_| proxy.url.trim().to_string());
+    sha256_hex(&identity)
+}
 
 fn sha256_hex(input: &str) -> String {
     let mut hasher = Sha256::new();
@@ -128,6 +159,8 @@ pub struct InventoryProgress {
     pub skipped: usize,
     pub failed: usize,
     pub current_index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_count: Option<usize>,
     pub phase: &'static str,
 }
 
@@ -145,6 +178,7 @@ fn import_progress(
         skipped,
         failed: items.len() - success - skipped,
         current_index,
+        active_count: None,
         phase: "importing",
     }
 }
@@ -163,6 +197,7 @@ fn push_progress(
         skipped,
         failed: items.len() - success - skipped,
         current_index,
+        active_count: None,
         phase: "pushing",
     }
 }
@@ -182,6 +217,7 @@ fn move_progress(
         skipped,
         failed: items.len() - success - skipped,
         current_index,
+        active_count: None,
         phase,
     }
 }
@@ -653,6 +689,8 @@ pub struct InventoryPushRequest {
     /// back; the push defaults only fill what they did not have.
     #[serde(default = "default_true")]
     pub restore_origin_settings: bool,
+    #[serde(default)]
+    pub parallel_by_proxy: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1775,92 +1813,90 @@ impl AdminService {
                 .filter(|id| seen.insert(*id))
                 .collect()
         };
-        let ids = dedup(req.ids);
+        let ids = dedup(req.ids.clone());
         let total = ids.len();
-        let mut items = Vec::with_capacity(total);
+        let mut initial_progress = push_progress(&[], total, None);
+        initial_progress.active_count = Some(0);
+        report(initial_progress);
+        let progress_state = parking_lot::Mutex::new((
+            Vec::<InventoryActionItem>::with_capacity(total),
+            std::collections::BTreeSet::new(),
+        ));
+        let progress = |item: Option<InventoryActionItem>, index: usize, starting: bool| {
+            let mut state = progress_state.lock();
+            if starting {
+                state.1.insert(index + 1);
+            } else {
+                state.1.remove(&(index + 1));
+                if let Some(item) = item {
+                    state.0.push(item);
+                }
+            }
+            let mut event = push_progress(&state.0, total, state.1.first().copied());
+            event.active_count = Some(state.1.len());
+            report(event);
+        };
+        let mut jobs = Vec::with_capacity(total);
         for (index, id) in ids.into_iter().enumerate() {
-            report(push_progress(&items, total, Some(index + 1)));
-            let row = match store.begin_push(id).await {
-                Ok(Some(row)) => row,
-                Ok(None) => {
-                    items.push(InventoryActionItem {
-                        id,
-                        ok: false,
-                        credential_id: None,
-                        message: Some("账号不在库存中，或已推送、正在推送".to_string()),
-                        deferred: false,
-                    });
-                    report(push_progress(&items, total, Some(index + 1)));
-                    continue;
-                }
-                Err(err) => {
-                    items.push(InventoryActionItem {
-                        id,
-                        ok: false,
-                        credential_id: None,
-                        message: Some(err.to_string()),
-                        deferred: false,
-                    });
-                    report(push_progress(&items, total, Some(index + 1)));
-                    continue;
-                }
-            };
-            let outcome = async {
-                let mut credential = credential_from_row(&row)?;
-                // Keep a bound proxy resource only while it still exists and is enabled.
-                if let Some(resource_id) = credential.proxy_resource_id
-                    && !manager.proxy_resource_enabled(resource_id)
-                {
-                    credential.proxy_resource_id = None;
-                }
-                let mut request: AddCredentialRequest =
-                    serde_json::from_value(credential_json(&credential)?).map_err(|e| {
-                        AdminServiceError::InternalError(format!("转换库存账号失败: {e}"))
-                    })?;
-                request.disabled = None;
-                let round_robin = rotation.get(index % rotation.len().max(1)).copied();
-                let mut request = super::service::apply_batch_import_defaults_public(
-                    request,
-                    &req.defaults,
-                    round_robin,
-                );
-                if req.restore_origin_settings
-                    && let Some(origin) = OriginSnapshot::of_row(&row)
-                {
-                    origin.restore_settings(&mut request);
-                }
-                self.add_credential_for_inventory(request, req.auto_discover_supported_models)
+            let prepared = async {
+                let row = store
+                    .get(id)
                     .await
+                    .map_err(|error| AdminServiceError::InternalError(error.to_string()))?
+                    .ok_or_else(|| {
+                        AdminServiceError::InvalidCredential("库存账号不存在".to_string())
+                    })?;
+                let request = self.inventory_push_request(&row, &req, &rotation, index)?;
+                let credentials = self.inventory_credential_from_request(request.clone())?;
+                let proxy = manager
+                    .inventory_push_proxy(credentials)
+                    .map_err(|error| AdminServiceError::InvalidCredential(error.to_string()))?;
+                Ok::<_, AdminServiceError>(push_proxy_key(proxy.as_ref()))
             }
             .await;
-            match outcome {
-                Ok(credential_id) => {
-                    let persisted = store.finish_push(id, credential_id).await;
-                    items.push(InventoryActionItem {
-                        id,
-                        ok: persisted.is_ok(),
-                        credential_id: Some(credential_id),
-                        message: persisted.err().map(|error| {
-                            format!("账号已入池，库存状态更新失败，等待恢复: {error}")
-                        }),
-                        deferred: false,
-                    });
-                }
-                Err(err) => {
-                    let message = err.to_string();
-                    let _ = store.abort_push(id, &format!("推送失败: {message}")).await;
-                    items.push(InventoryActionItem {
+            let key = prepared
+                .as_ref()
+                .cloned()
+                .unwrap_or_else(|_| "invalid".to_string());
+            let lane = push_proxy_lane(&key);
+            jobs.push((key, (index, id, prepared, lane)));
+        }
+        let concurrency = if req.parallel_by_proxy {
+            PUSH_PROXY_CONCURRENCY
+        } else {
+            1
+        };
+        let mut ordered = run_proxy_queues(jobs, concurrency, |(index, id, prepared, lane)| {
+            let store = &store;
+            let progress = &progress;
+            let req = &req;
+            let rotation = &rotation;
+            async move {
+                let _lane = lane.lock().await;
+                progress(None, index, true);
+                let item = match prepared {
+                    Ok(key) => {
+                        self.push_inventory_account(store, id, index, req, rotation, key)
+                            .await
+                    }
+                    Err(error) => InventoryActionItem {
                         id,
                         ok: false,
                         credential_id: None,
-                        message: Some(message),
+                        message: Some(error.to_string()),
                         deferred: false,
-                    });
-                }
+                    },
+                };
+                progress(Some(item.clone()), index, false);
+                (index, item)
             }
-            report(push_progress(&items, total, Some(index + 1)));
-        }
-        report(push_progress(&items, total, None));
+        })
+        .await;
+        ordered.sort_by_key(|(index, _)| *index);
+        let items: Vec<_> = ordered.into_iter().map(|(_, item)| item).collect();
+        let mut final_progress = push_progress(&items, total, None);
+        final_progress.active_count = Some(0);
+        report(final_progress);
         self.audit(
             "inventory_push",
             "credential_inventory",
@@ -1870,6 +1906,97 @@ impl AdminService {
             json!({ "pushed": items.iter().filter(|i| i.ok).map(|i| json!({ "inventoryId": i.id, "credentialId": i.credential_id })).collect::<Vec<_>>() }),
         );
         Ok(InventoryActionResponse::from_items(items))
+    }
+
+    fn inventory_push_request(
+        &self,
+        row: &InventoryRow,
+        req: &InventoryPushRequest,
+        rotation: &[u64],
+        index: usize,
+    ) -> Result<AddCredentialRequest, AdminServiceError> {
+        let mut credential = credential_from_row(row)?;
+        if let Some(resource_id) = credential.proxy_resource_id
+            && !self
+                .inventory_token_manager()
+                .proxy_resource_enabled(resource_id)
+        {
+            credential.proxy_resource_id = None;
+        }
+        let mut request: AddCredentialRequest =
+            serde_json::from_value(credential_json(&credential)?).map_err(|error| {
+                AdminServiceError::InternalError(format!("转换库存账号失败: {error}"))
+            })?;
+        request.disabled = None;
+        let mut request = super::service::apply_batch_import_defaults_public(
+            request,
+            &req.defaults,
+            rotation.get(index % rotation.len().max(1)).copied(),
+        );
+        if req.restore_origin_settings
+            && let Some(origin) = OriginSnapshot::of_row(row)
+        {
+            origin.restore_settings(&mut request);
+        }
+        Ok(request)
+    }
+
+    async fn push_inventory_account(
+        &self,
+        store: &InventoryStore,
+        id: u64,
+        index: usize,
+        req: &InventoryPushRequest,
+        rotation: &[u64],
+        proxy_key: String,
+    ) -> InventoryActionItem {
+        let failed = |message: String| InventoryActionItem {
+            id,
+            ok: false,
+            credential_id: None,
+            message: Some(message),
+            deferred: false,
+        };
+        let row = match store.begin_push(id).await {
+            Ok(Some(row)) => row,
+            Ok(None) => return failed("账号不在库存中，或已推送、正在推送".to_string()),
+            Err(error) => return failed(error.to_string()),
+        };
+        let outcome = async {
+            let request = self.inventory_push_request(&row, req, rotation, index)?;
+            let prepared = self.inventory_credential_from_request(request.clone())?;
+            let proxy = self
+                .inventory_token_manager()
+                .inventory_push_proxy(prepared)
+                .map_err(|error| AdminServiceError::InvalidCredential(error.to_string()))?;
+            if push_proxy_key(proxy.as_ref()) != proxy_key {
+                return Err(AdminServiceError::Conflict(
+                    "代理配置已变化，请重新推送".to_string(),
+                ));
+            }
+            self.add_credential_for_inventory(request, req.auto_discover_supported_models)
+                .await
+        }
+        .await;
+        match outcome {
+            Ok(credential_id) => {
+                let persisted = store.finish_push(id, credential_id).await;
+                InventoryActionItem {
+                    id,
+                    ok: persisted.is_ok(),
+                    credential_id: Some(credential_id),
+                    message: persisted
+                        .err()
+                        .map(|error| format!("账号已入池，库存状态更新失败，等待恢复: {error}")),
+                    deferred: false,
+                }
+            }
+            Err(error) => {
+                let message = error.to_string();
+                let _ = store.abort_push(id, &format!("推送失败: {message}")).await;
+                failed(message)
+            }
+        }
     }
 
     /// Finishes pushes cut short by a crash: a row left in `pushing` is marked pushed when the pool
@@ -3313,6 +3440,31 @@ pub(super) mod http {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inventory_push_defaults_to_serial_and_accepts_proxy_parallel_option() {
+        let serial: InventoryPushRequest = serde_json::from_value(json!({"ids": [1, 2]})).unwrap();
+        assert!(!serial.parallel_by_proxy);
+        let parallel: InventoryPushRequest =
+            serde_json::from_value(json!({"ids": [1, 2], "parallelByProxy": true})).unwrap();
+        assert!(parallel.parallel_by_proxy);
+    }
+
+    #[test]
+    fn equivalent_proxy_addresses_and_credentials_share_the_same_lane() {
+        use crate::http_client::ProxyConfig;
+        let inline = ProxyConfig::new("http://user:password@proxy.example:8080");
+        let resource = ProxyConfig::new("http://proxy.example:8080/").with_auth("other", "secret");
+        assert_eq!(
+            push_proxy_key(Some(&inline)),
+            push_proxy_key(Some(&resource))
+        );
+        let one = push_proxy_lane(&push_proxy_key(Some(&inline)));
+        let two = push_proxy_lane(&push_proxy_key(Some(&resource)));
+        assert!(Arc::ptr_eq(&one, &two));
+        assert!(!Arc::ptr_eq(&one, &push_proxy_lane("direct")));
+        assert_eq!(push_proxy_key(None), "direct");
+    }
 
     fn credential(email: Option<&str>, refresh: Option<&str>) -> KiroCredentials {
         KiroCredentials {

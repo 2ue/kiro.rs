@@ -51,3 +51,19 @@ test('push progress continues across batches without hiding failed accounts', ()
   assert.equal(finished.currentIndex, null)
   assert.equal(finished.success + finished.skipped + finished.failed, finished.completed)
 })
+
+test('parallel push progress preserves active accounts across batches and clears them on completion', () => {
+  const previous = { completed: 20, success: 19, skipped: 0, failed: 1 }
+  const combined = combineInventoryPushProgress(25, previous, {
+    total: 5, completed: 1, success: 1, skipped: 0, failed: 0, currentIndex: 4, activeCount: 2, phase: 'pushing',
+  })
+  assert.equal(combined.completed, 21)
+  assert.equal(combined.currentIndex, 24)
+  assert.equal(combined.activeCount, 2)
+  const finished = combineInventoryPushProgress(25, previous, {
+    total: 5, completed: 5, success: 5, skipped: 0, failed: 0, currentIndex: null, activeCount: 0, phase: 'pushing',
+  })
+  assert.equal(finished.completed, 25)
+  assert.equal(finished.currentIndex, null)
+  assert.equal(finished.activeCount, 0)
+})

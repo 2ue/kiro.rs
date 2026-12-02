@@ -1,0 +1,10 @@
+{
+  "src/admin/inventory.rs": "33d45ce065efeb4a432ded7e683080a805d0b6455892f728e9129ed247ecdd46",
+  "src/admin/inventory_push_queue.rs": "107bb8207e732ee3bd0d8186e1ad32191989519cbeefc1d6e5b3fbcab10743ea",
+  "src/admin/mod.rs": "d4154bb94fc3c2cd35eacf5abe9bf23966047b821f1bdbcce7c515d93447bf9e",
+  "src/kiro/token_manager/manager.rs": "531150038ba1502325e9eeafb5de6f403937fb6bd4c6b4b9f138b61f20cac3e8",
+  "ui/src/features/inventory/inventory-dialogs.tsx": "af6de362e7cf997f3c4f6e87e6a1ef0076f3b44db3b56df63762d4746dc759a6",
+  "ui/src/features/inventory/inventory-progress.tsx": "609ebcd5473f06e1c5d500e9779d64c7a734782cf1a705eec0285cb6585b3a70",
+  "ui/src/lib/inventory-progress.ts": "e10d6193f4eee8805393a2e3b660548c5e561c9608d064711554cb8f9f710a1f",
+  "ui/tests/inventory-progress.test.ts": "91c5295906136ef49b9720f81d68d453e931eb916b593e87ba2b281e4ec0a3f4"
+}

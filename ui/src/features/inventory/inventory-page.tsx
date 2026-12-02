@@ -15,6 +15,7 @@ import {
   RefreshCw,
   Router,
   Search,
+  Settings2,
   Send,
   Trash2,
   Upload,
@@ -73,6 +74,8 @@ import {
   disabledReasonLabel,
   quotaBarModel,
 } from '@/features/credentials/credential-utils'
+import { initialParameterDefaults } from '@/features/credentials/credential-dialogs'
+import { DEFAULT_QUICK_PUSH_COUNT, MAX_QUICK_PUSH_COUNT, loadPushPreferences, pushPreferenceSummary, quickPushIds, quickPushQuery, savePushPreferences, type InventoryPushPreferences } from './inventory-push-preferences'
 import { useInventoryBatch, type InventoryBatchKind, type InventoryBatchState } from './inventory-batch'
 import {
   InventoryEditModal,
@@ -303,6 +306,7 @@ function InventoryCard({ item, selected, busy, onToggle, onEdit, onCheck, onTest
 interface InventoryTarget {
   ids: number[]
   items: InventoryItem[]
+  autoStart?: boolean
 }
 
 const SUBSCRIPTION_LABEL: Record<string, string> = Object.fromEntries([
@@ -381,6 +385,11 @@ export function InventoryPage() {
   const [busy, setBusy] = useState<Map<number, CardBusy>>(new Map())
   const [importOpen, setImportOpen] = useState(false)
   const [pushTarget, setPushTarget] = useState<InventoryTarget | null>(null)
+  const [pushPreferences, setPushPreferences] = useState(() => loadPushPreferences(initialParameterDefaults()))
+  const [quickCount, setQuickCount] = useState(() => String(pushPreferences.count))
+  const [selectingQuick, setSelectingQuick] = useState(false)
+  const quickLock = useRef(false)
+  const quickScope = useRef('')
   const [groupTarget, setGroupTarget] = useState<number[] | null>(null)
   const [proxyTarget, setProxyTarget] = useState<number[] | null>(null)
   const [editing, setEditing] = useState<InventoryItem | null>(null)
@@ -405,6 +414,7 @@ export function InventoryPage() {
   }), [statusFilter, query, groupFilter, originFilter, subscriptionFilter, quotaFilter, proxyFilter, authFilter])
   const sortQuery = useMemo(() => (sort === '__default__' ? {} : { sort, order }), [sort, order])
   const listQuery = useMemo(() => ({ page, limit: pageSize, ...filter, ...sortQuery }), [page, pageSize, filter, sortQuery])
+  quickScope.current = JSON.stringify({ ...filter, ...sortQuery, queryText })
   const inventory = useInventory(listQuery)
   const remove = useDeleteInventory()
   const testModelOptions = useMemo(() => buildTestModelOptions(modelCapabilities.data?.models), [modelCapabilities.data?.models])
@@ -472,6 +482,34 @@ export function InventoryPage() {
     } finally {
       setSelectingAll(false)
     }
+  }
+
+  const rememberPushPreferences = (value: InventoryPushPreferences) => {
+    setPushPreferences(value)
+    const saved = savePushPreferences(value)
+    if (!saved) toast.warning('浏览器未能记住参数，本次推送仍按当前参数执行')
+    return saved
+  }
+  const updateQuickCount = (value: string) => {
+    setQuickCount(value)
+    const count = Number(value)
+    if (Number.isInteger(count) && count >= 1 && count <= MAX_QUICK_PUSH_COUNT) rememberPushPreferences({ ...pushPreferences, count })
+  }
+  const quickCountValue = Number(quickCount)
+  const validQuickCount = Number.isInteger(quickCountValue) && quickCountValue >= 1 && quickCountValue <= MAX_QUICK_PUSH_COUNT
+  const prepareQuickPush = async (autoStart: boolean) => {
+    if (quickLock.current || pushTarget || batch.state?.running || !validQuickCount) return
+    quickLock.current = true
+    setSelectingQuick(true)
+    const scope = quickScope.current
+    try {
+      const response = await getInventoryIds(quickPushQuery(filter, sortQuery))
+      if (scope !== quickScope.current) { toast.warning('筛选条件已变化，请重新快捷推送'); return }
+      const ids = quickPushIds(response, quickCountValue)
+      if (!ids.length && autoStart) { toast.info('当前筛选下没有可推送的在库账号，失效账号可手动选择后推送'); return }
+      setPushTarget({ ids, items: items.filter(item => ids.includes(item.id)), autoStart })
+    } catch (error) { toast.error(`读取待推送账号失败：${extractErrorMessage(error)}`) }
+    finally { quickLock.current = false; setSelectingQuick(false) }
   }
 
   const checkOne = async (item: InventoryItem) => {
@@ -553,7 +591,7 @@ export function InventoryPage() {
 
   const meta = pageMeta.inventory
   if (inventory.isLoading && !inventory.data) return <LoadingState text="加载库存..." />
-  if (inventory.error) return <ErrorState message={extractErrorMessage(inventory.error)} />
+  if (inventory.error && !inventory.data) return <ErrorState message={extractErrorMessage(inventory.error)} />
 
   const tierLine = (summary?.bySubscription ?? [])
     .map((tier) => `${SUBSCRIPTION_LABEL[tier.key] ?? tier.key} ${tier.accounts}`)
@@ -576,7 +614,9 @@ export function InventoryPage() {
         }
       />
 
-      <StatGrid>
+      {inventory.error && <Callout tone="warning">库存刷新失败，正在显示上次数据。当前推送任务继续执行，可稍后刷新核对。</Callout>}
+
+      <StatGrid min="8rem">
         <StatCard
           title="在库"
           value={counts?.stored ?? 0}
@@ -599,10 +639,26 @@ export function InventoryPage() {
         <StatCard title="失效" value={counts?.invalid ?? 0} desc="refreshToken 被拒，已停止续期" tone="error" />
       </StatGrid>
 
+      <SectionCard title="快捷补充号池" description="按当前筛选与排序，从在库账号取前 N 个；已入池和失效账号不参与快捷选择。">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-1.5 text-xs text-muted-foreground">
+            <p className="break-words"><span className="font-medium text-foreground">上次推送参数：</span>{pushPreferenceSummary(pushPreferences)}</p>
+            <p>数量和参数记在当前浏览器；“修改参数”可调整本次推送设置。</p>
+          </div>
+          <div className="flex max-w-full flex-wrap items-end gap-2">
+            <label className="space-y-1 text-xs text-muted-foreground"><span>每次推送数量</span><Input aria-label="快捷推送数量" type="number" min={1} max={MAX_QUICK_PUSH_COUNT} value={quickCount} onChange={event => updateQuickCount(event.target.value)} onBlur={() => { if (!validQuickCount) setQuickCount(String(pushPreferences.count || DEFAULT_QUICK_PUSH_COUNT)) }} className="h-9 w-24" /></label>
+            <Button variant="outline" size="sm" onClick={() => void prepareQuickPush(false)} disabled={selectingQuick || Boolean(pushTarget) || batch.state?.running || !validQuickCount || queryText.trim() !== query}><Settings2 />修改参数</Button>
+            <Button size="sm" onClick={() => void prepareQuickPush(true)} disabled={selectingQuick || Boolean(pushTarget) || batch.state?.running || !validQuickCount || inventory.isPlaceholderData || queryText.trim() !== query}>
+              {selectingQuick ? <Spinner size="sm" /> : <Send />}{selectingQuick ? '读取候选…' : `快捷推送 ${validQuickCount ? quickCountValue : ''} 个`}
+            </Button>
+          </div>
+        </div>
+      </SectionCard>
+
       <SectionCard
         className="overflow-visible"
-        title="库存账号"
-        description={`共 ${inventory.data?.total ?? 0} 个`}
+        title="未推送账号"
+        description={`共 ${inventory.data?.total ?? 0} 个在库、失效或推送中的账号；已入池账号在号池查看，不混入此列表。`}
       >
         <div className="z-20 -mx-4 -mt-1 border-b bg-card px-4 pb-3 pt-1 lg:sticky lg:top-[var(--header-h)]">
           <div className="flex flex-wrap items-center gap-2">
@@ -728,7 +784,7 @@ export function InventoryPage() {
             </div>
             {target.ids.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
-                <Button size="xs" onClick={() => setPushTarget(target)}><Send />推送到账号池</Button>
+                <Button size="xs" disabled={selectingQuick || batch.state?.running} onClick={() => setPushTarget(target)}><Send />推送已选（{target.ids.length}）</Button>
                 <Button variant="outline" size="xs" onClick={() => runBatch('check')} disabled={batch.state?.running}><Wallet />查询额度</Button>
                 <Button variant="outline" size="xs" onClick={() => runBatch('test')} disabled={batch.state?.running} title="逐个真实调用模型，会消耗少量额度"><FlaskConical />验活</Button>
                 <Button variant="outline" size="xs" onClick={() => setGroupTarget(target.ids)}><FolderInput />设置分组</Button>
@@ -763,7 +819,7 @@ export function InventoryPage() {
                   onEdit={() => setEditing(item)}
                   onCheck={() => void checkOne(item)}
                   onTest={() => void testOne(item)}
-                  onPush={() => setPushTarget({ ids: [item.id], items: [item] })}
+                  onPush={() => { if (!quickLock.current) setPushTarget({ ids: [item.id], items: [item] }) }}
                   onSetGroup={() => setGroupTarget([item.id])}
                   onSetProxy={() => setProxyTarget([item.id])}
                   onExport={() => setExportIds([item.id])}
@@ -791,13 +847,16 @@ export function InventoryPage() {
       </SectionCard>
 
       <InventoryImportModal open={importOpen} onClose={() => setImportOpen(false)} />
-      <InventoryPushModal
+      {pushTarget && <InventoryPushModal
         open={Boolean(pushTarget)}
         ids={pushTarget?.ids ?? []}
-        items={pushTarget?.items ?? []}
+        items={pushTarget.items}
+        autoStart={pushTarget.autoStart}
+        preferences={pushPreferences}
+        onSavePreferences={rememberPushPreferences}
         onClose={() => setPushTarget(null)}
         onDone={clearSelection}
-      />
+      />}
       <InventoryEditModal item={editing} onClose={() => setEditing(null)} />
       <InventorySetGroupModal open={Boolean(groupTarget)} ids={groupTarget ?? []} onClose={() => setGroupTarget(null)} onDone={clearSelection} />
       <InventoryProxyModal open={Boolean(proxyTarget)} ids={proxyTarget ?? []} onClose={() => setProxyTarget(null)} onDone={clearSelection} />

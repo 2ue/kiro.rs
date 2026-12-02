@@ -15575,6 +15575,14 @@ impl MultiTokenManager {
             .is_some_and(|resource| resource.enabled)
     }
 
+    pub(crate) fn inventory_push_proxy(
+        &self,
+        credentials: KiroCredentials,
+    ) -> anyhow::Result<Option<ProxyConfig>> {
+        let resolved = self.resolve_proxy_for_credential(credentials)?;
+        Ok(resolved.effective_proxy(self.proxy.as_ref()))
+    }
+
     /// 添加新凭据（Admin API）
     ///
     /// # 流程

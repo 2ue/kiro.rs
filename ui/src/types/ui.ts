@@ -27,6 +27,7 @@ export type PageKey =
   | 'credentials'
   | 'inventory'
   | 'external'
+  | 'externalConfig'
   | 'proxies'
   | 'usage'
   | 'externalPoolRisk'
@@ -70,7 +71,7 @@ export const navPages: NavPage[] = [
   // 资源域
   { key: 'credentials', path: 'credentials', label: '账号', description: '本地账号池:筛选、批量、导入、校验', icon: Server, domain: 'resources' },
   { key: 'inventory', path: 'inventory', label: '库存', description: '保管暂不使用的账号：自动续期，不参与调度', icon: Archive, domain: 'resources' },
-  { key: 'external', path: 'external-pools', label: '外部池', description: '外部账号池与计费', icon: Boxes, domain: 'resources' },
+  { key: 'external', path: 'external-pools', label: '外部池', description: '外部账号卡片、筛选与批量管理', icon: Boxes, domain: 'resources' },
   { key: 'proxies', path: 'proxies', label: '代理', description: '网络代理资源', icon: Network, domain: 'resources' },
 
   // 分析域
@@ -79,6 +80,7 @@ export const navPages: NavPage[] = [
   { key: 'audit', path: 'audit', label: '审计', description: '关键操作记录', icon: FileClock, domain: 'analytics' },
 
   // 设置域
+  { key: 'externalConfig', path: 'external-pools-config', label: '外部池配置', description: '外部池调度、重试、冷却与计费策略', icon: Boxes, domain: 'settings' },
   { key: 'runtime', path: 'runtime', label: '运行', description: '调度、限流、冷却、缓存、兼容', icon: SlidersHorizontal, domain: 'settings' },
   { key: 'cachePolicies', path: 'cache-policies', label: '路由策略', description: '按路由管理缓存、提示词注入和功能', icon: Zap, domain: 'settings' },
   { key: 'promptInjection', path: 'prompt-injection', label: '提示词注入', description: '每段注入的默认开关、文本和预览', icon: MessageSquareText, domain: 'settings' },
@@ -95,7 +97,8 @@ export const pageMeta: Record<PageKey, { title: string; subtitle: string }> = {
   overview: { title: '总览', subtitle: '实时健康状态与关键指标一览' },
   credentials: { title: '账号', subtitle: '维护本地账号池,保持调度稳定' },
   inventory: { title: '库存', subtitle: '保管暂不使用的账号：自动续期、不参与调度，需要时推送到账号池' },
-  external: { title: '外部池', subtitle: '管理外部账号池与计费拆分' },
+  external: { title: '外部池', subtitle: '搜索、筛选与批量管理外部账号' },
+  externalConfig: { title: '外部池配置', subtitle: '统一管理外部池调度、重试、冷却与计费策略' },
   proxies: { title: '代理', subtitle: '维护网络代理资源与连通状态' },
   usage: { title: '用量', subtitle: '请求趋势、Top 维度与明细记录' },
   externalPoolRisk: { title: '外部池风控', subtitle: '检查外部池缓存分布与成本风险' },

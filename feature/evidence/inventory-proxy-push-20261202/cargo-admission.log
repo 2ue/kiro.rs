@@ -1,0 +1,2 @@
+validation-build-admission scope=inventory-proxy-push-final admitted=false available_kib=15138568 floor_kib=20971520 active_reserved_kib=0 requested_kib=12582912
+validation-build-cleanup scope=inventory-proxy-push-final size_kib=16 available_kib=15138588 removed=true reservation_released=true
