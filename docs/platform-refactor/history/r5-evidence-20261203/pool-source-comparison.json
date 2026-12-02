@@ -1,0 +1,151 @@
+{
+  "baseline": "19a7770d",
+  "function_checks": [
+    {
+      "function": "postgres_usage_pool_isolated_from_exhausted_main_pool_for_three_rounds",
+      "current_line": 1052,
+      "body_bytes_identical": true,
+      "body_tokens_identical": true,
+      "baseline_body_sha256": "eba69601bcc503f92b11ea42bb87a6da526938efbc0c8d1b0367219b3e458c52",
+      "current_body_sha256": "eba69601bcc503f92b11ea42bb87a6da526938efbc0c8d1b0367219b3e458c52"
+    },
+    {
+      "function": "clean",
+      "current_line": 1005,
+      "body_bytes_identical": true,
+      "body_tokens_identical": true,
+      "baseline_body_sha256": "8b3f771ca80a78736cad0b7341f55aefde4b3f582d9b1e1aee998cb57e8fd868",
+      "current_body_sha256": "8b3f771ca80a78736cad0b7341f55aefde4b3f582d9b1e1aee998cb57e8fd868"
+    },
+    {
+      "function": "connect_test",
+      "current_line": 248,
+      "body_bytes_identical": true,
+      "body_tokens_identical": true,
+      "baseline_body_sha256": "e2da26f5c7f1d1dbae68fe87e8dd51dc9499bd68864ef200a4bbca3c19478c6b",
+      "current_body_sha256": "e2da26f5c7f1d1dbae68fe87e8dd51dc9499bd68864ef200a4bbca3c19478c6b"
+    },
+    {
+      "function": "connect_usage_test_peer",
+      "current_line": 332,
+      "body_bytes_identical": true,
+      "body_tokens_identical": true,
+      "baseline_body_sha256": "49d7963095a84f45c8775476fd7a02ea5f13fbe426a6348acb4641c54d4c2dfd",
+      "current_body_sha256": "49d7963095a84f45c8775476fd7a02ea5f13fbe426a6348acb4641c54d4c2dfd"
+    },
+    {
+      "function": "production_pool_options",
+      "current_line": 423,
+      "body_bytes_identical": true,
+      "body_tokens_identical": true,
+      "baseline_body_sha256": "f952960ebe099a3513105300c45c4ad6b146e9e324395962b3fe3aa79b201adc",
+      "current_body_sha256": "f952960ebe099a3513105300c45c4ad6b146e9e324395962b3fe3aa79b201adc"
+    },
+    {
+      "function": "outside_transaction",
+      "current_line": 448,
+      "body_bytes_identical": true,
+      "body_tokens_identical": true,
+      "baseline_body_sha256": "dc0f796db3ed0bd8ff59d0fc86bb74f987371fdd9cf9fddbe32ad2c9747daff6",
+      "current_body_sha256": "dc0f796db3ed0bd8ff59d0fc86bb74f987371fdd9cf9fddbe32ad2c9747daff6"
+    },
+    {
+      "function": "test_config",
+      "current_line": 641,
+      "body_bytes_identical": true,
+      "body_tokens_identical": true,
+      "baseline_body_sha256": "d95a95bb5fde31c0855a1f7565c54f052157eb4bd6e1b2c5721edb3291f26269",
+      "current_body_sha256": "d95a95bb5fde31c0855a1f7565c54f052157eb4bd6e1b2c5721edb3291f26269"
+    },
+    {
+      "function": "usage_record",
+      "current_line": 1229,
+      "body_bytes_identical": true,
+      "body_tokens_identical": true,
+      "baseline_body_sha256": "a055cdc156393f1bb1cdd31ed8fb5191dc3587bf4836692bdd94f64eb2cc1464",
+      "current_body_sha256": "a055cdc156393f1bb1cdd31ed8fb5191dc3587bf4836692bdd94f64eb2cc1464"
+    },
+    {
+      "function": "acquire_usage_writer_commit_guard",
+      "current_line": 497,
+      "body_bytes_identical": true,
+      "body_tokens_identical": true,
+      "baseline_body_sha256": "1b0cac954336fa8abfcb7e13485c1df7811027078731cf75b77a9a11fddfe112",
+      "current_body_sha256": "1b0cac954336fa8abfcb7e13485c1df7811027078731cf75b77a9a11fddfe112"
+    },
+    {
+      "scope": "usage/record.rs",
+      "exact_after_inference_snapshot_path_normalization": true,
+      "fixture_latency_trace_none": true
+    },
+    {
+      "function": "usage_advisory_lock_scope",
+      "variant": 0,
+      "current_line": 528,
+      "body_bytes_identical": true,
+      "baseline_body_sha256": "0d95ef9eadea359512925fe5199d59cb0bda7ea3a05b9a178b0313762b9b19e4",
+      "current_body_sha256": "0d95ef9eadea359512925fe5199d59cb0bda7ea3a05b9a178b0313762b9b19e4"
+    },
+    {
+      "function": "usage_advisory_lock_scope",
+      "variant": 1,
+      "current_line": 539,
+      "body_bytes_identical": true,
+      "baseline_body_sha256": "324bb6d39d39c5a360ec6fcfab8822891ce1bdf2dfa44e8a178d014742933a2a",
+      "current_body_sha256": "324bb6d39d39c5a360ec6fcfab8822891ce1bdf2dfa44e8a178d014742933a2a"
+    },
+    {
+      "function": "postgres_migration_lock_id",
+      "variant": 0,
+      "current_line": 512,
+      "body_bytes_identical": true,
+      "baseline_body_sha256": "fe2a90f12187d8fe6b55d740afb7a0ad3c8e53a1863a81342790c8b174593f1e",
+      "current_body_sha256": "fe2a90f12187d8fe6b55d740afb7a0ad3c8e53a1863a81342790c8b174593f1e"
+    },
+    {
+      "function": "postgres_migration_lock_id",
+      "variant": 1,
+      "current_line": 523,
+      "body_bytes_identical": true,
+      "baseline_body_sha256": "bea0c62bae7388bf0c01babe62ebf6b33ac900e2151335b87393881e257e7907",
+      "current_body_sha256": "bea0c62bae7388bf0c01babe62ebf6b33ac900e2151335b87393881e257e7907"
+    }
+  ],
+  "file_checks": [
+    {
+      "path": "src/storage/postgres/usage_write.rs",
+      "bytes_identical": true,
+      "baseline_sha256": "216be0fd32dedf48987e3052d8f5ff1833e131a931f0d464dbfc583cd79d4105",
+      "current_sha256": "216be0fd32dedf48987e3052d8f5ff1833e131a931f0d464dbfc583cd79d4105"
+    },
+    {
+      "path": "src/storage/postgres/usage_cleanup.rs",
+      "bytes_identical": true,
+      "baseline_sha256": "d0e85a18db1c875ec3589ccad3b73a4ba0efc4d49f12522c5615202bb4f74a92",
+      "current_sha256": "d0e85a18db1c875ec3589ccad3b73a4ba0efc4d49f12522c5615202bb4f74a92"
+    },
+    {
+      "path": "src/storage/postgres/schema.rs",
+      "bytes_identical": true,
+      "baseline_sha256": "f1f476a0a55d7740e17e9077e62f02e79aff76138517419bfcd1e1af09c50f99",
+      "current_sha256": "f1f476a0a55d7740e17e9077e62f02e79aff76138517419bfcd1e1af09c50f99"
+    },
+    {
+      "path": "Cargo.lock",
+      "bytes_identical": true,
+      "baseline_sha256": "bc8fb12c88873ddcb766f3391454b968b2c75fcac16ef533a9b9ac16e2d7471f",
+      "current_sha256": "bc8fb12c88873ddcb766f3391454b968b2c75fcac16ef533a9b9ac16e2d7471f"
+    },
+    {
+      "path": "src/config/infra.rs",
+      "bytes_identical": true,
+      "baseline_sha256": "1adaecbda5b471b19a8a42ef5b0253f41f3cc3a69ed54a06278cb357b8ed7137",
+      "current_sha256": "1adaecbda5b471b19a8a42ef5b0253f41f3cc3a69ed54a06278cb357b8ed7137"
+    }
+  ],
+  "comments": [
+    "13 relevant function/variant bodies are exact bytes; usage write/cleanup/schema and Cargo.lock/infra config exact files.",
+    "Other postgres modifications are import/path relocation or catalog model seed source; catalog is not in record_batch path.",
+    "UsageRecord serializer file only InferenceAttemptSnapshot path relocation; fixture latency_trace=None so that type is absent from JSON."
+  ]
+}

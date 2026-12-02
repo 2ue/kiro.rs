@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::config::{
+use crate::config::{
     CompatProfile, ImageProcessingConfig, LocalRequestCompatConfig, MissingMaxTokensConfig,
     PayloadGuardMode, PayloadShapingConfig, PayloadTooLongHandling, ThinkingTriggerMode,
 };

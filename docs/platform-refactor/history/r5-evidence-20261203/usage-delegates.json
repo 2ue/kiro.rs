@@ -1,0 +1,308 @@
+{
+  "counts": {
+    "UsagePersistence": 16,
+    "UsageObservability": 10,
+    "KeyUsageCounterStore": 4,
+    "KeyUsageHistory": 1
+  },
+  "trait_methods_match_impl": true,
+  "delegates": [
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "record_batch",
+      "arg_names": [
+        "records"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "soft_delete_cleanup_watermark",
+      "arg_names": [],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "query",
+      "arg_names": [
+        "query"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "query_page",
+      "arg_names": [
+        "query",
+        "page",
+        "limit"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "summary",
+      "arg_names": [
+        "high_cache_threshold"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "dashboard",
+      "arg_names": [
+        "timezone",
+        "high_cache_threshold"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "dashboard_windows_only",
+      "arg_names": [
+        "timezone",
+        "high_cache_threshold"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "dashboard_series_only",
+      "arg_names": [
+        "timezone"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "dashboard_top_only",
+      "arg_names": [],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "dashboard_top_for_window",
+      "arg_names": [
+        "timezone",
+        "window_key"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "dashboard_breakdown_only",
+      "arg_names": [
+        "timezone",
+        "window_key"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "dashboard_account_billing_only",
+      "arg_names": [
+        "timezone",
+        "window_key"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "dashboard_overview",
+      "arg_names": [
+        "spec"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "account_latency",
+      "arg_names": [
+        "spec",
+        "account_id"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "route_latency",
+      "arg_names": [
+        "spec"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsagePersistence",
+      "target": "PostgresUsageStore",
+      "method": "account_usage_risk",
+      "arg_names": [
+        "query",
+        "cost_config"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsageObservability",
+      "target": "RedisStore",
+      "method": "is_observability",
+      "arg_names": [],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsageObservability",
+      "target": "RedisStore",
+      "method": "note_usage_cleanup_watermark",
+      "arg_names": [
+        "cutoff"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsageObservability",
+      "target": "RedisStore",
+      "method": "advance_usage_cleanup_watermark",
+      "arg_names": [
+        "cutoff"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsageObservability",
+      "target": "RedisStore",
+      "method": "record_usage_summary",
+      "arg_names": [
+        "record"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsageObservability",
+      "target": "RedisStore",
+      "method": "usage_records_page",
+      "arg_names": [
+        "query",
+        "page",
+        "limit"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsageObservability",
+      "target": "RedisStore",
+      "method": "usage_summary",
+      "arg_names": [
+        "high_cache_threshold"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsageObservability",
+      "target": "RedisStore",
+      "method": "usage_dashboard",
+      "arg_names": [
+        "timezone",
+        "high_cache_threshold"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsageObservability",
+      "target": "RedisStore",
+      "method": "usage_dashboard_windows_only",
+      "arg_names": [
+        "timezone",
+        "high_cache_threshold"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsageObservability",
+      "target": "RedisStore",
+      "method": "usage_dashboard_series_only",
+      "arg_names": [
+        "timezone"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "UsageObservability",
+      "target": "RedisStore",
+      "method": "usage_dashboard_top_only",
+      "arg_names": [],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "KeyUsageCounterStore",
+      "target": "RedisStore",
+      "method": "hash_get_f64",
+      "arg_names": [
+        "key",
+        "field"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "KeyUsageCounterStore",
+      "target": "RedisStore",
+      "method": "hash_incr_by_float",
+      "arg_names": [
+        "key",
+        "marker",
+        "fields",
+        "ttl_secs"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "KeyUsageCounterStore",
+      "target": "RedisStore",
+      "method": "hash_init_if_absent",
+      "arg_names": [
+        "key",
+        "marker",
+        "fields",
+        "ttl_secs"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "KeyUsageCounterStore",
+      "target": "RedisStore",
+      "method": "hash_replace",
+      "arg_names": [
+        "key",
+        "marker",
+        "fields",
+        "ttl_secs"
+      ],
+      "single_same_argument_delegation": true
+    },
+    {
+      "trait": "KeyUsageHistory",
+      "target": "PostgresStore",
+      "method": "request_key_usage_since",
+      "arg_names": [
+        "key_id",
+        "since"
+      ],
+      "single_same_argument_delegation": true
+    }
+  ],
+  "default_implementations": false,
+  "comparison": "Token comparison ignoring optional trailing argument comma; exact function-name and ordered arguments. History exception maps same cost/credits/tokens fields and propagates original error."
+}

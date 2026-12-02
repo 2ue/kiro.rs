@@ -690,7 +690,7 @@ pub(super) fn validate_config(config: &Config) -> anyhow::Result<()> {
         config
             .cache_policy
             .validate(config.legacy_cache_route_policy_default())?;
-        crate::admin::service::validate_accounts_config(&config.accounts)?;
+        crate::config::validate_accounts_config(&config.accounts)?;
         config.routes.validate_with_config(config)?;
         config.validate_redis_fault_domains()?;
         Ok(())
@@ -838,7 +838,7 @@ fn validate_model_row(row: &Value, capabilities: bool) -> anyhow::Result<()> {
                 .map(|(key, value)| (camel_case(key), value.clone()))
                 .collect(),
         );
-        serde_json::from_value::<crate::anthropic::model_capabilities::ModelCapabilityItem>(camel)?;
+        serde_json::from_value::<crate::models::catalog::ModelCapabilityItem>(camel)?;
     } else {
         for key in [
             "input_cost_per_token",

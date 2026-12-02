@@ -173,3 +173,9 @@ mod tests {
         assert_eq!(normal.with_nonzero_input(), normal);
     }
 }
+
+#[cfg(test)]
+mod legacy_cache_tests;
+
+#[cfg(test)]
+pub(crate) mod legacy_tracker_test_support;

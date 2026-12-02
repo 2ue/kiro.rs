@@ -11,10 +11,10 @@ use bytes::Bytes;
 use serde::Deserialize;
 
 #[cfg(test)]
-use crate::anthropic::request_facts::RawMessagesBodyProbe;
+use crate::platform::claude::probe::RawMessagesBodyProbe;
 #[cfg(test)]
-use crate::anthropic::request_facts::probe_raw_messages_body;
-use crate::anthropic::types::{Message as AnthropicMessage, MessagesRequest};
+use crate::platform::claude::probe::probe_raw_messages_body;
+use crate::platform::claude::types::{Message as AnthropicMessage, MessagesRequest};
 use sha2::{Digest, Sha256};
 
 pub(crate) const RESPONSE_PROTOCOL_CONTAMINATION_DETAIL: &str =

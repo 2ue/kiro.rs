@@ -9,7 +9,31 @@ use serde::Serialize;
 
 use crate::common::contracts::errors::{ErrorClassifierConfig, PublicError, UpstreamFailure};
 use crate::common::upstream_error::RawUpstreamError;
-use crate::platform::errors::{DownstreamErrorRenderer, UpstreamErrorClassifier};
+use crate::platform::errors::{DownstreamErrorRenderer, ProtocolIdKind, UpstreamErrorClassifier};
+
+const ID_ALPHABET: &[u8] = b"123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+const ID_RANDOM_LEN: usize = 22;
+
+fn random_anthropic_id(prefix: &str) -> String {
+    let mut id = String::with_capacity(prefix.len() + 3 + ID_RANDOM_LEN);
+    id.push_str(prefix);
+    id.push_str("_01");
+    for _ in 0..ID_RANDOM_LEN {
+        id.push(ID_ALPHABET[fastrand::usize(..ID_ALPHABET.len())] as char);
+    }
+    id
+}
+
+pub(crate) fn sse_builder_with_id(request_id: &str) -> axum::http::response::Builder {
+    axum::http::Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "text/event-stream")
+        .header(header::CACHE_CONTROL, "no-cache")
+        .header(header::CONNECTION, "keep-alive")
+        .header("x-accel-buffering", "no")
+        .header("request-id", request_id)
+        .header("anthropic-request-id", request_id)
+}
 
 pub(crate) const EXTERNAL_IMAGE_TOO_LARGE_MESSAGE: &str =
     "external upstream rejected the request because an image exceeds the size limit";
@@ -434,6 +458,27 @@ struct ErrorResponseDetail<'a> {
 }
 
 impl DownstreamErrorRenderer for super::ClaudeAdapter {
+    fn new_id(&self, kind: ProtocolIdKind) -> String {
+        random_anthropic_id(match kind {
+            ProtocolIdKind::Message => "msg",
+            ProtocolIdKind::ToolUse => "toolu",
+            ProtocolIdKind::ServerToolUse => "srvtoolu",
+            ProtocolIdKind::Request => "req",
+        })
+    }
+
+    fn status_is_non_retryable_client_error(&self, status: StatusCode) -> bool {
+        status_is_non_retryable_client_error(status)
+    }
+
+    fn insert_should_retry_header(&self, headers: &mut HeaderMap, status: StatusCode) {
+        insert_should_retry_header(headers, status);
+    }
+
+    fn sse_builder_with_id(&self, request_id: &str) -> axum::http::response::Builder {
+        sse_builder_with_id(request_id)
+    }
+
     fn response_value(&self, error: &PublicError, request_id: &str) -> serde_json::Value {
         self.stream_error_value(error, Some(request_id))
     }
@@ -451,6 +496,10 @@ impl DownstreamErrorRenderer for super::ClaudeAdapter {
             value["request_id"] = serde_json::Value::String(request_id.to_string());
         }
         value
+    }
+
+    fn insert_request_id_headers(&self, headers: &mut HeaderMap, request_id: &str) {
+        insert_request_id_headers(headers, request_id);
     }
 
     fn render(&self, error: &PublicError, request_id: &str) -> Response {

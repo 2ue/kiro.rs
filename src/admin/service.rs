@@ -20,19 +20,31 @@ use super::error::AdminServiceError;
 use super::types::*;
 use crate::account::{
     Account, AccountAuthType, AccountManager, AccountTestResponse, AccountsStatusResponse,
-    CreateAccountRequest, SetAccountEnabledRequest, UpdateAccountRequest, account_messages_url,
-    account_models_url, account_probe_headers,
+    CreateAccountRequest, SetAccountEnabledRequest, UpdateAccountRequest,
 };
-use crate::anthropic::request_key_limits::{
+use crate::common::auth::{RequestApiKeyStore, request_api_key_id as stable_request_api_key_id};
+use crate::gateway::key_limits::{
     KeyLimitPeriod, limited_periods, spawn_seed_from_history, validate_key_limits,
 };
-use crate::anthropic::{
-    model_capabilities::{
+use crate::http_client::{
+    response_text_with_limit_and_body_timeout, send_with_response_header_timeout,
+};
+use crate::model::config::{AccountsConfig, Config, RequestAdmissionConfig, RequestApiKeyPolicy};
+use crate::model::model_support::normalize_supported_models;
+use crate::models::catalog::normalize_model_id;
+use crate::storage::account_events::{AccountEvent, AccountEventKind, AccountSource};
+use crate::storage::postgres::{
+    AccountEventSummaryResponse, AdminAuditLogFilter, AdminAuditLogPage, NewUsageCleanupJob,
+    PostgresStore, PostgresUsageStore, UsageCleanupJobProgress, UsageCleanupJobRow,
+};
+use crate::storage::redis_cache::{RedisPatternDeleteStats, RedisStore};
+use crate::{
+    billing::catalog::{PricingCatalog, PricingStatus},
+    gateway::admission::RequestAdmissionController,
+    models::catalog::{
         MANUAL_SOURCE, ModelCapabilitiesCatalog, ModelCapabilitiesStatus, ModelCapabilityItem,
-        normalize_model_id, normalize_supported_input_types,
+        normalize_supported_input_types,
     },
-    pricing::{PricingCatalog, PricingStatus},
-    request_admission::RequestAdmissionController,
     usage::{
         USAGE_OVERVIEW_HOURLY_MAX_DAYS, UsageAccountLatencyResponse, UsageAccountRiskCostConfig,
         UsageAccountRiskQuery, UsageAccountRiskResponse, UsageDashboardResponse,
@@ -42,18 +54,6 @@ use crate::anthropic::{
         UsageRecordsResult, UsageRouteLatencyResponse, UsageSummary, resolve_usage_overview_spec,
     },
 };
-use crate::common::auth::{RequestApiKeyStore, request_api_key_id as stable_request_api_key_id};
-use crate::http_client::{
-    response_text_with_limit_and_body_timeout, send_with_response_header_timeout,
-};
-use crate::model::config::{AccountsConfig, Config, RequestAdmissionConfig, RequestApiKeyPolicy};
-use crate::model::model_support::normalize_supported_models;
-use crate::storage::account_events::{AccountEvent, AccountEventKind, AccountSource};
-use crate::storage::postgres::{
-    AccountEventSummaryResponse, AdminAuditLogFilter, AdminAuditLogPage, NewUsageCleanupJob,
-    PostgresStore, PostgresUsageStore, UsageCleanupJobProgress, UsageCleanupJobRow,
-};
-use crate::storage::redis_cache::{RedisPatternDeleteStats, RedisStore};
 
 /// 账号信息缓存过期时间（秒），5 分钟
 
@@ -1434,9 +1434,11 @@ impl AdminService {
             .auth_type
             .or_else(|| saved_pool.as_ref().map(|pool| pool.auth_type))
             .unwrap_or(AccountAuthType::Bearer);
-        let url = account_models_url(&base_url).map_err(|err| {
-            AdminServiceError::InvalidCredential(format!("账号模型列表 URL 无效: {err}"))
-        })?;
+        let url = account_probe_protocol()
+            .request_url(&base_url, None)
+            .map_err(|err| {
+                AdminServiceError::InvalidCredential(format!("账号模型列表 URL 无效: {err}"))
+            })?;
         let config = self.runtime.config();
         let timeout_secs = config.accounts.request_timeout_secs.clamp(1, 60);
         // 和真实转发同一个客户端（代理、wire/TLS profile）和同一套请求头（header profile、
@@ -1447,7 +1449,7 @@ impl AdminService {
             .account_manager
             .client_for_pool(&probe, &accounts_config)
             .map_err(|err| AdminServiceError::InternalError(err.to_string()))?;
-        let headers = account_probe_headers(&probe)
+        let headers = account_probe_request_headers(&probe)
             .map_err(|err| AdminServiceError::InvalidCredential(err.to_string()))?;
         let request_builder = client
             .get(url)
@@ -1472,8 +1474,9 @@ impl AdminService {
                 status, suffix
             )));
         }
-        let supported_models =
-            Self::normalize_account_supported_models(extract_model_ids_from_models_response(&body));
+        let supported_models = Self::normalize_account_supported_models(
+            account_probe_protocol().parse_discovered(&body),
+        );
         if supported_models.is_empty() {
             return Err(AdminServiceError::InvalidCredential(
                 "账号模型列表响应中没有可识别的模型 ID".to_string(),
@@ -1618,18 +1621,14 @@ impl AdminService {
             .account_manager
             .client_for_pool(&pool, &accounts_config)
             .map_err(|err| AdminServiceError::InternalError(err.to_string()))?;
-        let headers = account_probe_headers(&pool)
+        let headers = account_probe_request_headers(&pool)
             .map_err(|err| AdminServiceError::InvalidCredential(err.to_string()))?;
         block_on_admin_store(async move {
             let model = req
                 .as_ref()
                 .map(|req| req.model.trim().to_string())
                 .filter(|model| !model.is_empty());
-            let url = if model.is_some() {
-                account_messages_url(&pool.base_url)?
-            } else {
-                account_models_url(&pool.base_url)?
-            };
+            let url = account_probe_protocol().request_url(&pool.base_url, model.as_deref())?;
             let request = if let Some(model) = model.as_deref() {
                 let prompt = req
                     .as_ref()
@@ -1637,14 +1636,8 @@ impl AdminService {
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
                     .unwrap_or("hi");
-                client.post(url).json(&json!({
-                    "model": model,
-                    "max_tokens": 32,
-                    "messages": [
-                        {"role": "user", "content": prompt}
-                    ],
-                    "stream": false
-                }))
+                let (method, body) = account_probe_protocol().test_body(model, prompt);
+                client.request(method, url).body(body)
             } else {
                 client.get(url)
             };
@@ -1675,7 +1668,7 @@ impl AdminService {
                         }
                     };
                     let response_text = if status.is_success() {
-                        extract_account_test_response_text(&body)
+                        account_probe_protocol().parse_test_response(&body)
                     } else {
                         None
                     };
@@ -2385,7 +2378,7 @@ impl AdminService {
         to: Option<&str>,
         granularity: Option<&str>,
         top_n: Option<usize>,
-    ) -> Result<crate::anthropic::usage::UsageOverviewSpec, AdminServiceError> {
+    ) -> Result<crate::usage::UsageOverviewSpec, AdminServiceError> {
         resolve_usage_overview_spec(Utc::now(), timezone, range, from, to, granularity, top_n)
             .map_err(|err| AdminServiceError::InvalidCredential(err.to_string()))
     }
@@ -2413,7 +2406,7 @@ impl AdminService {
             timezone: overview.timezone.clone(),
             range: overview.range.clone(),
             totals: overview.totals,
-            external: crate::anthropic::usage::UsageOverviewExternalSummary {
+            external: crate::usage::UsageOverviewExternalSummary {
                 raw_cost_usd: overview.external.raw_cost_usd,
                 shaped_cost_usd: overview.external.shaped_cost_usd,
                 uplifted_cost_usd: overview.external.uplifted_cost_usd,
@@ -2488,7 +2481,7 @@ impl AdminService {
     pub fn get_usage_dashboard_windows(
         &self,
         timezone: Option<String>,
-    ) -> Result<crate::anthropic::usage::UsageDashboardWindowsResponse, AdminServiceError> {
+    ) -> Result<crate::usage::UsageDashboardWindowsResponse, AdminServiceError> {
         let high_cache_threshold = self.runtime.config().high_cache_threshold;
         self.usage_recorder
             .dashboard_windows(timezone.as_deref(), high_cache_threshold)
@@ -2498,7 +2491,7 @@ impl AdminService {
     pub fn get_usage_dashboard_series(
         &self,
         timezone: Option<String>,
-    ) -> Result<crate::anthropic::usage::UsageDashboardSeriesResponse, AdminServiceError> {
+    ) -> Result<crate::usage::UsageDashboardSeriesResponse, AdminServiceError> {
         self.usage_recorder
             .dashboard_series(timezone.as_deref())
             .map_err(|err| AdminServiceError::InternalError(err.to_string()))
@@ -2508,7 +2501,7 @@ impl AdminService {
         &self,
         timezone: Option<String>,
         window_key: Option<String>,
-    ) -> Result<crate::anthropic::usage::UsageDashboardTopResponse, AdminServiceError> {
+    ) -> Result<crate::usage::UsageDashboardTopResponse, AdminServiceError> {
         self.usage_recorder
             .dashboard_top(timezone.as_deref(), window_key.as_deref())
             .map_err(|err| AdminServiceError::InternalError(err.to_string()))
@@ -2518,7 +2511,7 @@ impl AdminService {
         &self,
         timezone: Option<String>,
         window_key: String,
-    ) -> Result<crate::anthropic::usage::UsageDashboardBreakdownResponse, AdminServiceError> {
+    ) -> Result<crate::usage::UsageDashboardBreakdownResponse, AdminServiceError> {
         self.usage_recorder
             .dashboard_breakdown(timezone.as_deref(), &window_key)
             .map_err(|err| AdminServiceError::InternalError(err.to_string()))
@@ -2528,8 +2521,7 @@ impl AdminService {
         &self,
         timezone: Option<String>,
         window_key: String,
-    ) -> Result<crate::anthropic::usage::UsageDashboardAccountBillingResponse, AdminServiceError>
-    {
+    ) -> Result<crate::usage::UsageDashboardAccountBillingResponse, AdminServiceError> {
         self.usage_recorder
             .dashboard_account_billing(timezone.as_deref(), &window_key)
             .map_err(|err| AdminServiceError::InternalError(err.to_string()))
@@ -2680,7 +2672,11 @@ impl AdminService {
             .collect();
         Ok(ModelCatalogDiscoverResponse {
             source: "litellm".to_string(),
-            source_url: crate::anthropic::pricing::remote_model_source_url().to_string(),
+            source_url: crate::platform::adapter(crate::platform::Platform::Claude)
+                .model_rules()
+                .pricing_source()
+                .source_url()
+                .to_string(),
             fetched_at: chrono::Utc::now().to_rfc3339(),
             candidates,
         })
@@ -2736,7 +2732,7 @@ impl AdminService {
                 max_output_tokens: c.max_output_tokens,
                 supports_prompt_caching: c.supports_prompt_caching,
                 supported_input_types: types,
-                source: Some(crate::anthropic::model_capabilities::SYNCED_SOURCE.to_string()),
+                source: Some(crate::models::catalog::SYNCED_SOURCE.to_string()),
             };
             self.postgres_store
                 .save_manual_model(&item, None, false)
@@ -3244,7 +3240,8 @@ impl AdminService {
     pub fn preview_prompt_injection(
         &self,
         body: super::types::PromptInjectionPreviewBody,
-    ) -> Result<crate::anthropic::PromptInjectionPreviewResponse, AdminServiceError> {
+    ) -> Result<crate::admin::injection_preview::PromptInjectionPreviewResponse, AdminServiceError>
+    {
         let mut config = self.runtime.config();
         if let Some(draft) = body.draft {
             if let Some(prompt_injection) = draft.prompt_injection {
@@ -3258,7 +3255,7 @@ impl AdminService {
                 config.route_features = route_features.normalized();
             }
         }
-        crate::anthropic::preview_prompt_injection(&config, body.request)
+        crate::admin::injection_preview::preview_prompt_injection(&config, body.request)
             .map_err(AdminServiceError::InvalidCredential)
     }
 
@@ -3640,32 +3637,6 @@ fn validate_request_api_key_policies(
         return Err("至少需要保留一个启用的请求 API Key".to_string());
     }
     Ok(())
-}
-
-fn extract_account_test_response_text(body: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(body).ok()?;
-    value
-        .get("content")
-        .and_then(|content| content.as_array())
-        .and_then(|items| {
-            items.iter().find_map(|item| {
-                item.get("text")
-                    .and_then(|text| text.as_str())
-                    .map(|text| text.trim().to_string())
-                    .filter(|text| !text.is_empty())
-            })
-        })
-        .or_else(|| {
-            value
-                .get("choices")
-                .and_then(|choices| choices.as_array())
-                .and_then(|choices| choices.first())
-                .and_then(|choice| choice.get("message"))
-                .and_then(|message| message.get("content"))
-                .and_then(|content| content.as_str())
-                .map(|text| text.trim().to_string())
-                .filter(|text| !text.is_empty())
-        })
 }
 
 fn normalize_usage_cleanup_request(
@@ -4683,52 +4654,9 @@ fn merge_redis_delete_stats(
     aggregate.pass_limit_reached |= current.pass_limit_reached;
 }
 
+#[cfg(test)]
 fn extract_model_ids_from_models_response(body: &str) -> Vec<String> {
-    let Ok(value) = serde_json::from_str::<Value>(body) else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    collect_model_ids_from_value(&value, &mut out);
-    out
-}
-
-fn collect_model_ids_from_value(value: &Value, out: &mut Vec<String>) {
-    match value {
-        Value::Array(items) => {
-            for item in items {
-                collect_model_id_item(item, out);
-            }
-        }
-        Value::Object(map) => {
-            for key in ["data", "models", "modelList", "items"] {
-                if let Some(items) = map.get(key).and_then(|value| value.as_array()) {
-                    for item in items {
-                        collect_model_id_item(item, out);
-                    }
-                }
-            }
-            if let Some(default_model) = map.get("defaultModel") {
-                collect_model_id_item(default_model, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn collect_model_id_item(value: &Value, out: &mut Vec<String>) {
-    if let Some(model) = value.as_str() {
-        out.push(model.to_string());
-        return;
-    }
-    let Some(map) = value.as_object() else {
-        return;
-    };
-    for key in ["id", "model", "modelId", "model_id"] {
-        if let Some(model) = map.get(key).and_then(|value| value.as_str()) {
-            out.push(model.to_string());
-            return;
-        }
-    }
+    account_probe_protocol().parse_discovered(body)
 }
 
 #[cfg(test)]
@@ -4852,6 +4780,46 @@ fn accounts_config_with_transport_proxy(config: &Config) -> AccountsConfig {
     accounts
 }
 
+fn account_probe_protocol() -> &'static dyn crate::platform::probe_account::AccountProbe {
+    crate::platform::adapter(crate::platform::Platform::Claude).account_probe()
+}
+
+fn account_probe_view(
+    pool: &Account,
+) -> crate::common::contracts::protocol_account::ProtocolAccountView<'_> {
+    use crate::common::contracts::protocol_account::{
+        ProtocolAccountView, ProtocolAuth, ProtocolHeaderProfile,
+    };
+    ProtocolAccountView {
+        base_url: &pool.base_url,
+        api_key: pool.api_key.as_deref(),
+        auth: match pool.auth_type {
+            AccountAuthType::Bearer => ProtocolAuth::Bearer,
+            AccountAuthType::XApiKey => ProtocolAuth::ApiKeyHeader,
+        },
+        header_profile: match pool.header_profile {
+            crate::accounts::AccountHeaderProfile::Generic => ProtocolHeaderProfile::Generic,
+            crate::accounts::AccountHeaderProfile::AnthropicPassthrough => {
+                ProtocolHeaderProfile::NativePassthrough
+            }
+            crate::accounts::AccountHeaderProfile::ClaudeCodeMimic => {
+                ProtocolHeaderProfile::CodeClientMimic
+            }
+        },
+        append_beta_query: pool.append_beta_query,
+    }
+}
+
+fn account_probe_request_headers(pool: &Account) -> anyhow::Result<axum::http::HeaderMap> {
+    let protocol = account_probe_protocol();
+    let mut headers = protocol
+        .headers(account_probe_view(pool))
+        .map_err(|err| anyhow::anyhow!("{}", err.message))?;
+    crate::account::apply_account_header_overrides(&mut headers, &pool.header_overrides);
+    protocol.finish_headers(&mut headers);
+    Ok(headers)
+}
+
 /// 模型发现用的探测账号：已保存的账号沿用它的全部传输配置（代理、header/wire/TLS profile、
 /// 覆盖项），只替换本次请求给出的 base_url/api_key/auth_type；未保存的账号用默认传输配置。
 fn probe_account(
@@ -4953,160 +4921,7 @@ fn validate_proxy_url_field(field: &str, proxy_url: Option<&str>) -> Result<(), 
     Ok(())
 }
 
-pub(crate) fn validate_accounts_config(config: &AccountsConfig) -> Result<(), String> {
-    if config.global_max_concurrent_requests > 100_000 {
-        return Err("globalMaxConcurrentRequests 不能大于 100000".to_string());
-    }
-    if config.max_queued_requests > 100_000 {
-        return Err("maxQueuedRequests 不能大于 100000".to_string());
-    }
-    if config.dispatch_max_wait_secs > 86_400 {
-        return Err("dispatchMaxWaitSecs 不能大于 86400".to_string());
-    }
-    if config.retry_max_attempts > 10_000 {
-        return Err("retryMaxAttempts 不能大于 10000".to_string());
-    }
-    if config
-        .retry_status_codes
-        .iter()
-        .any(|code| !(100..=599).contains(code))
-    {
-        return Err("retryStatusCodes 只能包含 100 到 599 的 HTTP 状态码".to_string());
-    }
-    if config.retry_status_codes.len() > 100 {
-        return Err("retryStatusCodes 不能超过 100 个".to_string());
-    }
-    if config.same_pool_retry_count > 10 {
-        return Err("samePoolRetryCount 不能大于 10".to_string());
-    }
-    if config.same_pool_retry_delay_ms > 60_000 {
-        return Err("samePoolRetryDelayMs 不能大于 60000".to_string());
-    }
-    if config
-        .same_pool_retry_status_codes
-        .iter()
-        .any(|code| !(100..=599).contains(code))
-    {
-        return Err("samePoolRetryStatusCodes 只能包含 100 到 599 的 HTTP 状态码".to_string());
-    }
-    if config.same_pool_retry_status_codes.len() > 100 {
-        return Err("samePoolRetryStatusCodes 不能超过 100 个".to_string());
-    }
-    if config.transient_failure_priority_penalty > 10_000 {
-        return Err("transientFailurePriorityPenalty 不能大于 10000".to_string());
-    }
-
-    if !(0.01..=1.0).contains(&config.quality_ewma_alpha) {
-        return Err("qualityEwmaAlpha 必须在 0.01 到 1 之间".to_string());
-    }
-    for (label, weight) in [
-        ("qualityPriorityWeight", config.quality_priority_weight),
-        ("qualityLoadWeight", config.quality_load_weight),
-        ("qualityErrorWeight", config.quality_error_weight),
-        ("qualityLatencyWeight", config.quality_latency_weight),
-        ("qualityProbationWeight", config.quality_probation_weight),
-    ] {
-        if !weight.is_finite() || weight < 0.0 {
-            return Err(format!("{label} 必须是大于等于 0 的有限数"));
-        }
-        if weight > 1_000_000.0 {
-            return Err(format!("{label} 不能大于 1000000"));
-        }
-    }
-    if config.quality_top_k > 100 {
-        return Err("qualityTopK 不能大于 100".to_string());
-    }
-    if config.quality_min_samples > 10_000 {
-        return Err("qualityMinSamples 不能大于 10000".to_string());
-    }
-    if config.quality_sample_ttl_secs > 86_400 {
-        return Err("qualitySampleTtlSecs 不能大于 86400".to_string());
-    }
-    if config.degrade_window_secs > 86_400 {
-        return Err("degradeWindowSecs 不能大于 86400".to_string());
-    }
-    if !(0.0..=1.0).contains(&config.degrade_error_rate_threshold) {
-        return Err("degradeErrorRateThreshold 必须在 0 到 1 之间".to_string());
-    }
-    if config.degrade_probation_secs > 86_400 {
-        return Err("degradeProbationSecs 不能大于 86400".to_string());
-    }
-    if config.max_probation_secs > 86_400 {
-        return Err("maxProbationSecs 不能大于 86400".to_string());
-    }
-    // 避让上限必须不小于单次避让时长，否则指数退避的上限语义自相矛盾。
-    if config.max_probation_secs < config.degrade_probation_secs {
-        return Err("maxProbationSecs 不能小于 degradeProbationSecs".to_string());
-    }
-    if config.probe_share_percent > 100 {
-        return Err("probeSharePercent 不能大于 100".to_string());
-    }
-    if config.recovery_ramp_secs > 86_400 {
-        return Err("recoveryRampSecs 不能大于 86400".to_string());
-    }
-
-    if config.auto_disable_failure_threshold == 0 || config.auto_disable_failure_threshold > 10_000
-    {
-        return Err("autoDisableFailureThreshold 必须在 1 到 10000 之间".to_string());
-    }
-    if config.auto_disable_window_secs == 0 || config.auto_disable_window_secs > 24 * 60 * 60 {
-        return Err("autoDisableWindowSecs 必须在 1 到 86400 之间".to_string());
-    }
-    if config.auto_disable_duration_secs > 365 * 24 * 60 * 60 {
-        return Err("autoDisableDurationSecs 不能超过 365 天".to_string());
-    }
-    if config.rate_limit_cooldown_secs == 0
-        || config.server_error_cooldown_secs == 0
-        || config.network_error_cooldown_secs == 0
-        || config.protocol_error_cooldown_secs == 0
-        || config.model_unavailable_cooldown_secs == 0
-    {
-        return Err("账号错误冷却秒数必须大于 0".to_string());
-    }
-    if config.request_timeout_secs > 86_400 {
-        return Err("requestTimeoutSecs 不能大于 86400".to_string());
-    }
-    if config.stream_request_timeout_secs > 86_400 {
-        return Err("streamRequestTimeoutSecs 不能大于 86400".to_string());
-    }
-    if config.stream_idle_timeout_secs > 86_400 {
-        return Err("streamIdleTimeoutSecs 不能大于 86400".to_string());
-    }
-    if config.stream_first_output_timeout_secs > 86_400 {
-        return Err("streamFirstOutputTimeoutSecs 不能大于 86400".to_string());
-    }
-    if config.usage_projection_uplift_percent > 200 {
-        return Err("usageProjectionUpliftPercent 不能大于 200".to_string());
-    }
-    if config.usage_projection_cost_floor_margin_percent > 200 {
-        return Err("usageProjectionCostFloorMarginPercent 不能大于 200".to_string());
-    }
-    if config.usage_projection_output_uplift_min_tokens < 0 {
-        return Err("usageProjectionOutputUpliftMinTokens 不能小于 0".to_string());
-    }
-    if config.usage_projection_output_uplift_percent > 200 {
-        return Err("usageProjectionOutputUpliftPercent 不能大于 200".to_string());
-    }
-    if config.usage_debug_dir.chars().count() > 512 {
-        return Err("usageDebugDir 不能超过 512 个字符".to_string());
-    }
-    if config.usage_debug_max_body_bytes > 1024 * 1024 {
-        return Err("usageDebugMaxBodyBytes 不能大于 1048576".to_string());
-    }
-    if config.usage_debug_max_files > 100_000 {
-        return Err("usageDebugMaxFiles 不能大于 100000".to_string());
-    }
-    if config.wire_debug_dir.chars().count() > 512 {
-        return Err("wireDebugDir 不能超过 512 个字符".to_string());
-    }
-    if config.wire_debug_max_body_bytes > 1024 * 1024 {
-        return Err("wireDebugMaxBodyBytes 不能大于 1048576".to_string());
-    }
-    if config.wire_debug_max_files > 100_000 {
-        return Err("wireDebugMaxFiles 不能大于 100000".to_string());
-    }
-    Ok(())
-}
+pub(crate) use crate::config::validate_accounts_config;
 
 /// 由模型 id 推导展示名：`claude-fable-5-1` → `Claude Fable 5.1`，`claude-opus-4-5-20251101` → `Claude Opus 4.5 (2025-11-01)`。
 pub(crate) fn display_name_for_model(model: &str) -> String {

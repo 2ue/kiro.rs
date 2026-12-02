@@ -16,15 +16,18 @@ use crate::account::{
     Account, AccountAuthType, AccountEligibility, AccountHeaderProfile, AccountTlsProfile,
     AccountWireProfile, AutoDisablePolicy, CreateAccountRequest, ModelMappingMode, StreamRetryMode,
     UpdateAccountRequest, UsageProjectionMode, mask_account_key,
-    normalize_account_header_overrides, normalize_account_model_mapping_rules,
+    normalize_account_header_overrides,
 };
-use crate::anthropic::model_capabilities::{
-    MANUAL_SOURCE, ModelCapabilitiesStatus, ModelCapabilityItem,
+use crate::billing::catalog::{ModelPriceItem, PricingStatus};
+use crate::billing::pricing::ModelPricing;
+use crate::models::catalog::{MANUAL_SOURCE, ModelCapabilitiesStatus, ModelCapabilityItem};
+use crate::models::mapping::normalize_mapping_rules as normalize_account_model_mapping_rules;
+const MANUAL_PRICING_SOURCE: &str = "manual";
+use crate::model::config::{
+    Config, ModelMappingRule, RouteRuleMode, StreamResponseMode, normalize_route_rules,
 };
-use crate::anthropic::pricing::{
-    MANUAL_PRICING_SOURCE, ModelPriceItem, ModelPricing, PricingStatus,
-};
-use crate::anthropic::usage::{
+use crate::model::model_support::normalize_supported_models;
+use crate::usage::{
     REALTIME_USAGE_WINDOW_SECS, USAGE_DEFAULT_ROUTE_KEY, UsageAccountBillingByPool,
     UsageAccountBillingSummary, UsageAccountLatencyResponse, UsageAccountLatencyRow,
     UsageAccountRiskBucket, UsageAccountRiskCacheStats, UsageAccountRiskCostConfig,
@@ -43,10 +46,6 @@ use crate::anthropic::usage::{
     usage_dashboard_hourly_windows, usage_dashboard_timezone, usage_dashboard_window_spec_for_key,
     usage_dashboard_windows, usage_route_prefix_for_endpoint,
 };
-use crate::model::config::{
-    Config, ModelMappingRule, RouteRuleMode, StreamResponseMode, normalize_route_rules,
-};
-use crate::model::model_support::normalize_supported_models;
 
 mod accounts;
 mod audit;
@@ -588,7 +587,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::anthropic::usage::{
+    use crate::usage::{
         AccountAttempt, AccountBilling, AccountUsageSnapshot, UsageRecordStatus, UsageRouteKind,
         UsageRouteSubtype, UsageSource,
     };
@@ -2210,7 +2209,7 @@ mod tests {
             .sum::<i64>();
         assert!(expected_raw_tokens > 0, "fixture must carry raw usage");
 
-        let spec = crate::anthropic::usage::resolve_usage_overview_spec(
+        let spec = crate::usage::resolve_usage_overview_spec(
             Utc::now(),
             Some("UTC"),
             Some("today"),
@@ -2374,7 +2373,7 @@ mod tests {
         ];
         usage_store.record(record).await.unwrap();
 
-        let spec = crate::anthropic::usage::resolve_usage_overview_spec(
+        let spec = crate::usage::resolve_usage_overview_spec(
             Utc::now(),
             Some("UTC"),
             Some("today"),
@@ -2479,7 +2478,7 @@ mod tests {
             .await
             .unwrap();
 
-        let spec = crate::anthropic::usage::resolve_usage_overview_spec(
+        let spec = crate::usage::resolve_usage_overview_spec(
             Utc::now(),
             Some("UTC"),
             Some("today"),
@@ -2609,7 +2608,7 @@ mod tests {
             .await
             .unwrap();
 
-        let spec = crate::anthropic::usage::resolve_usage_overview_spec(
+        let spec = crate::usage::resolve_usage_overview_spec(
             Utc::now(),
             Some("UTC"),
             Some("today"),
@@ -2842,7 +2841,7 @@ mod tests {
         records.push(local);
         usage_store.record_batch(records).await.unwrap();
 
-        let spec = crate::anthropic::usage::resolve_usage_overview_spec(
+        let spec = crate::usage::resolve_usage_overview_spec(
             Utc::now(),
             Some("UTC"),
             Some("today"),

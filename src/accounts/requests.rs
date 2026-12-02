@@ -52,7 +52,7 @@ pub struct CreateAccountRequest {
     #[serde(default)]
     pub supported_models: Vec<String>,
     #[serde(default)]
-    pub model_filter_mode: crate::model::model_support::ModelFilterMode,
+    pub model_filter_mode: crate::common::contracts::models::ModelFilterMode,
     #[serde(default)]
     pub route_mode: RouteRuleMode,
     #[serde(default)]
@@ -118,7 +118,7 @@ pub struct UpdateAccountRequest {
     #[serde(default)]
     pub supported_models: Option<Vec<String>>,
     #[serde(default)]
-    pub model_filter_mode: Option<crate::model::model_support::ModelFilterMode>,
+    pub model_filter_mode: Option<crate::common::contracts::models::ModelFilterMode>,
     #[serde(default)]
     pub route_mode: Option<RouteRuleMode>,
     #[serde(default)]

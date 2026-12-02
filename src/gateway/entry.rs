@@ -1,0 +1,358 @@
+//! Anthropic Messages 入口与账号编排。
+#[cfg(test)]
+use crate::common::contracts::models::ModelResolution;
+use crate::common::inference_attempt_budget::InferenceAttemptBudget;
+use crate::gateway::{
+    admission::{RequestRejectionAttribution, RequestRejectionReason},
+    body::IngressBody,
+    envelope,
+    state::AppState,
+};
+#[cfg(test)]
+use crate::platform::claude::{
+    features::image_processing as body_processing, probe::*, types::MessagesRequest,
+};
+
+#[cfg(test)]
+use crate::admin::injection_preview;
+use crate::config::*;
+#[cfg(test)]
+use crate::dispatch::DispatchRequest as AccountRouteRequest;
+use crate::dispatch::{DispatchRequest, DispatchRequestPreparationCache};
+#[cfg(test)]
+use crate::platform::claude::features::reasoning_compat::*;
+#[cfg(test)]
+use crate::platform::claude::features::thinking::{
+    apply_thinking_trigger_mode, override_thinking_from_model_name,
+};
+#[cfg(test)]
+use crate::platform::claude::types::Thinking;
+#[cfg(test)]
+use crate::platform::claude::types::{CountTokensRequest, ModelsResponse};
+use crate::usage::{RequestRejectionUsageContext, UsageRouteSubtype};
+use axum::{
+    extract::{Extension, OriginalUri, State},
+    http::{HeaderMap, StatusCode, header},
+    response::Response,
+};
+use bytes::Bytes;
+#[cfg(test)]
+use serde_json::{Value, json};
+use std::{
+    sync::{Arc, atomic::AtomicU64},
+    time::Duration,
+};
+#[path = "request_entry.rs"]
+mod request_entry;
+use super::{local_endpoints, rejection};
+
+#[cfg(test)]
+pub(super) use local_endpoints::{
+    count_tokens_for_endpoint, multimodal_preprocessing_error_response,
+};
+use rejection::record_pre_usage_rejection_with_metadata_and_context;
+
+#[cfg(test)]
+pub(super) use crate::gateway::route_context::resolve_defined_cache_route;
+pub(super) use crate::gateway::route_context::{RequestRuntimeConfig, request_runtime_config};
+
+#[cfg(test)]
+fn external_request_model_resolution(requested_model: &str) -> ModelResolution {
+    let mut resolution = ModelResolution::pass_through(
+        crate::common::model_id::normalize_model_id(requested_model).unwrap_or_default(),
+    );
+    // Accounts apply their own mapping pipeline. Do not expose the local
+    // resolver's diagnostic note for a deliberate external pass-through.
+    resolution.note = None;
+    resolution
+}
+
+#[cfg(test)]
+fn current_image_too_large_response(
+    violation: &crate::platform::claude::features::payload_guard::CurrentImageTooLarge,
+) -> Response {
+    let mut response = envelope::error_response(
+        StatusCode::BAD_REQUEST,
+        "invalid_request_error",
+        violation.message(),
+    );
+    response.headers_mut().insert(
+        "x-should-retry",
+        axum::http::HeaderValue::from_static("false"),
+    );
+    response
+}
+
+pub async fn post_messages(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+    attribution: Option<Extension<RequestRejectionAttribution>>,
+    IngressBody(raw_body, request_api_key_id, ingress_id): IngressBody,
+) -> Response {
+    post_messages_for_endpoint(
+        state,
+        headers,
+        raw_body,
+        uri.path().to_string(),
+        request_api_key_id,
+        ingress_id,
+        attribution.map(|Extension(value)| value),
+    )
+    .await
+}
+
+pub(crate) async fn post_messages_for_endpoint(
+    state: AppState,
+    headers: HeaderMap,
+    raw_body: Bytes,
+    endpoint: String,
+    request_api_key_id: Option<String>,
+    ingress_id: Option<String>,
+    attribution: Option<RequestRejectionAttribution>,
+) -> Response {
+    request_entry::handle_messages_endpoint(
+        state,
+        headers,
+        raw_body,
+        endpoint,
+        request_api_key_id,
+        ingress_id,
+        attribution,
+    )
+    .await
+}
+
+fn external_route_request_from_facts(
+    state: &AppState,
+    runtime_config: &RequestRuntimeConfig,
+    headers: HeaderMap,
+    raw_body: Bytes,
+    endpoint: &str,
+    request_id: String,
+    inference_attempt_budget: Arc<InferenceAttemptBudget>,
+    request_api_key_id: Option<String>,
+    ingress_id: Option<String>,
+    facts: crate::common::contracts::facts::RequestFacts,
+) -> DispatchRequest {
+    let adapter = state.adapter;
+    let routing = adapter.request_cache().routing(&facts);
+    let model_hint = routing.model_hint.map(str::to_string);
+    let stream_hint = routing.stream_hint;
+    crate::diagnostics::capture::record("client_request", Some(&request_id), || {
+        serde_json::json!({
+            "route": "external_raw",
+            "endpoint": endpoint,
+            "requestedModel": model_hint,
+            "stream": stream_hint,
+            "routeSubtype": "External",
+            "requestApiKeyId": request_api_key_id,
+            "ingressId": ingress_id,
+            "headers": crate::diagnostics::capture::http_headers_json(&headers),
+            "rawBody": crate::diagnostics::capture::body_json(&raw_body),
+        })
+    });
+    let shaping = runtime_config.shaping_policy_for_path(endpoint, stream_hint.unwrap_or(false));
+    let facts = adapter.ingress().prepare_dispatch(&facts, &raw_body);
+    let (compiled_routes, route_index) = runtime_config.compiled_route(endpoint);
+    DispatchRequest {
+        ctx: crate::dispatch::RequestContext {
+            adapter,
+            facts,
+            compiled_routes,
+            route_index,
+            endpoint: endpoint.to_string(),
+            request_id: request_id.clone(),
+            error_id: request_id.clone(),
+            request_api_key_id: request_api_key_id.clone(),
+            ingress_id: ingress_id.clone(),
+            budget: inference_attempt_budget.clone(),
+        },
+        services: Arc::new(crate::dispatch::DispatchServices {
+            prompt_cache: state.prompt_cache.clone(),
+            prompt_cache_creation_controller: state.prompt_cache_creation_controller.clone(),
+            model_capabilities: state.model_capabilities.clone(),
+            pricing_catalog: state.pricing_catalog.clone(),
+            recorder: state.usage_recorder.clone(),
+        }),
+        shaping,
+        effective_raw_body: raw_body.clone(),
+        preparation_cache: Arc::new(DispatchRequestPreparationCache::default()),
+        raw_body,
+        headers,
+        features: crate::dispatch::DispatchFeatureFlags {
+            history_sanitize_enabled: false,
+            payload_guard_external_enabled: false,
+            payload_guard_initial_config: runtime_config.initial_payload_guard_config(),
+            payload_guard_retry_config: None,
+        },
+        client_model: model_hint.clone(),
+        request_input_tokens: 0,
+        resolution: crate::common::contracts::models::ModelResolutionOutcome {
+            upstream_model: None,
+            source: None,
+            note: None,
+        },
+        route_subtype: UsageRouteSubtype::Account,
+        // The public error ID is the request id so clients and logs share one identifier.
+        stream_pre_output_hold: runtime_config.external_stream_pre_output_hold(),
+        early_commit: None,
+        first_token_latency_ms: Arc::new(AtomicU64::new(0)),
+        latency_trace: Arc::new(crate::dispatch::ExternalLatencyTraceState::default()),
+        payload_breakdown: None,
+        payload_guard_report: None,
+    }
+}
+
+#[cfg(test)]
+fn external_route_request_raw(
+    state: &AppState,
+    runtime_config: &RequestRuntimeConfig,
+    headers: HeaderMap,
+    raw_body: Bytes,
+    endpoint: &str,
+    request_id: String,
+    inference_attempt_budget: Arc<InferenceAttemptBudget>,
+    request_api_key_id: Option<String>,
+    ingress_id: Option<String>,
+    raw_probe: Arc<RawMessagesBodyProbe>,
+) -> AccountRouteRequest {
+    let facts = crate::platform::claude::request_cache::facts_from_parts(
+        &raw_body,
+        &raw_body,
+        None,
+        Some(raw_probe.clone()),
+        raw_probe.model.clone(),
+        raw_probe.stream,
+        endpoint.to_string(),
+    );
+    external_route_request_from_facts(
+        state,
+        runtime_config,
+        headers,
+        raw_body,
+        endpoint,
+        request_id,
+        inference_attempt_budget,
+        request_api_key_id,
+        ingress_id,
+        facts,
+    )
+}
+
+/// 路由功能“返回请求模型”关闭时不改写：响应里透传上游返回的模型，用量记录照常记上游模型。
+fn response_client_model(
+    features: &RouteFeatureSet,
+    client_model: Option<String>,
+) -> Option<String> {
+    features
+        .return_request_model
+        .then_some(client_model)
+        .flatten()
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn post_messages_inner(
+    state: AppState,
+    headers: HeaderMap,
+    effective_raw_body: Bytes,
+    effective_facts: crate::common::contracts::facts::RequestFacts,
+    raw_body: Bytes,
+    endpoint: String,
+    budget: Arc<InferenceAttemptBudget>,
+    request_api_key_id: Option<String>,
+    ingress_id: Option<String>,
+    attribution: Option<RequestRejectionAttribution>,
+) -> Response {
+    let runtime = request_runtime_config(&state);
+    let Some(manager) = state
+        .account_manager
+        .as_ref()
+        .filter(|_| runtime.accounts.enabled)
+    else {
+        let request_id = envelope::request_id();
+        let response = envelope::error_response_with_id_and_headers(
+            StatusCode::from_u16(529).unwrap(),
+            "overloaded_error",
+            envelope::public_message_with_error_id(
+                envelope::PUBLIC_PROVIDER_NOT_READY_MESSAGE,
+                &request_id,
+            ),
+            &request_id,
+            [("x-error-id", request_id.clone())],
+        );
+        record_pre_usage_rejection_with_metadata_and_context(
+            attribution.as_ref(),
+            RequestRejectionReason::ProviderNotReady,
+            &endpoint,
+            &response,
+            None,
+            Some(RequestRejectionUsageContext {
+                model: effective_facts.requested_model.clone(),
+                stream: state
+                    .adapter
+                    .request_cache()
+                    .routing(&effective_facts)
+                    .stream_hint,
+                requested_max_tokens: effective_facts.max_output_tokens,
+                ..Default::default()
+            }),
+        );
+        return response;
+    };
+    let features = runtime.route_features_for(&endpoint);
+    let mut route = external_route_request_from_facts(
+        &state,
+        &runtime,
+        headers,
+        effective_raw_body,
+        &endpoint,
+        envelope::request_id(),
+        budget,
+        request_api_key_id,
+        ingress_id,
+        effective_facts,
+    );
+    // 路由补丁改过请求体时，对外模型名以调用方发来的原始请求体为准。
+    let body_unchanged = raw_body.len() == route.effective_raw_body.len()
+        && (raw_body.as_ptr() == route.effective_raw_body.as_ptr()
+            || raw_body == route.effective_raw_body);
+    if !body_unchanged {
+        route.client_model = route
+            .ctx
+            .adapter
+            .ingress()
+            .probe(&raw_body, &endpoint)
+            .facts
+            .requested_model;
+    }
+    route.raw_body = raw_body;
+    route.client_model = if route
+        .ctx
+        .adapter
+        .route_features()
+        .supported()
+        .contains(&crate::platform::features::RouteFeatureId::ReturnRequestModel)
+    {
+        response_client_model(&features, route.client_model.take())
+    } else {
+        None
+    };
+    route.features.history_sanitize_enabled = features.history_sanitize;
+    route.features.payload_guard_retry_config = features
+        .payload_guard
+        .filter(|config| config.enabled && config.mode == PayloadGuardMode::OnTooLong)
+        .map(|config| request_entry::route_guard_config(config, features.payload_shaping));
+
+    manager
+        .forward_with_failover(runtime.accounts.clone(), route)
+        .await
+}
+
+#[cfg(test)]
+#[path = "tests/endpoints.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "tests/passthrough.rs"]
+mod passthrough_tests;

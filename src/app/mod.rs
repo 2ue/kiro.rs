@@ -20,8 +20,7 @@ pub(crate) use startup::*;
 
 #[allow(unused_imports)]
 use crate::{
-    account, admin, anthropic, common, config, diagnostics, http_client, migration, model, storage,
-    token, ui,
+    account, admin, common, config, diagnostics, http_client, migration, model, storage, token, ui,
 };
 use std::{
     future::{Future, IntoFuture},

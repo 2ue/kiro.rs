@@ -1,4 +1,4 @@
-use crate::anthropic::types::MessagesRequest;
+use crate::platform::claude::types::MessagesRequest;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 

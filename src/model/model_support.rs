@@ -1,5 +1,6 @@
 pub use crate::models::id::normalize_model_id;
 pub use crate::models::support::{ModelFilterMode, normalize_supported_models};
+#[cfg(test)]
 pub use crate::platform::claude::model_support::expand_claude_supported_model_variants;
 
 #[cfg(test)]

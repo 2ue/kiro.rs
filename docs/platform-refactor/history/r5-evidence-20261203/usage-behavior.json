@@ -1,0 +1,23 @@
+{
+  "port_calls": [
+    {
+      "path": "src/usage/recorder.rs",
+      "port_call_expressions_in_order": 26,
+      "call_args_and_order_preserved": true,
+      "timeout_retry_identifiers_preserved": true
+    },
+    {
+      "path": "src/usage/key_limits.rs",
+      "port_call_expressions_in_order": 6,
+      "call_args_and_order_preserved": true,
+      "timeout_retry_identifiers_preserved": true
+    }
+  ],
+  "record_body_identical_after_capture_to_observer_substitution": true,
+  "observer_lazy_json_closure": true,
+  "capture_record_checks_global_active_before_build": true,
+  "existing_capture_tests_do_not_use_usage_recorder": true,
+  "test_default_observer_behavior_changed": true,
+  "test_default_observer_note": "cfg(test) UsageRecorder::new/with_postgres/with_postgres_and_redis now noop; explicit new_with_observer available. No existing tests initialize capture GLOBAL; only app/stages does. CaptureManager tests use independent manager.record directly, admin capture test only failure audit.",
+  "arc_coercion_static_review": "Direct Arc<Concrete> arguments and Some constructors have coercion sites; prebuilt Option<Arc<RedisStore>> app/gateway explicitly map to Arc<dyn>. &Arc helper callers are trait-typed writer variables. Generic Redis keys borrow local values through await; reset temporary key borrow survives awaited statement. No missing constructor call site found. Send/type-check still uncompiled."
+}

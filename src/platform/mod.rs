@@ -1,8 +1,15 @@
+pub(crate) mod body;
 pub(crate) mod claude;
 pub(crate) mod debug;
 pub(crate) mod errors;
 pub(crate) mod facts;
+pub(crate) mod features;
+pub(crate) mod ingress;
+pub(crate) mod local;
 pub(crate) mod pricing;
+pub(crate) mod probe_account;
+pub(crate) mod request;
+pub(crate) mod request_cache;
 pub(crate) mod response;
 pub(crate) mod stream;
 pub(crate) mod usage;
@@ -14,7 +21,9 @@ use bytes::Bytes;
 use crate::common::contracts::cache::CacheBlock;
 use crate::common::contracts::facts::RequestFacts;
 use crate::common::contracts::models::{ModelCapabilityItem, ModelResolution};
-pub use crate::common::contracts::platform::{IngressProtocol, Platform};
+#[cfg(test)]
+pub use crate::common::contracts::platform::IngressProtocol;
+pub use crate::common::contracts::platform::Platform;
 use crate::common::contracts::usage::{CacheWriteTtl, RequestCacheTtl, UsageCapabilities};
 use crate::config::{
     ModelMappingConfig, ModelResolutionMode, PrefixToolCachePolicy, StableSegmentCachePolicy,
@@ -22,6 +31,13 @@ use crate::config::{
 
 pub trait PlatformAdapter: Send + Sync + 'static {
     fn platform(&self) -> Platform;
+    fn ingress(&self) -> &'static dyn ingress::RequestIngress;
+    fn local_endpoints(&self) -> &'static dyn local::LocalEndpointRenderer;
+    fn body_features(&self) -> &'static dyn body::PlatformBodyFeatures;
+    fn route_features(&self) -> &'static dyn features::PlatformRouteFeatures;
+    fn request_cache(&self) -> &'static dyn request_cache::RequestCacheCodec;
+    fn upstream_request(&self) -> &'static dyn request::UpstreamRequestAdapter;
+    fn account_probe(&self) -> &'static dyn probe_account::AccountProbe;
     fn model_rules(&self) -> &'static dyn PlatformModelRules;
     fn shaping_inputs(&self) -> &'static dyn ShapingInputs;
     fn usage_capabilities(&self) -> UsageCapabilities;

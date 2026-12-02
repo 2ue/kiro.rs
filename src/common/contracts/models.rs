@@ -1,5 +1,23 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct ModelListQuery {
+    pub(crate) limit: Option<usize>,
+    pub(crate) after_id: Option<String>,
+    pub(crate) before_id: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CatalogModel {
+    pub listed: bool,
+    pub id: String,
+    pub created: i64,
+    pub display_name: String,
+    pub max_tokens: i32,
+    pub max_input_tokens: Option<i32>,
+    pub context_window: Option<i32>,
+}
+
 fn default_listed() -> bool {
     true
 }
@@ -42,6 +60,13 @@ impl ModelResolutionSource {
             Self::Unsupported => "unsupported",
         }
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ModelResolutionOutcome {
+    pub upstream_model: Option<String>,
+    pub source: Option<String>,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -155,4 +180,14 @@ pub struct ModelCapabilitiesStatus {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
     pub models: Vec<ModelCapabilityItem>,
+}
+
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ModelFilterMode {
+    #[default]
+    Allowlist,
+    Denylist,
 }

@@ -419,7 +419,7 @@ impl PostgresStore {
         let mut tx = self.pool.begin().await?;
         let mut promoted = Vec::new();
         for model in models {
-            let Some(model) = crate::account::normalize_catalog_model(model) else {
+            let Some(model) = crate::common::model_id::normalize_model_id(model) else {
                 continue;
             };
             let inserted = sqlx::query("INSERT INTO model_capabilities (model, display_name, max_input_tokens, max_output_tokens, supports_prompt_caching, supported_input_types, source, listed) VALUES ($1, $1, 200000, 64000, true, ARRAY['TEXT'], 'account_discovery', false) ON CONFLICT (model) DO NOTHING RETURNING model").bind(&model).fetch_optional(&mut *tx).await?;
@@ -523,7 +523,11 @@ impl PostgresStore {
             sqlx::query(
                 "DELETE FROM model_capabilities WHERE source = $1 AND model = ANY($2::text[])",
             )
-            .bind(crate::anthropic::model_capabilities::SEED_SOURCE)
+            .bind(
+                crate::platform::adapter(crate::platform::Platform::Claude)
+                    .model_rules()
+                    .seed_source(),
+            )
             .bind(removed)
             .execute(&self.pool)
             .await?;

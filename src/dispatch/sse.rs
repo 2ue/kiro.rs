@@ -275,6 +275,7 @@ pub(crate) fn ensure_joined(event: &mut ParsedSseEvent) {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn write_line_json(
     event: &mut ParsedSseEvent,
     index: usize,

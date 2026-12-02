@@ -3,18 +3,9 @@ use crate::config::ModelMappingRule;
 use crate::models::id::normalize_model_id;
 use crate::models::mapping::{ModelProcessingConfig, ModelProcessingInput, process_model};
 use crate::platform::{Platform, adapter};
-use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-#[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
-)]
-#[serde(rename_all = "snake_case")]
-pub enum ModelFilterMode {
-    #[default]
-    Allowlist,
-    Denylist,
-}
+pub use crate::common::contracts::models::ModelFilterMode;
 
 impl ModelFilterMode {
     pub fn as_str(self) -> &'static str {

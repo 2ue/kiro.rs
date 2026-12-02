@@ -2,11 +2,11 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
-use crate::anthropic::types::Model;
 use crate::common::contracts::models::{
     ModelCapabilitiesStatus, ModelCapabilityItem, ModelResolution, ModelResolutionSource,
 };
 use crate::config::{ModelMappingConfig, ModelMappingRuleKind, ModelResolutionMode};
+use crate::platform::claude::types::Model;
 
 fn normalize_model_id(model: &str) -> String {
     crate::common::model_id::normalize_model_id(model).unwrap_or_default()
@@ -750,7 +750,7 @@ pub fn static_anthropic_models() -> Vec<Model> {
             id: id.to_string(),
             object: "model".to_string(),
             created,
-            created_at: crate::anthropic::types::model_created_at_rfc3339(created),
+            created_at: crate::platform::claude::types::model_created_at_rfc3339(created),
             owned_by: "anthropic".to_string(),
             display_name: display_name.to_string(),
             model_type: "model".to_string(),

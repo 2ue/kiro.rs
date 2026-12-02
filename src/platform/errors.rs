@@ -27,7 +27,20 @@ pub trait UpstreamErrorClassifier: Send + Sync {
     fn route_error_type(&self, failure: &UpstreamFailure) -> String;
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum ProtocolIdKind {
+    Message,
+    ToolUse,
+    ServerToolUse,
+    Request,
+}
+
 pub trait DownstreamErrorRenderer: Send + Sync {
+    fn new_id(&self, kind: ProtocolIdKind) -> String;
+    fn status_is_non_retryable_client_error(&self, status: StatusCode) -> bool;
+    fn insert_should_retry_header(&self, headers: &mut HeaderMap, status: StatusCode);
+    fn sse_builder_with_id(&self, request_id: &str) -> axum::http::response::Builder;
+    fn insert_request_id_headers(&self, headers: &mut HeaderMap, request_id: &str);
     fn response_value(&self, error: &PublicError, request_id: &str) -> Value;
     fn stream_error_value(&self, error: &PublicError, request_id: Option<&str>) -> Value;
     fn render(&self, error: &PublicError, request_id: &str) -> Response;

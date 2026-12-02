@@ -1,0 +1,154 @@
+{
+  "phase": "S8",
+  "conclusion": "GO final gates only; not R5 complete",
+  "source_manifest": "/tmp/platform-refactor-r5-s8-source-hashes.json",
+  "source_manifest_sha256": "e17bf11f6afe184e21fbecce3af988f1cccc5d8549776bed362f61f67c227712",
+  "source_files_checked": 244,
+  "source_drift": [],
+  "changed_files_since_S7": [
+    "src/token.rs",
+    "src/dispatch/sse.rs",
+    "src/dispatch/stream.rs",
+    "src/dispatch/mod.rs",
+    "src/platform/local.rs",
+    "src/platform/ingress.rs",
+    "src/platform/mod.rs",
+    "src/platform/claude/types.rs",
+    "src/platform/claude/ingress.rs",
+    "src/platform/claude/features/payload_guard_runtime.rs",
+    "src/platform/claude/features/payload_guard.rs",
+    "src/platform/claude/features/prompt_injection.rs",
+    "src/platform/claude/features/reasoning_compat.rs",
+    "src/usage/ports.rs",
+    "src/usage/mod.rs",
+    "src/models/support.rs",
+    "src/storage/usage_ports.rs",
+    "src/model/model_support.rs",
+    "src/account/mod.rs",
+    "src/billing/legacy_pricing_tests.rs",
+    "src/shaping/legacy_cache_tests.rs",
+    "src/gateway/route_context.rs",
+    "src/gateway/envelope.rs",
+    "src/gateway/router.rs",
+    "src/gateway/admission.rs",
+    "src/gateway/entry.rs"
+  ],
+  "exact_S7_bases": {
+    "src/token.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/token.rs",
+    "src/dispatch/sse.rs": "/tmp/platform-refactor-r5-gate-readiness-audit/current/src/dispatch/sse.rs",
+    "src/dispatch/stream.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/dispatch/stream.rs",
+    "src/dispatch/mod.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/dispatch/mod.rs",
+    "src/platform/local.rs": "/tmp/platform-refactor-r5-gate-readiness-audit/current/src/platform/local.rs",
+    "src/platform/ingress.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/platform/ingress.rs",
+    "src/platform/mod.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/platform/mod.rs",
+    "src/platform/claude/types.rs": "/tmp/platform-refactor-r5-gate-readiness-audit/current/src/platform/claude/types.rs",
+    "src/platform/claude/ingress.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/platform/claude/ingress.rs",
+    "src/platform/claude/features/payload_guard_runtime.rs": "/tmp/platform-refactor-r5-payload-guard-test-candidate/before/src/platform/claude/features/payload_guard_runtime.rs",
+    "src/platform/claude/features/payload_guard.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/platform/claude/features/payload_guard.rs",
+    "src/platform/claude/features/prompt_injection.rs": "/tmp/platform-refactor-r5-gate-readiness-audit/current/src/platform/claude/features/prompt_injection.rs",
+    "src/platform/claude/features/reasoning_compat.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/platform/claude/features/reasoning_compat.rs",
+    "src/usage/ports.rs": "/tmp/platform-refactor-r5-usage-dependency-inversion-candidate/candidate/src/usage/ports.rs",
+    "src/usage/mod.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/usage/mod.rs",
+    "src/models/support.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/models/support.rs",
+    "src/storage/usage_ports.rs": "/tmp/platform-refactor-r5-clippy-interfaces-candidate/before/src/storage/usage_ports.rs",
+    "src/model/model_support.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/model/model_support.rs",
+    "src/account/mod.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/account/mod.rs",
+    "src/billing/legacy_pricing_tests.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/billing/legacy_pricing_tests.rs",
+    "src/shaping/legacy_cache_tests.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/shaping/legacy_cache_tests.rs",
+    "src/gateway/route_context.rs": "/tmp/platform-refactor-r5-gate-readiness-audit/current/src/gateway/route_context.rs",
+    "src/gateway/envelope.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/gateway/envelope.rs",
+    "src/gateway/router.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/gateway/router.rs",
+    "src/gateway/admission.rs": "/tmp/platform-refactor-r5-usage-dependency-inversion-candidate/candidate/src/gateway/admission.rs",
+    "src/gateway/entry.rs": "/tmp/platform-refactor-r5-clippy-import-candidate/before/src/gateway/entry.rs"
+  },
+  "existing_test_functions_in_changed_files": 205,
+  "existing_test_attributes_changed": 0,
+  "existing_test_assertions_changed": 0,
+  "new_or_removed_tests": 0,
+  "all_assert_macros_in_changed_files": 1000,
+  "all_assert_tokens_unchanged": true,
+  "existing_functions_body_tokens_unchanged": 603,
+  "assets_checked": 54,
+  "golden_checked": 48,
+  "all_assets_original_bytes": true,
+  "payload_actual_production_roots": [
+    "shape_route_payload",
+    "trim_route_messages",
+    "route_trim_report",
+    "find_oversized_current_image",
+    "breakdown_anthropic_messages_request"
+  ],
+  "payload_production_functions_checked": 50,
+  "payload_production_body_bytes_unchanged": true,
+  "gated_items_in_real_production_dependency_closure": [],
+  "payload_common_dtos_still_production": true,
+  "active_feature_modules_still_production": true,
+  "retired_runtime_has_zero_external_callers": [
+    {
+      "symbol": "PreparedExternalMessagesPayload",
+      "outside_defining_module_callers": []
+    },
+    {
+      "symbol": "prepare_external_messages_payload",
+      "outside_defining_module_callers": []
+    }
+  ],
+  "parent_aliases": [
+    {
+      "file": "src/dispatch/mod.rs",
+      "alias": "DispatchFenceFlights",
+      "underlying_type": "HashMap<(u64, u64), Arc<PoolDispatchFenceFlight>>",
+      "checked": true
+    },
+    {
+      "file": "src/dispatch/mod.rs",
+      "alias": "DegradedAccountLeases",
+      "underlying_type": "HashMap<(u64, u32), Arc<Semaphore>>",
+      "checked": true
+    },
+    {
+      "file": "src/gateway/admission.rs",
+      "alias": "AdmissionKeyShard",
+      "underlying_type": "Mutex<HashMap<[u8; 32], Arc<KeyState>>>",
+      "checked": true
+    }
+  ],
+  "usage_tuple_aliases_expansion_proof": "/tmp/platform-refactor-r5-clippy-interfaces-candidate/static-validation.json",
+  "test_total": 1394,
+  "old_R4_tests_retained": 1386,
+  "ignored": 13,
+  "clippy_actual_warnings": 553,
+  "clippy_limit": 598,
+  "test_build_passed_parent_report": "2m34s",
+  "default_full_matrix": "19125 running; no pass claimed",
+  "no_cargo_or_source_writes_by_this_task": true,
+  "callback_alias_capture_lifetime_and_signature_equivalent": true,
+  "dispatch_map_aliases_expand_to_S7_outside_imports": true,
+  "test_writer_fixture_alias_exact_order_and_ownership": true,
+  "exact_candidate_chains": [
+    {
+      "path": "src/platform/claude/features/payload_guard.rs",
+      "exact_candidate": "/tmp/platform-refactor-r5-payload-guard-test-candidate/candidate/src/platform/claude/features/payload_guard.rs"
+    },
+    {
+      "path": "src/platform/claude/features/payload_guard_runtime.rs",
+      "exact_candidate": "/tmp/platform-refactor-r5-payload-guard-test-candidate/candidate/src/platform/claude/features/payload_guard_runtime.rs"
+    },
+    {
+      "path": "src/dispatch/sse.rs",
+      "exact_candidate": "/tmp/platform-refactor-r5-clippy-test-bridges-candidate/candidate/src/dispatch/sse.rs"
+    },
+    {
+      "path": "src/gateway/route_context.rs",
+      "exact_candidate": "/tmp/platform-refactor-r5-clippy-test-bridges-candidate/candidate/src/gateway/route_context.rs"
+    },
+    {
+      "path": "src/platform/claude/types.rs",
+      "exact_candidate": "/tmp/platform-refactor-r5-clippy-test-bridges-candidate/candidate/src/platform/claude/types.rs"
+    },
+    {
+      "path": "src/platform/claude/features/prompt_injection.rs",
+      "exact_candidate": "/tmp/platform-refactor-r5-clippy-test-bridges-candidate/candidate/src/platform/claude/features/prompt_injection.rs"
+    }
+  ]
+}

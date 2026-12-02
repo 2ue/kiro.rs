@@ -530,3 +530,11 @@ pub enum PayloadTooLongHandling {
     ClientCompaction,
     TrimRetry,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PayloadGuardConfig {
+    pub enabled: bool,
+    pub max_bytes: usize,
+    pub trim_history: bool,
+    pub shaping: PayloadShapingConfig,
+}

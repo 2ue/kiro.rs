@@ -1,20 +1,50 @@
+pub(crate) mod body;
+pub(crate) mod body_features;
 pub(crate) mod conversation_id;
 pub(crate) mod debug;
 pub(crate) mod early_commit;
 pub(crate) mod errors;
 pub(crate) mod features;
+pub(crate) mod ingress;
+pub(crate) mod local;
 pub(crate) mod model_support;
 pub(crate) mod models;
 pub(crate) mod pricing_source;
+pub(crate) mod probe;
+pub(crate) mod probe_account;
+pub(crate) mod request_cache;
 pub(crate) mod response_model;
 pub(crate) mod shaping_inputs;
 pub(crate) mod stream;
 pub(crate) mod tokens;
+pub mod types;
+pub(crate) mod upstream;
 pub(crate) mod usage;
 
 pub(super) struct ClaudeAdapter;
 
 impl super::PlatformAdapter for ClaudeAdapter {
+    fn ingress(&self) -> &'static dyn super::ingress::RequestIngress {
+        &ClaudeAdapter
+    }
+    fn local_endpoints(&self) -> &'static dyn super::local::LocalEndpointRenderer {
+        &ClaudeAdapter
+    }
+    fn request_cache(&self) -> &'static dyn super::request_cache::RequestCacheCodec {
+        &ClaudeAdapter
+    }
+    fn body_features(&self) -> &'static dyn super::body::PlatformBodyFeatures {
+        &ClaudeAdapter
+    }
+    fn route_features(&self) -> &'static dyn super::features::PlatformRouteFeatures {
+        &ClaudeAdapter
+    }
+    fn account_probe(&self) -> &'static dyn super::probe_account::AccountProbe {
+        &ClaudeAdapter
+    }
+    fn upstream_request(&self) -> &'static dyn super::request::UpstreamRequestAdapter {
+        &ClaudeAdapter
+    }
     fn debug_summarizer(&self) -> &'static dyn super::debug::DebugSummarizer {
         &debug::CLAUDE_DEBUG_SUMMARIZER
     }

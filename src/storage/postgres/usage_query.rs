@@ -341,7 +341,7 @@ impl PostgresUsageStore {
         Ok(UsageOverviewResponse {
             generated_at: Utc::now().to_rfc3339(),
             timezone: spec.timezone.clone(),
-            range: crate::anthropic::usage::UsageOverviewRange {
+            range: crate::usage::UsageOverviewRange {
                 key: spec.range_key.clone(),
                 requested_from: spec.requested_from.to_rfc3339(),
                 requested_to: spec.requested_to.to_rfc3339(),
@@ -456,7 +456,7 @@ impl PostgresUsageStore {
         Ok(UsageAccountLatencyResponse {
             generated_at: Utc::now().to_rfc3339(),
             timezone: spec.timezone.clone(),
-            range: crate::anthropic::usage::UsageOverviewRange {
+            range: crate::usage::UsageOverviewRange {
                 key: spec.range_key.clone(),
                 requested_from: spec.requested_from.to_rfc3339(),
                 requested_to: spec.requested_to.to_rfc3339(),
@@ -552,7 +552,7 @@ impl PostgresUsageStore {
         Ok(UsageRouteLatencyResponse {
             generated_at: Utc::now().to_rfc3339(),
             timezone: spec.timezone.clone(),
-            range: crate::anthropic::usage::UsageOverviewRange {
+            range: crate::usage::UsageOverviewRange {
                 key: spec.range_key.clone(),
                 requested_from: spec.requested_from.to_rfc3339(),
                 requested_to: spec.requested_to.to_rfc3339(),

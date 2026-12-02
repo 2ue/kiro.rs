@@ -1,0 +1,14 @@
+{
+  "/tmp/platform-refactor-r5-s8-source-hashes.json": "e17bf11f6afe184e21fbecce3af988f1cccc5d8549776bed362f61f67c227712",
+  "/tmp/platform-refactor-r5-default-full.log": "8ea16efcdfef256fe02ca10c38b2cf9942c7c38b5a1eb5cf5e66e8fc3739309d",
+  "/tmp/platform-refactor-r5-pool-isolation-recheck.log": "441a79fd83636ce55027cd80ebe69cd4579a24518c0321c5eb2c1202fc7d0bb8",
+  "/tmp/platform-refactor-r5-default-full-retry.log": "61328d0bc9faab425d19a2ffd4edb7b69c77457887440541f2ae09da62fc93c0",
+  "/tmp/platform-refactor-r5-s7-clippy.log": "2dc0e053ec23a06a4add4f2fab266242075d1fbcf610cee74f3e682f8db7317c",
+  "/tmp/platform-refactor-r5-s8-clippy.log": "055419fd8a50d4d698c45d7c4659d071558714dc58d5160d90aac3b47585266b",
+  "/tmp/platform-refactor-r5-s8-test-build.log": "1ee4aed07e775efb0297161a4ba3365aa7e30ec07b2bfe4cf3026ab64a770083",
+  "/tmp/platform-refactor-r5-s8-default-full.log": "7bbd62e988071e63984dde5b4277ccd2cae1b8de9c8f069590e02166e670a9d4",
+  "/tmp/platform-refactor-r5-s8-nodefault-full.log": "0767c2c0b77f482c2b2a10fd9b6f98a9cecffa4da215c19d935a8ac7715fdc0b",
+  "/tmp/platform-refactor-r5-s8-timing.log": "b0f449d60f5a27e138790afbd4520c53d77469e29ed3640ce5c3a55e488a0eed",
+  "/tmp/platform-refactor-r5-ui-tests.log": "462e47ecb8c7e562669603f7fbfe1c6594efdf44a65b2aff0eed8038a6bf286c",
+  "/tmp/platform-refactor-r5-ui-build.log": "d7911812e526f735c5beb5e01a67026963fae73b348ee6ba1656e66a87475056"
+}

@@ -11,7 +11,7 @@ pub(crate) fn refresh_admin_api_key_from_runtime_config(
 pub(crate) fn apply_request_api_key_runtime(
     config: &Config,
     request_api_key_store: &RequestApiKeyStore,
-    request_admission: &anthropic::request_admission::RequestAdmissionController,
+    request_admission: &crate::gateway::admission::RequestAdmissionController,
 ) {
     let policies = config.request_api_key_policies();
     let disabled = policies
@@ -47,12 +47,12 @@ pub(crate) fn apply_request_api_key_runtime(
 pub(crate) fn spawn_redis_runtime_event_listener(
     runtime: Arc<model::runtime::RuntimeConfigStore>,
     redis_store: Arc<RedisStore>,
-    usage_recorder: Arc<anthropic::usage::UsageRecorder>,
+    usage_recorder: Arc<crate::usage::UsageRecorder>,
 
     account_manager: Arc<AccountManager>,
     admin_api_key_store: admin::AdminApiKeyStore,
     request_api_key_store: Arc<RequestApiKeyStore>,
-    request_admission: Arc<anthropic::request_admission::RequestAdmissionController>,
+    request_admission: Arc<crate::gateway::admission::RequestAdmissionController>,
     health: Arc<RuntimeEventHealth>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {

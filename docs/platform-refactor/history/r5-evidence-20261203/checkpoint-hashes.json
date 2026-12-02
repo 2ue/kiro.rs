@@ -1,0 +1,19 @@
+{
+  "scope": "中间证据，非最终验收",
+  "files": {
+    "/tmp/platform-refactor-r5-pool-isolation-investigation/README.md": "daceff7db44419d90d98e1dbdc7da691e7e85b34ec6ffec32136bb13f06a273f",
+    "/tmp/platform-refactor-r5-pool-isolation-investigation/source-comparison.json": "ecaa21b01a89112562f225bfad5bb0520351af32e8300a232fef85fd81628a32",
+    "/tmp/platform-refactor-r5-pool-isolation-investigation/pg-failed-transaction-status.json": "eeced21464eaabc00ec31af9ebb546f542cffc471f800b34643980fd8ac80ac4",
+    "/tmp/platform-refactor-r5-usage-ports-review/delegate-audit.json": "1282f7273b643c4a7e7f59554794af492381d0bcc64bd095db1e43d56a7e7aef",
+    "/tmp/platform-refactor-r5-usage-ports-review/behavior-audit.json": "ed77ad8272a4ab2ee281dad0a2ea9a81b36d7e79b5cd33d21f3fb6f1b39a4317",
+    "/tmp/platform-refactor-r5-payload-guard-test-candidate/audit.json": "a35aa441e3615d5663165c3e0214b2cbf10048cff4e26e7b0f45911763b27f57",
+    "/tmp/platform-refactor-r5-default-retry-interruption.json": "777206220e84840534477b3d3d5fd935850bc9a08e146772d063ba08d71a44ee"
+  },
+  "archived_files": {
+    "s8-invariants.json": "1401b5a8c57ffffdfc82958fa62dd828fb46e19ccde294a1d080c9e3b752c1cf",
+    "usage-delegates.json": "1282f7273b643c4a7e7f59554794af492381d0bcc64bd095db1e43d56a7e7aef",
+    "usage-behavior.json": "ed77ad8272a4ab2ee281dad0a2ea9a81b36d7e79b5cd33d21f3fb6f1b39a4317",
+    "pool-source-comparison.json": "ecaa21b01a89112562f225bfad5bb0520351af32e8300a232fef85fd81628a32",
+    "default-pg-observation-summary.json": "443cfc9ec8fe352104aa85c1449274765355a1b730472fbfa9442f90b2ed72fb"
+  }
+}

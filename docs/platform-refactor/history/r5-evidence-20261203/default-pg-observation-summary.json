@@ -1,0 +1,17 @@
+{
+  "samples": 92,
+  "wait_counts": {
+    "-/-": 13,
+    "IO/DataFileImmediateSync": 5,
+    "Client/ClientRead": 60,
+    "Timeout/VacuumDelay": 1,
+    "Lock/advisory": 4,
+    "Timeout/VacuumTruncate": 1,
+    "IO/WALWrite": 1,
+    "IO/WALSync": 1,
+    "Lock/transactionid": 1
+  },
+  "blocking_observations": 5,
+  "scope": "默认存储阶段只读抽样，非逐SQL延迟证明",
+  "sha256": "d66ed1a91f28bebec703b68c8f5f5752164d1e1da7ac29c4668a31ae005fb628"
+}

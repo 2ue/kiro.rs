@@ -1,6 +1,6 @@
 # 实施进度
 
-更新：2026-12-02。独立 worktree `../2ue_kiro.rs-platform-refactor`，分支 `feat/platform-refactor`，基于 `claude-main@4865c657`（1.0.21）。
+更新：2026-12-03。独立 worktree `../2ue_kiro.rs-platform-refactor`，分支 `feat/platform-refactor`，基于 `claude-main@4865c657`（1.0.21）。
 
 ## 目标与边界
 
@@ -16,24 +16,24 @@
 | R1 | 完成 `5b25ec5f` | 骨架与无依赖模块搬移 |
 | R2 | 完成 `9474a323` | [模型/计费/骨架验收](history/r2-verification-20261202.md) |
 | R3 | 完成 `68602649` | [usage整形验收](history/r3-verification-20261202.md) |
-| R4 | 全部门禁通过，待本地提交 | [最终验收](history/r4-verification-20261202.md) |
-| R5 | 下一目标，尚未实施 | 请求侧适配器、gateway、dispatch拆分 |
+| R4 | 完成 `19a7770d` | [最终验收](history/r4-verification-20261202.md) |
+| R5 | 完成（本地门禁） | [请求侧/gateway/dispatch验收](history/r5-verification-20261203.md) |
 | R6–R8 | 未开始 | 平台数据、调度分区、清壳 |
 | R9 | 未开始 | 强制检查/文档/真实发布门禁 |
 | G1–G7 | 未开始 | 第一期间真实发布后按序推进 |
 
 ## 最近验证
 
-R4最终默认/无默认均1348/0/13 ignored（1314.43s/1184.50s），时序完整复测8/0（70.57s），Clippy586≤598、fmt/diff/159文档链接通过；UI179/0、构建23.90s。完整quick16scheduler+5overload全PASS、独立cleanup0；相同冻结debug服务单queue资源补证PASS，客户端退出后下游连接回1、other24，usage backlog30s清零，100s RSS31.2MiB/FD57。CPU短测1.02→0.73s仅debug处理链单轮、不含yield guard。
+R5默认/无默认完整矩阵均1356/0/13 ignored（715.67s/810.13s），时序8/0（67.84s），Clippy553≤R0 598，fmt/diff与174本地链接通过；UI179/0、Vite生产构建58.95s。真实专用PG/Redis、单测试线程、Rust1.92/jobs1/共享target，所有Cargo串行。244源码冻结hash零漂移；旧1386测试、48golden及快照保留，新增7cache+1observer边界测试。
 
-失败和工具限制完整保留于[实施检查点](history/r4-implementation-checkpoints-20261202.md)。三storage cutoff构造改取PG时钟；nonstream budget前真实依赖预热；旧assert/超时/生产SQL不变。冻结SSE oracle SHA保持；最终源码hash `/tmp/platform-refactor-r4-prewarm-source-hashes.json`，运行索引 `/tmp/platform-refactor-r4-verification.json`。
+原S6失败1354/1/13、同binary定点通过与后续中断exit130、S7 Clippy692超限均完整保留于[检查点](history/r5-implementation-checkpoints-20261202.md)，没有修改旧assert/timeout或假定延迟根因。R5真实依赖环已用usage自有四端口31委托、领域质量纯值和同步observer注入收口；24依赖报告仅R8旧桥，13字面量分类待R9强制收敛。完整证据见[R5验收](history/r5-verification-20261203.md)。
 
 ## 活跃TODO
 
-1. R4最终证据/清理复查后中文本地提交，不push。
-2. R5按现有文档与真实调用落实接口；先确定共享上下文/budget、纯patch、ProtocolAccountView方向和异步feature/count生命周期。只读候选 `/tmp/platform-refactor-r5-contract-candidate/README.md`，尚未编译/集成。
-3. R5每批最小定向验证，最后全部通用门禁；Cargo主代理串行、Rust1.92/jobs1/共享target，不随子代理并发编译。
-4. 持续R5→R9；真实发布门禁据实提出具体决策，未发布不得跨G。
+1. R6账号/UsageRecord数据层平台字段、迁移/汇总/配置包兼容，按05/08及已有纯契约实施；R5完成证据见上。
+2. R6验收须证明旧结构副本迁移后全部为claude、行数不变与配置包往返；真实结果记录，不用模拟结论代替。
+3. 持续R6→R9，每步门禁全部通过再中文本地提交；Cargo仅主代理Rust1.92/jobs1/共享target，克制编译。
+4. R9真实发布门禁据实提出具体决策，未发布不得跨G；不推送、不打tag、不发版、不碰main或现网。
 5. Gemini真实账号配置路径/环境变量名已询问未收到；G3至少两个账号与样本不可用mock替代。
 
 ## 资源与后续检索

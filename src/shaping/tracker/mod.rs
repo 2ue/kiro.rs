@@ -1089,12 +1089,12 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::anthropic::prompt_cache::{
+    use crate::platform::claude::types::Metadata;
+    use crate::platform::claude::types::{Message, MessagesRequest, SystemMessage, Tool};
+    use crate::shaping::legacy_tracker_test_support::{
         canonicalize_cache_value, min_cacheable_tokens_for_model,
         request_qualifies_for_prompt_cache,
     };
-    use crate::anthropic::types::Metadata;
-    use crate::anthropic::types::{Message, MessagesRequest, SystemMessage, Tool};
 
     fn long_text() -> String {
         "You are a helpful coding assistant with deep knowledge of Go, Rust, Python, and TypeScript. "

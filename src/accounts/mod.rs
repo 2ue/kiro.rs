@@ -1,102 +1,23 @@
-//! 账号领域类型（原 `account/mod.rs` 的账号模型、请求与状态类型，docs/platform-refactor/03-模块设计.md 第 4 节）。
+//! 账号领域类型与字段规范化。
 
-#![allow(unused_imports)]
-use crate::common::serde_defaults::default_true;
-use crate::common::upstream_usage::{RawUsageSource, UpstreamUsage};
-use std::{
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    future::Future,
-    path::PathBuf,
-    sync::{
-        Arc, OnceLock,
-        atomic::{AtomicBool, AtomicU64, Ordering},
-    },
-    time::Duration,
-};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
-use axum::{
-    body::Body,
-    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
-    response::Response,
-};
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
-use bytes::Bytes;
+use axum::http::{HeaderName, HeaderValue};
 use chrono::{DateTime, Utc};
-use futures::{Stream, StreamExt};
 use parking_lot::Mutex as SyncMutex;
-use reqwest::Url;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
-use sha2::{Digest, Sha256};
-use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, OwnedSemaphorePermit, Semaphore};
-use tokio::time::{Instant, timeout};
+use tokio::time::Instant;
 
-use crate::{
-    anthropic::{
-        cache::{
-            CacheAmplification, CacheSimulation, CacheUsage, RawUsage, ReportedCacheUsagePolicy,
-        },
-        envelope,
-        inference_attempt_budget::{
-            InferenceAttemptBudget, InferenceAttemptKind, InferenceAttemptRejection,
-        },
-        model_capabilities::ModelCapabilitiesCatalog,
-        payload_guard::{
-            PayloadByteBreakdown, PayloadGuardConfig, PayloadGuardReport,
-            breakdown_anthropic_messages_request,
-        },
-        pricing::PricingCatalog,
-        prompt_cache::{
-            PrefixToolPromptCachePlan, PromptCacheBounds, PromptCacheProfile, PromptCacheScope,
-            PromptCacheTracker, StableSegmentPromptCachePlan,
-        },
-        prompt_cache_creation_control::PromptCacheCreationController,
-        request_facts::{
-            RawMessagesBodyProbe, deserialize_messages_request_with_probe, probe_raw_messages_body,
-        },
-        transcript_sanitizer::{
-            RESPONSE_PROTOCOL_CONTAMINATION_DETAIL, ToolTranscriptSanitizer,
-            collect_known_tool_names_from_request, sanitize_response_content,
-        },
-        types::MessagesRequest,
-        usage::{
-            AccountAttempt, AccountBilling, AccountUsageSnapshot, UsageLatencyTrace,
-            UsagePublicError, UsageRecord, UsageRecordStatus, UsageRouteKind, UsageRouteSubtype,
-            UsageSource,
-        },
-    },
-    common::storage_task::{spawn_best_effort_storage_task, spawn_critical_storage_task},
-    common::{
-        capacity_signal::{CapacitySignal, CapacityWaiter},
-        upstream_error::RawUpstreamError,
-    },
-    http_client::{HttpSendError, response_bytes_with_limit_and_body_timeout},
-    model::config::{
-        AccountsConfig, CapacityMode, ModelMappingRule, ModelUnavailableCooldownMode,
-        PrefixToolCachePolicy, PromptCacheCreationControlConfig, PromptCacheSimulationMode,
-        PromptCacheStrategyType, ReportedUsageConfig, RouteRuleMode, StableSegmentCachePolicy,
-        StreamResponseMode, normalize_route_rules, route_rule_matches,
-    },
-    model::model_processing::{
-        ModelProcessingConfig, ModelProcessingError, ModelProcessingInput, ModelProcessingMode,
-        process_model,
-    },
-    model::model_support::{expand_claude_supported_model_variants, normalize_model_id},
-    storage::{
-        account_events::{
-            AccountEvent, AccountEventKind, AccountEventThrottle, AccountSource,
-            account_disable_event, record_account_event,
-        },
-        postgres::{AccountQualitySampleRow, PostgresStore},
-        redis_cache::{
-            AccountCoordinatorGuardError, AccountCoordinatorGuardState, AccountCoordinatorSnapshot,
-            AccountCoordinatorSnapshotRequest,
-            AccountLeaseAcquireResult as RedisAccountLeaseAcquireResult,
-            AccountLeaseReleaseRequest, AccountQualityState, RedisStore, account_quality_key,
-        },
-    },
-    token,
+use crate::common::serde_defaults::default_true;
+use crate::common::upstream_usage::RawUsageSource;
+use crate::config::{
+    AccountsConfig, ModelMappingRule, RouteRuleMode, StreamResponseMode, normalize_route_rules,
 };
+mod quality;
+pub use quality::AccountQualityState;
 
 mod requests;
 mod status;
@@ -362,7 +283,7 @@ impl AccountOverrides {
         effective
     }
     pub fn validate(&self) -> Result<(), String> {
-        crate::admin::service::validate_accounts_config(&self.merge(&AccountsConfig::default()))
+        crate::config::validate_accounts_config(&self.merge(&AccountsConfig::default()))
     }
 }
 pub(crate) fn default_cost_multiplier() -> f64 {
@@ -449,7 +370,7 @@ pub struct Account {
     #[serde(default)]
     pub supported_models: Vec<String>,
     #[serde(default)]
-    pub model_filter_mode: crate::model::model_support::ModelFilterMode,
+    pub model_filter_mode: crate::common::contracts::models::ModelFilterMode,
     #[serde(default)]
     pub route_mode: RouteRuleMode,
     #[serde(default)]
@@ -471,7 +392,7 @@ pub(crate) struct AccountEligibility {
     /// 原始 `supportedModels` 列表；匹配时经 [`supported_models_match`] 的线程局部缓存展开，
     /// 与权威 `Account` 路径同一套 allowlist 规则（含家族别名），避免快照与权威判定不一致。
     pub(crate) supported_models: Arc<Vec<String>>,
-    pub(crate) model_filter_mode: crate::model::model_support::ModelFilterMode,
+    pub(crate) model_filter_mode: crate::common::contracts::models::ModelFilterMode,
     pub(crate) model_mapping_mode: ModelMappingMode,
     pub(crate) model_mapping_rules: Arc<Vec<ModelMappingRule>>,
     pub(crate) route_mode: RouteRuleMode,

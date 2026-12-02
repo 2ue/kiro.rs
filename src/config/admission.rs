@@ -22,7 +22,7 @@ pub struct RequestApiKeyPolicy {
     pub request_admission: Option<RequestAdmissionConfig>,
     /// Usage caps (billed amount, credits, tokens) per period; empty means unlimited.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub usage_limits: Vec<crate::anthropic::request_key_limits::KeyUsageLimit>,
+    pub usage_limits: Vec<crate::common::contracts::key_limits::KeyUsageLimit>,
 }
 
 impl RequestApiKeyPolicy {

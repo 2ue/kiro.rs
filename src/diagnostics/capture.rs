@@ -735,10 +735,6 @@ pub fn base64_encode(bytes: &[u8]) -> String {
 #[derive(Debug, Clone)]
 pub struct IngressId(pub String);
 
-/// 仅用于进程内采集关联的响应扩展，不写入 HTTP 响应头。
-#[derive(Debug, Clone)]
-pub struct CaptureRequestId(pub String);
-
 /// 从 request extensions 读取入口关联标识。
 pub fn ingress_id_from_extensions(extensions: &http::Extensions) -> Option<String> {
     extensions.get::<IngressId>().map(|value| value.0.clone())

@@ -431,3 +431,158 @@ pub(crate) fn route_policy_allows(mode: RouteRuleMode, rules: &[String], endpoin
         RouteRuleMode::DenyList => !rules.iter().any(|rule| route_rule_matches(rule, endpoint)),
     }
 }
+
+pub(crate) fn validate_accounts_config(config: &AccountsConfig) -> Result<(), String> {
+    if config.global_max_concurrent_requests > 100_000 {
+        return Err("globalMaxConcurrentRequests 不能大于 100000".to_string());
+    }
+    if config.max_queued_requests > 100_000 {
+        return Err("maxQueuedRequests 不能大于 100000".to_string());
+    }
+    if config.dispatch_max_wait_secs > 86_400 {
+        return Err("dispatchMaxWaitSecs 不能大于 86400".to_string());
+    }
+    if config.retry_max_attempts > 10_000 {
+        return Err("retryMaxAttempts 不能大于 10000".to_string());
+    }
+    if config
+        .retry_status_codes
+        .iter()
+        .any(|code| !(100..=599).contains(code))
+    {
+        return Err("retryStatusCodes 只能包含 100 到 599 的 HTTP 状态码".to_string());
+    }
+    if config.retry_status_codes.len() > 100 {
+        return Err("retryStatusCodes 不能超过 100 个".to_string());
+    }
+    if config.same_pool_retry_count > 10 {
+        return Err("samePoolRetryCount 不能大于 10".to_string());
+    }
+    if config.same_pool_retry_delay_ms > 60_000 {
+        return Err("samePoolRetryDelayMs 不能大于 60000".to_string());
+    }
+    if config
+        .same_pool_retry_status_codes
+        .iter()
+        .any(|code| !(100..=599).contains(code))
+    {
+        return Err("samePoolRetryStatusCodes 只能包含 100 到 599 的 HTTP 状态码".to_string());
+    }
+    if config.same_pool_retry_status_codes.len() > 100 {
+        return Err("samePoolRetryStatusCodes 不能超过 100 个".to_string());
+    }
+    if config.transient_failure_priority_penalty > 10_000 {
+        return Err("transientFailurePriorityPenalty 不能大于 10000".to_string());
+    }
+
+    if !(0.01..=1.0).contains(&config.quality_ewma_alpha) {
+        return Err("qualityEwmaAlpha 必须在 0.01 到 1 之间".to_string());
+    }
+    for (label, weight) in [
+        ("qualityPriorityWeight", config.quality_priority_weight),
+        ("qualityLoadWeight", config.quality_load_weight),
+        ("qualityErrorWeight", config.quality_error_weight),
+        ("qualityLatencyWeight", config.quality_latency_weight),
+        ("qualityProbationWeight", config.quality_probation_weight),
+    ] {
+        if !weight.is_finite() || weight < 0.0 {
+            return Err(format!("{label} 必须是大于等于 0 的有限数"));
+        }
+        if weight > 1_000_000.0 {
+            return Err(format!("{label} 不能大于 1000000"));
+        }
+    }
+    if config.quality_top_k > 100 {
+        return Err("qualityTopK 不能大于 100".to_string());
+    }
+    if config.quality_min_samples > 10_000 {
+        return Err("qualityMinSamples 不能大于 10000".to_string());
+    }
+    if config.quality_sample_ttl_secs > 86_400 {
+        return Err("qualitySampleTtlSecs 不能大于 86400".to_string());
+    }
+    if config.degrade_window_secs > 86_400 {
+        return Err("degradeWindowSecs 不能大于 86400".to_string());
+    }
+    if !(0.0..=1.0).contains(&config.degrade_error_rate_threshold) {
+        return Err("degradeErrorRateThreshold 必须在 0 到 1 之间".to_string());
+    }
+    if config.degrade_probation_secs > 86_400 {
+        return Err("degradeProbationSecs 不能大于 86400".to_string());
+    }
+    if config.max_probation_secs > 86_400 {
+        return Err("maxProbationSecs 不能大于 86400".to_string());
+    }
+    // 避让上限必须不小于单次避让时长，否则指数退避的上限语义自相矛盾。
+    if config.max_probation_secs < config.degrade_probation_secs {
+        return Err("maxProbationSecs 不能小于 degradeProbationSecs".to_string());
+    }
+    if config.probe_share_percent > 100 {
+        return Err("probeSharePercent 不能大于 100".to_string());
+    }
+    if config.recovery_ramp_secs > 86_400 {
+        return Err("recoveryRampSecs 不能大于 86400".to_string());
+    }
+
+    if config.auto_disable_failure_threshold == 0 || config.auto_disable_failure_threshold > 10_000
+    {
+        return Err("autoDisableFailureThreshold 必须在 1 到 10000 之间".to_string());
+    }
+    if config.auto_disable_window_secs == 0 || config.auto_disable_window_secs > 24 * 60 * 60 {
+        return Err("autoDisableWindowSecs 必须在 1 到 86400 之间".to_string());
+    }
+    if config.auto_disable_duration_secs > 365 * 24 * 60 * 60 {
+        return Err("autoDisableDurationSecs 不能超过 365 天".to_string());
+    }
+    if config.rate_limit_cooldown_secs == 0
+        || config.server_error_cooldown_secs == 0
+        || config.network_error_cooldown_secs == 0
+        || config.protocol_error_cooldown_secs == 0
+        || config.model_unavailable_cooldown_secs == 0
+    {
+        return Err("账号错误冷却秒数必须大于 0".to_string());
+    }
+    if config.request_timeout_secs > 86_400 {
+        return Err("requestTimeoutSecs 不能大于 86400".to_string());
+    }
+    if config.stream_request_timeout_secs > 86_400 {
+        return Err("streamRequestTimeoutSecs 不能大于 86400".to_string());
+    }
+    if config.stream_idle_timeout_secs > 86_400 {
+        return Err("streamIdleTimeoutSecs 不能大于 86400".to_string());
+    }
+    if config.stream_first_output_timeout_secs > 86_400 {
+        return Err("streamFirstOutputTimeoutSecs 不能大于 86400".to_string());
+    }
+    if config.usage_projection_uplift_percent > 200 {
+        return Err("usageProjectionUpliftPercent 不能大于 200".to_string());
+    }
+    if config.usage_projection_cost_floor_margin_percent > 200 {
+        return Err("usageProjectionCostFloorMarginPercent 不能大于 200".to_string());
+    }
+    if config.usage_projection_output_uplift_min_tokens < 0 {
+        return Err("usageProjectionOutputUpliftMinTokens 不能小于 0".to_string());
+    }
+    if config.usage_projection_output_uplift_percent > 200 {
+        return Err("usageProjectionOutputUpliftPercent 不能大于 200".to_string());
+    }
+    if config.usage_debug_dir.chars().count() > 512 {
+        return Err("usageDebugDir 不能超过 512 个字符".to_string());
+    }
+    if config.usage_debug_max_body_bytes > 1024 * 1024 {
+        return Err("usageDebugMaxBodyBytes 不能大于 1048576".to_string());
+    }
+    if config.usage_debug_max_files > 100_000 {
+        return Err("usageDebugMaxFiles 不能大于 100000".to_string());
+    }
+    if config.wire_debug_dir.chars().count() > 512 {
+        return Err("wireDebugDir 不能超过 512 个字符".to_string());
+    }
+    if config.wire_debug_max_body_bytes > 1024 * 1024 {
+        return Err("wireDebugMaxBodyBytes 不能大于 1048576".to_string());
+    }
+    if config.wire_debug_max_files > 100_000 {
+        return Err("wireDebugMaxFiles 不能大于 100000".to_string());
+    }
+    Ok(())
+}

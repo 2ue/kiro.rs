@@ -1,8 +1,8 @@
-use crate::anthropic::types::{Message, SystemMessage, Tool};
 use crate::common::tokens::{
     DEFAULT_IMAGE_TOKENS, count_json_value_tokens, count_tokens, estimate_image_tokens_from_base64,
     estimate_image_tokens_from_base64_or_data_url, parse_data_url,
 };
+use crate::platform::claude::types::{Message, SystemMessage, Tool};
 use serde_json::Value;
 
 /// 估算请求的输入 tokens（本地估算）。
@@ -204,7 +204,7 @@ pub(crate) fn estimate_output_tokens(content: &[serde_json::Value]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::anthropic::types::Message;
+    use crate::platform::claude::types::Message;
     use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
     use serde_json::json;
 

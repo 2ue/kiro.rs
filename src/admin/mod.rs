@@ -19,6 +19,7 @@
 mod capture_handlers;
 mod error;
 mod handlers;
+pub(crate) mod injection_preview;
 mod middleware;
 mod route_scenarios;
 mod router;

@@ -239,13 +239,13 @@ pub(super) async fn storage(file_config: Config) -> StorageStage {
 
 pub(super) struct ServicesStage {
     pub(super) request_api_key_store: Arc<RequestApiKeyStore>,
-    pub(super) request_admission: Arc<anthropic::request_admission::RequestAdmissionController>,
-    pub(super) usage_recorder: Arc<anthropic::usage::UsageRecorder>,
-    pub(super) prompt_cache: Arc<anthropic::prompt_cache::PromptCacheTracker>,
+    pub(super) request_admission: Arc<crate::gateway::admission::RequestAdmissionController>,
+    pub(super) usage_recorder: Arc<crate::usage::UsageRecorder>,
+    pub(super) prompt_cache: Arc<crate::shaping::tracker::PromptCacheTracker>,
     pub(super) prompt_cache_creation_controller:
-        Arc<anthropic::prompt_cache_creation_control::PromptCacheCreationController>,
-    pub(super) pricing_catalog: Arc<anthropic::pricing::PricingCatalog>,
-    pub(super) model_capabilities: Arc<anthropic::model_capabilities::ModelCapabilitiesCatalog>,
+        Arc<crate::shaping::creation_control::PromptCacheCreationController>,
+    pub(super) pricing_catalog: Arc<crate::billing::catalog::PricingCatalog>,
+    pub(super) model_capabilities: Arc<crate::models::catalog::ModelCapabilitiesCatalog>,
 }
 
 /// 启动阶段 `services`：原 `async_main` 的对应分段，代码与顺序不变。
@@ -265,7 +265,7 @@ pub(super) async fn services(
     }
     let request_api_key_store = Arc::new(RequestApiKeyStore::new(request_api_keys.clone()));
     let request_admission = Arc::new(
-        anthropic::request_admission::RequestAdmissionController::new(config.request_admission)
+        crate::gateway::admission::RequestAdmissionController::new(config.request_admission)
             .with_usage_limit_store(Some(redis_store.clone())),
     );
     apply_request_api_key_runtime(config, &request_api_key_store, &request_admission);
@@ -279,29 +279,31 @@ pub(super) async fn services(
     }
 
     let usage_recorder = Arc::new(
-        anthropic::usage::UsageRecorder::with_postgres_and_observability_redis(
+        crate::usage::UsageRecorder::with_postgres_and_observability_redis(
             config.usage_record_limit,
             Arc::new(PostgresUsageStore::new(usage_postgres_store.clone())),
-            observability_redis_store.clone(),
+            observability_redis_store
+                .clone()
+                .map(|store| store as Arc<dyn crate::usage::ports::UsageObservability>),
+            observe_usage_record,
         ),
     );
     usage_recorder.set_key_limits(request_admission.usage_limits().clone());
     // Windows without history yet (new deploy, Redis flushed) start from the usage rollups.
-    anthropic::request_key_limits::spawn_seed_from_history(
+    crate::gateway::key_limits::spawn_seed_from_history(
         request_admission.usage_limits().clone(),
         postgres_store.clone(),
-        anthropic::request_key_limits::limited_periods(&config.request_api_key_policies()),
+        crate::gateway::key_limits::limited_periods(&config.request_api_key_policies()),
     );
     tracing::info!(
         usage_redis_cache_enabled = observability_redis_store.is_some(),
         usage_store_authority = "postgres",
         "usage 写入与查询以 PostgreSQL 为权威；可选 Redis materialization 仅使用独立 observability fault domain"
     );
-    let prompt_cache = Arc::new(anthropic::prompt_cache::PromptCacheTracker::default());
-    let prompt_cache_creation_controller = Arc::new(
-        anthropic::prompt_cache_creation_control::PromptCacheCreationController::default(),
-    );
-    let pricing_catalog = Arc::new(anthropic::pricing::PricingCatalog::new());
+    let prompt_cache = Arc::new(crate::shaping::tracker::PromptCacheTracker::default());
+    let prompt_cache_creation_controller =
+        Arc::new(crate::shaping::creation_control::PromptCacheCreationController::default());
+    let pricing_catalog = Arc::new(crate::billing::catalog::PricingCatalog::new());
     match postgres_store.load_pricing_status().await {
         Ok(Some(status)) => {
             pricing_catalog.load_persisted_status(status);
@@ -310,8 +312,7 @@ pub(super) async fn services(
         Ok(None) => {}
         Err(err) => tracing::warn!("从 PgSQL 加载模型价格状态失败，使用内置价格继续: {}", err),
     }
-    let model_capabilities =
-        Arc::new(anthropic::model_capabilities::ModelCapabilitiesCatalog::new());
+    let model_capabilities = Arc::new(crate::models::catalog::ModelCapabilitiesCatalog::new());
     match postgres_store.load_model_capabilities_status().await {
         Ok(Some(status)) => {
             if status.should_refresh_from_seed() {
@@ -320,7 +321,7 @@ pub(super) async fn services(
                     model_count = status.model_count,
                     "PgSQL 模型能力目录为旧内置目录，使用Anthropic seed 刷新"
                 );
-                let status = anthropic::model_capabilities::ModelCapabilitiesCatalog::seed_status();
+                let status = crate::models::catalog::ModelCapabilitiesCatalog::seed_status();
                 model_capabilities.load_persisted_status(status.clone());
                 if let Err(err) = postgres_store.save_model_capabilities_status(&status).await {
                     tracing::warn!(
@@ -345,7 +346,7 @@ pub(super) async fn services(
             }
         }
         Ok(None) => {
-            let status = anthropic::model_capabilities::ModelCapabilitiesCatalog::seed_status();
+            let status = crate::models::catalog::ModelCapabilitiesCatalog::seed_status();
             model_capabilities.load_persisted_status(status.clone());
             if let Err(err) = postgres_store.save_model_capabilities_status(&status).await {
                 tracing::warn!(
@@ -396,10 +397,10 @@ pub(super) async fn dispatch(
     config: &Config,
     usage_postgres_store: &Arc<PostgresStore>,
     request_api_key_store: &Arc<RequestApiKeyStore>,
-    request_admission: &Arc<anthropic::request_admission::RequestAdmissionController>,
-    usage_recorder: &Arc<anthropic::usage::UsageRecorder>,
-    pricing_catalog: &Arc<anthropic::pricing::PricingCatalog>,
-    model_capabilities: &Arc<anthropic::model_capabilities::ModelCapabilitiesCatalog>,
+    request_admission: &Arc<crate::gateway::admission::RequestAdmissionController>,
+    usage_recorder: &Arc<crate::usage::UsageRecorder>,
+    pricing_catalog: &Arc<crate::billing::catalog::PricingCatalog>,
+    model_capabilities: &Arc<crate::models::catalog::ModelCapabilitiesCatalog>,
 ) -> DispatchStage {
     let runtime =
         model::runtime::RuntimeConfigStore::new(config.clone(), Some(postgres_store.clone()));
@@ -519,14 +520,14 @@ pub(super) async fn router(
     config: &Config,
     observability_redis_store: &Option<Arc<RedisStore>>,
     request_api_key_store: &Arc<RequestApiKeyStore>,
-    request_admission: &Arc<anthropic::request_admission::RequestAdmissionController>,
-    usage_recorder: &Arc<anthropic::usage::UsageRecorder>,
-    prompt_cache: &Arc<anthropic::prompt_cache::PromptCacheTracker>,
+    request_admission: &Arc<crate::gateway::admission::RequestAdmissionController>,
+    usage_recorder: &Arc<crate::usage::UsageRecorder>,
+    prompt_cache: &Arc<crate::shaping::tracker::PromptCacheTracker>,
     prompt_cache_creation_controller: &Arc<
-        anthropic::prompt_cache_creation_control::PromptCacheCreationController,
+        crate::shaping::creation_control::PromptCacheCreationController,
     >,
-    pricing_catalog: &Arc<anthropic::pricing::PricingCatalog>,
-    model_capabilities: &Arc<anthropic::model_capabilities::ModelCapabilitiesCatalog>,
+    pricing_catalog: &Arc<crate::billing::catalog::PricingCatalog>,
+    model_capabilities: &Arc<crate::models::catalog::ModelCapabilitiesCatalog>,
     runtime: &Arc<config::runtime::RuntimeConfigStore>,
     account_manager: &Arc<AccountManager>,
     admin_api_key_store: &admin::AdminApiKeyStore,
@@ -540,18 +541,20 @@ pub(super) async fn router(
     diagnostics::capture::init_global(capture_dir);
 
     // 构建 Anthropic API 路由
-    let anthropic_app = anthropic::create_router(anthropic::AnthropicRouterDependencies {
-        runtime: runtime.clone(),
-        request_api_keys: request_api_key_store.clone(),
-        request_admission: request_admission.clone(),
+    let anthropic_app = crate::gateway::router::create_router(
+        crate::gateway::router::AnthropicRouterDependencies {
+            runtime: runtime.clone(),
+            request_api_keys: request_api_key_store.clone(),
+            request_admission: request_admission.clone(),
 
-        usage_recorder: usage_recorder.clone(),
-        prompt_cache: prompt_cache.clone(),
-        prompt_cache_creation_controller: prompt_cache_creation_controller.clone(),
-        pricing_catalog: pricing_catalog.clone(),
-        model_capabilities: model_capabilities.clone(),
-        account_manager: Some(account_manager.clone()),
-    });
+            usage_recorder: usage_recorder.clone(),
+            prompt_cache: prompt_cache.clone(),
+            prompt_cache_creation_controller: prompt_cache_creation_controller.clone(),
+            pricing_catalog: pricing_catalog.clone(),
+            model_capabilities: model_capabilities.clone(),
+            account_manager: Some(account_manager.clone()),
+        },
+    );
 
     // 构建 Admin API 路由（如果配置了非空的 admin_api_key）
     // 安全检查：空字符串被视为未配置，防止空 key 绕过认证
@@ -607,7 +610,7 @@ pub(super) async fn serve(
     usage_runtime_guard: PostgresUsageLifecycleGuard,
     config: &Config,
     request_api_key_store: &Arc<RequestApiKeyStore>,
-    usage_recorder: &Arc<anthropic::usage::UsageRecorder>,
+    usage_recorder: &Arc<crate::usage::UsageRecorder>,
     account_manager: &Arc<AccountManager>,
     runtime_event_health: &Arc<RuntimeEventHealth>,
     runtime_event_listener: tokio::task::JoinHandle<()>,
@@ -737,4 +740,10 @@ pub(super) async fn serve(
     if let Err(err) = server_result {
         panic!("HTTP 服务异常退出: {err}");
     }
+}
+
+fn observe_usage_record(record: &crate::usage::UsageRecord) {
+    crate::diagnostics::capture::record("request_summary", Some(&record.id), || {
+        serde_json::to_value(record).unwrap_or(serde_json::Value::Null)
+    });
 }

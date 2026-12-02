@@ -1,2 +1,12 @@
+pub(crate) mod apply;
+pub(crate) mod body_patch;
 pub(crate) mod history_sanitize;
 pub(crate) mod history_sanitize_stream;
+pub(crate) mod image_processing;
+pub(crate) mod image_resize;
+pub(crate) mod payload_guard;
+pub(crate) mod payload_guard_runtime;
+pub(crate) mod preview;
+pub(crate) mod prompt_injection;
+pub(crate) mod reasoning_compat;
+pub(crate) mod thinking;

@@ -93,7 +93,7 @@ impl UsageSource {
 pub struct UsageLatencyTrace {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inference_attempts:
-        Option<crate::anthropic::inference_attempt_budget::InferenceAttemptSnapshot>,
+        Option<crate::common::inference_attempt_budget::InferenceAttemptSnapshot>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub capacity_weight_units: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

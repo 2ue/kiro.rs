@@ -268,11 +268,12 @@ impl std::ops::Deref for RecentUsageRecords {
 }
 
 pub struct UsageRecorder {
+    pub(super) observer: UsageRecordObserver,
     pub(super) records: Mutex<RecentUsageRecords>,
     /// 内存里保留的最近记录条数；运行配置 `usageRecordLimit` 改了即时生效。
     pub(super) limit: AtomicUsize,
-    pub(super) postgres_store: Option<Arc<PostgresUsageStore>>,
-    pub(super) redis_store: Option<Arc<RedisStore>>,
+    pub(super) postgres_store: Option<Arc<dyn UsagePersistence>>,
+    pub(super) redis_store: Option<Arc<dyn UsageObservability>>,
     pub(super) writer: Option<Arc<UsageWriterControl>>,
     pub(super) redis_writer: Option<Arc<UsageWriterControl>>,
     pub(super) dashboard_query_gate: Arc<Semaphore>,
@@ -525,8 +526,14 @@ pub(super) fn ensure_metadata_object_flags(
 impl UsageRecorder {
     #[cfg(test)]
     pub fn new(limit: usize) -> Self {
+        Self::new_with_observer(limit, ignore_usage_record)
+    }
+
+    #[cfg(test)]
+    pub fn new_with_observer(limit: usize, observer: UsageRecordObserver) -> Self {
         let limit = limit.max(1);
         Self {
+            observer,
             records: Mutex::new(RecentUsageRecords::with_capacity(limit.min(1024))),
             limit: AtomicUsize::new(limit),
             postgres_store: None,
@@ -571,16 +578,17 @@ impl UsageRecorder {
     #[cfg(test)]
     pub(crate) fn with_postgres_and_redis(
         limit: usize,
-        postgres_store: Arc<PostgresUsageStore>,
-        redis_store: Option<Arc<RedisStore>>,
+        postgres_store: Arc<dyn UsagePersistence>,
+        redis_store: Option<Arc<dyn UsageObservability>>,
     ) -> Self {
-        Self::with_postgres_internal(limit, postgres_store, redis_store)
+        Self::with_postgres_internal(limit, postgres_store, redis_store, ignore_usage_record)
     }
 
     pub(super) fn with_postgres_internal(
         limit: usize,
-        postgres_store: Arc<PostgresUsageStore>,
-        redis_store: Option<Arc<RedisStore>>,
+        postgres_store: Arc<dyn UsagePersistence>,
+        redis_store: Option<Arc<dyn UsageObservability>>,
+        observer: UsageRecordObserver,
     ) -> Self {
         let initial_cleanup_watermark = block_on_usage_store({
             let postgres_store = postgres_store.clone();
@@ -637,6 +645,7 @@ impl UsageRecorder {
             }
         });
         Self {
+            observer,
             records: Mutex::new(RecentUsageRecords::with_capacity(limit.max(1).min(1024))),
             limit: AtomicUsize::new(limit.max(1)),
             postgres_store: Some(postgres_store),
@@ -670,8 +679,8 @@ impl UsageRecorder {
     /// per-request usage materialization can otherwise contend with scheduler operations on the
     /// same single-threaded Redis server.
     #[cfg(test)]
-    pub fn with_postgres(limit: usize, postgres_store: Arc<PostgresUsageStore>) -> Self {
-        Self::with_postgres_internal(limit, postgres_store, None)
+    pub fn with_postgres(limit: usize, postgres_store: Arc<dyn UsagePersistence>) -> Self {
+        Self::with_postgres_internal(limit, postgres_store, None, ignore_usage_record)
     }
 
     /// Build the production recorder with an optional, independently configured observability
@@ -679,8 +688,9 @@ impl UsageRecorder {
     /// `None` deliberately means PostgreSQL-only; it must never be replaced by scheduler Redis.
     pub fn with_postgres_and_observability_redis(
         limit: usize,
-        postgres_store: Arc<PostgresUsageStore>,
-        observability_redis_store: Option<Arc<RedisStore>>,
+        postgres_store: Arc<dyn UsagePersistence>,
+        observability_redis_store: Option<Arc<dyn UsageObservability>>,
+        observer: UsageRecordObserver,
     ) -> Self {
         assert!(
             observability_redis_store
@@ -688,7 +698,7 @@ impl UsageRecorder {
                 .is_none_or(|redis| redis.is_observability()),
             "UsageRecorder observability materialization must not use business Redis"
         );
-        Self::with_postgres_internal(limit, postgres_store, observability_redis_store)
+        Self::with_postgres_internal(limit, postgres_store, observability_redis_store, observer)
     }
 
     /// Counts usage against per-key limits from now on. Later calls are ignored.
@@ -715,9 +725,7 @@ impl UsageRecorder {
             return UsageRecordOutcome::RejectedShuttingDown;
         }
         let record = normalize_error_diagnostics(record);
-        crate::diagnostics::capture::record("request_summary", Some(&record.id), || {
-            serde_json::to_value(&record).unwrap_or(Value::Null)
-        });
+        (self.observer)(&record);
         let record_micros = parse_record_time(&record.created_at)
             .unwrap_or_else(Utc::now)
             .timestamp_micros()
@@ -1925,7 +1933,7 @@ pub(super) fn should_log_usage_counter(value: u64) -> bool {
 }
 
 pub(super) async fn usage_writer_loop(
-    store: Arc<PostgresUsageStore>,
+    store: Arc<dyn UsagePersistence>,
     mut rx: mpsc::Receiver<UsageRecord>,
     dropped_records: Arc<AtomicU64>,
     progress: Arc<UsageWriterProgress>,
@@ -1963,7 +1971,7 @@ pub(super) fn drain_usage_writer_queue(
 }
 
 pub(super) async fn persist_usage_batch_with_retry(
-    store: &Arc<PostgresUsageStore>,
+    store: &Arc<dyn UsagePersistence>,
     records: Vec<UsageRecord>,
     dropped_records: &Arc<AtomicU64>,
 ) {
@@ -2037,7 +2045,7 @@ pub(super) async fn persist_usage_batch_with_retry(
 }
 
 pub(super) async fn usage_redis_writer_loop(
-    redis: Arc<RedisStore>,
+    redis: Arc<dyn UsageObservability>,
     mut rx: mpsc::Receiver<UsageRecord>,
     dropped_records: Arc<AtomicU64>,
     progress: Arc<UsageWriterProgress>,
@@ -2075,7 +2083,7 @@ pub(super) fn drain_usage_redis_writer_queue(
 }
 
 pub(super) async fn persist_usage_redis_batch_with_timeout(
-    redis: &Arc<RedisStore>,
+    redis: &Arc<dyn UsageObservability>,
     records: Vec<UsageRecord>,
     dropped_records: &Arc<AtomicU64>,
 ) {

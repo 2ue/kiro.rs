@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use crate::anthropic::usage::UsageRecord;
+use crate::usage::UsageRecord;
 
 fn sample_id(sample: &Value) -> Option<u64> {
     sample

@@ -3,7 +3,7 @@
 use crate::common::serde_defaults::default_true;
 use serde::{Deserialize, Serialize};
 
-use crate::anthropic::pricing::ModelPricing;
+use crate::billing::pricing::ModelPricing;
 use crate::model::config::{
     AccountsConfig, CachePolicyConfig, CompatProfile, ModelMappingConfig, ModelResolutionMode,
     PromptCacheCreationControlConfig, PromptInjectionConfig, ReportedUsageConfig,
@@ -220,7 +220,7 @@ pub struct ModelCatalogAdoptRequest {
 pub struct ModelCatalogAdoptResponse {
     pub added: Vec<String>,
     pub skipped: Vec<String>,
-    pub status: crate::anthropic::model_capabilities::ModelCapabilitiesStatus,
+    pub status: crate::models::catalog::ModelCapabilitiesStatus,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -270,7 +270,7 @@ pub struct RequestApiKeyItem {
     pub enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_admission: Option<RequestAdmissionConfig>,
-    pub usage_limits: Vec<crate::anthropic::request_key_limits::KeyUsageLimit>,
+    pub usage_limits: Vec<crate::gateway::key_limits::KeyUsageLimit>,
     pub allowed_routes: Vec<String>,
 }
 
@@ -280,7 +280,7 @@ pub struct RequestApiKeyItem {
 pub struct RequestKeyUsageLimitItem {
     pub key_id: String,
     pub enabled: bool,
-    pub statuses: Vec<crate::anthropic::request_key_limits::KeyLimitStatus>,
+    pub statuses: Vec<crate::gateway::key_limits::KeyLimitStatus>,
     /// 最近 24 小时该 Key 被准入拒绝（限额、并发等）的请求数，来自汇总表。
     #[serde(default)]
     pub rejected_requests_24h: u64,
@@ -324,7 +324,7 @@ pub struct AccountQualityHistoryResponse {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResetRequestKeyUsageRequest {
-    pub period: crate::anthropic::request_key_limits::KeyLimitPeriod,
+    pub period: crate::gateway::key_limits::KeyLimitPeriod,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -340,7 +340,7 @@ pub struct CreateRequestApiKeyRequest {
     pub request_admission: Option<RequestAdmissionConfig>,
     /// Replaces the key's usage limits; an empty list removes them.
     #[serde(default)]
-    pub usage_limits: Option<Vec<crate::anthropic::request_key_limits::KeyUsageLimit>>,
+    pub usage_limits: Option<Vec<crate::gateway::key_limits::KeyUsageLimit>>,
     #[serde(default)]
     pub allowed_routes: Option<Vec<String>>,
 }
@@ -358,7 +358,7 @@ pub struct UpdateRequestApiKeyRequest {
     pub request_admission: Option<RequestAdmissionConfig>,
     /// Replaces the key's usage limits; an empty list removes them.
     #[serde(default)]
-    pub usage_limits: Option<Vec<crate::anthropic::request_key_limits::KeyUsageLimit>>,
+    pub usage_limits: Option<Vec<crate::gateway::key_limits::KeyUsageLimit>>,
     #[serde(default)]
     pub allowed_routes: Option<Vec<String>>,
 }
@@ -417,7 +417,7 @@ pub struct RuntimeConfigResponse {
 #[serde(rename_all = "camelCase")]
 pub struct PromptInjectionPreviewBody {
     #[serde(flatten)]
-    pub request: crate::anthropic::PromptInjectionPreviewRequest,
+    pub request: crate::admin::injection_preview::PromptInjectionPreviewRequest,
     #[serde(default)]
     pub draft: Option<PromptInjectionDraft>,
 }

@@ -15,15 +15,22 @@ use tokio::runtime::{Runtime, RuntimeFlavor};
 use tokio::sync::{Notify, Semaphore, mpsc};
 use tokio::task::JoinHandle;
 
-use crate::anthropic::request_key_limits::{KeyUsageDelta, RequestKeyLimiter};
+use self::key_limits::{KeyUsageDelta, RequestKeyLimiter};
 use crate::common::upstream_error::RawUpstreamError;
+#[cfg(test)]
 use crate::storage::postgres::PostgresUsageStore;
+#[cfg(test)]
 use crate::storage::redis_cache::RedisStore;
 
 mod dashboard;
+pub mod key_limits;
+pub mod ports;
 mod query;
 mod record;
 mod recorder;
+#[cfg(test)]
+use ports::ignore_usage_record;
+use ports::{UsageObservability, UsagePersistence, UsageRecordObserver};
 
 #[allow(unused_imports)]
 pub use dashboard::*;
@@ -334,6 +341,45 @@ mod tests {
     }
 
     #[test]
+    fn record_observer_receives_normalized_cleanup_rejections_but_not_shutdown_rejections() {
+        static OBSERVED: std::sync::Mutex<Vec<UsageRecord>> = std::sync::Mutex::new(Vec::new());
+        fn observe(record: &UsageRecord) {
+            OBSERVED.lock().unwrap().push(record.clone());
+        }
+
+        let recorder = UsageRecorder::new_with_observer(2, observe);
+        recorder.cleanup_watermark_micros.store(
+            (Utc::now() + ChronoDuration::minutes(1)).timestamp_micros(),
+            Ordering::Release,
+        );
+        let mut rejected = record("observed-cleanup-rejection", 0, UsageSource::None);
+        rejected.status = UsageRecordStatus::Error;
+        rejected.error_metadata = Some(json!({"requestId": "duplicate", "reason": "retained"}));
+        assert_eq!(
+            recorder.record(rejected),
+            UsageRecordOutcome::RejectedCleanupWatermark
+        );
+        let observed = std::mem::take(&mut *OBSERVED.lock().unwrap());
+        assert_eq!(observed.len(), 1);
+        assert_eq!(observed[0].id, "observed-cleanup-rejection");
+        let metadata = observed[0].error_metadata.as_ref().unwrap();
+        assert!(metadata.get("requestId").is_none());
+        assert_eq!(metadata["reason"], "retained");
+        assert!(recorder.records_snapshot().is_empty());
+
+        recorder.accepting.store(false, Ordering::Release);
+        assert_eq!(
+            recorder.record(record(
+                "unobserved-shutdown-rejection",
+                0,
+                UsageSource::None
+            )),
+            UsageRecordOutcome::RejectedShuttingDown
+        );
+        assert!(OBSERVED.lock().unwrap().is_empty());
+    }
+
+    #[test]
     fn usage_record_limit_change_applies_immediately_and_trims_down() {
         let recorder = UsageRecorder::new(5);
         for index in 0..5 {
@@ -517,15 +563,14 @@ mod tests {
         }
     }
 
-    fn recorder_with_test_writer(
-        capacity: usize,
-        pause_first: bool,
-    ) -> (
+    type TestWriterFixture = (
         Arc<UsageRecorder>,
         Arc<Mutex<Vec<String>>>,
         Arc<Notify>,
         Arc<Semaphore>,
-    ) {
+    );
+
+    fn recorder_with_test_writer(capacity: usize, pause_first: bool) -> TestWriterFixture {
         let progress = Arc::new(UsageWriterProgress::default());
         let worker_progress = progress.clone();
         let persisted = Arc::new(Mutex::new(Vec::new()));
@@ -550,6 +595,7 @@ mod tests {
         let recorder = Arc::new(UsageRecorder {
             records: Mutex::new(RecentUsageRecords::with_capacity(16)),
             limit: AtomicUsize::new(16),
+            observer: ignore_usage_record,
             postgres_store: None,
             redis_store: None,
             writer: Some(Arc::new(UsageWriterControl::new(sender, task, progress))),
@@ -690,6 +736,7 @@ mod tests {
             let recorder = UsageRecorder {
                 records: Mutex::new(RecentUsageRecords::with_capacity(16)),
                 limit: AtomicUsize::new(16),
+                observer: ignore_usage_record,
                 postgres_store: None,
                 redis_store: Some(redis.clone()),
                 writer: None,

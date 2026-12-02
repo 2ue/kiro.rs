@@ -1104,13 +1104,13 @@ pub(super) fn usage_status_value(status: UsageRecordStatus) -> &'static str {
     }
 }
 
-pub(super) fn usage_source_value(source: crate::anthropic::usage::UsageSource) -> &'static str {
+pub(super) fn usage_source_value(source: crate::usage::UsageSource) -> &'static str {
     match source {
-        crate::anthropic::usage::UsageSource::UpstreamMetadata => "upstream_metadata",
-        crate::anthropic::usage::UsageSource::LocalPromptCache => "local_prompt_cache",
-        crate::anthropic::usage::UsageSource::ContextEstimate => "context_estimate",
-        crate::anthropic::usage::UsageSource::RequestEstimate => "request_estimate",
-        crate::anthropic::usage::UsageSource::None => "none",
+        crate::usage::UsageSource::UpstreamMetadata => "upstream_metadata",
+        crate::usage::UsageSource::LocalPromptCache => "local_prompt_cache",
+        crate::usage::UsageSource::ContextEstimate => "context_estimate",
+        crate::usage::UsageSource::RequestEstimate => "request_estimate",
+        crate::usage::UsageSource::None => "none",
     }
 }
 

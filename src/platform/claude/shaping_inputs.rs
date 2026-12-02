@@ -1,17 +1,18 @@
 use std::any::Any;
 use std::borrow::Cow;
+#[cfg(test)]
 use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::Bytes;
 use serde_json::{Value, json};
 
-use crate::anthropic::types::{Message, MessagesRequest, SystemMessage, Tool};
 use crate::common::contracts::cache::CacheBlock;
 use crate::common::contracts::facts::RequestFacts;
 use crate::common::contracts::usage::{CacheWriteTtl, RequestCacheTtl};
 use crate::common::tokens as token;
 use crate::config::{PrefixToolCachePolicy, StableSegmentCachePolicy};
+use crate::platform::claude::types::{Message, MessagesRequest, SystemMessage, Tool};
 use crate::platform::{CacheBlockStrategy, ShapingInputs};
 
 const DEFAULT_PROMPT_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
@@ -848,11 +849,7 @@ fn is_anthropic_billing_header_block(value: &Value) -> bool {
 }
 
 fn cached_request_payload(cache: &(dyn Any + Send + Sync)) -> Option<&MessagesRequest> {
-    cache.downcast_ref::<MessagesRequest>().or_else(|| {
-        cache
-            .downcast_ref::<Arc<MessagesRequest>>()
-            .map(Arc::as_ref)
-    })
+    super::request_cache::payload_from_cache(cache)
 }
 
 fn request_payload<'a>(facts: &'a RequestFacts, body: &Bytes) -> Option<Cow<'a, MessagesRequest>> {
@@ -903,7 +900,7 @@ impl RequestCacheTtl {
         })
     }
 
-    pub fn from_request(req: &crate::anthropic::types::MessagesRequest) -> Self {
+    pub fn from_request(req: &crate::platform::claude::types::MessagesRequest) -> Self {
         fn scan(value: &serde_json::Value, found: &mut RequestCacheTtl) {
             match value {
                 serde_json::Value::Array(items) => items.iter().for_each(|item| scan(item, found)),

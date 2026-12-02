@@ -1,13 +1,13 @@
 mod account;
 mod accounts;
 mod admin;
-mod anthropic;
 mod app;
 mod billing;
 mod common;
 mod config;
 mod diagnostics;
 mod dispatch;
+mod gateway;
 mod http_client;
 mod migration;
 mod model;

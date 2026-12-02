@@ -42,8 +42,8 @@ fn config_default_serialization_snapshot() {
 
 pub(crate) fn shaping_parameter_snapshot(route: &crate::account::AccountRouteRequest) -> Value {
     json!({
-        "endpoint": route.endpoint,
-        "streamHint": route.stream_hint,
+        "endpoint": route.ctx.endpoint,
+        "streamHint": route.ctx.adapter.request_cache().routing(&route.ctx.facts).stream_hint,
         "zeroUsageRepair": route.zero_usage_repair,
         "reportedUsage": route.reported_usage,
         "promptCacheStrategyType": route.prompt_cache_strategy_type,
@@ -63,6 +63,6 @@ pub(crate) fn shaping_parameter_snapshot(route: &crate::account::AccountRouteReq
         "stableSegmentCachePolicy": route.stable_segment_cache_policy,
         "cacheHitShapingPolicy": route.cache_hit_shaping_policy,
         "streamPreOutputHold": route.stream_pre_output_hold.map(|hold| hold.as_millis() as u64),
-        "payloadGuardInitialConfig": format!("{:?}", route.payload_guard_initial_config),
+        "payloadGuardInitialConfig": format!("{:?}", route.features.payload_guard_initial_config),
     })
 }
