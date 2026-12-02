@@ -2461,7 +2461,8 @@ export interface ExternalPool {
   modelMappingMode: ExternalPoolModelMappingMode
   modelMappingRequireMatch: boolean
   modelMappingRules: ExternalPoolModelMappingRule[]
-  supportedModels: string[]
+  /** 后端在空列表时省略该字段；省略或空列表均表示不限制模型。 */
+  supportedModels?: string[]
   modelFilterMode?: ModelFilterMode
   routeMode: ExternalPoolRouteMode
   routeRules: string[]

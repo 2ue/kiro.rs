@@ -57,8 +57,9 @@ export function poolState(pool: ExternalPool, status?: ExternalPoolStatus, now =
 }
 
 export function supportsModel(pool: ExternalPool, model: string): boolean {
-  if (!pool.supportedModels.length) return true
-  const matched = pool.supportedModels.some(item => item.trim().toLowerCase() === model.trim().toLowerCase())
+  const models = pool.supportedModels ?? []
+  if (!models.length) return true
+  const matched = models.some(item => item.trim().toLowerCase() === model.trim().toLowerCase())
   return pool.modelFilterMode === 'denylist' ? !matched : matched
 }
 
@@ -67,7 +68,8 @@ export function filterPools(pools: readonly ExternalPool[], statuses: StatusMap,
   return pools.filter(pool => {
     const status = statuses.get(pool.id)
     const state = poolState(pool, status, now)
-    const text = [pool.name, pool.id, pool.baseUrl, pool.notes, ...pool.supportedModels, pool.autoDisabledReason, status?.skippedReason, status?.cooldownReason].join(' ').toLowerCase()
+    const models = pool.supportedModels ?? []
+    const text = [pool.name, pool.id, pool.baseUrl, pool.notes, ...models, pool.autoDisabledReason, status?.skippedReason, status?.cooldownReason].join(' ').toLowerCase()
     if (!terms.every(term => /^#\d+$/.test(term) ? pool.id === Number(term.slice(1)) : text.includes(term))) return false
     if (filters.enabled !== 'all' && pool.enabled !== (filters.enabled === 'enabled')) return false
     if (filters.dispatch === 'ready' && state !== 'ready') return false
@@ -77,7 +79,7 @@ export function filterPools(pools: readonly ExternalPool[], statuses: StatusMap,
       const flags = runtimeFlags(pool, status, now)
       if (!filters.runtime.every(flag => flags.has(flag))) return false
     }
-    if (filters.model === '__unrestricted__' ? pool.supportedModels.length > 0 : filters.model && !supportsModel(pool, filters.model)) return false
+    if (filters.model === '__unrestricted__' ? models.length > 0 : filters.model && !supportsModel(pool, filters.model)) return false
     return filters.auth === 'all' || pool.authType === filters.auth
   })
 }

@@ -68,7 +68,7 @@ export function ExternalPoolsPage() {
   const pageSelected = pageIds.filter(id => selectedSet.has(id)).length
   const visibleIds = useMemo(() => new Set(visible.map(pool => pool.id)), [visible])
   const hiddenSelected = selectedIds.filter(id => !visibleIds.has(id)).length
-  const modelOptions = useMemo(() => [...new Set(accounts.flatMap(pool => pool.supportedModels))].sort(), [accounts])
+  const modelOptions = useMemo(() => [...new Set(accounts.flatMap(pool => pool.supportedModels ?? []))].sort(), [accounts])
   const counts = accounts.reduce((result, pool) => {
     const state = poolState(pool, statusMap.get(pool.id))
     result.enabled += Number(pool.enabled)

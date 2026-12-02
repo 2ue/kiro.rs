@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "pageErrors": [],
+  "checks": [
+    "API omits empty supportedModels, routeRules and headerOverrides",
+    "null supportedModels",
+    "initial cards render",
+    "keyword search on omitted model list",
+    "compact list and edit dialog",
+    "unrestricted model filter includes omitted/null/empty",
+    "specific model retains unrestricted pools",
+    "mobile no overflow"
+  ]
+}

@@ -24,6 +24,23 @@ test('search intersects words and exact IDs; models respect allow/deny lists and
   assert.deepEqual(filterPools([a, b, c], new Map(), { ...DEFAULT_FILTERS, model: 'claude-sonnet' }).map(p => p.id), [1, 3])
 })
 
+test('omitted model lists from the API remain searchable and unrestricted in either filter mode', () => {
+  const omitted = pool(1, { name: '未限制模型' })
+  delete omitted.supportedModels
+  const empty = pool(2)
+  const nullList = { ...pool(3), supportedModels: null } as unknown as ExternalPool
+  const restricted = pool(4, { supportedModels: ['claude-sonnet'], modelFilterMode: 'allowlist' })
+  const accounts = [omitted, empty, nullList, restricted]
+  for (const modelFilterMode of ['allowlist', 'denylist'] as const) {
+    omitted.modelFilterMode = modelFilterMode
+    assert.equal(supportsModel(omitted, 'claude-opus'), true)
+    assert.deepEqual(filterPools(accounts, new Map(), DEFAULT_FILTERS).map(p => p.id), [1, 2, 3, 4])
+    assert.deepEqual(filterPools(accounts, new Map(), { ...DEFAULT_FILTERS, keyword: '未限制 #1' }).map(p => p.id), [1])
+    assert.deepEqual(filterPools(accounts, new Map(), { ...DEFAULT_FILTERS, model: '__unrestricted__' }).map(p => p.id), [1, 2, 3])
+    assert.deepEqual(filterPools(accounts, new Map(), { ...DEFAULT_FILTERS, model: 'claude-opus' }).map(p => p.id), [1, 2, 3])
+  }
+})
+
 test('runtime filters use intersection and unknown status is separate from blocked', () => {
   const a = pool(1), b = pool(2), c = pool(3)
   const statuses = new Map([[1, status(a, { cooldownRemainingSecs: 4, transientFailureStreak: 2, dispatchable: false })], [2, status(b, { transientFailureStreak: 1 })]])
