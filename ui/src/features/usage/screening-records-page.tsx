@@ -6,7 +6,7 @@ import type { UsageRecord } from '@/types/api'
 
 type Action = 'all' | 'observe' | 'block' | 'external_only'
 type Hit = { rule: string; name: string; category: string; source: string; count: number; matchedKeywords?: string[]; context?: string }
-type Screening = { action: Action; matchedRules?: number; truncated?: boolean; hits?: Hit[] }
+type Screening = { action: Action; evaluationFailed?: boolean; matchedRules?: number; truncated?: boolean; hits?: Hit[] }
 const labels: Record<Action, string> = { all: '全部命中', observe: '仅记录', block: '直接拒绝', external_only: '仅转外部池' }
 function metadata(record: UsageRecord): Screening | undefined {
   const value = record.errorMetadata as { requestScreening?: Screening } | null
@@ -44,6 +44,8 @@ export function ScreeningRecordsPage() {
       return <article key={record.id} className="min-w-0 space-y-3 rounded-lg border p-4">
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm"><strong>{screening ? labels[screening.action] : '筛查命中'}</strong><span>{new Date(record.createdAt).toLocaleString()}</span><span>{record.endpoint}</span><span>{record.model}</span><span>结果：{record.status}</span>{record.externalPoolName && <span>外部池：{record.externalPoolName}</span>}</div>
         <div className="break-all font-mono text-xs text-muted-foreground">{record.id} · Key {record.requestApiKeyId ?? '未归属'} · {record.stream ? '流式' : '非流式'}</div>
+        {screening?.evaluationFailed && <p className="text-sm text-destructive">规则检测失败，请检查规则配置；该请求已拒绝。</p>}
+        {(record.errorMessage || record.errorType) && <p className="break-words text-sm text-destructive">{record.errorType ?? '处理失败'}：{record.errorMessage ?? '请在用量详情查看诊断'}</p>}
         {screening?.hits?.map(hit => <div key={hit.rule} className="min-w-0 rounded-md bg-muted/50 p-3 text-sm"><div className="break-words font-medium">{hit.name} · {hit.category} · {hit.source} · 命中{hit.count}次</div><div className="mt-1 break-words text-xs">关键词：{hit.matchedKeywords?.join('、') || '重复或结构特征'}</div>{hit.context && <pre className="mt-2 whitespace-pre-wrap break-words text-xs leading-5">{hit.context}</pre>}</div>)}
         {screening?.truncated && <p className="text-xs text-muted-foreground">共命中{screening.matchedRules}条规则，明细已按保存上限截取。</p>}
       </article>

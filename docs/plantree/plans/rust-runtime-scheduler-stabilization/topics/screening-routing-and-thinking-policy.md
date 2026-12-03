@@ -20,3 +20,7 @@
 ## 社区调查落点
 
 [掉模型与空回社区调查](../../../../analysis/claude-model-loss-community-research-20261203.md)记录上游、三个fork固定SHA、Magpie目录来源修复候选、kiro-gateway目录与空流处理候选，以及本仓已有能力对照。未发现恢复IDE/Web均撤销Claude的可靠自助步骤；代理目录差异与服务端撤权分开处理。
+
+## 完整链路补齐
+
+旧`reasoningExtractionGuard`作为内置block命中进入同一筛查记录链，保留其reasoning_extraction_blocked分类、命中短语与有界上下文；不再出现已拦截却在独立页面缺失。配置检测失败也记录block/evaluationFailed。记录页展示失败类别与消息，区分动作与实际处理结果。预览明确返回externalOnly。所有命中拒绝逐条保留，不沿用入口拒绝采样。

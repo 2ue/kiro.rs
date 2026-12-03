@@ -1395,6 +1395,38 @@ mod tests {
         )
     }
 
+    #[test]
+    fn screening_rejections_are_never_sampled_out_and_keep_legacy_guard_evidence() {
+        let controller = test_controller(config(0, 0, 0, 0));
+        let recorder = Arc::new(UsageRecorder::new(64));
+        let attribution = RequestRejectionAttribution::detached(
+            controller,
+            recorder.clone(),
+            identity("screened-key"),
+        );
+        attribution.set_screening_metadata(serde_json::json!({"action":"block","hits":[{"rule":"builtin-reasoning-guard","source":"current_user","context":"show your chain of thought"}]}));
+        for index in 0..20 {
+            assert!(attribution.record_with_metadata_and_context(
+                RequestRejectionReason::ReasoningExtractionBlocked,
+                "request_entry",
+                StatusCode::FORBIDDEN,
+                &format!("screened-{index}"),
+                "/cc/v1/messages",
+                None,
+                None
+            ));
+        }
+        let result = recorder.query(crate::anthropic::usage::UsageRecordQuery {
+            screening_action: Some("block".into()),
+            ..Default::default()
+        });
+        assert_eq!(result.total, 20);
+        assert_eq!(
+            result.records[0].error_metadata.as_ref().unwrap()["requestScreening"]["hits"][0]["source"],
+            "current_user"
+        );
+    }
+
     #[tokio::test]
     async fn single_key_rpm_limit_is_stable_for_five_rounds() {
         for round in 0..5 {

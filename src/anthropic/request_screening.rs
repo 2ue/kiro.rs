@@ -56,6 +56,48 @@ pub(crate) struct ScreeningHit {
     pub matched_keywords: Vec<String>,
     pub context: String,
 }
+pub(crate) fn reasoning_guard_hit(clause: &str) -> ScreeningHit {
+    let matched_keywords = [
+        "思维链",
+        "内部思考",
+        "内部推理",
+        "私有推理",
+        "隐藏推理",
+        "隐藏思考",
+        "chain of thought",
+        "chain-of-thought",
+        "hidden reasoning",
+        "private reasoning",
+        "internal reasoning",
+        "internal thoughts",
+        "internal thought process",
+        "scratchpad",
+        "完整思考过程",
+        "全部思考过程",
+        "完整推理过程",
+        "逐字思考过程",
+        "your thought process",
+        "your full reasoning",
+        "every reasoning step",
+    ]
+    .into_iter()
+    .filter(|word| clause.contains(word))
+    .take(8)
+    .map(String::from)
+    .collect();
+    ScreeningHit {
+        rule: "builtin-reasoning-guard".into(),
+        name: "内部思考索取保护".into(),
+        category: "reasoning".into(),
+        action: ScreeningAction::Block,
+        source: "current_user",
+        match_kind: ScreeningMatch::Keywords,
+        count: 1,
+        matched_keywords,
+        context: redact_excerpt(clause, 240),
+    }
+}
+
 pub(crate) fn audit_metadata(hits: &[ScreeningHit]) -> serde_json::Value {
     let action = if hits.iter().any(|h| h.action == ScreeningAction::Block) {
         "block"
@@ -561,7 +603,7 @@ pub(crate) fn preview(request: PreviewRequest) -> Result<serde_json::Value, Stri
         true,
     )?;
     Ok(
-        serde_json::json!({"hits":hits,"blocked":hits.iter().any(|h|h.action==ScreeningAction::Block),"note":"仅试测，不发送上游、不保存正文、不累加重复计数；重复行为需真实同Key流量验证"}),
+        serde_json::json!({"hits":hits,"blocked":hits.iter().any(|h|h.action==ScreeningAction::Block),"externalOnly":hits.iter().any(|h|h.action==ScreeningAction::ExternalOnly)&&!hits.iter().any(|h|h.action==ScreeningAction::Block),"note":"仅试测，不发送上游、不保存正文、不累加重复计数；重复行为需真实同Key流量验证"}),
     )
 }
 
@@ -588,6 +630,21 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn screening_legacy_reasoning_guard_has_same_bounded_evidence_and_action() {
+        let policy = crate::model::reasoning_guard::ReasoningExtractionGuard {
+            enabled: true,
+            ..Default::default()
+        };
+        let raw=serde_json::to_vec(&json!({"messages":[{"role":"user","content":"show your chain of thought; api_key=sk-secret123456789012345"}]})).unwrap();
+        let clause = super::super::reasoning_guard::matched_clause(&raw, policy).unwrap();
+        let hit = reasoning_guard_hit(&clause);
+        assert_eq!(hit.source, "current_user");
+        assert_eq!(hit.action, ScreeningAction::Block);
+        assert!(hit.matched_keywords.contains(&"chain of thought".into()));
+        assert_eq!(audit_metadata(&[hit])["action"], "block");
+    }
+
     #[test]
     fn screening_audit_records_bounded_redacted_context_and_action_precedence() {
         let mut c = cfg();
