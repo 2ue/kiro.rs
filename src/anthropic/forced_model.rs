@@ -2204,11 +2204,42 @@ mod tests {
     }
 
     #[test]
+    fn forced_missing_thinking_policy_follows_client_and_model_defaults() {
+        let policy: ForcedModelMappingConfig = serde_json::from_str(r#"{"enabled":true}"#).unwrap();
+        let mut haiku = request("claude-haiku-4-5", serde_json::json!({}));
+        apply_forced_mapping(&mut haiku, &policy).unwrap();
+        assert!(haiku.thinking.is_none());
+        let mut enabled = request(
+            "claude-haiku-4-5",
+            serde_json::json!({"thinking":{"type":"enabled","budget_tokens":2048,"display":"summarized"}}),
+        );
+        apply_forced_mapping(&mut enabled, &policy).unwrap();
+        let thinking = enabled.thinking.unwrap();
+        assert!(thinking.is_enabled());
+        assert_eq!(thinking.budget_tokens, 2048);
+        assert_eq!(thinking.parsed_display(), Some(ThinkingDisplay::Summarized));
+        let mut disabled = request(
+            "claude-haiku-4-5",
+            serde_json::json!({"thinking":{"type":"disabled"}}),
+        );
+        apply_forced_mapping(&mut disabled, &policy).unwrap();
+        assert_eq!(disabled.thinking.unwrap().thinking_type, "disabled");
+        let mut modern = request("claude-opus-5-5", serde_json::json!({}));
+        apply_forced_mapping(&mut modern, &policy).unwrap();
+        assert_eq!(
+            modern.thinking.unwrap().parsed_display(),
+            Some(ThinkingDisplay::Omitted)
+        );
+    }
+
+    #[test]
     fn forced_default_thinking_enables_haiku_and_controls_visible_output() {
         use crate::anthropic::converter::{ConverterOptions, convert_request_with_resolved_model};
         use crate::anthropic::model_capabilities::{ModelResolution, ModelResolutionSource};
         let mut policy = ForcedModelMappingConfig {
             enabled: true,
+            default_thinking_enabled: true,
+            default_thinking_display: ForcedThinkingDisplay::Summarized,
             ..Default::default()
         };
         for model in ["claude-haiku-4-5", "claude-opus-4-5", "claude-opus-5-5"] {

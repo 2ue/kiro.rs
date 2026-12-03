@@ -1070,8 +1070,8 @@ export function ForcedModelMappingSection({
         <RouteOverridesTable mapping={mapping} routes={routes} onChange={onChange} />
       </SubBlock>
 
-      <SubBlock title="默认思考" desc="只作用于已开启强制收敛的本地请求；客户端显式参数沿用原协议，服务端“强制隐藏思考文本”始终优先。默认开启会增加思考用量和响应时间。">
-        <TogField label="默认启用思考" desc="客户端未传thinking时也开启。关闭后恢复外显模型原来的默认行为，不能关闭原本始终思考的型号。" checked={mapping.defaultThinkingEnabled} onChange={(defaultThinkingEnabled) => onChange({ ...mapping, defaultThinkingEnabled })} />
+      <SubBlock title="默认思考" desc="只作用于已开启强制收敛的本地请求；客户端显式参数沿用原协议，服务端“强制隐藏思考文本”始终优先。默认跟随客户端及外显模型原有行为；主动启用会增加思考用量和响应时间。">
+        <TogField label="未指定时启用思考" desc="默认关闭，跟随客户端与外显模型原有行为；开启后客户端未传thinking时也启用。关闭此项不等于强制关闭思考。" checked={mapping.defaultThinkingEnabled} onChange={(defaultThinkingEnabled) => onChange({ ...mapping, defaultThinkingEnabled })} />
         <div className="space-y-2">
           <Label>默认思考显示</Label>
           <Select value={mapping.defaultThinkingDisplay} onValueChange={(defaultThinkingDisplay: ForcedModelMappingConfig['defaultThinkingDisplay']) => onChange({ ...mapping, defaultThinkingDisplay })}>

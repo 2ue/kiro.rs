@@ -270,9 +270,9 @@ impl ForcedKnowledgeEntry {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ForcedThinkingDisplay {
-    #[default]
     Summarized,
     Omitted,
+    #[default]
     Model,
 }
 
@@ -299,7 +299,7 @@ pub struct ForcedModelMappingConfig {
     /// 外显模型为 Opus 5.5 且思考隐藏时，把工具调用之前的文字作为 thinking 块下发。
     #[serde(default = "default_true")]
     pub interleaved_text_as_thinking: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub default_thinking_enabled: bool,
     #[serde(default)]
     pub default_thinking_display: ForcedThinkingDisplay,
@@ -319,8 +319,8 @@ impl Default for ForcedModelMappingConfig {
             model_overrides: BTreeMap::new(),
             context_backoff: ForcedContextBackoffConfig::default(),
             interleaved_text_as_thinking: true,
-            default_thinking_enabled: true,
-            default_thinking_display: ForcedThinkingDisplay::Summarized,
+            default_thinking_enabled: false,
+            default_thinking_display: ForcedThinkingDisplay::Model,
             knowledge: Vec::new(),
         }
     }
@@ -429,10 +429,10 @@ mod tests {
     #[test]
     fn thinking_defaults_survive_missing_fields_and_explicit_legacy_policy() {
         let defaults: ForcedModelMappingConfig = serde_json::from_str("{}").unwrap();
-        assert!(defaults.default_thinking_enabled);
+        assert!(!defaults.default_thinking_enabled);
         assert_eq!(
             defaults.default_thinking_display,
-            ForcedThinkingDisplay::Summarized
+            ForcedThinkingDisplay::Model
         );
         let legacy: ForcedModelMappingConfig = serde_json::from_str(
             r#"{"defaultThinkingEnabled":false,"defaultThinkingDisplay":"model"}"#,
