@@ -28,3 +28,9 @@
 ## 社区研究
 
 [完整分析](../../../docs/analysis/claude-model-loss-community-research-20261203.md)与[四仓库固定源码版本](source-revisions.json)。区分IDE/CLI目录来源差异、服务端账号能力撤销、协议空回与内容拒答；未把未合并PR或他人测试声称当本仓验证。
+
+## forced 合并验证
+
+forced保留0.0.288版本与专有映射；模型映射后按原始外显模型再次执行通用策略，本地用量/显示隐藏也按外显模型匹配。默认思考旧控件迁入统一标签，缺省false/model保持。UI112测试、TypeScript及生产构建通过，[浏览器14项](forced-browser-result.json)通过。scoped思考策略8项通过，包含新增缺省显示与映射后匹配用例；筛查组与完整CI结果待最终补录。
+
+main首次完整Linux门在既有stream-precommit外部回退fixture上因debug栈溢出中止；新增external_only分支改为独立堆上future，保持原线程栈与测试断言，提交92634f01重新触发完整质量门。该次失败未发布为版本。

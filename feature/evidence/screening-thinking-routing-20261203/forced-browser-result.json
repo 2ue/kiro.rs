@@ -1,0 +1,20 @@
+{
+  "passed": true,
+  "checks": [
+    "unified thinking tab",
+    "model and route rule save",
+    "mode and visibility independent",
+    "global hide save",
+    "refresh preserves rules",
+    "force on/show options",
+    "delete thinking rule",
+    "external-only screening action",
+    "independent records page",
+    "whole-range count 135 differs from one-row page",
+    "keywords and context visible",
+    "external pool result visible",
+    "route/action filters",
+    "390px layout"
+  ],
+  "pageErrors": []
+}
