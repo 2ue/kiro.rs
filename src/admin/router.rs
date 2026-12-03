@@ -9,6 +9,7 @@ use tower_http::compression::{
     predicate::{And, DefaultPredicate, NotForContentType, Predicate},
 };
 
+use super::handlers::{get_model_access_diagnostics, run_model_access_diagnostics};
 use super::{
     capture_handlers::{download_capture, get_capture_overview, start_capture, stop_capture},
     handlers::{
@@ -167,6 +168,10 @@ pub fn create_admin_router(state: AdminState) -> Router {
         .route(
             "/credentials/{id}/diagnostics",
             get(get_credential_diagnostics),
+        )
+        .route(
+            "/credentials/{id}/model-diagnostics",
+            get(get_model_access_diagnostics).post(run_model_access_diagnostics),
         )
         .route(
             "/credentials/account-info",

@@ -2,6 +2,10 @@
 
 Last reviewed: 2026-11-28 Asia/Shanghai
 
+## 当前追加
+
+- In Progress：[同账号模型目录对比诊断](topics/model-access-diagnostics.md)，吸收社区来源对照、完整分页与失败保留成功目录；不自动改变账号状态或生产推理路由。
+
 ## Done
 
 - 2026-12-03：[可编辑请求筛查规则](topics/request-screening-rules.md)与思考策略已发布v0.0.277 / forced-v0.0.287；两条完整Linux质量门、UI109、浏览器12、双架构镜像及版本冒烟通过，详见[发布证据](../../../../feature/evidence/request-screening-release-20261203/README.md)。后续forced默认思考配置另计。

@@ -3640,3 +3640,32 @@ export interface ThinkingPolicyRule {
   mode: 'follow_user' | 'force_on' | 'force_off'
   display: 'follow_user' | 'force_show' | 'force_hide'
 }
+
+export interface ModelCatalogSnapshot {
+  checkedAt: string
+  contextKey: string
+  models: string[]
+  claudePresent: boolean
+}
+
+export interface ModelCatalogProbe {
+  source: string
+  origin: string
+  status: 'success' | 'error' | 'unsupported'
+  errorKind: string | null
+  httpSends: number
+  current: ModelCatalogSnapshot | null
+  lastSuccess: ModelCatalogSnapshot | null
+}
+
+export interface ModelAccessReport {
+  credentialId: number
+  credentialRevision: number
+  checkedAt: string
+  apiRegion: string
+  kiroVersion: string
+  contextKey: string
+  sources: ModelCatalogProbe[]
+  comparison: string
+  credentialChanged: boolean
+}

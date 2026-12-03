@@ -1,5 +1,8 @@
 //! Admin API 业务逻辑服务
 
+#[path = "model_diagnostics.rs"]
+mod model_diagnostics;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

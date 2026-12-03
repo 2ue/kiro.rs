@@ -1,3 +1,4 @@
+import { ModelAccessDiagnostics } from './model-access-diagnostics'
 import {
   Activity,
   Boxes,
@@ -1347,6 +1348,7 @@ export function CredentialCard({
         onClose={() => setShowDiagnostics(false)}
       >
         <div className="space-y-4">
+          {showDiagnostics && <ModelAccessDiagnostics id={credential.id} />}
           {diagnostics.isLoading && !diagnostics.data ? (
             <LoadingState text="加载账号调度与错误记录..." />
           ) : diagnostics.error ? (
