@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
 use crate::common::contracts::platform::Platform;
-use crate::model::config::{Config, RedisConfig};
+use crate::config::{Config, RedisConfig};
 use crate::usage::{
     REALTIME_USAGE_WINDOW_SECS, UsageAccountBillingByPool, UsageAccountBillingSummary,
     UsageAggregate, UsageBreakdownItem, UsageDashboardResponse, UsageDashboardSeries,
@@ -576,7 +576,7 @@ mod tests {
     use redis::AsyncCommands;
 
     use super::*;
-    use crate::model::config::Config;
+    use crate::config::Config;
 
     #[test]
     fn guarded_usage_script_commits_snapshot_aggregate_and_seen_in_order_for_five_rounds() {

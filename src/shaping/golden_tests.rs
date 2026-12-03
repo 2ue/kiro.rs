@@ -1,6 +1,6 @@
 use super::tests::{projection_context_with_output_uplift, test_pool, test_route};
 use super::*;
-use crate::model::config::{ReportedUsageFieldPolicy, ReportedUsagePathPolicy};
+use crate::config::{ReportedUsageFieldPolicy, ReportedUsagePathPolicy};
 use serde_json::Value;
 use std::{fs, path::Path};
 

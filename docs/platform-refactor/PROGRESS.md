@@ -19,21 +19,21 @@
 | R4 | 完成 `19a7770d` | [最终验收](history/r4-verification-20261202.md) |
 | R5 | 完成 `c0f1d437` | [请求侧/gateway/dispatch验收](history/r5-verification-20261203.md) |
 | R6 | 完成 `3df1cdca` | [数据层验收](history/r6-verification-20261203.md)：完整旧结构真实迁移/幂等、HTTP配置包往返通过 |
-| R7 | 完成（待本地提交） | [调度平台分区验收](history/r7-verification-20261203.md)，双矩阵1373/0/13、quick21/defaults8及资源补证PASS |
-| R8 | 未开始 | 旧桥与目录清壳 |
+| R7 | 完成 `bab232ef` | [调度平台分区验收](history/r7-verification-20261203.md)，双矩阵1373/0/13、quick21/defaults8及资源补证PASS |
+| R8 | 完成 | [清壳验收](history/r8-verification-20261203.md)，双矩阵1373/0/13、时序8/0、Clippy551≤598、依赖0 |
 | R9 | 未开始 | 强制检查/文档/真实发布门禁 |
 | G1–G7 | 未开始 | 第一期间真实发布后按序推进 |
 
 ## 最近验证
 
-R7源码已冻结：默认及无默认完整矩阵重跑均1373/0/13（1530.54s/991.76s），原首轮默认1371/2/13、无默认1372/1/13及同binary定点复核全部保留于[R7检查点](history/r7-implementation-checkpoints-20261203.md)。未调整旧断言/timeout/known清单；54golden/快照/脚本资产保持，245源码hash无漂移。UI179/0+生产构建12.99s；独立时序最终8/0（71.41s，Redis14），Redis15原两轮7/1保留且根因未确认；Clippy553≤598、fmt与普通binary冻结已过，quick21/defaults8及独立资源补证PASS，三实例清理全过，R7待本地提交。
+R8默认/无默认完整均1373/0/13（545.78s/614.11s），独立时序8/0（58.01s），Clippy551≤598、UI179/0+生产构建、fmt/diff通过；252源码冻结零漂移。旧1408测试/6810断言全部保持，新增22SSE固定fixture断言；54旧资产原字节。模块依赖24→0，协议字面量13待R9。旧SSE独立导出两份原字节同后退役；详细失败/修正及验收见[R8](history/r8-verification-20261203.md)。
 
-R6完成`3df1cdca`：双矩阵1365/0/13、时序8/0、Clippy553≤598、完整R5旧结构合成迁移/幂等与10项真实HTTP配置往返通过；详见[R6验收](history/r6-verification-20261203.md)。
+R7已提交`bab232ef`，quick21/defaults8及独立资源补证PASS，原时序失败及证据边界保留；详见[R7](history/r7-verification-20261203.md)。R6`3df1cdca`的完整旧结构合成迁移及真实配置HTTP往返见[R6](history/r6-verification-20261203.md)。
 
 ## 活跃TODO
 
-1. R7全部门禁完成后中文本地提交，再进入R8：删除旧桥/目录、迁移残留12个模型测试、退役legacy SSE oracle并保固定预期保护。
-2. R8先盘点旧路径、测试名称/断言及54保护资产；按[04](04-文件迁移表.md)与[03](03-模块设计.md)处理归属，不将旧SSE两端改成当前实现自比。
+1. R8本地提交后进入R9：收口13协议字面量报告、强制检查接CI、更新旧方案与README最终结构。
+2. R9先按真实归属处理普通日志名、跨协议密钥头阻断、test-only helper和中立持久列同形问题，不改DB列/迁适配器/拼字串躲检查；保持完整SQL字节与旧迁移checksum。
 3. Goal工具仍返回此前blocked且没有恢复接口；完整目标保留，实际已恢复推进，不把旧工具状态当新阻塞。
 4. 持续R8→R9；R9真实发布门禁按既定约束据实处理，不推送、不打tag、不发版、不碰main或现网。
 5. Gemini真实账号配置路径/环境变量名尚未提供；G3至少两个账号与样本、R9/G7真实发布不以本轮R6合成数据决定替代。

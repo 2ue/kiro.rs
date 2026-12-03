@@ -690,7 +690,7 @@ mod passthrough_route_tests {
         ] {
             assert!(defaults.resolve(path).is_empty());
         }
-        let config = crate::model::config::Config::from_json_value(serde_json::json!({
+        let config = crate::config::Config::from_json_value(serde_json::json!({
             "routeFeatures": {
                 "defaults":{"reasoningCompat":{},"imageProcessing":{},"missingMaxTokens":{}},
                 "pathOverrides":{
@@ -701,8 +701,7 @@ mod passthrough_route_tests {
         }))
         .unwrap();
         let config =
-            crate::model::config::Config::from_json_value(serde_json::to_value(config).unwrap())
-                .unwrap();
+            crate::config::Config::from_json_value(serde_json::to_value(config).unwrap()).unwrap();
         let compiled = config.routes.compile_with_config(&config);
         let broad = compiled.match_endpoint("/cc/v1/messages").unwrap().features;
         assert!(broad.reasoning_compat.is_none());

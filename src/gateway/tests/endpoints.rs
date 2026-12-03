@@ -1,15 +1,16 @@
 use super::*;
-use crate::account::*;
+use crate::accounts::*;
 use crate::billing::catalog::PricingCatalog;
 use crate::common::auth::RequestApiKeyStore;
 use crate::common::contracts::models::ModelResolutionSource;
+use crate::dispatch::{AccountFinalError, DispatchManager};
 use crate::gateway::admission::RequestAdmissionController;
 use crate::gateway::router::{AnthropicRouterDependencies, create_router};
 use crate::models::catalog::ModelCapabilitiesCatalog;
 use crate::platform::claude::types::{Message, OutputConfig};
 use crate::shaping::creation_control::PromptCacheCreationController;
 use crate::shaping::tracker::PromptCacheTracker;
-use crate::storage::{postgres::PostgresStore, redis_cache::RedisStore};
+use crate::storage::{postgres::PostgresStore, redis::RedisStore};
 use crate::usage::{
     UsageRecord, UsageRecordQuery, UsageRecordStatus, UsageRecorder, UsageRouteKind,
 };
@@ -226,7 +227,7 @@ async fn parse_messages_payload_rejects_empty_model_before_routing() {
 
 #[test]
 fn raw_external_route_request_applies_non_stream_skip_cache_route() {
-    let mut routes = crate::model::routes::RoutesConfig::default();
+    let mut routes = crate::config::routes::RoutesConfig::default();
     routes.route_mut(&"/cc".to_string()).cache_policy = CacheRoutePolicyPatch {
         cache_type: Some(PromptCacheStrategyType::CurrentHighCache),
         reported_usage: Some(ReportedUsagePathPolicy {
@@ -2004,11 +2005,11 @@ async fn multimodal_handler_test_router_from_config(
 
 fn handler_test_router(
     config: Config,
-    manager: Option<Arc<AccountManager>>,
+    manager: Option<Arc<DispatchManager>>,
 ) -> (Router, Arc<UsageRecorder>) {
     let usage_recorder = Arc::new(UsageRecorder::new(1_000));
     let router = create_router(AnthropicRouterDependencies {
-        runtime: crate::model::runtime::RuntimeConfigStore::new(config, None),
+        runtime: crate::config::runtime::RuntimeConfigStore::new(config, None),
         request_api_keys: Arc::new(RequestApiKeyStore::new(["b07-handler-key"])),
         request_admission: Arc::new(RequestAdmissionController::new(
             RequestAdmissionConfig::disabled(),
@@ -2023,7 +2024,7 @@ fn handler_test_router(
     (router, usage_recorder)
 }
 
-async fn test_account_manager_for_handlers(base_url: &str) -> Option<Arc<AccountManager>> {
+async fn test_account_manager_for_handlers(base_url: &str) -> Option<Arc<DispatchManager>> {
     let Some(postgres_url) = crate::storage::integration_test_url("CLAUDE_POOL_TEST_POSTGRES_URL")
     else {
         eprintln!("跳过 账号池入口 集成测试：未设置 CLAUDE_POOL_TEST_POSTGRES_URL");
@@ -2055,7 +2056,7 @@ async fn test_account_manager_for_handlers(base_url: &str) -> Option<Arc<Account
             .expect("connect handler account pool test Redis"),
     );
 
-    let manager = Arc::new(AccountManager::new(postgres.clone(), redis));
+    let manager = Arc::new(DispatchManager::new(postgres.clone(), redis));
     postgres
         .create_account(CreateAccountRequest {
             tags: Vec::new(),
@@ -2172,7 +2173,7 @@ async fn account_endpoint_gate_applies_global_enable_and_route_policy() {
     config.enabled = true;
     assert!(account_enabled_for_endpoint(&config, "/cc/v1/messages", &manager).await);
 
-    config.routes.route_mut("/cc").account_rule = crate::model::routes::RouteRule {
+    config.routes.route_mut("/cc").account_rule = crate::config::routes::RouteRule {
         mode: crate::config::RouteRuleMode::DenyList,
         rules: vec!["*".into()],
     };
@@ -2180,7 +2181,7 @@ async fn account_endpoint_gate_applies_global_enable_and_route_policy() {
     assert!(account_enabled_for_endpoint(&config, "/v1/messages", &manager).await);
 
     for route in &mut config.routes.routes {
-        route.account_rule = crate::model::routes::RouteRule {
+        route.account_rule = crate::config::routes::RouteRule {
             mode: crate::config::RouteRuleMode::DenyList,
             rules: vec!["*".into()],
         };
@@ -2193,7 +2194,7 @@ async fn account_endpoint_gate_applies_global_enable_and_route_policy() {
 async fn account_enabled_for_endpoint(
     accounts: &AccountsConfig,
     endpoint: &str,
-    manager: &Arc<AccountManager>,
+    manager: &Arc<DispatchManager>,
 ) -> bool {
     let mut config = Config::default();
     config.accounts = accounts.clone();

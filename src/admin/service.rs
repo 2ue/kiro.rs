@@ -18,26 +18,27 @@ use serde_json::{Value, json};
 
 use super::error::AdminServiceError;
 use super::types::*;
-use crate::account::{
-    Account, AccountAuthType, AccountManager, AccountTestResponse, AccountsStatusResponse,
-    CreateAccountRequest, SetAccountEnabledRequest, UpdateAccountRequest,
+use crate::accounts::{
+    Account, AccountAuthType, AccountTestResponse, AccountsStatusResponse, CreateAccountRequest,
+    SetAccountEnabledRequest, UpdateAccountRequest,
 };
 use crate::common::auth::{RequestApiKeyStore, request_api_key_id as stable_request_api_key_id};
+use crate::config::{AccountsConfig, Config, RequestAdmissionConfig, RequestApiKeyPolicy};
+use crate::dispatch::DispatchManager;
 use crate::gateway::key_limits::{
     KeyLimitPeriod, limited_periods, spawn_seed_from_history, validate_key_limits,
 };
 use crate::http_client::{
     response_text_with_limit_and_body_timeout, send_with_response_header_timeout,
 };
-use crate::model::config::{AccountsConfig, Config, RequestAdmissionConfig, RequestApiKeyPolicy};
-use crate::model::model_support::normalize_supported_models;
 use crate::models::catalog::normalize_model_id;
+use crate::models::support::normalize_supported_models;
 use crate::storage::account_events::{AccountEvent, AccountEventKind, AccountSource};
 use crate::storage::postgres::{
     AccountEventSummaryResponse, AdminAuditLogFilter, AdminAuditLogPage, NewUsageCleanupJob,
     PostgresStore, PostgresUsageStore, UsageCleanupJobProgress, UsageCleanupJobRow,
 };
-use crate::storage::redis_cache::{RedisPatternDeleteStats, RedisStore};
+use crate::storage::redis::{RedisPatternDeleteStats, RedisStore};
 use crate::{
     billing::catalog::{PricingCatalog, PricingStatus},
     gateway::admission::RequestAdmissionController,
@@ -391,7 +392,7 @@ fn remove_request_api_key_by_id(
 ///
 /// 封装所有 Admin API 的业务逻辑
 pub struct AdminService {
-    runtime: Arc<crate::model::runtime::RuntimeConfigStore>,
+    runtime: Arc<crate::config::runtime::RuntimeConfigStore>,
     postgres_store: Arc<PostgresStore>,
     /// Optional independent Redis for usage/statistics/Admin caches and cleanup only.
     observability_redis_store: Option<Arc<RedisStore>>,
@@ -400,13 +401,13 @@ pub struct AdminService {
     usage_recorder: Arc<UsageRecorder>,
     pricing_catalog: Arc<PricingCatalog>,
     model_capabilities: Arc<ModelCapabilitiesCatalog>,
-    account_manager: Arc<AccountManager>,
+    account_manager: Arc<DispatchManager>,
     usage_cleanup: Arc<Mutex<UsageCleanupRuntime>>,
     admin_cache_shadow: Arc<Mutex<HashMap<String, AdminCacheEntry>>>,
 }
 
 pub struct AdminServiceDependencies {
-    pub runtime: Arc<crate::model::runtime::RuntimeConfigStore>,
+    pub runtime: Arc<crate::config::runtime::RuntimeConfigStore>,
     pub usage_recorder: Arc<UsageRecorder>,
     pub pricing_catalog: Arc<PricingCatalog>,
     pub model_capabilities: Arc<ModelCapabilitiesCatalog>,
@@ -414,7 +415,7 @@ pub struct AdminServiceDependencies {
     pub observability_redis_store: Option<Arc<RedisStore>>,
     pub request_api_key_store: Arc<RequestApiKeyStore>,
     pub request_admission: Arc<RequestAdmissionController>,
-    pub account_manager: Arc<AccountManager>,
+    pub account_manager: Arc<DispatchManager>,
 }
 
 #[derive(Debug, Clone)]
@@ -672,7 +673,7 @@ impl AdminService {
             policy.allowed_routes = policy
                 .allowed_routes
                 .iter()
-                .map(|prefix| crate::model::routes::normalize_route_prefix(prefix))
+                .map(|prefix| crate::config::routes::normalize_route_prefix(prefix))
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
@@ -1267,7 +1268,7 @@ impl AdminService {
             store
                 .update_account_unmasked(
                     id,
-                    crate::account::UpdateAccountRequest {
+                    crate::accounts::UpdateAccountRequest {
                         supported_models: Some(supported_models),
                         model_filter_mode: request.model_filter_mode,
                         ..Default::default()
@@ -1307,11 +1308,9 @@ impl AdminService {
             store
                 .update_account_unmasked(
                     id,
-                    crate::account::UpdateAccountRequest {
+                    crate::accounts::UpdateAccountRequest {
                         supported_models: Some(supported_models_for_store),
-                        model_filter_mode: Some(
-                            crate::model::model_support::ModelFilterMode::Allowlist,
-                        ),
+                        model_filter_mode: Some(crate::models::support::ModelFilterMode::Allowlist),
                         ..Default::default()
                     },
                 )
@@ -1347,7 +1346,7 @@ impl AdminService {
             .await
             .map_err(|err| AdminServiceError::InternalError(err.to_string()))?
             .ok_or_else(|| AdminServiceError::InvalidCredential("账号不存在".into()))?;
-        if pool.model_filter_mode == crate::model::model_support::ModelFilterMode::Denylist {
+        if pool.model_filter_mode == crate::models::support::ModelFilterMode::Denylist {
             return Err(AdminServiceError::InvalidCredential(
                 "黑名单不代表账号支持的模型，不能提升为系统目录".into(),
             ));
@@ -1375,7 +1374,7 @@ impl AdminService {
         );
         Ok(SupportedModelsResponse {
             count: promoted.len(),
-            model_filter_mode: crate::model::model_support::ModelFilterMode::Allowlist,
+            model_filter_mode: crate::models::support::ModelFilterMode::Allowlist,
             supported_models: promoted,
         })
     }
@@ -1391,7 +1390,7 @@ impl AdminService {
             .await?;
         Ok(SupportedModelsResponse {
             count: supported_models.len(),
-            model_filter_mode: crate::model::model_support::ModelFilterMode::Allowlist,
+            model_filter_mode: crate::models::support::ModelFilterMode::Allowlist,
             supported_models,
         })
     }
@@ -3227,7 +3226,7 @@ impl AdminService {
     }
 
     pub fn prompt_injection_catalog(&self) -> super::types::PromptInjectionCatalogResponse {
-        use crate::model::prompt_injection::{MAX_TEXT_CHARS, MAX_TOTAL_TEXT_CHARS, catalog};
+        use crate::config::prompt_injection::{MAX_TEXT_CHARS, MAX_TOTAL_TEXT_CHARS, catalog};
         super::types::PromptInjectionCatalogResponse {
             items: catalog::entries(),
             fixed: catalog::fixed_injections(),
@@ -3447,30 +3446,29 @@ fn normalize_and_validate_runtime_config(config: &mut Config) -> Result<(), Stri
     if !(1..=10).contains(&config.inference_upstream_max_attempts) {
         return Err("inferenceUpstreamMaxAttempts 必须在 1 到 10 之间".to_string());
     }
-    if config.stream_pre_output_hold_secs > crate::model::config::STREAM_PRE_OUTPUT_HOLD_MAX_SECS {
+    if config.stream_pre_output_hold_secs > crate::config::STREAM_PRE_OUTPUT_HOLD_MAX_SECS {
         return Err(format!(
             "streamPreOutputHoldSecs 不能大于 {}",
-            crate::model::config::STREAM_PRE_OUTPUT_HOLD_MAX_SECS
+            crate::config::STREAM_PRE_OUTPUT_HOLD_MAX_SECS
         ));
     }
-    if !(crate::model::config::MIN_AUDIT_LOG_RETENTION_DAYS
-        ..=crate::model::config::MAX_AUDIT_LOG_RETENTION_DAYS)
+    if !(crate::config::MIN_AUDIT_LOG_RETENTION_DAYS..=crate::config::MAX_AUDIT_LOG_RETENTION_DAYS)
         .contains(&config.audit_log_retention_days)
     {
         return Err(format!(
             "auditLogRetentionDays 必须在 {} 到 {} 天之间",
-            crate::model::config::MIN_AUDIT_LOG_RETENTION_DAYS,
-            crate::model::config::MAX_AUDIT_LOG_RETENTION_DAYS
+            crate::config::MIN_AUDIT_LOG_RETENTION_DAYS,
+            crate::config::MAX_AUDIT_LOG_RETENTION_DAYS
         ));
     }
-    if !(crate::model::config::MIN_USAGE_RECORD_RETENTION_DAYS
-        ..=crate::model::config::MAX_USAGE_RECORD_RETENTION_DAYS)
+    if !(crate::config::MIN_USAGE_RECORD_RETENTION_DAYS
+        ..=crate::config::MAX_USAGE_RECORD_RETENTION_DAYS)
         .contains(&config.usage_record_retention_days)
     {
         return Err(format!(
             "usageRecordRetentionDays 必须在 {} 到 {} 天之间",
-            crate::model::config::MIN_USAGE_RECORD_RETENTION_DAYS,
-            crate::model::config::MAX_USAGE_RECORD_RETENTION_DAYS
+            crate::config::MIN_USAGE_RECORD_RETENTION_DAYS,
+            crate::config::MAX_USAGE_RECORD_RETENTION_DAYS
         ));
     }
     if config.high_cache_threshold < 0 {
@@ -3520,14 +3518,14 @@ fn normalize_and_validate_runtime_config(config: &mut Config) -> Result<(), Stri
     config.routes.validate()?;
     let route_base = config.legacy_cache_route_policy_default();
     for route in &mut config.routes.routes {
-        route.prefix = crate::model::routes::normalize_route_prefix(&route.prefix);
+        route.prefix = crate::config::routes::normalize_route_prefix(&route.prefix);
         route
             .cache_policy
             .validate(&format!("路由 {}", route.prefix), route_base.clone())?;
         if let Some(reported) = &route.reported_usage {
             reported.validate("路由上报策略")?;
         }
-        crate::model::config::RouteFeaturesConfig {
+        crate::config::RouteFeaturesConfig {
             defaults: route.features.apply(config.route_features.defaults),
         }
         .validate()?;
@@ -4698,7 +4696,7 @@ impl AdminService {
     pub(super) fn route_scenario_store(&self) -> Arc<PostgresStore> {
         self.postgres_store.clone()
     }
-    pub(super) fn route_scenario_runtime_config(&self) -> crate::model::config::Config {
+    pub(super) fn route_scenario_runtime_config(&self) -> crate::config::Config {
         self.runtime.config()
     }
     pub(super) fn route_scenario_routes(&self) -> Vec<String> {
@@ -4707,8 +4705,7 @@ impl AdminService {
             .into_iter()
             .map(str::to_string)
             .collect();
-        let normalize =
-            |path: &str| crate::model::config::normalize_route_rules(&[path.to_string()]);
+        let normalize = |path: &str| crate::config::normalize_route_rules(&[path.to_string()]);
         for route in &config.routes.routes {
             routes.extend(normalize(&route.prefix));
         }
@@ -4728,7 +4725,7 @@ impl AdminService {
     }
     pub(super) fn set_route_scenario_definitions(
         &self,
-        routes: &crate::model::routes::RoutesConfig,
+        routes: &crate::config::routes::RoutesConfig,
     ) -> Result<(), AdminServiceError> {
         // 与手动保存路由同一套归一化与校验（含模型通配符只能在末尾），场景应用不能绕过；
         // 也不能删掉仍被请求 Key 的 allowedRoutes 引用的路由，否则之后所有 Key 的增删改都会失败。
@@ -4749,8 +4746,8 @@ impl AdminService {
     /// （否则刚应用完就显示"未同步"）。
     pub(super) fn normalize_route_scenario_routes(
         &self,
-        routes: crate::model::routes::RoutesConfig,
-    ) -> Result<crate::model::routes::RoutesConfig, AdminServiceError> {
+        routes: crate::config::routes::RoutesConfig,
+    ) -> Result<crate::config::routes::RoutesConfig, AdminServiceError> {
         management::normalize_routes(routes, &self.runtime.config())
     }
 
@@ -4815,7 +4812,7 @@ fn account_probe_request_headers(pool: &Account) -> anyhow::Result<axum::http::H
     let mut headers = protocol
         .headers(account_probe_view(pool))
         .map_err(|err| anyhow::anyhow!("{}", err.message))?;
-    crate::account::apply_account_header_overrides(&mut headers, &pool.header_overrides);
+    crate::dispatch::apply_account_header_overrides(&mut headers, &pool.header_overrides);
     protocol.finish_headers(&mut headers);
     Ok(headers)
 }

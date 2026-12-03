@@ -13,21 +13,22 @@ use sqlx::{
     postgres::{PgConnection, PgPoolOptions, PgRow},
 };
 
-use crate::account::{
+use crate::accounts::{
     Account, AccountAuthType, AccountEligibility, AccountHeaderProfile, AccountTlsProfile,
     AccountWireProfile, AutoDisablePolicy, CreateAccountRequest, ModelMappingMode, StreamRetryMode,
     UpdateAccountRequest, UsageProjectionMode, mask_account_key,
     normalize_account_header_overrides,
 };
+
 use crate::billing::catalog::{ModelPriceItem, PricingStatus};
 use crate::billing::pricing::ModelPricing;
 use crate::models::catalog::{MANUAL_SOURCE, ModelCapabilitiesStatus, ModelCapabilityItem};
 use crate::models::mapping::normalize_mapping_rules as normalize_account_model_mapping_rules;
 const MANUAL_PRICING_SOURCE: &str = "manual";
-use crate::model::config::{
+use crate::config::{
     Config, ModelMappingRule, RouteRuleMode, StreamResponseMode, normalize_route_rules,
 };
-use crate::model::model_support::normalize_supported_models;
+use crate::models::support::normalize_supported_models;
 use crate::usage::{
     REALTIME_USAGE_WINDOW_SECS, USAGE_DEFAULT_ROUTE_KEY, UsageAccountBillingByPool,
     UsageAccountBillingSummary, UsageAccountLatencyResponse, UsageAccountLatencyRow,
@@ -5061,7 +5062,7 @@ mod tests {
     }
     #[tokio::test]
     async fn model_filter_postgres_default_update_reload_and_upgrade() {
-        use crate::model::model_support::ModelFilterMode;
+        use crate::models::support::ModelFilterMode;
         let Some(config) = test_config() else {
             return;
         };

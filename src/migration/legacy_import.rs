@@ -4,9 +4,9 @@ use anyhow::Context;
 use serde_json::{Map, Value, json};
 
 use crate::{
-    account::CreateAccountRequest,
-    model::{config::Config, routes::migrate_path_overrides_to_routes},
-    storage::{postgres::PostgresStore, redis_cache::RedisStore},
+    accounts::CreateAccountRequest,
+    config::{Config, routes::migrate_path_overrides_to_routes},
+    storage::{postgres::PostgresStore, redis::RedisStore},
 };
 
 use super::{LegacyPackage, report::MigrationReport};
@@ -252,8 +252,8 @@ fn validate_account(account: &CreateAccountRequest) -> anyhow::Result<()> {
         account.route_rules.len() <= 200 && account.route_rules.iter().all(|r| r.len() <= 256),
         "账号路由规则超限"
     );
-    crate::account::normalize_account_header_overrides(account.header_overrides.clone())?;
-    crate::account::validate_account_fields(None, 1.0, &account.overrides)
+    crate::accounts::normalize_account_header_overrides(account.header_overrides.clone())?;
+    crate::accounts::validate_account_fields(None, 1.0, &account.overrides)
 }
 
 fn migrate_config(mut value: Value, report: &mut MigrationReport) -> Value {
@@ -331,7 +331,7 @@ fn migrate_config(mut value: Value, report: &mut MigrationReport) -> Value {
         }
         root.insert("accounts".into(), Value::Object(accounts));
     }
-    let defaults = serde_json::to_value(crate::model::config::AccountsConfig::default()).unwrap();
+    let defaults = serde_json::to_value(crate::config::AccountsConfig::default()).unwrap();
     for key in ["capacityMode", "dispatchMaxWaitSecs", "maxQueuedRequests"] {
         if value.pointer(&format!("/accounts/{key}")).is_none() {
             report
@@ -435,7 +435,7 @@ fn migrate_global_features(value: &mut Value, report: &mut MigrationReport) {
             let enabled = match old {
                 "missingMaxTokens" => config["policy"] != "reject",
                 "localRequestCompat" => serde_json::from_value::<
-                    crate::model::config::LocalRequestCompatConfig,
+                    crate::config::LocalRequestCompatConfig,
                 >(config.clone())
                 .map(|compat| {
                     serde_json::to_value(compat)
@@ -645,7 +645,7 @@ fn clean_legacy_features(value: &mut Value, report: &mut MigrationReport) {
         return;
     };
     let allowed =
-        serde_json::to_value(crate::model::prompt_injection::RouteFeatureSet::default()).unwrap();
+        serde_json::to_value(crate::config::prompt_injection::RouteFeatureSet::default()).unwrap();
     fn clean(
         fields: &mut Map<String, Value>,
         path: &str,
@@ -708,18 +708,17 @@ pub(super) fn validate_config(config: &Config) -> anyhow::Result<()> {
         "inferenceUpstreamMaxAttempts 必须在 1 到 10 之间"
     );
     anyhow::ensure!(
-        config.stream_pre_output_hold_secs <= crate::model::config::STREAM_PRE_OUTPUT_HOLD_MAX_SECS,
+        config.stream_pre_output_hold_secs <= crate::config::STREAM_PRE_OUTPUT_HOLD_MAX_SECS,
         "streamPreOutputHoldSecs 超限"
     );
     anyhow::ensure!(
-        (crate::model::config::MIN_AUDIT_LOG_RETENTION_DAYS
-            ..=crate::model::config::MAX_AUDIT_LOG_RETENTION_DAYS)
+        (crate::config::MIN_AUDIT_LOG_RETENTION_DAYS..=crate::config::MAX_AUDIT_LOG_RETENTION_DAYS)
             .contains(&config.audit_log_retention_days),
         "auditLogRetentionDays 超限"
     );
     anyhow::ensure!(
-        (crate::model::config::MIN_USAGE_RECORD_RETENTION_DAYS
-            ..=crate::model::config::MAX_USAGE_RECORD_RETENTION_DAYS)
+        (crate::config::MIN_USAGE_RECORD_RETENTION_DAYS
+            ..=crate::config::MAX_USAGE_RECORD_RETENTION_DAYS)
             .contains(&config.usage_record_retention_days),
         "usageRecordRetentionDays 超限"
     );

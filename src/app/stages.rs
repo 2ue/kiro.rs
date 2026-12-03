@@ -379,7 +379,7 @@ pub(super) async fn services(
 
 pub(super) struct DispatchStage {
     pub(super) runtime: Arc<config::runtime::RuntimeConfigStore>,
-    pub(super) account_manager: Arc<AccountManager>,
+    pub(super) account_manager: Arc<DispatchManager>,
     pub(super) admin_api_key_store: admin::AdminApiKeyStore,
     pub(super) runtime_event_health: Arc<RuntimeEventHealth>,
     pub(super) runtime_event_listener: tokio::task::JoinHandle<()>,
@@ -403,10 +403,10 @@ pub(super) async fn dispatch(
     model_capabilities: &Arc<crate::models::catalog::ModelCapabilitiesCatalog>,
 ) -> DispatchStage {
     let runtime =
-        model::runtime::RuntimeConfigStore::new(config.clone(), Some(postgres_store.clone()));
+        config::runtime::RuntimeConfigStore::new(config.clone(), Some(postgres_store.clone()));
 
     common::runtime_lag::spawn_probe();
-    let account_manager = Arc::new(AccountManager::new(
+    let account_manager = Arc::new(DispatchManager::new(
         postgres_store.clone(),
         redis_store.clone(),
     ));
@@ -419,7 +419,7 @@ pub(super) async fn dispatch(
         }
     }));
     runtime.subscribe(Arc::new(move |_previous, current, reason| {
-        if reason == model::runtime::RuntimeConfigChangeReason::Updated {
+        if reason == config::runtime::RuntimeConfigChangeReason::Updated {
             let config = current.clone();
             tokio::spawn(async move {
                 admin::service::management::publish_runtime_change(&config).await;
@@ -529,7 +529,7 @@ pub(super) async fn router(
     pricing_catalog: &Arc<crate::billing::catalog::PricingCatalog>,
     model_capabilities: &Arc<crate::models::catalog::ModelCapabilitiesCatalog>,
     runtime: &Arc<config::runtime::RuntimeConfigStore>,
-    account_manager: &Arc<AccountManager>,
+    account_manager: &Arc<DispatchManager>,
     admin_api_key_store: &admin::AdminApiKeyStore,
     runtime_event_health: &Arc<RuntimeEventHealth>,
 ) -> RouterStage {
@@ -611,7 +611,7 @@ pub(super) async fn serve(
     config: &Config,
     request_api_key_store: &Arc<RequestApiKeyStore>,
     usage_recorder: &Arc<crate::usage::UsageRecorder>,
-    account_manager: &Arc<AccountManager>,
+    account_manager: &Arc<DispatchManager>,
     runtime_event_health: &Arc<RuntimeEventHealth>,
     runtime_event_listener: tokio::task::JoinHandle<()>,
     audit_retention_task: tokio::task::JoinHandle<()>,

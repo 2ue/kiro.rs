@@ -626,11 +626,7 @@ pub(super) fn route_account_allowed(
         })
 }
 
-pub(crate) fn normalize_catalog_model(model: &str) -> Option<String> {
-    normalize_model_id(model)
-}
-
-impl AccountManager {
+impl DispatchManager {
     pub(super) fn has_cached_eligible_pool_matching(
         &self,
         platform: Platform,

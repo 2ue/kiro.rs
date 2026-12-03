@@ -275,7 +275,7 @@ mod tests {
                 .update(|config| config
                     .routes
                     .routes
-                    .push(crate::model::routes::RouteConfig::new(" cc/ ")))
+                    .push(crate::config::routes::RouteConfig::new(" cc/ ")))
                 .is_err()
         );
         assert!(Arc::ptr_eq(&original, &store.snapshot()));

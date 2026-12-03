@@ -1,6 +1,6 @@
 # claude-pool 平台化重构与 Gemini 接入：实现文档
 
-状态：已确认实施；2026-12-02 已接受中立共享契约、单向依赖与纯计费边界修正。R2–R7本地门禁与对应验收已完成，下一步骤为R8，完成情况以 [PROGRESS](PROGRESS.md) 的代码与验证证据为准。
+状态：已确认实施；2026-12-02 已接受中立共享契约、单向依赖与纯计费边界修正。R2–R8本地门禁与对应验收已完成，下一步骤为R9，完成情况以 [PROGRESS](PROGRESS.md) 的代码与验证证据为准。
 
 ## 目标
 
@@ -58,3 +58,5 @@ R6代码与本地门禁见[验收记录](history/r6-verification-20261203.md)，
 R6副本数据/schema对照工具与执行说明见[validation](validation/README.md)，工具自检不代替完整旧结构迁移与配置包往返验收。
 
 R7实现、门禁与原失败/复核证据见[调度平台分区验收](history/r7-verification-20261203.md)，中间检查点见[实施记录](history/r7-implementation-checkpoints-20261203.md)。quick21/defaults8及独立资源补证通过；usage峰值掉落与时序失败原因的证据边界保持如实记录。
+
+R8旧桥与测试目录收尾见[验收](history/r8-verification-20261203.md)及[检查点](history/r8-implementation-checkpoints-20261203.md)：旧目录/aliases删除、DispatchManager实体收敛、12模型测试/419集成测试物理落位、独立固定expected保留旧SSE回归；模块依赖为0。

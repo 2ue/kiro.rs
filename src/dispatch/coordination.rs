@@ -47,7 +47,7 @@ fn account_coordination_monotonic_ms() -> u64 {
         .min(u64::MAX as u128) as u64
 }
 
-impl AccountManager {
+impl DispatchManager {
     #[cfg(test)]
     pub(super) fn with_coordinator_recovery_grace(mut self, recovery_grace: Duration) -> Self {
         self.coordinator_recovery_grace = recovery_grace.max(Duration::from_millis(1));

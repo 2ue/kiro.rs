@@ -280,7 +280,7 @@ mod tests {
     fn explicit_mapping_wins_over_automatic_model_resolution() {
         let models = vec!["claude-sonnet-4-5".to_string()];
         let mapping = ModelMappingConfig {
-            rules: vec![crate::model::config::ModelMappingRule {
+            rules: vec![crate::config::ModelMappingRule {
                 enabled: true,
                 source: "claude-sonnet-4-20250514".to_string(),
                 target: "custom-sonnet".to_string(),
@@ -631,7 +631,7 @@ mod tests {
             let (requested_base, _) = strip_model_compat_suffixes(requested);
             if requested.starts_with("claude-") && expected_upstream == requested_base {
                 assert!(
-                    crate::model::model_support::model_is_supported_by_list(
+                    crate::models::support::model_is_supported_by_list(
                         &[expected_upstream.to_string()],
                         &[Some(requested)],
                     ),
@@ -795,7 +795,7 @@ mod tests {
             auto_generate_rules: false,
             allow_version_fallback: true,
             allow_cross_family_fallback: false,
-            rules: vec![crate::model::config::ModelMappingRule {
+            rules: vec![crate::config::ModelMappingRule {
                 enabled: true,
                 source: "opus".to_string(),
                 target: "claude-opus-4-8".to_string(),

@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use crate::account::AccountManager;
 use crate::billing::catalog::PricingCatalog;
 use crate::common::auth::RequestApiKeyStore;
 use crate::config::runtime::RuntimeConfigStore;
+use crate::dispatch::DispatchManager;
 use crate::models::catalog::ModelCapabilitiesCatalog;
 use crate::shaping::creation_control::PromptCacheCreationController;
 use crate::shaping::tracker::PromptCacheTracker;
@@ -29,7 +29,7 @@ pub struct AppState {
     /// 本地 prompt-cache creation 上报频次控制器。
     pub prompt_cache_creation_controller: Arc<PromptCacheCreationController>,
     /// 账号池管理器。
-    pub account_manager: Option<Arc<AccountManager>>,
+    pub account_manager: Option<Arc<DispatchManager>>,
 }
 
 impl AppState {
@@ -76,7 +76,7 @@ impl AppState {
         self
     }
 
-    pub fn with_account_manager(mut self, account_manager: Arc<AccountManager>) -> Self {
+    pub fn with_account_manager(mut self, account_manager: Arc<DispatchManager>) -> Self {
         self.account_manager = Some(account_manager);
         self
     }

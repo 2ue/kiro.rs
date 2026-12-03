@@ -536,7 +536,7 @@ pub fn migrate_path_overrides_to_routes(value: &mut Value) -> bool {
 mod tests {
     use super::super::{AccountsConfig, CapacityMode};
     use super::*;
-    use crate::account::AccountOverrides;
+    use crate::accounts::AccountOverrides;
 
     #[test]
     fn prefixes_and_longest_match() {

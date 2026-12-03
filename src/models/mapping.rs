@@ -167,7 +167,7 @@ impl crate::common::contracts::models::ModelMappingMode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::config::ModelMappingRuleKind;
+    use crate::config::ModelMappingRuleKind;
 
     fn rule(source: &str, target: &str) -> ModelMappingRule {
         ModelMappingRule {

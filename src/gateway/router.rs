@@ -11,9 +11,9 @@ use axum::{
     routing::{get, post},
 };
 
-use crate::account::AccountManager;
 use crate::common::auth::RequestApiKeyStore;
 use crate::config::runtime::RuntimeConfigStore;
+use crate::dispatch::DispatchManager;
 
 use crate::billing::catalog::PricingCatalog;
 use crate::models::catalog::ModelCapabilitiesCatalog;
@@ -43,7 +43,7 @@ pub struct AnthropicRouterDependencies {
     pub prompt_cache_creation_controller: Arc<PromptCacheCreationController>,
     pub pricing_catalog: Arc<PricingCatalog>,
     pub model_capabilities: Arc<ModelCapabilitiesCatalog>,
-    pub account_manager: Option<Arc<AccountManager>>,
+    pub account_manager: Option<Arc<DispatchManager>>,
 }
 
 /// 创建 Anthropic API 路由

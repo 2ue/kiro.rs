@@ -327,7 +327,7 @@ fn decode_pool_runtime_snapshot(
     Ok(snapshot)
 }
 
-impl AccountManager {
+impl DispatchManager {
     #[cfg(test)]
     pub(super) fn with_static_pool_snapshot_ttl(mut self, ttl: Duration) -> Self {
         self.static_pool_snapshot_fresh_ttl = ttl.max(Duration::from_millis(1));
@@ -1506,7 +1506,7 @@ mod platform_bucket_tests {
         low.id = 2;
         low.priority = 9;
         let mut pools = vec![low, high];
-        AccountManager::sort_authoritative_pools(&mut pools);
+        DispatchManager::sort_authoritative_pools(&mut pools);
         let pools = Arc::new(pools);
         let buckets = platform_pool_buckets(&pools, |pool| pool.platform);
         let bucket = buckets.get(&Platform::Claude).unwrap();
@@ -1532,7 +1532,7 @@ mod platform_bucket_tests {
             account_eligibility_from_pool(&first),
             account_eligibility_from_pool(&second),
         ];
-        AccountManager::sort_static_pool_eligibility(&mut pools);
+        DispatchManager::sort_static_pool_eligibility(&mut pools);
         let pools = Arc::new(pools);
         let buckets = platform_pool_buckets(&pools, |pool| pool.platform);
         let bucket = buckets.get(&Platform::Claude).unwrap();

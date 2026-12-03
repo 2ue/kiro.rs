@@ -4,7 +4,7 @@ use crate::common::serde_defaults::default_true;
 use serde::{Deserialize, Serialize};
 
 use crate::billing::pricing::ModelPricing;
-use crate::model::config::{
+use crate::config::{
     AccountsConfig, CachePolicyConfig, CompatProfile, ModelMappingConfig, ModelResolutionMode,
     PromptCacheCreationControlConfig, PromptInjectionConfig, ReportedUsageConfig,
     RequestAdmissionConfig, RouteFeaturesConfig,
@@ -21,7 +21,7 @@ pub struct SetSupportedModelsRequest {
     #[serde(default)]
     pub supported_models: Vec<String>,
     #[serde(default)]
-    pub model_filter_mode: Option<crate::model::model_support::ModelFilterMode>,
+    pub model_filter_mode: Option<crate::models::support::ModelFilterMode>,
 }
 
 /// 使用账号兼容 /v1/models 接口发现支持模型。创建态需要传 baseUrl/apiKey；
@@ -34,7 +34,7 @@ pub struct DiscoverAccountSupportedModelsRequest {
     #[serde(default)]
     pub api_key: Option<String>,
     #[serde(default)]
-    pub auth_type: Option<crate::account::AccountAuthType>,
+    pub auth_type: Option<crate::accounts::AccountAuthType>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -42,7 +42,7 @@ pub struct DiscoverAccountSupportedModelsRequest {
 pub struct SupportedModelsResponse {
     pub supported_models: Vec<String>,
     #[serde(default)]
-    pub model_filter_mode: crate::model::model_support::ModelFilterMode,
+    pub model_filter_mode: crate::models::support::ModelFilterMode,
     pub count: usize,
 }
 
@@ -408,7 +408,7 @@ pub struct RuntimeConfigResponse {
     pub audit_log_retention_days: u32,
     pub usage_record_retention_enabled: bool,
     pub usage_record_retention_days: u32,
-    pub tls_backend: crate::model::config::TlsBackend,
+    pub tls_backend: crate::config::TlsBackend,
     pub usage_record_limit: usize,
 }
 
@@ -435,8 +435,8 @@ pub struct PromptInjectionDraft {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptInjectionCatalogResponse {
-    pub items: Vec<crate::model::prompt_injection::catalog::CatalogEntry>,
-    pub fixed: Vec<crate::model::prompt_injection::catalog::FixedInjection>,
+    pub items: Vec<crate::config::prompt_injection::catalog::CatalogEntry>,
+    pub fixed: Vec<crate::config::prompt_injection::catalog::FixedInjection>,
     pub max_text_chars: usize,
     pub max_total_text_chars: usize,
 }
@@ -505,7 +505,7 @@ pub struct UpdateRuntimeConfigRequest {
     #[serde(default, deserialize_with = "deserialize_nullable_update")]
     pub proxy_password: Option<Option<String>>,
     #[serde(default)]
-    pub tls_backend: Option<crate::model::config::TlsBackend>,
+    pub tls_backend: Option<crate::config::TlsBackend>,
     #[serde(default)]
     pub usage_record_limit: Option<usize>,
 }

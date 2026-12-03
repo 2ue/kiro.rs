@@ -561,7 +561,7 @@ pub(crate) fn passthrough_test_prepare(
     )
 }
 
-impl AccountManager {
+impl DispatchManager {
     #[allow(clippy::result_large_err)]
     pub(super) fn prepare_forward_once(
         &self,

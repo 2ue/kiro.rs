@@ -11,9 +11,9 @@ use serde_json::json;
 
 use super::error::AdminServiceError;
 use super::service::{AdminService, block_on_admin_store_public};
-use crate::account::UpdateAccountRequest;
+use crate::accounts::UpdateAccountRequest;
 use crate::common::contracts::platform::Platform;
-use crate::model::config::{RouteRuleMode, normalize_route_rules};
+use crate::config::{RouteRuleMode, normalize_route_rules};
 
 const MAX_SCENARIO_NAME_CHARS: usize = 64;
 const MAX_SCENARIO_DESCRIPTION_CHARS: usize = 500;
@@ -70,7 +70,7 @@ pub struct AccountRoutePolicy {
 #[serde(rename_all = "camelCase")]
 pub struct RouteScenarioContent {
     #[serde(default)]
-    pub routes: crate::model::routes::RoutesConfig,
+    pub routes: crate::config::routes::RoutesConfig,
     #[serde(default)]
     pub external_accounts: Vec<AccountRoutePolicy>,
 }
@@ -215,7 +215,7 @@ pub struct RouteScenarioApplyResponse {
 /// Current state of every item a scenario covers.
 struct RouteState {
     account_platforms: BTreeMap<u64, Platform>,
-    routes: crate::model::routes::RoutesConfig,
+    routes: crate::config::routes::RoutesConfig,
     external_accounts: BTreeMap<u64, (String, RoutePolicy)>,
 }
 
@@ -224,8 +224,8 @@ struct PlannedItem {
     label: String,
     before: RoutePolicy,
     after: RoutePolicy,
-    route_before: Option<crate::model::routes::RoutesConfig>,
-    route_after: Option<crate::model::routes::RoutesConfig>,
+    route_before: Option<crate::config::routes::RoutesConfig>,
+    route_after: Option<crate::config::routes::RoutesConfig>,
 }
 
 impl PlannedItem {
@@ -313,7 +313,7 @@ fn scenario_from_row(row: crate::storage::postgres::RouteScenarioRow) -> RouteSc
 
 /// Whether a route policy accepts `route` (a selectable route prefix).
 fn policy_accepts(policy: &RoutePolicy, route: &str) -> bool {
-    crate::model::config::route_policy_allows(policy.route_mode, &policy.route_rules, route)
+    crate::config::route_policy_allows(policy.route_mode, &policy.route_rules, route)
 }
 
 fn plan_items(
@@ -609,7 +609,7 @@ impl AdminService {
         let total = selected.len();
         let mut results = Vec::new();
         let mut skipped = 0;
-        let mut pool_update: Option<crate::model::routes::RoutesConfig> = None;
+        let mut pool_update: Option<crate::config::routes::RoutesConfig> = None;
         let mut pool_items = Vec::new();
         for item in selected {
             if item.unchanged() {

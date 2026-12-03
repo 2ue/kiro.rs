@@ -190,7 +190,7 @@ pub(super) fn auto_disable_reason_enabled(config: &AccountsConfig, reason: &str)
     }
 }
 
-impl AccountManager {
+impl DispatchManager {
     pub(super) async fn record_account_soft_failure(
         &self,
         pool_id: u64,
@@ -665,7 +665,7 @@ impl AccountManager {
                     success,
                     ttft_ms,
                     latency_ms,
-                    crate::storage::redis_cache::AccountQualitySampleTuning {
+                    crate::storage::redis::AccountQualitySampleTuning {
                         alpha,
                         ttl,
                         degrade_window,

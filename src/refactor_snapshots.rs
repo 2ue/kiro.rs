@@ -35,12 +35,12 @@ pub(crate) fn assert_snapshot(name: &str, actual: &Value) {
 
 #[test]
 fn config_default_serialization_snapshot() {
-    let config = crate::model::config::Config::default();
+    let config = crate::config::Config::default();
     let value = serde_json::to_value(&config).expect("serialize default config");
     assert_snapshot("config_default.json", &value);
 }
 
-pub(crate) fn shaping_parameter_snapshot(route: &crate::account::AccountRouteRequest) -> Value {
+pub(crate) fn shaping_parameter_snapshot(route: &crate::dispatch::DispatchRequest) -> Value {
     json!({
         "endpoint": route.ctx.endpoint,
         "streamHint": route.ctx.adapter.request_cache().routing(&route.ctx.facts).stream_hint,

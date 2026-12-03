@@ -13,7 +13,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use crate::common::storage_task::spawn_best_effort_storage_task;
-use crate::model::config::{MAX_AUDIT_LOG_RETENTION_DAYS, MIN_AUDIT_LOG_RETENTION_DAYS};
+use crate::config::{MAX_AUDIT_LOG_RETENTION_DAYS, MIN_AUDIT_LOG_RETENTION_DAYS};
 use crate::storage::postgres::PostgresStore;
 
 /// Kind of account change, stored as `detail.accountEvent`.
@@ -390,7 +390,7 @@ pub fn spawn_usage_retention_worker(
     store: Arc<PostgresStore>,
     retention_days: impl Fn() -> Option<u32> + Send + Sync + 'static,
 ) -> tokio::task::JoinHandle<()> {
-    use crate::model::config::{MAX_USAGE_RECORD_RETENTION_DAYS, MIN_USAGE_RECORD_RETENTION_DAYS};
+    use crate::config::{MAX_USAGE_RECORD_RETENTION_DAYS, MIN_USAGE_RECORD_RETENTION_DAYS};
     use crate::storage::postgres::PostgresUsageStore;
 
     let usage_store = PostgresUsageStore::new(store);

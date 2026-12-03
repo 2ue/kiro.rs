@@ -17,7 +17,7 @@ use parking_lot::RwLock;
 
 use super::ports::{KeyUsageCounterStore, KeyUsageHistory};
 #[cfg(test)]
-use crate::storage::redis_cache::RedisStore;
+use crate::storage::redis::RedisStore;
 
 pub use crate::common::contracts::key_limits::{
     KeyLimitDecision, KeyLimitMetric, KeyLimitPeriod, KeyLimitStatus, KeyUsageDelta, KeyUsageLimit,

@@ -5,7 +5,7 @@
 //! of each instance's configured limit.
 
 use crate::gateway::key_limits::{KeyLimitDecision, RequestKeyLimiter};
-use crate::storage::redis_cache::RedisStore;
+use crate::storage::redis::RedisStore;
 use std::{
     collections::{BTreeSet, HashMap},
     pin::Pin,

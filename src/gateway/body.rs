@@ -118,11 +118,11 @@ mod tests {
 
     use crate::{
         common::auth::RequestApiKeyStore,
+        config::RequestAdmissionConfig,
         gateway::admission::{
             RequestAdmissionController, RequestAdmissionMiddlewareState,
             request_admission_middleware,
         },
-        model::config::RequestAdmissionConfig,
         usage::{UsageRecordQuery, UsageRecorder},
     };
 

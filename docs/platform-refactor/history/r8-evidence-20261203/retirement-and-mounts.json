@@ -1,0 +1,51 @@
+{
+  "searches": [
+    {
+      "name": "old_bridge_runtime_symbols",
+      "pattern": "\\b(AccountManager|AccountRouteRequest|AccountRouteRequestPreparationCache|legacy_sse_chain|normalize_catalog_model|maybe_mask_external_stream_error_event)\\b|crate::(account|model|token)::|crate::storage::redis_cache|mod (account|model|token);",
+      "exit": 1,
+      "matches": [],
+      "stderr": ""
+    },
+    {
+      "name": "export_mechanism",
+      "pattern": "REFACTOR_SSE_DIAGNOSTIC_ORACLE_EXPORT|exported_cases",
+      "exit": 1,
+      "matches": [],
+      "stderr": ""
+    },
+    {
+      "name": "legacy_cpu_selector",
+      "pattern": "REFACTOR_SSE_BENCH\"",
+      "exit": 1,
+      "matches": [],
+      "stderr": ""
+    }
+  ],
+  "retired_paths": [
+    {
+      "path": "src/account",
+      "exists": false
+    },
+    {
+      "path": "src/model",
+      "exists": false
+    },
+    {
+      "path": "src/token.rs",
+      "exists": false
+    },
+    {
+      "path": "src/storage/redis_cache.rs",
+      "exists": false
+    }
+  ],
+  "test_mounts": "ol.usage_projection_mode = UsageProjectionMode::CurrentPathPolicy;\n    pool\n}\n\nconst ZERO_USAGE_REPLY_TEXT: &str =\n    \"Distributed consensus lets replicas agree on one ordered log even when some nodes fail.\";\n\nmod capacity;\nmod failover;\nmod health;\nmod lease;\nmod record;\nmod selection;\nmod stream;\n\n#[path = \"../../platform/claude/tests/errors.rs\"]\nmod claude_errors;\n#[path = \"../../platform/claude/tests/stream.rs\"]\nmod claude_stream;\n#[path = \"../../platform/claude/tests/upstream.rs\"]\nmod claude_upstream;\n#[path = \"../../platform/claude/tests/usage.rs\"]\nmod claude_usage;\n#[path = \"../../shaping/tests/projection.rs\"]\nmod shaping_projection;\n",
+  "s4_to_s5_gateway_import_fix": {
+    "description": "remove incorrect cfg(test) from unconditional DispatchRequest import; no runtime fn body changed",
+    "current_import": "use crate::dispatch::{DispatchRequest, DispatchRequestPreparationCache};",
+    "current_has_unconditional_import": true,
+    "s4_freeze_obsolete": true
+  },
+  "source_hash_manifest": "/tmp/platform-refactor-r8-s5-source-hashes.json"
+}

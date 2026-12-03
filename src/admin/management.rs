@@ -1,6 +1,6 @@
 use super::*;
 use crate::admin::middleware::AdminState;
-use crate::model::routes::{RoutesConfig, normalize_route_prefix};
+use crate::config::routes::{RoutesConfig, normalize_route_prefix};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -147,7 +147,7 @@ pub(super) fn reject_removing_routes_referenced_by_keys(
     )))
 }
 
-fn cache_value(resolved: &crate::model::config::ResolvedCacheRoutePolicy) -> Value {
+fn cache_value(resolved: &crate::config::ResolvedCacheRoutePolicy) -> Value {
     let p = &resolved.policy;
     json!({"namespace": resolved.namespace, "policy": {
         "cacheType": p.cache_type, "simulation": p.simulation,
@@ -210,12 +210,12 @@ fn effective_route(config: &Config, prefix: &str) -> Result<Value, AdminServiceE
     let cache = cache_value(&route.cache_policy);
     let templates = serde_json::to_value(&config.cache_policy).map_err(internal)?;
     let strategy = match route.cache_policy.policy.cache_type {
-        crate::model::config::PromptCacheStrategyType::NoCache => "default",
-        crate::model::config::PromptCacheStrategyType::CurrentHighCache => "currentHighCache",
-        crate::model::config::PromptCacheStrategyType::PrefixTool => "prefixTool",
-        crate::model::config::PromptCacheStrategyType::StableSegmentCache => "stableSegmentCache",
-        crate::model::config::PromptCacheStrategyType::PrefixToolPlus => "prefixToolPlus",
-        crate::model::config::PromptCacheStrategyType::BoundedHighCache => "boundedHighCache",
+        crate::config::PromptCacheStrategyType::NoCache => "default",
+        crate::config::PromptCacheStrategyType::CurrentHighCache => "currentHighCache",
+        crate::config::PromptCacheStrategyType::PrefixTool => "prefixTool",
+        crate::config::PromptCacheStrategyType::StableSegmentCache => "stableSegmentCache",
+        crate::config::PromptCacheStrategyType::PrefixToolPlus => "prefixToolPlus",
+        crate::config::PromptCacheStrategyType::BoundedHighCache => "boundedHighCache",
     };
     let mut explicit = serde_json::to_value(&route.config.cache_policy).map_err(internal)?;
     if explicit["reportedUsage"].is_null() {
@@ -242,11 +242,11 @@ fn effective_route(config: &Config, prefix: &str) -> Result<Value, AdminServiceE
             Value::Null
         }
     }
-    let global_base = cache_value(&crate::model::config::ResolvedCacheRoutePolicy {
+    let global_base = cache_value(&crate::config::ResolvedCacheRoutePolicy {
         policy: config.legacy_cache_route_policy_default(),
         namespace: None,
     });
-    let builtin_base = cache_value(&crate::model::config::ResolvedCacheRoutePolicy {
+    let builtin_base = cache_value(&crate::config::ResolvedCacheRoutePolicy {
         policy: Config::default().legacy_cache_route_policy_default(),
         namespace: None,
     });
@@ -288,7 +288,7 @@ fn effective_route(config: &Config, prefix: &str) -> Result<Value, AdminServiceE
                 )) {
             "route"
         } else if global_features[name]
-            != json!(crate::model::prompt_injection::RouteFeatureSet::default())[name]
+            != json!(crate::config::prompt_injection::RouteFeatureSet::default())[name]
         {
             "global_template"
         } else {
@@ -332,7 +332,7 @@ fn effective_route(config: &Config, prefix: &str) -> Result<Value, AdminServiceE
         injection_items.insert(name, value);
     }
     let mut injection_texts = serde_json::Map::new();
-    for key in crate::model::prompt_injection::TextKey::ALL {
+    for key in crate::config::prompt_injection::TextKey::ALL {
         let name = key.as_str();
         injection_texts.insert(name.into(), json!(route.injections.text(key)));
         let layer = if config.prompt_injection.texts.contains_key(&key) {
@@ -411,14 +411,14 @@ impl AdminService {
             parameters["streamResponseMode"] = json!(mode);
             sources.insert("streamResponseMode".into(), "account".into());
         }
-        if account.auto_disable_policy != crate::account::AutoDisablePolicy::Inherit {
+        if account.auto_disable_policy != crate::accounts::AutoDisablePolicy::Inherit {
             parameters["autoDisableEnabled"] =
-                json!(account.auto_disable_policy == crate::account::AutoDisablePolicy::Enabled);
+                json!(account.auto_disable_policy == crate::accounts::AutoDisablePolicy::Enabled);
             sources.insert("autoDisableEnabled".into(), "account".into());
         }
-        if account.pre_output_stream_retry_mode != crate::account::StreamRetryMode::Inherit {
+        if account.pre_output_stream_retry_mode != crate::accounts::StreamRetryMode::Inherit {
             parameters["streamPreOutputRetryEnabled"] = json!(
-                account.pre_output_stream_retry_mode != crate::account::StreamRetryMode::Disabled
+                account.pre_output_stream_retry_mode != crate::accounts::StreamRetryMode::Disabled
             );
             sources.insert("streamPreOutputRetryEnabled".into(), "account".into());
         }
@@ -448,11 +448,11 @@ impl AdminService {
             );
         }
         let retry_mode =
-            if account.pre_output_stream_retry_mode == crate::account::StreamRetryMode::Inherit {
+            if account.pre_output_stream_retry_mode == crate::accounts::StreamRetryMode::Inherit {
                 if effective.stream_pre_output_retry_enabled {
-                    crate::account::StreamRetryMode::Enabled
+                    crate::accounts::StreamRetryMode::Enabled
                 } else {
-                    crate::account::StreamRetryMode::Disabled
+                    crate::accounts::StreamRetryMode::Disabled
                 }
             } else {
                 account.pre_output_stream_retry_mode
@@ -460,7 +460,7 @@ impl AdminService {
         parameters["preOutputStreamRetryMode"] = json!(retry_mode);
         sources.insert(
             "preOutputStreamRetryMode".into(),
-            if account.pre_output_stream_retry_mode == crate::account::StreamRetryMode::Inherit {
+            if account.pre_output_stream_retry_mode == crate::accounts::StreamRetryMode::Inherit {
                 "global"
             } else {
                 "account"
@@ -633,12 +633,12 @@ mod tests {
         let mut rooted = normalized.clone();
         rooted
             .routes
-            .push(crate::model::routes::RouteConfig::new("/team"));
+            .push(crate::config::routes::RouteConfig::new("/team"));
         assert!(normalize_routes(rooted, &config).is_err());
         let mut duplicate = normalized.clone();
         duplicate
             .routes
-            .push(crate::model::routes::RouteConfig::new("cc/"));
+            .push(crate::config::routes::RouteConfig::new("cc/"));
         assert!(normalize_routes(duplicate, &config).is_err());
         let mut missing = normalized.clone();
         missing.routes.retain(|r| r.prefix != "/cc");

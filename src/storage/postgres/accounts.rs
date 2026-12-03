@@ -194,7 +194,7 @@ impl PostgresStore {
             &request.base_url,
             request.max_concurrent_requests,
         )?;
-        crate::account::validate_account_fields(
+        crate::accounts::validate_account_fields(
             request.proxy_url.as_deref(),
             request.cost_multiplier,
             &request.overrides,
@@ -379,7 +379,11 @@ impl PostgresStore {
             .filter(|url| !url.trim().is_empty());
         let cost_multiplier = request.cost_multiplier.unwrap_or(current.cost_multiplier);
         let overrides = request.overrides.unwrap_or(current.overrides);
-        crate::account::validate_account_fields(proxy_url.as_deref(), cost_multiplier, &overrides)?;
+        crate::accounts::validate_account_fields(
+            proxy_url.as_deref(),
+            cost_multiplier,
+            &overrides,
+        )?;
         validate_account_input(&name, &base_url, max_concurrent_requests)?;
         let row = sqlx::query(
             r#"
@@ -776,7 +780,7 @@ pub(super) fn account_eligibility_from_row(row: &PgRow) -> anyhow::Result<Accoun
         enabled: row.try_get("enabled")?,
         auto_disabled: row.try_get("auto_disabled")?,
         auto_disabled_until: row.try_get("auto_disabled_until")?,
-        model_filter_mode: crate::model::model_support::ModelFilterMode::parse(
+        model_filter_mode: crate::models::support::ModelFilterMode::parse(
             &row.try_get::<String, _>("model_filter_mode")?,
         )?,
         model_mapping_mode: ModelMappingMode::parse_known(
@@ -1029,7 +1033,11 @@ pub(super) fn account_from_row_with_policy(
     let cost_multiplier: f64 = row.try_get("cost_multiplier")?;
     let overrides = serde_json::from_value(row.try_get("overrides")?)?;
     if strict_dispatch {
-        crate::account::validate_account_fields(proxy_url.as_deref(), cost_multiplier, &overrides)?;
+        crate::accounts::validate_account_fields(
+            proxy_url.as_deref(),
+            cost_multiplier,
+            &overrides,
+        )?;
     }
     Ok(Account {
         platform,
@@ -1065,7 +1073,7 @@ pub(super) fn account_from_row_with_policy(
         model_mapping_mode,
         model_mapping_require_match,
         model_mapping_rules: normalize_account_model_mapping_rules(model_mapping_rules),
-        model_filter_mode: crate::model::model_support::ModelFilterMode::parse(
+        model_filter_mode: crate::models::support::ModelFilterMode::parse(
             &row.try_get::<String, _>("model_filter_mode")?,
         )?,
         supported_models,

@@ -59,7 +59,7 @@ pub(super) fn external_record_usage_source(
 }
 
 struct ExternalStreamUsageGuard {
-    pub(super) manager: AccountManager,
+    pub(super) manager: DispatchManager,
     pub(super) config: AccountsConfig,
     pub(super) route: DispatchRequest,
     pub(super) pool: Account,
@@ -593,7 +593,7 @@ pub(super) fn account_billing_from_stream_estimate(
     Some(billing)
 }
 
-impl AccountManager {
+impl DispatchManager {
     pub(super) fn record_external_success(
         &self,
         config: &AccountsConfig,

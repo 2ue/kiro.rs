@@ -23,7 +23,7 @@ const ACCOUNT_DISPATCH_FENCE_SHARED_WAIT_TIMEOUT: Duration = Duration::from_mill
 
 pub(super) struct AccountLease {
     pub(super) platform: Platform,
-    pub(super) manager: AccountManager,
+    pub(super) manager: DispatchManager,
     pub(super) pool_id: u64,
     pub(super) lease_id: String,
     pub(super) coordination_epoch: String,
@@ -86,7 +86,7 @@ impl AccountLeaseHeartbeatState {
 
 impl AccountLeaseHeartbeat {
     pub(super) fn spawn(
-        manager: AccountManager,
+        manager: DispatchManager,
         platform: Platform,
         pool_id: u64,
         lease_id: String,
@@ -452,7 +452,7 @@ impl AccountReleaseDispatcher {
 
 impl AccountLease {
     pub(super) fn pending(
-        manager: AccountManager,
+        manager: DispatchManager,
         platform: Platform,
         pool_id: u64,
         lease_id: String,
@@ -476,7 +476,7 @@ impl AccountLease {
     }
 
     fn degraded_fallback_local(
-        manager: AccountManager,
+        manager: DispatchManager,
         platform: Platform,
         pool_id: u64,
         lease_id: String,
@@ -560,7 +560,7 @@ impl Drop for AccountLease {
 }
 
 async fn run_account_lease_heartbeat(
-    manager: AccountManager,
+    manager: DispatchManager,
     platform: Platform,
     pool_id: u64,
     lease_id: String,
@@ -664,7 +664,7 @@ async fn run_account_lease_heartbeat(
 }
 
 fn release_account_lease_reliably(
-    manager: AccountManager,
+    manager: DispatchManager,
     platform: Platform,
     pool_id: u64,
     lease_id: String,
@@ -683,7 +683,7 @@ fn release_account_lease_reliably(
 }
 
 async fn release_account_queue_lease_with_retry(
-    manager: AccountManager,
+    manager: DispatchManager,
     platform: Platform,
     lease_id: String,
     attempts: usize,
@@ -716,7 +716,7 @@ async fn release_account_queue_lease_with_retry(
 }
 
 pub(super) fn release_account_queue_lease_reliably(
-    manager: AccountManager,
+    manager: DispatchManager,
     platform: Platform,
     lease_id: String,
 ) {
@@ -894,7 +894,7 @@ fn external_release_system_retry_delay(failures: u32) -> Duration {
         .min(ACCOUNT_RELEASE_RETRY_MAX_DELAY)
 }
 
-impl AccountManager {
+impl DispatchManager {
     pub async fn drain_release_intents(
         &self,
         drain_timeout: Duration,

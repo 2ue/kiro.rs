@@ -1,6 +1,6 @@
 use super::*;
-use crate::account::passthrough_test_prepare;
 use crate::config::prompt_injection::{ItemSetting, RoutePayloadGuardConfig};
+use crate::dispatch::passthrough_test_prepare;
 use crate::shaping::{
     creation_control::PromptCacheCreationController, tracker::PromptCacheTracker,
 };
@@ -57,7 +57,7 @@ async fn passthrough_default_bytes_and_headers_reach_mock_upstream() {
     for raw in bodies {
         let raw = Bytes::copy_from_slice(raw);
         assert_eq!(patched(&raw, RouteFeatureSet::default()).await, raw);
-        let pool = crate::account::tests::test_pool(&format!("http://{address}"), false);
+        let pool = crate::dispatch::tests::test_pool(&format!("http://{address}"), false);
         let mut headers = HeaderMap::new();
         headers.insert("content-type", "application/json".parse().unwrap());
         headers.insert("x-test-custom", "preserve-me".parse().unwrap());
@@ -386,16 +386,16 @@ async fn passthrough_reasoning_patch_preserves_remaining_field_order() {
 
 #[tokio::test]
 async fn passthrough_account_mapping_changes_only_model_bytes() {
-    use crate::account::ModelMappingMode;
+    use crate::accounts::ModelMappingMode;
     use crate::config::ModelMappingRule;
     let raw = Bytes::from_static(br#" { "messages" : [{"role":"user","content":"old"}], "model" : "old", "metadata":{"model":"old"}, "unknown": 1 } "#);
-    let mut route = crate::account::tests::test_route("old");
+    let mut route = crate::dispatch::tests::test_route("old");
     route.effective_raw_body = raw.clone();
     crate::platform::claude::request_cache::test_support::set_probe(
         &mut route.ctx.facts,
         Some(Arc::new(probe_raw_messages_body(&raw))),
     );
-    let mut pool = crate::account::tests::test_pool("https://example.invalid", false);
+    let mut pool = crate::dispatch::tests::test_pool("https://example.invalid", false);
     pool.model_mapping_mode = ModelMappingMode::PassthroughMapping;
     pool.model_mapping_rules = vec![ModelMappingRule {
         enabled: true,

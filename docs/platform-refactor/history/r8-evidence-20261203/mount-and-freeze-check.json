@@ -1,0 +1,94 @@
+{
+  "test_mounts": [
+    {
+      "name": "capacity",
+      "path": "src/dispatch/tests/capacity.rs",
+      "exists": true,
+      "test_count": 14
+    },
+    {
+      "name": "failover",
+      "path": "src/dispatch/tests/failover.rs",
+      "exists": true,
+      "test_count": 22
+    },
+    {
+      "name": "health",
+      "path": "src/dispatch/tests/health.rs",
+      "exists": true,
+      "test_count": 70
+    },
+    {
+      "name": "lease",
+      "path": "src/dispatch/tests/lease.rs",
+      "exists": true,
+      "test_count": 25
+    },
+    {
+      "name": "record",
+      "path": "src/dispatch/tests/record.rs",
+      "exists": true,
+      "test_count": 7
+    },
+    {
+      "name": "selection",
+      "path": "src/dispatch/tests/selection.rs",
+      "exists": true,
+      "test_count": 56
+    },
+    {
+      "name": "stream",
+      "path": "src/dispatch/tests/stream.rs",
+      "exists": true,
+      "test_count": 39
+    },
+    {
+      "name": "claude_errors",
+      "path": "src/platform/claude/tests/errors.rs",
+      "exists": true,
+      "test_count": 23
+    },
+    {
+      "name": "claude_stream",
+      "path": "src/platform/claude/tests/stream.rs",
+      "exists": true,
+      "test_count": 25
+    },
+    {
+      "name": "claude_upstream",
+      "path": "src/platform/claude/tests/upstream.rs",
+      "exists": true,
+      "test_count": 55
+    },
+    {
+      "name": "claude_usage",
+      "path": "src/platform/claude/tests/usage.rs",
+      "exists": true,
+      "test_count": 22
+    },
+    {
+      "name": "shaping_projection",
+      "path": "src/shaping/tests/projection.rs",
+      "exists": true,
+      "test_count": 61
+    }
+  ],
+  "all_12_leaves_exist": true,
+  "mounted_tests_total": 419,
+  "golden_mount_registered": true,
+  "model_tests_destinations": {
+    "thinking_and_1m_suffixes_schedule_on_the_base_model_catalog": "src/models/support.rs",
+    "normalizes_supported_models": "src/models/support.rs",
+    "expands_pool_claude_models_to_common_official_request_forms": "src/platform/claude/model_support.rs",
+    "expands_dated_claude_models_back_to_short_forms": "src/platform/claude/model_support.rs",
+    "expands_thinking_suffix_without_family_fallback": "src/platform/claude/model_support.rs",
+    "empty_supported_models_allows_any_model": "src/models/support.rs",
+    "supported_models_exact_match_any_candidate": "src/models/support.rs",
+    "supported_models_match_version_equivalent_claude_aliases": "src/models/support.rs",
+    "supported_models_match_explicit_anthropic_date_aliases": "src/models/support.rs",
+    "supported_models_match_thinking_and_dated_sonnet_haiku_aliases": "src/models/support.rs",
+    "supported_models_do_not_use_family_fallback": "src/models/support.rs",
+    "dotted_models_are_exact_only_and_never_generate_dash_variants": "src/models/support.rs"
+  },
+  "end_sourcefreeze_drift": []
+}

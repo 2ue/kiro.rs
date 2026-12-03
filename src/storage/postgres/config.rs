@@ -14,7 +14,7 @@ impl PostgresStore {
             .get("runtimeConfigMigrationVersion")
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(0) as u32;
-        let migrated = crate::model::routes::migrate_path_overrides_to_routes(&mut value);
+        let migrated = crate::config::routes::migrate_path_overrides_to_routes(&mut value);
         let mut config: Config = serde_json::from_value(value)?;
         if migrated {
             config.runtime_config_migration_version = previous_migration.min(1);
@@ -39,7 +39,7 @@ impl PostgresStore {
             .map_err(anyhow::Error::msg)?;
         let mut normalized = config.clone();
         for route in &mut normalized.routes.routes {
-            route.prefix = crate::model::routes::normalize_route_prefix(&route.prefix);
+            route.prefix = crate::config::routes::normalize_route_prefix(&route.prefix);
         }
         let value = serde_json::to_value(normalized)?;
         let row = sqlx::query(
@@ -293,7 +293,7 @@ impl PostgresStore {
             )?;
             validate_account_route_rules(&request.route_rules)?;
             normalize_account_header_overrides(request.header_overrides.clone())?;
-            crate::account::validate_account_fields(
+            crate::accounts::validate_account_fields(
                 request.proxy_url.as_deref(),
                 request.cost_multiplier,
                 &request.overrides,
@@ -544,7 +544,7 @@ pub(super) fn remap_configuration_account_ids(
     ids: &std::collections::BTreeMap<u64, u64>,
 ) -> anyhow::Result<()> {
     pub(super) fn remap_routes(
-        routes: &mut crate::model::routes::RoutesConfig,
+        routes: &mut crate::config::routes::RoutesConfig,
         ids: &std::collections::BTreeMap<u64, u64>,
     ) -> anyhow::Result<()> {
         for route in &mut routes.routes {
@@ -563,7 +563,7 @@ pub(super) fn remap_configuration_account_ids(
     }
     remap_routes(&mut config.routes, ids)?;
     for value in scenarios {
-        let mut routes: crate::model::routes::RoutesConfig =
+        let mut routes: crate::config::routes::RoutesConfig =
             serde_json::from_value(value["content"]["routes"].clone())?;
         remap_routes(&mut routes, ids)?;
         value["content"]["routes"] = serde_json::to_value(routes)?;

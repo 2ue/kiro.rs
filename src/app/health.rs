@@ -33,7 +33,7 @@ pub(crate) struct AppHealthState {
     pub(crate) postgres_store: Arc<PostgresStore>,
     pub(crate) redis_store: Arc<RedisStore>,
     pub(crate) runtime_events: Arc<RuntimeEventHealth>,
-    pub(crate) account_manager: Option<Arc<AccountManager>>,
+    pub(crate) account_manager: Option<Arc<DispatchManager>>,
 
     pub(crate) postgres_health: DependencyHealth,
     pub(crate) redis_health: DependencyHealth,
@@ -132,6 +132,6 @@ pub(crate) async fn readyz(State(state): State<Arc<AppHealthState>>) -> impl Int
     )
 }
 
-pub(crate) fn readyz_dispatch_value(dispatch: Option<account::DispatchStatus>) -> Value {
+pub(crate) fn readyz_dispatch_value(dispatch: Option<accounts::DispatchStatus>) -> Value {
     serde_json::to_value(dispatch).expect("dispatch status contains JSON values")
 }

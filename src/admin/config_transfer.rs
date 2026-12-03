@@ -397,9 +397,9 @@ fn validate_package(package: &ConfigPackage, local: &Config) -> Result<Config, A
         {
             return Err(invalid("账号协议、并发上限或路由规则无效"));
         }
-        crate::account::normalize_account_header_overrides(account.header_overrides.clone())
+        crate::accounts::normalize_account_header_overrides(account.header_overrides.clone())
             .map_err(invalid)?;
-        crate::account::validate_account_fields(
+        crate::accounts::validate_account_fields(
             account.proxy_url.as_deref(),
             account.cost_multiplier,
             &account.overrides,
@@ -476,7 +476,7 @@ fn validate_package(package: &ConfigPackage, local: &Config) -> Result<Config, A
     Ok(config)
 }
 fn validate_route_references(
-    route: &crate::model::routes::RouteConfig,
+    route: &crate::config::routes::RouteConfig,
     ids: &BTreeSet<u64>,
 ) -> Result<(), AdminServiceError> {
     if route
@@ -726,7 +726,7 @@ mod tests {
     fn legacy_config_package_defaults_account_platform_without_changing_format_version() {
         let mut config = Config::default();
         config.set_request_api_keys(vec!["request-key-platform-compat"]);
-        let mut account = serde_json::to_value(crate::account::tests::test_pool(
+        let mut account = serde_json::to_value(crate::dispatch::tests::test_pool(
             "https://example.com/v1",
             false,
         ))
@@ -827,7 +827,7 @@ mod tests {
         let mut config = Config::default();
         config.set_request_api_keys(vec!["secret-request-key"]);
         config.admin_api_key = Some("secret-admin-key".into());
-        let account = crate::account::tests::test_pool("https://example.com/v1", false);
+        let account = crate::dispatch::tests::test_pool("https://example.com/v1", false);
         let account = serde_json::to_value(account).unwrap();
         assert_eq!(account["supportedModels"], json!([]));
         assert_eq!(account["routeRules"], json!([]));

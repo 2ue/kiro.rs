@@ -1,0 +1,58 @@
+{
+  "/tmp/platform-refactor-r8-s1-compile.log": {
+    "sha256": "505ed17c81d32d21d6513016e8cc2a363ede0797e85b642baab04219bb673abf",
+    "bytes": 2501
+  },
+  "/tmp/platform-refactor-r8-s2-oracle-compile.log": {
+    "sha256": "78d0f4da75673eb33f7993dac48f15dbd8d6607fa46787d02b724c86c7b53a92",
+    "bytes": 18693
+  },
+  "/tmp/platform-refactor-r8-s3-split-compile.log": {
+    "sha256": "f183ee9ffea49af070ad5990a7de6dd781a278ae43f47bdc038b8cf4f21c6d4a",
+    "bytes": 20205
+  },
+  "/tmp/platform-refactor-r8-clippy.log": {
+    "sha256": "c87ac5675d79977186bfae66081469bbb24358d87ea20437f3e49437fbd6a9e6",
+    "bytes": 1316
+  },
+  "/tmp/platform-refactor-r8-s5-clippy.log": {
+    "sha256": "31abf3d94a20640894ebb592beeabc6bdf2e12d06e1e37c1bd3e287c8c0ed6d8",
+    "bytes": 240
+  },
+  "/tmp/platform-refactor-r8-default-full.log": {
+    "sha256": "46610c83687863b61eccb4a3c841d46a43f872927403bc62998cb8b2a6121226",
+    "bytes": 177223
+  },
+  "/tmp/platform-refactor-r8-nodefault-full.log": {
+    "sha256": "225029df2327bc56e0e3331b84c673d2c12bc75d23ff529707bd8be76e51319f",
+    "bytes": 177223
+  },
+  "/tmp/platform-refactor-r8-timing.log": {
+    "sha256": "866d63652f812cc43d18bf9414908d587d136dec142bfcdf11aa2b244a748174",
+    "bytes": 20530
+  },
+  "/tmp/platform-refactor-r8-fmt.log": {
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  "/tmp/platform-refactor-r8-ui-tests.log": {
+    "sha256": "4e17eb3fc4c2350da53ad4af2dda8874a4a2780a54082baf366d9061df308062",
+    "bytes": 15854
+  },
+  "/tmp/platform-refactor-r8-ui-build.log": {
+    "sha256": "49f274c642d1712b065f16366cbe7fb9efdc7b485d0cbbefd3ca36ad33005c33",
+    "bytes": 6110
+  },
+  "/tmp/platform-refactor-r8-sse-fixed-targeted.log": {
+    "sha256": "631b16f6767f4402f16a59470d572023cadb2fcf0848a79fa0dd874515a55f95",
+    "bytes": 387
+  },
+  "/tmp/platform-refactor-r8-golden-targeted.log": {
+    "sha256": "7837a7cd1648aba4d70d4e1a99153f444cfdc601cf2d811a9a74ee02bd2ca07f",
+    "bytes": 235
+  },
+  "/tmp/platform-refactor-r8-support-targeted.log": {
+    "sha256": "221a0f676449e0c3cb4e79abd924378f58804254e54bbed61591895680c2989f",
+    "bytes": 3877
+  }
+}

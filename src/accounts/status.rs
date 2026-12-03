@@ -183,7 +183,7 @@ mod dispatch_observation_tests {
         counters.record(7);
         counters.record(7);
         counters.record(9);
-        let lease = crate::account::InFlightObservation::new(counters.clone());
+        let lease = crate::dispatch::InFlightObservation::new(counters.clone());
         let busy = counters.snapshot(Some(1), 2);
         assert_eq!(busy.dispatched_total, 3);
         assert_eq!(busy.dispatch_rate_per_sec, 0.6);

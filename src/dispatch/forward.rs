@@ -355,7 +355,7 @@ pub(super) fn estimated_external_usage_from_parts_with_adapter(
     }
 }
 
-impl AccountManager {
+impl DispatchManager {
     pub(super) async fn forward_prepared_once(
         &self,
         pool: &Account,

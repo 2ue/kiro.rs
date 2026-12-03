@@ -1,0 +1,80 @@
+{
+  "stage": "final-proposal",
+  "source_sha256": "952ff5fb4a6bd53a1a70e1641f5ab418487bfcfe44c02d5b3bde7b38cdb60f2d",
+  "golden_source_sha256": "1a3f5a08d2ec67cc074b3b49181a6611b845609a7383626f4189dc741147b0c5",
+  "tests": 419,
+  "every_original_test_item_byte_identical": true,
+  "helpers": 141,
+  "counts": {
+    "dispatch/selection": 56,
+    "dispatch/health": 70,
+    "platform/claude/upstream": 55,
+    "shaping/projection": 61,
+    "dispatch/stream": 39,
+    "dispatch/capacity": 14,
+    "platform/claude/errors": 23,
+    "dispatch/record": 7,
+    "platform/claude/stream": 25,
+    "dispatch/failover": 22,
+    "dispatch/lease": 25,
+    "platform/claude/usage": 22
+  },
+  "files": {
+    "src/dispatch/tests/mod.rs": {
+      "sha256": "5b2adaa2eecd6c39b40e0b8ed0a50c74762c9a81be16283d3ae194841d7f708c",
+      "lines": 1046
+    },
+    "src/dispatch/tests/selection.rs": {
+      "sha256": "1a5ff87163040edb3aedfb5396660e3764c6502872a0881df2e996dadb156949",
+      "lines": 3555
+    },
+    "src/dispatch/tests/health.rs": {
+      "sha256": "15937ad82936995699f387d06c4e58e1aeb5d0de3901a347330cee38c0dd7d4d",
+      "lines": 4187
+    },
+    "src/platform/claude/tests/upstream.rs": {
+      "sha256": "c41af63726d6018b2201f8052ab4cc6a0a7d7cf263efced1980ab1599da686d0",
+      "lines": 1720
+    },
+    "src/dispatch/tests/lease.rs": {
+      "sha256": "51da8531d4749856383c1bde78bbae13966e4d13a160dce11d1033ee4c1e4b54",
+      "lines": 2723
+    },
+    "src/shaping/tests/projection.rs": {
+      "sha256": "d3d7ac639624c0a2a508c3a9c6d8fdc2747f3209c0449a9e5dd1bb1b3b7f3255",
+      "lines": 3011
+    },
+    "src/platform/claude/tests/stream.rs": {
+      "sha256": "49b5418f32bffb1c9e26806ca72291b6e23ac5c548ba2767f3889cb0db7719c9",
+      "lines": 1071
+    },
+    "src/dispatch/tests/stream.rs": {
+      "sha256": "37f90d412f5c8c3508b023c5c57043c812c019ff447c9b3b82de90224ae3d609",
+      "lines": 2649
+    },
+    "src/dispatch/tests/capacity.rs": {
+      "sha256": "b68e109a0de6acc8bed9e19e9ff343eed795ace47d8cd0103651a9d921c6a48e",
+      "lines": 882
+    },
+    "src/platform/claude/tests/errors.rs": {
+      "sha256": "ef34629a6791bd2f98a314846c1e10f6f2e4fe7aaeac4673a9971bf8987ab6fc",
+      "lines": 757
+    },
+    "src/dispatch/tests/record.rs": {
+      "sha256": "6144c2ef8fb2bcd3a4c0b967e8394bb644f4e62db7355af1eb01311f5c1785f5",
+      "lines": 227
+    },
+    "src/dispatch/tests/failover.rs": {
+      "sha256": "ef3f57cc14697f79ea9647ba87816df7c8236c18a6b26f8b3ccc8cdeb02c95a9",
+      "lines": 1373
+    },
+    "src/platform/claude/tests/usage.rs": {
+      "sha256": "9263060056885b85d668748a02c799e5881c018f08274bb687381e5110aea033",
+      "lines": 823
+    }
+  },
+  "module_wiring": "replace dispatch/tests.rs with tests/mod.rs; final physical owner files are path-mounted under dispatch::tests, preserving private scope; golden root registration uses #[path=\"../shaping/golden_tests.rs\"]",
+  "final_proposal_limit": "physical ownership only for cross-layer integration tests; logical owner remains dispatch::tests by deliberate exception; not compile-validated",
+  "repository_modified": false,
+  "cargo_executed": false
+}

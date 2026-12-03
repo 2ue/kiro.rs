@@ -10,7 +10,8 @@ use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use serde::Deserialize;
 
 use super::{middleware::AdminState, types::*};
-use crate::account::{CreateAccountRequest, SetAccountEnabledRequest, UpdateAccountRequest};
+use crate::accounts::{CreateAccountRequest, SetAccountEnabledRequest, UpdateAccountRequest};
+
 use crate::usage::{
     UsageAccountRiskQuery, UsageRecordQuery, UsageRecordStatus, UsageRouteKind, UsageSource,
     usage_dashboard_timezone, usage_dashboard_window_spec_for_key,

@@ -45,11 +45,11 @@ pub(crate) fn apply_request_api_key_runtime(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_redis_runtime_event_listener(
-    runtime: Arc<model::runtime::RuntimeConfigStore>,
+    runtime: Arc<config::runtime::RuntimeConfigStore>,
     redis_store: Arc<RedisStore>,
     usage_recorder: Arc<crate::usage::UsageRecorder>,
 
-    account_manager: Arc<AccountManager>,
+    account_manager: Arc<DispatchManager>,
     admin_api_key_store: admin::AdminApiKeyStore,
     request_api_key_store: Arc<RequestApiKeyStore>,
     request_admission: Arc<crate::gateway::admission::RequestAdmissionController>,

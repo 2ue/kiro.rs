@@ -20,7 +20,7 @@ use crate::common::upstream_error::RawUpstreamError;
 #[cfg(test)]
 use crate::storage::postgres::PostgresUsageStore;
 #[cfg(test)]
-use crate::storage::redis_cache::RedisStore;
+use crate::storage::redis::RedisStore;
 
 mod dashboard;
 pub mod key_limits;
@@ -716,7 +716,7 @@ mod tests {
             eprintln!("跳过 Redis 集成测试：未设置 CLAUDE_POOL_TEST_REDIS_URL");
             return;
         };
-        let mut config = crate::model::config::Config::default();
+        let mut config = crate::config::Config::default();
         config.redis.url = Some(redis_url);
         config.redis.key_prefix = format!(
             "claude_pool:test:recorder-dashboard-redis-first:{}",
@@ -834,7 +834,7 @@ mod tests {
             eprintln!("跳过 PgSQL+Redis 集成测试：未设置 CLAUDE_POOL_TEST_REDIS_URL");
             return;
         };
-        let mut config = crate::model::config::Config::default();
+        let mut config = crate::config::Config::default();
         config.postgres.url = Some(postgres_url);
         config.postgres.max_connections = 2;
         config.redis.url = Some(redis_url);

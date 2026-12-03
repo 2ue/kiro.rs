@@ -75,7 +75,7 @@ fn external_same_pool_retry_delay(config: &AccountsConfig) -> Option<Duration> {
     retry_pipeline::same_pool_retry_delay(config)
 }
 
-impl AccountManager {
+impl DispatchManager {
     pub async fn forward_with_failover(
         &self,
         config: AccountsConfig,

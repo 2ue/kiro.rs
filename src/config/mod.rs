@@ -1889,7 +1889,7 @@ mod tests {
         assert_eq!(plus.shaping.cache_read.multiplier, 1.0);
         assert_eq!(
             plus.non_stream.mode,
-            crate::model::prefix_tool_plus_policy::UsageShapingProfileMode::Raw
+            crate::config::prefix_tool_plus::UsageShapingProfileMode::Raw
         );
         assert!(plus.small_request.enabled && plus.small_request.disable_cache);
         assert_eq!(plus.small_request.max_input_tokens, 2_048);
@@ -2277,7 +2277,7 @@ mod tests {
             "function_results",
         ] {
             assert!(
-                !crate::model::prompt_injection::catalog::DEFAULT_TASK_QUALITY_PROMPT
+                !crate::config::prompt_injection::catalog::DEFAULT_TASK_QUALITY_PROMPT
                     .contains(marker),
                 "default prompt must not teach the model internal marker {marker}"
             );
@@ -2316,7 +2316,7 @@ mod tests {
         invalid_prefix
             .routes
             .routes
-            .push(crate::model::routes::RouteConfig::new(" "));
+            .push(crate::config::routes::RouteConfig::new(" "));
         assert!(
             invalid_prefix
                 .routes

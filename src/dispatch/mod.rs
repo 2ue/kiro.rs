@@ -6,8 +6,6 @@ mod route_request;
 pub(crate) mod sse;
 pub(crate) mod stream;
 pub use route_request::{DispatchFeatureFlags, DispatchRequest, DispatchServices, RequestContext};
-pub type AccountRouteRequest = DispatchRequest;
-pub(crate) type AccountRouteRequestPreparationCache = DispatchRequestPreparationCache;
 
 use crate::common::contracts::errors::{
     ErrorClassifierConfig, PublicError, UpstreamFailure as AccountError,
@@ -87,7 +85,7 @@ use crate::{
             account_disable_event, record_account_event,
         },
         postgres::{AccountQualitySampleRow, PostgresStore},
-        redis_cache::{
+        redis::{
             AccountCoordinatorGuardError, AccountCoordinatorGuardState, AccountCoordinatorSnapshot,
             AccountCoordinatorSnapshotRequest,
             AccountLeaseAcquireResult as RedisAccountLeaseAcquireResult,
@@ -197,7 +195,7 @@ fn external_route_projection_cache(
 }
 
 #[derive(Clone)]
-pub struct AccountManager {
+pub struct DispatchManager {
     postgres: Arc<PostgresStore>,
     redis: Arc<RedisStore>,
     instance_id: String,
@@ -272,7 +270,7 @@ pub struct AccountManager {
 type DispatchFenceFlights = HashMap<(u64, u64), Arc<PoolDispatchFenceFlight>>;
 type DegradedAccountLeases = HashMap<(u64, u32), Arc<Semaphore>>;
 
-impl AccountManager {
+impl DispatchManager {
     pub fn new(postgres: Arc<PostgresStore>, redis: Arc<RedisStore>) -> Self {
         let capacity_signals = Arc::new(
             crate::platform::registry()
@@ -753,7 +751,7 @@ fn build_external_usage_projection_context(
 
 #[cfg(test)]
 fn count_external_route_input_tokens(payload: &MessagesRequest) -> i32 {
-    crate::token::count_request_tokens(
+    crate::platform::claude::tokens::count_request_tokens(
         payload.system.as_deref(),
         &payload.messages,
         payload.tools.as_deref(),
@@ -866,6 +864,7 @@ mod terminal_event_tests {
 }
 
 #[cfg(test)]
+#[path = "../shaping/golden_tests.rs"]
 mod golden_tests;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -896,10 +895,6 @@ fn filter_models_for_route(
         })
         .collect()
 }
-
-/// 原 AccountManager 的新领域入口；真实类型名待调用方收敛后统一迁移。
-#[allow(unused_imports)]
-pub use AccountManager as DispatchManager;
 
 mod breaker;
 mod capacity;
@@ -1086,7 +1081,6 @@ use lease::AccountPendingRelease;
 use lease::AccountReleaseDispatcher;
 #[cfg(test)]
 use lease::AccountReleaseDispatcherState;
-pub use lease::AccountReleaseDrainReport;
 #[cfg(test)]
 use lease::AccountReleaseIntent;
 #[cfg(test)]
@@ -1128,7 +1122,6 @@ use selection::evaluate_account_degrade;
 use selection::evaluate_account_degrade_relative;
 #[cfg(test)]
 use selection::median_of;
-pub(crate) use selection::normalize_catalog_model;
 #[cfg(test)]
 use selection::relative_penalty;
 use selection::route_account_allowed;
@@ -1236,8 +1229,6 @@ use stream_runtime::external_stream_chunk_has_terminal_event;
 use stream_runtime::find_sse_event_delimiter;
 #[cfg(test)]
 use stream_runtime::finish_external_transcript_state;
-#[cfg(test)]
-use stream_runtime::maybe_mask_external_stream_error_event;
 use stream_runtime::pre_read_external_stream_before_commit;
 #[cfg(test)]
 use stream_runtime::process_external_transcript_state;

@@ -13,7 +13,7 @@ pub(super) const ACCOUNT_QUEUE_REDIS_RETRY_DELAY: Duration = Duration::from_mill
 
 pub(super) struct AccountQueueGuard {
     pub(super) platform: Platform,
-    pub(super) manager: AccountManager,
+    pub(super) manager: DispatchManager,
     pub(super) lease_id: String,
     pub(super) lease_ttl_secs: u64,
     next_renew_at: Option<Instant>,
@@ -46,7 +46,7 @@ pub(super) fn account_queue_lease_policy(max_wait: Option<Duration>) -> QueueLea
 
 impl AccountQueueGuard {
     pub(super) fn new(
-        manager: AccountManager,
+        manager: DispatchManager,
         platform: Platform,
         lease_id: String,
         policy: QueueLeasePolicy,
@@ -221,7 +221,7 @@ pub(super) enum ExternalCapacityDecision {
     FinalError(AccountFinalError),
 }
 
-impl AccountManager {
+impl DispatchManager {
     pub(super) async fn handle_capacity_unavailable(
         &self,
         route: &DispatchRequest,

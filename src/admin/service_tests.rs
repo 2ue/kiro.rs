@@ -1,13 +1,13 @@
 fn normalize_admin_request_admission(
-    config: crate::model::config::RequestAdmissionConfig,
-) -> Result<crate::model::config::RequestAdmissionConfig, AdminServiceError> {
+    config: crate::config::RequestAdmissionConfig,
+) -> Result<crate::config::RequestAdmissionConfig, AdminServiceError> {
     config
         .validate()
         .map_err(AdminServiceError::InvalidCredential)?;
     Ok(config.normalized())
 }
 use super::*;
-use crate::model::config::{AccountsConfig, RequestAdmissionConfig, RequestApiKeyPolicy};
+use crate::config::{AccountsConfig, RequestAdmissionConfig, RequestApiKeyPolicy};
 use std::sync::Arc;
 
 fn cleanup_request() -> UsageCleanupRequest {
@@ -440,7 +440,7 @@ fn runtime_config_audit_array_summary_survives_normalization() {
 
 #[test]
 fn runtime_config_audit_detail_redacts_secret_values_and_bounds_arrays() {
-    let mut before = crate::model::config::Config::default();
+    let mut before = crate::config::Config::default();
     before.api_keys = vec!["old-secret".to_string()];
     let mut after = before.clone();
     after.api_keys = (0..25).map(|index| format!("key-{index}")).collect();
@@ -483,7 +483,7 @@ async fn usage_cleanup_lease_renewal_recovers_from_transient_row_lock_for_three_
         eprintln!("跳过 PgSQL 集成测试：未设置 CLAUDE_POOL_TEST_POSTGRES_URL");
         return;
     };
-    let mut config = crate::model::config::Config::default();
+    let mut config = crate::config::Config::default();
     config.postgres.url = Some(url);
     // Three connections, not two: one holds the injected row lock, one is left mid-UPDATE when
     // a timed-out attempt drops its future (sqlx must then drain that statement, which itself
@@ -751,7 +751,9 @@ fn runtime_config_normalizes_custom_routes_and_installs_defaults() {
     config
         .routes
         .routes
-        .push(crate::model::routes::RouteConfig::new(" dfcache/example/ "));
+        .push(crate::config::routes::RouteConfig::new(
+            " dfcache/example/ ",
+        ));
     normalize_and_validate_runtime_config(&mut config).unwrap();
     assert!(
         config
@@ -763,7 +765,7 @@ fn runtime_config_normalizes_custom_routes_and_installs_defaults() {
     config
         .routes
         .routes
-        .push(crate::model::routes::RouteConfig::new("/dfcache/example"));
+        .push(crate::config::routes::RouteConfig::new("/dfcache/example"));
     assert!(normalize_and_validate_runtime_config(&mut config).is_err());
 }
 
@@ -1011,10 +1013,10 @@ fn account_usage_projection_bounds_are_already_enforced() {
 
 #[test]
 fn probe_account_keeps_saved_transport_settings_and_defaults_for_unsaved() {
-    let mut saved = crate::account::tests::test_pool("https://old.example/v1", true);
+    let mut saved = crate::dispatch::tests::test_pool("https://old.example/v1", true);
     saved.proxy_url = Some("socks5://10.0.0.1:1080".into());
-    saved.header_profile = crate::account::AccountHeaderProfile::ClaudeCodeMimic;
-    saved.tls_profile = crate::account::AccountTlsProfile::NativeTls;
+    saved.header_profile = crate::accounts::AccountHeaderProfile::ClaudeCodeMimic;
+    saved.tls_profile = crate::accounts::AccountTlsProfile::NativeTls;
     saved
         .header_overrides
         .insert("x-tenant".into(), "team".into());
@@ -1030,11 +1032,11 @@ fn probe_account_keeps_saved_transport_settings_and_defaults_for_unsaved() {
     assert_eq!(probe.proxy_url.as_deref(), Some("socks5://10.0.0.1:1080"));
     assert_eq!(
         probe.header_profile,
-        crate::account::AccountHeaderProfile::ClaudeCodeMimic
+        crate::accounts::AccountHeaderProfile::ClaudeCodeMimic
     );
     assert_eq!(
         probe.tls_profile,
-        crate::account::AccountTlsProfile::NativeTls
+        crate::accounts::AccountTlsProfile::NativeTls
     );
     assert_eq!(
         probe.header_overrides.get("x-tenant").map(String::as_str),
@@ -1087,12 +1089,12 @@ async fn update_account_keeps_real_proxy_credentials_when_form_submits_masked_ur
     config.redis.key_prefix = format!("claude_pool:test:proxy_mask:{}", uuid::Uuid::new_v4());
     let postgres = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
     let redis = Arc::new(
-        crate::storage::redis_cache::RedisStore::connect(&config)
+        crate::storage::redis::RedisStore::connect(&config)
             .await
             .unwrap(),
     );
     let service = AdminService::new(AdminServiceDependencies {
-        runtime: crate::model::runtime::RuntimeConfigStore::new(Config::default(), None),
+        runtime: crate::config::runtime::RuntimeConfigStore::new(Config::default(), None),
         usage_recorder: Arc::new(UsageRecorder::new(10)),
         pricing_catalog: Arc::new(PricingCatalog::new()),
         model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
@@ -1102,7 +1104,7 @@ async fn update_account_keeps_real_proxy_credentials_when_form_submits_masked_ur
         request_admission: Arc::new(RequestAdmissionController::new(
             RequestAdmissionConfig::disabled(),
         )),
-        account_manager: Arc::new(AccountManager::new(postgres.clone(), redis)),
+        account_manager: Arc::new(DispatchManager::new(postgres.clone(), redis)),
     });
     let marker = uuid::Uuid::new_v4().simple().to_string();
     let create: CreateAccountRequest = serde_json::from_value(json!({
@@ -1228,11 +1230,11 @@ async fn admin_audit_records_failed_changes_auth_failures_capture_and_export() {
     config.redis.key_prefix = format!("claude_pool:test:admin_audit:{}", uuid::Uuid::new_v4());
     let postgres = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
     let redis = Arc::new(
-        crate::storage::redis_cache::RedisStore::connect(&config)
+        crate::storage::redis::RedisStore::connect(&config)
             .await
             .unwrap(),
     );
-    let runtime = crate::model::runtime::RuntimeConfigStore::new(Config::default(), None);
+    let runtime = crate::config::runtime::RuntimeConfigStore::new(Config::default(), None);
     let request_admission = Arc::new(RequestAdmissionController::new(
         RequestAdmissionConfig::disabled(),
     ));
@@ -1245,7 +1247,7 @@ async fn admin_audit_records_failed_changes_auth_failures_capture_and_export() {
         observability_redis_store: None,
         request_api_key_store: Arc::new(RequestApiKeyStore::new(["sk-primary-12345678"])),
         request_admission,
-        account_manager: Arc::new(AccountManager::new(postgres.clone(), redis)),
+        account_manager: Arc::new(DispatchManager::new(postgres.clone(), redis)),
     });
     let since: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
         .fetch_one(postgres.pool())
@@ -1260,7 +1262,7 @@ async fn admin_audit_records_failed_changes_auth_failures_capture_and_export() {
             config
                 .routes
                 .routes
-                .push(crate::model::routes::RouteConfig::new(team_prefix.clone()));
+                .push(crate::config::routes::RouteConfig::new(team_prefix.clone()));
             config.routes = config.routes.clone().assign_route_ids();
             config.set_request_api_keys(["sk-primary-12345678", "sk-team-a-12345678"]);
             config.set_request_api_key_policies(vec![RequestApiKeyPolicy {

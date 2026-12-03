@@ -360,3 +360,47 @@ pub(crate) fn normalize_routing_model_id(model: &str) -> Option<String> {
     let normalized = crate::common::model_id::normalize_model_id(model).unwrap_or_default();
     normalize_model_id(normalized.strip_prefix("anthropic/").unwrap_or(&normalized))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_pool_claude_models_to_common_official_request_forms() {
+        assert_eq!(
+            expand_claude_supported_model_variants(vec![
+                "claude-sonnet-4-5".to_string(),
+                "claude-opus-4-8".to_string(),
+                "auto".to_string(),
+            ]),
+            vec!["claude-sonnet-4-5", "claude-opus-4-8",]
+        );
+    }
+
+    #[test]
+    fn expands_dated_claude_models_back_to_short_forms() {
+        assert_eq!(
+            expand_claude_supported_model_variants(vec![
+                "claude-sonnet-4-5-20250929".to_string(),
+                "claude-3-5-haiku-20241022".to_string(),
+            ]),
+            vec![
+                "claude-sonnet-4-5-20250929",
+                "claude-sonnet-4-5",
+                "claude-3-5-haiku-20241022",
+                "claude-3-5-haiku",
+            ]
+        );
+    }
+
+    #[test]
+    fn expands_thinking_suffix_without_family_fallback() {
+        assert_eq!(
+            expand_claude_supported_model_variants(vec![
+                "claude-opus-4-8-thinking".to_string(),
+                "claude-sonnet-5".to_string(),
+            ]),
+            vec!["claude-opus-4-8-thinking", "claude-sonnet-5",]
+        );
+    }
+}

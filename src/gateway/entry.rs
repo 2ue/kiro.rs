@@ -16,8 +16,6 @@ use crate::platform::claude::{
 #[cfg(test)]
 use crate::admin::injection_preview;
 use crate::config::*;
-#[cfg(test)]
-use crate::dispatch::DispatchRequest as AccountRouteRequest;
 use crate::dispatch::{DispatchRequest, DispatchRequestPreparationCache};
 #[cfg(test)]
 use crate::platform::claude::features::reasoning_compat::*;
@@ -216,7 +214,7 @@ fn external_route_request_raw(
     request_api_key_id: Option<String>,
     ingress_id: Option<String>,
     raw_probe: Arc<RawMessagesBodyProbe>,
-) -> AccountRouteRequest {
+) -> DispatchRequest {
     let facts = crate::platform::claude::request_cache::facts_from_parts(
         &raw_body,
         &raw_body,

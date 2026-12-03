@@ -19,9 +19,7 @@ pub(crate) use shutdown::*;
 pub(crate) use startup::*;
 
 #[allow(unused_imports)]
-use crate::{
-    account, admin, common, config, diagnostics, http_client, migration, model, storage, token, ui,
-};
+use crate::{accounts, admin, common, config, diagnostics, http_client, migration, storage, ui};
 use std::{
     future::{Future, IntoFuture},
     sync::{
@@ -31,12 +29,12 @@ use std::{
     time::{Duration as StdDuration, Instant},
 };
 
-use crate::account::AccountManager;
 use crate::common::auth::RequestApiKeyStore;
 use crate::config::Config;
 use crate::config::arg::{Args, Command, MaintenanceCommand};
+use crate::dispatch::DispatchManager;
 use crate::storage::postgres::{PostgresStore, PostgresUsageLifecycleGuard, PostgresUsageStore};
-use crate::storage::redis_cache::RedisStore;
+use crate::storage::redis::RedisStore;
 use crate::storage::usage_demo_seed::seed_usage_demo;
 use anyhow::Context as _;
 use axum::serve::ListenerExt as _;
@@ -155,7 +153,7 @@ mod lifecycle_tests {
 
     #[test]
     fn readyz_idle_manager_dispatch_is_progressing() {
-        let counters = account::DispatchCounters::default();
+        let counters = accounts::DispatchCounters::default();
         let value = readyz_dispatch_value(Some(counters.snapshot(Some(0), 0)));
         assert_eq!(value["queuedRequests"], 0);
         assert_eq!(value["progressing"], true);

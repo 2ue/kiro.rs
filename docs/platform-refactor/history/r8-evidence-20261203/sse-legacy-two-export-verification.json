@@ -1,0 +1,9 @@
+{
+  "path": "/tmp/platform-refactor-r8-sse-oracle-export/legacy-a.json",
+  "bytes": 7934200,
+  "sha256": "f27e250d69a5b5ef4719490ba1b2ba2dbab41aa741890f5a4cec7c27df18a287",
+  "cases": 384,
+  "snapshots": 1024,
+  "outputs": 1216,
+  "second_export_bytes_identical": true
+}

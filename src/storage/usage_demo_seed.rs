@@ -5,7 +5,7 @@ use chrono::{Datelike, Duration, FixedOffset, Timelike, Utc};
 use fastrand::Rng;
 use serde_json::json;
 
-use crate::account::CreateAccountRequest;
+use crate::accounts::CreateAccountRequest;
 use crate::usage::{
     AccountBilling, AccountUsageSnapshot, UsageRecord, UsageRecordStatus, UsageRouteKind,
     UsageRouteSubtype, UsageSource,

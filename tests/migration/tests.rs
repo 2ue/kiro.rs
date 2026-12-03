@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::config::Config;
+use crate::config::Config;
 use legacy_import::{prepare_import, validate_config};
 use serde_json::{Value, json};
 
@@ -294,7 +294,7 @@ async fn migration_postgres_roundtrip_overwrite_idempotence_and_rollback() {
         assert!(prepare_import(&redacted,&config).ensure_applicable().is_err());
         let plan=prepare_import(&package,&config);
         let imported=plan.ensure_applicable()?;
-        let existing: crate::account::CreateAccountRequest=serde_json::from_value(json!({
+        let existing: crate::accounts::CreateAccountRequest=serde_json::from_value(json!({
             "name":"旧账号甲","baseUrl":"https://before.example","apiKey":"before-key"
         }))?;
         let existing=target.create_account_unmasked(existing).await?;
@@ -340,7 +340,7 @@ async fn migration_postgres_roundtrip_overwrite_idempotence_and_rollback() {
             deployment.postgres.url=Some(target_url.to_string());
             deployment.redis.url=Some(redis_url);
             deployment.redis.key_prefix=format!("migration_test_{}",uuid::Uuid::new_v4().simple());
-            let redis=crate::storage::redis_cache::RedisStore::connect(&deployment).await?;
+            let redis=crate::storage::redis::RedisStore::connect(&deployment).await?;
             let mut subscriber=redis.subscribe_runtime_events().await?;
             let path=std::env::temp_dir().join(format!("migration-{}.json",uuid::Uuid::new_v4().simple()));
             std::fs::write(&path,serde_json::to_vec(&package)?)?;

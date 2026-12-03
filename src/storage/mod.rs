@@ -1,8 +1,6 @@
 pub mod account_events;
 pub mod postgres;
 pub mod redis;
-/// 重构过渡：旧路径 `storage::redis_cache`，R8 删除。
-pub use redis as redis_cache;
 pub mod usage_demo_seed;
 mod usage_ports;
 
