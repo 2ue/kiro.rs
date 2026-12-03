@@ -1,0 +1,84 @@
+{
+  "main-default": {
+    "jobId": 144113964052,
+    "logEvidence": [
+      "2026-12-03T08:29:49.7327184Z test anthropic::handlers::tests::stream_precommit_retry_falls_back_to_external_when_local_exhausted_for_five_rounds ... ok",
+      "2026-12-03T08:29:51.7804821Z test anthropic::handlers::tests::screening_external_only_routes_success_and_errors_without_local_rescue ... ok",
+      "2026-12-03T08:29:57.2848961Z test anthropic::inference_attempt_budget::tests::screening_external_only_cannot_reserve_local_or_mcp_sends ... ok",
+      "2026-12-03T08:30:22.8052555Z test anthropic::request_admission::tests::screening_rejections_are_never_sampled_out_and_keep_legacy_guard_evidence ... ok",
+      "2026-12-03T08:30:23.5575876Z test anthropic::request_screening::tests::screening_legacy_reasoning_guard_has_same_bounded_evidence_and_action ... ok",
+      "2026-12-03T08:33:34.9286804Z test storage::postgres::tests::screening_usage_persists_filters_pages_and_counts_entire_range ... ok",
+      "2026-12-03T08:33:40.2640362Z test result: ok. 3290 passed; 0 failed; 19 ignored; 0 measured; 0 filtered out; finished in 266.39s",
+      "2026-12-03T08:33:41.7656539Z test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.47s"
+    ]
+  },
+  "main-no-default": {
+    "jobId": 144113963863,
+    "logEvidence": [
+      "2026-12-03T08:29:04.6744949Z test anthropic::handlers::tests::stream_precommit_retry_falls_back_to_external_when_local_exhausted_for_five_rounds ... ok",
+      "2026-12-03T08:29:07.1933581Z test anthropic::handlers::tests::screening_external_only_routes_success_and_errors_without_local_rescue ... ok",
+      "2026-12-03T08:29:16.0072033Z test anthropic::inference_attempt_budget::tests::screening_external_only_cannot_reserve_local_or_mcp_sends ... ok",
+      "2026-12-03T08:29:50.7435617Z test anthropic::request_admission::tests::screening_rejections_are_never_sampled_out_and_keep_legacy_guard_evidence ... ok",
+      "2026-12-03T08:29:51.6260371Z test anthropic::request_screening::tests::screening_legacy_reasoning_guard_has_same_bounded_evidence_and_action ... ok",
+      "2026-12-03T08:34:22.6669876Z test storage::postgres::tests::screening_usage_persists_filters_pages_and_counts_entire_range ... ok",
+      "2026-12-03T08:34:45.5652753Z test result: ok. 3290 passed; 0 failed; 19 ignored; 0 measured; 0 filtered out; finished in 382.01s",
+      "2026-12-03T08:34:47.6976407Z test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.08s"
+    ]
+  },
+  "main-timing": {
+    "jobId": 144113963895,
+    "logEvidence": [
+      "2026-12-03T08:30:58.6245922Z test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 3299 filtered out; finished in 51.87s"
+    ]
+  },
+  "main-quality": {
+    "jobId": 144113963449,
+    "logEvidence": [
+      "2026-12-03T08:25:50.7368951Z ✓ 2486 modules transformed.",
+      "2026-12-03T08:25:51.5188961Z ✓ built in 5.83s",
+      "2026-12-03T08:29:11.8295663Z Clippy emitted 744 warnings; the checked-in baseline allows 849.",
+      "2026-12-03T08:35:45.1821218Z     Finished `release` profile [optimized] target(s) in 6m 33s"
+    ]
+  },
+  "forced-default": {
+    "jobId": 144114668818,
+    "logEvidence": [
+      "2026-12-03T08:31:20.2521812Z test anthropic::handlers::tests::stream_precommit_retry_falls_back_to_external_when_local_exhausted_for_five_rounds ... ok",
+      "2026-12-03T08:31:21.1362156Z test anthropic::handlers::tests::screening_external_only_routes_success_and_errors_without_local_rescue ... ok",
+      "2026-12-03T08:31:34.3950457Z test anthropic::inference_attempt_budget::tests::screening_external_only_cannot_reserve_local_or_mcp_sends ... ok",
+      "2026-12-03T08:32:05.8690878Z test anthropic::request_admission::tests::screening_rejections_are_never_sampled_out_and_keep_legacy_guard_evidence ... ok",
+      "2026-12-03T08:32:06.4799935Z test anthropic::request_screening::tests::screening_legacy_reasoning_guard_has_same_bounded_evidence_and_action ... ok",
+      "2026-12-03T08:35:16.3468811Z test storage::postgres::tests::screening_usage_persists_filters_pages_and_counts_entire_range ... ok",
+      "2026-12-03T08:35:22.5073602Z test result: ok. 3457 passed; 0 failed; 19 ignored; 0 measured; 0 filtered out; finished in 284.73s",
+      "2026-12-03T08:35:24.0275492Z test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.49s"
+    ]
+  },
+  "forced-no-default": {
+    "jobId": 144114668881,
+    "logEvidence": [
+      "2026-12-03T08:30:37.9238249Z test anthropic::handlers::tests::stream_precommit_retry_falls_back_to_external_when_local_exhausted_for_five_rounds ... ok",
+      "2026-12-03T08:30:38.7965480Z test anthropic::handlers::tests::screening_external_only_routes_success_and_errors_without_local_rescue ... ok",
+      "2026-12-03T08:30:53.5620778Z test anthropic::inference_attempt_budget::tests::screening_external_only_cannot_reserve_local_or_mcp_sends ... ok",
+      "2026-12-03T08:31:23.3120502Z test anthropic::request_admission::tests::screening_rejections_are_never_sampled_out_and_keep_legacy_guard_evidence ... ok",
+      "2026-12-03T08:31:24.0436428Z test anthropic::request_screening::tests::screening_legacy_reasoning_guard_has_same_bounded_evidence_and_action ... ok",
+      "2026-12-03T08:34:47.2487206Z test storage::postgres::tests::screening_usage_persists_filters_pages_and_counts_entire_range ... ok",
+      "2026-12-03T08:35:14.1977530Z test result: ok. 3457 passed; 0 failed; 19 ignored; 0 measured; 0 filtered out; finished in 319.30s",
+      "2026-12-03T08:35:15.7087053Z test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48s"
+    ]
+  },
+  "forced-timing": {
+    "jobId": 144114668374,
+    "logEvidence": [
+      "2026-12-03T08:31:16.8700808Z test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 3466 filtered out; finished in 47.10s"
+    ]
+  },
+  "forced-quality": {
+    "jobId": 144114668713,
+    "logEvidence": [
+      "2026-12-03T08:27:06.8209432Z ✓ 2487 modules transformed.",
+      "2026-12-03T08:27:07.5011896Z ✓ built in 4.78s",
+      "2026-12-03T08:29:54.6322772Z Clippy emitted 738 warnings; the checked-in baseline allows 849.",
+      "2026-12-03T08:36:11.3422259Z     Finished `release` profile [optimized] target(s) in 6m 16s"
+    ]
+  }
+}
