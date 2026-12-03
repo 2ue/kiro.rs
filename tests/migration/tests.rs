@@ -8,6 +8,34 @@ fn sample() -> LegacyPackage {
 }
 
 #[test]
+fn migration_account_platform_defaults_and_rejects_unsupported_explicit_values() {
+    let mut package = sample();
+    for account in &mut package.accounts {
+        account.as_object_mut().unwrap().remove("platform");
+    }
+    let legacy = prepare_import(&package, &Config::default());
+    assert!(
+        legacy
+            .accounts
+            .iter()
+            .all(|account| account["platform"] == "claude")
+    );
+    package.accounts[0]["platform"] = json!("claude");
+    let explicit = prepare_import(&package, &Config::default());
+    assert_eq!(legacy.accounts, explicit.accounts);
+    package.accounts[0]["platform"] = json!("gemini");
+    let unsupported = prepare_import(&package, &Config::default());
+    assert!(
+        unsupported
+            .report
+            .errors
+            .iter()
+            .any(|error| error.contains("platform"))
+    );
+    assert!(unsupported.ensure_applicable().is_err());
+}
+
+#[test]
 fn migration_report_and_config_cover_all_mappings() {
     let package = sample();
     let plan = prepare_import(&package, &Config::default());

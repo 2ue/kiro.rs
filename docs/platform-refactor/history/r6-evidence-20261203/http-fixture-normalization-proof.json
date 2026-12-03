@@ -1,0 +1,94 @@
+{
+  "base": "c0f1d437",
+  "source_comparisons": [
+    {
+      "file": "src/storage/postgres/config.rs",
+      "function": "remap_configuration_account_ids",
+      "body_token_sha256": "cb93891745292369371241930c59e17011884f7ebd88f092372b5d4cd72a4613",
+      "R5_R6_same": true
+    },
+    {
+      "file": "src/storage/postgres/config.rs",
+      "function": "export_current_configuration",
+      "body_token_sha256": "7ac4c46cad414caf0a20c68cba6f566197fb74864eb7812c66d9044962b38c64",
+      "R5_R6_same": true
+    },
+    {
+      "file": "src/storage/postgres/config.rs",
+      "function": "replace_current_configuration_transaction",
+      "R5_R6_same_after_only_platform_hunks_removed": true,
+      "R5_body_token_sha256": "2e158e661ca56eed9c26d832efa14123c1e1f48b121d47bd20136ae3f0d7f463"
+    },
+    {
+      "file": "src/accounts/mod.rs",
+      "type": "AccountOverrides",
+      "R5_R6_token_same": true,
+      "sha256": "84526df23e89e0d932bf4e5e89982077dc1dde75d02639c6169a0de7da3106cc"
+    },
+    {
+      "file": "src/config/routes.rs",
+      "type": "RouteConfig",
+      "R5_R6_token_same": true,
+      "sha256": "a8fa680e495a4ed6cd805107187a5103c57a0320334995ad6a9579c040079a23"
+    },
+    {
+      "file": "src/config/routes.rs",
+      "type": "RoutesConfig",
+      "R5_R6_token_same": true,
+      "sha256": "7212a2fec13a797d79769b3d19565af51c5d67baeeac1991e42da4f7f4e8f375"
+    },
+    {
+      "file": "src/admin/route_scenarios.rs",
+      "type": "RouteScenarioContent",
+      "R5_R6_token_same": true,
+      "sha256": "dbc791376b1d83520e9c2164c6e86cf8be341ae90dc4daebaeda09bef813e85f"
+    }
+  ],
+  "actual_first_run_differences": [
+    "/accounts/1/overrides/requestTimeoutSecs",
+    "/accounts/1/overrides/streamFirstOutputTimeoutSecs",
+    "/accounts/1/overrides/streamIdleTimeoutSecs",
+    "/accounts/1/overrides/streamRequestTimeoutSecs",
+    "/accounts/1/overrides/usageProjectionCostFloorEnabled",
+    "/accounts/1/overrides/usageProjectionCostFloorMarginPercent",
+    "/accounts/1/overrides/usageProjectionOutputUpliftMinTokens",
+    "/accounts/1/overrides/usageProjectionOutputUpliftPercent",
+    "/accounts/1/overrides/usageProjectionUpliftPercent",
+    "/accounts/2/overrides/requestTimeoutSecs",
+    "/accounts/2/overrides/streamFirstOutputTimeoutSecs",
+    "/accounts/2/overrides/streamIdleTimeoutSecs",
+    "/accounts/2/overrides/streamRequestTimeoutSecs",
+    "/accounts/2/overrides/usageProjectionCostFloorEnabled",
+    "/accounts/2/overrides/usageProjectionCostFloorMarginPercent",
+    "/accounts/2/overrides/usageProjectionOutputUpliftMinTokens",
+    "/accounts/2/overrides/usageProjectionOutputUpliftPercent",
+    "/accounts/2/overrides/usageProjectionUpliftPercent",
+    "/exportedAt",
+    "/routeScenarios/0/content/routes/0/accountRule",
+    "/routeScenarios/0/content/routes/0/cachePolicy",
+    "/routeScenarios/0/content/routes/0/features",
+    "/routeScenarios/0/content/routes/0/modelRule",
+    "/routeScenarios/0/content/routes/0/promptInjection",
+    "/routeScenarios/0/content/routes/0/reportedUsage",
+    "/routeScenarios/0/content/routes/1/accountRule",
+    "/routeScenarios/0/content/routes/1/cachePolicy",
+    "/routeScenarios/0/content/routes/1/features",
+    "/routeScenarios/0/content/routes/1/modelRule",
+    "/routeScenarios/0/content/routes/1/promptInjection",
+    "/routeScenarios/0/content/routes/1/reportedUsage",
+    "/routeScenarios/0/content/routes/2/accountRule",
+    "/routeScenarios/0/content/routes/2/cachePolicy",
+    "/routeScenarios/0/content/routes/2/features",
+    "/routeScenarios/0/content/routes/2/modelRule",
+    "/routeScenarios/0/content/routes/2/promptInjection",
+    "/routeScenarios/0/content/routes/2/reportedUsage",
+    "/routeScenarios/0/content/routes/3/accountRule",
+    "/routeScenarios/0/content/routes/3/cachePolicy",
+    "/routeScenarios/0/content/routes/3/features",
+    "/routeScenarios/0/content/routes/3/modelRule",
+    "/routeScenarios/0/content/routes/3/promptInjection",
+    "/routeScenarios/0/content/routes/3/reportedUsage"
+  ],
+  "R6_platform_or_runtime_differences": false,
+  "fixture_SQL_minimal_shape_not_normal_saved_shape": true
+}

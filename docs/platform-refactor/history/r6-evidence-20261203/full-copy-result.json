@@ -1,0 +1,36 @@
+{
+  "database": "claude_pool_r6_copy_20261203_003322_bd6f53d6",
+  "container": "platform-refactor-test-pg",
+  "provenance": "R5 full schema from tracked commit with synthetic data; no production copy",
+  "candidate_sha256": "41c558467c644ba06f79fa917fbfd2799d096202afc64032a59655e284801ac0",
+  "cargo_executed": false,
+  "source_modified": false,
+  "success": true,
+  "cleanup_success": false,
+  "checks": [
+    "first official maintenance migration preserves every old business table, sequence, old markers/indexes and JSON provenance",
+    "second official maintenance migration is fully idempotent including markers/applied_at"
+  ],
+  "table_count": 18,
+  "table_row_counts": {
+    "account_quality_samples": 1,
+    "accounts": 6,
+    "admin_audit_logs": 2,
+    "model_capabilities": 1,
+    "model_capabilities_sync_status": 1,
+    "model_pricing": 1,
+    "model_pricing_sync_status": 1,
+    "route_scenarios": 1,
+    "runtime_config": 2,
+    "schema_migrations": 6,
+    "usage_cache_read_rollup_time_buckets": 1,
+    "usage_cache_read_totals": 1,
+    "usage_cleanup_jobs": 3,
+    "usage_cleanup_watermarks": 1,
+    "usage_duration_rollup_time_buckets": 1,
+    "usage_records": 12,
+    "usage_rollup_time_buckets": 5,
+    "usage_rollup_totals": 5
+  },
+  "database_retained": true
+}

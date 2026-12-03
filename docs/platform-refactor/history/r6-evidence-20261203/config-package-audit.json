@@ -1,0 +1,10 @@
+{
+  "format_version": 1,
+  "export_compare_fill_missing_claude": true,
+  "admin_and_legacy_package_unknown_platform_strictly_rejected": true,
+  "two_low_level_transactions_strictly_validate_explicit_platform": true,
+  "two_import_sql_insert_fixed_claude": true,
+  "conflict_updates_do_not_mutate_platform": true,
+  "management_create_update_ignore_platform": true,
+  "actual_copy_gate_missing": true
+}

@@ -34,7 +34,7 @@ impl PostgresUsageStore {
         acquire_usage_record_commit_guards(&mut tx, &ids).await?;
         let old_rows = sqlx::query(
             r#"
-            SELECT id, data
+            SELECT id, platform, data
             FROM usage_records
             WHERE id = ANY($1)
               AND deleted_at IS NULL
@@ -46,20 +46,23 @@ impl PostgresUsageStore {
         .bind(&ids)
         .fetch_all(&mut *tx)
         .await?;
-        let mut old_records: HashMap<String, UsageRecord> = HashMap::with_capacity(old_rows.len());
+        let mut old_records: HashMap<String, (UsageRecord, bool)> =
+            HashMap::with_capacity(old_rows.len());
         for row in old_rows {
             let id: String = row.try_get("id")?;
             let value: serde_json::Value = row.try_get("data")?;
+            let include_platform = value.get("platform").is_some();
             let mut record: UsageRecord = serde_json::from_value(value)?;
+            record.platform = serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
             apply_usage_record_legacy_cost_compatibility(&mut record);
-            old_records.insert(id, record);
+            old_records.insert(id, (record, include_platform));
         }
 
         let mut rollups = UsageRollupBatchDelta::default();
         for record in &records {
             if upsert_usage_record_in_tx(&mut tx, record).await? {
-                if let Some(old_record) = old_records.get(&record.id) {
-                    rollups.add_record(old_record, -1);
+                if let Some((old_record, include_platform)) = old_records.get(&record.id) {
+                    rollups.add_record_with_platform(old_record, -1, *include_platform);
                 }
                 rollups.add_record(record, 1);
             }
@@ -124,12 +127,12 @@ pub(super) async fn upsert_usage_record_in_tx(
             cache_creation_input_tokens, cache_creation_5m_input_tokens,
             cache_creation_1h_input_tokens, estimated_cost_usd, original_cost_usd,
             pricing_available, pricing_model, duration_ms, simulated,
-            error_type, error_message, error_detail, data, account_cost_usd
+            error_type, error_message, error_detail, data, account_cost_usd, platform
         )
         SELECT
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
             $11, $12, $13, $14, $15, $16, $17, $18,
-            $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29
+            $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30
         WHERE $2 >= COALESCE(
             (
                 SELECT cutoff_at
@@ -139,7 +142,8 @@ pub(super) async fn upsert_usage_record_in_tx(
             '-infinity'::timestamptz
         )
         ON CONFLICT (id) DO UPDATE
-        SET created_at = EXCLUDED.created_at,
+        SET platform = EXCLUDED.platform,
+            created_at = EXCLUDED.created_at,
             endpoint = EXCLUDED.endpoint,
             stream = EXCLUDED.stream,
             model = EXCLUDED.model,
@@ -205,6 +209,7 @@ pub(super) async fn upsert_usage_record_in_tx(
     .bind(&record.error_detail)
     .bind(value)
     .bind(record.account_cost_usd)
+    .bind(record.platform.as_str())
     .fetch_optional(&mut **tx)
     .await?;
     Ok(applied.is_some())
@@ -437,14 +442,14 @@ pub(super) struct UsageOverviewTotalsBackfill {
 }
 
 impl UsageOverviewTotalsBackfill {
-    pub(super) fn add_record(&mut self, record: &UsageRecord) {
+    pub(super) fn add_record(&mut self, record: &UsageRecord, include_platform: bool) {
         let cost = record.account_cost_usd;
         let raw_tokens = usage_record_raw_tokens(record);
         if cost == 0.0 && raw_tokens == 0 {
             return;
         }
         let bucket_start = usage_rollup_bucket_start(parse_usage_created_at(record));
-        for dimension in usage_rollup_dimensions(record) {
+        for dimension in usage_rollup_dimensions_with_platform(record, include_platform) {
             let total = self
                 .totals
                 .entry((dimension.dimension, dimension.key.clone()))
@@ -539,13 +544,13 @@ pub(super) struct UsageCompatInputBackfill {
 }
 
 impl UsageCompatInputBackfill {
-    pub(super) fn add_record(&mut self, record: &UsageRecord) {
+    pub(super) fn add_record(&mut self, record: &UsageRecord, include_platform: bool) {
         let value = i64::from(record.compat_input_tokens);
         if value == 0 {
             return;
         }
         let bucket_start = usage_rollup_bucket_start(parse_usage_created_at(record));
-        for dimension in usage_rollup_dimensions(record) {
+        for dimension in usage_rollup_dimensions_with_platform(record, include_platform) {
             *self
                 .totals
                 .entry((dimension.dimension, dimension.key.clone()))
@@ -657,12 +662,21 @@ impl UsageRollupBatchDelta {
     }
 
     pub(super) fn add_record(&mut self, record: &UsageRecord, direction: i64) {
+        self.add_record_with_platform(record, direction, true);
+    }
+
+    pub(super) fn add_record_with_platform(
+        &mut self,
+        record: &UsageRecord,
+        direction: i64,
+        include_platform: bool,
+    ) {
         let direction = if direction < 0 { -1 } else { 1 };
         self.has_negative |= direction < 0;
         let metrics = UsageRollupMetrics::from_record(record, direction);
         let created_at = parse_usage_created_at(record);
         let bucket_start = usage_rollup_bucket_start(created_at);
-        for dimension in usage_rollup_dimensions(record) {
+        for dimension in usage_rollup_dimensions_with_platform(record, include_platform) {
             self.totals
                 .entry((dimension.dimension, dimension.key.clone()))
                 .or_default()
@@ -866,6 +880,13 @@ pub(super) fn usage_rollup_attempt_entries(
 }
 
 pub(super) fn usage_rollup_dimensions(record: &UsageRecord) -> Vec<UsageRollupDimension> {
+    usage_rollup_dimensions_with_platform(record, true)
+}
+
+fn usage_rollup_dimensions_with_platform(
+    record: &UsageRecord,
+    include_platform: bool,
+) -> Vec<UsageRollupDimension> {
     let status = usage_status_value(record.status).to_string();
     let source = usage_source_value(record.usage_source).to_string();
     let model = non_empty_or_unknown(&record.model);
@@ -902,6 +923,15 @@ pub(super) fn usage_rollup_dimensions(record: &UsageRecord) -> Vec<UsageRollupDi
             include_time_bucket: true,
         },
     ];
+
+    if include_platform {
+        dimensions.push(UsageRollupDimension {
+            dimension: "platform",
+            key: record.platform.as_str().to_string(),
+            label: None,
+            include_time_bucket: true,
+        });
+    }
 
     let request_api_key = non_empty_or_unknown(record.request_api_key_id.as_deref().unwrap_or(""));
     dimensions.push(UsageRollupDimension {

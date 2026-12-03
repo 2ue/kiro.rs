@@ -1368,6 +1368,7 @@ fn assert_public_message_hides_internal_routing(message: &str) {
 pub(crate) fn test_pool(base_url: &str, _legacy_path: bool) -> Account {
     let now = Utc::now();
     Account {
+        platform: crate::common::contracts::platform::Platform::Claude,
         tags: Vec::new(),
         proxy_url: None,
         cost_multiplier: 1.0,

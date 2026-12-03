@@ -76,11 +76,9 @@ pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
         model_capabilities,
         account_manager,
     } = dependencies;
-    let request_admission_state =
-        RequestAdmissionMiddlewareState::new(request_admission, usage_recorder.clone());
     let mut base_state = AppState::new(
         request_api_keys,
-        usage_recorder,
+        usage_recorder.clone(),
         prompt_cache,
         prompt_cache_creation_controller,
     )
@@ -95,6 +93,11 @@ pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
     let (v1_state, na_v1_state, cc_v1_state, ha_v1_state) = route_prompt_cache_states(base_state);
     let mut router = Router::new();
     for adapter in crate::platform::registry() {
+        let request_admission_state = RequestAdmissionMiddlewareState::new(
+            request_admission.clone(),
+            usage_recorder.clone(),
+            adapter.platform(),
+        );
         for (prefix, state) in [
             ("", v1_state.clone()),
             ("/na", na_v1_state.clone()),
@@ -271,8 +274,11 @@ mod tests {
             max_queued_requests: 0,
             queue_timeout_ms: 0,
         }));
-        let admission_state =
-            RequestAdmissionMiddlewareState::new(controller, state.usage_recorder.clone());
+        let admission_state = RequestAdmissionMiddlewareState::new(
+            controller,
+            state.usage_recorder.clone(),
+            state.adapter.platform(),
+        );
         let app = Router::new()
             .route(
                 "/messages",

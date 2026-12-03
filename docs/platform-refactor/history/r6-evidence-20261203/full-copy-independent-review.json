@@ -1,0 +1,28 @@
+{
+  "scope": "independent read-only review of main-executed full R5 synthetic DB evidence",
+  "changed_table_hashes": [
+    "schema_migrations"
+  ],
+  "all_17_business_table_digests_preserved": true,
+  "old_versioned_marker_time_and_checksum_preserved": true,
+  "full_idempotence_after_first_migration": true,
+  "before_json_platform_presence": {
+    "null": 1,
+    "missing": 8,
+    "present": 4
+  },
+  "after_json_platform_presence": {
+    "null": 1,
+    "missing": 8,
+    "present": 4
+  },
+  "platform_rollup_count_before": 0,
+  "platform_rollup_count_after": 0,
+  "database_retained_for_main_cleanup": true,
+  "files": {
+    "before.json": "7208d186ebdb4b52e707545488d9a086b055dd2b6131bbc27a9c6a05cb0d06b8",
+    "after-1.json": "152198bb38dd45763d5688d172a7f1e608996216bdb62af4104c1f1696480c5b",
+    "after-2.json": "152198bb38dd45763d5688d172a7f1e608996216bdb62af4104c1f1696480c5b",
+    "result.json": "f961f39f56a56413092d6e0520c6a41485d9867590cde7cc260ca5db8b726551"
+  }
+}

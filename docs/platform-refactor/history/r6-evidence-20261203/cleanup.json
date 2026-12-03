@@ -1,0 +1,16 @@
+{
+  "service_pid": 96670,
+  "service_stopped": true,
+  "listener_absent": true,
+  "http_database_dropped": "claude_pool_r6_copy_http_b7f0b9287d",
+  "migration_database_dropped": "claude_pool_r6_copy_20261203_003322_bd6f53d6",
+  "redis_namespace_keys_removed": 1,
+  "legacy_usage_sha256_unchanged": "26edf17755aae1b3c42ea7794ec49edfd0d488bae38e8de66483add4b3fc93f7",
+  "platform_checks": {
+    "usage": 0,
+    "accounts": 0,
+    "legacy_usage_count": 2,
+    "legacy_json_without_platform": 2
+  },
+  "other_resources_touched": false
+}

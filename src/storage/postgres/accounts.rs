@@ -2,7 +2,7 @@
 use super::*;
 
 pub(super) const ACCOUNT_SELECT_SQL: &str = r#"
-SELECT id, name, base_url, api_key, auth_type, enabled, priority,
+SELECT id, platform, name, base_url, api_key, auth_type, enabled, priority,
        max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
        auto_disable_policy, pre_output_stream_retry_mode,
        header_profile, append_beta_query, header_overrides,
@@ -62,7 +62,7 @@ impl PostgresStore {
     pub async fn list_account_eligibility(&self) -> anyhow::Result<Vec<AccountEligibility>> {
         let rows = sqlx::query(
             r#"
-            SELECT id, revision, enabled, base_url,
+            SELECT id, platform, revision, enabled, base_url,
                    (btrim(api_key) <> '') AS api_key_present,
                    auth_type, max_concurrent_requests, usage_projection_mode, raw_usage_source,
                    stream_response_mode,
@@ -116,7 +116,7 @@ impl PostgresStore {
     ) -> anyhow::Result<Option<Account>> {
         let row = sqlx::query(
             r#"
-            SELECT id, name, base_url, api_key, auth_type, enabled, priority,
+            SELECT id, platform, name, base_url, api_key, auth_type, enabled, priority,
                    max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
                    auto_disable_policy, pre_output_stream_retry_mode,
                    header_profile, append_beta_query, header_overrides,
@@ -219,10 +219,10 @@ impl PostgresStore {
                 wire_profile, tls_profile,
                 normalize_model_version_dots, model_mapping_mode,
                 model_mapping_require_match, model_mapping_rules, supported_models,
-                route_mode, route_rules, notes, tags, proxy_url, cost_multiplier, overrides, raw_usage_source, model_filter_mode, updated_at
+                route_mode, route_rules, notes, tags, proxy_url, cost_multiplier, overrides, raw_usage_source, model_filter_mode, platform, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, now())
-            RETURNING id, name, base_url, api_key, auth_type, enabled, priority,
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, now())
+            RETURNING id, platform, name, base_url, api_key, auth_type, enabled, priority,
                       max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
                       auto_disable_policy, pre_output_stream_retry_mode,
                       header_profile, append_beta_query, header_overrides,
@@ -265,6 +265,7 @@ impl PostgresStore {
         .bind(serde_json::to_value(&request.overrides)?)
         .bind(request.raw_usage_source.as_str())
         .bind(request.model_filter_mode.as_str())
+        .bind(Platform::Claude.as_str())
         .fetch_one(&self.pool)
         .await?;
         account_from_row(row, mask_secrets)
@@ -413,7 +414,7 @@ impl PostgresStore {
                 revision = revision + 1,
                 updated_at = now()
             WHERE id = $1 AND deleted_at IS NULL
-            RETURNING id, name, base_url, api_key, auth_type, enabled, priority,
+            RETURNING id, platform, name, base_url, api_key, auth_type, enabled, priority,
                       max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
                       auto_disable_policy, pre_output_stream_retry_mode,
                       header_profile, append_beta_query, header_overrides,
@@ -494,7 +495,7 @@ impl PostgresStore {
                 revision = revision + 1,
                 updated_at = now()
             WHERE id = $1 AND deleted_at IS NULL
-            RETURNING id, name, base_url, api_key, auth_type, enabled, priority,
+            RETURNING id, platform, name, base_url, api_key, auth_type, enabled, priority,
                       max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
                       auto_disable_policy, pre_output_stream_retry_mode,
                       header_profile, append_beta_query, header_overrides,
@@ -540,7 +541,7 @@ impl PostgresStore {
                 revision = revision + 1,
                 updated_at = now()
             WHERE id = $1 AND deleted_at IS NULL
-            RETURNING id, name, base_url, api_key, auth_type, enabled, priority,
+            RETURNING id, platform, name, base_url, api_key, auth_type, enabled, priority,
                       max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
                       auto_disable_policy, pre_output_stream_retry_mode,
                       header_profile, append_beta_query, header_overrides,
@@ -601,7 +602,7 @@ impl PostgresStore {
                 revision = revision + 1,
                 updated_at = now()
             WHERE id = $1 AND deleted_at IS NULL
-            RETURNING id, name, base_url, api_key, auth_type, enabled, priority,
+            RETURNING id, platform, name, base_url, api_key, auth_type, enabled, priority,
                       max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
                       auto_disable_policy, pre_output_stream_retry_mode,
                       auto_disabled, auto_disabled_reason, auto_disabled_at,
@@ -683,6 +684,7 @@ impl PostgresStore {
 }
 
 pub(super) fn account_eligibility_from_row(row: &PgRow) -> anyhow::Result<AccountEligibility> {
+    let platform = decode_account_platform(&row.try_get::<String, _>("platform")?)?;
     let revision: i64 = row.try_get("revision")?;
     if revision <= 0 {
         anyhow::bail!("revision 必须为正数");
@@ -769,6 +771,7 @@ pub(super) fn account_eligibility_from_row(row: &PgRow) -> anyhow::Result<Accoun
         anyhow::bail!("supported_models 不能包含空模型名");
     }
     Ok(AccountEligibility {
+        platform,
         id: row.try_get::<i64, _>("id")?.max(0) as u64,
         enabled: row.try_get("enabled")?,
         auto_disabled: row.try_get("auto_disabled")?,
@@ -785,6 +788,13 @@ pub(super) fn account_eligibility_from_row(row: &PgRow) -> anyhow::Result<Accoun
         route_mode,
         route_rules: Arc::new(route_rules),
     })
+}
+
+fn decode_account_platform(value: &str) -> anyhow::Result<Platform> {
+    match value {
+        "claude" => Ok(Platform::Claude),
+        _ => anyhow::bail!("platform 值无效"),
+    }
 }
 
 pub(super) fn decode_account_route_rules(
@@ -820,6 +830,7 @@ pub(super) fn account_from_row_with_policy(
     mask_secrets: bool,
     strict_dispatch: bool,
 ) -> anyhow::Result<Account> {
+    let platform = decode_account_platform(&row.try_get::<String, _>("platform")?)?;
     let id: i64 = row.try_get("id")?;
     let revision: i64 = row.try_get("revision")?;
     let api_key: String = row.try_get("api_key")?;
@@ -1021,6 +1032,7 @@ pub(super) fn account_from_row_with_policy(
         crate::account::validate_account_fields(proxy_url.as_deref(), cost_multiplier, &overrides)?;
     }
     Ok(Account {
+        platform,
         tags: row.try_get("tags")?,
         proxy_url,
         cost_multiplier,
@@ -1117,5 +1129,74 @@ pub(super) fn usage_source_value(source: crate::usage::UsageSource) -> &'static 
 pub(super) fn usage_route_kind_value(route_kind: UsageRouteKind) -> &'static str {
     match route_kind {
         UsageRouteKind::Account => "account",
+    }
+}
+
+#[cfg(test)]
+mod platform_tests {
+    use super::*;
+
+    #[test]
+    fn account_platform_decode_rejects_unknown_or_noncanonical_values() {
+        assert_eq!(decode_account_platform("claude").unwrap(), Platform::Claude);
+        for invalid in ["", "gemini", "openai", "Claude", " claude", "claude "] {
+            assert!(decode_account_platform(invalid).is_err(), "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn legacy_account_json_defaults_platform_and_preserves_admin_serialization() {
+        let legacy = serde_json::json!({
+            "id": 1,
+            "name": "legacy-account",
+            "baseUrl": "https://example.com",
+            "authType": "bearer",
+            "enabled": true,
+            "priority": 100,
+            "maxConcurrentRequests": 10,
+            "usageProjectionMode": "pass_through",
+            "autoDisablePolicy": "inherit",
+            "autoDisabled": false,
+            "createdAt": "2026-12-03T00:00:00Z",
+            "updatedAt": "2026-12-03T00:00:00Z"
+        });
+        let account: Account = serde_json::from_value(legacy).unwrap();
+        assert_eq!(account.platform, Platform::Claude);
+        assert_eq!(
+            crate::accounts::account_eligibility_from_pool(&account).platform,
+            account.platform
+        );
+        assert_eq!(
+            serde_json::to_value(account.masked_for_admin_response()).unwrap()["platform"],
+            "claude"
+        );
+        let mut unknown = serde_json::to_value(account).unwrap();
+        unknown["platform"] = serde_json::json!("gemini");
+        assert!(serde_json::from_value::<Account>(unknown).is_err());
+    }
+
+    #[test]
+    fn account_requests_ignore_platform_in_the_first_phase() {
+        for ignored in [
+            serde_json::json!("gemini"),
+            serde_json::Value::Null,
+            serde_json::json!({"x": 1}),
+        ] {
+            let create: CreateAccountRequest = serde_json::from_value(serde_json::json!({
+                "name": "platform-ignored",
+                "baseUrl": "https://example.com",
+                "apiKey": "test-key",
+                "platform": ignored.clone()
+            }))
+            .unwrap();
+            assert_eq!(create.name, "platform-ignored");
+            assert_eq!(create.auth_type, AccountAuthType::Bearer);
+            let update: UpdateAccountRequest = serde_json::from_value(serde_json::json!({
+                "name": "platform-ignored-update",
+                "platform": ignored
+            }))
+            .unwrap();
+            assert_eq!(update.name.as_deref(), Some("platform-ignored-update"));
+        }
     }
 }

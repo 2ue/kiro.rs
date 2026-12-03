@@ -76,6 +76,9 @@ impl PostgresStore {
             .execute(&mut *tx).await?;
         let mut account_ids = Vec::new();
         for value in accounts {
+            if let Some(platform) = value.get("platform") {
+                serde_json::from_value::<Platform>(platform.clone())?;
+            }
             let request: CreateAccountRequest = serde_json::from_value(serde_json::Value::Object(
                 value
                     .as_object()
@@ -126,13 +129,13 @@ impl PostgresStore {
             // 只写明确允许的列；不导入旧表的状态、主键和机器配置。
             sqlx::query(r#"
                 INSERT INTO accounts (
-                    id, name, base_url, api_key, auth_type, header_profile, append_beta_query,
+                    id, platform, name, base_url, api_key, auth_type, header_profile, append_beta_query,
                     header_overrides, wire_profile, tls_profile, enabled, priority,
                     max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
                     auto_disable_policy, pre_output_stream_retry_mode, normalize_model_version_dots,
                     model_mapping_mode, model_mapping_require_match, model_mapping_rules,
                     supported_models, route_mode, route_rules, notes
-                ) SELECT id, name, base_url, api_key, auth_type, header_profile, append_beta_query,
+                ) SELECT id, 'claude', name, base_url, api_key, auth_type, header_profile, append_beta_query,
                     header_overrides, wire_profile, tls_profile, enabled, priority,
                     max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
                     auto_disable_policy, pre_output_stream_retry_mode, normalize_model_version_dots,
@@ -261,6 +264,9 @@ impl PostgresStore {
             .execute(&mut *tx).await?;
         let mut account_ids = Vec::new();
         for value in accounts {
+            if let Some(platform) = value.get("platform") {
+                serde_json::from_value::<Platform>(platform.clone())?;
+            }
             let request: CreateAccountRequest = serde_json::from_value(serde_json::Value::Object(
                 value
                     .as_object()
@@ -350,13 +356,13 @@ impl PostgresStore {
             // 只写明确允许的列；不导入旧表的状态、主键和机器配置。
             sqlx::query(r#"
                 INSERT INTO accounts (
-                    id, name, base_url, api_key, auth_type, header_profile, append_beta_query,
+                    id, platform, name, base_url, api_key, auth_type, header_profile, append_beta_query,
                     header_overrides, wire_profile, tls_profile, enabled, priority,
                     max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
                     auto_disable_policy, pre_output_stream_retry_mode, normalize_model_version_dots,
                     model_mapping_mode, model_mapping_require_match, model_mapping_rules,
                     supported_models, route_mode, route_rules, notes, tags, proxy_url, cost_multiplier, overrides
-                ) SELECT id, name, base_url, api_key, auth_type, header_profile, append_beta_query,
+                ) SELECT id, 'claude', name, base_url, api_key, auth_type, header_profile, append_beta_query,
                     header_overrides, wire_profile, tls_profile, enabled, priority,
                     max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
                     auto_disable_policy, pre_output_stream_retry_mode, normalize_model_version_dots,

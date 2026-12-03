@@ -1,0 +1,237 @@
+{
+  "scope": "synthetic reports URI parsing and mocked clients only; no DB/Cargo/source access",
+  "cases": [
+    {
+      "case": "valid distinct synthetic reports",
+      "expected_exit": 0,
+      "actual_exit": 0
+    },
+    {
+      "case": "same file refused",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "source mismatch",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "database mismatch",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "schema mismatch",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "version mismatch",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "rows changed",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "data changed",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "same capture refused",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "reverse capture order",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "non UTC rejected",
+      "expected_exit": 2,
+      "actual_exit": 2
+    },
+    {
+      "case": "invalid timestamp redacted",
+      "expected_exit": 2,
+      "actual_exit": 2
+    },
+    {
+      "case": "column absent",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "wrong default",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "nullable platform",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "check absent",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "index invalid",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "non Claude data",
+      "expected_exit": 1,
+      "actual_exit": 1
+    },
+    {
+      "case": "bool count rejected",
+      "expected_exit": 2,
+      "actual_exit": 2
+    },
+    {
+      "case": "float count rejected",
+      "expected_exit": 2,
+      "actual_exit": 2
+    },
+    {
+      "case": "bad metadata rejected",
+      "expected_exit": 2,
+      "actual_exit": 2
+    },
+    {
+      "case": "bool check malformed",
+      "expected_exit": 2,
+      "actual_exit": 2
+    },
+    {
+      "case": "bool rows rejected",
+      "expected_exit": 2,
+      "actual_exit": 2
+    },
+    {
+      "case": "invalid SHA rejected",
+      "expected_exit": 2,
+      "actual_exit": 2
+    },
+    {
+      "case": "help without external clients []",
+      "expected_exit": 0,
+      "actual_exit": 0
+    },
+    {
+      "case": "help without external clients ['capture']",
+      "expected_exit": 0,
+      "actual_exit": 0
+    },
+    {
+      "case": "help without external clients ['compare']",
+      "expected_exit": 0,
+      "actual_exit": 0
+    },
+    {
+      "case": "schema injection refused",
+      "expected_exit": 2,
+      "actual_exit": 2
+    },
+    {
+      "case": "missing source label refused",
+      "expected_exit": 2,
+      "actual_exit": 2
+    },
+    {
+      "case": "invalid container refused",
+      "expected_exit": 2,
+      "actual_exit": 2
+    },
+    {
+      "case": "existing report refused",
+      "expected_exit": 2,
+      "actual_exit": 2
+    },
+    {
+      "case": "strict percent decoding IPv6 query mapping and timeout",
+      "passed": true
+    },
+    {
+      "case": "empty password omitted and no empty service env",
+      "passed": true
+    },
+    {
+      "case": "invalid URI rejected without echo 33",
+      "passed": true
+    },
+    {
+      "case": "invalid URI rejected without echo 34",
+      "passed": true
+    },
+    {
+      "case": "invalid URI rejected without echo 35",
+      "passed": true
+    },
+    {
+      "case": "invalid URI rejected without echo 36",
+      "passed": true
+    },
+    {
+      "case": "invalid URI rejected without echo 37",
+      "passed": true
+    },
+    {
+      "case": "invalid URI rejected without echo 38",
+      "passed": true
+    },
+    {
+      "case": "invalid URI rejected without echo 39",
+      "passed": true
+    },
+    {
+      "case": "invalid URI rejected without echo 40",
+      "passed": true
+    },
+    {
+      "case": "invalid URI rejected without echo 41",
+      "passed": true
+    },
+    {
+      "case": "invalid URI rejected without echo 42",
+      "passed": true
+    },
+    {
+      "case": "invalid URI rejected without echo 43",
+      "passed": true
+    },
+    {
+      "case": "invalid URI rejected without echo 44",
+      "passed": true
+    },
+    {
+      "case": "invalid URI rejected without echo 45",
+      "passed": true
+    },
+    {
+      "case": "invalid URI rejected without echo 46",
+      "passed": true
+    },
+    {
+      "case": "local mock split env argv hash mode600 capture",
+      "passed": true
+    },
+    {
+      "case": "docker mock split env argv hash mode600 capture",
+      "passed": true
+    },
+    {
+      "case": "real shell unset wrapper with fake psql no DB",
+      "passed": true
+    }
+  ],
+  "passed": 50
+}

@@ -640,7 +640,7 @@ impl PostgresUsageStore {
         loop {
             let rows = sqlx::query(
                 r#"
-                SELECT id, data
+                SELECT id, platform, data
                 FROM usage_records
                 WHERE deleted_at IS NULL
                   AND rollup_active
@@ -659,10 +659,13 @@ impl PostgresUsageStore {
             for row in rows {
                 last_id = Some(row.try_get("id")?);
                 let value: serde_json::Value = row.try_get("data")?;
+                let include_platform = value.get("platform").is_some();
                 let mut record: UsageRecord = serde_json::from_value(value)?;
+                record.platform =
+                    serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
                 apply_usage_record_legacy_cost_compatibility(&mut record);
                 rollups.add_record_dimensions(&record, &USAGE_LATE_ADDED_ROLLUP_DIMENSIONS);
-                compat_input.add_record(&record);
+                compat_input.add_record(&record, include_platform);
                 scanned += 1;
             }
             rollups.apply(&mut tx).await?;
@@ -689,7 +692,7 @@ impl PostgresUsageStore {
         loop {
             let rows = sqlx::query(
                 r#"
-                SELECT id, data
+                SELECT id, platform, data
                 FROM usage_records
                 WHERE deleted_at IS NULL
                   AND rollup_active
@@ -709,9 +712,12 @@ impl PostgresUsageStore {
             for row in rows {
                 last_id = Some(row.try_get("id")?);
                 let value: serde_json::Value = row.try_get("data")?;
+                let include_platform = value.get("platform").is_some();
                 let mut record: UsageRecord = serde_json::from_value(value)?;
+                record.platform =
+                    serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
                 apply_usage_record_legacy_cost_compatibility(&mut record);
-                rollups.add_record(&record, 1);
+                rollups.add_record_with_platform(&record, 1, include_platform);
             }
             rollups.apply(&mut tx).await?;
         }
@@ -1908,7 +1914,7 @@ impl PostgresUsageStore {
         offset: usize,
         limit: usize,
     ) -> anyhow::Result<Vec<UsageRecord>> {
-        let mut builder = QueryBuilder::<Postgres>::new("SELECT data FROM usage_records");
+        let mut builder = QueryBuilder::<Postgres>::new("SELECT platform, data FROM usage_records");
         push_usage_filters(&mut builder, &query);
         builder.push(" ORDER BY created_at DESC, id DESC OFFSET ");
         builder.push_bind(usize_to_i64(offset));
@@ -1920,6 +1926,7 @@ impl PostgresUsageStore {
         for row in rows {
             let value: serde_json::Value = row.try_get("data")?;
             let mut record: UsageRecord = serde_json::from_value(value)?;
+            record.platform = serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
             apply_usage_record_legacy_cost_compatibility(&mut record);
             records.push(record);
         }

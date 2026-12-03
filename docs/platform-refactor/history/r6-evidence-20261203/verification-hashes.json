@@ -1,0 +1,11 @@
+{
+  "/tmp/platform-refactor-r6-s1-source-hashes.json": "842a7c2642ec07ac4a10b2d9ec2c79a2dc11af61c3d579a3d3622df9ade7b9b9",
+  "/tmp/platform-refactor-r6-s1-clippy.log": "5250661db71ff7bcb37322ca8b9a963b789940918586545d64790d86251cb0e1",
+  "/tmp/platform-refactor-r6-s1-platform-tests.log": "acd6019169dfe27b5b8941f8f63dccbfffb629293ce7e76e113eefbee5d268b1",
+  "/tmp/platform-refactor-r6-default-full.log": "839435fd72b3f100f775cdee898481472e261f07a27b2ecd90bfc3fe9b4fe131",
+  "/tmp/platform-refactor-r6-nodefault-full.log": "31bab050f4fb910debfe1e702fef58e57ec0d2f56da5a9ea5ecbec416f71041b",
+  "/tmp/platform-refactor-r6-timing.log": "5e8f87af237326e5422e80fe4fe6cf5ae0d4205e158ca16d0120c0734c288cee",
+  "/tmp/platform-refactor-r6-ui-tests.log": "2f5ea301de24a7b8835d5a6b437c156c1f06a722872144d600084351a19f77bb",
+  "/tmp/platform-refactor-r6-ui-build.log": "5ea20ab1f46f0088e2053028bb0a096e33dc238ada8a7e94b18a936cefd2dba8",
+  "/tmp/platform-refactor-r6-fmt.log": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+}

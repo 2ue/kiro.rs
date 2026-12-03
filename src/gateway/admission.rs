@@ -287,6 +287,7 @@ struct RequestAdmissionPolicySnapshot {
 
 #[derive(Clone)]
 pub(crate) struct RequestAdmissionMiddlewareState {
+    platform: crate::common::contracts::platform::Platform,
     controller: Arc<RequestAdmissionController>,
     recorder: Arc<UsageRecorder>,
 }
@@ -295,8 +296,10 @@ impl RequestAdmissionMiddlewareState {
     pub(crate) fn new(
         controller: Arc<RequestAdmissionController>,
         recorder: Arc<UsageRecorder>,
+        platform: crate::common::contracts::platform::Platform,
     ) -> Self {
         Self {
+            platform,
             controller,
             recorder,
         }
@@ -305,6 +308,7 @@ impl RequestAdmissionMiddlewareState {
 
 #[derive(Clone)]
 pub(crate) struct RequestRejectionAttribution {
+    platform: crate::common::contracts::platform::Platform,
     controller: Arc<RequestAdmissionController>,
     recorder: Arc<UsageRecorder>,
     identity: RequestApiKeyIdentity,
@@ -317,8 +321,10 @@ impl RequestRejectionAttribution {
         recorder: Arc<UsageRecorder>,
         identity: RequestApiKeyIdentity,
         key_state: Option<Arc<KeyState>>,
+        platform: crate::common::contracts::platform::Platform,
     ) -> Self {
         Self {
+            platform,
             controller,
             recorder,
             identity,
@@ -332,7 +338,13 @@ impl RequestRejectionAttribution {
         recorder: Arc<UsageRecorder>,
         identity: RequestApiKeyIdentity,
     ) -> Self {
-        Self::new(controller, recorder, identity, None)
+        Self::new(
+            controller,
+            recorder,
+            identity,
+            None,
+            crate::common::contracts::platform::Platform::Claude,
+        )
     }
 
     pub(crate) fn request_api_key_id(&self) -> String {
@@ -401,6 +413,7 @@ impl RequestRejectionAttribution {
         };
         self.recorder.record(
             sampled_request_rejection_usage_record_with_metadata_and_context(
+                self.platform,
                 request_id,
                 endpoint,
                 Some(sample.request_api_key_id),
@@ -1123,6 +1136,7 @@ async fn usage_limit_rejection(
         state.recorder.clone(),
         identity,
         None,
+        state.platform,
     )
     .record(reason, "admission", status, &request_id, endpoint);
     Some(match retry_after {
@@ -1192,6 +1206,7 @@ pub(crate) async fn request_admission_middleware(
                     state.recorder.clone(),
                     identity,
                     permit.key_state(),
+                    state.platform,
                 ));
             response_holding_permit(next.run(request).await, permit)
         }
@@ -1206,6 +1221,7 @@ pub(crate) async fn request_admission_middleware(
                 state.recorder,
                 identity,
                 rejection.key_state.clone(),
+                state.platform,
             )
             .record(
                 reason,
@@ -1601,8 +1617,11 @@ mod tests {
         body_mode: BodyMode,
     ) -> Router {
         let state = MockState { hits, body_mode };
-        let middleware_state =
-            RequestAdmissionMiddlewareState::new(controller, Arc::new(UsageRecorder::new(1_024)));
+        let middleware_state = RequestAdmissionMiddlewareState::new(
+            controller,
+            Arc::new(UsageRecorder::new(1_024)),
+            crate::common::contracts::platform::Platform::Claude,
+        );
         Router::new()
             .route(
                 "/messages",
@@ -1630,8 +1649,11 @@ mod tests {
     async fn nested_router_rejections_record_the_full_entry_path() {
         let controller = test_controller(config(100, 1, 0, 0));
         let recorder = Arc::new(UsageRecorder::new(64));
-        let middleware_state =
-            RequestAdmissionMiddlewareState::new(controller.clone(), recorder.clone());
+        let middleware_state = RequestAdmissionMiddlewareState::new(
+            controller.clone(),
+            recorder.clone(),
+            crate::common::contracts::platform::Platform::Claude,
+        );
         let hits = Arc::new(AtomicUsize::new(0));
         let inner = Router::new()
             .route(
@@ -1664,6 +1686,10 @@ mod tests {
 
         let records = recorder.records_snapshot();
         assert_eq!(records.len(), 1, "one sampled rejection record");
+        assert_eq!(
+            records[0].platform,
+            crate::common::contracts::platform::Platform::Claude
+        );
         assert_eq!(
             records[0].endpoint, "/cc/v1/messages",
             "nested prefix must stay in the recorded endpoint"
@@ -2073,6 +2099,7 @@ mod tests {
                     recorder.clone(),
                     noisy,
                     initial.key_state(),
+                    crate::common::contracts::platform::Platform::Claude,
                 );
                 drop(initial);
 
@@ -2104,6 +2131,7 @@ mod tests {
                     recorder.clone(),
                     quiet,
                     initial.key_state(),
+                    crate::common::contracts::platform::Platform::Claude,
                 );
                 drop(initial);
                 let quiet_rejection = controller.acquire(quiet).await.unwrap_err();
@@ -2183,6 +2211,7 @@ mod tests {
                     recorder.clone(),
                     key,
                     Some(state.clone()),
+                    crate::common::contracts::platform::Platform::Claude,
                 );
                 for kind in KEY_REASONS {
                     let rejection = AdmissionRejection::for_key(kind, 1, state.clone());
@@ -2202,8 +2231,13 @@ mod tests {
                 }
             }
 
-            let overflow_attribution =
-                RequestRejectionAttribution::new(controller.clone(), recorder.clone(), noisy, None);
+            let overflow_attribution = RequestRejectionAttribution::new(
+                controller.clone(),
+                recorder.clone(),
+                noisy,
+                None,
+                crate::common::contracts::platform::Platform::Claude,
+            );
             for index in 0..2 {
                 let rejection = AdmissionRejection::state_capacity(1);
                 assert_eq!(rejection.kind, AdmissionRejectionKind::StateCapacity);
@@ -2294,6 +2328,7 @@ mod tests {
                     recorder.clone(),
                     key,
                     permit.key_state(),
+                    crate::common::contracts::platform::Platform::Claude,
                 );
                 drop(permit);
                 if key_index == 0 {
@@ -2320,6 +2355,7 @@ mod tests {
                 recorder.clone(),
                 overflow,
                 None,
+                crate::common::contracts::platform::Platform::Claude,
             );
             assert!(!overflow_attribution.record(
                 RequestRejectionReason::AdmissionStateCapacity,

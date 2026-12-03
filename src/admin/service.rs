@@ -4837,6 +4837,7 @@ fn probe_account(
     }
     let now = Utc::now();
     Account {
+        platform: crate::common::contracts::platform::Platform::Claude,
         tags: Vec::new(),
         proxy_url: None,
         cost_multiplier: 1.0,

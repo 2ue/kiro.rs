@@ -1,0 +1,80 @@
+{
+  "base_url": "http://127.0.0.1:39186",
+  "checks": [
+    {
+      "check": "management Create/Update ignore platform",
+      "passed": true
+    },
+    {
+      "check": "full package dry run",
+      "passed": true,
+      "unchanged": 8
+    },
+    {
+      "check": "full package apply",
+      "passed": true,
+      "unchanged": 8
+    },
+    {
+      "check": "full-package-roundtrip",
+      "passed": true,
+      "unchanged": 8
+    },
+    {
+      "check": "legacy missing platform dry run",
+      "passed": true,
+      "unchanged": 8
+    },
+    {
+      "check": "legacy missing platform apply",
+      "passed": true,
+      "unchanged": 8
+    },
+    {
+      "check": "legacy-package-roundtrip",
+      "passed": true,
+      "unchanged": 8
+    },
+    {
+      "check": "unknown-package-rejection-is-atomic",
+      "passed": true,
+      "unchanged": 8
+    },
+    {
+      "check": "redacted package previews but cannot apply",
+      "passed": true
+    },
+    {
+      "check": "original-restored",
+      "passed": true,
+      "unchanged": 7
+    }
+  ],
+  "status": "passed",
+  "artifact_hashes": {
+    "01-created-account.json": "b323be1c102035290483058063e60eca7b11566218e28c679f2f270b98c43c05",
+    "full-package-roundtrip-compare.json": "d24d186f1e586c06f2e8f60a8827cfe25abddea7436ee4943a6bb8e74311cdf3",
+    "05-applied.json": "e8de65f8d0744f23543a66f341aede5a458fdb33255642b5204caa862ec5bdf1",
+    "10-after-legacy.json": "1b3bc37db252cb300b75e2100152f04773ba6ea7db7c7184eda3437edd0c78e4",
+    "02-updated-account.json": "e3a2851e4eaab0f5d81af52a45945105609927ac95ed6eb092f4b8abda767a2f",
+    "legacy-package-roundtrip-compare.json": "d24d186f1e586c06f2e8f60a8827cfe25abddea7436ee4943a6bb8e74311cdf3",
+    "09-legacy-applied.json": "e8de65f8d0744f23543a66f341aede5a458fdb33255642b5204caa862ec5bdf1",
+    "11-invalid-platform-1.json": "cebb7d9ed0bdb6a6da783c04fe7e47020f2c43c6cbf5019a76bb85dc4821452e",
+    "12-after-rejections.json": "999c6f10932ea2483cceccfd3fae6213436e9638e8d20e59275a4fc96fa6bc3a",
+    "14-redacted-dry-run.json": "d24d186f1e586c06f2e8f60a8827cfe25abddea7436ee4943a6bb8e74311cdf3",
+    "03-before.json": "5f8677f5f16cd237e34754ca14f0590305bf43cdfe34251010f16af0aa93e8af",
+    "13-redacted.json": "28383c9b23f6e73443a2bf11af974245ce2ab255c083b5d2438d71449df2201e",
+    "11-invalid-platform-0.json": "7441248634c73f1513727625997e628a82b38710757c5c3209671558be736280",
+    "08-legacy-dry-run.json": "d24d186f1e586c06f2e8f60a8827cfe25abddea7436ee4943a6bb8e74311cdf3",
+    "04-dry-run.json": "d24d186f1e586c06f2e8f60a8827cfe25abddea7436ee4943a6bb8e74311cdf3",
+    "14-redacted-rejected.json": "fd789bbc0ae2837a534bd4deccaa3fe63d9e50fa03d15101f2b070b108617983",
+    "unknown-package-rejection-is-atomic-compare.json": "d24d186f1e586c06f2e8f60a8827cfe25abddea7436ee4943a6bb8e74311cdf3",
+    "00-original.json": "e20328fa0e70ea3ccde4964918f5d415055c2f1a9e2751b6a7a17991995487a7",
+    "07-legacy-no-platform.json": "363af06b512b4c88dfb28955f68347e34daa7e3f50cb3188fc28834563e58658",
+    "11-invalid-platform-2.json": "78d3255725b300d308c595bf4f881c623df109435b37082eaad960d4468f94f0",
+    "06-after.json": "764022dad179dbb4e1f90eb88176f00edb7ec261db7172f8263484cbabe41527",
+    "original-restored-compare.json": "3c562b1c6d755d5ee16a6225bd053b10f662107545cc9490c97a6b5e6b3db114",
+    "15-fixture-deleted.json": "43aea41fe5f85e306e25bff462522795e78103fccc1275e7e29b13d424f4d1d4",
+    "16-original-restored.json": "190e376ffef7bbe915e4d81c1b6af9dfb3cdb4e362005a276f2a17f10580f6cd"
+  }
+}

@@ -1,6 +1,6 @@
 # claude-pool 平台化重构与 Gemini 接入：实现文档
 
-状态：已确认实施；2026-12-02 已接受中立共享契约、单向依赖与纯计费边界修正。R2–R5本地门禁已完成，下一步骤为R6，完成情况以 [PROGRESS](PROGRESS.md) 的代码与验证证据为准。
+状态：已确认实施；2026-12-02 已接受中立共享契约、单向依赖与纯计费边界修正。R2–R6本地门禁与对应验收已完成，下一步骤为R7，完成情况以 [PROGRESS](PROGRESS.md) 的代码与验证证据为准。
 
 ## 目标
 
@@ -52,3 +52,7 @@
 | 16 | G3 的真实 Gemini 账号/录制及 R9、G7 发布仍须真实凭据、结果和明确授权；本地测试不能替代 |
 
 R5最终接口与归属见[实施检查点](history/r5-implementation-checkpoints-20261202.md)，本地完成证据见[验收记录](history/r5-verification-20261203.md)。
+
+R6代码与本地门禁见[验收记录](history/r6-verification-20261203.md)，数据层设计与实际发现见[实施检查点](history/r6-implementation-checkpoints-20261203.md)。2026-12-03 按最新意见，副本验收采用R5完整旧结构＋合成数据的本地真实PostgreSQL；正式迁移、数据对照及配置实际HTTP往返已通过，首轮夹具失败及修正保留；R6完成。
+
+R6副本数据/schema对照工具与执行说明见[validation](validation/README.md)，工具自检不代替完整旧结构迁移与配置包往返验收。

@@ -12,6 +12,7 @@ use crate::{
 use super::{LegacyPackage, report::MigrationReport};
 
 const ACCOUNT_FIELDS: &[&str] = &[
+    "platform",
     "name",
     "base_url",
     "api_key",
@@ -191,6 +192,12 @@ fn migrate_accounts(rows: &[Value], report: &mut MigrationReport) -> Vec<Value> 
         if row.get("deleted_at").is_some_and(|v| !v.is_null()) { return None; }
         let Some(fields) = row.as_object() else { report.errors.push("accounts[] 必须为对象".into()); return None; };
         let name = row["name"].as_str().unwrap_or("<无名称>");
+        if let Some(platform) = row.get("platform") {
+            if let Err(error) = serde_json::from_value::<crate::common::contracts::platform::Platform>(platform.clone()) {
+                report.errors.push(format!("accounts[{name}].platform：{error}"));
+                return None;
+            }
+        }
         if !names.insert(name.to_string()) { report.errors.push(format!("账号自然键 name 重复：{name}")); }
         let path = format!("accounts[{name}]");
         let mut target = Map::new();
@@ -215,7 +222,7 @@ fn migrate_accounts(rows: &[Value], report: &mut MigrationReport) -> Vec<Value> 
                 report.concurrency += u64::from(account.max_concurrent_requests);
                 if let Err(error) = validate_account(&account) { report.errors.push(format!("{path}：{error}")); }
                 // 对缺列的旧 schema 填当前类型默认值，SQL 写入不依赖 nullable 默认。
-                let defaults = json!({"auth_type":"bearer","header_profile":"generic","append_beta_query":false,
+                let defaults = json!({"platform":"claude","auth_type":"bearer","header_profile":"generic","append_beta_query":false,
                     "header_overrides":{},"wire_profile":"default","tls_profile":"default","enabled":true,
                     "priority":100,"max_concurrent_requests":10,"usage_projection_mode":"current_path_policy",
                     "stream_response_mode":null,"auto_disable_policy":"inherit","pre_output_stream_retry_mode":"inherit",

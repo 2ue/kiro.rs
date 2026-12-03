@@ -17,24 +17,23 @@
 | R2 | 完成 `9474a323` | [模型/计费/骨架验收](history/r2-verification-20261202.md) |
 | R3 | 完成 `68602649` | [usage整形验收](history/r3-verification-20261202.md) |
 | R4 | 完成 `19a7770d` | [最终验收](history/r4-verification-20261202.md) |
-| R5 | 完成（本地门禁） | [请求侧/gateway/dispatch验收](history/r5-verification-20261203.md) |
-| R6–R8 | 未开始 | 平台数据、调度分区、清壳 |
+| R5 | 完成 `c0f1d437` | [请求侧/gateway/dispatch验收](history/r5-verification-20261203.md) |
+| R6 | 完成（待本地提交） | [数据层验收](history/r6-verification-20261203.md)：完整旧结构真实迁移/幂等、HTTP配置包往返通过 |
+| R7–R8 | 未开始 | 调度分区、清壳 |
 | R9 | 未开始 | 强制检查/文档/真实发布门禁 |
 | G1–G7 | 未开始 | 第一期间真实发布后按序推进 |
 
 ## 最近验证
 
-R5默认/无默认完整矩阵均1356/0/13 ignored（715.67s/810.13s），时序8/0（67.84s），Clippy553≤R0 598，fmt/diff与174本地链接通过；UI179/0、Vite生产构建58.95s。真实专用PG/Redis、单测试线程、Rust1.92/jobs1/共享target，所有Cargo串行。244源码冻结hash零漂移；旧1386测试、48golden及快照保留，新增7cache+1observer边界测试。
-
-原S6失败1354/1/13、同binary定点通过与后续中断exit130、S7 Clippy692超限均完整保留于[检查点](history/r5-implementation-checkpoints-20261202.md)，没有修改旧assert/timeout或假定延迟根因。R5真实依赖环已用usage自有四端口31委托、领域质量纯值和同步observer注入收口；24依赖报告仅R8旧桥，13字面量分类待R9强制收敛。完整证据见[R5验收](history/r5-verification-20261203.md)。
+R6默认/无默认完整矩阵均1365/0/13（634.88s/753.80s），时序8/0（70.39s），Clippy553≤598，UI179/0+生产构建、fmt/diff与本地链接通过。245源码冻结零漂移，全部已有golden/快照及断言保持。补一次jobs1候选构建4m21s，正式完整R5结构迁移两次2.956s/1.701s，17业务表原数据摘要保持、完整幂等；配置包10项真实HTTP检查通过。首轮SQL夹具规范化失败及修正、全部证据见[R6验收](history/r6-verification-20261203.md)。两个本轮数据库与HTTP/Redis namespace已清，专用容器留供R7。
 
 ## 活跃TODO
 
-1. R6账号/UsageRecord数据层平台字段、迁移/汇总/配置包兼容，按05/08及已有纯契约实施；R5完成证据见上。
-2. R6验收须证明旧结构副本迁移后全部为claude、行数不变与配置包往返；真实结果记录，不用模拟结论代替。
-3. 持续R6→R9，每步门禁全部通过再中文本地提交；Cargo仅主代理Rust1.92/jobs1/共享target，克制编译。
-4. R9真实发布门禁据实提出具体决策，未发布不得跨G；不推送、不打tag、不发版、不碰main或现网。
-5. Gemini真实账号配置路径/环境变量名已询问未收到；G3至少两个账号与样本不可用mock替代。
+1. R6验收完成后中文本地提交，再进入R7；R7按[05](05-第一期实施步骤.md)与[08](08-平台维度.md)实施平台快照桶、候选防线、队列/全局容量key、信号/降级semaphore与override，O9/O13收口。
+2. R7通用不变量及quick/defaults负载矩阵，主统一串行Cargo与冻结候选，复用专用PG/Redis，不自动重编或接触其它服务。
+3. Goal工具仍返回此前blocked且没有恢复接口；完整目标保留，实际已恢复推进，不把旧工具状态当新阻塞。
+4. 持续R7→R9；R9真实发布门禁按既定约束据实处理，不推送、不打tag、不发版、不碰main或现网。
+5. Gemini真实账号配置路径/环境变量名尚未提供；G3至少两个账号与样本、R9/G7真实发布不以本轮R6合成数据决定替代。
 
 ## 资源与后续检索
 

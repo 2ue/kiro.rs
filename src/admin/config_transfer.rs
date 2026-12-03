@@ -136,6 +136,13 @@ fn package_from_rows(
             .collect()
     };
     let mut accounts = collection("accounts");
+    for account in &mut accounts {
+        account
+            .as_object_mut()
+            .unwrap()
+            .entry("platform")
+            .or_insert_with(|| json!(crate::common::contracts::platform::Platform::Claude));
+    }
     if !include_secrets {
         for account in &mut accounts {
             account["apiKey"] = json!(REDACTED);
@@ -182,6 +189,13 @@ fn package_from_rows(
 }
 fn comparable_package(package: &ConfigPackage) -> ConfigPackage {
     let mut result = package.clone();
+    for account in &mut result.accounts {
+        account
+            .as_object_mut()
+            .unwrap()
+            .entry("platform")
+            .or_insert_with(|| json!(crate::common::contracts::platform::Platform::Claude));
+    }
     let names: BTreeMap<String, String> = package
         .accounts
         .iter()
@@ -360,6 +374,12 @@ fn validate_package(package: &ConfigPackage, local: &Config) -> Result<Config, A
     }
     let mut ids = BTreeSet::new();
     for value in &package.accounts {
+        if let Some(platform) = value.get("platform") {
+            serde_json::from_value::<crate::common::contracts::platform::Platform>(
+                platform.clone(),
+            )
+            .map_err(invalid)?;
+        }
         let account: CreateAccountRequest =
             serde_json::from_value(value.clone()).map_err(invalid)?;
         if account.name.trim().is_empty()
@@ -701,6 +721,44 @@ pub(crate) async fn publish_runtime_change(config: &Config) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_config_package_defaults_account_platform_without_changing_format_version() {
+        let mut config = Config::default();
+        config.set_request_api_keys(vec!["request-key-platform-compat"]);
+        let mut account = serde_json::to_value(crate::account::tests::test_pool(
+            "https://example.com/v1",
+            false,
+        ))
+        .unwrap();
+        account.as_object_mut().unwrap().remove("platform");
+        let rows = json!({
+            "runtimeConfig": config,
+            "accounts": [account],
+            "routeScenarios": [],
+            "modelPricing": [],
+            "manualModels": []
+        });
+        let package = package_from_rows(rows, true).unwrap();
+        assert_eq!(package.format_version, 1);
+        assert_eq!(package.accounts[0]["platform"], "claude");
+        let mut legacy = package.clone();
+        legacy.accounts[0]
+            .as_object_mut()
+            .unwrap()
+            .remove("platform");
+        validate_package(&legacy, &config).unwrap();
+        assert!(
+            compare_packages(&package, &legacy, true)
+                .unwrap()
+                .changes
+                .is_empty()
+        );
+        let mut unknown = package;
+        unknown.accounts[0]["platform"] = json!("gemini");
+        assert!(validate_package(&unknown, &config).is_err());
+    }
+
     #[test]
     fn admin_config_transfer_preserves_numeric_pricing_column_names() {
         assert_eq!(

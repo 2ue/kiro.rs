@@ -1,0 +1,38 @@
+{
+  "format": "r6-copy-snapshot-v1",
+  "source_id": "claude_pool_r6_copy_20261203_003322_bd6f53d6",
+  "captured_at": "2026-12-03T00:33:33.986041+00:00",
+  "meta": {
+    "schema": "public",
+    "columns": {
+      "accounts": {
+        "type": "text",
+        "default": "'claude'::text",
+        "not_null": true
+      },
+      "usage_records": {
+        "type": "text",
+        "default": "'claude'::text",
+        "not_null": true
+      }
+    },
+    "database": "claude_pool_r6_copy_20261203_003322_bd6f53d6",
+    "non_claude": {
+      "accounts": 0,
+      "usage_records": 0
+    },
+    "pg_version": "160012",
+    "usage_platform_index": true,
+    "accounts_claude_check": true
+  },
+  "tables": {
+    "accounts": {
+      "rows": 6,
+      "sha256": "33f24fb612e402aa1209cff32a3cfab5b39c2272eb36cfea0a321a9d8ece764d"
+    },
+    "usage_records": {
+      "rows": 12,
+      "sha256": "3fcb79a6cf5b2b65ce4eebe0cc0f24f7c233a92d5d397c31a2a5acf4ec209cf3"
+    }
+  }
+}

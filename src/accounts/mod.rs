@@ -11,6 +11,7 @@ use parking_lot::Mutex as SyncMutex;
 use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
+use crate::common::contracts::platform::Platform;
 use crate::common::serde_defaults::default_true;
 use crate::common::upstream_usage::RawUsageSource;
 use crate::config::{
@@ -313,6 +314,8 @@ pub(crate) fn validate_account_fields(
 #[serde(rename_all = "camelCase")]
 pub struct Account {
     #[serde(default)]
+    pub platform: Platform,
+    #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
     pub proxy_url: Option<String>,
@@ -385,6 +388,7 @@ pub struct Account {
 /// Dispatch always reloads an authoritative request-scoped `Account` from PostgreSQL.
 #[derive(Debug, Clone)]
 pub(crate) struct AccountEligibility {
+    pub(crate) platform: Platform,
     pub(crate) id: u64,
     pub(crate) enabled: bool,
     pub(crate) auto_disabled: bool,
@@ -411,6 +415,7 @@ impl AccountEligibility {
 
 pub(crate) fn account_eligibility_from_pool(pool: &Account) -> AccountEligibility {
     AccountEligibility {
+        platform: pool.platform,
         id: pool.id,
         enabled: pool.enabled,
         auto_disabled: pool.auto_disabled,

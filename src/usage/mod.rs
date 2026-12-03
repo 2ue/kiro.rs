@@ -273,6 +273,7 @@ mod tests {
         created_at: String,
     ) -> UsageRecord {
         UsageRecord {
+            platform: crate::common::contracts::platform::Platform::Claude,
             account_cost_usd: 0.0,
             id: id.to_string(),
             created_at,
@@ -537,6 +538,7 @@ mod tests {
     fn rejection_error_detail_names_diagnostic_categories_without_free_text_for_five_rounds() {
         for round in 0..5 {
             let usage = sampled_request_rejection_usage_record_with_metadata_and_context(
+                crate::common::contracts::platform::Platform::Claude,
                 &format!("req_local_body_prepare_{round}"),
                 "/cc/v1/messages",
                 None,
@@ -1068,6 +1070,49 @@ mod tests {
             assert!(results.iter().all(Result::is_err), "round {round}");
             assert!(started_at.elapsed() < StdDuration::from_millis(200));
         }
+    }
+
+    #[test]
+    fn usage_record_legacy_platform_defaults_without_model_inference() {
+        let mut value =
+            serde_json::to_value(record("historical-platform", 0, UsageSource::None)).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("platform");
+        object.insert("model".to_string(), json!("gemini-2.5-flash"));
+
+        let decoded: UsageRecord = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            decoded.platform,
+            crate::common::contracts::platform::Platform::Claude
+        );
+        assert_eq!(decoded.model, "gemini-2.5-flash");
+        let encoded = serde_json::to_value(decoded).unwrap();
+        assert_eq!(encoded["platform"], "claude");
+    }
+
+    #[test]
+    fn sampled_rejection_uses_the_explicit_ingress_platform() {
+        let usage = sampled_request_rejection_usage_record_with_metadata_and_context(
+            crate::common::contracts::platform::Platform::Claude,
+            "rejection-platform",
+            "/cc/v1/messages",
+            None,
+            "provider_not_ready",
+            "handler_preflight",
+            http::StatusCode::SERVICE_UNAVAILABLE,
+            1,
+            None,
+            Some(RequestRejectionUsageContext {
+                model: Some("gemini-2.5-flash".to_string()),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(
+            usage.platform,
+            crate::common::contracts::platform::Platform::Claude
+        );
+        assert_eq!(usage.model, "gemini-2.5-flash");
+        assert_eq!(serde_json::to_value(usage).unwrap()["platform"], "claude");
     }
 
     #[test]

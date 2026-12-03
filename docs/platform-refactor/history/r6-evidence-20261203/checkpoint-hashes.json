@@ -1,0 +1,10 @@
+{
+  "scope": "R6静态证据，完整门禁未完成，副本来源待提供",
+  "files": {
+    "test-invariants.json": "f38f3d15854ca2575bc1af55d09629ace315e678ee9cb02223427bea51b20482",
+    "behavior-audit.json": "50296d96dc4006a9f46ceb3f45d44d37e67d20a385fb4e033ca7bab0732d69bf",
+    "config-package-audit.json": "8675efc88e644db298cdeaeec060df1e8877544e54e4bf144ea2b0d0bf83fca0",
+    "copy-tool-selfcheck.json": "8a224f4e9336ab08695dac856b46cd458f38b77631217f62db7e887753784888",
+    "copy-tool-pg-selfcheck.json": "76a94141d648fe6f95d4955d92043d744230ce508776b78feebf62c07b982578"
+  }
+}

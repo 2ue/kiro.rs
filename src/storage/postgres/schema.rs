@@ -10,6 +10,14 @@ pub(super) struct RequiredPostgresColumn {
 pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMNS: &[RequiredPostgresColumn] = &[
     RequiredPostgresColumn {
         table_name: "accounts",
+        column_name: "platform",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_records",
+        column_name: "platform",
+    },
+    RequiredPostgresColumn {
+        table_name: "accounts",
         column_name: "model_filter_mode",
     },
     RequiredPostgresColumn {
@@ -251,6 +259,11 @@ pub(super) struct UsageIndexDefinition {
 pub(super) const USAGE_INDEX_DEFINITIONS: &[UsageIndexDefinition] = &[
     UsageIndexDefinition {
         table: "usage_records",
+        name: "usage_records_platform_created_at_idx",
+        sql: "CREATE INDEX IF NOT EXISTS usage_records_platform_created_at_idx ON usage_records (platform, created_at)",
+    },
+    UsageIndexDefinition {
+        table: "usage_records",
         name: "idx_usage_records_created_at",
         sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_created_at ON usage_records (created_at DESC) WHERE deleted_at IS NULL",
     },
@@ -406,6 +419,12 @@ impl PostgresStore {
         if !raw_source_constraint_current {
             missing.push("accounts.raw_usage_source_check".to_string());
         }
+        let account_platform_constraint_current: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'accounts'::regclass AND conname = 'accounts_platform_check' AND convalidated AND pg_get_constraintdef(oid) = 'CHECK ((platform = ''claude''::text))')"
+        ).fetch_one(&self.pool).await?;
+        if !account_platform_constraint_current {
+            missing.push("accounts.platform_check=claude".to_string());
+        }
 
         if !self
             .usage_cleanup_batch_size_constraint_is_current()
@@ -477,6 +496,12 @@ impl PostgresStore {
                 // maintenance commands, otherwise a normal docker compose upgrade can block on
                 // multi-GB production usage history before the service becomes available.
                 execute_sql_statements_in_tx(&mut tx, SCHEMA_SQL).await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "platform-columns-v1",
+                    PLATFORM_COLUMNS_V1_SQL,
+                )
+                .await?;
                 ensure_usage_indexes_if_startup_safe(&mut tx).await?;
                 backfill_usage_overview_totals_if_startup_safe(&mut tx).await?;
                 run_versioned_migration_in_tx(
@@ -735,7 +760,7 @@ pub(super) async fn backfill_usage_overview_totals_in_tx(
     loop {
         let rows = sqlx::query(
             r#"
-            SELECT id, data
+            SELECT id, platform, data
             FROM usage_records
             WHERE deleted_at IS NULL
               AND rollup_active
@@ -753,9 +778,11 @@ pub(super) async fn backfill_usage_overview_totals_in_tx(
         for row in rows {
             last_id = Some(row.try_get("id")?);
             let value: serde_json::Value = row.try_get("data")?;
+            let include_platform = value.get("platform").is_some();
             let mut record: UsageRecord = serde_json::from_value(value)?;
+            record.platform = serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
             apply_usage_record_legacy_cost_compatibility(&mut record);
-            backfill.add_record(&record);
+            backfill.add_record(&record, include_platform);
             scanned += 1;
         }
     }
@@ -943,6 +970,7 @@ ALTER TABLE runtime_config
 
 
 CREATE TABLE IF NOT EXISTS accounts (
+    platform TEXT NOT NULL DEFAULT 'claude',
     tags TEXT[] NOT NULL DEFAULT '{}',
     proxy_url TEXT,
     cost_multiplier DOUBLE PRECISION NOT NULL DEFAULT 1,
@@ -1100,6 +1128,7 @@ CREATE INDEX IF NOT EXISTS idx_accounts_auto_disabled
     WHERE deleted_at IS NULL;
 
 CREATE TABLE IF NOT EXISTS usage_records (
+    platform TEXT NOT NULL DEFAULT 'claude',
     id TEXT PRIMARY KEY,
     created_at TIMESTAMPTZ NOT NULL,
     endpoint TEXT NOT NULL,
@@ -1584,6 +1613,17 @@ WHERE account_requests > 0
   AND account_profit_usd = 0;
 "#;
 
+pub(super) const PLATFORM_COLUMNS_V1_SQL: &str = r#"
+ALTER TABLE accounts
+    ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'claude';
+ALTER TABLE accounts
+    DROP CONSTRAINT IF EXISTS accounts_platform_check;
+ALTER TABLE accounts
+    ADD CONSTRAINT accounts_platform_check CHECK (platform IN ('claude'));
+ALTER TABLE usage_records
+    ADD COLUMN IF NOT EXISTS platform TEXT NOT NULL DEFAULT 'claude';
+"#;
+
 pub(super) const ACCOUNT_DEFAULT_MODEL_MAPPING_PASSTHROUGH_SQL: &str = r#"
 ALTER TABLE accounts
     ALTER COLUMN model_mapping_mode SET DEFAULT 'passthrough_mapping';
@@ -1999,3 +2039,189 @@ INSERT INTO usage_duration_rollup_time_buckets (
 SELECT bucket_start, duration_ms, requests, updated_at
 FROM usage_duration_rollup_time_buckets_hourly;
 "#;
+
+#[cfg(test)]
+mod platform_migration_tests {
+    use super::*;
+
+    fn record(id: &str, created_at: DateTime<Utc>) -> UsageRecord {
+        serde_json::from_value(serde_json::json!({
+            "platform": "claude", "id": id, "createdAt": created_at.to_rfc3339(),
+            "endpoint": "/v1/messages", "stream": false, "model": "claude-sonnet-4-5",
+            "status": "success", "usageSource": "upstream_metadata",
+            "totalInputTokens": 10, "compatInputTokens": 10, "billableInputTokens": 10,
+            "outputTokens": 2, "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0, "cacheCreation5mInputTokens": 0,
+            "cacheCreation1hInputTokens": 0, "durationMs": 30, "simulated": false,
+            "externalAttempts": []
+        }))
+        .unwrap()
+    }
+
+    async fn store() -> Option<Arc<PostgresStore>> {
+        let url = crate::storage::integration_test_url("CLAUDE_POOL_TEST_POSTGRES_URL")?;
+        let mut config = Config::default();
+        config.postgres.url = Some(url);
+        Some(Arc::new(
+            PostgresStore::connect_test(&config).await.unwrap(),
+        ))
+    }
+
+    async fn platform_requests(store: &PostgresStore) -> (i64, i64) {
+        sqlx::query_as(
+            "SELECT COALESCE((SELECT requests FROM usage_rollup_totals WHERE dimension = 'platform' AND dimension_key = 'claude'), 0), COALESCE((SELECT SUM(requests)::bigint FROM usage_rollup_time_buckets WHERE dimension = 'platform' AND dimension_key = 'claude'), 0)",
+        )
+        .fetch_one(store.pool())
+        .await
+        .unwrap()
+    }
+
+    async fn legacy_record(store: &PostgresStore, record: &UsageRecord) {
+        let mut tx = store.pool().begin().await.unwrap();
+        assert!(upsert_usage_record_in_tx(&mut tx, record).await.unwrap());
+        sqlx::query("UPDATE usage_records SET data = data - 'platform' WHERE id = $1")
+            .bind(&record.id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let mut rollups = UsageRollupBatchDelta::default();
+        rollups.add_record_with_platform(record, 1, false);
+        rollups.apply(&mut tx).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn platform_column_migration_preserves_legacy_rows_json_and_rejects_unknown_accounts() {
+        let Some(store) = store().await else { return };
+        let usage = PostgresUsageStore::new(store.clone());
+        let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+        legacy_record(&store, &record("legacy-platform-migration", now)).await;
+        sqlx::query("INSERT INTO accounts (name, base_url, api_key) VALUES ('legacy-platform', 'https://example.com', 'fixture')")
+            .execute(store.pool()).await.unwrap();
+        sqlx::query("ALTER TABLE accounts DROP COLUMN platform")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        sqlx::query("ALTER TABLE usage_records DROP COLUMN platform")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        sqlx::query("DELETE FROM schema_migrations WHERE version = 'platform-columns-v1'")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        let missing = store
+            .verify_required_schema_compatibility(false)
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(missing.contains("accounts.platform"));
+        assert!(missing.contains("usage_records.platform"));
+        let before: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM accounts), (SELECT COUNT(*) FROM usage_records)",
+        )
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        store.migrate_with_options(false).await.unwrap();
+        store.migrate_with_options(false).await.unwrap();
+        let after: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM accounts), (SELECT COUNT(*) FROM usage_records)",
+        )
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        assert_eq!(after, before);
+        let platforms: (String, String, bool) = sqlx::query_as("SELECT (SELECT platform FROM accounts LIMIT 1), platform, data ? 'platform' FROM usage_records WHERE id = 'legacy-platform-migration'")
+            .fetch_one(store.pool()).await.unwrap();
+        assert_eq!(
+            platforms,
+            ("claude".to_string(), "claude".to_string(), false)
+        );
+        assert_eq!(platform_requests(&store).await, (0, 0));
+        assert!(
+            sqlx::query("UPDATE accounts SET platform = 'unknown'")
+                .execute(store.pool())
+                .await
+                .is_err()
+        );
+        let records = usage.query(UsageRecordQuery::default()).await.unwrap();
+        assert_eq!(records.records[0].platform.as_str(), "claude");
+        let index_exists: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'usage_records_platform_created_at_idx')")
+            .fetch_one(store.pool()).await.unwrap();
+        assert!(index_exists);
+        store
+            .verify_required_schema_compatibility(false)
+            .await
+            .unwrap();
+        store.drop_test_schema().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn legacy_platform_rollups_do_not_subtract_new_rows_during_update_reset_or_cleanup() {
+        let Some(store) = store().await else { return };
+        let usage = PostgresUsageStore::new(store.clone());
+        let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+        let old_time = now - ChronoDuration::minutes(20);
+        legacy_record(&store, &record("legacy-delete", old_time)).await;
+        legacy_record(&store, &record("legacy-update", old_time)).await;
+        usage
+            .record_batch(vec![record("new-keep", now)])
+            .await
+            .unwrap();
+        assert_eq!(platform_requests(&store).await, (1, 1));
+        usage
+            .reset_usage_rollups_from_active_records()
+            .await
+            .unwrap();
+        usage.rebuild_usage_route_dimensions().await.unwrap();
+        usage.backfill_usage_overview_totals().await.unwrap();
+        assert_eq!(platform_requests(&store).await, (1, 1));
+        usage
+            .record_batch(vec![record("legacy-update", now)])
+            .await
+            .unwrap();
+        assert_eq!(platform_requests(&store).await, (2, 2));
+        usage
+            .record_batch(vec![record("new-keep", now)])
+            .await
+            .unwrap();
+        assert_eq!(platform_requests(&store).await, (2, 2));
+        let cutoff = now - ChronoDuration::minutes(10);
+        assert_eq!(
+            usage
+                .soft_delete_cleanup_batch(cutoff, 100)
+                .await
+                .unwrap()
+                .processed_rows,
+            1
+        );
+        assert_eq!(platform_requests(&store).await, (2, 2));
+        assert_eq!(
+            usage
+                .hard_delete_cleanup_batch(cutoff, 100)
+                .await
+                .unwrap()
+                .processed_rows,
+            0
+        );
+        assert_eq!(platform_requests(&store).await, (2, 2));
+        let future = now + ChronoDuration::minutes(1);
+        assert_eq!(
+            usage
+                .hard_delete_cleanup_batch(future, 100)
+                .await
+                .unwrap()
+                .processed_rows,
+            3
+        );
+        assert_eq!(platform_requests(&store).await, (0, 0));
+        store.drop_test_schema().await.unwrap();
+    }
+}

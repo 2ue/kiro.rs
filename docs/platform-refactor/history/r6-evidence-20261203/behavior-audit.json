@@ -1,0 +1,181 @@
+{
+  "constructors": [
+    {
+      "file": "src/storage/usage_demo_seed.rs",
+      "line": 218,
+      "type": "UsageRecord",
+      "platform_field_present": true,
+      "field": "platform: crate::common::contracts::platform::Platform::Claude"
+    },
+    {
+      "file": "src/dispatch/record.rs",
+      "line": 867,
+      "type": "UsageRecord",
+      "platform_field_present": true,
+      "field": "platform: route.ctx.facts.platform"
+    },
+    {
+      "file": "src/admin/service.rs",
+      "line": 4839,
+      "type": "Account",
+      "platform_field_present": true,
+      "field": "platform: crate::common::contracts::platform::Platform::Claude"
+    },
+    {
+      "file": "src/dispatch/tests.rs",
+      "line": 1370,
+      "type": "Account",
+      "platform_field_present": true,
+      "field": "platform: crate::common::contracts::platform::Platform::Claude"
+    },
+    {
+      "file": "src/accounts/mod.rs",
+      "line": 417,
+      "type": "AccountEligibility",
+      "platform_field_present": true,
+      "field": "platform: pool.platform"
+    },
+    {
+      "file": "src/storage/postgres/mod.rs",
+      "line": 1232,
+      "type": "UsageRecord",
+      "platform_field_present": true,
+      "field": "platform: crate::common::contracts::platform::Platform::Claude"
+    },
+    {
+      "file": "src/storage/postgres/mod.rs",
+      "line": 4641,
+      "type": "UsageRecord",
+      "platform_field_present": true,
+      "field": "platform: crate::common::contracts::platform::Platform::Claude"
+    },
+    {
+      "file": "src/storage/postgres/accounts.rs",
+      "line": 773,
+      "type": "AccountEligibility",
+      "platform_field_present": true,
+      "field": "platform"
+    },
+    {
+      "file": "src/storage/postgres/accounts.rs",
+      "line": 1034,
+      "type": "Account",
+      "platform_field_present": true,
+      "field": "platform"
+    },
+    {
+      "file": "src/usage/record.rs",
+      "line": 483,
+      "type": "UsageRecord",
+      "platform_field_present": true,
+      "field": "platform"
+    },
+    {
+      "file": "src/usage/mod.rs",
+      "line": 275,
+      "type": "UsageRecord",
+      "platform_field_present": true,
+      "field": "platform: crate::common::contracts::platform::Platform::Claude"
+    }
+  ],
+  "record_origins": {
+    "dispatch": "route.ctx.facts.platform",
+    "rejections": "registry adapter.platform -> middleware state -> attribution -> explicit usage builder",
+    "demo_seed": "explicit Claude; isolated demo path"
+  },
+  "pg_record_json_reads": [
+    {
+      "file": "src/storage/postgres/usage_write.rs",
+      "line": 55,
+      "strict_sql_platform_override": true,
+      "original_json_presence_saved": true
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "line": 535,
+      "strict_sql_platform_override": true,
+      "original_json_presence_saved": true
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "line": 675,
+      "strict_sql_platform_override": true,
+      "original_json_presence_saved": true
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 663,
+      "strict_sql_platform_override": true,
+      "original_json_presence_saved": true
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 716,
+      "strict_sql_platform_override": true,
+      "original_json_presence_saved": true
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 1928,
+      "strict_sql_platform_override": true,
+      "original_json_presence_saved": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "line": 782,
+      "strict_sql_platform_override": true,
+      "original_json_presence_saved": true
+    }
+  ],
+  "historical_provenance_sites": 6,
+  "pg_implementation_exact_reviewed_candidate": true,
+  "pg_candidate_patch_sha256": "1ab762bd3441d0c1d759a7fbb15e812568d67c185eef8f2b17300de81d36ffb6",
+  "old_versioned_sql_hashes_unchanged": [
+    {
+      "name": "USAGE_LEGACY_COST_FIELD_BACKFILL_SQL",
+      "sha256": "9b72253cd1628ae256e0876dcd70b14d931af5847c69d24f13065acdfd690d6c"
+    },
+    {
+      "name": "ACCOUNT_DEFAULT_MODEL_MAPPING_PASSTHROUGH_SQL",
+      "sha256": "b65210b9d5d62bb8a42e8795c46522c5568dfdb995c4b720979f982a1737002c"
+    },
+    {
+      "name": "USAGE_CLEANUP_BATCH_SIZE_LIMIT_SQL",
+      "sha256": "6dadce4d8757ece37e548365dcd669f27677689894f441e595a755dd7fc9b22b"
+    },
+    {
+      "name": "USAGE_CLEANUP_BATCH_SIZE_LIMIT_V2_SQL",
+      "sha256": "c9b0e961f581519c7961086cca41f76bd239d9b8b2612dbdd44cf6875233ed87"
+    },
+    {
+      "name": "USAGE_CLEANUP_SEMANTICS_SQL",
+      "sha256": "b7d31824cd205966d48f73a66c733d3ffe8fc6b8542d32aefc73917247e448ea"
+    },
+    {
+      "name": "USAGE_ROLLUP_HOUR_BUCKET_COMPRESSION_SQL",
+      "sha256": "b61d8db03fed7ff9947c59aef2ec795035296b98ef8e39f1a70a22bf161e6f34"
+    },
+    {
+      "name": "USAGE_ROLLUP_HOUR_BUCKET_COMPRESSION_V2_SQL",
+      "sha256": "d3d5c9bf9e52cf07246a92e4647beab109ae1e27c7af0e176efcf976048dd8d5"
+    },
+    {
+      "name": "USAGE_ROLLUP_HOUR_BUCKET_COMPRESSION_V3_SQL",
+      "sha256": "1e6f9283701decd3d134908bab0ec09358a1c1fbc82c525be2e772f9a6a1c340"
+    }
+  ],
+  "maintenance_paths": {
+    "connect_checks_required_platform_columns_before_commands": true,
+    "connect_usage_checks_required_columns": true,
+    "usage_indexes_runs_migrate_before_concurrent_index": true,
+    "overview_and_route_backfills_run_migrate": true,
+    "other_maintenance_commands_require_already_compatible_or_auto_migrated_store": true,
+    "schema_new_version_before_index": true
+  },
+  "account_bind_count": 31,
+  "usage_bind_count": 30,
+  "production_constructor_missing_platform": [],
+  "no_r7_filters_or_new_platform_variants": true,
+  "needed_R6_code_gaps_found": [],
+  "remaining_acceptance_gap": "production schema copy source not provided; dedicated random test schema does not satisfy copied production schema gate"
+}

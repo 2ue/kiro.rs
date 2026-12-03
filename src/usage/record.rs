@@ -301,6 +301,8 @@ pub struct UsagePublicError {
 #[serde(rename_all = "camelCase")]
 pub struct UsageRecord {
     #[serde(default)]
+    pub platform: crate::common::contracts::platform::Platform,
+    #[serde(default)]
     pub account_cost_usd: f64,
     pub id: String,
     pub created_at: String,
@@ -439,6 +441,7 @@ pub(crate) fn sampled_request_rejection_usage_record(
     observed_count: u64,
 ) -> UsageRecord {
     sampled_request_rejection_usage_record_with_metadata_and_context(
+        crate::common::contracts::platform::Platform::Claude,
         request_id,
         endpoint,
         request_api_key_id,
@@ -453,6 +456,7 @@ pub(crate) fn sampled_request_rejection_usage_record(
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sampled_request_rejection_usage_record_with_metadata_and_context(
+    platform: crate::common::contracts::platform::Platform,
     request_id: &str,
     endpoint: &str,
     request_api_key_id: Option<String>,
@@ -477,6 +481,7 @@ pub(crate) fn sampled_request_rejection_usage_record_with_metadata_and_context(
     let request_context = request_context.unwrap_or_default();
 
     UsageRecord {
+        platform,
         account_cost_usd: 0.0,
         id: request_id.to_string(),
         created_at: Utc::now().to_rfc3339(),

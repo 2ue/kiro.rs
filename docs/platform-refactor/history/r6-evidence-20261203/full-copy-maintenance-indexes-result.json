@@ -1,0 +1,6 @@
+{
+  "exit": 0,
+  "seconds": 3.625238875,
+  "snapshot_identical_to_after_2": true,
+  "scope": "maintenance usage-indexes re-creates missing platform index; small table startup-safe branch, not evidence for production size or concurrent execution"
+}

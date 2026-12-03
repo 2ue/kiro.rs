@@ -503,7 +503,7 @@ impl PostgresUsageStore {
             let victim_rows = sqlx::query(
                 r#"
                 WITH victims AS (
-                    SELECT id, data, rollup_active
+                    SELECT id, platform, data, rollup_active
                     FROM usage_records
                     WHERE deleted_at IS NULL
                       AND created_at < $1
@@ -517,7 +517,7 @@ impl PostgresUsageStore {
                     updated_at = now()
                 FROM victims AS v
                 WHERE u.id = v.id
-                RETURNING v.data, v.rollup_active
+                RETURNING v.platform, v.data, v.rollup_active
                 "#,
             )
             .bind(cutoff)
@@ -531,9 +531,12 @@ impl PostgresUsageStore {
                 for row in victim_rows {
                     if row.try_get::<bool, _>("rollup_active")? {
                         let value: serde_json::Value = row.try_get("data")?;
+                        let include_platform = value.get("platform").is_some();
                         let mut record: UsageRecord = serde_json::from_value(value)?;
+                        record.platform =
+                            serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
                         apply_usage_record_legacy_cost_compatibility(&mut record);
-                        rollups.add_record(&record, -1);
+                        rollups.add_record_with_platform(&record, -1, include_platform);
                     }
                 }
                 rollups.apply(&mut tx).await?;
@@ -642,7 +645,7 @@ impl PostgresUsageStore {
             let victim_rows = sqlx::query(
                 r#"
                 WITH victims AS (
-                    SELECT id, data, rollup_active
+                    SELECT id, platform, data, rollup_active
                     FROM usage_records
                     WHERE (
                         (deleted_at IS NULL AND created_at < $1)
@@ -655,7 +658,7 @@ impl PostgresUsageStore {
                 DELETE FROM usage_records AS u
                 USING victims AS v
                 WHERE u.id = v.id
-                RETURNING v.data, v.rollup_active
+                RETURNING v.platform, v.data, v.rollup_active
                 "#,
             )
             .bind(cutoff)
@@ -668,9 +671,12 @@ impl PostgresUsageStore {
                 for row in victim_rows {
                     if row.try_get::<bool, _>("rollup_active")? {
                         let value: serde_json::Value = row.try_get("data")?;
+                        let include_platform = value.get("platform").is_some();
                         let mut record: UsageRecord = serde_json::from_value(value)?;
+                        record.platform =
+                            serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
                         apply_usage_record_legacy_cost_compatibility(&mut record);
-                        rollups.add_record(&record, -1);
+                        rollups.add_record_with_platform(&record, -1, include_platform);
                     }
                 }
                 rollups.apply(&mut tx).await?;

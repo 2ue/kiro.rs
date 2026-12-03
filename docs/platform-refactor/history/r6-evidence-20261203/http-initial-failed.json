@@ -1,0 +1,31 @@
+{
+  "base_url": "http://127.0.0.1:39186",
+  "checks": [
+    {
+      "check": "management Create/Update ignore platform",
+      "passed": true
+    },
+    {
+      "check": "full package dry run",
+      "passed": true,
+      "unchanged": 8
+    },
+    {
+      "check": "full package apply",
+      "passed": true,
+      "unchanged": 8
+    }
+  ],
+  "status": "failed",
+  "error": "full-package-roundtrip: export data changed",
+  "retained_fixture_id": 103,
+  "artifact_hashes": {
+    "01-created-account.json": "132dbcd1e6e3cf512ad1995f9e717a4b9132eebbfabee5b7f9ad45ba9eccad31",
+    "05-applied.json": "e8de65f8d0744f23543a66f341aede5a458fdb33255642b5204caa862ec5bdf1",
+    "02-updated-account.json": "61a8edd886792260bc10b0694177821b8c7d5615336a6dce2d51c04d44b17c80",
+    "03-before.json": "fc412225c1c161ee038bc884c0ec296d9446c707b15658fa64b82529b1a1c089",
+    "04-dry-run.json": "d24d186f1e586c06f2e8f60a8827cfe25abddea7436ee4943a6bb8e74311cdf3",
+    "00-original.json": "60cd19258964a27cb3a849f7d7eeea9c92df2a850f8b1b9acc08438687071a75",
+    "06-after.json": "7deccbc06e967adc0cad47be8b25f6b5e8ab1ac83ff7d76aa16f2e4cf5844476"
+  }
+}

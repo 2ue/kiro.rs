@@ -1,0 +1,78 @@
+{
+  "elapsed_seconds": 2.9564837079999995,
+  "samples": [
+    {
+      "monotonic": 6.112492791,
+      "modes": [],
+      "total": 0,
+      "not_granted": 0
+    },
+    {
+      "monotonic": 6.719191166,
+      "modes": [],
+      "total": 0,
+      "not_granted": 0
+    },
+    {
+      "monotonic": 7.021594208,
+      "modes": [
+        "AccessShareLock",
+        "ExclusiveLock"
+      ],
+      "total": 3,
+      "not_granted": 0
+    },
+    {
+      "monotonic": 7.302647625,
+      "modes": [
+        "AccessExclusiveLock",
+        "AccessShareLock",
+        "ExclusiveLock"
+      ],
+      "total": 6,
+      "not_granted": 0
+    },
+    {
+      "monotonic": 7.724944833,
+      "modes": [
+        "AccessExclusiveLock",
+        "AccessShareLock",
+        "ExclusiveLock",
+        "ShareLock"
+      ],
+      "total": 9,
+      "not_granted": 0
+    },
+    {
+      "monotonic": 8.052497583,
+      "modes": [
+        "AccessExclusiveLock",
+        "AccessShareLock",
+        "ExclusiveLock",
+        "ShareLock"
+      ],
+      "total": 16,
+      "not_granted": 0
+    },
+    {
+      "monotonic": 8.366930833,
+      "modes": [
+        "AccessExclusiveLock",
+        "AccessShareLock",
+        "ExclusiveLock",
+        "RowExclusiveLock",
+        "ShareLock"
+      ],
+      "total": 31,
+      "not_granted": 0
+    },
+    {
+      "monotonic": 8.609168416,
+      "modes": [],
+      "total": 0,
+      "not_granted": 0
+    }
+  ],
+  "poll_interval_seconds": 0.1,
+  "scope": "small synthetic fixture; observational sampling cannot establish lock upper bounds"
+}

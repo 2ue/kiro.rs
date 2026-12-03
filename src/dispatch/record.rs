@@ -865,6 +865,7 @@ impl AccountManager {
             .find_map(|attempt| attempt.outbound_model.clone());
         let latency_trace = external_usage_latency_trace(route);
         route.services.recorder.record(UsageRecord {
+            platform: route.ctx.facts.platform,
             account_cost_usd: if status == UsageRecordStatus::Success {
                 billing
                     .as_ref()

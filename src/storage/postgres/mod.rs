@@ -1,5 +1,6 @@
 //! PostgreSQL 存储（原 `storage/postgres.rs`，按 docs/platform-refactor/03-模块设计.md 第 10 节拆分）。
 
+use crate::common::contracts::platform::Platform;
 use crate::common::upstream_usage::RawUsageSource;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -1229,6 +1230,7 @@ mod tests {
 
     fn usage_record(id: &str, cache_read: i32) -> UsageRecord {
         UsageRecord {
+            platform: crate::common::contracts::platform::Platform::Claude,
             account_cost_usd: 0.0,
             id: id.to_string(),
             created_at: Utc::now().to_rfc3339(),
@@ -4637,6 +4639,7 @@ mod tests {
         };
         let profit_usd = uplifted_cost_usd - raw_cost_usd;
         UsageRecord {
+            platform: crate::common::contracts::platform::Platform::Claude,
             account_cost_usd: 0.0,
             id: id.to_string(),
             created_at: Utc::now().to_rfc3339(),

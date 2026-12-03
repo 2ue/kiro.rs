@@ -1,0 +1,2051 @@
+{
+  "tables": {
+    "account_quality_samples": {
+      "rows": 1,
+      "sha256": "9e1139a82a90ba194ad6664889118ba2706c7781055f148a89d8223179b5f62c"
+    },
+    "accounts": {
+      "rows": 6,
+      "sha256": "33f24fb612e402aa1209cff32a3cfab5b39c2272eb36cfea0a321a9d8ece764d"
+    },
+    "admin_audit_logs": {
+      "rows": 2,
+      "sha256": "5bc633e0b4e2a8d1287d8e50ec88d1dbe1c16ab93115c08716442d4f1ffd1ceb"
+    },
+    "model_capabilities": {
+      "rows": 1,
+      "sha256": "263bc27b37b9519dbb041bc9043c545600e17028b86b2395b6275302726e6b7e"
+    },
+    "model_capabilities_sync_status": {
+      "rows": 1,
+      "sha256": "0c188289db6ed25f010837f2f02305845e009bc07de7030a35e008f35bdd7bc9"
+    },
+    "model_pricing": {
+      "rows": 1,
+      "sha256": "1fc9171f2d533bd80e7fc00853852bdd83d2a62f41211c73644ad50c326338ae"
+    },
+    "model_pricing_sync_status": {
+      "rows": 1,
+      "sha256": "fd2b4e039aeb69a595d802ec35353c476b0b2e15afc88fa11944c562950c7155"
+    },
+    "route_scenarios": {
+      "rows": 1,
+      "sha256": "0717855d5a5e19c79d230164da2b2d87685f68e9bdb4d4577c1e15ad938e4148"
+    },
+    "runtime_config": {
+      "rows": 2,
+      "sha256": "14c21025f970d3fdda9b782057d0e595da2f4ecd0060f31aa607e3b7544523c7"
+    },
+    "schema_migrations": {
+      "rows": 6,
+      "sha256": "51e5f409883edfcbaddcf7aa64c6e2ffb1ac3f6c2d6ace4842d6c9a687116e2f"
+    },
+    "usage_cache_read_rollup_time_buckets": {
+      "rows": 1,
+      "sha256": "992c46aff6c2af7aac4e6fe68c2d40ce2a818f2dc57bb6c7763aa11bc74e7cff"
+    },
+    "usage_cache_read_totals": {
+      "rows": 1,
+      "sha256": "a9a98eeba9dacfcc0c8b9347fc9f08576276eaaaa6585d8b0857a113e0984514"
+    },
+    "usage_cleanup_jobs": {
+      "rows": 3,
+      "sha256": "55c583cf49063aec7ce2dbe9d7b80315baaa630e518d5b62e6b2ea6d71271425"
+    },
+    "usage_cleanup_watermarks": {
+      "rows": 1,
+      "sha256": "6bf1e8e9d0eaec009a8714809c17616b49386bf10c3238e7e6e07c4cb82a134c"
+    },
+    "usage_duration_rollup_time_buckets": {
+      "rows": 1,
+      "sha256": "55f41e3f693a9fd0c1b84a069f45ac447c8bb6d986ff9c32a1aab29805672ba5"
+    },
+    "usage_records": {
+      "rows": 12,
+      "sha256": "3fcb79a6cf5b2b65ce4eebe0cc0f24f7c233a92d5d397c31a2a5acf4ec209cf3"
+    },
+    "usage_rollup_time_buckets": {
+      "rows": 5,
+      "sha256": "bdea0a07041927ad505913ed2d2611c1157fbce91604025a458ca907e3773582"
+    },
+    "usage_rollup_totals": {
+      "rows": 5,
+      "sha256": "bf700d914c1ad6c6e63a677b5f1662b78275d2d76ad07f2957a4699df1e3a535"
+    }
+  },
+  "meta": {
+    "columns": [
+      {
+        "name": "account_id",
+        "type": "bigint",
+        "table": "account_quality_samples",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "sampled_at",
+        "type": "timestamp with time zone",
+        "table": "account_quality_samples",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "recent_error_rate",
+        "type": "double precision",
+        "table": "account_quality_samples",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "ttft_ewma_ms",
+        "type": "double precision",
+        "table": "account_quality_samples",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "latency_ewma_ms",
+        "type": "double precision",
+        "table": "account_quality_samples",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "sample_count",
+        "type": "bigint",
+        "table": "account_quality_samples",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "tags",
+        "type": "ARRAY",
+        "table": "accounts",
+        "default": "'{}'::text[]",
+        "nullable": "NO"
+      },
+      {
+        "name": "proxy_url",
+        "type": "text",
+        "table": "accounts",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "cost_multiplier",
+        "type": "double precision",
+        "table": "accounts",
+        "default": "1",
+        "nullable": "NO"
+      },
+      {
+        "name": "overrides",
+        "type": "jsonb",
+        "table": "accounts",
+        "default": "'{}'::jsonb",
+        "nullable": "NO"
+      },
+      {
+        "name": "id",
+        "type": "bigint",
+        "table": "accounts",
+        "default": "nextval('accounts_id_seq'::regclass)",
+        "nullable": "NO"
+      },
+      {
+        "name": "revision",
+        "type": "bigint",
+        "table": "accounts",
+        "default": "1",
+        "nullable": "NO"
+      },
+      {
+        "name": "name",
+        "type": "text",
+        "table": "accounts",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "base_url",
+        "type": "text",
+        "table": "accounts",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "api_key",
+        "type": "text",
+        "table": "accounts",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "auth_type",
+        "type": "text",
+        "table": "accounts",
+        "default": "'bearer'::text",
+        "nullable": "NO"
+      },
+      {
+        "name": "enabled",
+        "type": "boolean",
+        "table": "accounts",
+        "default": "true",
+        "nullable": "NO"
+      },
+      {
+        "name": "priority",
+        "type": "integer",
+        "table": "accounts",
+        "default": "100",
+        "nullable": "NO"
+      },
+      {
+        "name": "max_concurrent_requests",
+        "type": "integer",
+        "table": "accounts",
+        "default": "10",
+        "nullable": "NO"
+      },
+      {
+        "name": "usage_projection_mode",
+        "type": "text",
+        "table": "accounts",
+        "default": "'current_path_policy'::text",
+        "nullable": "NO"
+      },
+      {
+        "name": "stream_response_mode",
+        "type": "text",
+        "table": "accounts",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "raw_usage_source",
+        "type": "text",
+        "table": "accounts",
+        "default": "'legacy_max'::text",
+        "nullable": "NO"
+      },
+      {
+        "name": "skip_non_stream_usage_projection",
+        "type": "boolean",
+        "table": "accounts",
+        "default": "false",
+        "nullable": "NO"
+      },
+      {
+        "name": "auto_disable_policy",
+        "type": "text",
+        "table": "accounts",
+        "default": "'inherit'::text",
+        "nullable": "NO"
+      },
+      {
+        "name": "pre_output_stream_retry_mode",
+        "type": "text",
+        "table": "accounts",
+        "default": "'inherit'::text",
+        "nullable": "NO"
+      },
+      {
+        "name": "header_profile",
+        "type": "text",
+        "table": "accounts",
+        "default": "'generic'::text",
+        "nullable": "NO"
+      },
+      {
+        "name": "append_beta_query",
+        "type": "boolean",
+        "table": "accounts",
+        "default": "false",
+        "nullable": "NO"
+      },
+      {
+        "name": "header_overrides",
+        "type": "jsonb",
+        "table": "accounts",
+        "default": "'{}'::jsonb",
+        "nullable": "NO"
+      },
+      {
+        "name": "wire_profile",
+        "type": "text",
+        "table": "accounts",
+        "default": "'default'::text",
+        "nullable": "NO"
+      },
+      {
+        "name": "tls_profile",
+        "type": "text",
+        "table": "accounts",
+        "default": "'default'::text",
+        "nullable": "NO"
+      },
+      {
+        "name": "auto_disabled",
+        "type": "boolean",
+        "table": "accounts",
+        "default": "false",
+        "nullable": "NO"
+      },
+      {
+        "name": "auto_disabled_reason",
+        "type": "text",
+        "table": "accounts",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "auto_disabled_at",
+        "type": "timestamp with time zone",
+        "table": "accounts",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "auto_disabled_until",
+        "type": "timestamp with time zone",
+        "table": "accounts",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "auto_disabled_last_error",
+        "type": "text",
+        "table": "accounts",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "normalize_model_version_dots",
+        "type": "boolean",
+        "table": "accounts",
+        "default": "false",
+        "nullable": "NO"
+      },
+      {
+        "name": "model_mapping_mode",
+        "type": "text",
+        "table": "accounts",
+        "default": "'passthrough_mapping'::text",
+        "nullable": "NO"
+      },
+      {
+        "name": "model_mapping_require_match",
+        "type": "boolean",
+        "table": "accounts",
+        "default": "false",
+        "nullable": "NO"
+      },
+      {
+        "name": "model_mapping_rules",
+        "type": "jsonb",
+        "table": "accounts",
+        "default": "'[]'::jsonb",
+        "nullable": "NO"
+      },
+      {
+        "name": "model_filter_mode",
+        "type": "text",
+        "table": "accounts",
+        "default": "'allowlist'::text",
+        "nullable": "NO"
+      },
+      {
+        "name": "supported_models",
+        "type": "jsonb",
+        "table": "accounts",
+        "default": "'[]'::jsonb",
+        "nullable": "NO"
+      },
+      {
+        "name": "route_mode",
+        "type": "text",
+        "table": "accounts",
+        "default": "'allow_all'::text",
+        "nullable": "NO"
+      },
+      {
+        "name": "route_rules",
+        "type": "jsonb",
+        "table": "accounts",
+        "default": "'[]'::jsonb",
+        "nullable": "NO"
+      },
+      {
+        "name": "notes",
+        "type": "text",
+        "table": "accounts",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "table": "accounts",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "accounts",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "deleted_at",
+        "type": "timestamp with time zone",
+        "table": "accounts",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "id",
+        "type": "bigint",
+        "table": "admin_audit_logs",
+        "default": "nextval('admin_audit_logs_id_seq'::regclass)",
+        "nullable": "NO"
+      },
+      {
+        "name": "actor",
+        "type": "text",
+        "table": "admin_audit_logs",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "action",
+        "type": "text",
+        "table": "admin_audit_logs",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "object_type",
+        "type": "text",
+        "table": "admin_audit_logs",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "object_id",
+        "type": "text",
+        "table": "admin_audit_logs",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "success",
+        "type": "boolean",
+        "table": "admin_audit_logs",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "error_message",
+        "type": "text",
+        "table": "admin_audit_logs",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "detail",
+        "type": "jsonb",
+        "table": "admin_audit_logs",
+        "default": "'{}'::jsonb",
+        "nullable": "NO"
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "table": "admin_audit_logs",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "listed",
+        "type": "boolean",
+        "table": "model_capabilities",
+        "default": "true",
+        "nullable": "NO"
+      },
+      {
+        "name": "model",
+        "type": "text",
+        "table": "model_capabilities",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "display_name",
+        "type": "text",
+        "table": "model_capabilities",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "description",
+        "type": "text",
+        "table": "model_capabilities",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "max_input_tokens",
+        "type": "integer",
+        "table": "model_capabilities",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "max_output_tokens",
+        "type": "integer",
+        "table": "model_capabilities",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "supports_prompt_caching",
+        "type": "boolean",
+        "table": "model_capabilities",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "supported_input_types",
+        "type": "ARRAY",
+        "table": "model_capabilities",
+        "default": "'{}'::text[]",
+        "nullable": "NO"
+      },
+      {
+        "name": "source",
+        "type": "text",
+        "table": "model_capabilities",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "last_synced_at",
+        "type": "text",
+        "table": "model_capabilities",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "last_error",
+        "type": "text",
+        "table": "model_capabilities",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "model_capabilities",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "id",
+        "type": "text",
+        "table": "model_capabilities_sync_status",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "source",
+        "type": "text",
+        "table": "model_capabilities_sync_status",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "last_synced_at",
+        "type": "text",
+        "table": "model_capabilities_sync_status",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "last_error",
+        "type": "text",
+        "table": "model_capabilities_sync_status",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "model_count",
+        "type": "integer",
+        "table": "model_capabilities_sync_status",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "model_capabilities_sync_status",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "model",
+        "type": "text",
+        "table": "model_pricing",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "input_cost_per_token",
+        "type": "double precision",
+        "table": "model_pricing",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "output_cost_per_token",
+        "type": "double precision",
+        "table": "model_pricing",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "cache_creation_input_token_cost",
+        "type": "double precision",
+        "table": "model_pricing",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "cache_read_input_token_cost",
+        "type": "double precision",
+        "table": "model_pricing",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "source",
+        "type": "text",
+        "table": "model_pricing",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "source_url",
+        "type": "text",
+        "table": "model_pricing",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "last_synced_at",
+        "type": "text",
+        "table": "model_pricing",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "last_error",
+        "type": "text",
+        "table": "model_pricing",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "model_pricing",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "cache_creation_1h_input_token_cost",
+        "type": "double precision",
+        "table": "model_pricing",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "id",
+        "type": "text",
+        "table": "model_pricing_sync_status",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "source",
+        "type": "text",
+        "table": "model_pricing_sync_status",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "source_url",
+        "type": "text",
+        "table": "model_pricing_sync_status",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "last_synced_at",
+        "type": "text",
+        "table": "model_pricing_sync_status",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "last_error",
+        "type": "text",
+        "table": "model_pricing_sync_status",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "model_count",
+        "type": "integer",
+        "table": "model_pricing_sync_status",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "model_pricing_sync_status",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "id",
+        "type": "bigint",
+        "table": "route_scenarios",
+        "default": "nextval('route_scenarios_id_seq'::regclass)",
+        "nullable": "NO"
+      },
+      {
+        "name": "name",
+        "type": "text",
+        "table": "route_scenarios",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "description",
+        "type": "text",
+        "table": "route_scenarios",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "content",
+        "type": "jsonb",
+        "table": "route_scenarios",
+        "default": "'{}'::jsonb",
+        "nullable": "NO"
+      },
+      {
+        "name": "revision",
+        "type": "bigint",
+        "table": "route_scenarios",
+        "default": "1",
+        "nullable": "NO"
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "table": "route_scenarios",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "route_scenarios",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "id",
+        "type": "text",
+        "table": "runtime_config",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "config",
+        "type": "jsonb",
+        "table": "runtime_config",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "version",
+        "type": "bigint",
+        "table": "runtime_config",
+        "default": "1",
+        "nullable": "NO"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "runtime_config",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "version",
+        "type": "text",
+        "table": "schema_migrations",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "checksum",
+        "type": "text",
+        "table": "schema_migrations",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "applied_at",
+        "type": "timestamp with time zone",
+        "table": "schema_migrations",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "bucket_start",
+        "type": "timestamp with time zone",
+        "table": "usage_cache_read_rollup_time_buckets",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "cache_read_input_tokens",
+        "type": "integer",
+        "table": "usage_cache_read_rollup_time_buckets",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "requests",
+        "type": "bigint",
+        "table": "usage_cache_read_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "usage_cache_read_rollup_time_buckets",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "cache_read_input_tokens",
+        "type": "integer",
+        "table": "usage_cache_read_totals",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "requests",
+        "type": "bigint",
+        "table": "usage_cache_read_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "usage_cache_read_totals",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "job_id",
+        "type": "text",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "mode",
+        "type": "text",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "include_summary",
+        "type": "boolean",
+        "table": "usage_cleanup_jobs",
+        "default": "false",
+        "nullable": "NO"
+      },
+      {
+        "name": "cutoff_at",
+        "type": "timestamp with time zone",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "batch_size",
+        "type": "integer",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "max_batches",
+        "type": "integer",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "max_rows",
+        "type": "bigint",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "pause_ms_between_batches",
+        "type": "bigint",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "status",
+        "type": "text",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "phase",
+        "type": "text",
+        "table": "usage_cleanup_jobs",
+        "default": "'postgres'::text",
+        "nullable": "NO"
+      },
+      {
+        "name": "matched_rows",
+        "type": "bigint",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "remaining_rows",
+        "type": "bigint",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "processed_rows",
+        "type": "bigint",
+        "table": "usage_cleanup_jobs",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "last_batch_rows",
+        "type": "bigint",
+        "table": "usage_cleanup_jobs",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "batches",
+        "type": "integer",
+        "table": "usage_cleanup_jobs",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "cancel_requested",
+        "type": "boolean",
+        "table": "usage_cleanup_jobs",
+        "default": "false",
+        "nullable": "NO"
+      },
+      {
+        "name": "stop_reason",
+        "type": "text",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "last_error",
+        "type": "text",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "redis_deleted_keys",
+        "type": "bigint",
+        "table": "usage_cleanup_jobs",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "redis_delete_commands",
+        "type": "bigint",
+        "table": "usage_cleanup_jobs",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "redis_max_command_keys",
+        "type": "integer",
+        "table": "usage_cleanup_jobs",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "redis_scan_passes",
+        "type": "integer",
+        "table": "usage_cleanup_jobs",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "redis_used_del_fallback",
+        "type": "boolean",
+        "table": "usage_cleanup_jobs",
+        "default": "false",
+        "nullable": "NO"
+      },
+      {
+        "name": "redis_pass_limit_reached",
+        "type": "boolean",
+        "table": "usage_cleanup_jobs",
+        "default": "false",
+        "nullable": "NO"
+      },
+      {
+        "name": "lease_owner",
+        "type": "text",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "lease_until",
+        "type": "timestamp with time zone",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "started_at",
+        "type": "timestamp with time zone",
+        "table": "usage_cleanup_jobs",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "usage_cleanup_jobs",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "finished_at",
+        "type": "timestamp with time zone",
+        "table": "usage_cleanup_jobs",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "scope",
+        "type": "text",
+        "table": "usage_cleanup_watermarks",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "cutoff_at",
+        "type": "timestamp with time zone",
+        "table": "usage_cleanup_watermarks",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "usage_cleanup_watermarks",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "bucket_start",
+        "type": "timestamp with time zone",
+        "table": "usage_duration_rollup_time_buckets",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "duration_ms",
+        "type": "integer",
+        "table": "usage_duration_rollup_time_buckets",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "requests",
+        "type": "bigint",
+        "table": "usage_duration_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "usage_duration_rollup_time_buckets",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "id",
+        "type": "text",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "created_at",
+        "type": "timestamp with time zone",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "endpoint",
+        "type": "text",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "stream",
+        "type": "boolean",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "model",
+        "type": "text",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "conversation_id",
+        "type": "text",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "account_id",
+        "type": "bigint",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "account_label",
+        "type": "text",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "status",
+        "type": "text",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "usage_source",
+        "type": "text",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "total_input_tokens",
+        "type": "integer",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "compat_input_tokens",
+        "type": "integer",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "billable_input_tokens",
+        "type": "integer",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "output_tokens",
+        "type": "integer",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "cache_read_input_tokens",
+        "type": "integer",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "cache_creation_input_tokens",
+        "type": "integer",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "cache_creation_5m_input_tokens",
+        "type": "integer",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "cache_creation_1h_input_tokens",
+        "type": "integer",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "estimated_cost_usd",
+        "type": "double precision",
+        "table": "usage_records",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "original_cost_usd",
+        "type": "double precision",
+        "table": "usage_records",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_cost_usd",
+        "type": "double precision",
+        "table": "usage_records",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "pricing_available",
+        "type": "boolean",
+        "table": "usage_records",
+        "default": "false",
+        "nullable": "NO"
+      },
+      {
+        "name": "pricing_model",
+        "type": "text",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "duration_ms",
+        "type": "bigint",
+        "table": "usage_records",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "simulated",
+        "type": "boolean",
+        "table": "usage_records",
+        "default": "false",
+        "nullable": "NO"
+      },
+      {
+        "name": "error_type",
+        "type": "text",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "error_message",
+        "type": "text",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "error_detail",
+        "type": "text",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "data",
+        "type": "jsonb",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "deleted_at",
+        "type": "timestamp with time zone",
+        "table": "usage_records",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "rollup_active",
+        "type": "boolean",
+        "table": "usage_records",
+        "default": "true",
+        "nullable": "NO"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "usage_records",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "bucket_start",
+        "type": "timestamp with time zone",
+        "table": "usage_rollup_time_buckets",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "dimension",
+        "type": "text",
+        "table": "usage_rollup_time_buckets",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "dimension_key",
+        "type": "text",
+        "table": "usage_rollup_time_buckets",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "dimension_label",
+        "type": "text",
+        "table": "usage_rollup_time_buckets",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "requests",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "success_requests",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "error_requests",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "stream_requests",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "non_stream_requests",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "priced_requests",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "unpriced_requests",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "local_prompt_cache_requests",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "simulated_requests",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "upstream_metadata_requests",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "total_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "billable_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "total_compat_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "total_output_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "total_cache_read_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "total_cache_creation_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "local_prompt_cache_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "local_prompt_cache_read_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "local_prompt_cache_creation_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "total_estimated_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "total_original_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_requests",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_priced_requests",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_unpriced_requests",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_cost_floor_applied_requests",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_raw_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_shaped_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_uplifted_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_profit_usd",
+        "type": "double precision",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_reported_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_billable_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_cost_floor_delta_usd",
+        "type": "double precision",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "duration_ms_sum",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "duration_ms_count",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "duration_ms_max",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_raw_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_time_buckets",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "usage_rollup_time_buckets",
+        "default": "now()",
+        "nullable": "NO"
+      },
+      {
+        "name": "dimension",
+        "type": "text",
+        "table": "usage_rollup_totals",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "dimension_key",
+        "type": "text",
+        "table": "usage_rollup_totals",
+        "default": null,
+        "nullable": "NO"
+      },
+      {
+        "name": "dimension_label",
+        "type": "text",
+        "table": "usage_rollup_totals",
+        "default": null,
+        "nullable": "YES"
+      },
+      {
+        "name": "requests",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "success_requests",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "error_requests",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "stream_requests",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "non_stream_requests",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "priced_requests",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "unpriced_requests",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "local_prompt_cache_requests",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "simulated_requests",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "upstream_metadata_requests",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "total_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "billable_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "total_compat_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "total_output_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "total_cache_read_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "total_cache_creation_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "local_prompt_cache_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "local_prompt_cache_read_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "local_prompt_cache_creation_input_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "total_estimated_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "total_original_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_requests",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_priced_requests",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_unpriced_requests",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_cost_floor_applied_requests",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_raw_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_shaped_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_uplifted_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_profit_usd",
+        "type": "double precision",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_reported_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_billable_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_cost_floor_delta_usd",
+        "type": "double precision",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "duration_ms_sum",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "duration_ms_count",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "duration_ms_max",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_cost_usd",
+        "type": "double precision",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "account_raw_tokens",
+        "type": "bigint",
+        "table": "usage_rollup_totals",
+        "default": "0",
+        "nullable": "NO"
+      },
+      {
+        "name": "updated_at",
+        "type": "timestamp with time zone",
+        "table": "usage_rollup_totals",
+        "default": "now()",
+        "nullable": "NO"
+      }
+    ],
+    "indexes": {
+      "accounts_pkey": "CREATE UNIQUE INDEX accounts_pkey ON public.accounts USING btree (id)",
+      "model_pricing_pkey": "CREATE UNIQUE INDEX model_pricing_pkey ON public.model_pricing USING btree (model)",
+      "usage_records_pkey": "CREATE UNIQUE INDEX usage_records_pkey ON public.usage_records USING btree (id)",
+      "runtime_config_pkey": "CREATE UNIQUE INDEX runtime_config_pkey ON public.runtime_config USING btree (id)",
+      "route_scenarios_pkey": "CREATE UNIQUE INDEX route_scenarios_pkey ON public.route_scenarios USING btree (id)",
+      "admin_audit_logs_pkey": "CREATE UNIQUE INDEX admin_audit_logs_pkey ON public.admin_audit_logs USING btree (id)",
+      "schema_migrations_pkey": "CREATE UNIQUE INDEX schema_migrations_pkey ON public.schema_migrations USING btree (version)",
+      "model_capabilities_pkey": "CREATE UNIQUE INDEX model_capabilities_pkey ON public.model_capabilities USING btree (model)",
+      "usage_cleanup_jobs_pkey": "CREATE UNIQUE INDEX usage_cleanup_jobs_pkey ON public.usage_cleanup_jobs USING btree (job_id)",
+      "usage_rollup_totals_pkey": "CREATE UNIQUE INDEX usage_rollup_totals_pkey ON public.usage_rollup_totals USING btree (dimension, dimension_key)",
+      "idx_accounts_auto_disabled": "CREATE INDEX idx_accounts_auto_disabled ON public.accounts USING btree (auto_disabled, auto_disabled_until) WHERE (deleted_at IS NULL)",
+      "account_quality_samples_pkey": "CREATE UNIQUE INDEX account_quality_samples_pkey ON public.account_quality_samples USING btree (account_id, sampled_at)",
+      "idx_accounts_active_priority": "CREATE INDEX idx_accounts_active_priority ON public.accounts USING btree (priority, id) WHERE ((deleted_at IS NULL) AND (enabled = true))",
+      "idx_usage_records_created_at": "CREATE INDEX idx_usage_records_created_at ON public.usage_records USING btree (created_at DESC) WHERE (deleted_at IS NULL)",
+      "idx_usage_records_deleted_at": "CREATE INDEX idx_usage_records_deleted_at ON public.usage_records USING btree (deleted_at, id) WHERE (deleted_at IS NOT NULL)",
+      "usage_cache_read_totals_pkey": "CREATE UNIQUE INDEX usage_cache_read_totals_pkey ON public.usage_cache_read_totals USING btree (cache_read_input_tokens)",
+      "usage_cleanup_watermarks_pkey": "CREATE UNIQUE INDEX usage_cleanup_watermarks_pkey ON public.usage_cleanup_watermarks USING btree (scope)",
+      "idx_usage_cleanup_jobs_started": "CREATE INDEX idx_usage_cleanup_jobs_started ON public.usage_cleanup_jobs USING btree (started_at DESC, job_id DESC)",
+      "idx_usage_records_conversation": "CREATE INDEX idx_usage_records_conversation ON public.usage_records USING btree (conversation_id) WHERE (deleted_at IS NULL)",
+      "model_pricing_sync_status_pkey": "CREATE UNIQUE INDEX model_pricing_sync_status_pkey ON public.model_pricing_sync_status USING btree (id)",
+      "usage_rollup_time_buckets_pkey": "CREATE UNIQUE INDEX usage_rollup_time_buckets_pkey ON public.usage_rollup_time_buckets USING btree (bucket_start, dimension, dimension_key)",
+      "idx_admin_audit_logs_created_at": "CREATE INDEX idx_admin_audit_logs_created_at ON public.admin_audit_logs USING btree (created_at DESC, id DESC)",
+      "idx_usage_cleanup_jobs_recovery": "CREATE INDEX idx_usage_cleanup_jobs_recovery ON public.usage_cleanup_jobs USING btree (status, lease_until, started_at) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text]))",
+      "idx_usage_records_model_created": "CREATE INDEX idx_usage_records_model_created ON public.usage_records USING btree (model, created_at DESC) WHERE (deleted_at IS NULL)",
+      "idx_usage_records_status_created": "CREATE INDEX idx_usage_records_status_created ON public.usage_records USING btree (status, created_at DESC) WHERE (deleted_at IS NULL)",
+      "idx_usage_records_account_created": "CREATE INDEX idx_usage_records_account_created ON public.usage_records USING btree (account_id, created_at DESC) WHERE (deleted_at IS NULL)",
+      "idx_admin_audit_logs_action_created": "CREATE INDEX idx_admin_audit_logs_action_created ON public.admin_audit_logs USING btree (action, created_at DESC)",
+      "idx_admin_audit_logs_object_created": "CREATE INDEX idx_admin_audit_logs_object_created ON public.admin_audit_logs USING btree (object_type, object_id, created_at DESC)",
+      "model_capabilities_sync_status_pkey": "CREATE UNIQUE INDEX model_capabilities_sync_status_pkey ON public.model_capabilities_sync_status USING btree (id)",
+      "idx_usage_cleanup_jobs_single_active": "CREATE UNIQUE INDEX idx_usage_cleanup_jobs_single_active ON public.usage_cleanup_jobs USING btree ((1)) WHERE (status = ANY (ARRAY['queued'::text, 'running'::text]))",
+      "idx_usage_duration_rollup_time_bucket": "CREATE INDEX idx_usage_duration_rollup_time_bucket ON public.usage_duration_rollup_time_buckets USING btree (bucket_start, duration_ms)",
+      "idx_account_quality_samples_sampled_at": "CREATE INDEX idx_account_quality_samples_sampled_at ON public.account_quality_samples USING btree (sampled_at)",
+      "idx_usage_duration_rollup_positive_max": "CREATE INDEX idx_usage_duration_rollup_positive_max ON public.usage_duration_rollup_time_buckets USING btree (duration_ms DESC) WHERE (requests > 0)",
+      "idx_usage_records_account_json_created": "CREATE INDEX idx_usage_records_account_json_created ON public.usage_records USING btree (((data ->> 'accountId'::text)), created_at DESC) WHERE (deleted_at IS NULL)",
+      "idx_usage_records_soft_cleanup_created": "CREATE INDEX idx_usage_records_soft_cleanup_created ON public.usage_records USING btree (created_at, id) WHERE (deleted_at IS NULL)",
+      "idx_usage_rollup_time_dimension_bucket": "CREATE INDEX idx_usage_rollup_time_dimension_bucket ON public.usage_rollup_time_buckets USING btree (dimension, bucket_start)",
+      "idx_usage_rollup_totals_dimension_cost": "CREATE INDEX idx_usage_rollup_totals_dimension_cost ON public.usage_rollup_totals USING btree (dimension, total_estimated_cost_usd DESC, requests DESC)",
+      "idx_usage_cache_read_rollup_time_bucket": "CREATE INDEX idx_usage_cache_read_rollup_time_bucket ON public.usage_cache_read_rollup_time_buckets USING btree (bucket_start, cache_read_input_tokens)",
+      "usage_duration_rollup_time_buckets_pkey": "CREATE UNIQUE INDEX usage_duration_rollup_time_buckets_pkey ON public.usage_duration_rollup_time_buckets USING btree (bucket_start, duration_ms)",
+      "idx_usage_records_upstream_model_created": "CREATE INDEX idx_usage_records_upstream_model_created ON public.usage_records USING btree (((data ->> 'upstreamModel'::text)), created_at DESC) WHERE (deleted_at IS NULL)",
+      "idx_usage_records_request_api_key_created": "CREATE INDEX idx_usage_records_request_api_key_created ON public.usage_records USING btree (((data ->> 'requestApiKeyId'::text)), created_at DESC) WHERE (deleted_at IS NULL)",
+      "usage_cache_read_rollup_time_buckets_pkey": "CREATE UNIQUE INDEX usage_cache_read_rollup_time_buckets_pkey ON public.usage_cache_read_rollup_time_buckets USING btree (bucket_start, cache_read_input_tokens)",
+      "idx_admin_audit_logs_account_event_created": "CREATE INDEX idx_admin_audit_logs_account_event_created ON public.admin_audit_logs USING btree (((detail ->> 'accountEvent'::text)), created_at DESC) WHERE (detail ? 'accountEvent'::text)",
+      "idx_usage_records_rollup_active_created_at": "CREATE INDEX idx_usage_records_rollup_active_created_at ON public.usage_records USING btree (created_at DESC) WHERE ((deleted_at IS NULL) AND rollup_active)",
+      "idx_usage_rollup_time_dimension_key_bucket": "CREATE INDEX idx_usage_rollup_time_dimension_key_bucket ON public.usage_rollup_time_buckets USING btree (dimension, dimension_key, bucket_start)",
+      "idx_usage_records_external_outbound_model_created": "CREATE INDEX idx_usage_records_external_outbound_model_created ON public.usage_records USING btree (((data ->> 'externalOutboundModel'::text)), created_at DESC) WHERE (deleted_at IS NULL)"
+    },
+    "markers": {
+      "inline-schema": {
+        "checksum": "46cf71e6620913f601cef81be4c4301f7661843d83852120b3232f4b677de0ca",
+        "applied_at": "2026-11-29T01:02:03.123456+00:00"
+      },
+      "usage-cleanup-semantics-v2": {
+        "checksum": "292b562623743870ab4eb53b944e70863a0f6d753512181dc485e52cc875133a",
+        "applied_at": "2026-11-29T01:02:03.123456+00:00"
+      },
+      "usage-cleanup-batch-size-limit-v1": {
+        "checksum": "0d6445195b3480c8c51e0cfed78064d19e4f2ab0ca784da776c541c1584b152d",
+        "applied_at": "2026-11-29T01:02:03.123456+00:00"
+      },
+      "usage-cleanup-batch-size-limit-v2": {
+        "checksum": "2ade361e3fdb916cfe85259b074c29ca9b3d202f217c03552550111cdb441a98",
+        "applied_at": "2026-11-29T01:02:03.123456+00:00"
+      },
+      "usage-overview-totals-backfill-v1": {
+        "checksum": "b6a77f622eb59795bb6af515bc8047fa9c07421dd8ab4f3f53d5ab578d40bc98",
+        "applied_at": "2026-11-29T01:02:03.123456+00:00"
+      },
+      "account-default-model-mapping-passthrough-v1": {
+        "checksum": "25a7d43ba85fc7944aa23c1656ee0fe4e67875fff22d152704546041ea9f3c76",
+        "applied_at": "2026-11-29T01:02:03.123456+00:00"
+      }
+    },
+    "sequences": [
+      {
+        "cycle": false,
+        "data_type": "bigint",
+        "max_value": 9223372036854775807,
+        "min_value": 1,
+        "cache_size": 1,
+        "last_value": 6,
+        "schemaname": "public",
+        "start_value": 1,
+        "increment_by": 1,
+        "sequencename": "accounts_id_seq",
+        "sequenceowner": "claude_pool"
+      },
+      {
+        "cycle": false,
+        "data_type": "bigint",
+        "max_value": 9223372036854775807,
+        "min_value": 1,
+        "cache_size": 1,
+        "last_value": 2,
+        "schemaname": "public",
+        "start_value": 1,
+        "increment_by": 1,
+        "sequencename": "admin_audit_logs_id_seq",
+        "sequenceowner": "claude_pool"
+      },
+      {
+        "cycle": false,
+        "data_type": "bigint",
+        "max_value": 9223372036854775807,
+        "min_value": 1,
+        "cache_size": 1,
+        "last_value": 1,
+        "schemaname": "public",
+        "start_value": 1,
+        "increment_by": 1,
+        "sequencename": "route_scenarios_id_seq",
+        "sequenceowner": "claude_pool"
+      }
+    ],
+    "json_platform": {
+      "null": 1,
+      "missing": 8,
+      "present": 4
+    },
+    "platform_rows": null,
+    "platform_dimensions": 0,
+    "usage_platform_rows": null
+  }
+}

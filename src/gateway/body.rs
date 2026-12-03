@@ -264,7 +264,11 @@ mod tests {
                 .route(
                     "/messages",
                     post(counted_body).layer(middleware::from_fn_with_state(
-                        RequestAdmissionMiddlewareState::new(controller, recorder.clone()),
+                        RequestAdmissionMiddlewareState::new(
+                            controller,
+                            recorder.clone(),
+                            crate::common::contracts::platform::Platform::Claude,
+                        ),
                         request_admission_middleware,
                     )),
                 )

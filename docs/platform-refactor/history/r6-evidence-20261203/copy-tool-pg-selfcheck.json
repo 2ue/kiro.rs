@@ -1,0 +1,51 @@
+{
+  "scope": "synthetic PG tool self-check only; not R6 production-schema copy acceptance",
+  "tool_sha256": "388180d8a708059a38c702f50bd9115a7dd892af90a15d4ec1b13a9b21270b51",
+  "before_after_capture_exit": 0,
+  "positive_compare_exit": 0,
+  "negative_checks": [
+    {
+      "case": "same-report-rejected",
+      "exit_code": 1,
+      "expected": 1,
+      "message": "违例：必须使用先后两次独立捕获的 before/after 报告\n违例：accounts.platform 必须是 TEXT NOT NULL DEFAULT 'claude'\n违例：usage_records.platform 必须是 TEXT NOT NULL DEFAULT 'claude'\n违例：缺少：accounts 仅 Claude 的已验证 CHECK\n违例：缺少：usage_records 有效且 ready 的平台时间索引"
+    },
+    {
+      "case": "overwrite-rejected",
+      "exit_code": 2,
+      "expected": 2,
+      "message": "失败：报告路径已存在，拒绝覆盖"
+    },
+    {
+      "case": "changed-capture",
+      "exit_code": 0,
+      "expected": 0,
+      "message": "快照完成：仅保存摘要与 schema 元数据；未执行迁移。"
+    },
+    {
+      "case": "content-change-rejected",
+      "exit_code": 1,
+      "expected": 1,
+      "message": "违例：usage_records 迁移前后不一致：sha256"
+    },
+    {
+      "case": "missing-index-capture",
+      "exit_code": 0,
+      "expected": 0,
+      "message": "快照完成：仅保存摘要与 schema 元数据；未执行迁移。"
+    },
+    {
+      "case": "missing-index-rejected",
+      "exit_code": 1,
+      "expected": 1,
+      "message": "违例：缺少：usage_records 有效且 ready 的平台时间索引"
+    }
+  ],
+  "report_modes": {
+    "before-v3.json": "0o600",
+    "after-v3.json": "0o600",
+    "changed.json": "0o600",
+    "missing-index.json": "0o600"
+  },
+  "cleanup_exit": 0
+}
