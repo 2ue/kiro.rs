@@ -89,3 +89,5 @@ pub(crate) use handlers::{
     PromptInjectionPreviewRequest, PromptInjectionPreviewResponse, preview_prompt_injection,
 };
 pub use router::{AnthropicRouterConfig, AnthropicRouterDependencies, create_router_with_provider};
+
+pub(crate) mod thinking_policy;

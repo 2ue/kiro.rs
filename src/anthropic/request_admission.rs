@@ -330,6 +330,7 @@ pub(crate) struct RequestRejectionAttribution {
     recorder: Arc<UsageRecorder>,
     identity: RequestApiKeyIdentity,
     key_state: Option<Arc<KeyState>>,
+    screening_metadata: Arc<Mutex<Option<serde_json::Value>>>,
 }
 
 impl RequestRejectionAttribution {
@@ -344,7 +345,12 @@ impl RequestRejectionAttribution {
             recorder,
             identity,
             key_state,
+            screening_metadata: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub(crate) fn set_screening_metadata(&self, metadata: serde_json::Value) {
+        *self.screening_metadata.lock() = Some(metadata);
     }
 
     #[cfg(test)]
@@ -410,6 +416,16 @@ impl RequestRejectionAttribution {
         extra_metadata: Option<serde_json::Value>,
         request_context: Option<RequestRejectionUsageContext>,
     ) -> bool {
+        let screening = self.screening_metadata.lock().clone();
+        let screened = screening.is_some()
+            || extra_metadata
+                .as_ref()
+                .is_some_and(|v| v.get("requestScreening").is_some());
+        let mut extra_metadata = extra_metadata;
+        if let Some(screening) = screening {
+            let value = extra_metadata.get_or_insert_with(|| serde_json::json!({}));
+            value["requestScreening"] = screening;
+        }
         let key_state = if reason == RequestRejectionReason::AdmissionStateCapacity {
             None
         } else {
@@ -417,15 +433,24 @@ impl RequestRejectionAttribution {
                 .clone()
                 .or_else(|| self.controller.state_for(self.identity).ok())
         };
-        let Some(sample) = self.controller.record_attributed_rejection(
-            self.identity,
-            key_state.as_ref(),
-            reason,
-            stage,
-            status,
-            request_id,
-            endpoint,
-        ) else {
+        let Some(sample) = self
+            .controller
+            .record_attributed_rejection(
+                self.identity,
+                key_state.as_ref(),
+                reason,
+                stage,
+                status,
+                request_id,
+                endpoint,
+            )
+            .or_else(|| {
+                screened.then(|| SampledRequestRejection {
+                    request_api_key_id: self.identity.stable_id(),
+                    observed_count: 1,
+                })
+            })
+        else {
             return false;
         };
         self.recorder.record(
@@ -436,7 +461,7 @@ impl RequestRejectionAttribution {
                 reason.as_str(),
                 stage,
                 status,
-                sample.observed_count,
+                if screened { 1 } else { sample.observed_count },
                 extra_metadata,
                 request_context,
             ),

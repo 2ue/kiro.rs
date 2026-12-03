@@ -21,6 +21,7 @@ const ExternalPoolsConfigPage = React.lazy(() =>
 const ProxiesPage = React.lazy(() =>
   import('@/features/proxies/proxies-page').then((m) => ({ default: m.ProxiesPage }))
 )
+const ScreeningRecordsPage = React.lazy(() => import('@/features/usage/screening-records-page').then(m => ({ default: m.ScreeningRecordsPage })))
 const UsagePage = React.lazy(() =>
   import('@/features/usage/usage-page').then((m) => ({ default: m.UsagePage }))
 )
@@ -95,6 +96,7 @@ const router = createBrowserRouter(
         { path: 'external-pools', element: <Lazy><ExternalPoolsPage /></Lazy> },
         { path: 'proxies', element: <Lazy><ProxiesPage /></Lazy> },
         // 分析域
+        { path: 'screening-records', element: <Lazy><ScreeningRecordsPage /></Lazy> },
         { path: 'usage', element: <Lazy><UsagePage /></Lazy> },
         { path: 'external-pool-risk', element: <Lazy><ExternalPoolRiskPage /></Lazy> },
         { path: 'audit', element: <Lazy><AuditPage /></Lazy> },

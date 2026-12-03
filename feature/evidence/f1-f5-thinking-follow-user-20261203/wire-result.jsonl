@@ -1,0 +1,10 @@
+{"service": "f1", "display": "summarized", "httpStatus": 200, "requestId": "req_01piFiUPVv39XVvKofaAaU8p", "thinkingBlocks": 1, "thinkingChars": 620, "textChars": 58, "hiddenTextLeak": false, "durationSeconds": 2.03}
+{"service": "f1", "display": "omitted", "httpStatus": 200, "requestId": "req_01WuWrx99GSbXetD163vQHt6", "thinkingBlocks": 1, "thinkingChars": 0, "textChars": 58, "hiddenTextLeak": false, "durationSeconds": 2.33}
+{"service": "f2", "display": "summarized", "httpStatus": 200, "requestId": "req_01uWN8EHZuVJKZjAJNALd5NK", "thinkingBlocks": 1, "thinkingChars": 563, "textChars": 85, "hiddenTextLeak": false, "durationSeconds": 1.92}
+{"service": "f2", "display": "omitted", "httpStatus": 200, "requestId": "req_01rh37aAhDcS59MLX2qjfMdM", "thinkingBlocks": 1, "thinkingChars": 0, "textChars": 58, "hiddenTextLeak": false, "durationSeconds": 1.75}
+{"service": "f3", "display": "summarized", "httpStatus": 200, "requestId": "req_01SJzeZMGcWAZvpb5RpCT742", "thinkingBlocks": 1, "thinkingChars": 478, "textChars": 58, "hiddenTextLeak": false, "durationSeconds": 2.18}
+{"service": "f3", "display": "omitted", "httpStatus": 200, "requestId": "req_01FKF45BMBRmYwXaanWnyhUg", "thinkingBlocks": 1, "thinkingChars": 0, "textChars": 93, "hiddenTextLeak": false, "durationSeconds": 2.27}
+{"service": "f4", "display": "summarized", "httpStatus": 200, "requestId": "req_01i1a2NPtfLhpEgxeQvyf1oF", "thinkingBlocks": 1, "thinkingChars": 493, "textChars": 58, "hiddenTextLeak": false, "durationSeconds": 1.94}
+{"service": "f4", "display": "omitted", "httpStatus": 200, "requestId": "req_01WkQH1XfHUWeDAKFS4hrhQn", "thinkingBlocks": 1, "thinkingChars": 0, "textChars": 58, "hiddenTextLeak": false, "durationSeconds": 2.12}
+{"service": "f5", "display": "summarized", "httpStatus": 200, "requestId": "req_01zvWpZXw3rJ9wzq2ubchGzB", "thinkingBlocks": 1, "thinkingChars": 656, "textChars": 58, "hiddenTextLeak": false, "durationSeconds": 2.4}
+{"service": "f5", "display": "omitted", "httpStatus": 200, "requestId": "req_013CARETkV3E2UHQ7JxST3kb", "thinkingBlocks": 1, "thinkingChars": 0, "textChars": 58, "hiddenTextLeak": false, "durationSeconds": 2.35}

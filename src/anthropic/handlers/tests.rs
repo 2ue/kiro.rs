@@ -1560,6 +1560,15 @@ async fn test_external_pool_manager_for_handlers(
     base_url: &str,
     body_mode: ExternalPoolRequestBodyMode,
 ) -> Option<Arc<ExternalPoolManager>> {
+    test_external_pool_manager_with_store_for_handlers(base_url, body_mode)
+        .await
+        .map(|(manager, _)| manager)
+}
+
+async fn test_external_pool_manager_with_store_for_handlers(
+    base_url: &str,
+    body_mode: ExternalPoolRequestBodyMode,
+) -> Option<(Arc<ExternalPoolManager>, Arc<PostgresStore>)> {
     let Some(postgres_url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL")
     else {
         eprintln!("跳过 WebSearch external fallback 集成测试：未设置 KIRO_RS_TEST_POSTGRES_URL");
@@ -1625,7 +1634,7 @@ async fn test_external_pool_manager_for_handlers(
         .await
         .expect("create handler external fallback pool");
     manager.invalidate_static_pool_snapshot();
-    Some(manager)
+    Some((manager, postgres))
 }
 
 fn websearch_handler_test_router_with_external(
@@ -4912,6 +4921,96 @@ fn handler_eventstream_fault_router_with_manager(
 
 fn handler_eventstream_fault_router(base_url: &str) -> (Router, Arc<UsageRecorder>) {
     handler_eventstream_fault_router_with_credential_count(base_url, 2)
+}
+
+async fn run_screening_external_only_matrix() {
+    use crate::model::request_screening::{ScreeningAction, ScreeningRule};
+    for body_mode in [
+        ExternalPoolRequestBodyMode::RawPassthrough,
+        ExternalPoolRequestBodyMode::Normalized,
+    ] {
+        for fail in [false, true] {
+            let external = ExternalMessagesUpstream::start().await;
+            let base_url = if fail {
+                format!("{}/unavailable", external.base_url)
+            } else {
+                external.base_url.clone()
+            };
+            let Some((manager, store)) =
+                test_external_pool_manager_with_store_for_handlers(&base_url, body_mode).await
+            else {
+                return;
+            };
+            for stream in [false, true] {
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::UsageOnlyEveryAttempt,
+                )
+                .await;
+                let (app, recorder) = handler_eventstream_fault_router_with_external(
+                    &local.base_url,
+                    2,
+                    1,
+                    |config| {
+                        config.external_pools.external_pools_enabled = true;
+                        config.external_pools.external_pool_retry_max_attempts = 0;
+                        config.external_pools.external_pool_local_rescue_enabled = true;
+                        config.thinking_policy.rules =
+                            vec![crate::model::thinking_policy::ThinkingPolicyRule {
+                                id: "thinking-external-screen".into(),
+                                route: "/cc".into(),
+                                mode: crate::model::thinking_policy::ThinkingMode::ForceOff,
+                                display:
+                                    crate::model::thinking_policy::ThinkingVisibility::ForceHide,
+                                ..Default::default()
+                            }];
+                        config.request_screening.rules = vec![ScreeningRule {
+                            id: "external-screen".into(),
+                            name: "Screened fixture".into(),
+                            action: ScreeningAction::ExternalOnly,
+                            keyword_groups: vec![vec!["eventstream".into()]],
+                            ignore_discussion: false,
+                            ..Default::default()
+                        }];
+                    },
+                    Some(manager.clone()),
+                );
+                let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+                assert_eq!(
+                    local.hits(),
+                    0,
+                    "{body_mode:?} stream={stream} fail={fail}: local rescue forbidden"
+                );
+                let record = usage_record_for_request(&recorder, &id);
+                assert_eq!(record.local_attempted, Some(false));
+                assert_eq!(
+                    record.error_metadata.as_ref().unwrap()["requestScreening"]["action"],
+                    "external_only"
+                );
+                assert!(record.credential_attempts.is_empty());
+                if fail {
+                    assert_ne!(record.status, UsageRecordStatus::Success, "{body}");
+                } else {
+                    assert_eq!(status, StatusCode::OK, "{body}");
+                    assert_eq!(record.status, UsageRecordStatus::Success);
+                    let bodies = external.state.bodies();
+                    let sent: serde_json::Value =
+                        serde_json::from_str(bodies.last().unwrap()).unwrap();
+                    assert_eq!(sent["thinking"]["type"], "disabled");
+                    assert_eq!(sent["thinking"]["display"], "omitted");
+                }
+            }
+            drop(manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    }
+}
+
+#[test]
+fn screening_external_only_routes_success_and_errors_without_local_rescue() {
+    run_handler_fixture_on_large_stack_thread(
+        "screening-external-only",
+        run_screening_external_only_matrix,
+    );
 }
 
 fn handler_eventstream_fault_request_for_path(path: &str, stream: bool) -> Request<Body> {
@@ -8944,6 +9043,7 @@ fn runtime_config_for_payload_guard(
         force_hide_thinking: false,
         reasoning_extraction_guard: Default::default(),
         request_screening: Default::default(),
+        thinking_policy: Default::default(),
         prompt_cache_simulation_mode: PromptCacheSimulationMode::HighCache,
         prompt_cache_target_read_ratio: 0.98,
         prompt_cache_token_scale: 1.0,

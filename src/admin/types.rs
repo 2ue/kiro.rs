@@ -2078,6 +2078,7 @@ pub struct RuntimeConfigResponse {
     pub force_hide_thinking: bool,
     pub reasoning_extraction_guard: crate::model::config::ReasoningExtractionGuard,
     pub request_screening: crate::model::config::RequestScreeningConfig,
+    pub thinking_policy: crate::model::thinking_policy::ThinkingPolicyConfig,
     pub expose_proxy_warnings: bool,
     pub audit_log_retention_enabled: bool,
     pub audit_log_retention_days: u32,
@@ -2382,6 +2383,8 @@ pub struct UpdateRuntimeConfigRequest {
     pub reasoning_extraction_guard: Option<crate::model::config::ReasoningExtractionGuard>,
     #[serde(default)]
     pub request_screening: Option<crate::model::config::RequestScreeningConfig>,
+    #[serde(default)]
+    pub thinking_policy: Option<crate::model::thinking_policy::ThinkingPolicyConfig>,
     /// 已停用的旧字段，现在是 `routeFeatures.defaults.thinkingTrigger`。收到时返回 400。
     #[serde(default)]
     pub thinking_trigger_mode: Option<serde_json::Value>,

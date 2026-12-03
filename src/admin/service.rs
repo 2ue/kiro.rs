@@ -7290,6 +7290,7 @@ impl AdminService {
             force_hide_thinking: config.force_hide_thinking,
             reasoning_extraction_guard: config.reasoning_extraction_guard,
             request_screening: config.request_screening.clone(),
+            thinking_policy: config.thinking_policy.clone(),
             expose_proxy_warnings: config.expose_proxy_warnings,
             audit_log_retention_enabled: config.audit_log_retention_enabled,
             audit_log_retention_days: config.audit_log_retention_days,
@@ -7755,6 +7756,13 @@ impl AdminService {
             .clone()
             .unwrap_or_else(|| current_config.model_mapping.clone())
             .normalized();
+        let thinking_policy = req
+            .thinking_policy
+            .clone()
+            .unwrap_or_else(|| current_config.thinking_policy.clone());
+        thinking_policy
+            .validate()
+            .map_err(AdminServiceError::InvalidCredential)?;
         let request_screening = req
             .request_screening
             .clone()
@@ -8283,6 +8291,7 @@ impl AdminService {
                 config.force_hide_thinking = force_hide_thinking;
                 config.reasoning_extraction_guard = reasoning_extraction_guard;
                 config.request_screening = request_screening.clone();
+                config.thinking_policy = thinking_policy.clone();
                 config.expose_proxy_warnings = expose_proxy_warnings;
                 config.audit_log_retention_enabled = audit_log_retention_enabled;
                 config.audit_log_retention_days = audit_log_retention_days;

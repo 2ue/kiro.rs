@@ -273,6 +273,7 @@ pub struct AppState {
     pub force_hide_thinking: bool,
     pub reasoning_extraction_guard: crate::model::config::ReasoningExtractionGuard,
     pub request_screening: crate::model::config::RequestScreeningConfig,
+    pub thinking_policy: crate::model::thinking_policy::ThinkingPolicyConfig,
     /// 请求级 usage 记录器
     pub usage_recorder: Arc<UsageRecorder>,
     /// tool-use 格式错误内部诊断写盘器。关闭时为 no-op。
@@ -381,6 +382,7 @@ impl AppState {
             force_hide_thinking: false,
             reasoning_extraction_guard: Default::default(),
             request_screening: Default::default(),
+            thinking_policy: Default::default(),
             usage_recorder,
             tool_format_debug_recorder: ToolFormatDebugRecorder::disabled(),
             pricing_catalog: Arc::new(PricingCatalog::new()),

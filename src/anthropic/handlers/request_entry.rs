@@ -111,12 +111,26 @@ pub(super) async fn handle_messages_endpoint(
             return response;
         }
     };
+    let screening_metadata = (!screening_hits.is_empty())
+        .then(|| super::super::request_screening::audit_metadata(&screening_hits));
+    if let Some(metadata) = &screening_metadata {
+        inference_attempt_budget.set_screening_metadata(metadata.clone());
+        if let Some(attribution) = &attribution {
+            attribution.set_screening_metadata(metadata.clone());
+        }
+    }
+    let screening_external_only = screening_hits
+        .iter()
+        .any(|hit| hit.action == crate::model::request_screening::ScreeningAction::ExternalOnly);
+    if screening_external_only {
+        inference_attempt_budget.restrict_to_external();
+    }
     if !screening_hits.is_empty() {
         let blocked = screening_hits
             .iter()
             .any(|hit| hit.action == crate::model::request_screening::ScreeningAction::Block);
         if let Some(suppressed) = SCREENING_LOG_THROTTLE.admit() {
-            tracing::info!(endpoint, ingress_id = ?ingress_id, hits = ?screening_hits, blocked, suppressed_since_last = suppressed, "request screening matched");
+            tracing::info!(endpoint, ingress_id = ?ingress_id, matched_rules = screening_hits.len(), blocked, external_only = screening_external_only, suppressed_since_last = suppressed, "request screening matched");
         }
         if blocked {
             let response = envelope::error_response(
@@ -129,7 +143,7 @@ pub(super) async fn handle_messages_endpoint(
                 RequestRejectionReason::RequestScreeningBlocked,
                 &endpoint,
                 &response,
-                Some(json!({"requestScreening": {"hits": screening_hits}})),
+                Some(json!({"requestScreening": screening_metadata})),
                 request_rejection_usage_context_from_probe(&raw_probe),
             );
             return response;
@@ -284,6 +298,33 @@ pub(super) async fn handle_messages_endpoint(
         return error.to_response(&request_id);
     }
 
+    match super::super::thinking_policy::apply_raw(
+        &raw_body,
+        &runtime_config.thinking_policy,
+        &endpoint,
+        raw_probe.model.as_deref().unwrap_or(""),
+    ) {
+        Ok(Some(body)) => {
+            raw_body = body;
+            raw_probe = probe_raw_messages_body(&raw_body);
+            requires_normalized_body = true;
+        }
+        Ok(None) => {}
+        Err(message) => {
+            let id = envelope::request_id();
+            let error = EntryRequestError::invalid(message, "thinking_policy_invalid");
+            record_entry_request_error(
+                attribution.as_ref(),
+                &endpoint,
+                &id,
+                &error,
+                Some(&raw_probe),
+            );
+            return error.to_response(&id);
+        }
+    }
+    let effective_raw_body = raw_body.clone();
+
     let raw_history_sanitization =
         super::super::transcript_sanitizer::sanitize_raw_request_assistant_history_with_probe(
             &raw_body, &raw_probe,
@@ -338,6 +379,21 @@ pub(super) async fn handle_messages_endpoint(
         requires_normalized_body = true;
     }
 
+    if screening_external_only {
+        return screening_external_only_response(
+            &state,
+            &runtime_config,
+            headers,
+            effective_raw_body,
+            effective_raw_probe,
+            &endpoint,
+            inference_attempt_budget,
+            request_api_key_id,
+            ingress_id,
+            attribution.as_ref(),
+        )
+        .await;
+    }
     if should_try_raw_external_routes(requires_normalized_body) {
         if let Some(response) = maybe_raw_external_direct_response(
             &state,
@@ -406,6 +462,69 @@ pub(super) async fn handle_messages_endpoint(
         None,
     )
     .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn screening_external_only_response(
+    state: &AppState,
+    runtime: &RequestRuntimeConfig,
+    headers: HeaderMap,
+    body: Bytes,
+    probe: Arc<RawMessagesBodyProbe>,
+    endpoint: &str,
+    budget: Arc<InferenceAttemptBudget>,
+    key: Option<String>,
+    ingress_id: Option<String>,
+    attribution: Option<&RequestRejectionAttribution>,
+) -> Response {
+    if external_pool_enabled_for_endpoint(&runtime.external_pools, endpoint)
+        && let Some(manager) = &state.external_pool_manager
+        && manager
+            .has_eligible_pool_for_route_and_model(
+                &runtime.external_pools,
+                endpoint,
+                probe.model.as_deref().unwrap_or(""),
+            )
+            .await
+    {
+        let mut route = raw_external_route_request_with_hints(
+            state,
+            runtime,
+            &runtime.cache_policy_for_path(endpoint),
+            headers,
+            body.clone(),
+            endpoint,
+            envelope::request_id(),
+            UsageRouteSubtype::ExternalDirectPolicy,
+            None,
+            Some("request_screening_external_only".into()),
+            None,
+            budget,
+            key,
+            ingress_id,
+            probe,
+        );
+        route.body_mode_filter = None;
+        // Both raw and normalized pools are eligible; no local conversion or rescue is entered.
+        route.payload = serde_json::from_slice(&body).ok();
+        return manager
+            .forward_with_failover(runtime.external_pools.clone(), route)
+            .await;
+    }
+    let response = envelope::error_response(
+        StatusCode::FORBIDDEN,
+        "permission_error",
+        "Request screening requires an available external pool; local fallback is prohibited.",
+    );
+    record_pre_usage_rejection_with_metadata_and_context(
+        attribution,
+        RequestRejectionReason::RequestScreeningBlocked,
+        endpoint,
+        &response,
+        budget.merge_screening_metadata(Some(json!({"screeningExternalPoolUnavailable":true}))),
+        request_rejection_usage_context_from_probe(&probe),
+    );
+    response
 }
 
 #[allow(clippy::too_many_arguments)]

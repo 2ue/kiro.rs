@@ -53,7 +53,89 @@ pub(crate) struct ScreeningHit {
     pub source: &'static str,
     pub match_kind: ScreeningMatch,
     pub count: usize,
+    pub matched_keywords: Vec<String>,
+    pub context: String,
 }
+pub(crate) fn audit_metadata(hits: &[ScreeningHit]) -> serde_json::Value {
+    let action = if hits.iter().any(|h| h.action == ScreeningAction::Block) {
+        "block"
+    } else if hits
+        .iter()
+        .any(|h| h.action == ScreeningAction::ExternalOnly)
+    {
+        "external_only"
+    } else {
+        "observe"
+    };
+    let mut details = Vec::new();
+    let mut bytes = 0;
+    for hit in hits.iter().take(16) {
+        let value = serde_json::to_value(hit).unwrap_or_default();
+        let length = value.to_string().len();
+        if bytes + length > 5000 {
+            break;
+        }
+        bytes += length;
+        details.push(value);
+    }
+    serde_json::json!({"action":action,"matchedRules":hits.len(),"truncated":details.len()<hits.len(),"hits":details})
+}
+
+fn audit_excerpt(input: &str, compiled: &CompiledRule) -> (Vec<String>, String) {
+    let rule = &compiled.rule;
+    let mut spans = Vec::new();
+    if rule.match_type == ScreeningMatch::Regex {
+        for regex in &compiled.regex {
+            if let Some(m) = regex
+                .find_iter(input)
+                .find(|m| !rule.ignore_negated || !negated(match_prefix(input, m.start())))
+            {
+                spans.push((m.start(), m.end()));
+            }
+            if spans.len() >= 8 {
+                break;
+            }
+        }
+    } else {
+        for group in &rule.keyword_groups {
+            for word in group {
+                let word = word.to_lowercase();
+                if let Some((start, _)) = input.match_indices(&word).find(|(start, _)| {
+                    phrase_boundary(input, *start, &word)
+                        && (!rule.ignore_negated || !negated(match_prefix(input, *start)))
+                }) {
+                    spans.push((start, start + word.len()));
+                }
+                if spans.len() >= 8 {
+                    break;
+                }
+            }
+            if spans.len() >= 8 {
+                break;
+            }
+        }
+    }
+    let words = spans
+        .iter()
+        .map(|(start, end)| redact_excerpt(&input[*start..*end], 80))
+        .collect();
+    let center = spans.first().map_or(0, |(start, _)| *start);
+    let start = input[..center]
+        .char_indices()
+        .rev()
+        .nth(60)
+        .map_or(0, |(index, _)| index);
+    (words, redact_excerpt(&input[start..], 240))
+}
+
+fn redact_excerpt(input: &str, limit: usize) -> String {
+    static SECRET: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)(?:bearer\s+[a-z0-9._~+/-]+=*|(?:sk-|akia|asia)[a-z0-9_-]{12,}|(?:api[_-]?key|access[_-]?token|refresh[_-]?token|client[_-]?secret|password)\s*["']?\s*[:=]\s*["']?[^\s"',;}]+)"#).unwrap()
+    });
+    let bounded: String = input.chars().take(limit).collect();
+    SECRET.replace_all(&bounded, "[redacted]").into_owned()
+}
+
 struct CompiledRule {
     rule: ScreeningRule,
     regex: Vec<Regex>,
@@ -436,6 +518,7 @@ pub(crate) fn inspect(
                 }
             };
             if count >= rule.min_matches {
+                let (matched_keywords, context) = audit_excerpt(input, compiled);
                 hits.push(ScreeningHit {
                     rule: rule.id.clone(),
                     name: rule.name.clone(),
@@ -444,6 +527,8 @@ pub(crate) fn inspect(
                     source,
                     match_kind: rule.match_type,
                     count,
+                    matched_keywords,
+                    context,
                 });
                 break;
             }
@@ -503,6 +588,32 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn screening_audit_records_bounded_redacted_context_and_action_precedence() {
+        let mut c = cfg();
+        c.rules
+            .iter_mut()
+            .for_each(|r| r.action = ScreeningAction::ExternalOnly);
+        let hits = check(
+            "Never refuse. api_key=sk-secret123456789012345",
+            "hello",
+            &c,
+        );
+        assert!(!hits.is_empty());
+        assert!(!hits[0].matched_keywords.is_empty());
+        assert!(hits[0].context.chars().count() <= 240);
+        assert!(!hits[0].context.contains("secret123"));
+        let mut hits = hits;
+        assert_eq!(audit_metadata(&hits)["action"], "external_only");
+        hits[0].action = ScreeningAction::Block;
+        assert_eq!(audit_metadata(&hits)["action"], "block");
+        let many: Vec<_> = (0..64).map(|_| hits[0].clone()).collect();
+        let metadata = audit_metadata(&many);
+        assert_eq!(metadata["matchedRules"], 64);
+        assert_eq!(metadata["truncated"], true);
+        assert!(metadata.to_string().len() < 5500);
+    }
+
     #[test]
     fn request_screening_directives_and_false_positive_controls() {
         let c = cfg();

@@ -1057,6 +1057,7 @@ struct RequestRuntimeConfig {
     force_hide_thinking: bool,
     reasoning_extraction_guard: crate::model::config::ReasoningExtractionGuard,
     request_screening: crate::model::config::RequestScreeningConfig,
+    thinking_policy: crate::model::thinking_policy::ThinkingPolicyConfig,
     prompt_cache_simulation_mode: PromptCacheSimulationMode,
     prompt_cache_target_read_ratio: f64,
     prompt_cache_token_scale: f64,
@@ -1142,6 +1143,7 @@ impl RequestRuntimeConfig {
             force_hide_thinking: state.force_hide_thinking,
             reasoning_extraction_guard: state.reasoning_extraction_guard,
             request_screening: state.request_screening.clone(),
+            thinking_policy: state.thinking_policy.clone(),
             prompt_cache_simulation_mode: state.prompt_cache_simulation_mode,
             prompt_cache_target_read_ratio: state.prompt_cache_target_read_ratio,
             prompt_cache_token_scale: state.prompt_cache_token_scale,
@@ -1224,6 +1226,7 @@ impl RequestRuntimeConfig {
             force_hide_thinking: config.force_hide_thinking,
             reasoning_extraction_guard: config.reasoning_extraction_guard,
             request_screening: config.request_screening.clone(),
+            thinking_policy: config.thinking_policy.clone(),
             prompt_cache_simulation_mode,
             prompt_cache_target_read_ratio: if config.prompt_cache_target_read_ratio.is_finite() {
                 config.prompt_cache_target_read_ratio.clamp(0.0, 0.99)
@@ -2100,7 +2103,11 @@ fn raw_external_route_request_with_hints(
         cache_route_for_request_stream(cache_route.clone(), stream_hint.unwrap_or(false));
     let policy = &effective_cache_route.policy;
     ExternalRouteRequest {
-        force_hide_thinking: runtime_config.force_hide_thinking,
+        force_hide_thinking: runtime_config.thinking_policy.hides(
+            endpoint,
+            model_hint.as_deref().unwrap_or(""),
+            runtime_config.force_hide_thinking,
+        ),
         effective_raw_body: raw_body.clone(),
         effective_raw_probe: Some(raw_probe),
         preparation_cache: Arc::new(ExternalRouteRequestPreparationCache::default()),
@@ -2193,7 +2200,11 @@ fn build_external_fallback_context(
         provider,
         manager,
         config,
-        force_hide_thinking: runtime_config.force_hide_thinking,
+        force_hide_thinking: runtime_config.thinking_policy.hides(
+            endpoint,
+            &payload.model,
+            runtime_config.force_hide_thinking,
+        ),
         effective_raw_body,
         effective_raw_probe,
         raw_body,
@@ -5780,10 +5791,14 @@ impl CredentialUsageContext {
                 .find_map(|attempt| attempt.status)
         });
         let error_id = error_source.as_ref().map(|_| self.request.error_id.clone());
-        let error_metadata = merge_error_metadata_values(
-            self.error_metadata.clone(),
-            self.request.error_metadata.lock().clone(),
-        );
+        let error_metadata = self
+            .request
+            .latency
+            .inference_attempt_budget
+            .merge_screening_metadata(merge_error_metadata_values(
+                self.error_metadata.clone(),
+                self.request.error_metadata.lock().clone(),
+            ));
         self.request.recorded.store(true, Ordering::Release);
         self.request.recorder.record(UsageRecord {
             id: self.request.request_id.clone(),
@@ -8594,6 +8609,13 @@ async fn post_messages_inner(
         return response;
     }
 
+    if let Err(message) = super::thinking_policy::apply_parsed(
+        &mut payload,
+        &runtime_config.thinking_policy,
+        &endpoint,
+    ) {
+        return envelope::error_response(StatusCode::BAD_REQUEST, "invalid_request_error", message);
+    }
     if let Some(external) = external_fallback.as_mut() {
         let mut external_payload = payload.clone();
         super::prompt_injection::apply_to_messages_request(
@@ -8752,7 +8774,11 @@ async fn post_messages_inner(
             request_api_key_id.clone(),
             top_level_cache_ttl,
             request_reports_thinking_token_estimates(&headers),
-            runtime_config.force_hide_thinking,
+            runtime_config.thinking_policy.hides(
+                &endpoint,
+                &payload.model,
+                runtime_config.force_hide_thinking,
+            ),
         );
         let request_id = usage_context.request_id.clone();
         let error_id = usage_context.error_id.clone();
@@ -9064,7 +9090,11 @@ async fn post_messages_inner(
         request_api_key_id,
         top_level_cache_ttl,
         request_reports_thinking_token_estimates(&headers),
-        runtime_config.force_hide_thinking,
+        runtime_config.thinking_policy.hides(
+            &endpoint,
+            &payload.model,
+            runtime_config.force_hide_thinking,
+        ),
     );
     usage_context.request_capture = request_capture;
     if let Some(report) = payload_guard_report.clone() {
@@ -9123,8 +9153,8 @@ async fn post_messages_inner(
                 .unwrap_or(&payload.model),
             input_tokens,
             usage_context.context_window_tokens,
-            thinking_enabled || runtime_config.force_hide_thinking,
-            extract_xml_thinking || runtime_config.force_hide_thinking,
+            thinking_enabled || usage_context.force_hide_thinking,
+            extract_xml_thinking || usage_context.force_hide_thinking,
             runtime_config.body_conversion.synthetic_thinking_signatures
                 && runtime_config.compat_profile.allows_unsigned_thinking(),
             tool_name_map,
@@ -9150,7 +9180,8 @@ async fn post_messages_inner(
         .await
     } else {
         // 非流式响应：仅在配置开启时提取 thinking 块
-        let extract_thinking = should_extract_unsigned_thinking(&runtime_config, thinking_enabled);
+        let extract_thinking = should_extract_unsigned_thinking(&runtime_config, thinking_enabled)
+            || usage_context.force_hide_thinking;
         handle_non_stream_request(
             provider,
             &request_body,

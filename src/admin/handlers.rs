@@ -160,6 +160,7 @@ pub struct AccountEventSummaryQueryParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageRecordsQueryParams {
+    pub screening_action: Option<String>,
     pub limit: Option<usize>,
     #[serde(alias = "request_id", alias = "reqId", alias = "req_id")]
     pub request_id: Option<String>,
@@ -183,6 +184,7 @@ pub struct UsageRecordsQueryParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageRecordsPageQueryParams {
+    pub screening_action: Option<String>,
     pub page: Option<usize>,
     pub limit: Option<usize>,
     #[serde(alias = "request_id", alias = "reqId", alias = "req_id")]
@@ -264,6 +266,20 @@ pub async fn get_system_version() -> Json<SystemVersionResponse> {
     })
 }
 
+fn parse_screening_action(value: Option<String>) -> Result<Option<String>, String> {
+    match non_blank(value) {
+        Some(value)
+            if !matches!(
+                value.as_str(),
+                "all" | "observe" | "block" | "external_only"
+            ) =>
+        {
+            Err("screeningAction必须为all/observe/block/external_only".into())
+        }
+        value => Ok(value),
+    }
+}
+
 impl UsageRecordsQueryParams {
     fn into_query(self) -> Result<UsageRecordQuery, String> {
         let mut request_id = non_blank(self.request_id);
@@ -278,6 +294,7 @@ impl UsageRecordsQueryParams {
             limit: self.limit.unwrap_or_default(),
             request_id,
             q,
+            screening_action: parse_screening_action(self.screening_action)?,
             endpoint: non_blank(self.endpoint),
             conversation_id: non_blank(self.conversation_id),
             request_api_key_id: parse_optional_request_api_key_id(self.request_api_key_id)?,
@@ -312,6 +329,7 @@ impl UsageRecordsPageQueryParams {
             limit,
             request_id,
             q,
+            screening_action: parse_screening_action(self.screening_action)?,
             endpoint: non_blank(self.endpoint),
             conversation_id: non_blank(self.conversation_id),
             request_api_key_id: parse_optional_request_api_key_id(self.request_api_key_id)?,
@@ -2179,6 +2197,7 @@ mod tests {
     #[test]
     fn usage_records_query_ignores_blank_text_filters() {
         let query = UsageRecordsQueryParams {
+            screening_action: None,
             limit: Some(25),
             request_id: None,
             q: Some("   ".to_string()),
@@ -2218,6 +2237,7 @@ mod tests {
     #[test]
     fn usage_records_query_extracts_request_id_from_search_text() {
         let query = UsageRecordsQueryParams {
+            screening_action: None,
             limit: None,
             request_id: None,
             q: Some("请求 ID: req_01abcXYZ-123，模型 opus".to_string()),
@@ -2269,6 +2289,7 @@ mod tests {
     #[test]
     fn usage_records_query_keeps_explicit_request_id_over_search_text() {
         let query = UsageRecordsQueryParams {
+            screening_action: None,
             limit: None,
             request_id: Some("  req_01explicit  ".to_string()),
             q: Some("req_01fromq".to_string()),
@@ -2297,6 +2318,7 @@ mod tests {
     #[test]
     fn usage_records_query_rejects_invalid_enums_and_time() {
         let bad_status = UsageRecordsQueryParams {
+            screening_action: None,
             limit: None,
             request_id: None,
             q: None,
@@ -2320,6 +2342,7 @@ mod tests {
         assert!(bad_status.contains("无效 status"));
 
         let bad_source = UsageRecordsQueryParams {
+            screening_action: None,
             limit: None,
             request_id: None,
             q: None,
@@ -2343,6 +2366,7 @@ mod tests {
         assert!(bad_source.contains("无效 source"));
 
         let bad_time = UsageRecordsQueryParams {
+            screening_action: None,
             limit: None,
             request_id: None,
             q: None,
@@ -2377,6 +2401,7 @@ mod tests {
     #[test]
     fn usage_records_page_query_keeps_pagination_separate_from_filters() {
         let (query, page, limit) = UsageRecordsPageQueryParams {
+            screening_action: None,
             page: Some(3),
             limit: Some(50),
             request_id: None,

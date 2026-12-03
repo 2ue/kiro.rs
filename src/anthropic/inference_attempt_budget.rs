@@ -212,6 +212,8 @@ pub(crate) struct InferenceAttemptBudget {
     /// Request entry route (e.g. `/cc/v1/messages`) used to apply per-credential route
     /// rules on every local dispatch of this request, including stream retries and MCP calls.
     dispatch_route: OnceLock<String>,
+    screening_metadata: OnceLock<serde_json::Value>,
+    external_only: AtomicBool,
     /// 本请求内已经空回（只有 usage/metadata、零帧或空响应体）的本地账号。同一请求后续派发
     /// 跳过它们；是否另外冷却由全局开关 `credentialEmptyTurnCooldownEnabled` 决定。
     empty_turn_credential_ids: Mutex<HashSet<u64>>,
@@ -250,11 +252,35 @@ impl InferenceAttemptBudget {
             dispatch_deadline: OnceLock::new(),
             local_retry_handoff: Mutex::new(None),
             dispatch_route: OnceLock::new(),
+            screening_metadata: OnceLock::new(),
+            external_only: AtomicBool::new(false),
             empty_turn_credential_ids: Mutex::new(HashSet::new()),
             credential_dispatch_elapsed_ms: AtomicU64::new(0),
             upstream_header_wait_ms: AtomicU64::new(0),
             attribution: Arc::default(),
         }
+    }
+
+    pub(crate) fn restrict_to_external(&self) {
+        self.external_only.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn set_screening_metadata(&self, metadata: serde_json::Value) {
+        let _ = self.screening_metadata.set(metadata);
+    }
+
+    pub(crate) fn merge_screening_metadata(
+        &self,
+        metadata: Option<serde_json::Value>,
+    ) -> Option<serde_json::Value> {
+        let Some(screening) = self.screening_metadata.get() else {
+            return metadata;
+        };
+        let mut metadata = metadata
+            .filter(serde_json::Value::is_object)
+            .unwrap_or_else(|| serde_json::json!({}));
+        metadata["requestScreening"] = screening.clone();
+        Some(metadata)
     }
 
     pub(crate) fn attribution(&self) -> Arc<crate::kiro::call_trace::McpCallAttributionSink> {
@@ -396,6 +422,10 @@ impl InferenceAttemptBudget {
         kind: InferenceAttemptKind,
         preserve_attempts: u32,
     ) -> Result<u32, InferenceAttemptRejection> {
+        if self.external_only.load(Ordering::Acquire) && kind != InferenceAttemptKind::ExternalPool
+        {
+            return Err(InferenceAttemptRejection::ReservedForFallback);
+        }
         let max_attempts = self.max_attempts();
         let effective_limit =
             max_attempts.saturating_sub(preserve_attempts.min(max_attempts.saturating_sub(1)));
@@ -481,6 +511,30 @@ fn nonzero_ms(target: &AtomicU64) -> Option<u64> {
 mod tests {
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn screening_external_only_cannot_reserve_local_or_mcp_sends() {
+        let budget = InferenceAttemptBudget::new(4);
+        budget.restrict_to_external();
+        for kind in [
+            InferenceAttemptKind::LocalCredential,
+            InferenceAttemptKind::Mcp,
+        ] {
+            assert_eq!(
+                budget.reserve(kind, 0),
+                Err(InferenceAttemptRejection::ReservedForFallback)
+            );
+        }
+        assert_eq!(budget.reserve(InferenceAttemptKind::ExternalPool, 0), Ok(1));
+        budget.set_screening_metadata(serde_json::json!({"action":"external_only"}));
+        let metadata = budget
+            .merge_screening_metadata(Some(serde_json::json!({"diagnostic":true})))
+            .unwrap();
+        assert_eq!(metadata["requestScreening"]["action"], "external_only");
+        assert_eq!(metadata["diagnostic"], true);
+        assert_eq!(budget.snapshot().local_attempts, 0);
+        assert_eq!(budget.snapshot().mcp_attempts, 0);
+    }
 
     #[test]
     fn counts_channels_without_exceeding_limit_for_five_rounds() {

@@ -6042,6 +6042,8 @@ pub struct Config {
 
     #[serde(default)]
     pub request_screening: RequestScreeningConfig,
+    #[serde(default)]
+    pub thinking_policy: super::thinking_policy::ThinkingPolicyConfig,
 
     /// 旧配置字段，只用于迁移：现在是 `routeFeatures` 的 `thinkingTrigger`。
     #[serde(default, skip_serializing)]
@@ -7559,6 +7561,7 @@ impl Default for Config {
             force_hide_thinking: false,
             reasoning_extraction_guard: ReasoningExtractionGuard::default(),
             request_screening: RequestScreeningConfig::default(),
+            thinking_policy: Default::default(),
             thinking_trigger_mode: None,
             prompt_cache_target_read_ratio: default_prompt_cache_target_read_ratio(),
             prompt_cache_token_scale: default_prompt_cache_token_scale(),
@@ -8006,6 +8009,10 @@ impl Config {
         config.apply_env_overrides();
         config
             .validate_redis_fault_domains()
+            .map_err(anyhow::Error::msg)?;
+        config
+            .thinking_policy
+            .validate()
             .map_err(anyhow::Error::msg)?;
         config.empty_response_policy = config.effective_empty_response_policy();
         config

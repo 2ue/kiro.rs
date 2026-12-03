@@ -9,3 +9,5 @@ pub mod model_support;
 pub mod prompt_injection;
 pub mod reasoning_guard;
 pub mod request_screening;
+
+pub mod thinking_policy;
