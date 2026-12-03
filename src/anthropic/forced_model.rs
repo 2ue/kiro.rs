@@ -5,7 +5,9 @@
 //! 以及模型列表等对外口径；它不参与上游能力判断。
 
 use crate::anthropic::model_capabilities::strip_model_compat_suffixes;
-use crate::model::forced_model_mapping::{ForcedModelMappingConfig, ForcedTooLongResponse};
+use crate::model::forced_model_mapping::{
+    ForcedModelMappingConfig, ForcedThinkingDisplay, ForcedTooLongResponse,
+};
 
 /// 一次请求的收敛结果，挂在请求上下文里供对外字段和转换使用。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -16,6 +18,8 @@ pub(crate) struct ForcedTarget {
     pub target_model: String,
     /// 外显模型名带 `-thinking` 后缀。
     pub display_requested_thinking: bool,
+    pub default_thinking_enabled: bool,
+    pub default_thinking_display: ForcedThinkingDisplay,
     pub spec: DisplayModelSpec,
     /// 对外自称的模型名和 ID（见 [`display_identity_for`]）。未收录的版本借用同族规格的行为，
     /// 但名称和 ID 仍是客户端请求的那个模型。
@@ -673,6 +677,8 @@ pub(crate) fn resolve_forced_target(
         display_model: display_model.to_string(),
         target_model,
         display_requested_thinking,
+        default_thinking_enabled: config.default_thinking_enabled,
+        default_thinking_display: config.default_thinking_display,
         spec,
         display_name,
         display_id,
@@ -1288,7 +1294,8 @@ pub(crate) fn materialize_display_thinking(payload: &mut MessagesRequest, forced
     };
     let wants_thinking = match payload.thinking.as_ref() {
         None => {
-            forced.display_requested_thinking
+            forced.default_thinking_enabled
+                || forced.display_requested_thinking
                 || matches!(
                     spec.thinking_default,
                     ThinkingDefault::Always | ThinkingDefault::DefaultOn
@@ -1308,10 +1315,11 @@ pub(crate) fn materialize_display_thinking(payload: &mut MessagesRequest, forced
         && thinking.is_enabled()
         && thinking.parsed_display().is_none()
     {
-        let display = if spec.hides_thinking_by_default {
-            "omitted"
-        } else {
-            "summarized"
+        let display = match forced.default_thinking_display {
+            ForcedThinkingDisplay::Summarized => "summarized",
+            ForcedThinkingDisplay::Omitted => "omitted",
+            ForcedThinkingDisplay::Model if spec.hides_thinking_by_default => "omitted",
+            ForcedThinkingDisplay::Model => "summarized",
         };
         thinking.display = Some(serde_json::Value::String(display.to_string()));
     }
@@ -1862,6 +1870,8 @@ mod tests {
                 },
             ],
             default_target: "claude-sonnet-4-5".to_string(),
+            default_thinking_enabled: false,
+            default_thinking_display: ForcedThinkingDisplay::Model,
             ..Default::default()
         }
     }
@@ -2191,6 +2201,81 @@ mod tests {
 
     fn forced_for(payload: &mut MessagesRequest) -> ForcedTarget {
         apply_forced_mapping(payload, &config()).expect("forced")
+    }
+
+    #[test]
+    fn forced_default_thinking_enables_haiku_and_controls_visible_output() {
+        use crate::anthropic::converter::{ConverterOptions, convert_request_with_resolved_model};
+        use crate::anthropic::model_capabilities::{ModelResolution, ModelResolutionSource};
+        let mut policy = ForcedModelMappingConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        for model in ["claude-haiku-4-5", "claude-opus-4-5", "claude-opus-5-5"] {
+            let mut payload = request(model, serde_json::json!({}));
+            let forced = apply_forced_mapping(&mut payload, &policy).unwrap();
+            let thinking = payload.thinking.as_ref().unwrap();
+            assert!(thinking.is_enabled(), "{model}");
+            assert_eq!(thinking.parsed_display(), Some(ThinkingDisplay::Summarized));
+            let mut resolution = ModelResolution::resolved(
+                payload.model.clone(),
+                "claude-haiku-4.5".into(),
+                ModelResolutionSource::Alias,
+            );
+            resolution.forced = Some(forced.clone());
+            let result = convert_request_with_resolved_model(
+                &payload,
+                ConverterOptions {
+                    forced: Some(forced),
+                    ..Default::default()
+                },
+                &resolution,
+            )
+            .unwrap();
+            let wire = serde_json::to_string(&result.conversation_state).unwrap();
+            assert!(
+                wire.contains("<thinking_mode>enabled</thinking_mode>"),
+                "{model}"
+            );
+            assert!(
+                wire.contains("<thinking>"),
+                "visible thinking policy missing for {model}"
+            );
+        }
+        let mut disabled = request(
+            "claude-haiku-4-5",
+            serde_json::json!({"thinking":{"type":"disabled"}}),
+        );
+        apply_forced_mapping(&mut disabled, &policy).unwrap();
+        assert_eq!(disabled.thinking.unwrap().thinking_type, "disabled");
+        let mut hidden = request(
+            "claude-opus-5-5",
+            serde_json::json!({"thinking":{"type":"adaptive","display":"omitted"}}),
+        );
+        apply_forced_mapping(&mut hidden, &policy).unwrap();
+        assert_eq!(
+            hidden.thinking.unwrap().parsed_display(),
+            Some(ThinkingDisplay::Omitted)
+        );
+        policy.default_thinking_enabled = false;
+        policy.default_thinking_display = ForcedThinkingDisplay::Model;
+        let mut legacy = request("claude-haiku-4-5", serde_json::json!({}));
+        apply_forced_mapping(&mut legacy, &policy).unwrap();
+        assert!(legacy.thinking.is_none());
+        let mut modern = request("claude-opus-5-5", serde_json::json!({}));
+        apply_forced_mapping(&mut modern, &policy).unwrap();
+        assert_eq!(
+            modern.thinking.unwrap().parsed_display(),
+            Some(ThinkingDisplay::Omitted)
+        );
+        policy.default_thinking_enabled = true;
+        policy.default_thinking_display = ForcedThinkingDisplay::Omitted;
+        let mut hidden_by_policy = request("claude-haiku-4-5", serde_json::json!({}));
+        apply_forced_mapping(&mut hidden_by_policy, &policy).unwrap();
+        assert_eq!(
+            hidden_by_policy.thinking.unwrap().parsed_display(),
+            Some(ThinkingDisplay::Omitted)
+        );
     }
 
     #[test]

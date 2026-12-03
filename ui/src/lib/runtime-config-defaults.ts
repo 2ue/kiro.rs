@@ -614,6 +614,8 @@ export function defaultForcedModelMapping(): ForcedModelMappingConfig {
     modelOverrides: {},
     contextBackoff: defaultForcedContextBackoff(),
     interleavedTextAsThinking: true,
+    defaultThinkingEnabled: true,
+    defaultThinkingDisplay: 'summarized',
     knowledge: [],
   }
 }
@@ -723,6 +725,9 @@ export function normalizeForcedModelMapping(input?: Partial<ForcedModelMappingCo
     modelOverrides,
     contextBackoff,
     interleavedTextAsThinking: input?.interleavedTextAsThinking ?? base.interleavedTextAsThinking,
+    defaultThinkingEnabled: input?.defaultThinkingEnabled ?? base.defaultThinkingEnabled,
+    defaultThinkingDisplay: input?.defaultThinkingDisplay === 'omitted' || input?.defaultThinkingDisplay === 'model'
+      ? input.defaultThinkingDisplay : 'summarized',
     knowledge,
   }
 }

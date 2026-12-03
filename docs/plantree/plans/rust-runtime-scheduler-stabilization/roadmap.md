@@ -124,6 +124,8 @@ Last reviewed: 2026-11-28 Asia/Shanghai
 
 ## In Progress
 
+- 2026-12-03：[forced默认思考与显示](topics/forced-thinking-defaults.md)：默认开启、显示可配，仅forced-main；FREE账号真实验证后发布后续版本。
+
 
 
 - 2026-12-01：基于最新 `origin/main` 0.0.273 / `ff4525f4`，在独立 worktree 实施

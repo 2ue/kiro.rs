@@ -267,6 +267,15 @@ impl ForcedKnowledgeEntry {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ForcedThinkingDisplay {
+    #[default]
+    Summarized,
+    Omitted,
+    Model,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ForcedModelMappingConfig {
@@ -290,6 +299,10 @@ pub struct ForcedModelMappingConfig {
     /// 外显模型为 Opus 5.5 且思考隐藏时，把工具调用之前的文字作为 thinking 块下发。
     #[serde(default = "default_true")]
     pub interleaved_text_as_thinking: bool,
+    #[serde(default = "default_true")]
+    pub default_thinking_enabled: bool,
+    #[serde(default)]
+    pub default_thinking_display: ForcedThinkingDisplay,
     /// 用户问到相关话题时提供的知识条目；为空时使用内置条目。
     #[serde(default)]
     pub knowledge: Vec<ForcedKnowledgeEntry>,
@@ -306,6 +319,8 @@ impl Default for ForcedModelMappingConfig {
             model_overrides: BTreeMap::new(),
             context_backoff: ForcedContextBackoffConfig::default(),
             interleaved_text_as_thinking: true,
+            default_thinking_enabled: true,
+            default_thinking_display: ForcedThinkingDisplay::Summarized,
             knowledge: Vec::new(),
         }
     }
@@ -410,6 +425,38 @@ impl ForcedModelMappingConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thinking_defaults_survive_missing_fields_and_explicit_legacy_policy() {
+        let defaults: ForcedModelMappingConfig = serde_json::from_str("{}").unwrap();
+        assert!(defaults.default_thinking_enabled);
+        assert_eq!(
+            defaults.default_thinking_display,
+            ForcedThinkingDisplay::Summarized
+        );
+        let legacy: ForcedModelMappingConfig = serde_json::from_str(
+            r#"{"defaultThinkingEnabled":false,"defaultThinkingDisplay":"model"}"#,
+        )
+        .unwrap();
+        assert!(!legacy.default_thinking_enabled);
+        assert_eq!(
+            legacy.default_thinking_display,
+            ForcedThinkingDisplay::Model
+        );
+        assert_eq!(
+            serde_json::from_value::<ForcedModelMappingConfig>(
+                serde_json::to_value(&legacy).unwrap()
+            )
+            .unwrap(),
+            legacy
+        );
+        assert!(
+            serde_json::from_str::<ForcedModelMappingConfig>(
+                r#"{"defaultThinkingDisplay":"invalid"}"#,
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn defaults_are_off_and_route_every_model_to_haiku() {

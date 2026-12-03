@@ -19474,6 +19474,9 @@ mod tests {
         let store = PostgresStore::connect_test(&config).await.unwrap();
         clean(&store).await;
 
+        config.forced_model_mapping.default_thinking_enabled = false;
+        config.forced_model_mapping.default_thinking_display =
+            crate::model::forced_model_mapping::ForcedThinkingDisplay::Omitted;
         config.force_hide_thinking = true;
         config.reasoning_extraction_guard.enabled = true;
         config.request_screening.rules[0].action =
@@ -19489,6 +19492,10 @@ mod tests {
         );
         store.save_runtime_config(&config).await.unwrap();
         let loaded_config = store.load_runtime_config().await.unwrap().unwrap();
+        assert_eq!(
+            loaded_config.forced_model_mapping,
+            config.forced_model_mapping
+        );
         assert!(loaded_config.force_hide_thinking);
         assert!(loaded_config.reasoning_extraction_guard.enabled);
         assert_eq!(loaded_config.request_screening, config.request_screening);

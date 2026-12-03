@@ -153,7 +153,13 @@ fn forced_thinking_prefix(
         FORCED_TARGET_MAX_OUTPUT_TOKENS,
     );
     let output_policy = if policy_allowed
-        && (options.force_visible_thinking || forced.display_requested_thinking)
+        && (options.force_visible_thinking
+            || forced.display_requested_thinking
+            || req
+                .thinking
+                .as_ref()
+                .and_then(|thinking| thinking.parsed_display())
+                == Some(crate::anthropic::types::ThinkingDisplay::Summarized))
     {
         format!("\n{}", THINKING_OUTPUT_POLICY)
     } else {

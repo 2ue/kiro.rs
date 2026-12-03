@@ -1,0 +1,48 @@
+{
+  "candidateSha256": "727f11d3edb01b85420c2b41bdc1361f95b4e7f3c531e88240603b570458e135",
+  "testsSha256": "fb62c81981d8d790c47d146239c16263120fdac01ca0f26024ba5575cf708923",
+  "focusedRust": {
+    "forcedModel": 57,
+    "forceHideThinking": 5,
+    "failed": 0
+  },
+  "clippy": {
+    "actual": 738,
+    "baseline": 849,
+    "passed": true
+  },
+  "ui": {
+    "passed": 111,
+    "failed": 0
+  },
+  "browser": {
+    "passed": true,
+    "checks": [
+      "old config defaults enabled and visible",
+      "save disabled and hidden",
+      "refresh preserves explicit false and hidden",
+      "restore model display and enable",
+      "save summarized display",
+      "390px layout",
+      "no page errors"
+    ],
+    "saved": [
+      {
+        "enabled": false,
+        "display": "omitted"
+      },
+      {
+        "enabled": true,
+        "display": "model"
+      },
+      {
+        "enabled": true,
+        "display": "summarized"
+      }
+    ],
+    "errors": []
+  },
+  "fullRust": "running with .cargo/config.toml RUST_MIN_STACK=8388608",
+  "liveFreeAccounts": "waiting for test-instance selection; no imports or real inference yet",
+  "publishedVersion": "forced-v0.0.287 does not include this new default; this is subsequent uncommitted work"
+}

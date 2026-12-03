@@ -63,6 +63,8 @@ Authority:
 
 当前新增：[可编辑请求筛查规则](topics/request-screening-rules.md)。
 
+当前新增：[forced默认思考与显示](topics/forced-thinking-defaults.md)。
+
 ## Scope
 
 In scope:

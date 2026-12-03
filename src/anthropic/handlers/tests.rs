@@ -18184,6 +18184,8 @@ fn forced_websearch_hides_inner_xml_reasoning_and_keeps_citations_and_usage() {
                 websearch_handler_test_router_with_config(&upstream.base_url, |config| {
                     config.route_features.defaults.model_driven_web_search = true;
                     config.forced_model_mapping.enabled = true;
+                    config.forced_model_mapping.default_thinking_display =
+                        crate::model::forced_model_mapping::ForcedThinkingDisplay::Omitted;
                     config.forced_model_mapping.default_target = "claude-haiku-4-5".to_string();
                     config.kiro_upstream_response_timeout_secs = 10;
                 });

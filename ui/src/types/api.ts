@@ -1856,6 +1856,8 @@ export interface ForcedModelMappingConfig {
   modelOverrides: Record<string, string>
   contextBackoff: ForcedContextBackoffConfig
   interleavedTextAsThinking: boolean
+  defaultThinkingEnabled: boolean
+  defaultThinkingDisplay: 'summarized' | 'omitted' | 'model'
   /** Empty means the server uses its built-in entries. */
   knowledge: ForcedKnowledgeEntry[]
 }
