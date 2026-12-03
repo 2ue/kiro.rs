@@ -124,7 +124,7 @@ Last reviewed: 2026-11-28 Asia/Shanghai
 
 ## In Progress
 
-- 2026-12-03：[forced默认思考与显示](topics/forced-thinking-defaults.md)：默认开启、显示可配，仅forced-main；FREE账号真实验证后发布后续版本。
+- 2026-12-03：[forced默认思考与显示](topics/forced-thinking-defaults.md)：默认开启、显示可配，仅forced-main；9ce3af4a完整Linux门禁通过，FREE账号验证等待实例选择，后续版本尚未发布。
 
 
 

@@ -2,6 +2,8 @@
 
 Last reviewed: 2026-11-28 Asia/Shanghai
 
+2026-12-03 current follow-up：[forced默认思考与显示](topics/forced-thinking-defaults.md)已提交9ce3af4a并通过完整Linux门禁（双TLS各3446/0/19 ignored，负载工具31、时序10、UI111、浏览器7）。真实FREE账号测试等待实例选择；尚未创建后续镜像标签，已发布287保留原合同。
+
 2026-12-03 released follow-up：请求筛查与思考策略已发布`v0.0.277`、`forced-v0.0.287`。main两TLS各3280项、forced各3444项与负载工具31项、时序10项、UI109、浏览器12和镜像核验通过；额外生命周期63项通过。未部署生产，真实CLI及7项历史源码文本合同未计PASS，见[发布证据](../../../../feature/evidence/request-screening-release-20261203/README.md)。
 
 2026-12-03 implementation-stage follow-up：[可编辑请求筛查规则](topics/request-screening-rules.md)。main、forced-main实施与定向本地验证完成；各21项Rust、109项UI、开发构建和浏览器通过，main额外9,678节选审计通过。16模板默认关闭，可逐条编辑及文本/JSON导入导出。未提交/发布；真实CLI、全量/TLS/release与分布式行为未计通过，见[最终证据](../../../../feature/evidence/request-screening-20261203/README.md)。

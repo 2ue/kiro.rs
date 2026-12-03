@@ -11,3 +11,9 @@ Rust 格式和 Clippy 738≤849 已通过，定向测试与开发构建进行中
 源账号 235 条均标记 KIRO FREE（210 social、10 IdC、15 API Key）。源凭据不复制到版本库，不输出密钥或完整请求。测试结果和后续发布状态完成后补齐。
 
 全量补充发现旧WebSearch隐藏用例依赖原默认omitted；新默认是summarized，故该隐藏场景现在显式设置defaultThinkingDisplay=omitted，原隐藏断言保持。后续完整CI以该配置后的源码为准。
+
+## 完整质量门
+
+[CI 47033120747](https://github.com/2ue/kiro.rs/actions/runs/47033120747) 在提交9ce3af4a7e0768cc56e3e008abebf569bd76a9be上全部成功：双TLS全量Rust、真实PG/Redis、时序、Clippy、前端与release构建。结果见[完整CI摘要](full-ci-summary.log)。新增字段真实PostgreSQL往返通过。
+
+真实FREE账号调用仍等待临时19057实例例外或借用19023的选择，不记通过。候选二进制按哈希保存在本轮tmp待实测，scoped target与reservation已清理，页面preview已关闭。新默认功能已提交推送forced-main，但尚未创建后续发布标签；已发布forced-v0.0.287不包含这一后续变更。

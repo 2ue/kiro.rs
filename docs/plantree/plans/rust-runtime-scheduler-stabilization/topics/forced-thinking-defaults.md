@@ -1,6 +1,6 @@
 # forced 分支默认思考与显示
 
-状态：实施中，2026-12-03。仅forced-main；接在已发布forced-v0.0.287之后，不改已发布标签。
+状态：实现与完整Linux质量门通过，真实账号验证待实例选择，2026-12-03。仅forced-main；接在已发布forced-v0.0.287之后，不改已发布标签。
 
 用户要求：强制映射到Haiku时默认开启思考，可配置；希望可见thinking输出，并授权用项目根目录FREE账号样本导入多个验证。根目录账号包含235条KIRO FREE（210 social、10 idc、15 api_key）；只读身份统计，不复制密钥到证据。
 
@@ -17,3 +17,5 @@
 - 当前19023由同一GitHub项目的另一checkout会话持有；真实验证前核实实例归属、当前占用、备份和恢复路径，不新开并行服务。
 
 回滚：关闭defaultThinkingEnabled并把defaultThinkingDisplay设为model；完全隐藏由forceHideThinking控制。默认启用会增加上游思考token、延迟，实际成本不以隐藏开关降低。
+
+实现提交9ce3af4a，UI111、浏览器7项、定向Rust62项通过；[完整Linux质量门](https://github.com/2ue/kiro.rs/actions/runs/47033120747)双TLS/真实存储/release全部成功。详情见[证据](../../../../../feature/evidence/forced-thinking-defaults-20261203/README.md)。
