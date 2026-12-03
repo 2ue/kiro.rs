@@ -1,0 +1,23 @@
+{
+  "stages": [
+    {
+      "stage": "fmt",
+      "attempt": 1,
+      "exitCode": 0
+    },
+    {
+      "stage": "clippy",
+      "attempt": 1,
+      "exitCode": 1
+    },
+    {
+      "stage": "clippy",
+      "attempt": 2,
+      "exitCode": 0
+    }
+  ],
+  "status": "stopped after authoritative main full Linux CI passed; local full tests/release not claimed as passed",
+  "cleanup": [
+    "validation-build-cleanup scope=screening-main-release size_kib=1062704 available_kib=56054856 removed=true reservation_released=true"
+  ]
+}

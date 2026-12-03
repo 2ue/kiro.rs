@@ -2,7 +2,9 @@
 
 Last reviewed: 2026-11-28 Asia/Shanghai
 
-2026-12-03 completed follow-up：[可编辑请求筛查规则](topics/request-screening-rules.md)。main、forced-main实施与定向本地验证完成；各21项Rust、109项UI、开发构建和浏览器通过，main额外9,678节选审计通过。16模板默认关闭，可逐条编辑及文本/JSON导入导出。未提交/发布；真实CLI、全量/TLS/release与分布式行为未计通过，见[最终证据](../../../../feature/evidence/request-screening-20261203/README.md)。
+2026-12-03 released follow-up：请求筛查与思考策略已发布`v0.0.277`、`forced-v0.0.287`。main两TLS各3280项、forced各3444项与负载工具31项、时序10项、UI109、浏览器12和镜像核验通过；额外生命周期63项通过。未部署生产，真实CLI及7项历史源码文本合同未计PASS，见[发布证据](../../../../feature/evidence/request-screening-release-20261203/README.md)。
+
+2026-12-03 implementation-stage follow-up：[可编辑请求筛查规则](topics/request-screening-rules.md)。main、forced-main实施与定向本地验证完成；各21项Rust、109项UI、开发构建和浏览器通过，main额外9,678节选审计通过。16模板默认关闭，可逐条编辑及文本/JSON导入导出。未提交/发布；真实CLI、全量/TLS/release与分布式行为未计通过，见[最终证据](../../../../feature/evidence/request-screening-20261203/README.md)。
 
 2026-12-03 completed follow-up：[思考文本输出与索取拦截](topics/reasoning-output-policy.md)。main、forced-main 本地实现及定向验证完成，两个开关默认关闭；各 27 个 Rust 用例、108 项 UI 测试、开发构建和浏览器通过。未提交/发布；真实 CLI 与全量 release 门仍缺，详见[证据](../../../../feature/evidence/reasoning-policy-20261203/README.md)。
 
@@ -538,3 +540,5 @@ Next target:
 - Observe the `v0.0.134` rollout and keep that production observation separate from
   already-published `v0.0.133`; in parallel, verify the real third-party pool
   discovery/runtime combination.
+
+2026-12-03发布跟进：已授权完整测试后发布并重建失败的v0.0.277；forced目标0.0.287。完整门禁与版本状态见[发布证据](../../../../feature/evidence/request-screening-release-20261203/README.md)。

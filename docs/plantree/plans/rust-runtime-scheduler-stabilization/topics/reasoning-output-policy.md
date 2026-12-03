@@ -1,6 +1,6 @@
 # 思考文本输出与索取拦截
 
-状态：已实现并完成本地定向验证，2026-12-03；未提交、推送或发布。范围只含 main、forced-main。
+状态：已发布 v0.0.277 / forced-v0.0.287，2026-12-03；未部署生产。
 
 ## 已确认目标与实现边界
 
@@ -20,3 +20,5 @@
 5. 完成两分支 Rust/前端构建测试、真实 Claude CLI 兼容检查，证据记录实际执行结果及清理，不借用历史 CI 作为本次通过证明。
 
 两分支各 27 个不同 Rust 用例、108 项前端测试、开发二进制构建、格式和真实浏览器模拟 API 检查通过。完整 Rust/TLS/release 与真实 CLI 门未计为通过；指定在线实例由另一 checkout 会话持有，本轮未替换。详见[验证证据](../../../../../feature/evidence/reasoning-policy-20261203/README.md)。回退为关闭两个开关；已经开始输出的响应继续使用冻结的输出策略，后续新请求读取新配置。
+
+发布与完整门禁：[最终发布证据](../../../../../feature/evidence/request-screening-release-20261203/README.md)。真实Claude CLI未计为本次通过；Linux完整Rust/TLS/存储/release已通过。

@@ -1,0 +1,25 @@
+{
+  "passed": true,
+  "checks": [
+    "independent screening tab",
+    "16 editable off templates",
+    "add rule and AND/OR keyword groups",
+    "exclude phrases",
+    "actions saved and refresh restored",
+    "draft preview sends correct JSON",
+    "plain text paste appends one OR group",
+    "JSON prevalidation and confirm before replace/add",
+    "delete only selected rule",
+    "JSON export contains current rules",
+    "add template copy",
+    "390px no overflow"
+  ],
+  "pageErrors": [],
+  "savedRuleCounts": [
+    17,
+    17,
+    18,
+    17
+  ],
+  "previewCalls": 2
+}
