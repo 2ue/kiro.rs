@@ -429,7 +429,7 @@ pub(super) async fn handle_messages_endpoint(
                 }
             }
         }
-        return continue_messages_endpoint_after_raw_external_routes(
+        return Box::pin(continue_messages_endpoint_after_raw_external_routes(
             state,
             headers,
             effective_raw_body,
@@ -443,10 +443,10 @@ pub(super) async fn handle_messages_endpoint(
             requires_normalized_body,
             attribution,
             raw_preflight_failure,
-        )
+        ))
         .await;
     }
-    continue_messages_endpoint_after_raw_external_routes(
+    Box::pin(continue_messages_endpoint_after_raw_external_routes(
         state,
         headers,
         effective_raw_body,
@@ -460,7 +460,7 @@ pub(super) async fn handle_messages_endpoint(
         requires_normalized_body,
         attribution,
         None,
-    )
+    ))
     .await
 }
 
@@ -576,7 +576,7 @@ async fn continue_messages_endpoint_after_raw_external_routes(
             return error.to_response(&request_id);
         }
     };
-    post_messages_inner(
+    Box::pin(post_messages_inner(
         state,
         headers,
         effective_raw_body,
@@ -590,7 +590,7 @@ async fn continue_messages_endpoint_after_raw_external_routes(
         requires_normalized_body,
         attribution,
         raw_preflight_failure,
-    )
+    ))
     .await
 }
 
