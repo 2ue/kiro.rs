@@ -1,0 +1,13 @@
+{
+  "featureValidation": {
+    "httpRunner": "feature/tests/model-access-diagnostics-http.py",
+    "resultFile": "feature/evidence/model-access-diagnostics-20261203/http-result.json",
+    "passed": 11,
+    "cleanupFile": "feature/evidence/model-access-diagnostics-20261203/cleanup.json",
+    "ownedServicesStopped": true,
+    "ownedDatabaseDropped": true,
+    "ownedRedisKeysRemaining": 0
+  },
+  "releaseArtifactGate": "feature/evidence/model-access-diagnostics-release-20261204/build-inventory.json",
+  "preserved": ["unrelated main worktree changes", "forced ui/node_modules symlink", "other checkout and 19023 instance"]
+}
