@@ -35,7 +35,7 @@
 
 | 分支 | 固定代码 SHA | 完整质量任务 | 两种 TLS Rust 结果 | Clippy | 前端 |
 | --- | --- | --- | --- | --- | --- |
-| main | `34db03f3d03ff3fdc4be8af1431eda5b3e021ade` | [47096711290](https://github.com/2ue/kiro.rs/actions/runs/47096711290) success | 每种 3293 passed / 0 failed / 19 ignored；loadtest 各31，时序10 | 744 ≤ 849 | UI109、UI/admin-ui 构建通过 |
-| forced-main | `6d1c6c0b74f33d1c0a299138957605279beb446a` | [47096934930](https://github.com/2ue/kiro.rs/actions/runs/47096934930) success | 每种 3460 passed / 0 failed / 19 ignored；loadtest 各31，时序10 | 738 ≤ 849 | UI112、UI/admin-ui 构建通过 |
+| main | `34db03f348a9c0105f2bc5fe4748d00c2e5e03cd` | [47090505705](https://github.com/2ue/kiro.rs/actions/runs/47090505705) success | 每种 3293 passed / 0 failed / 19 ignored；loadtest 各31，时序10 | 744 ≤ 849 | UI109、UI/admin-ui 构建通过 |
+| forced-main | `aa63506feab49c17b704c8932075261cd39d9aea` | [47118817564](https://github.com/2ue/kiro.rs/actions/runs/47118817564) success | 每种 3460 passed / 0 failed / 19 ignored；loadtest 各31，时序10 | 738 ≤ 849 | UI112、UI/admin-ui 构建通过 |
 
 两种 TLS 的真实 PostgreSQL / Redis、三项新诊断用例、格式和 release 构建均通过。最终质量门没有放宽原 Clippy 基线。
