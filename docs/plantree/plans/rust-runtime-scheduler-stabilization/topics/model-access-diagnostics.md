@@ -1,6 +1,6 @@
 # 同账号模型目录对比诊断
 
-Status: Implemented / validated / release in progress
+Status: Implemented / validated / released
 Date: 2026-12-03
 Related: [社区调查](../../../../analysis/claude-model-loss-community-research-20261203.md)
 
@@ -25,4 +25,9 @@ CRC、异常帧、首语义输出前空流校验及有限换号已存在，继�
 
 ## 落地与验证
 
-运行时代码 `e28536e5` / `34db03f3`，API Key 测试夹具 `80e67b11`。UI 构建和109项、浏览器8项、真实PG定向和双实例HTTP11项通过；最终Linux两分支完整质量门通过。本地全量失败与精确复核如实保存在[验证证据](../../../../../feature/evidence/model-access-diagnostics-20261203/README.md)，不冒充整轮通过。发布进行中，不自动部署生产。
+运行时代码 `e28536e5` / `34db03f3`，API Key 测试夹具 `80e67b11`。UI 构建和109项、浏览器8项、真实PG定向和双实例HTTP11项通过；最终Linux两分支完整质量门通过。本地全量失败与精确复核如实保存在[验证证据](../../../../../feature/evidence/model-access-diagnostics-20261203/README.md)，不冒充整轮通过。发布完成（main v0.0.279 / forced-v0.0.290），不自动部署生产。
+
+
+## Release result
+
+Released as main `v0.0.279` and forced `forced-v0.0.290`; both exact release commits passed full Linux gates. Distributed model diagnostics and HTTP behavior are validated with fake upstream/local isolated stores. See [release evidence](../../../../../feature/evidence/model-access-diagnostics-release-20261204/README.md) for the CI IDs, test counts, image index/platform digests, OCI labels and offline version checks. No production account was changed and this feature does not restore provider-revoked access.

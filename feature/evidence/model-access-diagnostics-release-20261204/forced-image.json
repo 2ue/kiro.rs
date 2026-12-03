@@ -1,0 +1,29 @@
+{
+  "repository": "ghcr.io/2ue/kiro-rs-forced",
+  "version": "0.0.290",
+  "releaseCommit": "a0ea2e825d520715bfe7aee1840553b3eed74329",
+  "indexDigest": "sha256:73eb426bd52568bf1e88b34c176fe54fd8640b4673b7042557917f63ebd7ec8f",
+  "latestDigest": "sha256:73eb426bd52568bf1e88b34c176fe54fd8640b4673b7042557917f63ebd7ec8f",
+  "platforms": [
+    {
+      "platform": "linux/amd64",
+      "digest": "sha256:4043372b02fee8c8c75aa43919edda277f20228ad89d7fd7fb532766d33cc808",
+      "version": "0.0.290",
+      "revision": "a0ea2e825d520715bfe7aee1840553b3eed74329"
+    },
+    {
+      "platform": "linux/arm64",
+      "digest": "sha256:d3cec2e2c8738f825e8a5abda6effcc17f012b3fd9c083a28e1fa42ef8186ac5",
+      "version": "0.0.290",
+      "revision": "a0ea2e825d520715bfe7aee1840553b3eed74329"
+    }
+  ],
+  "labelsVerified": true,
+  "offlineArm64VersionCheck": {
+    "network": "none",
+    "readOnly": true,
+    "command": "/app/kiro-rs --version",
+    "output": "kiro-rs 0.0.290",
+    "exitCode": 0
+  }
+}

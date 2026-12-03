@@ -1,0 +1,78 @@
+{
+  "main-default": {
+    "jobId": 144402068087,
+    "logEvidence": [
+      "2026-12-03T16:22:38.6949046Z test external_pool::tests::early_commit_streams_thinking_and_tool_use_after_message_start ... ok",
+      "2026-12-03T16:23:28.4336463Z test kiro::provider::model_diagnostics::tests::diagnostics_error_classification_never_returns_raw_error ... ok",
+      "2026-12-03T16:23:28.5052254Z test kiro::provider::model_diagnostics::integration_tests::model_diagnostics_same_identity_sources_last_good_and_bounded_pagination ... ok",
+      "2026-12-03T16:25:45.0918876Z test storage::postgres::tests::model_diagnostics_events_persist_latest_and_isolate_accounts_and_types ... ok",
+      "2026-12-03T16:26:22.4717347Z test storage::postgres::tests::postgres_migration_compresses_second_rollup_buckets_to_hours ... ok",
+      "2026-12-03T16:26:59.3737442Z test result: ok. 3293 passed; 0 failed; 19 ignored; 0 measured; 0 filtered out; finished in 391.12s",
+      "2026-12-03T16:27:02.0814737Z test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.65s"
+    ]
+  },
+  "main-no-default": {
+    "jobId": 144402068095,
+    "logEvidence": [
+      "2026-12-03T16:20:53.8702938Z test external_pool::tests::early_commit_streams_thinking_and_tool_use_after_message_start ... ok",
+      "2026-12-03T16:21:47.8748796Z test kiro::provider::model_diagnostics::tests::diagnostics_error_classification_never_returns_raw_error ... ok",
+      "2026-12-03T16:21:47.9237258Z test kiro::provider::model_diagnostics::integration_tests::model_diagnostics_same_identity_sources_last_good_and_bounded_pagination ... ok",
+      "2026-12-03T16:24:23.2784092Z test storage::postgres::tests::model_diagnostics_events_persist_latest_and_isolate_accounts_and_types ... ok",
+      "2026-12-03T16:24:52.0621509Z test storage::postgres::tests::postgres_migration_compresses_second_rollup_buckets_to_hours ... ok",
+      "2026-12-03T16:26:03.4736261Z test result: ok. 3293 passed; 0 failed; 19 ignored; 0 measured; 0 filtered out; finished in 438.31s",
+      "2026-12-03T16:26:06.1358394Z test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.62s"
+    ]
+  },
+  "main-timing": {
+    "jobId": 144402067629,
+    "logEvidence": [
+      "2026-12-03T16:19:48.5069107Z test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 3302 filtered out; finished in 46.12s"
+    ]
+  },
+  "main-quality": {
+    "jobId": 144402068277,
+    "logEvidence": [
+      "2026-12-03T16:15:46.4726758Z ✓ built in 4.71s",
+      "2026-12-03T16:18:23.9939349Z Clippy emitted 744 warnings; the checked-in baseline allows 849.",
+      "2026-12-03T16:24:21.5773977Z     Finished `release` profile [optimized] target(s) in 5m 57s"
+    ]
+  },
+  "forced-default": {
+    "jobId": 144406874520,
+    "logEvidence": [
+      "2026-12-03T16:27:37.5997835Z test external_pool::tests::early_commit_streams_thinking_and_tool_use_after_message_start ... ok",
+      "2026-12-03T16:28:07.3583461Z test kiro::provider::model_diagnostics::tests::diagnostics_error_classification_never_returns_raw_error ... ok",
+      "2026-12-03T16:28:07.3694086Z test kiro::provider::model_diagnostics::integration_tests::model_diagnostics_same_identity_sources_last_good_and_bounded_pagination ... ok",
+      "2026-12-03T16:29:55.8423989Z test storage::postgres::tests::model_diagnostics_events_persist_latest_and_isolate_accounts_and_types ... ok",
+      "2026-12-03T16:30:14.0638214Z test storage::postgres::tests::postgres_migration_compresses_second_rollup_buckets_to_hours ... ok",
+      "2026-12-03T16:30:41.0166594Z test result: ok. 3460 passed; 0 failed; 19 ignored; 0 measured; 0 filtered out; finished in 285.93s",
+      "2026-12-03T16:30:42.5323744Z test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.48s"
+    ]
+  },
+  "forced-no-default": {
+    "jobId": 144406874643,
+    "logEvidence": [
+      "2026-12-03T16:28:41.8326825Z test external_pool::tests::early_commit_streams_thinking_and_tool_use_after_message_start ... ok",
+      "2026-12-03T16:29:36.4420480Z test kiro::provider::model_diagnostics::integration_tests::model_diagnostics_same_identity_sources_last_good_and_bounded_pagination ... ok",
+      "2026-12-03T16:29:36.4422610Z test kiro::provider::model_diagnostics::tests::diagnostics_error_classification_never_returns_raw_error ... ok",
+      "2026-12-03T16:32:13.6297645Z test storage::postgres::tests::model_diagnostics_events_persist_latest_and_isolate_accounts_and_types ... ok",
+      "2026-12-03T16:32:46.3170458Z test storage::postgres::tests::postgres_migration_compresses_second_rollup_buckets_to_hours ... ok",
+      "2026-12-03T16:33:57.7668032Z test result: ok. 3460 passed; 0 failed; 19 ignored; 0 measured; 0 filtered out; finished in 475.77s",
+      "2026-12-03T16:34:00.4564060Z test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.63s"
+    ]
+  },
+  "forced-timing": {
+    "jobId": 144406874584,
+    "logEvidence": [
+      "2026-12-03T16:27:39.6122544Z test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 3469 filtered out; finished in 51.37s"
+    ]
+  },
+  "forced-quality": {
+    "jobId": 144406873735,
+    "logEvidence": [
+      "2026-12-03T16:22:31.3963202Z ✓ built in 4.47s",
+      "2026-12-03T16:25:12.1893854Z Clippy emitted 738 warnings; the checked-in baseline allows 849.",
+      "2026-12-03T16:31:24.0709339Z     Finished `release` profile [optimized] target(s) in 6m 11s"
+    ]
+  }
+}
