@@ -15,7 +15,7 @@ base={'postgres':{'url':os.environ['KIRO_RS_TEST_POSTGRES_URL']},'redis':{'url':
 for value in [base['postgres']['url'],base['redis']['url']]:
  parsed=urllib.parse.urlsplit(value)
  assert parsed.hostname in ['127.0.0.1','localhost'] and parsed.port!=9022, 'only isolated loopback storage is allowed'
-assert os.environ.get('KIRO_RS_TEST_POSTGRES_ISOLATED')=='1' and os.environ.get('KIRO_RS_TEST_REDIS_ISOLATED')=='1', 'explicit storage isolation confirmation is required' 
+assert os.environ.get('KIRO_RS_TEST_POSTGRES_ISOLATED')=='1' and os.environ.get('KIRO_RS_TEST_REDIS_ISOLATED')=='1', 'explicit storage isolation confirmation is required'
 db='kiro_model_diag_'+uuid.uuid4().hex[:12]; prefix='kiro-model-diag-'+uuid.uuid4().hex
 pgargs=conninfo_to_dict(base['postgres']['url']); adminargs={**pgargs,'dbname':'postgres'}
 pgurl=urllib.parse.urlsplit(base['postgres']['url']); newurl=urllib.parse.urlunsplit(pgurl._replace(path='/'+db))
