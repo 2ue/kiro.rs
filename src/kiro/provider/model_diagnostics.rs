@@ -383,7 +383,9 @@ mod integration_tests {
             )
             .unwrap(),
         );
-        let api_provider = KiroProvider::with_proxy(manager, None, HashMap::new(), "cli".into());
+        let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+        endpoints.insert("cli".into(), Arc::new(CliEndpoint::new()));
+        let api_provider = KiroProvider::with_proxy(manager, None, endpoints, "cli".into());
         let api_report = api_provider.diagnose_model_access(1).await.unwrap();
         assert_eq!(api_report.sources[0].status, "unsupported");
         assert_eq!(api_report.sources[0].http_sends, 0);
