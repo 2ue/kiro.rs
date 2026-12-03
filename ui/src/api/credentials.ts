@@ -673,3 +673,13 @@ export async function saveKiroApiKey(key: CreateKiroApiKeyItem): Promise<CreateK
 export async function deleteKiroApiKey(credentialId: number, keyId: string): Promise<void> {
   await api.post('/credentials/kiro-api-keys/delete', { credentialId, keyId })
 }
+
+export async function getModelAccessDiagnostics(id: number): Promise<import('@/types/api').ModelAccessReport | null> {
+  const { data } = await api.get(`/credentials/${id}/model-diagnostics`)
+  return data
+}
+
+export async function runModelAccessDiagnostics(id: number): Promise<import('@/types/api').ModelAccessReport> {
+  const { data } = await api.post(`/credentials/${id}/model-diagnostics`, undefined, { timeout: 55000 })
+  return data
+}

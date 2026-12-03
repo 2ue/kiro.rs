@@ -1,0 +1,14 @@
+{
+  "passed": true,
+  "checks": [
+    "report on account modal",
+    "IDE-only Claude difference",
+    "manual POST",
+    "failure retains last successful catalog",
+    "unknown versus absent",
+    "changed context and revision",
+    "model IDs expandable",
+    "mobile layout"
+  ],
+  "pageErrors": []
+}

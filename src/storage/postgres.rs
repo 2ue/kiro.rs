@@ -5480,6 +5480,16 @@ RETURNING id
         })
     }
 
+    pub async fn latest_credential_event_detail(
+        &self,
+        credential_id: u64,
+        event_type: &str,
+    ) -> anyhow::Result<Option<serde_json::Value>> {
+        Ok(sqlx::query_scalar(
+            "SELECT detail FROM credential_events WHERE credential_id = $1 AND event_type = $2 ORDER BY created_at DESC, id DESC LIMIT 1"
+        ).bind(credential_id as i64).bind(event_type).fetch_optional(&self.pool).await?)
+    }
+
     pub async fn record_credential_event(
         &self,
         credential_id: Option<u64>,
@@ -14450,6 +14460,8 @@ CREATE TABLE IF NOT EXISTS credential_events (
 
 CREATE INDEX IF NOT EXISTS idx_credential_events_credential_created
     ON credential_events (credential_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_credential_events_credential_type_created
+    ON credential_events (credential_id, event_type, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_credential_events_type_created
     ON credential_events (event_type, created_at DESC);
 
@@ -14924,6 +14936,69 @@ mod tests {
     };
     use crate::model::config::{ReportedUsageFieldPolicy, ReportedUsagePathPolicy};
     use serde_json::json;
+
+    #[tokio::test]
+    async fn model_diagnostics_events_persist_latest_and_isolate_accounts_and_types() {
+        let Some(config) = test_config() else {
+            return;
+        };
+        let store = PostgresStore::connect_test(&config).await.unwrap();
+        for id in [1, 2] {
+            let outcome = store
+                .upsert_credential(&KiroCredentials {
+                    id: Some(id),
+                    ..Default::default()
+                })
+                .await
+                .unwrap();
+            assert!(matches!(outcome, CredentialUpsertCasOutcome::Applied(..)));
+        }
+        assert!(
+            store
+                .latest_credential_event_detail(1, "model_access_diagnostics")
+                .await
+                .unwrap()
+                .is_none()
+        );
+        for (id, kind, value) in [
+            (1, "model_access_diagnostics", "old"),
+            (2, "model_access_diagnostics", "other-account"),
+            (1, "model_access_diagnostics", "latest"),
+            (1, "other-event", "other-type"),
+        ] {
+            store
+                .record_credential_event(Some(id), kind, None, json!({"value":value}))
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            store
+                .latest_credential_event_detail(1, "model_access_diagnostics")
+                .await
+                .unwrap()
+                .unwrap()["value"],
+            "latest"
+        );
+        assert_eq!(
+            store
+                .latest_credential_event_detail(2, "model_access_diagnostics")
+                .await
+                .unwrap()
+                .unwrap()["value"],
+            "other-account"
+        );
+        let peer = PostgresStore::connect_test_peer(&config, &store)
+            .await
+            .unwrap();
+        assert_eq!(
+            peer.latest_credential_event_detail(1, "model_access_diagnostics")
+                .await
+                .unwrap()
+                .unwrap()["value"],
+            "latest"
+        );
+        store.drop_test_schema().await.unwrap();
+    }
 
     #[tokio::test]
     async fn screening_usage_persists_filters_pages_and_counts_entire_range() {

@@ -76,24 +76,29 @@ const MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS: usize = 4;
 const MODEL_DISCOVERY_MAX_HTTP_SENDS: usize = 20;
 
 mod api_keys;
+pub mod model_diagnostics;
 mod rejected_reasoning;
 
 #[derive(Debug)]
 struct ModelDiscoverySendBudget {
     consumed: usize,
+    limit: usize,
 }
 
 impl ModelDiscoverySendBudget {
     fn new() -> Self {
-        Self { consumed: 0 }
+        Self {
+            consumed: 0,
+            limit: MODEL_DISCOVERY_MAX_HTTP_SENDS,
+        }
     }
 
     fn reserve(&mut self) -> anyhow::Result<()> {
-        if self.consumed >= MODEL_DISCOVERY_MAX_HTTP_SENDS {
+        if self.consumed >= self.limit {
             anyhow::bail!(
                 "model discovery HTTP send budget exhausted ({}/{})",
                 self.consumed,
-                MODEL_DISCOVERY_MAX_HTTP_SENDS
+                self.limit
             );
         }
         self.consumed += 1;
@@ -4225,7 +4230,7 @@ mod tests {
         (Arc::new(provider), manager)
     }
 
-    fn fake_model_discovery_provider(
+    pub(super) fn fake_model_discovery_provider(
         base_url: &str,
         tokens: impl IntoIterator<Item = String>,
     ) -> Arc<KiroProvider> {
@@ -13956,6 +13961,18 @@ impl KiroProvider {
                     .map(move |endpoint| (endpoint, region))
             })
             .collect::<Vec<_>>();
+        self.list_models_on_routes(&ctx, &config, &machine_id, &route_candidates, send_budget)
+            .await
+    }
+
+    async fn list_models_on_routes(
+        &self,
+        ctx: &CallContext,
+        config: &Config,
+        machine_id: &str,
+        route_candidates: &[(Arc<dyn KiroEndpoint>, Option<&str>)],
+        send_budget: &mut ModelDiscoverySendBudget,
+    ) -> anyhow::Result<Vec<KiroAvailableModel>> {
         let client = self.client_for(&ctx.credentials)?;
         for (route_index, (endpoint, region_override)) in route_candidates.iter().enumerate() {
             let rctx = RequestContext {
@@ -14078,6 +14095,11 @@ impl KiroProvider {
                     .any(|model| model.model_id.trim().is_empty())
                 {
                     anyhow::bail!("ListAvailableModels protocol_error: modelId is empty");
+                }
+                if all_models.len().saturating_add(parsed.models.len()) > 2048 {
+                    anyhow::bail!(
+                        "ListAvailableModels protocol_error: catalog size limit exceeded"
+                    );
                 }
                 all_models.extend(parsed.models);
                 next_token = parsed

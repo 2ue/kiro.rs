@@ -558,6 +558,26 @@ pub async fn get_credential_diagnostics(
     Json(state.service.get_credential_diagnostics(id, page, limit)).into_response()
 }
 
+pub async fn get_model_access_diagnostics(
+    State(state): State<AdminState>,
+    Path(id): Path<u64>,
+) -> Response {
+    match state.service.get_model_access_diagnostics(id).await {
+        Ok(report) => Json(report).into_response(),
+        Err(error) => (error.status_code(), Json(error.into_response())).into_response(),
+    }
+}
+
+pub async fn run_model_access_diagnostics(
+    State(state): State<AdminState>,
+    Path(id): Path<u64>,
+) -> Response {
+    match state.service.run_model_access_diagnostics(id).await {
+        Ok(report) => Json(report).into_response(),
+        Err(error) => (error.status_code(), Json(error.into_response())).into_response(),
+    }
+}
+
 /// GET /api/admin/credentials/account-info
 pub async fn get_credentials_account_info(
     State(state): State<AdminState>,

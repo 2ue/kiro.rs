@@ -19,6 +19,7 @@ Authority:
 1. [Roadmap](roadmap.md)
 2. [Implementation status](implementation-status.md)
 3. Topics:
+   - [同账号模型目录对比诊断](topics/model-access-diagnostics.md)
    - [请求筛查转移、审计与统一思考策略](topics/screening-routing-and-thinking-policy.md)
    - [思考文本输出与索取拦截](topics/reasoning-output-policy.md)
    - [拒答账号保护与模型目录复核](topics/refusal-account-health.md)
