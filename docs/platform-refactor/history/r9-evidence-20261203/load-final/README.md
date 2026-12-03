@@ -74,3 +74,5 @@ full最后三次有效样本（10:37:15.907125Z、10:37:20.998153Z、10:37:26.02
 - `artifact-hashes.json`：本目录全部文件SHA（不包含自身），含大日志快照、batch、late、原报告副本与源码冻结引用。
 
 本结论只覆盖A12的原调度/过载门禁与证据边界，不宣布A13真实CLI、远程CI、tag、镜像或发布完成。不要将含大量原日志的目录整体入仓；归档优先使用compact summary与哈希。
+
+入仓的两份verdict重放日志仅移除行尾展示空白；原文件继续留/tmp，原hash与归档hash分别记录于archive-manifest。其余选定产物原字节保留，artifact-hashes仍描述原审计目录。

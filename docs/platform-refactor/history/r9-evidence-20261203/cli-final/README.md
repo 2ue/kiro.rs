@@ -16,3 +16,5 @@
 [summary.json](summary.json)汇总来源、数量与资源；[current-report.json](current-report.json)和[baseline-report.json](baseline-report.json)保完整脱敏报告；[baseline-binary-manifest.json](baseline-binary-manifest.json)记录旧tag解引用commit、单次构建及源码SHA；tools目录保冻结runner、来源与纯fixture自检。独立静态审阅为动态执行前快照，动态事实以两报告为准。
 
 15秒是原usage轮询deadline；每个HTTP有独立10秒timeout，多ID串行，因此不宣称严格15秒墙钟上限。Capture有观测开销，本组不用作性能对照。机器时钟与环境日期不一致，原报告时间保持，不重写运行日期。
+
+工具原diff以`tools/candidate.patch.gz`保留，解压后SHA与原冻结manifest的candidate.patch完全相同；原manifest不改。该压缩只解决Git把diff空行上下文当尾空白的问题，不改工具或动态证据。

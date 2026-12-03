@@ -1,6 +1,6 @@
 # R9 强制检查与最终本地验收
 
-2026-12-03，基于 R8 `7f7a712d`，仅在 `feat/platform-refactor` 独立 worktree 实施。**全部可执行本地门禁已通过，A13 当前与1.0.19完整六场对照字段一致，219行本地核销完成；本地差异、链接、冻结与资源核对均通过，由本提交归档；远程CI与发布未完成。** 本轮不推送、不打 tag、不发布，不修改 main 或现网。
+2026-12-03，基于 R8 `7f7a712d`，仅在 `feat/platform-refactor` 独立 worktree 实施。**全部可执行本地门禁已通过，A13 当前与1.0.19完整六场对照字段一致，219行本地核销完成；本地差异、链接、冻结与资源核对均通过，代码及验收已提交`46bfd70c`，归档格式修正另记；远程CI与发布未完成。** 本轮不推送、不打 tag、不发布，不修改 main 或现网。
 
 两个原检查器保持原规则，CI 在 fmt 后无条件执行 `--enforce`，当前依赖与协议字面量均为零。共享认证保留 common 归属，usage 累计与来源选择归 dispatch、协议读写归 adapter；十份 SQL 原字节外置且迁移 checksum 不变。扩展语义审阅发现的 keepalive、usage 槽位、debug 字段和管理端点尾项已收口。实现取舍及原失败见[检查点](r9-implementation-checkpoints-20261203.md)，优化追溯见[清单](r9-optimization-trace-20261203.md)。
 
@@ -79,3 +79,5 @@ full 的 long_stream_sessions 为 20 会话×30 轮=600 次，全 200，持续 9
 ## 未完成项
 
 本地验证及最终轻量核对已完成：diff通过，两原checker0/0，260源码零漂移，48份Markdown的935本地文件链接有效（不含锚点/远程URL）；四测试端口无监听、Redis13空、owned CLI临时库均不存在。证据见[最终核对](r9-evidence-20261203/final-local-precommit-checks.json)，由本提交归档；未重复Cargo或负载。远程同 commit 完整 Quality Gate、真实 tag 和双架构镜像尚未执行；发布清单见[待审材料](r9-release-readiness-20261203.md)。第一期发布前置及 G3 真实账号/样本不以本地合成测试冒认完成。
+
+归档说明：`46bfd70c`暂存检查发现新增patch上下文/展示日志行尾空白，但执行顺序失误继续提交。随后保原patch解压字节及hash、只清两份展示日志尾空白并分别记录原/归档hash，不扩大.gitattributes例外；修正后的暂存diff与相对R8整批diff检查通过。独立动态复核确认两版各9个入口请求/10次上游attempt，六场字段差异为空，见[独立动态审阅](r9-evidence-20261203/cli-final/independent-dynamic-review.json)。

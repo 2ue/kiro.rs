@@ -1,0 +1,699 @@
+{
+  "scope": "independent_offline_review_of_existing_real_CLI_controlled_upstream_reports",
+  "report_sha256": {
+    "current": "9372ed0cb942379f57e0913ae0395b30ca200cb42538eef11f16ea633e1af152",
+    "baseline": "0a5e92826b1de0e73bc43bfa64232516515146749a74ca61cd04e7c345496fa3"
+  },
+  "original_comparison_sha256": "b35ad385f2ed25ae7e5447604f144137107bfc6c5419e0a9c2388da16e50975d",
+  "report_checks": {
+    "current": {
+      "scope": true,
+      "six_case_order": true,
+      "all_case_pass": true,
+      "six_cleanup_pass": true,
+      "explicit_known_native_cli": true,
+      "cli_identity_match": true,
+      "all_case_association_recomputed": true,
+      "settle_offsets_0_10_30_100": true,
+      "settle_ready_and_no_queue_inflight_release": true
+    },
+    "baseline": {
+      "scope": true,
+      "six_case_order": true,
+      "all_case_pass": true,
+      "six_cleanup_pass": true,
+      "explicit_known_native_cli": true,
+      "cli_identity_match": true,
+      "all_case_association_recomputed": true,
+      "settle_offsets_0_10_30_100": true,
+      "settle_ready_and_no_queue_inflight_release": true
+    }
+  },
+  "per_case_checks": {
+    "current": [
+      {
+        "case": "normal",
+        "association_complete": true,
+        "one_row_per_captured_id": true,
+        "counts_match": true,
+        "capture_clean": true,
+        "no_missing_ids": true,
+        "cli_ids_subset": true,
+        "status_multiset_match": true,
+        "account_multiset_match": true
+      },
+      {
+        "case": "stream",
+        "association_complete": true,
+        "one_row_per_captured_id": true,
+        "counts_match": true,
+        "capture_clean": true,
+        "no_missing_ids": true,
+        "cli_ids_subset": true,
+        "status_multiset_match": true,
+        "account_multiset_match": true
+      },
+      {
+        "case": "tools",
+        "association_complete": true,
+        "one_row_per_captured_id": true,
+        "counts_match": true,
+        "capture_clean": true,
+        "no_missing_ids": true,
+        "cli_ids_subset": true,
+        "status_multiset_match": true,
+        "account_multiset_match": true,
+        "two_tools_three_requests": true
+      },
+      {
+        "case": "failover",
+        "association_complete": true,
+        "one_row_per_captured_id": true,
+        "counts_match": true,
+        "capture_clean": true,
+        "no_missing_ids": true,
+        "cli_ids_subset": true,
+        "status_multiset_match": true,
+        "account_multiset_match": true,
+        "same_single_record_failover": true
+      },
+      {
+        "case": "long_stream",
+        "association_complete": true,
+        "one_row_per_captured_id": true,
+        "counts_match": true,
+        "capture_clean": true,
+        "no_missing_ids": true,
+        "cli_ids_subset": true,
+        "status_multiset_match": true,
+        "account_multiset_match": true,
+        "at_least_30s": true
+      },
+      {
+        "case": "disconnect",
+        "association_complete": true,
+        "one_row_per_captured_id": true,
+        "counts_match": true,
+        "capture_clean": true,
+        "no_missing_ids": true,
+        "cli_ids_subset": true,
+        "status_multiset_match": true,
+        "account_multiset_match": true,
+        "reset_and_recovery_visible": true
+      }
+    ],
+    "baseline": [
+      {
+        "case": "normal",
+        "association_complete": true,
+        "one_row_per_captured_id": true,
+        "counts_match": true,
+        "capture_clean": true,
+        "no_missing_ids": true,
+        "cli_ids_subset": true,
+        "status_multiset_match": true,
+        "account_multiset_match": true
+      },
+      {
+        "case": "stream",
+        "association_complete": true,
+        "one_row_per_captured_id": true,
+        "counts_match": true,
+        "capture_clean": true,
+        "no_missing_ids": true,
+        "cli_ids_subset": true,
+        "status_multiset_match": true,
+        "account_multiset_match": true
+      },
+      {
+        "case": "tools",
+        "association_complete": true,
+        "one_row_per_captured_id": true,
+        "counts_match": true,
+        "capture_clean": true,
+        "no_missing_ids": true,
+        "cli_ids_subset": true,
+        "status_multiset_match": true,
+        "account_multiset_match": true,
+        "two_tools_three_requests": true
+      },
+      {
+        "case": "failover",
+        "association_complete": true,
+        "one_row_per_captured_id": true,
+        "counts_match": true,
+        "capture_clean": true,
+        "no_missing_ids": true,
+        "cli_ids_subset": true,
+        "status_multiset_match": true,
+        "account_multiset_match": true,
+        "same_single_record_failover": true
+      },
+      {
+        "case": "long_stream",
+        "association_complete": true,
+        "one_row_per_captured_id": true,
+        "counts_match": true,
+        "capture_clean": true,
+        "no_missing_ids": true,
+        "cli_ids_subset": true,
+        "status_multiset_match": true,
+        "account_multiset_match": true,
+        "at_least_30s": true
+      },
+      {
+        "case": "disconnect",
+        "association_complete": true,
+        "one_row_per_captured_id": true,
+        "counts_match": true,
+        "capture_clean": true,
+        "no_missing_ids": true,
+        "cli_ids_subset": true,
+        "status_multiset_match": true,
+        "account_multiset_match": true,
+        "reset_and_recovery_visible": true
+      }
+    ]
+  },
+  "shared_conditions": {
+    "same_native_CLI": true,
+    "same_CLI_version": true,
+    "same_mock": true,
+    "same_account_policy": true,
+    "same_route_policy": true,
+    "same_dependencies": true,
+    "same_ports_and_Redis_DB": true,
+    "separate_databases": true,
+    "baseline_version_and_source": true,
+    "independent_semantic_diff_empty": true,
+    "original_comparator_result_agrees": true
+  },
+  "semantic_differences": [
+    {
+      "case": "normal",
+      "differences": []
+    },
+    {
+      "case": "stream",
+      "differences": []
+    },
+    {
+      "case": "tools",
+      "differences": []
+    },
+    {
+      "case": "failover",
+      "differences": []
+    },
+    {
+      "case": "long_stream",
+      "differences": []
+    },
+    {
+      "case": "disconnect",
+      "differences": []
+    }
+  ],
+  "case_summaries": {
+    "current": [
+      {
+        "case": "normal",
+        "request_records": 1,
+        "upstream_attempts": 1,
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "partial_events": 0,
+        "elapsed_seconds": 0.5170292500406504,
+        "capture_events": 27,
+        "usage_polls": 2
+      },
+      {
+        "case": "stream",
+        "request_records": 1,
+        "upstream_attempts": 1,
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "partial_events": 4,
+        "elapsed_seconds": 0.686785041121766,
+        "capture_events": 36,
+        "usage_polls": 2
+      },
+      {
+        "case": "tools",
+        "request_records": 3,
+        "upstream_attempts": 3,
+        "terminal_usage": [
+          {
+            "input_tokens": 3702,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 72,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "partial_events": 1,
+        "elapsed_seconds": 0.5998937920667231,
+        "capture_events": 77,
+        "usage_polls": 2
+      },
+      {
+        "case": "failover",
+        "request_records": 1,
+        "upstream_attempts": 2,
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "partial_events": 1,
+        "elapsed_seconds": 0.4756255408283323,
+        "capture_events": 30,
+        "usage_polls": 2
+      },
+      {
+        "case": "long_stream",
+        "request_records": 1,
+        "upstream_attempts": 1,
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "partial_events": 35,
+        "elapsed_seconds": 34.447336999932304,
+        "capture_events": 129,
+        "usage_polls": 1
+      },
+      {
+        "case": "disconnect",
+        "request_records": 2,
+        "upstream_attempts": 2,
+        "terminal_usage": [
+          {
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "partial_events": 1,
+        "elapsed_seconds": 0.7186033329926431,
+        "capture_events": 27,
+        "usage_polls": 2
+      },
+      {
+        "settle_last": {
+          "offset_seconds": 100,
+          "ready": {
+            "status": "ready",
+            "checks": {
+              "postgres": true,
+              "redis": true,
+              "redisRuntimeEvents": true
+            },
+            "dispatch": {
+              "queuedRequests": 0,
+              "globalInFlight": 0,
+              "pendingRedisReleases": 0,
+              "coordinatorAdmissionSaturated": 0,
+              "dispatchedTotal": 10,
+              "dispatchRatePerSec": 0.0,
+              "secsSinceLastDispatch": 100.830419084,
+              "progressing": true
+            },
+            "runtimeLagMs": 45,
+            "lastRedisRuntimeEventAtMs": 1796316813816,
+            "lastRedisSubscribeErrorAtMs": 0
+          },
+          "process": {
+            "pid": 72313,
+            "alive": true,
+            "rss_kib": 37232,
+            "fd_count": 36,
+            "fd_by_kind": {
+              "downstream": 1,
+              "upstream": 0,
+              "db": 11,
+              "other": 24
+            },
+            "lsof_sha256": "adc919aa831285fe2ab2fccad97cbbfbc1b69ae8a6251315e13222b18aac69da",
+            "lsof_exit_code": 0
+          }
+        }
+      }
+    ],
+    "baseline": [
+      {
+        "case": "normal",
+        "request_records": 1,
+        "upstream_attempts": 1,
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "partial_events": 0,
+        "elapsed_seconds": 0.46340391715057194,
+        "capture_events": 27,
+        "usage_polls": 1
+      },
+      {
+        "case": "stream",
+        "request_records": 1,
+        "upstream_attempts": 1,
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "partial_events": 4,
+        "elapsed_seconds": 0.5822896251920611,
+        "capture_events": 36,
+        "usage_polls": 2
+      },
+      {
+        "case": "tools",
+        "request_records": 3,
+        "upstream_attempts": 3,
+        "terminal_usage": [
+          {
+            "input_tokens": 3702,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 72,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "partial_events": 1,
+        "elapsed_seconds": 0.4085135420318693,
+        "capture_events": 77,
+        "usage_polls": 2
+      },
+      {
+        "case": "failover",
+        "request_records": 1,
+        "upstream_attempts": 2,
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "partial_events": 1,
+        "elapsed_seconds": 0.5693543329834938,
+        "capture_events": 30,
+        "usage_polls": 2
+      },
+      {
+        "case": "long_stream",
+        "request_records": 1,
+        "upstream_attempts": 1,
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "partial_events": 35,
+        "elapsed_seconds": 35.41384029202163,
+        "capture_events": 129,
+        "usage_polls": 1
+      },
+      {
+        "case": "disconnect",
+        "request_records": 2,
+        "upstream_attempts": 2,
+        "terminal_usage": [
+          {
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "partial_events": 1,
+        "elapsed_seconds": 0.6500859169755131,
+        "capture_events": 27,
+        "usage_polls": 2
+      },
+      {
+        "settle_last": {
+          "offset_seconds": 100,
+          "ready": {
+            "status": "ready",
+            "checks": {
+              "postgres": true,
+              "redis": true,
+              "redisRuntimeEvents": true
+            },
+            "dispatch": {
+              "queuedRequests": 0,
+              "globalInFlight": 0,
+              "pendingRedisReleases": 0,
+              "coordinatorAdmissionSaturated": 0,
+              "dispatchedTotal": 10,
+              "dispatchRatePerSec": 0.0,
+              "secsSinceLastDispatch": 100.808644125,
+              "progressing": true
+            },
+            "runtimeLagMs": 10,
+            "lastRedisRuntimeEventAtMs": 1796317250598,
+            "lastRedisSubscribeErrorAtMs": 0
+          },
+          "process": {
+            "pid": 11248,
+            "alive": true,
+            "rss_kib": 37472,
+            "fd_count": 37,
+            "fd_by_kind": {
+              "downstream": 1,
+              "upstream": 0,
+              "db": 12,
+              "other": 24
+            },
+            "lsof_sha256": "46acfd3486f23914521083a71019e42826378b1cd3854ee5c9cc65f1b5e5bcc8",
+            "lsof_exit_code": 0
+          }
+        }
+      }
+    ]
+  },
+  "raw_capture_not_available": "owned original capture directories were removed by runner cleanup; saved hashes/counts and association evidence are report-level proof, not independently redecoded raw events",
+  "all_recomputed_checks_pass": true,
+  "not_proven": [
+    "real_upstream_accounts",
+    "signed_thinking",
+    "Gemini_accounts",
+    "all_inputs_equivalence",
+    "performance_regression_absence",
+    "remote_CI_tag_images_release"
+  ],
+  "repo_written": false,
+  "cargo_or_dynamic_executed": false
+}

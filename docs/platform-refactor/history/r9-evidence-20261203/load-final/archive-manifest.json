@@ -5,14 +5,26 @@
   "original_reports_verified": 66,
   "original_and_snapshot_hashes_match": true,
   "files": {
-    "README.md": "d0b566347d328808ecbe4045d44e4159d57def5e09aa8ed6796de1ec12f6aa09",
+    "README.md": "d6e268231fd08b80b2f19ba20408744f7441d6b139e835941b3d9abe6f9975c8",
     "compact-summary.json": "90735ceda98a162f443fe7d7b9fc3ac9b6ca3742bc05d02ad9de841e743654af",
     "artifact-hashes.json": "1dd2d8e9155c838ace5af6063205e78f203560900d01ce2c3ec7a7e98e78ef6c",
     "original-report-hashes.json": "6a8ea5296313e49d2cdf3c05c629a3c3984d8eb46b3a6c9470ffbaaf7155b833",
     "freeze-review.json": "cb52fce5708dda71e44462aab7ea5822c372a5335fc941a9a25beb9bb304e5d3",
     "late-observer-summary.json": "90c3a282dbb7929354d0f8294cae04b16613aa9b5c306bc0e7d1a838e33a338f",
     "resource-hard-gates-rechecked.json": "ce34dd8d79dd5cc02a5347ecf51bb605f1b63218f9c9f258afda812207c01032",
-    "quick/overload-verdict-replay.log": "2f478731bb12eef61af62c8c785de1b811b32a20ed5761b3192ee0b4e21c4314",
-    "full/overload-verdict-replay.log": "7ecaa60255d83b855df7c92871318e9345b7947fafae92118df97eba0fdcf321"
+    "quick/overload-verdict-replay.log": "d735237f69a3e301891224c06a907bd2b405a23e46463d9a6d8e71cc6caeb821",
+    "full/overload-verdict-replay.log": "4a69146889ddbd8c7dd32d61e13cf9c7d3dd2f958747e296735fa71c6e01411f"
+  },
+  "archive_text_transforms": {
+    "quick/overload-verdict-replay.log": {
+      "operation": "remove presentation-only trailing whitespace; verdict text unchanged",
+      "original_sha256": "2f478731bb12eef61af62c8c785de1b811b32a20ed5761b3192ee0b4e21c4314",
+      "archived_sha256": "d735237f69a3e301891224c06a907bd2b405a23e46463d9a6d8e71cc6caeb821"
+    },
+    "full/overload-verdict-replay.log": {
+      "operation": "remove presentation-only trailing whitespace; verdict text unchanged",
+      "original_sha256": "7ecaa60255d83b855df7c92871318e9345b7947fafae92118df97eba0fdcf321",
+      "archived_sha256": "4a69146889ddbd8c7dd32d61e13cf9c7d3dd2f958747e296735fa71c6e01411f"
+    }
   }
 }
