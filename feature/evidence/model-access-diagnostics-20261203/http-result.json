@@ -1,0 +1,21 @@
+{
+  "passed": true,
+  "checks": [
+    "fresh report null",
+    "same identity two origins paginated",
+    "persistent GET across two service instances",
+    "cross-instance cooldown sends zero HTTP",
+    "last good retained after malformed catalog",
+    "raw response not exposed",
+    "account isolation",
+    "global two-slot gate across replicas",
+    "credential configuration unchanged",
+    "client disconnect still persists and releases slots",
+    "zero inference calls"
+  ],
+  "globalGateStatuses": [
+    200,
+    200,
+    409
+  ]
+}

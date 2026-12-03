@@ -1,0 +1,5 @@
+{
+  "ownedServicesStopped": true,
+  "ownedDatabaseDropped": true,
+  "ownedRedisKeysRemaining": 0
+}
