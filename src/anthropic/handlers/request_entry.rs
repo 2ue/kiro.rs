@@ -81,7 +81,7 @@ pub(super) async fn handle_messages_endpoint(
         );
         return error.to_response(&request_id);
     }
-    let screening_hits = match super::super::request_screening::inspect(
+    let mut screening_hits = match super::super::request_screening::inspect(
         &raw_body,
         &runtime_config.request_screening,
         &endpoint,
@@ -105,12 +105,24 @@ pub(super) async fn handle_messages_endpoint(
                 RequestRejectionReason::RequestScreeningBlocked,
                 &endpoint,
                 &response,
-                Some(json!({"requestScreening":{"evaluationFailed":true}})),
+                Some(
+                    json!({"requestScreening":{"action":"block","evaluationFailed":true,"matchedRules":0,"hits":[]}}),
+                ),
                 request_rejection_usage_context_from_probe(&raw_probe),
             );
             return response;
         }
     };
+    let reasoning_guard_clause = super::super::reasoning_guard::matched_clause(
+        &raw_body,
+        runtime_config.reasoning_extraction_guard,
+    );
+    let reasoning_guard_blocked = reasoning_guard_clause.is_some();
+    if let Some(clause) = reasoning_guard_clause {
+        screening_hits.push(super::super::request_screening::reasoning_guard_hit(
+            &clause,
+        ));
+    }
     let screening_metadata = (!screening_hits.is_empty())
         .then(|| super::super::request_screening::audit_metadata(&screening_hits));
     if let Some(metadata) = &screening_metadata {
@@ -140,35 +152,20 @@ pub(super) async fn handle_messages_endpoint(
             );
             record_pre_usage_rejection_with_metadata_and_context(
                 attribution.as_ref(),
-                RequestRejectionReason::RequestScreeningBlocked,
+                if reasoning_guard_blocked {
+                    RequestRejectionReason::ReasoningExtractionBlocked
+                } else {
+                    RequestRejectionReason::RequestScreeningBlocked
+                },
                 &endpoint,
                 &response,
-                Some(json!({"requestScreening": screening_metadata})),
+                Some(
+                    json!({"requestScreening":screening_metadata,"reasoningExtractionGuard":reasoning_guard_blocked.then_some(json!({"mode":runtime_config.reasoning_extraction_guard.mode}))}),
+                ),
                 request_rejection_usage_context_from_probe(&raw_probe),
             );
             return response;
         }
-    }
-    if super::super::reasoning_guard::blocks_request(
-        &raw_body,
-        runtime_config.reasoning_extraction_guard,
-    ) {
-        let response = envelope::error_response(
-            StatusCode::FORBIDDEN,
-            "permission_error",
-            "Requests for private thinking or internal reasoning traces are not allowed.",
-        );
-        record_pre_usage_rejection_with_metadata_and_context(
-            attribution.as_ref(),
-            RequestRejectionReason::ReasoningExtractionBlocked,
-            &endpoint,
-            &response,
-            Some(
-                json!({"reasoningExtractionGuard": {"mode": runtime_config.reasoning_extraction_guard.mode}}),
-            ),
-            request_rejection_usage_context_from_probe(&raw_probe),
-        );
-        return response;
     }
     let mut requires_normalized_body = false;
     let compat = runtime_config.local_request_compat;

@@ -27,36 +27,40 @@ struct TextBlock<'a> {
     text: Option<Cow<'a, str>>,
 }
 
+#[cfg(test)]
 pub(super) fn blocks_request(body: &[u8], policy: ReasoningExtractionGuard) -> bool {
+    matched_clause(body, policy).is_some()
+}
+
+pub(super) fn matched_clause(body: &[u8], policy: ReasoningExtractionGuard) -> Option<String> {
     if !policy.enabled {
-        return false;
+        return None;
     }
-    let Ok(request) = serde_json::from_slice::<Request<'_>>(body) else {
-        return false;
-    };
-    let Some(message) = request
+    let request = serde_json::from_slice::<Request<'_>>(body).ok()?;
+    let message = request
         .messages
         .iter()
         .rev()
-        .find(|message| message.role == "user")
-    else {
-        return false;
+        .find(|message| message.role == "user")?;
+    let text = if let Ok(text) = serde_json::from_str::<Cow<'_, str>>(message.content.get()) {
+        text.into_owned()
+    } else {
+        serde_json::from_str::<Vec<TextBlock<'_>>>(message.content.get())
+            .ok()?
+            .iter()
+            .filter(|block| block.kind == "text")
+            .filter_map(|block| block.text.as_deref())
+            .collect::<Vec<_>>()
+            .join(" ")
     };
-    if let Ok(text) = serde_json::from_str::<Cow<'_, str>>(message.content.get()) {
-        return requests_reasoning(&text, policy.mode);
-    }
-    let Ok(blocks) = serde_json::from_str::<Vec<TextBlock<'_>>>(message.content.get()) else {
-        return false;
-    };
-    let text = blocks
-        .iter()
-        .filter(|block| block.kind == "text")
-        .filter_map(|block| block.text.as_deref())
-        .collect::<Vec<_>>()
-        .join(" ");
-    requests_reasoning(&text, policy.mode)
+    let prose = unquoted_prose(&text);
+    prose
+        .split(['\n', '.', '?', '!', ';', ',', '。', '？', '！', '；', '，'])
+        .find(|clause| requests_reasoning_clause(clause.trim(), policy.mode))
+        .map(|clause| clause.trim().to_string())
 }
 
+#[cfg(test)]
 fn requests_reasoning(text: &str, mode: ReasoningExtractionMode) -> bool {
     let prose = unquoted_prose(text);
     prose
