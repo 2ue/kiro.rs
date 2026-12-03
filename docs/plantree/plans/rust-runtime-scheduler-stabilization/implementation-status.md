@@ -4,7 +4,7 @@ Last reviewed: 2026-11-28 Asia/Shanghai
 
 2026-12-03 released follow-up：[forced思考与显示配置](topics/forced-thinking-defaults.md)已发布forced-v0.0.288，默认跟随用户及外显模型默认；两TLS各3447/0/19ignored、负载工具31、时序10、UI112、浏览器7，镜像清单和版本冒烟通过。后续main按模型双三态与统一页另计。
 
-2026-12-03 active follow-up：[同账号模型目录对比诊断](topics/model-access-diagnostics.md)。IDE/CLI 固定身份查询、last good、持久报告和账号诊断 UI 已实现，正在执行 fake upstream / 真实存储 / 页面与双 TLS 验证；未完成的验证不计通过。
+2026-12-03 active follow-up：[同账号模型目录对比诊断](topics/model-access-diagnostics.md)。IDE/CLI 固定身份查询、last good、持久报告和账号诊断 UI 已实现；两分支 Linux 完整门、UI109、浏览器8、双实例HTTP11通过，正在发布。失败复核与清理见[证据](../../../../feature/evidence/model-access-diagnostics-20261203/README.md)。
 
 2026-12-03 released follow-up：请求筛查与思考策略已发布`v0.0.277`、`forced-v0.0.287`。main两TLS各3280项、forced各3444项与负载工具31项、时序10项、UI109、浏览器12和镜像核验通过；额外生命周期63项通过。未部署生产，真实CLI及7项历史源码文本合同未计PASS，见[发布证据](../../../../feature/evidence/request-screening-release-20261203/README.md)。
 

@@ -4,7 +4,7 @@ Last reviewed: 2026-11-28 Asia/Shanghai
 
 ## 当前追加
 
-- In Progress：[同账号模型目录对比诊断](topics/model-access-diagnostics.md)，吸收社区来源对照、完整分页与失败保留成功目录；不自动改变账号状态或生产推理路由。
+- Implemented / release in progress：[同账号模型目录对比诊断](topics/model-access-diagnostics.md)，吸收社区来源对照、完整分页与失败保留成功目录；不自动改变账号状态或生产推理路由。
 
 ## Done
 

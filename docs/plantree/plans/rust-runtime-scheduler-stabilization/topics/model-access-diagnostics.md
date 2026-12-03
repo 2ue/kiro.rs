@@ -1,6 +1,6 @@
 # 同账号模型目录对比诊断
 
-Status: In Progress / execute-ready
+Status: Implemented / validated / release in progress
 Date: 2026-12-03
 Related: [社区调查](../../../../analysis/claude-model-loss-community-research-20261203.md)
 
@@ -22,3 +22,7 @@ Related: [社区调查](../../../../analysis/claude-model-loss-community-researc
 ## 社区吸收边界
 
 CRC、异常帧、首语义输出前空流校验及有限换号已存在，继续复用统一空回策略和总发送预算。本项不叠加新重试，不把目录差异直接变成推理路由，也不承诺恢复上游已撤销的权限。
+
+## 落地与验证
+
+运行时代码 `e28536e5` / `34db03f3`，API Key 测试夹具 `80e67b11`。UI 构建和109项、浏览器8项、真实PG定向和双实例HTTP11项通过；最终Linux两分支完整质量门通过。本地全量失败与精确复核如实保存在[验证证据](../../../../../feature/evidence/model-access-diagnostics-20261203/README.md)，不冒充整轮通过。发布进行中，不自动部署生产。
