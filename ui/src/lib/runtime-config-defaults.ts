@@ -950,6 +950,7 @@ export const emptyRuntimeConfig: RuntimeConfig = {
   extractThinking: true,
   forceHideThinking: false,
   reasoningExtractionGuard: { enabled: false, mode: 'explicit' },
+  thinkingPolicy: { rules: [] },
   requestScreening: screeningTemplates as unknown as RuntimeConfig['requestScreening'],
   exposeProxyWarnings: false,
   auditLogRetentionEnabled: false,

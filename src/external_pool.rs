@@ -10475,7 +10475,9 @@ impl ExternalPoolManager {
             error_status_code: error_diagnostics.status_code,
             error_source: error_diagnostics.source,
             error_id: error_diagnostics.error_id,
-            error_metadata: error_diagnostics.metadata,
+            error_metadata: route
+                .inference_attempt_budget
+                .merge_screening_metadata(error_diagnostics.metadata),
             raw_upstream_error: error_diagnostics.raw_upstream_error,
             public_error_status_code: error_diagnostics
                 .public_error

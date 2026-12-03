@@ -961,6 +961,7 @@ fn merge_usage_error_metadata(target: &mut serde_json::Value, extra: serde_json:
 #[derive(Debug, Clone)]
 pub struct UsageRecordQuery {
     pub limit: usize,
+    pub screening_action: Option<String>,
     pub request_id: Option<String>,
     pub q: Option<String>,
     pub endpoint: Option<String>,
@@ -983,6 +984,7 @@ impl Default for UsageRecordQuery {
     fn default() -> Self {
         Self {
             limit: DEFAULT_QUERY_LIMIT,
+            screening_action: None,
             request_id: None,
             q: None,
             endpoint: None,
@@ -2596,6 +2598,14 @@ fn sanitize_error_metadata(
         return None;
     }
     let mut value = value.unwrap_or_else(|| Value::Object(Map::new()));
+    // Screening evidence is independently bounded at entry. Keep its label and source even
+    // when unrelated upstream diagnostics exceed the metadata limit.
+    let screening = value
+        .as_object_mut()
+        .and_then(|map| map.remove("requestScreening"))
+        .filter(|value| serialized_len(value) <= 5500);
+    let max_bytes =
+        max_bytes.saturating_sub(screening.as_ref().map_or(0, |v| serialized_len(v) + 32));
     remove_duplicate_error_fields(&mut value);
     let original_bytes = serialized_len(&value);
     let mut metadata_truncated = false;
@@ -2628,6 +2638,12 @@ fn sanitize_error_metadata(
         );
     }
 
+    if let Some(screening) = screening {
+        if !value.is_object() {
+            value = serde_json::json!({});
+        }
+        value["requestScreening"] = screening;
+    }
     Some(value)
 }
 
@@ -4685,6 +4701,16 @@ fn record_matches(record: &UsageRecord, query: &UsageRecordQuery) -> bool {
             return false;
         }
     }
+    if let Some(action) = &query.screening_action {
+        let actual = record
+            .error_metadata
+            .as_ref()
+            .and_then(|v| v.pointer("/requestScreening/action"))
+            .and_then(Value::as_str);
+        if actual.is_none() || (action != "all" && actual != Some(action.as_str())) {
+            return false;
+        }
+    }
     if let Some(source) = query.source {
         if record.usage_source != source {
             return false;
@@ -4834,6 +4860,29 @@ mod tests {
     use super::*;
     use serde_json::json;
     use tokio::sync::{Notify, Semaphore};
+
+    #[test]
+    fn screening_metadata_survives_large_diagnostics_with_source_and_context() {
+        let metadata = serde_json::json!({"large":"x".repeat(20000),"requestScreening":{"action":"external_only","hits":[{"source":"current_user","context":"bounded evidence","matchedKeywords":["test"]}]}});
+        let cleaned = sanitize_error_metadata(
+            Some(metadata),
+            false,
+            false,
+            false,
+            ERROR_DIAGNOSTIC_MAX_METADATA_BYTES,
+        )
+        .unwrap();
+        assert_eq!(cleaned["requestScreening"]["action"], "external_only");
+        assert_eq!(
+            cleaned["requestScreening"]["hits"][0]["source"],
+            "current_user"
+        );
+        assert_eq!(
+            cleaned["requestScreening"]["hits"][0]["context"],
+            "bounded evidence"
+        );
+        assert!(serialized_len(&cleaned) <= ERROR_DIAGNOSTIC_MAX_METADATA_BYTES);
+    }
 
     #[test]
     fn latency_trace_serializes_new_backlog_fields_in_camel_case_and_omits_absent_values() {

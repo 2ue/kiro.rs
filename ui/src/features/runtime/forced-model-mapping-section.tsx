@@ -1070,17 +1070,7 @@ export function ForcedModelMappingSection({
         <RouteOverridesTable mapping={mapping} routes={routes} onChange={onChange} />
       </SubBlock>
 
-      <SubBlock title="默认思考" desc="只作用于已开启强制收敛的本地请求；客户端显式参数沿用原协议，服务端“强制隐藏思考文本”始终优先。默认跟随客户端及外显模型原有行为；主动启用会增加思考用量和响应时间。">
-        <TogField label="未指定时启用思考" desc="默认关闭，跟随客户端与外显模型原有行为；开启后客户端未传thinking时也启用。关闭此项不等于强制关闭思考。" checked={mapping.defaultThinkingEnabled} onChange={(defaultThinkingEnabled) => onChange({ ...mapping, defaultThinkingEnabled })} />
-        <div className="space-y-2">
-          <Label>默认思考显示</Label>
-          <Select value={mapping.defaultThinkingDisplay} onValueChange={(defaultThinkingDisplay: ForcedModelMappingConfig['defaultThinkingDisplay']) => onChange({ ...mapping, defaultThinkingDisplay })}>
-            <SelectTrigger aria-label="默认思考显示"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="summarized">显示思考文本</SelectItem><SelectItem value="omitted">隐藏思考文本</SelectItem><SelectItem value="model">跟随外显模型默认</SelectItem></SelectContent>
-          </Select>
-          <p className="text-xs leading-5 text-muted-foreground">只补未指定的thinking.display。隐藏仍会执行思考；客户端显式display可覆盖这里，服务端强制隐藏开启时仍不会展示。</p>
-        </div>
-      </SubBlock>
+      <p className="text-xs leading-5 text-muted-foreground">默认思考、用户参数与显示策略已集中到“思考与显示策略”标签。</p>
 
       <SubBlock title="响应结构">
         <TogField
@@ -1322,5 +1312,22 @@ function BuiltinKnowledgeDialog({
         </Table>
       </div>
     </ModalShell>
+  )
+}
+
+export function ForcedThinkingDefaultsSection({ mapping, onChange }: { mapping: ForcedModelMappingConfig; onChange: (mapping: ForcedModelMappingConfig) => void }) {
+  return (
+      <SubBlock title="默认思考" desc="只作用于已开启强制收敛的本地请求；客户端显式参数沿用原协议，服务端“强制隐藏思考文本”始终优先。默认跟随客户端及外显模型原有行为；主动启用会增加思考用量和响应时间。">
+        <TogField label="未指定时启用思考" desc="默认关闭，跟随客户端与外显模型原有行为；开启后客户端未传thinking时也启用。关闭此项不等于强制关闭思考。" checked={mapping.defaultThinkingEnabled} onChange={(defaultThinkingEnabled) => onChange({ ...mapping, defaultThinkingEnabled })} />
+        <div className="space-y-2">
+          <Label>默认思考显示</Label>
+          <Select value={mapping.defaultThinkingDisplay} onValueChange={(defaultThinkingDisplay: ForcedModelMappingConfig['defaultThinkingDisplay']) => onChange({ ...mapping, defaultThinkingDisplay })}>
+            <SelectTrigger aria-label="默认思考显示"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="summarized">显示思考文本</SelectItem><SelectItem value="omitted">隐藏思考文本</SelectItem><SelectItem value="model">跟随外显模型默认</SelectItem></SelectContent>
+          </Select>
+          <p className="text-xs leading-5 text-muted-foreground">只补未指定的thinking.display。隐藏仍会执行思考；客户端显式display可覆盖这里，服务端强制隐藏开启时仍不会展示。</p>
+        </div>
+      </SubBlock>
+
   )
 }

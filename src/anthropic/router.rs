@@ -68,6 +68,7 @@ pub struct AnthropicRouterConfig {
     force_hide_thinking: bool,
     reasoning_extraction_guard: crate::model::config::ReasoningExtractionGuard,
     request_screening: crate::model::config::RequestScreeningConfig,
+    thinking_policy: crate::model::thinking_policy::ThinkingPolicyConfig,
     prompt_cache_target_read_ratio: f64,
     prompt_cache_token_scale: f64,
     prompt_cache_max_simulated_input_tokens: i32,
@@ -112,6 +113,7 @@ impl AnthropicRouterConfig {
             force_hide_thinking: config.force_hide_thinking,
             reasoning_extraction_guard: config.reasoning_extraction_guard,
             request_screening: config.request_screening.clone(),
+            thinking_policy: config.thinking_policy.clone(),
             prompt_cache_target_read_ratio: config.prompt_cache_target_read_ratio,
             prompt_cache_token_scale: config.prompt_cache_token_scale,
             prompt_cache_max_simulated_input_tokens: config.prompt_cache_max_simulated_input_tokens,
@@ -197,6 +199,7 @@ pub fn create_router_with_provider(
         force_hide_thinking,
         reasoning_extraction_guard,
         request_screening,
+        thinking_policy,
         prompt_cache_target_read_ratio,
         prompt_cache_token_scale,
         prompt_cache_max_simulated_input_tokens,
@@ -286,6 +289,7 @@ pub fn create_router_with_provider(
     base_state.force_hide_thinking = force_hide_thinking;
     base_state.reasoning_extraction_guard = reasoning_extraction_guard;
     base_state.request_screening = request_screening;
+    base_state.thinking_policy = thinking_policy;
     if let Some(provider) = kiro_provider {
         base_state = base_state.with_kiro_provider(provider);
     }
@@ -874,6 +878,7 @@ mod tests {
                 for action in [
                     ScreeningAction::Off,
                     ScreeningAction::Observe,
+                    ScreeningAction::ExternalOnly,
                     ScreeningAction::Block,
                 ] {
                     for stream in [false, true] {
@@ -907,7 +912,10 @@ mod tests {
                             .unwrap();
                         assert_eq!(
                             response.status() == axum::http::StatusCode::FORBIDDEN,
-                            action == ScreeningAction::Block,
+                            matches!(
+                                action,
+                                ScreeningAction::Block | ScreeningAction::ExternalOnly
+                            ),
                             "{path} {action:?} stream={stream}"
                         );
                         if action == ScreeningAction::Block {

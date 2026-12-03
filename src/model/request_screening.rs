@@ -6,6 +6,7 @@ pub enum ScreeningAction {
     #[default]
     Off,
     Observe,
+    ExternalOnly,
     Block,
 }
 

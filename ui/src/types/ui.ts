@@ -29,6 +29,7 @@ export type PageKey =
   | 'external'
   | 'externalConfig'
   | 'proxies'
+  | 'screeningRecords'
   | 'usage'
   | 'externalPoolRisk'
   | 'audit'
@@ -75,6 +76,7 @@ export const navPages: NavPage[] = [
   { key: 'proxies', path: 'proxies', label: '代理', description: '网络代理资源', icon: Network, domain: 'resources' },
 
   // 分析域
+  { key: 'screeningRecords', path: 'screening-records', label: '请求筛查记录', description: '命中、拦截和外部池转移', icon: ShieldCheck, domain: 'analytics' },
   { key: 'usage', path: 'usage', label: '用量', description: '请求趋势与明细', icon: BarChart3, domain: 'analytics' },
   { key: 'externalPoolRisk', path: 'external-pool-risk', label: '外部池风控', description: '缓存与成本风险检查', icon: Gauge, domain: 'analytics' },
   { key: 'audit', path: 'audit', label: '审计', description: '关键操作记录', icon: FileClock, domain: 'analytics' },
@@ -100,6 +102,7 @@ export const pageMeta: Record<PageKey, { title: string; subtitle: string }> = {
   external: { title: '外部池', subtitle: '搜索、筛选与批量管理外部账号' },
   externalConfig: { title: '外部池配置', subtitle: '统一管理外部池调度、重试、冷却与计费策略' },
   proxies: { title: '代理', subtitle: '维护网络代理资源与连通状态' },
+  screeningRecords: { title: '请求筛查记录', subtitle: '命中规则、上下文与处理情况' },
   usage: { title: '用量', subtitle: '请求趋势、Top 维度与明细记录' },
   externalPoolRisk: { title: '外部池风控', subtitle: '检查外部池缓存分布与成本风险' },
   audit: { title: '审计', subtitle: '关键操作与变更记录' },

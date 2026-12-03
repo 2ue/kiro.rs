@@ -446,6 +446,11 @@ const USAGE_INDEX_DEFINITIONS: &[UsageIndexDefinition] = &[
     },
     UsageIndexDefinition {
         table: "usage_records",
+        name: "idx_usage_records_screening_created",
+        sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_screening_created ON usage_records ((data->'errorMetadata'->'requestScreening'->>'action'), created_at DESC) WHERE deleted_at IS NULL AND data->'errorMetadata'->'requestScreening'->>'action' IS NOT NULL",
+    },
+    UsageIndexDefinition {
+        table: "usage_records",
         name: "idx_usage_records_external_pool_created",
         sql: "CREATE INDEX IF NOT EXISTS idx_usage_records_external_pool_created ON usage_records ((data->>'externalPoolId'), created_at DESC) WHERE deleted_at IS NULL",
     },
@@ -11593,6 +11598,14 @@ fn normalize_page_limit(limit: usize) -> usize {
 
 fn push_usage_filters(builder: &mut QueryBuilder<'_, Postgres>, query: &UsageRecordQuery) {
     builder.push(" WHERE deleted_at IS NULL");
+    if let Some(action) = &query.screening_action {
+        builder.push(" AND data->'errorMetadata'->'requestScreening'->>'action' IS NOT NULL");
+        if action != "all" {
+            builder
+                .push(" AND data->'errorMetadata'->'requestScreening'->>'action' = ")
+                .push_bind(action.clone());
+        }
+    }
 
     if let Some(request_id) = query
         .request_id
@@ -15034,6 +15047,58 @@ mod tests {
     };
     use crate::model::config::{ReportedUsageFieldPolicy, ReportedUsagePathPolicy};
     use serde_json::json;
+
+    #[tokio::test]
+    async fn screening_usage_persists_filters_pages_and_counts_entire_range() {
+        let Some(config) = test_config() else {
+            return;
+        };
+        let store = PostgresStore::connect_test(&config).await.unwrap();
+        let usage = PostgresUsageStore::new(Arc::new(store.clone()));
+        for (index, action) in ["observe", "block", "external_only", "block"]
+            .iter()
+            .enumerate()
+        {
+            let mut record = usage_record(&format!("screening-{index}"), 10);
+            record.error_metadata = Some(
+                json!({"requestScreening":{"action":action,"hits":[{"matchedKeywords":["test"],"context":"context"}]}}),
+            );
+            record.endpoint = if index == 3 {
+                "/ha/v1/messages"
+            } else {
+                "/cc/v1/messages"
+            }
+            .into();
+            usage.record(record).await.unwrap();
+        }
+        usage
+            .record(usage_record("not-screened", 10))
+            .await
+            .unwrap();
+        let all = UsageRecordQuery {
+            screening_action: Some("all".into()),
+            limit: 1,
+            ..Default::default()
+        };
+        assert_eq!(usage.query(all.clone()).await.unwrap().total, 4);
+        let page = usage.query_page(all.clone(), 1, 2).await.unwrap();
+        assert_eq!(page.records.len(), 2);
+        assert!(page.has_next);
+        let block = UsageRecordQuery {
+            screening_action: Some("block".into()),
+            endpoint: Some("/cc".into()),
+            ..Default::default()
+        };
+        let result = usage.query(block).await.unwrap();
+        assert_eq!(result.total, 1);
+        assert_eq!(
+            result.records[0].error_metadata.as_ref().unwrap()["requestScreening"]["hits"][0]["context"],
+            "context"
+        );
+        let index: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'idx_usage_records_screening_created')").fetch_one(store.pool()).await.unwrap();
+        assert!(index);
+        store.drop_test_schema().await.unwrap();
+    }
 
     #[tokio::test]
     async fn production_pool_discards_connections_left_inside_a_transaction() {

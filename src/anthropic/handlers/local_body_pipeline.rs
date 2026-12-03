@@ -379,7 +379,21 @@ pub(super) fn prepare_with_plan(
     let force_visible_thinking = should_force_visible_thinking(
         payload,
         runtime_config.route_features_for(endpoint).thinking_trigger,
-    );
+    ) || (payload.thinking.as_ref().is_some_and(|t| t.is_enabled())
+        && runtime_config
+            .thinking_policy
+            .resolve(
+                endpoint,
+                model_resolution
+                    .forced
+                    .as_ref()
+                    .map_or(payload.model.as_str(), |forced| {
+                        forced.display_model.as_str()
+                    }),
+            )
+            .is_some_and(|r| {
+                r.display == crate::model::thinking_policy::ThinkingVisibility::ForceShow
+            }));
     // 语言识别必须基于进入转换前的完整 payload，不能使用后续裁剪后的副本。
     let language_turn_reminder = language_turn_reminder_for_payload(&injections, payload);
     let converter_options = ConverterOptions {

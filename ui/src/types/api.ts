@@ -1668,6 +1668,7 @@ export interface UsageTopAggregate {
 }
 
 export interface UsageRecordsQuery {
+  screeningAction?: 'all' | 'observe' | 'block' | 'external_only'
   limit?: number
   requestId?: string
   requestApiKeyId?: string
@@ -2858,6 +2859,7 @@ export interface RuntimeConfig {
   forceHideThinking: boolean
   reasoningExtractionGuard: { enabled: boolean; mode: 'explicit' | 'extended' }
   requestScreening: RequestScreeningConfig
+  thinkingPolicy: { rules: ThinkingPolicyRule[] }
   exposeProxyWarnings: boolean
   auditLogRetentionEnabled: boolean
   auditLogRetentionDays: number
@@ -3618,7 +3620,7 @@ export interface SubscriptionModelListsResponse {
   items: SubscriptionModelListItem[]
 }
 
-export type ScreeningAction = 'off' | 'observe' | 'block'
+export type ScreeningAction = 'off' | 'observe' | 'external_only' | 'block'
 export type ScreeningMatch = 'keywords' | 'regex' | 'repeated_request'
 export type ScreeningScope = 'system' | 'current_user' | 'user_history' | 'tool_results'
 export interface ScreeningRule {
@@ -3630,3 +3632,11 @@ export interface ScreeningRule {
   minMatches: number; repeatWindowSeconds: number
 }
 export interface RequestScreeningConfig { rules: ScreeningRule[] }
+
+export interface ThinkingPolicyRule {
+  id: string
+  route: string
+  model: string
+  mode: 'follow_user' | 'force_on' | 'force_off'
+  display: 'follow_user' | 'force_show' | 'force_hide'
+}

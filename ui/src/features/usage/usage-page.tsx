@@ -1021,6 +1021,7 @@ function RecordsView({
                             <Badge tone={statusTone(record.status)}>{statusLabel(record.status)}</Badge>
                             <Badge tone={record.stream ? 'info' : 'neutral'}>{record.stream ? 'stream' : 'non-stream'}</Badge>
                             <Badge tone={routeTone(record)}>{routeLabel(record)}</Badge>
+                            {Boolean(record.errorMetadata) && typeof record.errorMetadata === 'object' && record.errorMetadata !== null && 'requestScreening' in record.errorMetadata && <Badge tone="warning">请求筛查命中</Badge>}
                           </div>
                         </TableCell>
                         {/* 会话 / 请求 */}

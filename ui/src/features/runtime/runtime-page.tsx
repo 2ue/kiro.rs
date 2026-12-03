@@ -72,9 +72,10 @@ import {
 } from '@/hooks/use-credentials'
 import { useModelCapabilities } from '@/hooks/use-usage'
 import { knownRoutes } from '@/features/prompt-injection/injection-model'
-import { ForcedModelMappingSection } from './forced-model-mapping-section'
+import { ForcedModelMappingSection, ForcedThinkingDefaultsSection } from './forced-model-mapping-section'
 import type { EmptyResponseScenario, EmptyResponseRule, EmptyResponseAction, EmptyResponsePolicy, KiroAgentModeStrategy, LoadBalancingMode, ModelMappingConfig, PayloadGuardMode, RuntimeConfig } from '@/types/api'
 import { VersionEndpointSection } from './version-endpoint-section'
+import { ThinkingPolicySection } from './thinking-policy-section'
 import { RequestScreeningSection } from './request-screening-section'
 import {
   normalizeDefinedCacheRoute,
@@ -97,6 +98,7 @@ type RuntimeSectionKey =
   | 'startupProxy'
   | 'compat'
   | 'requestCompat'
+  | 'thinking'
   | 'screening'
   | 'versionEndpoint'
 
@@ -116,6 +118,7 @@ const runtimeSections: Array<{
   { key: 'modelMapping', title: '模型解析', desc: '模型名解析策略和映射规则', icon: <Shield className="h-4 w-4" /> },
   { key: 'forcedModelMapping', title: '强制模型收敛', desc: 'Claude 请求改发到目标模型，对外仍显示原模型', icon: <GitMerge className="h-4 w-4" /> },
   { key: 'startupProxy', title: '启动代理', desc: '启动期全局代理只读状态', icon: <Router className="h-4 w-4" /> },
+  { key: 'thinking', title: '思考与显示策略', desc: '按路由和模型控制思考计算与内容显示', icon: <Sparkles className="h-4 w-4" /> },
   { key: 'screening', title: '请求筛查', desc: '规则编辑、结构条件、重复检测与试测', icon: <Shield className="h-4 w-4" /> },
   { key: 'compat', title: '接口兼容', desc: '兼容模式、Kiro 工作模式和响应诊断', icon: <Shield className="h-4 w-4" /> },
   { key: 'requestCompat', title: '参数兼容', desc: '客户端参数写法不规范时改写还是拒绝', icon: <Wand2 className="h-4 w-4" /> },
@@ -345,6 +348,7 @@ function StartupProxySection({ config }: { config: RuntimeConfig }) {
 function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
   const next: RuntimeConfig = {
     ...draft,
+    thinkingPolicy: draft.thinkingPolicy ?? { rules: [] },
     requestScreening: { ...emptyRuntimeConfig.requestScreening, ...draft.requestScreening },
     forceHideThinking: Boolean(draft.forceHideThinking),
     reasoningExtractionGuard: { enabled: Boolean(draft.reasoningExtractionGuard?.enabled), mode: draft.reasoningExtractionGuard?.mode === 'extended' ? 'extended' : 'explicit' },
@@ -1801,6 +1805,7 @@ export function RuntimePage() {
               <VersionEndpointSection draft={draft} setConfig={set} onLifecycle={setVersionLifecycle} />
             )}
 
+            {activeSection === 'thinking' && <div className="space-y-5"><ThinkingPolicySection value={draft} onChange={patch => setDraft(current => ({ ...current, ...patch }))} /><ForcedThinkingDefaultsSection mapping={draft.forcedModelMapping} onChange={set('forcedModelMapping')} /></div>}
             {activeSection === 'screening' && <RequestScreeningSection value={draft.requestScreening} onChange={set('requestScreening')} />}
 
           {activeSection === 'compat' && (
@@ -1929,8 +1934,6 @@ export function RuntimePage() {
                   </div>
                 </div>
                 <TwoCol>
-                  <TogField label="强制隐藏思考文本" desc="开启后，本地账号和外部池均不向客户端返回思考文本，客户端无法重新开启；模型仍可继续推理。默认关闭。" checked={draft.forceHideThinking} onChange={set('forceHideThinking')} />
-                  <TogField label="整理思考内容" desc="把响应里的思考内容单独整理出来，方便客户端按固定格式展示。" checked={draft.extractThinking} onChange={set('extractThinking')} />
                   <TogField label="显示处理告警" desc="把代理处理中的提醒返回给客户端，方便排查问题。" checked={draft.exposeProxyWarnings} onChange={set('exposeProxyWarnings')} />
                 </TwoCol>
                 <TwoCol>
