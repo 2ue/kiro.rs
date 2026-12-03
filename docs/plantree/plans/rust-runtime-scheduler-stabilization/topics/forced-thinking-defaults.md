@@ -1,6 +1,6 @@
 # forced 分支默认思考与显示
 
-状态：实现与完整Linux质量门通过，真实账号验证待实例选择，2026-12-03。仅forced-main；接在已发布forced-v0.0.287之后，不改已发布标签。
+状态：forced-v0.0.288已发布，默认跟随用户；2026-12-03。后续main按模型双三态与统一页另计。
 
 最终发布要求：强制映射思考和显示可配置，默认跟随用户及外显模型原有行为；之前的默认开启/显示要求被本轮明确改为默认跟随。根目录账号包含235条KIRO FREE（210 social、10 idc、15 api_key）；只读身份统计，不复制密钥到证据。
 
@@ -21,3 +21,5 @@
 实现提交9ce3af4a，UI111、浏览器7项、定向Rust62项通过；[完整Linux质量门](https://github.com/2ue/kiro.rs/actions/runs/47033120747)双TLS/真实存储/release全部成功。详情见[证据](../../../../../feature/evidence/forced-thinking-defaults-20261203/README.md)。
 
 2026-12-03高优先级发布：先将forced默认设为跟随并发布，再在main实现按模型选择强制开启/强制关闭/跟随，最后合并回forced；本轮不提前扩展通用三态。证据见[默认跟随发布](../../../../../feature/evidence/forced-follow-release-20261203/README.md)。
+
+最终发布：[forced-v0.0.288证据](../../../../../feature/evidence/forced-follow-release-20261203/README.md)。两种TLS各3447项、负载工具各31、时序10、UI112与浏览器7项通过，双架构镜像及版本冒烟通过。

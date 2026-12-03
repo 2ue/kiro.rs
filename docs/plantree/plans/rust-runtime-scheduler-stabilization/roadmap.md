@@ -124,7 +124,7 @@ Last reviewed: 2026-11-28 Asia/Shanghai
 
 ## In Progress
 
-- 2026-12-03：[forced默认思考与显示](topics/forced-thinking-defaults.md)：默认开启、显示可配，仅forced-main；9ce3af4a完整Linux门禁通过，FREE账号验证等待实例选择，后续版本尚未发布。
+- 2026-12-03：[forced思考与显示可配置](topics/forced-thinking-defaults.md)已发布forced-v0.0.288，默认跟随；完整门禁与双架构镜像通过。main按模型双三态和统一页按后续指令推进。
 
 
 

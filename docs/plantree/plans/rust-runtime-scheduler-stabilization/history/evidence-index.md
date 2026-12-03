@@ -6,6 +6,7 @@ Last reviewed: 2026-09-28 Asia/Shanghai
 
 | Date | Evidence | Scope | Notes |
 | --- | --- | --- | --- |
+| 2026-12-03 | [forced默认跟随发布](../../../../../feature/evidence/forced-follow-release-20261203/README.md) | forced-v0.0.288 / 09f9440f | 默认false/model，完整Linux门禁、双架构镜像与无网版本冒烟通过；未部署生产 |
 | 2026-12-03 | [forced默认思考验证](../../../../../feature/evidence/forced-thinking-defaults-20261203/README.md) | 9ce3af4a；默认开启与显示可配置 | 双TLS各3446通过、负载工具31、时序10、UI111、浏览器7；真实账号待实例选择；后续镜像未发布 |
 | 2026-12-03 | [请求筛查双分支发布](../../../../../feature/evidence/request-screening-release-20261203/README.md) | v0.0.277 / forced-v0.0.287 | 完整Linux门禁、双架构镜像、版本冒烟通过；旧失败tag按授权重建；未部署生产 |
 | 2026-12-03 | [可编辑请求筛查最终证据](../../../../../feature/evidence/request-screening-20261203/README.md) | main / forced-main 独立规则页、CRUD、文本/JSON、关键词/正则/结构/重复行为、同引擎试测 | 两分支各21项Rust与109项UI、开发构建及12项浏览器检查通过；main额外9,678节选审计通过，工具说明误判已修。默认全关；未提交/发布，真实CLI、全量/TLS/release未计通过 |
