@@ -59,6 +59,10 @@ impl EarlyCommitProtocol for super::ClaudeAdapter {
         backfill_message_delta_usage(event, start_usage)
     }
 
+    fn is_keepalive_event_name(&self, explicit_event_name: Option<&str>) -> bool {
+        explicit_event_name == Some("ping")
+    }
+
     fn keepalive_event(&self) -> &'static [u8] {
         EARLY_COMMIT_PING_EVENT
     }

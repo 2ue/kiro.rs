@@ -1,0 +1,158 @@
+{
+  "scope": "read_only_v2_usage_cross_case_diagnosis",
+  "report_sha256": "242ceea7337287662e83390a875ef7824f682d594295bab556f1488b764b8ffe",
+  "all_requested_cases_pass": false,
+  "cleanup_all_pass": true,
+  "original_reports_changed": false,
+  "cases": [
+    {
+      "case": "normal",
+      "verdict": "PASS",
+      "controlled_upstream_call_count": 1,
+      "captured_usage_record_count": 1,
+      "controlled_upstream_started_ms": [
+        1796313224914
+      ],
+      "usage_created_at": [
+        "2026-12-03T15:53:44.917020+00:00"
+      ],
+      "usage_request_sha256": [
+        "d3efaa3f2147937af5aad3fc4f2a58920fd4e1f29c5ac892013ece34bf8e5040"
+      ],
+      "proxy_attempts": [
+        [
+          200
+        ]
+      ],
+      "problems": []
+    },
+    {
+      "case": "stream",
+      "verdict": "PASS",
+      "controlled_upstream_call_count": 1,
+      "captured_usage_record_count": 1,
+      "controlled_upstream_started_ms": [
+        1796313226249
+      ],
+      "usage_created_at": [
+        "2026-12-03T15:53:46.495688+00:00"
+      ],
+      "usage_request_sha256": [
+        "539362851db61ab3477299aaff059d0972327fe04f0a50be087d15d37b0b16e3"
+      ],
+      "proxy_attempts": [
+        [
+          200
+        ]
+      ],
+      "problems": []
+    },
+    {
+      "case": "tools",
+      "verdict": "PASS",
+      "controlled_upstream_call_count": 3,
+      "captured_usage_record_count": 1,
+      "controlled_upstream_started_ms": [
+        1796313227704,
+        1796313227747,
+        1796313227773
+      ],
+      "usage_created_at": [
+        "2026-12-03T15:53:47.706442+00:00"
+      ],
+      "usage_request_sha256": [
+        "f2dcfa6465d27441e50a95b9cdf801076d4ad8791df1670fd11503b4031a4564"
+      ],
+      "proxy_attempts": [
+        [
+          200
+        ]
+      ],
+      "problems": []
+    },
+    {
+      "case": "failover",
+      "verdict": "FAIL",
+      "controlled_upstream_call_count": 2,
+      "captured_usage_record_count": 2,
+      "controlled_upstream_started_ms": [
+        1796313228555,
+        1796313228577
+      ],
+      "usage_created_at": [
+        "2026-12-03T15:53:47.775212+00:00",
+        "2026-12-03T15:53:47.749261+00:00"
+      ],
+      "usage_request_sha256": [
+        "445b3f5078f543605ce7257b6ec3d277ba63ab45111f716da7c8f34f87667c25",
+        "520c12dc2cc07ea17c0fc52d09b362a37cbf4dfb507c0716f91b6af751def896"
+      ],
+      "proxy_attempts": [
+        [
+          200
+        ],
+        [
+          200
+        ]
+      ],
+      "problems": [
+        "usage attempts did not prove 500-to-200 cross-account within one request"
+      ]
+    },
+    {
+      "case": "long_stream",
+      "verdict": "PASS",
+      "controlled_upstream_call_count": 1,
+      "captured_usage_record_count": 1,
+      "controlled_upstream_started_ms": [
+        1796313229450
+      ],
+      "usage_created_at": [
+        "2026-12-03T15:53:48.578991+00:00"
+      ],
+      "usage_request_sha256": [
+        "33ce3b161757dde8203d69d668f8e2069c7968cfa907089b50fa150d6a7cbfbf"
+      ],
+      "proxy_attempts": [
+        [
+          500,
+          200
+        ]
+      ],
+      "problems": []
+    },
+    {
+      "case": "disconnect",
+      "verdict": "PASS",
+      "controlled_upstream_call_count": 2,
+      "captured_usage_record_count": 2,
+      "controlled_upstream_started_ms": [
+        1796313264132,
+        1796313264417
+      ],
+      "usage_created_at": [
+        "2026-12-03T15:54:24.420858+00:00",
+        "2026-12-03T15:54:24.386282+00:00"
+      ],
+      "usage_request_sha256": [
+        "8fca34cee2bac0f12b2428b3b4b477e9db88bb5ee60a37b05dc5714339cb7b18",
+        "a7a6620f23fd5f222b0e11d8cdc2ce130b595162ed707fc2da093fcab34f9bcb"
+      ],
+      "proxy_attempts": [
+        [
+          200
+        ],
+        [
+          200
+        ]
+      ],
+      "problems": []
+    }
+  ],
+  "findings": [
+    "tools upstream has three completed calls but attached usage has only one",
+    "failover attached two usage records are created before failover upstream started; their single success attempts cannot prove failover",
+    "long_stream attached usage has 500 and200 attempts created before long stream started, matching failover pattern; original PASS not corrected retroactively",
+    "v3 must be dynamically rerun; no original report is changed"
+  ]
+}

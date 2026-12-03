@@ -1,0 +1,37 @@
+{
+  "scope": "read-only independent review of prepared candidate; no Cargo/server/CLI/DB/HTTP; only this tmp directory written",
+  "candidate_manifest_sha256": "e753e3b028dd45f32c3153da8587c4f2a99da9e2afc1d9fb4e0a5fac7fdbc99e",
+  "candidate_drift": [],
+  "source_evidence_drift": [],
+  "checks": {
+    "candidate_manifest_zero_drift": true,
+    "source_evidence_zero_drift": true,
+    "original_verdict_and_inspect_AST_same": true,
+    "mock_bytes_same": true,
+    "capture_owned_env": true,
+    "capture_stop_finally": true,
+    "capture_count_session_drop_and_seq_checked": true,
+    "exact_id_every_capture_request": true,
+    "endpoint_stream_and_duplicates_strict": true,
+    "upstream_count_status_account_multisets": true,
+    "finally_removes_raw_capture_with_owned_dir": true,
+    "comparisons_require_association": true,
+    "dynamic_NOT_RUN": true
+  },
+  "blocking_issues_found": [],
+  "observations": [
+    {
+      "priority": "low",
+      "finding": "15秒deadline在每轮HTTP前检查；一次http timeout为10秒，且for每个ID串行，所以实际墙钟可超过15秒。",
+      "effect": "不会放宽证据成立条件，但README的15秒轮询界限不是严格墙钟硬上限；正常3条短HTTP不受实质影响。",
+      "action": "动态执行记录实际poll耗时；无须修改生产或为此重编译。"
+    },
+    {
+      "priority": "scope",
+      "finding": "本工具验证完整case入口请求集合与usage一一对应，并核全体attempt的账号/状态多重集；failover另保同记录500/200跨pool。",
+      "effect": "足以解决已证实跨场污染，不等于所有协议/性能/真实上游等价。",
+      "action": "仍需新旧冻结二进制各跑完整6场及comparator；原失败保留。"
+    }
+  ],
+  "readiness": "static review supports parent-owned controlled dynamic validation; dynamic PASS not claimed"
+}

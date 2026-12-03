@@ -108,13 +108,23 @@ fn normalize_route(route: &str) -> Result<String, String> {
         .ok_or_else(|| format!("无效的路由：{route}"))
 }
 
-/// 路由对应的 messages 入口。内置 `/v1` 直接挂在 `/v1/messages`，其余路由是 `{route}/v1/messages`。
-pub(super) fn messages_endpoint(route: &str) -> String {
-    if route == "/v1" {
-        "/v1/messages".to_string()
+/// 路由对应的生成入口；保留 `/v1` 作为根路由的历史别名。
+fn messages_endpoint(
+    adapter: &'static dyn crate::platform::PlatformAdapter,
+    route: &str,
+) -> Result<String, String> {
+    let path = adapter
+        .ingress()
+        .ingress_routes()
+        .iter()
+        .find(|ingress| ingress.action == crate::platform::ingress::IngressAction::Generate)
+        .map(|ingress| ingress.path)
+        .ok_or_else(|| "当前平台未声明生成入口".to_string())?;
+    Ok(if route == "/v1" {
+        path.to_string()
     } else {
-        format!("{route}/v1/messages")
-    }
+        format!("{route}{path}")
+    })
 }
 
 fn item_statuses(injections: &ResolvedInjections, applied: &[String]) -> Vec<PreviewItem> {
@@ -145,7 +155,8 @@ pub(crate) fn preview_prompt_injection(
     req: PromptInjectionPreviewRequest,
 ) -> Result<PromptInjectionPreviewResponse, String> {
     let route = normalize_route(&req.route)?;
-    let endpoint = messages_endpoint(&route);
+    let adapter = crate::platform::adapter(crate::platform::Platform::Claude);
+    let endpoint = messages_endpoint(adapter, &route)?;
     let mut runtime_config = RequestRuntimeConfig::from_config(config);
     runtime_config.prompt_injection = config.prompt_injection.clone().normalized();
     runtime_config.route_features = config.route_features.clone().normalized();
@@ -155,7 +166,7 @@ pub(crate) fn preview_prompt_injection(
         thinking_trigger: features.thinking_trigger,
     };
     let injections = runtime_config.injections_for(&endpoint);
-    let preview = crate::platform::adapter(crate::platform::Platform::Claude)
+    let preview = adapter
         .route_features()
         .preview(&preview_input(&req), &injections);
     Ok(PromptInjectionPreviewResponse {

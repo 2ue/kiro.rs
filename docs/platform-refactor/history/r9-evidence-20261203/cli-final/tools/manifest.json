@@ -1,0 +1,26 @@
+{
+  "frozen": true,
+  "files": {
+    "README.md": "e6dce0d6256fccb3c3a69a3d9e73ab0a9923cda9b9a2f1270769d8a2702124e3",
+    "candidate.patch": "ab4d527b980deb30a06d97c5886b1f97d3c6abdb0ac6a770a64b39036ca19c12",
+    "cli-controlled-upstream.mjs": "1e482c4c2514194ebfdbd8df21a031aa5a35e54a2166813ba38d55818aed68f0",
+    "cli-static-output-evidence.json": "fd4c64756122733a726fde54b9a6b36859820bac87ecf5776cfcd6c8501aa694",
+    "compare_reports.py": "132e3c6d61c3287062a3f14dbc46a947308ad226ebc7a3a9229c351cf51264c1",
+    "run_cli_matrix.py": "7c256aadfa20cdd203722ad26162830eaca3c88e3e88fa2fb89659a8b3e58923",
+    "run_owned_instance.py": "96a149c7234af91a11fbfd4d2808ec58a0f369460870c05235303edefa9f7c9e",
+    "selfcheck-result.json": "4f051d6d940ff0ef2dab3c9d3d721264ff48cc93efd7dd7334735e2eb4d17e70",
+    "selfcheck.py": "c67123b417edcdc5200b66a6be9cf0d923af5736b6b3731738772b76572ac56d",
+    "static-audit.json": "424a82b788883971bb2a2eb08c9853d8b1fafa6ff74fc34e413ad572507eee4b",
+    "tag-static-audit.json": "6e72dc68c94beca6699dd3f7627a114013cb95b0b2540ed6ab9539f4bc2e6d89",
+    "usage-association-source-evidence.json": "127b247e9bfaf5035fc4af4afe6728b63f74b3fb1dac978ebcd7abf6ee974617",
+    "usage_association.py": "de636dc494ec3d5689c0c052a2774f1821c2ef1d908c196afa938c229fae4ef8",
+    "v2-cross-case-diagnosis.json": "87284247106144298ba0ae035f145ac7b993274461aed2cc17ccc06408215ca1"
+  },
+  "dynamic_validation": "NOT_RUN",
+  "previous_report": "/tmp/platform-refactor-r9-cli-evidence-glaebcz8/report.json",
+  "original_report_changed": false,
+  "repo_written": false,
+  "cargo_executed": false,
+  "services_started": false,
+  "cli_tasks_executed": false
+}

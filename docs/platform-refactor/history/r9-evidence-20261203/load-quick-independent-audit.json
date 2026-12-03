@@ -1,0 +1,7660 @@
+{
+  "mode": "quick",
+  "source": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354",
+  "captured_run_status": "passed",
+  "expected_scheduler": 16,
+  "expected_overload": 5,
+  "available_scheduler": 16,
+  "available_overload": 5,
+  "scheduler_phase_count": 45,
+  "overload_phase_count": 18,
+  "missing_reports": [],
+  "invalid_reports": [],
+  "concrete_failures": [],
+  "overload_replay": {
+    "command": [
+      "/opt/homebrew/opt/python@3.12/bin/python3.12",
+      "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/overload-verdict.py",
+      "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/verdict-replay-copies"
+    ],
+    "exit_code": 0,
+    "stdout": "PASS  queue_overflow         ok=1123   429/529=44126   \nPASS  spike_sub2api          ok=1172   429/529=12264   \nPASS  steady_ok              ok=283    429/529=0       \nPASS  storm_429              ok=302    429/529=88      \nPASS  storm_5xx              ok=280    429/529=0       \n\n5/5 passed\n",
+    "stderr": "",
+    "scope": "只在审计目录副本重放未经修改的原阈值；不写原报告"
+  },
+  "usage": {
+    "scheduler_usage_stats_sampled": false,
+    "counter_semantics": "writerFinished包含成功与最终放弃，accepted==finished仅说明队列终结，非全部落盘。",
+    "overload_cases_sampled": 5,
+    "first_sampled_cumulative_dropped": 2791,
+    "last_sampled_cumulative_dropped": 59832,
+    "max_sampled_cumulative_dropped": 59832,
+    "max_sampled_backlog": 4160,
+    "last_sampled_backlog": 3438,
+    "per_case_sample_window_deltas": {
+      "steady_ok": 0,
+      "spike_sub2api": 9174,
+      "storm_5xx": 0,
+      "storm_429": 0,
+      "queue_overflow": 47867
+    },
+    "zero_loss_supported": false,
+    "successful_persistence_drain_supported_by_matrix": false,
+    "log_prefix_observation": {
+      "source": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/server.log",
+      "captured_bytes": 39827032,
+      "captured_prefix_sha256": "217c2e7c156954a64ee702f5a4adc2519ec575b2dfde5299073ce6db3fa31b78",
+      "prefix_copy": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/server-log-prefix.txt",
+      "max_cumulative_dropped_in_logged_samples": 33901,
+      "final_batch_abandonments": [
+        {
+          "line": 843,
+          "counter": 64,
+          "text": "2026-12-03T07:24:55.998518Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01ZM5AyZqtytCF4syjrFXLxp record_count=64 attempt=3 timeout_secs=5 dropped=64",
+          "record_count": 64
+        },
+        {
+          "line": 3104,
+          "counter": 126,
+          "text": "2026-12-03T07:28:42.465735Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01e5zHEnJTk1arK1HmDjLBpk record_count=62 attempt=3 timeout_secs=5 dropped=126",
+          "record_count": 62
+        },
+        {
+          "line": 12219,
+          "counter": 190,
+          "text": "2026-12-03T07:33:10.394933Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_013A5tgop6ogtkLVvRWqs5Wz record_count=64 attempt=3 timeout_secs=5 dropped=190",
+          "record_count": 64
+        },
+        {
+          "line": 12222,
+          "counter": 254,
+          "text": "2026-12-03T07:33:25.738338Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01PeCYphdZBLKC6ASuYCRqqu record_count=64 attempt=3 timeout_secs=5 dropped=254",
+          "record_count": 64
+        },
+        {
+          "line": 12236,
+          "counter": 1175,
+          "text": "2026-12-03T07:33:41.068770Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01nRBY146YEofeajqA5YbMf5 record_count=64 attempt=3 timeout_secs=5 dropped=1175",
+          "record_count": 64
+        },
+        {
+          "line": 12243,
+          "counter": 1677,
+          "text": "2026-12-03T07:34:07.775894Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01U9kPHzdDWeQngbpfrDxtQZ record_count=64 attempt=3 timeout_secs=5 dropped=1677",
+          "record_count": 64
+        },
+        {
+          "line": 12250,
+          "counter": 1741,
+          "text": "2026-12-03T07:34:23.169268Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01esg1GJrKn7H3TPGTEkb3tQ record_count=64 attempt=3 timeout_secs=5 dropped=1741",
+          "record_count": 64
+        },
+        {
+          "line": 12270,
+          "counter": 1858,
+          "text": "2026-12-03T07:34:38.540386Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_016kMF3UyoL7uHoeYHPWP4Vi record_count=64 attempt=3 timeout_secs=5 dropped=1858",
+          "record_count": 64
+        },
+        {
+          "line": 12701,
+          "counter": 2838,
+          "text": "2026-12-03T07:43:07.386933Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01QhSV3eCpCsCXjCBtY1TNgu record_count=47 attempt=3 timeout_secs=5 dropped=2838",
+          "record_count": 47
+        },
+        {
+          "line": 12720,
+          "counter": 2902,
+          "text": "2026-12-03T07:43:22.770646Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01EAftM1AsqgwwY1StiF2kSD record_count=64 attempt=3 timeout_secs=5 dropped=2902",
+          "record_count": 64
+        },
+        {
+          "line": 13182,
+          "counter": 2966,
+          "text": "2026-12-03T07:43:38.189127Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01sxxep733LVXqEdrRtdmEtu record_count=64 attempt=3 timeout_secs=5 dropped=2966",
+          "record_count": 64
+        },
+        {
+          "line": 31606,
+          "counter": 12029,
+          "text": "2026-12-03T07:53:54.029738Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01cVFENvhuBQ1MZC8NbHfRoE record_count=64 attempt=3 timeout_secs=5 dropped=12029",
+          "record_count": 64
+        },
+        {
+          "line": 33917,
+          "counter": 14163,
+          "text": "2026-12-03T07:54:09.450261Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01YgJ1Fk3EfzucK3PZPR3431 record_count=64 attempt=3 timeout_secs=5 dropped=14163",
+          "record_count": 64
+        },
+        {
+          "line": 34897,
+          "counter": 15283,
+          "text": "2026-12-03T07:54:24.771855Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01U4pMSc8zQnvJVCgtUvqvgR record_count=64 attempt=3 timeout_secs=5 dropped=15283",
+          "record_count": 64
+        },
+        {
+          "line": 36318,
+          "counter": 16852,
+          "text": "2026-12-03T07:54:40.094539Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01ZZKPEWdLqjY7fnJGyc9n6r record_count=64 attempt=3 timeout_secs=5 dropped=16852",
+          "record_count": 64
+        },
+        {
+          "line": 37596,
+          "counter": 18262,
+          "text": "2026-12-03T07:54:55.464659Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01DvJYJzMGcq13Sb7K3dqLyA record_count=64 attempt=3 timeout_secs=5 dropped=18262",
+          "record_count": 64
+        },
+        {
+          "line": 38375,
+          "counter": 19186,
+          "text": "2026-12-03T07:55:10.810013Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01Bq7cck5mUBySGhSmGjJUzD record_count=64 attempt=3 timeout_secs=5 dropped=19186",
+          "record_count": 64
+        },
+        {
+          "line": 40679,
+          "counter": 21644,
+          "text": "2026-12-03T07:55:26.189564Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_014XFdNW5sPmpbuPpsFKk5CJ record_count=64 attempt=3 timeout_secs=5 dropped=21644",
+          "record_count": 64
+        }
+      ],
+      "final_batch_abandoned_record_count_lower_bound": 1133,
+      "limitation": "计数日志按幂次抽样；不相加累计dropped，不能仅凭日志列数恢复全部掉落。仍写入日志的hash仅为此次截面。"
+    }
+  },
+  "cleanup_after": {
+    "at": "2026-12-03T07:56:17.063511+00:00",
+    "checks": [
+      {
+        "name": "port_19381_empty",
+        "ok": true,
+        "command": [
+          "/usr/sbin/lsof",
+          "-nP",
+          "-iTCP:19381",
+          "-sTCP:LISTEN",
+          "-t"
+        ],
+        "exit_code": 1,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "name": "port_39181_empty",
+        "ok": true,
+        "command": [
+          "/usr/sbin/lsof",
+          "-nP",
+          "-iTCP:39181",
+          "-sTCP:LISTEN",
+          "-t"
+        ],
+        "exit_code": 1,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "name": "isolated_database_absent",
+        "database": "claude_pool_r9_load_20261203_072129_quick_85354",
+        "ok": true,
+        "command": [
+          "docker",
+          "exec",
+          "platform-refactor-test-pg",
+          "psql",
+          "-U",
+          "claude_pool",
+          "-d",
+          "postgres",
+          "-v",
+          "ON_ERROR_STOP=1",
+          "-Atqc",
+          "SELECT 1 FROM pg_database WHERE datname = 'claude_pool_r9_load_20261203_072129_quick_85354'"
+        ],
+        "exit_code": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      {
+        "name": "redis_db_13_empty",
+        "ok": true,
+        "command": [
+          "docker",
+          "exec",
+          "platform-refactor-test-redis",
+          "redis-cli",
+          "-n",
+          "13",
+          "--raw",
+          "DBSIZE"
+        ],
+        "exit_code": 0,
+        "stdout": "0",
+        "stderr": ""
+      },
+      {
+        "name": "instance_directory_absent",
+        "path": "/tmp/platform-refactor-r9-load-instance-20261203_072129_quick_85354",
+        "ok": true
+      },
+      {
+        "name": "candidate_binary_sha256_unchanged",
+        "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+        "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+        "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+        "error": null,
+        "ok": true
+      }
+    ],
+    "count": 6,
+    "ok": true
+  },
+  "all_six_cleanup_recorded_pass": true,
+  "final_mode_gate_supported": true,
+  "cases": [
+    {
+      "case": "normal",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/normal.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/normal.json",
+      "report_sha256": "811d2543b3c22efb587ceda983d9dad4ff8db8b614c60600b96b8ea12a7ae1eb",
+      "report_bytes": 8343,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 1,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 43.65625,
+            "fd": 40,
+            "fdByKind": {
+              "total": 40,
+              "downstream": 1,
+              "upstream": 0,
+              "db": 10,
+              "other": 29
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 80.25,
+            "fd": 59
+          },
+          "end": {
+            "rssMb": 51.5,
+            "fd": 52,
+            "fdByKind": {
+              "total": 52,
+              "downstream": 1,
+              "upstream": 6,
+              "db": 15,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "normal",
+          "concurrency": 6,
+          "durationMs": 10985,
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 180,
+          "byStatus": {
+            "200": 180
+          },
+          "okRate": 100,
+          "p95": 424,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "sudden_burst",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/sudden_burst.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/sudden_burst.json",
+      "report_sha256": "522e6b657d58e7d8c22dba718b73f81bbca5287e3897600f3ee163956226bcf2",
+      "report_bytes": 23348,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 3,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 51.5,
+            "fd": 52,
+            "fdByKind": {
+              "total": 52,
+              "downstream": 1,
+              "upstream": 6,
+              "db": 15,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 76.828125,
+            "fd": 150
+          },
+          "end": {
+            "rssMb": 46.40625,
+            "fd": 89,
+            "fdByKind": {
+              "total": 89,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 18,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 3,
+          "durationMs": 6482,
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 57,
+          "byStatus": {
+            "200": 57
+          },
+          "okRate": 100,
+          "p95": 363,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "burst",
+          "concurrency": 60,
+          "durationMs": 16647,
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 1773,
+          "byStatus": {
+            "200": 1773
+          },
+          "okRate": 100,
+          "p95": 959,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "after",
+          "concurrency": 3,
+          "durationMs": 8634,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 78,
+          "byStatus": {
+            "200": 78
+          },
+          "okRate": 100,
+          "p95": 344,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "sustained_overload",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/sustained_overload.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/sustained_overload.json",
+      "report_sha256": "9162e211c3180efa2b105c595dbe6e5e036a44b6c23d7869f39ba8a561c35ddd",
+      "report_bytes": 29146,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 2,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 46.40625,
+            "fd": 89,
+            "fdByKind": {
+              "total": 89,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 18,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 69.046875,
+            "fd": 150
+          },
+          "end": {
+            "rssMb": 46.96875,
+            "fd": 88,
+            "fdByKind": {
+              "total": 88,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "overload",
+          "concurrency": 60,
+          "durationMs": 43943,
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 1085,
+          "byStatus": {
+            "200": 1085
+          },
+          "okRate": 100,
+          "p95": 4613,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "after",
+          "concurrency": 3,
+          "durationMs": 8683,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 75,
+          "byStatus": {
+            "200": 75
+          },
+          "okRate": 100,
+          "p95": 361,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "burst_with_errors_recovering",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_with_errors_recovering.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/burst_with_errors_recovering.json",
+      "report_sha256": "be5f33fb2015ec7a6a7c30cfc617136ddcafc03a6c3468f4c6bbb3f668619778",
+      "report_bytes": 30490,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 4,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 46.96875,
+            "fd": 88,
+            "fdByKind": {
+              "total": 88,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 81.953125,
+            "fd": 129
+          },
+          "end": {
+            "rssMb": 36.234375,
+            "fd": 88,
+            "fdByKind": {
+              "total": 88,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 6,
+          "durationMs": 5460,
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 96,
+          "byStatus": {
+            "200": 96
+          },
+          "okRate": 100,
+          "p95": 341,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "burst_errors",
+          "concurrency": 40,
+          "durationMs": 17674,
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 966,
+          "byStatus": {
+            "200": 959,
+            "502": 7
+          },
+          "okRate": 99.3,
+          "p95": 1496,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "recovered",
+          "concurrency": 40,
+          "durationMs": 10996,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 1220,
+          "byStatus": {
+            "200": 1220
+          },
+          "okRate": 100,
+          "p95": 396,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "after",
+          "concurrency": 3,
+          "durationMs": 6810,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 54,
+          "byStatus": {
+            "200": 54
+          },
+          "okRate": 100,
+          "p95": 362,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "burst_with_short_outage",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_with_short_outage.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/burst_with_short_outage.json",
+      "report_sha256": "ada3a0c6587f65bceea3c21b7ec68997bd8d3f061976f208f02bf3520928dcbf",
+      "report_bytes": 23643,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 4,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 35.15625,
+            "fd": 88,
+            "fdByKind": {
+              "total": 88,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 67.015625,
+            "fd": 119
+          },
+          "end": {
+            "rssMb": 37.234375,
+            "fd": 88,
+            "fdByKind": {
+              "total": 88,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 6,
+          "durationMs": 5634,
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 66,
+          "byStatus": {
+            "200": 66
+          },
+          "okRate": 100,
+          "p95": 708,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "outage",
+          "concurrency": 30,
+          "durationMs": 6682,
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 60,
+          "byStatus": {
+            "529": 60
+          },
+          "okRate": 0,
+          "p95": 3093,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "recovered",
+          "concurrency": 30,
+          "durationMs": 12281,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 579,
+          "byStatus": {
+            "200": 579
+          },
+          "okRate": 100,
+          "p95": 861,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "after",
+          "concurrency": 3,
+          "durationMs": 6564,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 45,
+          "byStatus": {
+            "200": 45
+          },
+          "okRate": 100,
+          "p95": 591,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "burst_with_long_outage",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_with_long_outage.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/burst_with_long_outage.json",
+      "report_sha256": "424c1a6ebdf86f9b3bc4aa764225d8f96dddfb3ded93a50d273b268f6e9849bb",
+      "report_bytes": 29793,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 3,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 36.609375,
+            "fd": 88,
+            "fdByKind": {
+              "total": 88,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 61.28125,
+            "fd": 119
+          },
+          "end": {
+            "rssMb": 42.640625,
+            "fd": 88,
+            "fdByKind": {
+              "total": 88,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 6,
+          "durationMs": 6367,
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 48,
+          "byStatus": {
+            "200": 48
+          },
+          "okRate": 100,
+          "p95": 1246,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "outage",
+          "concurrency": 30,
+          "durationMs": 33233,
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 302,
+          "byStatus": {
+            "429": 302
+          },
+          "okRate": 0,
+          "p95": 3737,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "recovered",
+          "concurrency": 6,
+          "durationMs": 15845,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 214,
+          "byStatus": {
+            "200": 214
+          },
+          "okRate": 100,
+          "p95": 595,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "single_account_failing",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/single_account_failing.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/single_account_failing.json",
+      "report_sha256": "88f3490f2750bbafd52874cad47a8349b4b92c8ca4cc76700afeb4046e008060",
+      "report_bytes": 16278,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 2,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 41.53125,
+            "fd": 88,
+            "fdByKind": {
+              "total": 88,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 63.75,
+            "fd": 101
+          },
+          "end": {
+            "rssMb": 42.046875,
+            "fd": 78,
+            "fdByKind": {
+              "total": 78,
+              "downstream": 1,
+              "upstream": 30,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "one_bad_account",
+          "concurrency": 12,
+          "durationMs": 16286,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 477,
+          "byStatus": {
+            "200": 477
+          },
+          "okRate": 100,
+          "p95": 477,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "after",
+          "concurrency": 6,
+          "durationMs": 6901,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 96,
+          "byStatus": {
+            "200": 96
+          },
+          "okRate": 100,
+          "p95": 491,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "connection_resets",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/connection_resets.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/connection_resets.json",
+      "report_sha256": "2d845052e00deb0a8d1dae7c8383921279411caed5e6af4de6a2fe84990e7167",
+      "report_bytes": 15111,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 2,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 41.65625,
+            "fd": 78,
+            "fdByKind": {
+              "total": 78,
+              "downstream": 1,
+              "upstream": 30,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 64.328125,
+            "fd": 89
+          },
+          "end": {
+            "rssMb": 36.5625,
+            "fd": 59,
+            "fdByKind": {
+              "total": 59,
+              "downstream": 1,
+              "upstream": 11,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "resets",
+          "concurrency": 20,
+          "durationMs": 13510,
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 555,
+          "byStatus": {
+            "200": 553,
+            "502": 2
+          },
+          "okRate": 99.6,
+          "p95": 821,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "after",
+          "concurrency": 6,
+          "durationMs": 6698,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 114,
+          "byStatus": {
+            "200": 114
+          },
+          "okRate": 100,
+          "p95": 351,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "long_stream_burst",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/long_stream_burst.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/long_stream_burst.json",
+      "report_sha256": "0abc8df27cc7f79c1be256384780870ebf0920ec84a764fa9b7278a9068f3657",
+      "report_bytes": 20320,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 2,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 35.90625,
+            "fd": 59,
+            "fdByKind": {
+              "total": 59,
+              "downstream": 1,
+              "upstream": 11,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 58.5,
+            "fd": 109
+          },
+          "end": {
+            "rssMb": 33.25,
+            "fd": 78,
+            "fdByKind": {
+              "total": 78,
+              "downstream": 1,
+              "upstream": 30,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "long_streams",
+          "concurrency": 30,
+          "durationMs": 26958,
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": true
+          },
+          "total": 120,
+          "byStatus": {
+            "200": 120
+          },
+          "okRate": 100,
+          "p95": 6559,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "after",
+          "concurrency": 3,
+          "durationMs": 6871,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": true
+          },
+          "total": 48,
+          "byStatus": {
+            "200": 48
+          },
+          "okRate": 100,
+          "p95": 532,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "mid_stream_resets",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/mid_stream_resets.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/mid_stream_resets.json",
+      "report_sha256": "bded48f93c85204e69928ea3472bedca669f6034d5540324634a41212be670a7",
+      "report_bytes": 14887,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 2,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 33.25,
+            "fd": 78,
+            "fdByKind": {
+              "total": 78,
+              "downstream": 1,
+              "upstream": 30,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 60.203125,
+            "fd": 88
+          },
+          "end": {
+            "rssMb": 36,
+            "fd": 62,
+            "fdByKind": {
+              "total": 62,
+              "downstream": 1,
+              "upstream": 14,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "cut_streams",
+          "concurrency": 15,
+          "durationMs": 13605,
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 2,
+            "require_terminal": false,
+            "allowed_errors": [
+              "overloaded_error",
+              "api_error"
+            ]
+          },
+          "total": 158,
+          "byStatus": {
+            "200": 106,
+            "stream_error": 52
+          },
+          "okRate": 67.1,
+          "p95": 1445,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "after",
+          "concurrency": 6,
+          "durationMs": 5582,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": true
+          },
+          "total": 85,
+          "byStatus": {
+            "200": 85
+          },
+          "okRate": 100,
+          "p95": 479,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "client_timeouts",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/client_timeouts.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/client_timeouts.json",
+      "report_sha256": "c760b29c6bd7be74fc24710db5420d53deb4a734059a9cd4352e593f8353bfef",
+      "report_bytes": 13022,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 2,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 36.34375,
+            "fd": 62,
+            "fdByKind": {
+              "total": 62,
+              "downstream": 1,
+              "upstream": 14,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 56.765625,
+            "fd": 73
+          },
+          "end": {
+            "rssMb": 33.40625,
+            "fd": 54,
+            "fdByKind": {
+              "total": 54,
+              "downstream": 1,
+              "upstream": 6,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "impatient_clients",
+          "concurrency": 12,
+          "durationMs": 9285,
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 2,
+            "require_terminal": false,
+            "allowed_statuses": [
+              "client_timeout"
+            ]
+          },
+          "total": 120,
+          "byStatus": {
+            "client_timeout": 120
+          },
+          "okRate": 0,
+          "p95": 896,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "after",
+          "concurrency": 6,
+          "durationMs": 6382,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 72,
+          "byStatus": {
+            "200": 72
+          },
+          "okRate": 100,
+          "p95": 671,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "burst_errors_then_recover",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_errors_then_recover.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/burst_errors_then_recover.json",
+      "report_sha256": "75df4b2b63bcbfbfc728846bc07cd9c43721180198a1bb2ce9f910db9015730f",
+      "report_bytes": 38297,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 4,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 33.375,
+            "fd": 54,
+            "fdByKind": {
+              "total": 54,
+              "downstream": 1,
+              "upstream": 6,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 74.765625,
+            "fd": 149
+          },
+          "end": {
+            "rssMb": 43.6875,
+            "fd": 88,
+            "fdByKind": {
+              "total": 88,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 3,
+          "durationMs": 7355,
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 36,
+          "byStatus": {
+            "200": 36
+          },
+          "okRate": 100,
+          "p95": 1099,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "errors",
+          "concurrency": 60,
+          "durationMs": 34520,
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 451,
+          "byStatus": {
+            "502": 451
+          },
+          "okRate": 0,
+          "p95": 6353,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "recovered",
+          "concurrency": 60,
+          "durationMs": 21153,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false,
+            "recovery_within_secs": 10
+          },
+          "total": 1411,
+          "byStatus": {
+            "200": 1411
+          },
+          "okRate": 100,
+          "p95": 1600,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "after",
+          "concurrency": 3,
+          "durationMs": 11025,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 72,
+          "byStatus": {
+            "200": 72
+          },
+          "okRate": 100,
+          "p95": 522,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "burst_errors_never_recover",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_errors_never_recover.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/burst_errors_never_recover.json",
+      "report_sha256": "7892df9037d54edd9ddb80ac4ef930c3b9822ffa2b2432722b94afda10ab0d44",
+      "report_bytes": 71629,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 3,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 39.859375,
+            "fd": 88,
+            "fdByKind": {
+              "total": 88,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 85.625,
+            "fd": 149
+          },
+          "end": {
+            "rssMb": 29.265625,
+            "fd": 88,
+            "fdByKind": {
+              "total": 88,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 3,
+          "durationMs": 6714,
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 42,
+          "byStatus": {
+            "200": 42
+          },
+          "okRate": 100,
+          "p95": 680,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "errors",
+          "concurrency": 60,
+          "durationMs": 122756,
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 0,
+            "require_terminal": false,
+            "allowed_errors": [
+              "overloaded_error",
+              "api_error"
+            ],
+            "error_only": true,
+            "bounded_p95": true
+          },
+          "total": 2730,
+          "byStatus": {
+            "502": 2730
+          },
+          "okRate": 0,
+          "p95": 3546,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "after_failing",
+          "concurrency": 3,
+          "durationMs": 22790,
+          "expect": {
+            "ok_rate_min": 0,
+            "max_stall_secs": 0,
+            "require_terminal": false,
+            "allowed_errors": [
+              "overloaded_error",
+              "api_error"
+            ],
+            "error_only": true,
+            "bounded_p95": true
+          },
+          "total": 27,
+          "byStatus": {
+            "502": 27
+          },
+          "okRate": 0,
+          "p95": 2725,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "sudden_burst_sustained",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/sudden_burst_sustained.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/sudden_burst_sustained.json",
+      "report_sha256": "97ae1831da234f1d6fd0d071599efae34681b494ccf2dd2d7ae0c1be1d4d65f9",
+      "report_bytes": 48496,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 3,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 29.109375,
+            "fd": 88,
+            "fdByKind": {
+              "total": 88,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 80,
+            "fd": 169
+          },
+          "end": {
+            "rssMb": 31.96875,
+            "fd": 88,
+            "fdByKind": {
+              "total": 88,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 3,
+          "durationMs": 6856,
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 48,
+          "byStatus": {
+            "200": 48
+          },
+          "okRate": 100,
+          "p95": 582,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "burst",
+          "concurrency": 80,
+          "durationMs": 91681,
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 6327,
+          "byStatus": {
+            "200": 6327
+          },
+          "okRate": 100,
+          "p95": 2134,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "after",
+          "concurrency": 3,
+          "durationMs": 10909,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 67,
+          "byStatus": {
+            "200": 67
+          },
+          "okRate": 100,
+          "p95": 679,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "heterogeneous_accounts",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/heterogeneous_accounts.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/heterogeneous_accounts.json",
+      "report_sha256": "4cc00e87b8c953e421365940a2c5c8164e4c6a8c01066a9077a673b92be089d6",
+      "report_bytes": 63035,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 4,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 35.234375,
+            "fd": 88,
+            "fdByKind": {
+              "total": 88,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 83.4375,
+            "fd": 113
+          },
+          "end": {
+            "rssMb": 34.6875,
+            "fd": 48,
+            "fdByKind": {
+              "total": 48,
+              "downstream": 1,
+              "upstream": 0,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": true,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 6,
+          "durationMs": 7061,
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 36,
+          "byStatus": {
+            "200": 36
+          },
+          "okRate": 100,
+          "p95": 3186,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "bad_and_slow",
+          "concurrency": 24,
+          "durationMs": 50163,
+          "expect": {
+            "ok_rate_min": 0.97,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 1225,
+          "byStatus": {
+            "200": 1225
+          },
+          "okRate": 100,
+          "p95": 2199,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "plus_trickle",
+          "concurrency": 24,
+          "durationMs": 68689,
+          "expect": {
+            "ok_rate_min": 0.95,
+            "max_stall_secs": 2,
+            "require_terminal": true
+          },
+          "total": 3029,
+          "byStatus": {
+            "200": 3029
+          },
+          "okRate": 100,
+          "p95": 511,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "after",
+          "concurrency": 6,
+          "durationMs": 10978,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": true
+          },
+          "total": 178,
+          "byStatus": {
+            "200": 178
+          },
+          "okRate": 100,
+          "p95": 407,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "accounts_suspended_then_restored",
+      "kind": "scheduler",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/accounts_suspended_then_restored.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/accounts_suspended_then_restored.json",
+      "report_sha256": "7de3c19351e051bb76513873c9deba51f82fdb22fc32cf65feefa1ab11eb33de",
+      "report_bytes": 62067,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 4,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 34.6875,
+            "fd": 48,
+            "fdByKind": {
+              "total": 48,
+              "downstream": 1,
+              "upstream": 0,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 71.53125,
+            "fd": 89
+          },
+          "end": {
+            "rssMb": 30,
+            "fd": 68,
+            "fdByKind": {
+              "total": 68,
+              "downstream": 1,
+              "upstream": 20,
+              "db": 17,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原scheduler客户端Agent销毁后，FD硬判场景100s，其余5s；峰RSS和峰FD各自取max。"
+      },
+      "phase_declarations_match_original_source": true,
+      "phases": [
+        {
+          "phase": "baseline",
+          "concurrency": 12,
+          "durationMs": 6618,
+          "expect": {
+            "ok_rate_min": 0.99,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 228,
+          "byStatus": {
+            "200": 228
+          },
+          "okRate": 100,
+          "p95": 366,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "three_suspended",
+          "concurrency": 20,
+          "durationMs": 61127,
+          "expect": {
+            "ok_rate_min": 0.97,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 3443,
+          "byStatus": {
+            "200": 3443
+          },
+          "okRate": 100,
+          "p95": 472,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "restored",
+          "concurrency": 20,
+          "durationMs": 40758,
+          "expect": {
+            "ok_rate_min": 0.97,
+            "max_stall_secs": 2,
+            "require_terminal": false,
+            "require_all_accounts_used": true
+          },
+          "total": 2311,
+          "byStatus": {
+            "200": 2311
+          },
+          "okRate": 100,
+          "p95": 433,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        },
+        {
+          "phase": "after",
+          "concurrency": 6,
+          "durationMs": 8786,
+          "expect": {
+            "ok_rate_min": 0.9,
+            "max_stall_secs": 2,
+            "require_terminal": false
+          },
+          "total": 150,
+          "byStatus": {
+            "200": 150
+          },
+          "okRate": 100,
+          "p95": 343,
+          "stallSecs": 0,
+          "verdict": "PASS",
+          "problems": [],
+          "rounds": null
+        }
+      ],
+      "all_ready_200": true,
+      "original_case_and_all_phase_pass": true
+    },
+    {
+      "case": "steady_ok",
+      "kind": "overload",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/steady_ok.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/steady_ok.json",
+      "report_sha256": "b888d2a9cc387e13fe9775c2a9deb464da3d5fce3cd91e9c6ac6f0d6262567a3",
+      "report_bytes": 83067,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 2,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 38.796875,
+            "fd": 68,
+            "fdByKind": {
+              "total": 68,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 38,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 56.59375,
+            "fd": 87
+          },
+          "end": {
+            "rssMb": 41.515625,
+            "fd": 87,
+            "fdByKind": {
+              "total": 87,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 57,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原overload processSample未传端口，db包括全部TCP；末采样早于agent.destroy，不能称客户端退出后回收或精确PG计数。"
+      },
+      "profile": "steady:3.50877:90",
+      "phases": [
+        {
+          "segment": "steady:3.50877:90",
+          "secs": 79,
+          "arrivals": 282,
+          "attempts": 276,
+          "byStatus": {
+            "200": 276
+          },
+          "ok": 276,
+          "rejected": 0,
+          "rejectKinds": {},
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 0,
+          "okPerSecMin": 1,
+          "okPerSecAvg": 3.5,
+          "upstreamInFlightMax": 17,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "okP95Max": 5619,
+          "rejectP95Max": 0,
+          "readyMsMax": 324,
+          "runtimeLagMsMax": 130,
+          "usageBacklogMax": 7,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0
+        },
+        {
+          "segment": "drain",
+          "secs": 6,
+          "arrivals": 0,
+          "attempts": 7,
+          "byStatus": {
+            "200": 7
+          },
+          "ok": 7,
+          "rejected": 0,
+          "rejectKinds": {},
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 0,
+          "okPerSecMin": 0,
+          "okPerSecAvg": 1.2,
+          "upstreamInFlightMax": 4,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "okP95Max": 5118,
+          "rejectP95Max": 0,
+          "readyMsMax": 24,
+          "runtimeLagMsMax": 21,
+          "usageBacklogMax": 1,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0
+        }
+      ],
+      "account_drain": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "abortedReason": null,
+      "unfinishedArrivals": 0,
+      "usageBacklog": {
+        "first": 0,
+        "max": 7,
+        "last": 0,
+        "first_t": 0,
+        "last_t": 96,
+        "decreases": [
+          [
+            [
+              4,
+              3
+            ],
+            [
+              5,
+              0
+            ]
+          ],
+          [
+            [
+              7,
+              1
+            ],
+            [
+              8,
+              0
+            ]
+          ],
+          [
+            [
+              11,
+              1
+            ],
+            [
+              12,
+              0
+            ]
+          ],
+          [
+            [
+              13,
+              1
+            ],
+            [
+              14,
+              0
+            ]
+          ],
+          [
+            [
+              16,
+              1
+            ],
+            [
+              17,
+              0
+            ]
+          ],
+          [
+            [
+              22,
+              1
+            ],
+            [
+              23,
+              0
+            ]
+          ],
+          [
+            [
+              27,
+              6
+            ],
+            [
+              28,
+              0
+            ]
+          ],
+          [
+            [
+              34,
+              2
+            ],
+            [
+              35,
+              0
+            ]
+          ],
+          [
+            [
+              36,
+              3
+            ],
+            [
+              37,
+              0
+            ]
+          ],
+          [
+            [
+              39,
+              1
+            ],
+            [
+              40,
+              0
+            ]
+          ],
+          [
+            [
+              42,
+              3
+            ],
+            [
+              44,
+              2
+            ]
+          ],
+          [
+            [
+              44,
+              2
+            ],
+            [
+              45,
+              0
+            ]
+          ],
+          [
+            [
+              46,
+              5
+            ],
+            [
+              47,
+              1
+            ]
+          ],
+          [
+            [
+              47,
+              1
+            ],
+            [
+              48,
+              0
+            ]
+          ],
+          [
+            [
+              49,
+              2
+            ],
+            [
+              51,
+              1
+            ]
+          ],
+          [
+            [
+              54,
+              2
+            ],
+            [
+              55,
+              0
+            ]
+          ],
+          [
+            [
+              57,
+              7
+            ],
+            [
+              58,
+              2
+            ]
+          ],
+          [
+            [
+              58,
+              2
+            ],
+            [
+              60,
+              1
+            ]
+          ],
+          [
+            [
+              62,
+              3
+            ],
+            [
+              63,
+              2
+            ]
+          ],
+          [
+            [
+              63,
+              2
+            ],
+            [
+              64,
+              1
+            ]
+          ],
+          [
+            [
+              67,
+              1
+            ],
+            [
+              69,
+              0
+            ]
+          ],
+          [
+            [
+              74,
+              1
+            ],
+            [
+              75,
+              0
+            ]
+          ],
+          [
+            [
+              77,
+              2
+            ],
+            [
+              78,
+              0
+            ]
+          ],
+          [
+            [
+              80,
+              1
+            ],
+            [
+              81,
+              0
+            ]
+          ],
+          [
+            [
+              82,
+              2
+            ],
+            [
+              83,
+              1
+            ]
+          ],
+          [
+            [
+              84,
+              1
+            ],
+            [
+              86,
+              0
+            ]
+          ],
+          [
+            [
+              87,
+              3
+            ],
+            [
+              88,
+              1
+            ]
+          ],
+          [
+            [
+              89,
+              1
+            ],
+            [
+              90,
+              0
+            ]
+          ],
+          [
+            [
+              92,
+              1
+            ],
+            [
+              93,
+              0
+            ]
+          ]
+        ]
+      },
+      "usageDropped": {
+        "first": 2791,
+        "max": 2791,
+        "last": 2791,
+        "first_t": 0,
+        "last_t": 96,
+        "decreases": []
+      },
+      "redisUsageBacklog": {
+        "first": 0,
+        "max": 0,
+        "last": 0,
+        "first_t": 0,
+        "last_t": 96,
+        "decreases": []
+      },
+      "pendingReleases": {
+        "first": 0,
+        "max": 1,
+        "last": 0,
+        "first_t": 0,
+        "last_t": 96,
+        "decreases": [
+          [
+            [
+              75,
+              1
+            ],
+            [
+              77,
+              0
+            ]
+          ],
+          [
+            [
+              87,
+              1
+            ],
+            [
+              88,
+              0
+            ]
+          ]
+        ]
+      },
+      "runtimeLagMs": {
+        "first": 3,
+        "max": 130,
+        "last": 11,
+        "first_t": 0,
+        "last_t": 96,
+        "decreases": [
+          [
+            [
+              1,
+              14
+            ],
+            [
+              2,
+              2
+            ]
+          ],
+          [
+            [
+              7,
+              23
+            ],
+            [
+              8,
+              4
+            ]
+          ],
+          [
+            [
+              8,
+              4
+            ],
+            [
+              10,
+              2
+            ]
+          ],
+          [
+            [
+              13,
+              3
+            ],
+            [
+              14,
+              2
+            ]
+          ],
+          [
+            [
+              17,
+              6
+            ],
+            [
+              18,
+              2
+            ]
+          ],
+          [
+            [
+              20,
+              8
+            ],
+            [
+              22,
+              4
+            ]
+          ],
+          [
+            [
+              22,
+              4
+            ],
+            [
+              23,
+              3
+            ]
+          ],
+          [
+            [
+              23,
+              3
+            ],
+            [
+              24,
+              2
+            ]
+          ],
+          [
+            [
+              26,
+              59
+            ],
+            [
+              27,
+              17
+            ]
+          ],
+          [
+            [
+              27,
+              17
+            ],
+            [
+              28,
+              16
+            ]
+          ],
+          [
+            [
+              28,
+              16
+            ],
+            [
+              29,
+              2
+            ]
+          ],
+          [
+            [
+              32,
+              8
+            ],
+            [
+              33,
+              6
+            ]
+          ],
+          [
+            [
+              33,
+              6
+            ],
+            [
+              34,
+              5
+            ]
+          ],
+          [
+            [
+              37,
+              51
+            ],
+            [
+              39,
+              17
+            ]
+          ],
+          [
+            [
+              44,
+              40
+            ],
+            [
+              45,
+              22
+            ]
+          ],
+          [
+            [
+              47,
+              23
+            ],
+            [
+              48,
+              17
+            ]
+          ],
+          [
+            [
+              48,
+              17
+            ],
+            [
+              49,
+              7
+            ]
+          ],
+          [
+            [
+              54,
+              130
+            ],
+            [
+              55,
+              12
+            ]
+          ],
+          [
+            [
+              55,
+              12
+            ],
+            [
+              56,
+              11
+            ]
+          ],
+          [
+            [
+              57,
+              44
+            ],
+            [
+              58,
+              25
+            ]
+          ],
+          [
+            [
+              60,
+              36
+            ],
+            [
+              61,
+              24
+            ]
+          ],
+          [
+            [
+              61,
+              24
+            ],
+            [
+              62,
+              10
+            ]
+          ],
+          [
+            [
+              63,
+              10
+            ],
+            [
+              64,
+              6
+            ]
+          ],
+          [
+            [
+              64,
+              6
+            ],
+            [
+              65,
+              2
+            ]
+          ],
+          [
+            [
+              71,
+              31
+            ],
+            [
+              72,
+              7
+            ]
+          ],
+          [
+            [
+              77,
+              21
+            ],
+            [
+              78,
+              16
+            ]
+          ],
+          [
+            [
+              78,
+              16
+            ],
+            [
+              79,
+              4
+            ]
+          ],
+          [
+            [
+              82,
+              5
+            ],
+            [
+              83,
+              2
+            ]
+          ],
+          [
+            [
+              86,
+              19
+            ],
+            [
+              87,
+              5
+            ]
+          ],
+          [
+            [
+              88,
+              8
+            ],
+            [
+              89,
+              7
+            ]
+          ],
+          [
+            [
+              89,
+              7
+            ],
+            [
+              90,
+              3
+            ]
+          ],
+          [
+            [
+              93,
+              21
+            ],
+            [
+              94,
+              2
+            ]
+          ]
+        ]
+      },
+      "all_ready_200": true,
+      "usage_counters_scope": "同一mode服务进程累计；case first→last差仅为采样窗口内增量，首采样前与case间盲区不可归因给某case。",
+      "replayed_verdict": "PASS",
+      "replayed_problems": []
+    },
+    {
+      "case": "spike_sub2api",
+      "kind": "overload",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/spike_sub2api.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/spike_sub2api.json",
+      "report_sha256": "03cfb1be8ae60abf5de9ad62eefb76f4e668f532920a9e033b367030ff4217e3",
+      "report_bytes": 156085,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 4,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 40.265625,
+            "fd": 68,
+            "fdByKind": {
+              "total": 68,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 38,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 116.21875,
+            "fd": 388
+          },
+          "end": {
+            "rssMb": 49.390625,
+            "fd": 388,
+            "fdByKind": {
+              "total": 388,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 358,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原overload processSample未传端口，db包括全部TCP；末采样早于agent.destroy，不能称客户端退出后回收或精确PG计数。"
+      },
+      "profile": "steady:3.50877:45,steady:26.3158:40,steady:3.50877:120",
+      "phases": [
+        {
+          "segment": "steady:3.50877:45",
+          "secs": 31,
+          "arrivals": 109,
+          "attempts": 94,
+          "byStatus": {
+            "200": 94
+          },
+          "ok": 94,
+          "rejected": 0,
+          "rejectKinds": {},
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 0,
+          "okPerSecMin": 0,
+          "okPerSecAvg": 3,
+          "upstreamInFlightMax": 16,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "okP95Max": 6077,
+          "rejectP95Max": 0,
+          "readyMsMax": 1192,
+          "runtimeLagMsMax": 123,
+          "usageBacklogMax": 24,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0
+        },
+        {
+          "segment": "steady:26.3158:40",
+          "secs": 19,
+          "arrivals": 567,
+          "attempts": 263,
+          "byStatus": {
+            "200": 190,
+            "529": 73
+          },
+          "ok": 190,
+          "rejected": 73,
+          "rejectKinds": {
+            "overloaded_error": 73
+          },
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 0,
+          "okPerSecMin": 0,
+          "okPerSecAvg": 10,
+          "upstreamInFlightMax": 40,
+          "slotUseWhileWaiting": 0.865,
+          "freeWhileWaiting": 0.135,
+          "queuedMax": 200,
+          "okP95Max": 32888,
+          "rejectP95Max": 33704,
+          "readyMsMax": 1608,
+          "runtimeLagMsMax": 402,
+          "usageBacklogMax": 354,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 9,
+          "slowRejectSecs": 7,
+          "usageLagSecs": 0,
+          "notReadySecs": 0
+        },
+        {
+          "segment": "steady:3.50877:120",
+          "secs": 97,
+          "arrivals": 342,
+          "attempts": 13060,
+          "byStatus": {
+            "200": 869,
+            "529": 12191
+          },
+          "ok": 869,
+          "rejected": 12191,
+          "rejectKinds": {
+            "overloaded_error": 12191
+          },
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 99,
+          "okPerSecMin": 1,
+          "okPerSecAvg": 9,
+          "upstreamInFlightMax": 40,
+          "slotUseWhileWaiting": 0.972,
+          "freeWhileWaiting": 0.028,
+          "queuedMax": 200,
+          "okP95Max": 46547,
+          "rejectP95Max": 39941,
+          "readyMsMax": 499,
+          "runtimeLagMsMax": 75,
+          "usageBacklogMax": 4160,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 6,
+          "slowRejectSecs": 30,
+          "usageLagSecs": 85,
+          "notReadySecs": 0
+        },
+        {
+          "segment": "drain",
+          "secs": 8,
+          "arrivals": 5,
+          "attempts": 19,
+          "byStatus": {
+            "200": 19
+          },
+          "ok": 19,
+          "rejected": 0,
+          "rejectKinds": {},
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 0,
+          "okPerSecMin": 0,
+          "okPerSecAvg": 2.4,
+          "upstreamInFlightMax": 13,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "okP95Max": 5951,
+          "rejectP95Max": 0,
+          "readyMsMax": 36,
+          "runtimeLagMsMax": 39,
+          "usageBacklogMax": 1900,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0
+        }
+      ],
+      "account_drain": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "abortedReason": null,
+      "unfinishedArrivals": 0,
+      "usageBacklog": {
+        "first": 0,
+        "max": 4160,
+        "last": 1401,
+        "first_t": 0,
+        "last_t": 215,
+        "decreases": [
+          [
+            [
+              1,
+              1
+            ],
+            [
+              2,
+              0
+            ]
+          ],
+          [
+            [
+              5,
+              3
+            ],
+            [
+              6,
+              1
+            ]
+          ],
+          [
+            [
+              13,
+              3
+            ],
+            [
+              14,
+              2
+            ]
+          ],
+          [
+            [
+              16,
+              4
+            ],
+            [
+              17,
+              0
+            ]
+          ],
+          [
+            [
+              18,
+              1
+            ],
+            [
+              19,
+              0
+            ]
+          ],
+          [
+            [
+              26,
+              10
+            ],
+            [
+              28,
+              2
+            ]
+          ],
+          [
+            [
+              31,
+              7
+            ],
+            [
+              33,
+              1
+            ]
+          ],
+          [
+            [
+              64,
+              229
+            ],
+            [
+              68,
+              224
+            ]
+          ],
+          [
+            [
+              80,
+              309
+            ],
+            [
+              82,
+              270
+            ]
+          ],
+          [
+            [
+              108,
+              4160
+            ],
+            [
+              109,
+              4129
+            ]
+          ],
+          [
+            [
+              112,
+              4160
+            ],
+            [
+              114,
+              4150
+            ]
+          ],
+          [
+            [
+              126,
+              4160
+            ],
+            [
+              127,
+              4096
+            ]
+          ],
+          [
+            [
+              133,
+              4160
+            ],
+            [
+              134,
+              4097
+            ]
+          ],
+          [
+            [
+              138,
+              4160
+            ],
+            [
+              139,
+              4099
+            ]
+          ],
+          [
+            [
+              140,
+              4133
+            ],
+            [
+              142,
+              4102
+            ]
+          ],
+          [
+            [
+              143,
+              4112
+            ],
+            [
+              144,
+              4038
+            ]
+          ],
+          [
+            [
+              144,
+              4038
+            ],
+            [
+              145,
+              4008
+            ]
+          ],
+          [
+            [
+              145,
+              4008
+            ],
+            [
+              146,
+              3896
+            ]
+          ],
+          [
+            [
+              146,
+              3896
+            ],
+            [
+              147,
+              3851
+            ]
+          ],
+          [
+            [
+              147,
+              3851
+            ],
+            [
+              148,
+              3798
+            ]
+          ],
+          [
+            [
+              148,
+              3798
+            ],
+            [
+              149,
+              3751
+            ]
+          ],
+          [
+            [
+              149,
+              3751
+            ],
+            [
+              151,
+              3700
+            ]
+          ],
+          [
+            [
+              151,
+              3700
+            ],
+            [
+              152,
+              3591
+            ]
+          ],
+          [
+            [
+              153,
+              3609
+            ],
+            [
+              154,
+              3555
+            ]
+          ],
+          [
+            [
+              154,
+              3555
+            ],
+            [
+              155,
+              3512
+            ]
+          ],
+          [
+            [
+              155,
+              3512
+            ],
+            [
+              156,
+              3403
+            ]
+          ],
+          [
+            [
+              156,
+              3403
+            ],
+            [
+              157,
+              3348
+            ]
+          ],
+          [
+            [
+              157,
+              3348
+            ],
+            [
+              159,
+              3304
+            ]
+          ],
+          [
+            [
+              159,
+              3304
+            ],
+            [
+              160,
+              3189
+            ]
+          ],
+          [
+            [
+              160,
+              3189
+            ],
+            [
+              161,
+              3133
+            ]
+          ],
+          [
+            [
+              161,
+              3133
+            ],
+            [
+              162,
+              3019
+            ]
+          ],
+          [
+            [
+              164,
+              3056
+            ],
+            [
+              165,
+              3004
+            ]
+          ],
+          [
+            [
+              167,
+              3017
+            ],
+            [
+              168,
+              2967
+            ]
+          ],
+          [
+            [
+              170,
+              2993
+            ],
+            [
+              172,
+              2944
+            ]
+          ],
+          [
+            [
+              172,
+              2944
+            ],
+            [
+              173,
+              2901
+            ]
+          ],
+          [
+            [
+              174,
+              2910
+            ],
+            [
+              175,
+              2858
+            ]
+          ],
+          [
+            [
+              175,
+              2858
+            ],
+            [
+              176,
+              2802
+            ]
+          ],
+          [
+            [
+              178,
+              2815
+            ],
+            [
+              179,
+              2760
+            ]
+          ],
+          [
+            [
+              179,
+              2760
+            ],
+            [
+              180,
+              2702
+            ]
+          ],
+          [
+            [
+              181,
+              2707
+            ],
+            [
+              182,
+              2584
+            ]
+          ],
+          [
+            [
+              184,
+              2586
+            ],
+            [
+              185,
+              2525
+            ]
+          ],
+          [
+            [
+              185,
+              2525
+            ],
+            [
+              186,
+              2466
+            ]
+          ],
+          [
+            [
+              186,
+              2466
+            ],
+            [
+              187,
+              2406
+            ]
+          ],
+          [
+            [
+              188,
+              2413
+            ],
+            [
+              190,
+              2353
+            ]
+          ],
+          [
+            [
+              190,
+              2353
+            ],
+            [
+              191,
+              2294
+            ]
+          ],
+          [
+            [
+              191,
+              2294
+            ],
+            [
+              193,
+              2235
+            ]
+          ],
+          [
+            [
+              194,
+              2240
+            ],
+            [
+              195,
+              2180
+            ]
+          ],
+          [
+            [
+              196,
+              2185
+            ],
+            [
+              197,
+              2124
+            ]
+          ],
+          [
+            [
+              199,
+              2128
+            ],
+            [
+              200,
+              2069
+            ]
+          ],
+          [
+            [
+              200,
+              2069
+            ],
+            [
+              201,
+              2008
+            ]
+          ],
+          [
+            [
+              201,
+              2008
+            ],
+            [
+              202,
+              1949
+            ]
+          ],
+          [
+            [
+              204,
+              1953
+            ],
+            [
+              205,
+              1893
+            ]
+          ],
+          [
+            [
+              207,
+              1900
+            ],
+            [
+              208,
+              1775
+            ]
+          ],
+          [
+            [
+              208,
+              1775
+            ],
+            [
+              209,
+              1714
+            ]
+          ],
+          [
+            [
+              209,
+              1714
+            ],
+            [
+              210,
+              1653
+            ]
+          ],
+          [
+            [
+              210,
+              1653
+            ],
+            [
+              211,
+              1593
+            ]
+          ],
+          [
+            [
+              211,
+              1593
+            ],
+            [
+              212,
+              1529
+            ]
+          ],
+          [
+            [
+              212,
+              1529
+            ],
+            [
+              213,
+              1465
+            ]
+          ],
+          [
+            [
+              213,
+              1465
+            ],
+            [
+              215,
+              1401
+            ]
+          ]
+        ]
+      },
+      "usageDropped": {
+        "first": 2791,
+        "max": 11965,
+        "last": 11965,
+        "first_t": 0,
+        "last_t": 215,
+        "decreases": []
+      },
+      "redisUsageBacklog": {
+        "first": 0,
+        "max": 0,
+        "last": 0,
+        "first_t": 0,
+        "last_t": 215,
+        "decreases": []
+      },
+      "pendingReleases": {
+        "first": 0,
+        "max": 6,
+        "last": 0,
+        "first_t": 0,
+        "last_t": 215,
+        "decreases": [
+          [
+            [
+              8,
+              1
+            ],
+            [
+              10,
+              0
+            ]
+          ],
+          [
+            [
+              23,
+              1
+            ],
+            [
+              24,
+              0
+            ]
+          ],
+          [
+            [
+              30,
+              1
+            ],
+            [
+              31,
+              0
+            ]
+          ],
+          [
+            [
+              36,
+              3
+            ],
+            [
+              40,
+              0
+            ]
+          ],
+          [
+            [
+              55,
+              3
+            ],
+            [
+              57,
+              1
+            ]
+          ],
+          [
+            [
+              57,
+              1
+            ],
+            [
+              59,
+              0
+            ]
+          ],
+          [
+            [
+              61,
+              1
+            ],
+            [
+              62,
+              0
+            ]
+          ],
+          [
+            [
+              68,
+              6
+            ],
+            [
+              72,
+              0
+            ]
+          ],
+          [
+            [
+              79,
+              2
+            ],
+            [
+              80,
+              0
+            ]
+          ],
+          [
+            [
+              82,
+              3
+            ],
+            [
+              83,
+              1
+            ]
+          ],
+          [
+            [
+              83,
+              1
+            ],
+            [
+              85,
+              0
+            ]
+          ],
+          [
+            [
+              91,
+              1
+            ],
+            [
+              93,
+              0
+            ]
+          ],
+          [
+            [
+              103,
+              1
+            ],
+            [
+              104,
+              0
+            ]
+          ],
+          [
+            [
+              109,
+              1
+            ],
+            [
+              110,
+              0
+            ]
+          ],
+          [
+            [
+              126,
+              1
+            ],
+            [
+              127,
+              0
+            ]
+          ],
+          [
+            [
+              137,
+              1
+            ],
+            [
+              138,
+              0
+            ]
+          ],
+          [
+            [
+              154,
+              1
+            ],
+            [
+              155,
+              0
+            ]
+          ],
+          [
+            [
+              164,
+              1
+            ],
+            [
+              165,
+              0
+            ]
+          ],
+          [
+            [
+              169,
+              1
+            ],
+            [
+              170,
+              0
+            ]
+          ],
+          [
+            [
+              194,
+              1
+            ],
+            [
+              195,
+              0
+            ]
+          ]
+        ]
+      },
+      "runtimeLagMs": {
+        "first": 29,
+        "max": 402,
+        "last": 39,
+        "first_t": 0,
+        "last_t": 215,
+        "decreases": [
+          [
+            [
+              1,
+              29
+            ],
+            [
+              2,
+              4
+            ]
+          ],
+          [
+            [
+              2,
+              4
+            ],
+            [
+              3,
+              2
+            ]
+          ],
+          [
+            [
+              4,
+              18
+            ],
+            [
+              5,
+              5
+            ]
+          ],
+          [
+            [
+              8,
+              44
+            ],
+            [
+              10,
+              30
+            ]
+          ],
+          [
+            [
+              10,
+              30
+            ],
+            [
+              11,
+              22
+            ]
+          ],
+          [
+            [
+              13,
+              25
+            ],
+            [
+              14,
+              19
+            ]
+          ],
+          [
+            [
+              16,
+              31
+            ],
+            [
+              17,
+              25
+            ]
+          ],
+          [
+            [
+              19,
+              26
+            ],
+            [
+              20,
+              4
+            ]
+          ],
+          [
+            [
+              24,
+              122
+            ],
+            [
+              26,
+              32
+            ]
+          ],
+          [
+            [
+              29,
+              66
+            ],
+            [
+              30,
+              50
+            ]
+          ],
+          [
+            [
+              30,
+              50
+            ],
+            [
+              31,
+              35
+            ]
+          ],
+          [
+            [
+              31,
+              35
+            ],
+            [
+              33,
+              30
+            ]
+          ],
+          [
+            [
+              33,
+              30
+            ],
+            [
+              34,
+              19
+            ]
+          ],
+          [
+            [
+              36,
+              123
+            ],
+            [
+              40,
+              48
+            ]
+          ],
+          [
+            [
+              40,
+              48
+            ],
+            [
+              43,
+              27
+            ]
+          ],
+          [
+            [
+              49,
+              41
+            ],
+            [
+              50,
+              20
+            ]
+          ],
+          [
+            [
+              52,
+              78
+            ],
+            [
+              55,
+              53
+            ]
+          ],
+          [
+            [
+              55,
+              53
+            ],
+            [
+              57,
+              37
+            ]
+          ],
+          [
+            [
+              57,
+              37
+            ],
+            [
+              59,
+              28
+            ]
+          ],
+          [
+            [
+              61,
+              70
+            ],
+            [
+              62,
+              46
+            ]
+          ],
+          [
+            [
+              68,
+              402
+            ],
+            [
+              72,
+              54
+            ]
+          ],
+          [
+            [
+              76,
+              91
+            ],
+            [
+              79,
+              45
+            ]
+          ],
+          [
+            [
+              79,
+              45
+            ],
+            [
+              80,
+              24
+            ]
+          ],
+          [
+            [
+              83,
+              68
+            ],
+            [
+              85,
+              21
+            ]
+          ],
+          [
+            [
+              86,
+              26
+            ],
+            [
+              89,
+              24
+            ]
+          ],
+          [
+            [
+              93,
+              32
+            ],
+            [
+              94,
+              26
+            ]
+          ],
+          [
+            [
+              94,
+              26
+            ],
+            [
+              96,
+              10
+            ]
+          ],
+          [
+            [
+              102,
+              45
+            ],
+            [
+              103,
+              37
+            ]
+          ],
+          [
+            [
+              105,
+              37
+            ],
+            [
+              107,
+              31
+            ]
+          ],
+          [
+            [
+              107,
+              31
+            ],
+            [
+              108,
+              14
+            ]
+          ],
+          [
+            [
+              111,
+              56
+            ],
+            [
+              112,
+              16
+            ]
+          ],
+          [
+            [
+              114,
+              16
+            ],
+            [
+              115,
+              13
+            ]
+          ],
+          [
+            [
+              116,
+              37
+            ],
+            [
+              117,
+              14
+            ]
+          ],
+          [
+            [
+              117,
+              14
+            ],
+            [
+              118,
+              5
+            ]
+          ],
+          [
+            [
+              122,
+              29
+            ],
+            [
+              123,
+              10
+            ]
+          ],
+          [
+            [
+              123,
+              10
+            ],
+            [
+              124,
+              8
+            ]
+          ],
+          [
+            [
+              124,
+              8
+            ],
+            [
+              125,
+              5
+            ]
+          ],
+          [
+            [
+              126,
+              18
+            ],
+            [
+              127,
+              11
+            ]
+          ],
+          [
+            [
+              129,
+              36
+            ],
+            [
+              130,
+              6
+            ]
+          ],
+          [
+            [
+              134,
+              18
+            ],
+            [
+              135,
+              11
+            ]
+          ],
+          [
+            [
+              137,
+              22
+            ],
+            [
+              138,
+              3
+            ]
+          ],
+          [
+            [
+              139,
+              5
+            ],
+            [
+              140,
+              2
+            ]
+          ],
+          [
+            [
+              143,
+              4
+            ],
+            [
+              144,
+              3
+            ]
+          ],
+          [
+            [
+              145,
+              10
+            ],
+            [
+              146,
+              4
+            ]
+          ],
+          [
+            [
+              146,
+              4
+            ],
+            [
+              147,
+              3
+            ]
+          ],
+          [
+            [
+              149,
+              26
+            ],
+            [
+              151,
+              9
+            ]
+          ],
+          [
+            [
+              152,
+              9
+            ],
+            [
+              153,
+              4
+            ]
+          ],
+          [
+            [
+              155,
+              10
+            ],
+            [
+              156,
+              7
+            ]
+          ],
+          [
+            [
+              156,
+              7
+            ],
+            [
+              157,
+              3
+            ]
+          ],
+          [
+            [
+              160,
+              8
+            ],
+            [
+              161,
+              4
+            ]
+          ],
+          [
+            [
+              164,
+              25
+            ],
+            [
+              165,
+              18
+            ]
+          ],
+          [
+            [
+              167,
+              38
+            ],
+            [
+              168,
+              7
+            ]
+          ],
+          [
+            [
+              172,
+              75
+            ],
+            [
+              173,
+              13
+            ]
+          ],
+          [
+            [
+              178,
+              41
+            ],
+            [
+              179,
+              21
+            ]
+          ],
+          [
+            [
+              179,
+              21
+            ],
+            [
+              180,
+              8
+            ]
+          ],
+          [
+            [
+              181,
+              14
+            ],
+            [
+              182,
+              7
+            ]
+          ],
+          [
+            [
+              186,
+              17
+            ],
+            [
+              187,
+              6
+            ]
+          ],
+          [
+            [
+              190,
+              35
+            ],
+            [
+              191,
+              14
+            ]
+          ],
+          [
+            [
+              193,
+              33
+            ],
+            [
+              194,
+              13
+            ]
+          ],
+          [
+            [
+              196,
+              24
+            ],
+            [
+              197,
+              20
+            ]
+          ],
+          [
+            [
+              197,
+              20
+            ],
+            [
+              199,
+              14
+            ]
+          ],
+          [
+            [
+              199,
+              14
+            ],
+            [
+              200,
+              11
+            ]
+          ],
+          [
+            [
+              202,
+              34
+            ],
+            [
+              204,
+              22
+            ]
+          ],
+          [
+            [
+              205,
+              57
+            ],
+            [
+              207,
+              33
+            ]
+          ],
+          [
+            [
+              207,
+              33
+            ],
+            [
+              208,
+              5
+            ]
+          ],
+          [
+            [
+              208,
+              5
+            ],
+            [
+              209,
+              4
+            ]
+          ],
+          [
+            [
+              211,
+              28
+            ],
+            [
+              212,
+              13
+            ]
+          ],
+          [
+            [
+              212,
+              13
+            ],
+            [
+              213,
+              3
+            ]
+          ]
+        ]
+      },
+      "all_ready_200": true,
+      "usage_counters_scope": "同一mode服务进程累计；case first→last差仅为采样窗口内增量，首采样前与case间盲区不可归因给某case。",
+      "replayed_verdict": "PASS",
+      "replayed_problems": []
+    },
+    {
+      "case": "storm_5xx",
+      "kind": "overload",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/storm_5xx.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/storm_5xx.json",
+      "report_sha256": "784d57f84aaf6d5d999d2524ae482049d072b82878b776addbf9702f0f4c84a9",
+      "report_bytes": 101392,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 4,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 55.765625,
+            "fd": 86,
+            "fdByKind": {
+              "total": 86,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 56,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 65.171875,
+            "fd": 118
+          },
+          "end": {
+            "rssMb": 38.5625,
+            "fd": 106,
+            "fdByKind": {
+              "total": 106,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 76,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原overload processSample未传端口，db包括全部TCP；末采样早于agent.destroy，不能称客户端退出后回收或精确PG计数。"
+      },
+      "profile": "steady:3.50877:30,steady:3.50877:30,steady:3.50877:60",
+      "phases": [
+        {
+          "segment": "steady:3.50877:30",
+          "secs": 27,
+          "arrivals": 93,
+          "attempts": 78,
+          "byStatus": {
+            "200": 78
+          },
+          "ok": 78,
+          "rejected": 0,
+          "rejectKinds": {},
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 0,
+          "okPerSecMin": 1,
+          "okPerSecAvg": 2.9,
+          "upstreamInFlightMax": 15,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "okP95Max": 5348,
+          "rejectP95Max": 0,
+          "readyMsMax": 124,
+          "runtimeLagMsMax": 22,
+          "usageBacklogMax": 889,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0
+        },
+        {
+          "segment": "steady:3.50877:30",
+          "secs": 26,
+          "arrivals": 92,
+          "attempts": 77,
+          "byStatus": {
+            "200": 7,
+            "502": 70
+          },
+          "ok": 7,
+          "rejected": 0,
+          "rejectKinds": {},
+          "other": 70,
+          "otherKinds": {
+            "502": 70
+          },
+          "finalFail": 70,
+          "okPerSecMin": 0,
+          "okPerSecAvg": 0.3,
+          "upstreamInFlightMax": 26,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "okP95Max": 5290,
+          "rejectP95Max": 0,
+          "readyMsMax": 339,
+          "runtimeLagMsMax": 61,
+          "usageBacklogMax": 5,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0
+        },
+        {
+          "segment": "steady:3.50877:60",
+          "secs": 44,
+          "arrivals": 167,
+          "attempts": 185,
+          "byStatus": {
+            "200": 184,
+            "502": 1
+          },
+          "ok": 184,
+          "rejected": 0,
+          "rejectKinds": {},
+          "other": 1,
+          "otherKinds": {
+            "502": 1
+          },
+          "finalFail": 1,
+          "okPerSecMin": 1,
+          "okPerSecAvg": 4.2,
+          "upstreamInFlightMax": 25,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "okP95Max": 11750,
+          "rejectP95Max": 0,
+          "readyMsMax": 305,
+          "runtimeLagMsMax": 91,
+          "usageBacklogMax": 19,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0
+        },
+        {
+          "segment": "drain",
+          "secs": 5,
+          "arrivals": 0,
+          "attempts": 11,
+          "byStatus": {
+            "200": 11
+          },
+          "ok": 11,
+          "rejected": 0,
+          "rejectKinds": {},
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 0,
+          "okPerSecMin": 0,
+          "okPerSecAvg": 2.2,
+          "upstreamInFlightMax": 6,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "okP95Max": 5715,
+          "rejectP95Max": 0,
+          "readyMsMax": 271,
+          "runtimeLagMsMax": 85,
+          "usageBacklogMax": 11,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0
+        }
+      ],
+      "account_drain": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "abortedReason": null,
+      "unfinishedArrivals": 0,
+      "usageBacklog": {
+        "first": 889,
+        "max": 889,
+        "last": 0,
+        "first_t": 0,
+        "last_t": 128,
+        "decreases": [
+          [
+            [
+              0,
+              889
+            ],
+            [
+              1,
+              825
+            ]
+          ],
+          [
+            [
+              1,
+              825
+            ],
+            [
+              2,
+              762
+            ]
+          ],
+          [
+            [
+              2,
+              762
+            ],
+            [
+              3,
+              634
+            ]
+          ],
+          [
+            [
+              3,
+              634
+            ],
+            [
+              4,
+              573
+            ]
+          ],
+          [
+            [
+              4,
+              573
+            ],
+            [
+              5,
+              513
+            ]
+          ],
+          [
+            [
+              5,
+              513
+            ],
+            [
+              6,
+              454
+            ]
+          ],
+          [
+            [
+              6,
+              454
+            ],
+            [
+              7,
+              392
+            ]
+          ],
+          [
+            [
+              7,
+              392
+            ],
+            [
+              9,
+              337
+            ]
+          ],
+          [
+            [
+              9,
+              337
+            ],
+            [
+              10,
+              276
+            ]
+          ],
+          [
+            [
+              10,
+              276
+            ],
+            [
+              11,
+              214
+            ]
+          ],
+          [
+            [
+              11,
+              214
+            ],
+            [
+              12,
+              154
+            ]
+          ],
+          [
+            [
+              12,
+              154
+            ],
+            [
+              13,
+              94
+            ]
+          ],
+          [
+            [
+              13,
+              94
+            ],
+            [
+              14,
+              35
+            ]
+          ],
+          [
+            [
+              14,
+              35
+            ],
+            [
+              15,
+              0
+            ]
+          ],
+          [
+            [
+              19,
+              2
+            ],
+            [
+              20,
+              1
+            ]
+          ],
+          [
+            [
+              20,
+              1
+            ],
+            [
+              21,
+              0
+            ]
+          ],
+          [
+            [
+              23,
+              1
+            ],
+            [
+              24,
+              0
+            ]
+          ],
+          [
+            [
+              29,
+              2
+            ],
+            [
+              31,
+              1
+            ]
+          ],
+          [
+            [
+              31,
+              1
+            ],
+            [
+              32,
+              0
+            ]
+          ],
+          [
+            [
+              37,
+              2
+            ],
+            [
+              38,
+              0
+            ]
+          ],
+          [
+            [
+              41,
+              1
+            ],
+            [
+              42,
+              0
+            ]
+          ],
+          [
+            [
+              43,
+              2
+            ],
+            [
+              44,
+              0
+            ]
+          ],
+          [
+            [
+              48,
+              2
+            ],
+            [
+              49,
+              0
+            ]
+          ],
+          [
+            [
+              54,
+              3
+            ],
+            [
+              55,
+              0
+            ]
+          ],
+          [
+            [
+              59,
+              5
+            ],
+            [
+              60,
+              2
+            ]
+          ],
+          [
+            [
+              64,
+              3
+            ],
+            [
+              65,
+              0
+            ]
+          ],
+          [
+            [
+              67,
+              2
+            ],
+            [
+              68,
+              0
+            ]
+          ],
+          [
+            [
+              69,
+              2
+            ],
+            [
+              70,
+              1
+            ]
+          ],
+          [
+            [
+              70,
+              1
+            ],
+            [
+              71,
+              0
+            ]
+          ],
+          [
+            [
+              74,
+              2
+            ],
+            [
+              75,
+              0
+            ]
+          ],
+          [
+            [
+              79,
+              2
+            ],
+            [
+              80,
+              1
+            ]
+          ],
+          [
+            [
+              84,
+              3
+            ],
+            [
+              85,
+              1
+            ]
+          ],
+          [
+            [
+              91,
+              3
+            ],
+            [
+              92,
+              2
+            ]
+          ],
+          [
+            [
+              101,
+              17
+            ],
+            [
+              103,
+              12
+            ]
+          ],
+          [
+            [
+              105,
+              19
+            ],
+            [
+              107,
+              16
+            ]
+          ],
+          [
+            [
+              107,
+              16
+            ],
+            [
+              108,
+              10
+            ]
+          ],
+          [
+            [
+              110,
+              12
+            ],
+            [
+              112,
+              3
+            ]
+          ],
+          [
+            [
+              119,
+              9
+            ],
+            [
+              121,
+              7
+            ]
+          ],
+          [
+            [
+              123,
+              11
+            ],
+            [
+              125,
+              6
+            ]
+          ],
+          [
+            [
+              125,
+              6
+            ],
+            [
+              126,
+              0
+            ]
+          ]
+        ]
+      },
+      "usageDropped": {
+        "first": 11965,
+        "max": 11965,
+        "last": 11965,
+        "first_t": 0,
+        "last_t": 128,
+        "decreases": []
+      },
+      "redisUsageBacklog": {
+        "first": 0,
+        "max": 0,
+        "last": 0,
+        "first_t": 0,
+        "last_t": 128,
+        "decreases": []
+      },
+      "pendingReleases": {
+        "first": 0,
+        "max": 2,
+        "last": 0,
+        "first_t": 0,
+        "last_t": 128,
+        "decreases": [
+          [
+            [
+              38,
+              1
+            ],
+            [
+              40,
+              0
+            ]
+          ],
+          [
+            [
+              57,
+              1
+            ],
+            [
+              59,
+              0
+            ]
+          ],
+          [
+            [
+              101,
+              2
+            ],
+            [
+              103,
+              0
+            ]
+          ],
+          [
+            [
+              117,
+              2
+            ],
+            [
+              119,
+              0
+            ]
+          ]
+        ]
+      },
+      "runtimeLagMs": {
+        "first": 8,
+        "max": 91,
+        "last": 33,
+        "first_t": 0,
+        "last_t": 128,
+        "decreases": [
+          [
+            [
+              2,
+              14
+            ],
+            [
+              3,
+              3
+            ]
+          ],
+          [
+            [
+              7,
+              22
+            ],
+            [
+              9,
+              5
+            ]
+          ],
+          [
+            [
+              9,
+              5
+            ],
+            [
+              10,
+              3
+            ]
+          ],
+          [
+            [
+              13,
+              17
+            ],
+            [
+              14,
+              9
+            ]
+          ],
+          [
+            [
+              15,
+              9
+            ],
+            [
+              16,
+              7
+            ]
+          ],
+          [
+            [
+              16,
+              7
+            ],
+            [
+              18,
+              3
+            ]
+          ],
+          [
+            [
+              20,
+              15
+            ],
+            [
+              21,
+              8
+            ]
+          ],
+          [
+            [
+              21,
+              8
+            ],
+            [
+              22,
+              6
+            ]
+          ],
+          [
+            [
+              24,
+              9
+            ],
+            [
+              25,
+              3
+            ]
+          ],
+          [
+            [
+              28,
+              20
+            ],
+            [
+              29,
+              16
+            ]
+          ],
+          [
+            [
+              32,
+              26
+            ],
+            [
+              33,
+              6
+            ]
+          ],
+          [
+            [
+              35,
+              7
+            ],
+            [
+              36,
+              2
+            ]
+          ],
+          [
+            [
+              38,
+              61
+            ],
+            [
+              40,
+              3
+            ]
+          ],
+          [
+            [
+              43,
+              8
+            ],
+            [
+              44,
+              5
+            ]
+          ],
+          [
+            [
+              45,
+              5
+            ],
+            [
+              46,
+              2
+            ]
+          ],
+          [
+            [
+              49,
+              16
+            ],
+            [
+              50,
+              7
+            ]
+          ],
+          [
+            [
+              55,
+              56
+            ],
+            [
+              56,
+              13
+            ]
+          ],
+          [
+            [
+              60,
+              52
+            ],
+            [
+              61,
+              41
+            ]
+          ],
+          [
+            [
+              61,
+              41
+            ],
+            [
+              63,
+              36
+            ]
+          ],
+          [
+            [
+              63,
+              36
+            ],
+            [
+              64,
+              3
+            ]
+          ],
+          [
+            [
+              68,
+              6
+            ],
+            [
+              69,
+              2
+            ]
+          ],
+          [
+            [
+              73,
+              10
+            ],
+            [
+              74,
+              8
+            ]
+          ],
+          [
+            [
+              74,
+              8
+            ],
+            [
+              75,
+              5
+            ]
+          ],
+          [
+            [
+              75,
+              5
+            ],
+            [
+              76,
+              2
+            ]
+          ],
+          [
+            [
+              79,
+              16
+            ],
+            [
+              80,
+              7
+            ]
+          ],
+          [
+            [
+              82,
+              23
+            ],
+            [
+              83,
+              12
+            ]
+          ],
+          [
+            [
+              88,
+              39
+            ],
+            [
+              89,
+              15
+            ]
+          ],
+          [
+            [
+              91,
+              20
+            ],
+            [
+              92,
+              14
+            ]
+          ],
+          [
+            [
+              99,
+              91
+            ],
+            [
+              101,
+              39
+            ]
+          ],
+          [
+            [
+              103,
+              44
+            ],
+            [
+              105,
+              42
+            ]
+          ],
+          [
+            [
+              107,
+              49
+            ],
+            [
+              108,
+              27
+            ]
+          ],
+          [
+            [
+              110,
+              46
+            ],
+            [
+              112,
+              15
+            ]
+          ],
+          [
+            [
+              116,
+              48
+            ],
+            [
+              117,
+              43
+            ]
+          ],
+          [
+            [
+              121,
+              85
+            ],
+            [
+              123,
+              42
+            ]
+          ],
+          [
+            [
+              123,
+              42
+            ],
+            [
+              125,
+              34
+            ]
+          ],
+          [
+            [
+              125,
+              34
+            ],
+            [
+              126,
+              22
+            ]
+          ]
+        ]
+      },
+      "all_ready_200": true,
+      "usage_counters_scope": "同一mode服务进程累计；case first→last差仅为采样窗口内增量，首采样前与case间盲区不可归因给某case。",
+      "replayed_verdict": "PASS",
+      "replayed_problems": []
+    },
+    {
+      "case": "storm_429",
+      "kind": "overload",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/storm_429.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/storm_429.json",
+      "report_sha256": "7735441826d8e680b7be509c256cab27fcc97ebc696817998b872f8a4b5336dd",
+      "report_bytes": 92197,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 4,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 33.125,
+            "fd": 46,
+            "fdByKind": {
+              "total": 46,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 16,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 70.921875,
+            "fd": 196
+          },
+          "end": {
+            "rssMb": 40.234375,
+            "fd": 195,
+            "fdByKind": {
+              "total": 195,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 165,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原overload processSample未传端口，db包括全部TCP；末采样早于agent.destroy，不能称客户端退出后回收或精确PG计数。"
+      },
+      "profile": "steady:3.50877:30,steady:3.50877:30,steady:3.50877:60",
+      "phases": [
+        {
+          "segment": "steady:3.50877:30",
+          "secs": 24,
+          "arrivals": 84,
+          "attempts": 67,
+          "byStatus": {
+            "200": 67
+          },
+          "ok": 67,
+          "rejected": 0,
+          "rejectKinds": {},
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 0,
+          "okPerSecMin": 1,
+          "okPerSecAvg": 2.8,
+          "upstreamInFlightMax": 17,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "okP95Max": 5802,
+          "rejectP95Max": 0,
+          "readyMsMax": 309,
+          "runtimeLagMsMax": 108,
+          "usageBacklogMax": 12,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0
+        },
+        {
+          "segment": "steady:3.50877:30",
+          "secs": 22,
+          "arrivals": 82,
+          "attempts": 94,
+          "byStatus": {
+            "200": 7,
+            "429": 87
+          },
+          "ok": 7,
+          "rejected": 87,
+          "rejectKinds": {
+            "rate_limit_error": 87
+          },
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 0,
+          "okPerSecMin": 0,
+          "okPerSecAvg": 0.3,
+          "upstreamInFlightMax": 39,
+          "slotUseWhileWaiting": 0.843,
+          "freeWhileWaiting": 0.157,
+          "queuedMax": 50,
+          "okP95Max": 5335,
+          "rejectP95Max": 14992,
+          "readyMsMax": 198,
+          "runtimeLagMsMax": 38,
+          "usageBacklogMax": 27,
+          "stallSecs": 12,
+          "idleWhileWaitingSecs": 8,
+          "slowRejectSecs": 18,
+          "usageLagSecs": 0,
+          "notReadySecs": 0
+        },
+        {
+          "segment": "steady:3.50877:60",
+          "secs": 41,
+          "arrivals": 154,
+          "attempts": 223,
+          "byStatus": {
+            "200": 222,
+            "429": 1
+          },
+          "ok": 222,
+          "rejected": 1,
+          "rejectKinds": {
+            "rate_limit_error": 1
+          },
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 0,
+          "okPerSecMin": 1,
+          "okPerSecAvg": 5.4,
+          "upstreamInFlightMax": 40,
+          "slotUseWhileWaiting": 0.978,
+          "freeWhileWaiting": 0.023,
+          "queuedMax": 65,
+          "okP95Max": 24392,
+          "rejectP95Max": 13509,
+          "readyMsMax": 538,
+          "runtimeLagMsMax": 58,
+          "usageBacklogMax": 51,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 1,
+          "usageLagSecs": 0,
+          "notReadySecs": 0
+        },
+        {
+          "segment": "drain",
+          "secs": 5,
+          "arrivals": 1,
+          "attempts": 6,
+          "byStatus": {
+            "200": 6
+          },
+          "ok": 6,
+          "rejected": 0,
+          "rejectKinds": {},
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 0,
+          "okPerSecMin": 0,
+          "okPerSecAvg": 1.2,
+          "upstreamInFlightMax": 7,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "okP95Max": 5316,
+          "rejectP95Max": 0,
+          "readyMsMax": 429,
+          "runtimeLagMsMax": 62,
+          "usageBacklogMax": 8,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0
+        }
+      ],
+      "account_drain": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "abortedReason": null,
+      "unfinishedArrivals": 0,
+      "usageBacklog": {
+        "first": 0,
+        "max": 51,
+        "last": 3,
+        "first_t": 0,
+        "last_t": 128,
+        "decreases": [
+          [
+            [
+              8,
+              3
+            ],
+            [
+              9,
+              1
+            ]
+          ],
+          [
+            [
+              10,
+              1
+            ],
+            [
+              12,
+              0
+            ]
+          ],
+          [
+            [
+              20,
+              12
+            ],
+            [
+              21,
+              5
+            ]
+          ],
+          [
+            [
+              23,
+              9
+            ],
+            [
+              24,
+              0
+            ]
+          ],
+          [
+            [
+              28,
+              7
+            ],
+            [
+              29,
+              5
+            ]
+          ],
+          [
+            [
+              29,
+              5
+            ],
+            [
+              31,
+              3
+            ]
+          ],
+          [
+            [
+              31,
+              3
+            ],
+            [
+              32,
+              0
+            ]
+          ],
+          [
+            [
+              37,
+              4
+            ],
+            [
+              39,
+              2
+            ]
+          ],
+          [
+            [
+              39,
+              2
+            ],
+            [
+              40,
+              0
+            ]
+          ],
+          [
+            [
+              42,
+              2
+            ],
+            [
+              44,
+              1
+            ]
+          ],
+          [
+            [
+              51,
+              27
+            ],
+            [
+              52,
+              17
+            ]
+          ],
+          [
+            [
+              52,
+              17
+            ],
+            [
+              53,
+              12
+            ]
+          ],
+          [
+            [
+              53,
+              12
+            ],
+            [
+              54,
+              3
+            ]
+          ],
+          [
+            [
+              54,
+              3
+            ],
+            [
+              56,
+              1
+            ]
+          ],
+          [
+            [
+              59,
+              10
+            ],
+            [
+              60,
+              7
+            ]
+          ],
+          [
+            [
+              63,
+              18
+            ],
+            [
+              65,
+              17
+            ]
+          ],
+          [
+            [
+              65,
+              17
+            ],
+            [
+              66,
+              15
+            ]
+          ],
+          [
+            [
+              68,
+              30
+            ],
+            [
+              70,
+              26
+            ]
+          ],
+          [
+            [
+              70,
+              26
+            ],
+            [
+              71,
+              5
+            ]
+          ],
+          [
+            [
+              73,
+              6
+            ],
+            [
+              74,
+              2
+            ]
+          ],
+          [
+            [
+              79,
+              11
+            ],
+            [
+              80,
+              3
+            ]
+          ],
+          [
+            [
+              83,
+              6
+            ],
+            [
+              84,
+              5
+            ]
+          ],
+          [
+            [
+              100,
+              51
+            ],
+            [
+              101,
+              33
+            ]
+          ],
+          [
+            [
+              103,
+              41
+            ],
+            [
+              105,
+              14
+            ]
+          ],
+          [
+            [
+              107,
+              24
+            ],
+            [
+              108,
+              18
+            ]
+          ],
+          [
+            [
+              112,
+              30
+            ],
+            [
+              113,
+              20
+            ]
+          ],
+          [
+            [
+              113,
+              20
+            ],
+            [
+              115,
+              8
+            ]
+          ],
+          [
+            [
+              118,
+              15
+            ],
+            [
+              119,
+              8
+            ]
+          ],
+          [
+            [
+              119,
+              8
+            ],
+            [
+              120,
+              4
+            ]
+          ],
+          [
+            [
+              126,
+              8
+            ],
+            [
+              128,
+              3
+            ]
+          ]
+        ]
+      },
+      "usageDropped": {
+        "first": 11965,
+        "max": 11965,
+        "last": 11965,
+        "first_t": 0,
+        "last_t": 128,
+        "decreases": []
+      },
+      "redisUsageBacklog": {
+        "first": 0,
+        "max": 0,
+        "last": 0,
+        "first_t": 0,
+        "last_t": 128,
+        "decreases": []
+      },
+      "pendingReleases": {
+        "first": 0,
+        "max": 9,
+        "last": 0,
+        "first_t": 0,
+        "last_t": 128,
+        "decreases": [
+          [
+            [
+              21,
+              1
+            ],
+            [
+              23,
+              0
+            ]
+          ],
+          [
+            [
+              36,
+              1
+            ],
+            [
+              37,
+              0
+            ]
+          ],
+          [
+            [
+              48,
+              8
+            ],
+            [
+              50,
+              0
+            ]
+          ],
+          [
+            [
+              51,
+              9
+            ],
+            [
+              52,
+              2
+            ]
+          ],
+          [
+            [
+              53,
+              2
+            ],
+            [
+              54,
+              1
+            ]
+          ],
+          [
+            [
+              54,
+              1
+            ],
+            [
+              56,
+              0
+            ]
+          ],
+          [
+            [
+              84,
+              2
+            ],
+            [
+              86,
+              0
+            ]
+          ],
+          [
+            [
+              96,
+              4
+            ],
+            [
+              98,
+              0
+            ]
+          ],
+          [
+            [
+              112,
+              2
+            ],
+            [
+              113,
+              0
+            ]
+          ],
+          [
+            [
+              116,
+              1
+            ],
+            [
+              118,
+              0
+            ]
+          ]
+        ]
+      },
+      "runtimeLagMs": {
+        "first": 3,
+        "max": 108,
+        "last": 32,
+        "first_t": 0,
+        "last_t": 128,
+        "decreases": [
+          [
+            [
+              4,
+              20
+            ],
+            [
+              5,
+              10
+            ]
+          ],
+          [
+            [
+              9,
+              30
+            ],
+            [
+              10,
+              11
+            ]
+          ],
+          [
+            [
+              10,
+              11
+            ],
+            [
+              12,
+              10
+            ]
+          ],
+          [
+            [
+              18,
+              108
+            ],
+            [
+              20,
+              37
+            ]
+          ],
+          [
+            [
+              21,
+              65
+            ],
+            [
+              23,
+              33
+            ]
+          ],
+          [
+            [
+              23,
+              33
+            ],
+            [
+              24,
+              22
+            ]
+          ],
+          [
+            [
+              28,
+              44
+            ],
+            [
+              29,
+              30
+            ]
+          ],
+          [
+            [
+              29,
+              30
+            ],
+            [
+              31,
+              19
+            ]
+          ],
+          [
+            [
+              32,
+              25
+            ],
+            [
+              33,
+              8
+            ]
+          ],
+          [
+            [
+              39,
+              24
+            ],
+            [
+              40,
+              13
+            ]
+          ],
+          [
+            [
+              42,
+              17
+            ],
+            [
+              44,
+              8
+            ]
+          ],
+          [
+            [
+              46,
+              38
+            ],
+            [
+              48,
+              32
+            ]
+          ],
+          [
+            [
+              48,
+              32
+            ],
+            [
+              50,
+              27
+            ]
+          ],
+          [
+            [
+              52,
+              37
+            ],
+            [
+              53,
+              35
+            ]
+          ],
+          [
+            [
+              53,
+              35
+            ],
+            [
+              54,
+              8
+            ]
+          ],
+          [
+            [
+              54,
+              8
+            ],
+            [
+              56,
+              5
+            ]
+          ],
+          [
+            [
+              57,
+              19
+            ],
+            [
+              59,
+              12
+            ]
+          ],
+          [
+            [
+              61,
+              31
+            ],
+            [
+              62,
+              19
+            ]
+          ],
+          [
+            [
+              63,
+              19
+            ],
+            [
+              65,
+              9
+            ]
+          ],
+          [
+            [
+              67,
+              18
+            ],
+            [
+              68,
+              17
+            ]
+          ],
+          [
+            [
+              68,
+              17
+            ],
+            [
+              70,
+              16
+            ]
+          ],
+          [
+            [
+              70,
+              16
+            ],
+            [
+              71,
+              11
+            ]
+          ],
+          [
+            [
+              71,
+              11
+            ],
+            [
+              72,
+              10
+            ]
+          ],
+          [
+            [
+              72,
+              10
+            ],
+            [
+              73,
+              6
+            ]
+          ],
+          [
+            [
+              75,
+              20
+            ],
+            [
+              77,
+              19
+            ]
+          ],
+          [
+            [
+              81,
+              48
+            ],
+            [
+              83,
+              28
+            ]
+          ],
+          [
+            [
+              83,
+              28
+            ],
+            [
+              84,
+              23
+            ]
+          ],
+          [
+            [
+              87,
+              57
+            ],
+            [
+              90,
+              30
+            ]
+          ],
+          [
+            [
+              91,
+              58
+            ],
+            [
+              93,
+              13
+            ]
+          ],
+          [
+            [
+              94,
+              28
+            ],
+            [
+              96,
+              23
+            ]
+          ],
+          [
+            [
+              100,
+              52
+            ],
+            [
+              101,
+              7
+            ]
+          ],
+          [
+            [
+              107,
+              40
+            ],
+            [
+              108,
+              21
+            ]
+          ],
+          [
+            [
+              110,
+              25
+            ],
+            [
+              112,
+              16
+            ]
+          ],
+          [
+            [
+              113,
+              20
+            ],
+            [
+              115,
+              12
+            ]
+          ],
+          [
+            [
+              118,
+              24
+            ],
+            [
+              119,
+              14
+            ]
+          ],
+          [
+            [
+              119,
+              14
+            ],
+            [
+              120,
+              12
+            ]
+          ],
+          [
+            [
+              124,
+              62
+            ],
+            [
+              126,
+              27
+            ]
+          ]
+        ]
+      },
+      "all_ready_200": true,
+      "usage_counters_scope": "同一mode服务进程累计；case first→last差仅为采样窗口内增量，首采样前与case间盲区不可归因给某case。",
+      "replayed_verdict": "PASS",
+      "replayed_problems": []
+    },
+    {
+      "case": "queue_overflow",
+      "kind": "overload",
+      "original_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/queue_overflow.json",
+      "snapshot_path": "/tmp/platform-refactor-r9-load-audit-quick-partial-20261203/quick/original-snapshots/queue_overflow.json",
+      "report_sha256": "13f3a6a30230b2317fced1bcdd68c02cef38347c1fc12169786a7695745fed7d",
+      "report_bytes": 129349,
+      "stored_verdict": "PASS",
+      "stored_problems": [],
+      "phase_count": 4,
+      "resources": {
+        "samples": {
+          "start": {
+            "rssMb": 30.796875,
+            "fd": 84,
+            "fdByKind": {
+              "total": 84,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 54,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 145.203125,
+            "fd": 389
+          },
+          "end": {
+            "rssMb": 123.9375,
+            "fd": 388,
+            "fdByKind": {
+              "total": 388,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 358,
+              "other": 30
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "hard_recovery_rule_executed_by_original": false,
+        "end_sample_scope": "原overload processSample未传端口，db包括全部TCP；末采样早于agent.destroy，不能称客户端退出后回收或精确PG计数。"
+      },
+      "profile": "steady:3.50877:20,steady:52.6316:40,steady:3.50877:60",
+      "phases": [
+        {
+          "segment": "steady:3.50877:20",
+          "secs": 14,
+          "arrivals": 51,
+          "attempts": 34,
+          "byStatus": {
+            "200": 34
+          },
+          "ok": 34,
+          "rejected": 0,
+          "rejectKinds": {},
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 0,
+          "okPerSecMin": 1,
+          "okPerSecAvg": 2.4,
+          "upstreamInFlightMax": 17,
+          "slotUseWhileWaiting": null,
+          "freeWhileWaiting": null,
+          "queuedMax": 0,
+          "okP95Max": 5488,
+          "rejectP95Max": 0,
+          "readyMsMax": 327,
+          "runtimeLagMsMax": 68,
+          "usageBacklogMax": 16,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 0,
+          "slowRejectSecs": 0,
+          "usageLagSecs": 0,
+          "notReadySecs": 0
+        },
+        {
+          "segment": "steady:52.6316:40",
+          "secs": 29,
+          "arrivals": 1587,
+          "attempts": 5571,
+          "byStatus": {
+            "200": 269,
+            "529": 5302
+          },
+          "ok": 269,
+          "rejected": 5302,
+          "rejectKinds": {
+            "overloaded_error": 5302
+          },
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 0,
+          "okPerSecMin": 4,
+          "okPerSecAvg": 9.3,
+          "upstreamInFlightMax": 40,
+          "slotUseWhileWaiting": 0.906,
+          "freeWhileWaiting": 0.094,
+          "queuedMax": 8,
+          "okP95Max": 20189,
+          "rejectP95Max": 6440,
+          "readyMsMax": 376,
+          "runtimeLagMsMax": 78,
+          "usageBacklogMax": 4160,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 7,
+          "slowRejectSecs": 23,
+          "usageLagSecs": 19,
+          "notReadySecs": 0
+        },
+        {
+          "segment": "steady:3.50877:60",
+          "secs": 41,
+          "arrivals": 153,
+          "attempts": 3642,
+          "byStatus": {
+            "200": 440,
+            "529": 3202
+          },
+          "ok": 440,
+          "rejected": 3202,
+          "rejectKinds": {
+            "overloaded_error": 3202
+          },
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 0,
+          "okPerSecMin": 4,
+          "okPerSecAvg": 10.7,
+          "upstreamInFlightMax": 40,
+          "slotUseWhileWaiting": 0.914,
+          "freeWhileWaiting": 0.086,
+          "queuedMax": 8,
+          "okP95Max": 38286,
+          "rejectP95Max": 11784,
+          "readyMsMax": 863,
+          "runtimeLagMsMax": 57,
+          "usageBacklogMax": 4160,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 11,
+          "slowRejectSecs": 37,
+          "usageLagSecs": 41,
+          "notReadySecs": 0
+        },
+        {
+          "segment": "drain",
+          "secs": 41,
+          "arrivals": 0,
+          "attempts": 36002,
+          "byStatus": {
+            "200": 380,
+            "529": 35622
+          },
+          "ok": 380,
+          "rejected": 35622,
+          "rejectKinds": {
+            "overloaded_error": 35622
+          },
+          "other": 0,
+          "otherKinds": {},
+          "finalFail": 888,
+          "okPerSecMin": 0,
+          "okPerSecAvg": 9.3,
+          "upstreamInFlightMax": 40,
+          "slotUseWhileWaiting": 0.973,
+          "freeWhileWaiting": 0.027,
+          "queuedMax": 8,
+          "okP95Max": 30024,
+          "rejectP95Max": 4826,
+          "readyMsMax": 288,
+          "runtimeLagMsMax": 68,
+          "usageBacklogMax": 4160,
+          "stallSecs": 0,
+          "idleWhileWaitingSecs": 1,
+          "slowRejectSecs": 10,
+          "usageLagSecs": 41,
+          "notReadySecs": 0
+        }
+      ],
+      "account_drain": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "abortedReason": null,
+      "unfinishedArrivals": 0,
+      "usageBacklog": {
+        "first": 0,
+        "max": 4160,
+        "last": 3438,
+        "first_t": 0,
+        "last_t": 169,
+        "decreases": [
+          [
+            [
+              4,
+              3
+            ],
+            [
+              5,
+              1
+            ]
+          ],
+          [
+            [
+              12,
+              13
+            ],
+            [
+              13,
+              12
+            ]
+          ],
+          [
+            [
+              13,
+              12
+            ],
+            [
+              15,
+              8
+            ]
+          ],
+          [
+            [
+              17,
+              16
+            ],
+            [
+              19,
+              9
+            ]
+          ],
+          [
+            [
+              98,
+              4160
+            ],
+            [
+              99,
+              4118
+            ]
+          ],
+          [
+            [
+              132,
+              4160
+            ],
+            [
+              133,
+              4144
+            ]
+          ],
+          [
+            [
+              142,
+              4160
+            ],
+            [
+              143,
+              4096
+            ]
+          ],
+          [
+            [
+              159,
+              4160
+            ],
+            [
+              160,
+              4097
+            ]
+          ],
+          [
+            [
+              160,
+              4097
+            ],
+            [
+              161,
+              4044
+            ]
+          ],
+          [
+            [
+              161,
+              4044
+            ],
+            [
+              162,
+              3926
+            ]
+          ],
+          [
+            [
+              162,
+              3926
+            ],
+            [
+              163,
+              3872
+            ]
+          ],
+          [
+            [
+              163,
+              3872
+            ],
+            [
+              164,
+              3818
+            ]
+          ],
+          [
+            [
+              164,
+              3818
+            ],
+            [
+              166,
+              3694
+            ]
+          ],
+          [
+            [
+              166,
+              3694
+            ],
+            [
+              167,
+              3630
+            ]
+          ],
+          [
+            [
+              167,
+              3630
+            ],
+            [
+              168,
+              3502
+            ]
+          ],
+          [
+            [
+              168,
+              3502
+            ],
+            [
+              169,
+              3438
+            ]
+          ]
+        ]
+      },
+      "usageDropped": {
+        "first": 11965,
+        "max": 59832,
+        "last": 59832,
+        "first_t": 0,
+        "last_t": 169,
+        "decreases": []
+      },
+      "redisUsageBacklog": {
+        "first": 0,
+        "max": 0,
+        "last": 0,
+        "first_t": 0,
+        "last_t": 169,
+        "decreases": []
+      },
+      "pendingReleases": {
+        "first": 0,
+        "max": 7,
+        "last": 0,
+        "first_t": 0,
+        "last_t": 169,
+        "decreases": [
+          [
+            [
+              9,
+              1
+            ],
+            [
+              10,
+              0
+            ]
+          ],
+          [
+            [
+              20,
+              1
+            ],
+            [
+              22,
+              0
+            ]
+          ],
+          [
+            [
+              25,
+              1
+            ],
+            [
+              26,
+              0
+            ]
+          ],
+          [
+            [
+              29,
+              1
+            ],
+            [
+              30,
+              0
+            ]
+          ],
+          [
+            [
+              36,
+              1
+            ],
+            [
+              37,
+              0
+            ]
+          ],
+          [
+            [
+              47,
+              1
+            ],
+            [
+              48,
+              0
+            ]
+          ],
+          [
+            [
+              54,
+              3
+            ],
+            [
+              55,
+              0
+            ]
+          ],
+          [
+            [
+              59,
+              3
+            ],
+            [
+              61,
+              0
+            ]
+          ],
+          [
+            [
+              68,
+              1
+            ],
+            [
+              69,
+              0
+            ]
+          ],
+          [
+            [
+              72,
+              1
+            ],
+            [
+              74,
+              0
+            ]
+          ],
+          [
+            [
+              85,
+              2
+            ],
+            [
+              86,
+              0
+            ]
+          ],
+          [
+            [
+              96,
+              7
+            ],
+            [
+              98,
+              3
+            ]
+          ],
+          [
+            [
+              98,
+              3
+            ],
+            [
+              99,
+              1
+            ]
+          ],
+          [
+            [
+              99,
+              1
+            ],
+            [
+              101,
+              0
+            ]
+          ],
+          [
+            [
+              115,
+              2
+            ],
+            [
+              117,
+              0
+            ]
+          ],
+          [
+            [
+              118,
+              1
+            ],
+            [
+              119,
+              0
+            ]
+          ],
+          [
+            [
+              121,
+              4
+            ],
+            [
+              123,
+              2
+            ]
+          ],
+          [
+            [
+              123,
+              2
+            ],
+            [
+              124,
+              0
+            ]
+          ],
+          [
+            [
+              127,
+              1
+            ],
+            [
+              128,
+              0
+            ]
+          ],
+          [
+            [
+              146,
+              1
+            ],
+            [
+              147,
+              0
+            ]
+          ]
+        ]
+      },
+      "runtimeLagMs": {
+        "first": 16,
+        "max": 78,
+        "last": 3,
+        "first_t": 0,
+        "last_t": 169,
+        "decreases": [
+          [
+            [
+              2,
+              26
+            ],
+            [
+              4,
+              21
+            ]
+          ],
+          [
+            [
+              4,
+              21
+            ],
+            [
+              5,
+              9
+            ]
+          ],
+          [
+            [
+              10,
+              68
+            ],
+            [
+              12,
+              14
+            ]
+          ],
+          [
+            [
+              15,
+              18
+            ],
+            [
+              16,
+              12
+            ]
+          ],
+          [
+            [
+              16,
+              12
+            ],
+            [
+              17,
+              11
+            ]
+          ],
+          [
+            [
+              23,
+              45
+            ],
+            [
+              25,
+              12
+            ]
+          ],
+          [
+            [
+              27,
+              35
+            ],
+            [
+              29,
+              34
+            ]
+          ],
+          [
+            [
+              30,
+              46
+            ],
+            [
+              32,
+              45
+            ]
+          ],
+          [
+            [
+              34,
+              78
+            ],
+            [
+              36,
+              53
+            ]
+          ],
+          [
+            [
+              36,
+              53
+            ],
+            [
+              37,
+              13
+            ]
+          ],
+          [
+            [
+              40,
+              33
+            ],
+            [
+              41,
+              32
+            ]
+          ],
+          [
+            [
+              44,
+              52
+            ],
+            [
+              46,
+              48
+            ]
+          ],
+          [
+            [
+              46,
+              48
+            ],
+            [
+              47,
+              27
+            ]
+          ],
+          [
+            [
+              47,
+              27
+            ],
+            [
+              48,
+              26
+            ]
+          ],
+          [
+            [
+              51,
+              40
+            ],
+            [
+              52,
+              14
+            ]
+          ],
+          [
+            [
+              57,
+              36
+            ],
+            [
+              58,
+              33
+            ]
+          ],
+          [
+            [
+              58,
+              33
+            ],
+            [
+              59,
+              20
+            ]
+          ],
+          [
+            [
+              62,
+              54
+            ],
+            [
+              63,
+              33
+            ]
+          ],
+          [
+            [
+              63,
+              33
+            ],
+            [
+              65,
+              19
+            ]
+          ],
+          [
+            [
+              68,
+              31
+            ],
+            [
+              69,
+              16
+            ]
+          ],
+          [
+            [
+              72,
+              42
+            ],
+            [
+              74,
+              12
+            ]
+          ],
+          [
+            [
+              78,
+              57
+            ],
+            [
+              79,
+              16
+            ]
+          ],
+          [
+            [
+              81,
+              44
+            ],
+            [
+              82,
+              42
+            ]
+          ],
+          [
+            [
+              82,
+              42
+            ],
+            [
+              83,
+              4
+            ]
+          ],
+          [
+            [
+              85,
+              35
+            ],
+            [
+              86,
+              34
+            ]
+          ],
+          [
+            [
+              86,
+              34
+            ],
+            [
+              89,
+              30
+            ]
+          ],
+          [
+            [
+              92,
+              36
+            ],
+            [
+              94,
+              8
+            ]
+          ],
+          [
+            [
+              96,
+              57
+            ],
+            [
+              98,
+              40
+            ]
+          ],
+          [
+            [
+              98,
+              40
+            ],
+            [
+              99,
+              16
+            ]
+          ],
+          [
+            [
+              99,
+              16
+            ],
+            [
+              101,
+              9
+            ]
+          ],
+          [
+            [
+              102,
+              30
+            ],
+            [
+              103,
+              29
+            ]
+          ],
+          [
+            [
+              103,
+              29
+            ],
+            [
+              105,
+              9
+            ]
+          ],
+          [
+            [
+              106,
+              31
+            ],
+            [
+              108,
+              9
+            ]
+          ],
+          [
+            [
+              112,
+              37
+            ],
+            [
+              114,
+              23
+            ]
+          ],
+          [
+            [
+              117,
+              51
+            ],
+            [
+              118,
+              12
+            ]
+          ],
+          [
+            [
+              121,
+              54
+            ],
+            [
+              123,
+              34
+            ]
+          ],
+          [
+            [
+              123,
+              34
+            ],
+            [
+              124,
+              14
+            ]
+          ],
+          [
+            [
+              128,
+              53
+            ],
+            [
+              129,
+              15
+            ]
+          ],
+          [
+            [
+              133,
+              68
+            ],
+            [
+              134,
+              18
+            ]
+          ],
+          [
+            [
+              137,
+              49
+            ],
+            [
+              138,
+              40
+            ]
+          ],
+          [
+            [
+              140,
+              53
+            ],
+            [
+              142,
+              29
+            ]
+          ],
+          [
+            [
+              142,
+              29
+            ],
+            [
+              143,
+              22
+            ]
+          ],
+          [
+            [
+              147,
+              27
+            ],
+            [
+              149,
+              20
+            ]
+          ],
+          [
+            [
+              151,
+              27
+            ],
+            [
+              152,
+              13
+            ]
+          ],
+          [
+            [
+              152,
+              13
+            ],
+            [
+              153,
+              7
+            ]
+          ],
+          [
+            [
+              154,
+              37
+            ],
+            [
+              156,
+              26
+            ]
+          ],
+          [
+            [
+              156,
+              26
+            ],
+            [
+              157,
+              13
+            ]
+          ],
+          [
+            [
+              157,
+              13
+            ],
+            [
+              158,
+              8
+            ]
+          ],
+          [
+            [
+              160,
+              12
+            ],
+            [
+              161,
+              2
+            ]
+          ]
+        ]
+      },
+      "all_ready_200": true,
+      "usage_counters_scope": "同一mode服务进程累计；case first→last差仅为采样窗口内增量，首采样前与case间盲区不可归因给某case。",
+      "replayed_verdict": "PASS",
+      "replayed_problems": []
+    }
+  ]
+}

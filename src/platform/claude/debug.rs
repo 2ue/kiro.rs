@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use axum::http::HeaderMap;
 use bytes::Bytes;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -19,6 +20,18 @@ pub(crate) static CLAUDE_DEBUG_SUMMARIZER: ClaudeDebugSummarizer = ClaudeDebugSu
 pub(crate) struct ClaudeDebugSummarizer;
 
 impl DebugSummarizer for ClaudeDebugSummarizer {
+    fn payload_type<'a>(&self, value: &'a Value) -> Option<&'a str> {
+        value.get("type").and_then(Value::as_str)
+    }
+
+    fn upstream_request_id<'a>(&self, headers: &'a HeaderMap) -> Option<&'a str> {
+        headers
+            .get("request-id")
+            .or_else(|| headers.get("x-request-id"))
+            .or_else(|| headers.get("anthropic-request-id"))
+            .and_then(|value| value.to_str().ok())
+    }
+
     fn request_summary(&self, body: &Bytes) -> Value {
         account_wire_debug_request_summary(body)
     }

@@ -56,3 +56,22 @@ pub struct NormalizedUsageValue {
     pub usage: Option<CacheUsage>,
     pub changed: bool,
 }
+
+impl RawUsageSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LegacyMax => "legacy_max",
+            Self::UpstreamLast => "upstream_last",
+            Self::UpstreamLastMaxCost => "upstream_last_max_cost",
+        }
+    }
+
+    pub fn parse(value: &str) -> anyhow::Result<Self> {
+        match value {
+            "legacy_max" => Ok(Self::LegacyMax),
+            "upstream_last" => Ok(Self::UpstreamLast),
+            "upstream_last_max_cost" => Ok(Self::UpstreamLastMaxCost),
+            _ => anyhow::bail!("raw_usage_source 值无效: {value}"),
+        }
+    }
+}

@@ -1,0 +1,44 @@
+{
+  "repo_modified": false,
+  "cargo_or_service_executed": false,
+  "scope": "仅03/05/09/旧11剩余实际契约，不改主已修六组；G阶段保规划",
+  "files": {
+    "docs/platform-refactor/03-模块设计.md": {
+      "input_sha256": "25099c6c4e7e246edcbf5097c5f65af780f569c132f08bab68149b25b3914771",
+      "candidate_sha256": "970d94eb4d23d2960a8e80357a0e6288c466285c6fda706c908804551474563b"
+    },
+    "docs/platform-refactor/05-第一期实施步骤.md": {
+      "input_sha256": "fa7a5d90da53f4277f05f44d20797afb32819d5440292b67b7dd66b67254c845",
+      "candidate_sha256": "212a9e3f62fc72a2c039f19b2495e343a55d5d2bfa6c15eaf446a700aed50c56"
+    },
+    "docs/platform-refactor/09-第二期实施步骤.md": {
+      "input_sha256": "295230d61d6526e28ec1aafc465bbe0fb67ac305fec4cc7dbe7dca40521ac1fe",
+      "candidate_sha256": "efac0ff3d162a8ba2569a8ee14b4265cb8c4ad72c1b660c0c4686c8114ad8de9"
+    },
+    "docs/claude-pool-refactor/11-实施说明与关键逻辑契约.md": {
+      "input_sha256": "cd0692258cdb21fab8fb51d1d2e2cd5702b943c26ad1de1a158302149c151e92",
+      "candidate_sha256": "75a6db4248f4bc87db198ab13a79dea9c486febba34b0f942462e802d3a6bf93"
+    }
+  },
+  "source_traits": {
+    "src/platform/mod.rs": "67ef2a09b95256870ef23a89bfa768984305f359a3202aeb9317ba2e724a2c7c",
+    "src/platform/ingress.rs": "2e7fcb4e09f52297580d266e103824214639300b4819192f6ac764c6477ed258",
+    "src/platform/request.rs": "8ba28a2512201c5beec8e237e64d837dea8b752c4d62831c563b091fba6a0923",
+    "src/platform/features.rs": "fe1f2794e4abaa69657f48e127cd2469e9b07804703b790fb26f6b50e925ab70",
+    "src/platform/stream.rs": "da6f12fdb422f5fd4b2223c076c7a850695f74777f07e582a9ba6e9cb6e823b4",
+    "src/platform/usage.rs": "442ed8f36da25e093acb450e5d5e78d8e8fb4d74d633d016b8e596cfe311fe31",
+    "src/platform/response.rs": "692eaa84ba8e8dc7bc2a0a20e6f1488e2c694eb4542efd1dcffd6abf4936296b",
+    "src/platform/errors.rs": "cd84f57214919958a8c011d19f08409e9967d0fd4ba82ee9d6c2fd9bce6b09c8",
+    "src/platform/local.rs": "a78800bf864be1716a3c2b0124554aa7a1fca497c52ce4fe9160c205072fec87",
+    "src/platform/probe_account.rs": "b8982eee4083fcb196457fddd486758ded5460d2aa40a08624ae4d2076c26d1a",
+    "src/platform/debug.rs": "20d4f0afd61189a020649c88c0bae1194434d7c3da583dcc4e4725a221cf8370",
+    "src/platform/request_cache.rs": "287567b414bd2f3cf26e105526abcd8b39e6e1629533c9619a1696f7a3b19eea",
+    "src/shaping/tracker/mod.rs": "963a9c0d58346a93e335e8bd182335b666c3884d312a2ceaf0da3e753bef6964",
+    "src/models/catalog.rs": "ec12b2206043f8377d6c536b6831f291be0b7b816d641f1ac1a9109ea879c8bb",
+    "src/app/mod.rs": "9abf1cc0b232e06a692d99eae1ed85a551ac42c3192bcb0141f0be49b678e23d",
+    "src/app/stages.rs": "2b84a8e45b1b04b75029b41f8e584c6a236e6a138af136c4457369dfbe35aa89"
+  },
+  "patch_sha256": "1b453aae8eef7e07578224a7db996d3cee02d67476f560fc3daa003798e965c1",
+  "frozen": true,
+  "quality_check_sha256": "c72226737f446b5c3f41d5ac6b07aa2629d2e21ea99708a985f64cc3a050a3b6"
+}

@@ -1,0 +1,295 @@
+{
+  "base": "7f7a712d",
+  "R6": "3df1cdca",
+  "whole_files": [
+    {
+      "path": "src/usage/mod.rs",
+      "R8_sha256": "4fa634f5d6759336b16a42a4040179f39b9f398eb2b2ea2114d2aa36eed6423b",
+      "current_sha256": "4fa634f5d6759336b16a42a4040179f39b9f398eb2b2ea2114d2aa36eed6423b",
+      "bytes": 63458,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/usage/recorder.rs",
+      "R8_sha256": "930c132ef08da4a33cfd27f689cff0588b34c4280b983ce65df1d3c87fdb7040",
+      "current_sha256": "930c132ef08da4a33cfd27f689cff0588b34c4280b983ce65df1d3c87fdb7040",
+      "bytes": 83687,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/usage/record.rs",
+      "R8_sha256": "c72c5b80405a9d7bbd0a24c60b96e3610fe78daac4f9551eb6e49f3ffc7b1ad5",
+      "current_sha256": "c72c5b80405a9d7bbd0a24c60b96e3610fe78daac4f9551eb6e49f3ffc7b1ad5",
+      "bytes": 25898,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/usage/ports.rs",
+      "R8_sha256": "43950c8aa87c14a27662261fd87b5de5e89ad36b172cb6fc94a9ece5a8278863",
+      "current_sha256": "43950c8aa87c14a27662261fd87b5de5e89ad36b172cb6fc94a9ece5a8278863",
+      "bytes": 5914,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/storage/usage_ports.rs",
+      "R8_sha256": "deb27e071c1d8f85e79a07f0b33e8a4a746df08643b0a8950fe2d0605961fbab",
+      "current_sha256": "deb27e071c1d8f85e79a07f0b33e8a4a746df08643b0a8950fe2d0605961fbab",
+      "bytes": 8773,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/storage/postgres/usage_write.rs",
+      "R8_sha256": "83c6bfd40be037649769feadd9e43d10cd50d6dbdb43a640743e6aec77396f53",
+      "current_sha256": "83c6bfd40be037649769feadd9e43d10cd50d6dbdb43a640743e6aec77396f53",
+      "bytes": 66463,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/storage/postgres/usage_query.rs",
+      "R8_sha256": "4886d1004317ca237272482539dd0868c89eef4f7bd0eed546fcc54566ce0d81",
+      "current_sha256": "4886d1004317ca237272482539dd0868c89eef4f7bd0eed546fcc54566ce0d81",
+      "bytes": 178477,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/storage/postgres/config.rs",
+      "R8_sha256": "25f25417f10775fd6c789e5dcc69bece6360fcf89ce5ff3bdbb6717a6ab8d066",
+      "current_sha256": "25f25417f10775fd6c789e5dcc69bece6360fcf89ce5ff3bdbb6717a6ab8d066",
+      "bytes": 30288,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/storage/postgres/accounts.rs",
+      "R8_sha256": "b55614ece21559c7fdd83673b1d896c6b86851d931770f4bb8956781a5f4e3a5",
+      "current_sha256": "b55614ece21559c7fdd83673b1d896c6b86851d931770f4bb8956781a5f4e3a5",
+      "bytes": 50653,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/config/infra.rs",
+      "R8_sha256": "1adaecbda5b471b19a8a42ef5b0253f41f3cc3a69ed54a06278cb357b8ed7137",
+      "current_sha256": "1adaecbda5b471b19a8a42ef5b0253f41f3cc3a69ed54a06278cb357b8ed7137",
+      "bytes": 4061,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/config/defaults.rs",
+      "R8_sha256": "ea89b59056b8640c324c0d8b64629ba6b81b28ff6677bcc10fb2c998be26292c",
+      "current_sha256": "ea89b59056b8640c324c0d8b64629ba6b81b28ff6677bcc10fb2c998be26292c",
+      "bytes": 11605,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/config/mod.rs",
+      "R8_sha256": "3dc16552076558c4d3b2bd2fa247be49e87ef00e9f5ee1a447395ba1825ca1c8",
+      "current_sha256": "3dc16552076558c4d3b2bd2fa247be49e87ef00e9f5ee1a447395ba1825ca1c8",
+      "bytes": 94138,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/config/runtime.rs",
+      "R8_sha256": "bbbdcefe71688f1e3441aa9242690b7ba775f38cc8ee88795e97c4b31f38c901",
+      "current_sha256": "bbbdcefe71688f1e3441aa9242690b7ba775f38cc8ee88795e97c4b31f38c901",
+      "bytes": 11297,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/app/shutdown.rs",
+      "R8_sha256": "e790ad02d8aedb07065cff158d1760745a868ecc614f379f856be2e131bb22c2",
+      "current_sha256": "e790ad02d8aedb07065cff158d1760745a868ecc614f379f856be2e131bb22c2",
+      "bytes": 4899,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/app/startup.rs",
+      "R8_sha256": "d44d5ca85aaef613a9c5e2cb7e9590160ffa0839fb8614859327548150f98186",
+      "current_sha256": "d44d5ca85aaef613a9c5e2cb7e9590160ffa0839fb8614859327548150f98186",
+      "bytes": 3138,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "src/usage/key_limits.rs",
+      "R8_sha256": "b20a6dafce9d05a5624f721886d6cdd5cf181cbd670fef9cb229c9caf9c6306c",
+      "current_sha256": "b20a6dafce9d05a5624f721886d6cdd5cf181cbd670fef9cb229c9caf9c6306c",
+      "bytes": 29948,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "scripts/loadtest/lib/isolated-instance.sh",
+      "R8_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+      "current_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+      "bytes": 7983,
+      "entire_bytes_identical_R8": true
+    },
+    {
+      "path": "scripts/loadtest/run-acceptance-matrix.sh",
+      "R8_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+      "current_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+      "bytes": 5316,
+      "entire_bytes_identical_R8": true
+    }
+  ],
+  "postgres_mod": {
+    "path": "src/storage/postgres/mod.rs",
+    "only_change": "RawUsageSource纯类型导入从旧桥指向contracts，同一类型；全文件还原该导入后逐字同。",
+    "all_pool_options_and_lifecycle_bytes_same": true
+  },
+  "functions": [
+    {
+      "path": "src/storage/postgres/mod.rs",
+      "function": "connect",
+      "body_bytes_identical_R8": true,
+      "body_sha256": "b59dc544ac47c5876a57dc68e75fa67322a0b483875ae05ff27c87ae193686e7"
+    },
+    {
+      "path": "src/storage/postgres/mod.rs",
+      "function": "connect_usage",
+      "body_bytes_identical_R8": true,
+      "body_sha256": "f1764d1702da7207f12f600c9fe43f04cb53c8c714f15ef010ceabd3382726ca"
+    },
+    {
+      "path": "src/storage/postgres/mod.rs",
+      "function": "production_pool_options",
+      "body_bytes_identical_R8": true,
+      "body_sha256": "f952960ebe099a3513105300c45c4ad6b146e9e324395962b3fe3aa79b201adc"
+    },
+    {
+      "path": "src/storage/postgres/mod.rs",
+      "function": "outside_transaction",
+      "body_bytes_identical_R8": true,
+      "body_sha256": "dc0f796db3ed0bd8ff59d0fc86bb74f987371fdd9cf9fddbe32ad2c9747daff6"
+    },
+    {
+      "path": "src/storage/postgres/mod.rs",
+      "function": "acquire_usage_writer_commit_guard",
+      "body_bytes_identical_R8": true,
+      "body_sha256": "1b0cac954336fa8abfcb7e13485c1df7811027078731cf75b77a9a11fddfe112"
+    },
+    {
+      "path": "src/storage/postgres/usage_cleanup.rs",
+      "function": "usage_cleanup_commit_lock_id",
+      "body_bytes_identical_R8": true,
+      "body_sha256": "2a37ecef750c9d4555561c59bb901598e6d8af042f6fcf7954597f0a9c999b85"
+    },
+    {
+      "path": "src/storage/postgres/usage_cleanup.rs",
+      "function": "usage_record_commit_lock_id",
+      "body_bytes_identical_R8": true,
+      "body_sha256": "e990bb5e79f61f758fc1cb0874ea013b7f0e7e9595e4d67393332455ec3af716"
+    },
+    {
+      "path": "src/storage/postgres/usage_cleanup.rs",
+      "function": "acquire_usage_record_commit_guards",
+      "body_bytes_identical_R8": true,
+      "body_sha256": "5895fb771f76fc6669f08d5461e9c793b71deea17cd1469aa705642c6f31b371"
+    },
+    {
+      "path": "src/storage/postgres/usage_write.rs",
+      "function": "record_batch",
+      "body_bytes_identical_R8": true,
+      "body_sha256": "e4c09b907ddbff66ce4471b8cd14e21c2ad65cc976dd835950a0342807273266"
+    },
+    {
+      "path": "src/storage/postgres/usage_write.rs",
+      "function": "upsert_usage_record_in_tx",
+      "body_bytes_identical_R8": true,
+      "body_sha256": "4f7c98d7356402e1fc56717969fff3e9d5a919f879b832d8a7c6ab0ed9cd1a48"
+    },
+    {
+      "path": "src/storage/postgres/usage_write.rs",
+      "function": "apply",
+      "body_bytes_identical_R8": true,
+      "body_sha256": "f4c58195c9c465c3aa19cad154f6663e8bd00e8b2b7d3c999aea8f35f45f6057"
+    }
+  ],
+  "schema": {
+    "SCHEMA_SQL_original_bytes": 26749,
+    "SCHEMA_SQL_sha256": "a7cf8180d0f6ed2c0162ff6745cae0055ea02bb531af09ff00bda7a0145164a8",
+    "resource_bytes_identical_R8": true,
+    "entire_schema_file_identical_R8_after_include_expansion": true,
+    "runtime_io_added_by_include_str": false,
+    "versioned_SQL_or_startup_order_changes": false
+  },
+  "cleanup_resource_SQL": [
+    {
+      "function": "create_cleanup_job",
+      "path": "src/storage/postgres/sql/usage_cleanup/create_cleanup_job.sql",
+      "bytes_identical_R8": true,
+      "sha256": "1016624719f37e94150067e556839fef853aa06cc4892a96a2a1cc294cf0f57b"
+    },
+    {
+      "function": "latest_cleanup_job",
+      "path": "src/storage/postgres/sql/usage_cleanup/latest_cleanup_job.sql",
+      "bytes_identical_R8": true,
+      "sha256": "4f5a4010f303cd249099558e402e85fe753d3877755cd0ba493104e5bbb0e141"
+    },
+    {
+      "function": "cleanup_job",
+      "path": "src/storage/postgres/sql/usage_cleanup/cleanup_job.sql",
+      "bytes_identical_R8": true,
+      "sha256": "d8ad77411c38ec2fb86ecc6ec7488483a0421904535b65c1f09f8a840bb6dc2b"
+    },
+    {
+      "function": "recoverable_cleanup_job",
+      "path": "src/storage/postgres/sql/usage_cleanup/recoverable_cleanup_job.sql",
+      "bytes_identical_R8": true,
+      "sha256": "6d1f6fd7a528819933539957bafe1797d45c3aad9766b5e8ffb9086f8ef46358"
+    },
+    {
+      "function": "claim_cleanup_job",
+      "path": "src/storage/postgres/sql/usage_cleanup/claim_cleanup_job.sql",
+      "bytes_identical_R8": true,
+      "sha256": "526ac024e4147271edb2d50abe9f468cd3531ee3199f27f459fcf80d05323774"
+    },
+    {
+      "function": "update_cleanup_job_progress",
+      "path": "src/storage/postgres/sql/usage_cleanup/update_cleanup_job_progress.sql",
+      "bytes_identical_R8": true,
+      "sha256": "809329617241568fbed8ac8e2ce56d029ddf8bda47965ba0c14d7cf50878068d"
+    },
+    {
+      "function": "renew_cleanup_job_lease",
+      "path": "src/storage/postgres/sql/usage_cleanup/renew_cleanup_job_lease.sql",
+      "bytes_identical_R8": true,
+      "sha256": "d82f3c23fcad2b673d0e9c14777fc4afd868c367680ff52da85926f91bb62a5a"
+    },
+    {
+      "function": "request_cleanup_cancel",
+      "path": "src/storage/postgres/sql/usage_cleanup/request_cleanup_cancel.sql",
+      "bytes_identical_R8": true,
+      "sha256": "11d7dc6e6110186ffa05d9b6628a9cd2eb51b4125661f66cf5cc6bf1addc8323"
+    },
+    {
+      "function": "requeue_cleanup_job",
+      "path": "src/storage/postgres/sql/usage_cleanup/requeue_cleanup_job.sql",
+      "bytes_identical_R8": true,
+      "sha256": "9d3d0d2d8f21b50a1069f5afe10c0579f303ba1e8a7895e850dc2370a711ac5b"
+    }
+  ],
+  "R6_provenance": [
+    {
+      "path": "src/storage/postgres/usage_write.rs",
+      "changed_R5_to_R6": true,
+      "R6_equals_R8_equals_current": true,
+      "R6_sha256": "83c6bfd40be037649769feadd9e43d10cd50d6dbdb43a640743e6aec77396f53"
+    },
+    {
+      "path": "src/usage/record.rs",
+      "changed_R5_to_R6": true,
+      "R6_equals_R8_equals_current": true,
+      "R6_sha256": "c72c5b80405a9d7bbd0a24c60b96e3610fe78daac4f9551eb6e49f3ffc7b1ad5"
+    },
+    {
+      "path": "src/storage/postgres/schema.rs",
+      "R6_equals_R8": true,
+      "R6_equals_current_after_resource_expansion": true,
+      "R6_sha256": "921176c3c0be6eb68367d3ca013658ed126cb6d179da78ef593a18d98afcb383"
+    }
+  ],
+  "app_wiring": {
+    "entire_stages_file_identical_after_key_limits_import_bridge_reversal": true,
+    "R8_gateway_bridge_bytes": "//! 旧入口路径兼容桥；运行态与算法归 usage，R8 删除此桥。\n\npub use crate::usage::key_limits::*;\n",
+    "usage_pool_or_recorder_wiring_changed": false
+  },
+  "no_Cargo_HTTP_SQL_DB_service_process_control": true
+}

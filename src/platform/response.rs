@@ -34,6 +34,7 @@ pub trait EarlyCommitProtocol: Send + Sync {
     fn zero_start_usage(&self, event: &[u8]) -> Vec<u8>;
     #[cfg(test)]
     fn backfill_final_usage(&self, event: &[u8], start_usage: &Value) -> Option<Vec<u8>>;
+    fn is_keepalive_event_name(&self, explicit_event_name: Option<&str>) -> bool;
     fn keepalive_event(&self) -> &'static [u8];
     fn supported(&self) -> bool;
 }

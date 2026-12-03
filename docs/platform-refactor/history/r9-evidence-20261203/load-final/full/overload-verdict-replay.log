@@ -1,0 +1,19 @@
+PASS  long_overload          ok=2287   429/529=36895   
+PASS  long_spike             ok=187    429/529=128     
+PASS  pool_hang              ok=461    429/529=0       
+PASS  pool_trickle           ok=78     429/529=0       
+PASS  queue_overflow         ok=763    429/529=66449   
+PASS  slow_accounts_spike    ok=786    429/529=2962    
+PASS  slow_wave              ok=455    429/529=90      
+PASS  spike_impatient        ok=556    429/529=94      
+PASS  spike_sub2api          ok=1319   429/529=15310   
+PASS  spike_with_errors      ok=1147   429/529=1554    
+PASS  square_sub2api         ok=1721   429/529=3532    
+PASS  steady_ok              ok=273    429/529=0       
+PASS  storm_429              ok=381    429/529=99      
+PASS  storm_5xx              ok=309    429/529=0       
+PASS  storm_midstream        ok=352    429/529=0       
+PASS  storm_reset            ok=250    429/529=0       
+PASS  sustained_sub2api      ok=2727   429/529=102163  
+
+17/17 passed

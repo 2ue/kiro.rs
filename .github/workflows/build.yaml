@@ -160,6 +160,12 @@ jobs:
       - name: Check Rust formatting
         run: cargo fmt --all -- --check
 
+      - name: Check module dependencies
+        run: node scripts/ci/check-module-deps.mjs --enforce
+
+      - name: Check protocol literals
+        run: node scripts/ci/check-protocol-literals.mjs --enforce
+
       - name: Check Clippy warning baseline
         run: node scripts/ci/check-clippy-baseline.mjs
 

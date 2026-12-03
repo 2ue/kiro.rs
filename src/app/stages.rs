@@ -290,10 +290,10 @@ pub(super) async fn services(
     );
     usage_recorder.set_key_limits(request_admission.usage_limits().clone());
     // Windows without history yet (new deploy, Redis flushed) start from the usage rollups.
-    crate::gateway::key_limits::spawn_seed_from_history(
+    crate::usage::key_limits::spawn_seed_from_history(
         request_admission.usage_limits().clone(),
         postgres_store.clone(),
-        crate::gateway::key_limits::limited_periods(&config.request_api_key_policies()),
+        crate::usage::key_limits::limited_periods(&config.request_api_key_policies()),
     );
     tracing::info!(
         usage_redis_cache_enabled = observability_redis_store.is_some(),

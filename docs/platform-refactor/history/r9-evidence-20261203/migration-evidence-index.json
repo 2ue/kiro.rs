@@ -1,0 +1,95 @@
+{
+  "R2": {
+    "path": "docs/platform-refactor/history/r2-verification-20261202.md",
+    "lines": [
+      18
+    ],
+    "claim": "纯值字段/Serde/账单公式与72项模型/价格/token旧测试保持；O1/O3批准删除",
+    "sha256": "0d7b9a390dae6e352e139471c77c741b6dd975602765e098ae7c90806c25b00f"
+  },
+  "R3": {
+    "path": "docs/platform-refactor/history/r3-verification-20261202.md",
+    "lines": [
+      18,
+      20
+    ],
+    "claim": "cache204、bounded30、plus27、control45与成本25项主体；tracker/投影/模板顺序逐项审阅；O2/O7/O8",
+    "sha256": "7354a595b776ab1bbd95ccbc71cd3f16f11b613d9a45e602eb2e2923f4005320"
+  },
+  "R4": {
+    "path": "docs/platform-refactor/history/r4-verification-20261202.md",
+    "lines": [
+      20,
+      22
+    ],
+    "claim": "响应adapter/SSE原oracle、517函数2758assert保持及CPU同输出；失败和资源范围原文保留",
+    "sha256": "c511d69e423c49e632c0e3b616902db269a4916257f1ac3c9d5099729a56e48f"
+  },
+  "R5": {
+    "path": "docs/platform-refactor/history/r5-verification-20261203.md",
+    "lines": [
+      5,
+      7,
+      21
+    ],
+    "claim": "真实请求trait/usage四端口31方法；1386旧测试保留、S8 603函数token保持；54保护资产",
+    "sha256": "80bd75a6d70915a9509a8e63d690425b41e3149acbab7e0160445af19d17055d"
+  },
+  "R6": {
+    "path": "docs/platform-refactor/history/r6-verification-20261203.md",
+    "lines": [
+      5,
+      7,
+      21,
+      31,
+      39
+    ],
+    "claim": "SQL平台权威/历史JSON物化、合成R5完整18表两迁移、HTTP10项；非生产副本",
+    "sha256": "f94f00e81878aee83dddc0fb3b449c9646e5a4a78c399132788d776ad4c3b405"
+  },
+  "R7": {
+    "path": "docs/platform-refactor/history/r7-verification-20261203.md",
+    "lines": [
+      58,
+      70,
+      72
+    ],
+    "claim": "平台桶/队列lease/signal与431旧tests2310assert；质量19region25967B和Lua/keys保护",
+    "sha256": "02fb7d909db9371e0e5ae09848393ee5dbfc977592032a0642e6013c8a5210bc"
+  },
+  "R8": {
+    "path": "docs/platform-refactor/history/r8-verification-20261203.md",
+    "lines": [
+      22,
+      24,
+      30,
+      32
+    ],
+    "claim": "旧桥删除/实际DispatchManager；独立固定SSE fixture；419物理leaf与1408旧tests6682assert保持",
+    "sha256": "a1d517aaaeb4116e21a639a578f5422b1600e7424671c4f4e5290dc1dc985f6b"
+  },
+  "R9S1": {
+    "path": "docs/platform-refactor/history/r9-implementation-checkpoints-20261203.md",
+    "anchor": "s1-归属决策",
+    "claim": "SQL资源化原字节，不改checker规则",
+    "sha256": "869e8549b8218c85855d9b928a674524d0953ffca8a68a4f987c599d416508d9"
+  },
+  "R9S2": {
+    "path": "docs/platform-refactor/history/r9-implementation-checkpoints-20261203.md",
+    "anchor": "s2-共享认证归属",
+    "claim": "common共享认证保留、敏感头30/15集合相同",
+    "sha256": "869e8549b8218c85855d9b928a674524d0953ffca8a68a4f987c599d416508d9"
+  },
+  "R9S3": {
+    "path": "docs/platform-refactor/history/r9-implementation-checkpoints-20261203.md",
+    "anchor": "s3-最终迁移缺口与sql原空白",
+    "claim": "额度桥/死helper补漏、usage算法迁dispatch与SQL白空白保留",
+    "sha256": "869e8549b8218c85855d9b928a674524d0953ffca8a68a4f987c599d416508d9"
+  },
+  "R9S4": {
+    "path": "docs/platform-refactor/history/r9-implementation-checkpoints-20261203.md",
+    "anchor": "s4-单平台组合边界",
+    "claim": "platform_rules延期G1，不缩窄旧12组合",
+    "sha256": "869e8549b8218c85855d9b928a674524d0953ffca8a68a4f987c599d416508d9"
+  }
+}

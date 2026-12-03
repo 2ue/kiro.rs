@@ -1,0 +1,69 @@
+{
+  "tag": "claude-v1.0.19",
+  "commit": "6ed4599d6a5f862fdbd1c629693d2a0958e095b0",
+  "source_files": {
+    "Cargo.toml": {
+      "sha256": "4207c93f30ccdb31ac0226771d21d506f2683f96e9835950f27b9c872fff8f9b"
+    },
+    "src/account/mod.rs": {
+      "sha256": "cc04401f6268523592c26cfc60b9ded570b1d7948156ca4070056583441cbaba"
+    },
+    "src/admin/router.rs": {
+      "sha256": "cc709fd1b6e3dbb38bd151c0b0b7767598bd74ea863d564daa227d6dd86a8a07"
+    },
+    "src/admin/types.rs": {
+      "sha256": "0270239a632ada9afc1dec56f833cbf94f64f9de64d7fc3b74fcdcec64e25204"
+    },
+    "src/admin/management.rs": {
+      "sha256": "d4efd9b7c33635149cdbbf8a362d56e7ae8e87675d7d2021763b3b5284ebccac"
+    },
+    "src/model/config.rs": {
+      "sha256": "d86c0d7115a1e63c72ec4fb57939c65624f68a1471dec173a10eaa9553450300"
+    },
+    "src/model/routes.rs": {
+      "sha256": "932617cfb8847d0ebbd646cf2a2f1b580683da47a19bb7224472c65dc4252353"
+    },
+    "src/model/prompt_injection/mod.rs": {
+      "sha256": "45016ddb594af66fd5765c4e6c23653ee20cc351ec70970b1ffd4334b0e7284e"
+    },
+    "src/anthropic/usage.rs": {
+      "sha256": "69c50de0c0b3ead5f6aa5e6812f392f046d3f1dcc66db5ac58bf60c396447db7"
+    },
+    "src/anthropic/router.rs": {
+      "sha256": "b960c7095b18da3dc71204d9a816ee9940f1f4df90b03888becfda99398c0d7c"
+    },
+    "src/main.rs": {
+      "sha256": "7b40d068ec13c6a885ffc3f78fc6ce69d18c35aa32cf520da677f2954504fc95"
+    },
+    "src/model/runtime.rs": {
+      "sha256": "80669305c04a631b98e098aefdecf3405c28a9c9b954fd168c4b8df697dba2c1"
+    }
+  },
+  "checked_runner_config_fields": [
+    "same_pool_retry_count",
+    "retry_max_attempts",
+    "retry_status_codes",
+    "global_max_concurrent_requests",
+    "max_queued_requests",
+    "dispatch_max_wait_secs",
+    "request_timeout_secs",
+    "stream_request_timeout_secs",
+    "stream_idle_timeout_secs",
+    "stream_first_output_timeout_secs",
+    "usage_projection_uplift_percent",
+    "usage_projection_cost_floor_enabled",
+    "usage_projection_output_uplift_min_tokens",
+    "usage_projection_output_uplift_percent",
+    "quality_aware_scheduling_enabled",
+    "observability_redis",
+    "inference_upstream_max_attempts",
+    "usage_record_limit"
+  ],
+  "account_platform_field_present": false,
+  "original_s2_runner_sha256": "699349025c0a2069af1462194f70dd505831186527c00fc6a83f1ecfc3d59c8d",
+  "six_case_matrix_and_mock_copied_byte_identical": true,
+  "repo_written": false,
+  "cargo_executed": false,
+  "services_started": false,
+  "cli_tasks_executed": false
+}

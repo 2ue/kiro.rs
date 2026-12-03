@@ -25,9 +25,6 @@ use crate::accounts::{
 use crate::common::auth::{RequestApiKeyStore, request_api_key_id as stable_request_api_key_id};
 use crate::config::{AccountsConfig, Config, RequestAdmissionConfig, RequestApiKeyPolicy};
 use crate::dispatch::DispatchManager;
-use crate::gateway::key_limits::{
-    KeyLimitPeriod, limited_periods, spawn_seed_from_history, validate_key_limits,
-};
 use crate::http_client::{
     response_text_with_limit_and_body_timeout, send_with_response_header_timeout,
 };
@@ -39,6 +36,9 @@ use crate::storage::postgres::{
     PostgresStore, PostgresUsageStore, UsageCleanupJobProgress, UsageCleanupJobRow,
 };
 use crate::storage::redis::{RedisPatternDeleteStats, RedisStore};
+use crate::usage::key_limits::{
+    KeyLimitPeriod, limited_periods, spawn_seed_from_history, validate_key_limits,
+};
 use crate::{
     billing::catalog::{PricingCatalog, PricingStatus},
     gateway::admission::RequestAdmissionController,

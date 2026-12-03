@@ -485,7 +485,7 @@ impl DispatchManager {
                         error_id = %route.ctx.error_id,
                         available_pools = snapshot.available_pools,
                         eligible_pools = snapshot.eligible_pools,
-                        "account selector returned no pool despite available candidates"
+                        "account selector returned no pool despite available accounts"
                     );
                     let error_type = "account_selection_invariant";
                     let message = "Account selection was inconsistent with availability";

@@ -1,0 +1,32 @@
+[
+  {
+    "path": "src/dispatch/record.rs",
+    "bytes_same_R8": true,
+    "sha256": "2e7d52df48300a9cb623fffac51bde65978abfe543515d10cc694b80575bca72"
+  },
+  {
+    "path": "src/gateway/rejection.rs",
+    "bytes_same_R8": true,
+    "sha256": "f631254ec10b58fdc199eb30449209f1e2700bf8f64a4de2b608f02af84a043a"
+  },
+  {
+    "path": "src/storage/account_events.rs",
+    "bytes_same_R8": true,
+    "sha256": "4ca0db33dcdfe9487ffffea1916259184eaed9dda3b7ed05a9eeb857385536e4"
+  },
+  {
+    "path": "src/app/shutdown.rs",
+    "bytes_same_R8": true,
+    "sha256": "e790ad02d8aedb07065cff158d1760745a868ecc614f379f856be2e131bb22c2"
+  },
+  {
+    "path": "Cargo.lock",
+    "bytes_same_R8": true,
+    "sha256": "bc8fb12c88873ddcb766f3391454b968b2c75fcac16ef533a9b9ac16e2d7471f"
+  },
+  {
+    "path": "Cargo.toml",
+    "bytes_same_R8": true,
+    "sha256": "f69bc6789b90ce502a4875cc26d8f017705e6fe36f0198195c683e59f718f5bb"
+  }
+]

@@ -1,7 +1,7 @@
 //! PostgreSQL 存储（原 `storage/postgres.rs`，按 docs/platform-refactor/03-模块设计.md 第 10 节拆分）。
 
 use crate::common::contracts::platform::Platform;
-use crate::common::upstream_usage::RawUsageSource;
+use crate::common::contracts::upstream_usage::RawUsageSource;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 

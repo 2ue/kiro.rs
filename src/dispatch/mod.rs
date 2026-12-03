@@ -18,9 +18,9 @@ use crate::models::support::{
 use crate::models::support::{account_model_filter_allows, normalize_account_support_candidates};
 
 use crate::common::contracts::platform::Platform;
+use crate::common::contracts::upstream_usage::ObservedUpstreamUsage as UpstreamUsage;
 #[cfg(test)]
-use crate::common::upstream_usage::RawUsageSource;
-use crate::common::upstream_usage::UpstreamUsage;
+use crate::common::contracts::upstream_usage::RawUsageSource;
 #[cfg(test)]
 use crate::platform::claude::upstream::test_support::{
     CLAUDE_CODE_MIMIC_BETA_HEADER, sanitize_anthropic_body_for_beta_header,

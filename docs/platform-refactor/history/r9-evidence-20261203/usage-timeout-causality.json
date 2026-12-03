@@ -1,0 +1,201 @@
+{
+  "conclusion": "未找到R9在usage writer/SQL/PG pool/配置持久化中新增的具体批写回归机制；可排除SQL资源外置改变热插入文本/次数、锁顺序或启动DDL内容。现有证据不能确定timeout根因，也不能证明R9所有间接性能影响为零。",
+  "R8_baseline": "7f7a712d",
+  "R6_platform_origin": "3df1cdca",
+  "unchanged_whole_files": 18,
+  "additional_unchanged_files": 6,
+  "exact_pool_lock_insert_bodies": 11,
+  "schema_expansion_exact": true,
+  "platform_origins": [
+    {
+      "path": "src/storage/postgres/usage_write.rs",
+      "changed_R5_to_R6": true,
+      "R6_equals_R8_equals_current": true,
+      "R6_sha256": "83c6bfd40be037649769feadd9e43d10cd50d6dbdb43a640743e6aec77396f53"
+    },
+    {
+      "path": "src/usage/record.rs",
+      "changed_R5_to_R6": true,
+      "R6_equals_R8_equals_current": true,
+      "R6_sha256": "c72c5b80405a9d7bbd0a24c60b96e3610fe78daac4f9551eb6e49f3ffc7b1ad5"
+    },
+    {
+      "path": "src/storage/postgres/schema.rs",
+      "R6_equals_R8": true,
+      "R6_equals_current_after_resource_expansion": true,
+      "R6_sha256": "921176c3c0be6eb68367d3ca013658ed126cb6d179da78ef593a18d98afcb383"
+    }
+  ],
+  "quick_timeout_batches": 18,
+  "quick_final_abandoned_record_sum": 1133,
+  "slow_client_statements": [
+    {
+      "line": 12253,
+      "at": "2026-12-03T07:34:29.927018Z",
+      "summary": "SELECT id, platform, data …",
+      "elapsed_secs": 1.015971209
+    },
+    {
+      "line": 12260,
+      "at": "2026-12-03T07:34:32.718266Z",
+      "summary": "INSERT INTO usage_records ( …",
+      "elapsed_secs": 1.142224875
+    },
+    {
+      "line": 12775,
+      "at": "2026-12-03T07:43:30.566971Z",
+      "summary": "SELECT now() = statement_timestamp()",
+      "elapsed_secs": 1.144324708
+    },
+    {
+      "line": 12776,
+      "at": "2026-12-03T07:43:30.568959Z",
+      "summary": "INSERT INTO usage_records ( …",
+      "elapsed_secs": 1.3862455
+    },
+    {
+      "line": 12777,
+      "at": "2026-12-03T07:43:30.657833Z",
+      "summary": "SELECT now() = statement_timestamp()",
+      "elapsed_secs": 1.2260024999999999
+    }
+  ],
+  "successful_slow_batch_samples": {
+    "count": 1033,
+    "min_ms": 250,
+    "max_ms": 4986,
+    "p95_sample_ms": 2844,
+    "not_all_batches": "仅原>=250/500ms日志集合，非所有批次时延分布"
+  },
+  "late_existing_quick_defaults": {
+    "quick": {
+      "samples": 7,
+      "first_at": "2026-12-03T07:55:38.159150+00:00",
+      "last_at": "2026-12-03T07:56:08.493284+00:00",
+      "max_accepted_minus_finished": 4160,
+      "max_dropped": 59832,
+      "last_writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 5000,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 914,
+        "writerAccepted": 41718,
+        "writerFinished": 38472,
+        "backpressuredPersistRecords": 58699,
+        "droppedPersistRecords": 59832,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0
+      },
+      "last_accepted_minus_finished": 3246,
+      "last_ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 0,
+          "dispatchedTotal": 46843,
+          "dispatchRatePerSec": 0.0,
+          "secsSinceLastDispatch": 11.451793292,
+          "progressing": true
+        },
+        "runtimeLagMs": 4,
+        "lastRedisRuntimeEventAtMs": 1796284390070,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "interpretation": "只读既有晚采样；最后采样不保证恰为client退出或shutdown，accepted_finished为终结计数含放弃，不证明成功落盘。"
+    },
+    "defaults": {
+      "samples": 150,
+      "first_at": "2026-12-03T07:56:23.710525+00:00",
+      "last_at": "2026-12-03T08:09:00.050160+00:00",
+      "max_accepted_minus_finished": 4160,
+      "max_dropped": 3618,
+      "last_writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 5000,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 489,
+        "writerAccepted": 21681,
+        "writerFinished": 18010,
+        "backpressuredPersistRecords": 3426,
+        "droppedPersistRecords": 3618,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0
+      },
+      "last_accepted_minus_finished": 3671,
+      "last_ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 0,
+          "dispatchedTotal": 25496,
+          "dispatchRatePerSec": 0.0,
+          "secsSinceLastDispatch": 5.079547334,
+          "progressing": true
+        },
+        "runtimeLagMs": 11,
+        "lastRedisRuntimeEventAtMs": 1796284583360,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "interpretation": "只读既有晚采样；最后采样不保证恰为client退出或shutdown，accepted_finished为终结计数含放弃，不证明成功落盘。"
+    }
+  },
+  "S3_drift": [],
+  "next_smallest_evidence": [
+    {
+      "priority": 1,
+      "required": "同一5s timeout窗口的usage task阶段时间：begin/pool acquire、共享cleanup锁、record锁、旧行SELECT、每条upsert、rollup apply、COMMIT；对应pool size/idle/waiters和PG backend PID。",
+      "resolves": "区分客户端池等待、BEGIN/rollback回收、锁等待、逐条插入/rollup、COMMIT确认与异步调度。",
+      "current_gap": "现有record_batch仅成功后总耗时日志，失败是整future外层timeout，无失败停在哪一步。",
+      "execution": "这里只列下一最小证据，不在本任务加instrument/运行实验。"
+    },
+    {
+      "priority": 2,
+      "required": "超时发生当时同backend的pg_stat_activity wait_event/pg_locks/blocking PID和服务器statement duration/COMMIT记录，与客户端monotonic trace对应。",
+      "resolves": "确认或排除具体PG等待；单点idle快照不能追溯早先窗口。",
+      "current_gap": "07:27:46 PG13idle与07:24:55 timeout不同时。"
+    },
+    {
+      "priority": 3,
+      "required": "如果要判R9性能回归：相同冻结R8/R9普通binary、同输入字节/到达率/账号/数据库初始快照与pool settings，串行运行同最小case，比较按阶段时延及record负载；保完整失败。",
+      "resolves": "源码等同不保证不同记录/运行调度造成的间接工作量相同；历史R4/R7数字不是受控A/B。",
+      "execution": "必须另立受控复现，当前任务未启动，也不需为R9收口盲重跑。"
+    }
+  ],
+  "no_HTTP_SQL_Docker_Cargo_tests_services_or_production_edits": true
+}

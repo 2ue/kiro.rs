@@ -83,8 +83,7 @@ impl CacheUsage {
 use serde_json::Value;
 
 use crate::common::contracts::upstream_usage::{
-    CommitKind, NormalizedUsageValue, ObservedUpstreamUsage, UsagePatch, UsageSlot, UsageSlotValue,
-    UsageSlots,
+    CommitKind, NormalizedUsageValue, UsagePatch, UsageSlot, UsageSlotValue, UsageSlots,
 };
 use crate::platform::usage::UsageCodec;
 
@@ -112,50 +111,6 @@ pub(crate) fn read_usage_patch(value: &serde_json::Value) -> UsagePatch {
         total,
         short,
         long,
-    }
-}
-
-impl ObservedUpstreamUsage {
-    pub(crate) fn observe(&mut self, value: &serde_json::Value) {
-        self.apply_patch(CLAUDE_USAGE_CODEC.read_raw_patch(value));
-    }
-
-    pub(crate) fn observe_response(&mut self, value: &Value) {
-        for path in [
-            "/usage",
-            "/message/usage",
-            "/delta/usage",
-            "/data/usage",
-            "/response/usage",
-        ] {
-            if let Some(usage) = value.pointer(path) {
-                let mut candidate = Self::default();
-                candidate.observe(usage);
-                if candidate.usage.is_some() {
-                    self.observe(usage);
-                    return;
-                }
-            }
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn observe_sse(&mut self, event: &[u8]) {
-        if !event.windows(7).any(|part| part == b"\"usage\"") {
-            return;
-        }
-        let Ok(text) = std::str::from_utf8(event) else {
-            return;
-        };
-        let data = text
-            .lines()
-            .filter_map(|line| line.strip_prefix("data:"))
-            .map(|line| line.strip_prefix(' ').unwrap_or(line))
-            .collect::<Vec<_>>()
-            .join("\n");
-        if let Ok(value) = serde_json::from_str::<Value>(&data) {
-            self.observe_response(&value);
-        }
     }
 }
 
@@ -574,6 +529,10 @@ impl UsageCodec for ClaudeUsageCodec {
         select_non_stream_usage_candidate(value)
     }
 
+    fn body_usage_mut<'a>(&self, value: &'a mut Value) -> Option<&'a mut Value> {
+        value.get_mut("usage")
+    }
+
     fn write_body_usage(
         &self,
         value: &mut Value,
@@ -584,6 +543,17 @@ impl UsageCodec for ClaudeUsageCodec {
             value,
             anthropic_usage_value_for_body(usage, include_cache_creation_breakdown),
         )
+    }
+
+    fn write_candidate_body_usage(
+        &self,
+        value: &mut Value,
+        source_pointer: &str,
+        usage: CacheUsage,
+        include_cache_creation_breakdown: bool,
+    ) -> bool {
+        source_pointer != "/usage"
+            && self.write_body_usage(value, usage, include_cache_creation_breakdown)
     }
 
     fn is_non_stream_response(&self, value: &Value) -> bool {
@@ -610,8 +580,32 @@ impl UsageCodec for ClaudeUsageCodec {
         read_usage_patch(value)
     }
 
-    fn observe_raw(&self, observed: &mut ObservedUpstreamUsage, value: &Value) {
-        observed.observe_response(value);
+    fn read_raw_response_patch(&self, value: &Value) -> UsagePatch {
+        for path in [
+            "/usage",
+            "/message/usage",
+            "/delta/usage",
+            "/data/usage",
+            "/response/usage",
+        ] {
+            if let Some(usage) = value.pointer(path) {
+                let patch = self.read_raw_patch(usage);
+                if [
+                    patch.input,
+                    patch.output,
+                    patch.read,
+                    patch.total,
+                    patch.short,
+                    patch.long,
+                ]
+                .iter()
+                .any(Option::is_some)
+                {
+                    return patch;
+                }
+            }
+        }
+        UsagePatch::default()
     }
 
     fn normalize(&self, value: &mut Value) -> NormalizedUsageValue {
@@ -654,30 +648,5 @@ mod codec_tests {
         assert_eq!(slots.values[1].slot, UsageSlot::Delta);
         assert_eq!(slots.values[1].commit, CommitKind::Commit);
         assert_eq!(slots.values[1].usage.unwrap().input_tokens, 11);
-    }
-
-    #[test]
-    fn observed_patch_distinguishes_explicit_zero_from_absent_and_invalid_fields() {
-        let mut observed = ObservedUpstreamUsage::default();
-        observed.apply_patch(CLAUDE_USAGE_CODEC.read_raw_patch(&json!({
-            "input_tokens": 10,
-            "output_tokens": 4,
-            "cache_creation_input_tokens": 9,
-            "cache_creation": {"ephemeral_5m_input_tokens": 3, "ephemeral_1h_input_tokens": 6},
-        })));
-        observed.apply_patch(CLAUDE_USAGE_CODEC.read_raw_patch(&json!({
-            "input_tokens": 0,
-            "output_tokens": null,
-            "cache_read_input_tokens": -1,
-            "cache_creation_input_tokens": 2,
-        })));
-        let usage = observed.snapshot().unwrap();
-        assert_eq!(usage.input_tokens, 0);
-        assert_eq!(usage.output_tokens, 4);
-        assert_eq!(usage.cache_read_input_tokens, 0);
-        assert_eq!(usage.cache_creation_input_tokens, 2);
-        assert_eq!(usage.cache_creation_5m_input_tokens, 0);
-        assert_eq!(usage.cache_creation_1h_input_tokens, 0);
-        assert_eq!(usage.total_input_tokens, 2);
     }
 }

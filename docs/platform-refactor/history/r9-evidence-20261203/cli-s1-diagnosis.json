@@ -1,0 +1,27 @@
+{
+  "original_report": "/tmp/platform-refactor-r9-cli-evidence-n_fqk74i/report.json",
+  "original_report_preserved": true,
+  "cases": 0,
+  "actual_applied_policy_present": true,
+  "stage_conclusion": "Account creation and runtime PUT/GET succeeded; subsequent routes GET/PUT precedes owned_cc_route assignment.",
+  "evidence": [
+    "Original report contains applied_accounts_policy and no owned_cc_route.",
+    "Original proxy log tail has 持久化运行时配置到 PgSQL elapsed_ms=5001.",
+    "src/config/runtime.rs block_on_runtime_pgsql enforces a 5-second timeout.",
+    "src/admin/management.rs update_routes_inner maps runtime.update errors through invalid into InvalidCredential HTTP400."
+  ],
+  "limit": "Original HTTP400 response body/path was not saved; timeout explanation is strongly supported, not a recovered response body.",
+  "payload_changed": false,
+  "added_retry": false,
+  "production_changed": false,
+  "current_ports_readonly_check": {
+    "19391_lsof_LISTEN_exit": 1,
+    "39191_lsof_LISTEN_exit": 1,
+    "stdout_bytes": 0,
+    "stderr_bytes": 0,
+    "interpretation": "No current listeners; original bind false may reflect TIME_WAIT and is preserved as originally reported."
+  },
+  "servers_started_during_fix": false,
+  "cli_tasks_executed_during_fix": false,
+  "cargo_executed_during_fix": false
+}

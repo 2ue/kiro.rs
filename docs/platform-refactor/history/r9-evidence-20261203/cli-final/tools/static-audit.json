@@ -1,0 +1,28 @@
+{
+  "scope": "a13_v3_exact_case_usage_association_static_validation",
+  "verdict_ast_equal": true,
+  "inspect_output_ast_equal": true,
+  "run_case_before_return_ast_equal": true,
+  "failover_single_record_assertion_bytes_equal": true,
+  "mock_bytes_equal": true,
+  "v2_manifest_files_unchanged": true,
+  "exact_id_query": true,
+  "complete_capture_request_set_required": true,
+  "source_evidence_sha256": "127b247e9bfaf5035fc4af4afe6728b63f74b3fb1dac978ebcd7abf6ee974617",
+  "original_reports_changed": false,
+  "python_ast": "PASS",
+  "python_help": "PASS",
+  "node_syntax": "PASS",
+  "selfcheck": {
+    "scope": "pure function fixtures only; no server or Claude tasks",
+    "original_checks": 17,
+    "parser_and_boundary_checks": 61,
+    "pass": true
+  },
+  "runtime_status": "NOT_RUN",
+  "repo_written": false,
+  "cargo_executed": false,
+  "services_started": false,
+  "cli_tasks_executed": false,
+  "database_commands_executed": false
+}

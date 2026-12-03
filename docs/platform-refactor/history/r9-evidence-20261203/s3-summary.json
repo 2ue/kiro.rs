@@ -1,0 +1,88 @@
+{
+  "result": "PASS STATIC S3; dynamic verification remains parent-owned",
+  "base_old_test_assets": "7f7a712d",
+  "delta": "S2→S3",
+  "changed_files": 12,
+  "freeze_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+  "freeze_files": 260,
+  "freeze_scope_complete": true,
+  "final_freeze_drift": [],
+  "all_S2_tests_in_changed_files_exact": true,
+  "all_S2_assertions_in_changed_files_exact": true,
+  "old_test_count": {
+    "old": 1408,
+    "current": 1408,
+    "matched": 1408
+  },
+  "test_assertions": 6704,
+  "all_source_assertions": {
+    "old": 6832,
+    "current": 6832,
+    "missing_old_without_semantic_normalization": []
+  },
+  "missing_old_tests": [],
+  "changed_old_assertions": [],
+  "changed_old_attrs": [],
+  "changed_old_ignore": [],
+  "protected_assets": {
+    "count": 58,
+    "bytes_same": true
+  },
+  "fixture171": {
+    "path": "src/common/fixtures/upstream-usage-171.json",
+    "bytes": 81569,
+    "sha256": "da96d6b9ca4968e35dd5edc87daba52b28ac81b7c12f99252ed69ddc4520d92e",
+    "bytes_same": true,
+    "samples": 171
+  },
+  "flow_exact_delegation_pass": true,
+  "debug_exact_delegation_pass": true,
+  "preview_path_exact_pass": true,
+  "scenario_path_exact_pass": true,
+  "known_protocol_tail_closures": {
+    "standard_ping_uses_adapter_hook": true,
+    "early_ping_uses_exact_name_method": true,
+    "candidate_usage_write_uses_codec": true,
+    "fallback_top_usage_uses_codec": true,
+    "both_debug_payload_readers_use_trait": true,
+    "debug_header_context_uses_trait": true,
+    "preview_generate_uses_actual_routes": true,
+    "scenario_generate_uses_actual_routes": true
+  },
+  "expanded_scan_scope": {
+    "files": 119,
+    "production_files": 102,
+    "remaining_categorized_hits": 219,
+    "unclosed_known_hits": []
+  },
+  "enforce": [
+    {
+      "command": [
+        "node",
+        "scripts/ci/check-module-deps.mjs",
+        "--enforce"
+      ],
+      "exit_code": 0,
+      "stdout": "Module dependency check: 0 violations.\n",
+      "stderr": ""
+    },
+    {
+      "command": [
+        "node",
+        "scripts/ci/check-protocol-literals.mjs",
+        "--enforce"
+      ],
+      "exit_code": 0,
+      "stdout": "Protocol literal check: 0 violations.\n",
+      "stderr": ""
+    }
+  ],
+  "additional_ci_changes": [
+    {
+      "path": "scripts/ci/clippy-baseline.json",
+      "bytes_same": false,
+      "sha256": "ae9782e85f6cc851828f38d1a10345f56b7fd2eb90cd0e38b0500ec4f6deda80"
+    }
+  ],
+  "no_cargo_no_tests_no_db_no_repo_write": true
+}

@@ -1,0 +1,486 @@
+{
+  "schema_entire_tokens_same_after_full_resource_expansion": true,
+  "normalization": "Rust tokens excluding whitespace/comments and optional trailing comma immediately before closing delimiter; raw string content is retained intact",
+  "function_checks": [
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "required_postgres_schema_missing_columns",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "verify_required_schema_compatibility",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "usage_cleanup_batch_size_constraint_is_current",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "migrate_with_options",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "compress_usage_rollups_to_hour_buckets",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "create_usage_indexes_concurrently",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "backfill_usage_legacy_cost_fields",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "execute_sql_statements",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "usage_index_exists",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "relation_size_bytes",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "ensure_usage_indexes_if_startup_safe",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "backfill_usage_overview_totals_in_tx",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "mark_usage_overview_totals_backfilled",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "usage_rollups_exceed_live_records",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "rebuild_refused_after_retention",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "backfill_usage_overview_totals_if_startup_safe",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "usage_rollup_hour_compression_applied",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "run_usage_exclusive_versioned_migration",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "run_versioned_migration_in_tx",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "execute_sql_statements_in_tx",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "record",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "store",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "platform_requests",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "legacy_record",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "platform_column_migration_preserves_legacy_rows_json_and_rejects_unknown_accounts",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "function": "legacy_platform_rollups_do_not_subtract_new_rows_during_update_reset_or_cleanup",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "create_cleanup_job",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "latest_cleanup_job",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "cleanup_job",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "recoverable_cleanup_job",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "claim_cleanup_job",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "update_cleanup_job_progress",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "renew_cleanup_job_lease",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "request_cleanup_cancel",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "requeue_cleanup_job",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "preview_soft_delete_cleanup",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "preview_hard_delete_cleanup",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "advance_soft_delete_cleanup_watermark",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "soft_delete_cleanup_watermark",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "soft_delete_cleanup_batch",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "soft_delete_cleanup_batch_preserving_summary",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "soft_delete_cleanup_batch_with_summary",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "soft_delete_cleanup_has_remaining",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "hard_delete_cleanup_batch",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "hard_delete_cleanup_batch_preserving_summary",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "hard_delete_cleanup_batch_with_summary",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "hard_delete_cleanup_has_remaining",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "backfill_usage_overview_totals",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "delete_expired_usage_records",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "delete_stale_conversation_rollups",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "cleanup_preview_from_row",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "usage_cleanup_commit_lock_id",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "usage_record_commit_lock_id",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "acquire_usage_record_commit_guards",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "acquire_usage_cleanup_commit_guard",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "try_acquire_usage_cleanup_commit_guard",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "is_postgres_cleanup_retryable_timeout_error",
+      "body_tokens_identical_after_full_resource_expansion": true,
+      "permitted_decoder_replacement": false
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "function": "usage_cleanup_job_from_row",
+      "body_tokens_identical_after_full_resource_expansion": false,
+      "permitted_decoder_replacement": true
+    }
+  ],
+  "unexpected_function_body_change": [],
+  "all_remaining_cleanup_raw_sql_literals_exact_multiset_same": true,
+  "all_sql_resource_bytes_same": true,
+  "resource_checks": [
+    {
+      "owner": "SCHEMA_SQL",
+      "path": "src/storage/postgres/sql/schema.sql",
+      "bytes_same": true,
+      "sha256_same": true
+    },
+    {
+      "owner": "create_cleanup_job",
+      "path": "src/storage/postgres/sql/usage_cleanup/create_cleanup_job.sql",
+      "bytes_same": true,
+      "sha256_same": true
+    },
+    {
+      "owner": "latest_cleanup_job",
+      "path": "src/storage/postgres/sql/usage_cleanup/latest_cleanup_job.sql",
+      "bytes_same": true,
+      "sha256_same": true
+    },
+    {
+      "owner": "cleanup_job",
+      "path": "src/storage/postgres/sql/usage_cleanup/cleanup_job.sql",
+      "bytes_same": true,
+      "sha256_same": true
+    },
+    {
+      "owner": "recoverable_cleanup_job",
+      "path": "src/storage/postgres/sql/usage_cleanup/recoverable_cleanup_job.sql",
+      "bytes_same": true,
+      "sha256_same": true
+    },
+    {
+      "owner": "claim_cleanup_job",
+      "path": "src/storage/postgres/sql/usage_cleanup/claim_cleanup_job.sql",
+      "bytes_same": true,
+      "sha256_same": true
+    },
+    {
+      "owner": "update_cleanup_job_progress",
+      "path": "src/storage/postgres/sql/usage_cleanup/update_cleanup_job_progress.sql",
+      "bytes_same": true,
+      "sha256_same": true
+    },
+    {
+      "owner": "renew_cleanup_job_lease",
+      "path": "src/storage/postgres/sql/usage_cleanup/renew_cleanup_job_lease.sql",
+      "bytes_same": true,
+      "sha256_same": true
+    },
+    {
+      "owner": "request_cleanup_cancel",
+      "path": "src/storage/postgres/sql/usage_cleanup/request_cleanup_cancel.sql",
+      "bytes_same": true,
+      "sha256_same": true
+    },
+    {
+      "owner": "requeue_cleanup_job",
+      "path": "src/storage/postgres/sql/usage_cleanup/requeue_cleanup_job.sql",
+      "bytes_same": true,
+      "sha256_same": true
+    }
+  ],
+  "schema_sha256": "a7cf8180d0f6ed2c0162ff6745cae0055ea02bb531af09ff00bda7a0145164a8",
+  "raw_row_field_types": {
+    "job_id": "String",
+    "mode": "String",
+    "include_summary": "bool",
+    "cutoff_at": "DateTime<Utc>",
+    "batch_size": "i32",
+    "max_batches": "i32",
+    "max_rows": "Option<i64>",
+    "pause_ms_between_batches": "i64",
+    "status": "String",
+    "phase": "String",
+    "matched_rows": "Option<i64>",
+    "remaining_rows": "Option<i64>",
+    "processed_rows": "i64",
+    "last_batch_rows": "i64",
+    "batches": "i32",
+    "cancel_requested": "bool",
+    "stop_reason": "Option<String>",
+    "last_error": "Option<String>",
+    "redis_deleted_keys": "i64",
+    "redis_delete_commands": "i64",
+    "redis_max_command_keys": "i32",
+    "redis_scan_passes": "i32",
+    "redis_used_del_fallback": "bool",
+    "redis_pass_limit_reached": "bool",
+    "started_at": "DateTime<Utc>",
+    "updated_at": "DateTime<Utc>",
+    "finished_at": "Option<DateTime<Utc>>",
+    "lease_until": "Option<DateTime<Utc>>"
+  },
+  "raw_row_field_order_matches_old_try_get_order": true,
+  "domain_conversion_expressions": {
+    "batch_size": "row.batch_size.max(0) as usize",
+    "max_batches": "row.max_batches.max(0) as usize",
+    "batches": "row.batches.max(0) as usize",
+    "redis_max_command_keys": "row.redis_max_command_keys.max(0) as usize",
+    "redis_scan_passes": "row.redis_scan_passes.max(0) as usize",
+    "max_rows": "row.max_rows.map(|value| value.max(0) as u64)",
+    "matched_rows": "row.matched_rows.map(|value| value.max(0) as u64)",
+    "remaining_rows": "row.remaining_rows.map(|value| value.max(0) as u64)",
+    "pause_ms_between_batches": "row.pause_ms_between_batches.max(0) as u64",
+    "processed_rows": "row.processed_rows.max(0) as u64",
+    "last_batch_rows": "row.last_batch_rows.max(0) as u64",
+    "redis_deleted_keys": "(row.redis_deleted_keys.max(0) as u64) as usize",
+    "redis_delete_commands": "(row.redis_delete_commands.max(0) as u64) as usize",
+    "job_id": "row.job_id",
+    "mode": "row.mode",
+    "include_summary": "row.include_summary",
+    "cutoff_at": "row.cutoff_at",
+    "status": "row.status",
+    "phase": "row.phase",
+    "cancel_requested": "row.cancel_requested",
+    "stop_reason": "row.stop_reason",
+    "last_error": "row.last_error",
+    "redis_used_del_fallback": "row.redis_used_del_fallback",
+    "redis_pass_limit_reached": "row.redis_pass_limit_reached",
+    "started_at": "row.started_at",
+    "updated_at": "row.updated_at",
+    "finished_at": "row.finished_at",
+    "lease_until": "row.lease_until"
+  },
+  "no_sql_rename_or_string_splitting": true,
+  "query_and_bind_callers_unchanged": true,
+  "decoder_signature_unchanged": true,
+  "conversion_boundary": "SQL i32/i64/nullable columns decoded by derive, then exact old max(0)/Option map/as usize conversions; no extra validation or default",
+  "tests_run": false
+}

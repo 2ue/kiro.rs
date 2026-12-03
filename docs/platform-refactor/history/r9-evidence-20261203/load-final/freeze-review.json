@@ -1,0 +1,852 @@
+{
+  "source_now": {
+    "captured_at_utc": "2026-12-03T15:04:46.323423+00:00",
+    "files": 260,
+    "counts": {
+      "src-rs": 249,
+      "sql": 10,
+      "tests-rs": 1
+    },
+    "freeze_path": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+    "freeze_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+    "expected_freeze_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+    "drift": [],
+    "unexpected_source_files": [],
+    "ok": true
+  },
+  "frozen_inputs_now": [
+    {
+      "path": "/tmp/platform-refactor-r9-load-prep/start-env.sh",
+      "expected_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+      "actual_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+      "ok": true
+    },
+    {
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh",
+      "expected_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+      "actual_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+      "ok": true
+    },
+    {
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/isolated-instance.sh",
+      "expected_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+      "actual_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+      "ok": true
+    },
+    {
+      "path": "/tmp/platform-refactor-r9-load-batch-candidate/run-batch.py",
+      "expected_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+      "actual_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+      "ok": true
+    },
+    {
+      "path": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+      "expected_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+      "actual_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+      "ok": true
+    }
+  ],
+  "binary_now": {
+    "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+    "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+    "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+    "ok": true
+  },
+  "recorded_mode_checks": [
+    {
+      "mode": "quick",
+      "source_before": {
+        "at": "2026-12-03T07:21:29.599800+00:00",
+        "freeze": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+        "files": 260,
+        "drift": [],
+        "unexpected_source_files": [],
+        "ok": true
+      },
+      "source_after": {
+        "at": "2026-12-03T07:56:17.177660+00:00",
+        "freeze": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+        "files": 260,
+        "drift": [],
+        "unexpected_source_files": [],
+        "ok": true
+      },
+      "inputs_before": {
+        "at": "2026-12-03T07:21:29.600059+00:00",
+        "checks": [
+          {
+            "path": "/tmp/platform-refactor-r9-load-prep/start-env.sh",
+            "expected_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "actual_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh",
+            "expected_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "actual_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/isolated-instance.sh",
+            "expected_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "actual_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-load-batch-candidate/run-batch.py",
+            "expected_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "actual_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+            "expected_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "actual_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "inputs_after": {
+        "at": "2026-12-03T07:56:17.180783+00:00",
+        "checks": [
+          {
+            "path": "/tmp/platform-refactor-r9-load-prep/start-env.sh",
+            "expected_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "actual_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh",
+            "expected_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "actual_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/isolated-instance.sh",
+            "expected_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "actual_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-load-batch-candidate/run-batch.py",
+            "expected_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "actual_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+            "expected_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "actual_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "cleanup_before": {
+        "at": "2026-12-03T07:21:30.171916+00:00",
+        "checks": [
+          {
+            "name": "port_19381_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:19381",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "port_39181_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:39181",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "isolated_database_absent",
+            "database": "claude_pool_r9_load_20261203_072129_quick_85354",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-pg",
+              "psql",
+              "-U",
+              "claude_pool",
+              "-d",
+              "postgres",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-Atqc",
+              "SELECT 1 FROM pg_database WHERE datname = 'claude_pool_r9_load_20261203_072129_quick_85354'"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "redis_db_13_empty",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-redis",
+              "redis-cli",
+              "-n",
+              "13",
+              "--raw",
+              "DBSIZE"
+            ],
+            "exit_code": 0,
+            "stdout": "0",
+            "stderr": ""
+          },
+          {
+            "name": "instance_directory_absent",
+            "path": "/tmp/platform-refactor-r9-load-instance-20261203_072129_quick_85354",
+            "ok": true
+          },
+          {
+            "name": "candidate_binary_sha256_unchanged",
+            "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+            "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "error": null,
+            "ok": true
+          }
+        ],
+        "count": 6,
+        "ok": true
+      },
+      "cleanup_after": {
+        "at": "2026-12-03T07:56:17.063511+00:00",
+        "checks": [
+          {
+            "name": "port_19381_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:19381",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "port_39181_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:39181",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "isolated_database_absent",
+            "database": "claude_pool_r9_load_20261203_072129_quick_85354",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-pg",
+              "psql",
+              "-U",
+              "claude_pool",
+              "-d",
+              "postgres",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-Atqc",
+              "SELECT 1 FROM pg_database WHERE datname = 'claude_pool_r9_load_20261203_072129_quick_85354'"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "redis_db_13_empty",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-redis",
+              "redis-cli",
+              "-n",
+              "13",
+              "--raw",
+              "DBSIZE"
+            ],
+            "exit_code": 0,
+            "stdout": "0",
+            "stderr": ""
+          },
+          {
+            "name": "instance_directory_absent",
+            "path": "/tmp/platform-refactor-r9-load-instance-20261203_072129_quick_85354",
+            "ok": true
+          },
+          {
+            "name": "candidate_binary_sha256_unchanged",
+            "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+            "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "error": null,
+            "ok": true
+          }
+        ],
+        "count": 6,
+        "ok": true
+      }
+    },
+    {
+      "mode": "defaults",
+      "source_before": {
+        "at": "2026-12-03T07:56:17.214416+00:00",
+        "freeze": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+        "files": 260,
+        "drift": [],
+        "unexpected_source_files": [],
+        "ok": true
+      },
+      "source_after": {
+        "at": "2026-12-03T08:09:10.705227+00:00",
+        "freeze": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+        "files": 260,
+        "drift": [],
+        "unexpected_source_files": [],
+        "ok": true
+      },
+      "inputs_before": {
+        "at": "2026-12-03T07:56:17.216693+00:00",
+        "checks": [
+          {
+            "path": "/tmp/platform-refactor-r9-load-prep/start-env.sh",
+            "expected_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "actual_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh",
+            "expected_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "actual_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/isolated-instance.sh",
+            "expected_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "actual_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-load-batch-candidate/run-batch.py",
+            "expected_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "actual_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+            "expected_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "actual_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "inputs_after": {
+        "at": "2026-12-03T08:09:10.707422+00:00",
+        "checks": [
+          {
+            "path": "/tmp/platform-refactor-r9-load-prep/start-env.sh",
+            "expected_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "actual_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh",
+            "expected_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "actual_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/isolated-instance.sh",
+            "expected_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "actual_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-load-batch-candidate/run-batch.py",
+            "expected_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "actual_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+            "expected_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "actual_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "cleanup_before": {
+        "at": "2026-12-03T07:56:17.997466+00:00",
+        "checks": [
+          {
+            "name": "port_19381_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:19381",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "port_39181_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:39181",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "isolated_database_absent",
+            "database": "claude_pool_r9_load_20261203_075617_defaults_52326",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-pg",
+              "psql",
+              "-U",
+              "claude_pool",
+              "-d",
+              "postgres",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-Atqc",
+              "SELECT 1 FROM pg_database WHERE datname = 'claude_pool_r9_load_20261203_075617_defaults_52326'"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "redis_db_13_empty",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-redis",
+              "redis-cli",
+              "-n",
+              "13",
+              "--raw",
+              "DBSIZE"
+            ],
+            "exit_code": 0,
+            "stdout": "0",
+            "stderr": ""
+          },
+          {
+            "name": "instance_directory_absent",
+            "path": "/tmp/platform-refactor-r9-load-instance-20261203_075617_defaults_52326",
+            "ok": true
+          },
+          {
+            "name": "candidate_binary_sha256_unchanged",
+            "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+            "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "error": null,
+            "ok": true
+          }
+        ],
+        "count": 6,
+        "ok": true
+      },
+      "cleanup_after": {
+        "at": "2026-12-03T08:09:10.321327+00:00",
+        "checks": [
+          {
+            "name": "port_19381_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:19381",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "port_39181_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:39181",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "isolated_database_absent",
+            "database": "claude_pool_r9_load_20261203_075617_defaults_52326",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-pg",
+              "psql",
+              "-U",
+              "claude_pool",
+              "-d",
+              "postgres",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-Atqc",
+              "SELECT 1 FROM pg_database WHERE datname = 'claude_pool_r9_load_20261203_075617_defaults_52326'"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "redis_db_13_empty",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-redis",
+              "redis-cli",
+              "-n",
+              "13",
+              "--raw",
+              "DBSIZE"
+            ],
+            "exit_code": 0,
+            "stdout": "0",
+            "stderr": ""
+          },
+          {
+            "name": "instance_directory_absent",
+            "path": "/tmp/platform-refactor-r9-load-instance-20261203_075617_defaults_52326",
+            "ok": true
+          },
+          {
+            "name": "candidate_binary_sha256_unchanged",
+            "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+            "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "error": null,
+            "ok": true
+          }
+        ],
+        "count": 6,
+        "ok": true
+      }
+    },
+    {
+      "mode": "full",
+      "source_before": {
+        "at": "2026-12-03T08:09:10.759457+00:00",
+        "freeze": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+        "files": 260,
+        "drift": [],
+        "unexpected_source_files": [],
+        "ok": true
+      },
+      "source_after": {
+        "at": "2026-12-03T10:37:35.474297+00:00",
+        "freeze": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+        "files": 260,
+        "drift": [],
+        "unexpected_source_files": [],
+        "ok": true
+      },
+      "inputs_before": {
+        "at": "2026-12-03T08:09:10.759757+00:00",
+        "checks": [
+          {
+            "path": "/tmp/platform-refactor-r9-load-prep/start-env.sh",
+            "expected_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "actual_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh",
+            "expected_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "actual_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/isolated-instance.sh",
+            "expected_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "actual_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-load-batch-candidate/run-batch.py",
+            "expected_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "actual_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+            "expected_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "actual_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "inputs_after": {
+        "at": "2026-12-03T10:37:35.476131+00:00",
+        "checks": [
+          {
+            "path": "/tmp/platform-refactor-r9-load-prep/start-env.sh",
+            "expected_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "actual_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh",
+            "expected_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "actual_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/isolated-instance.sh",
+            "expected_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "actual_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-load-batch-candidate/run-batch.py",
+            "expected_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "actual_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+            "expected_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "actual_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "cleanup_before": {
+        "at": "2026-12-03T08:09:11.504062+00:00",
+        "checks": [
+          {
+            "name": "port_19381_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:19381",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "port_39181_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:39181",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "isolated_database_absent",
+            "database": "claude_pool_r9_load_20261203_080910_full_62847",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-pg",
+              "psql",
+              "-U",
+              "claude_pool",
+              "-d",
+              "postgres",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-Atqc",
+              "SELECT 1 FROM pg_database WHERE datname = 'claude_pool_r9_load_20261203_080910_full_62847'"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "redis_db_13_empty",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-redis",
+              "redis-cli",
+              "-n",
+              "13",
+              "--raw",
+              "DBSIZE"
+            ],
+            "exit_code": 0,
+            "stdout": "0",
+            "stderr": ""
+          },
+          {
+            "name": "instance_directory_absent",
+            "path": "/tmp/platform-refactor-r9-load-instance-20261203_080910_full_62847",
+            "ok": true
+          },
+          {
+            "name": "candidate_binary_sha256_unchanged",
+            "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+            "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "error": null,
+            "ok": true
+          }
+        ],
+        "count": 6,
+        "ok": true
+      },
+      "cleanup_after": {
+        "at": "2026-12-03T10:37:35.369023+00:00",
+        "checks": [
+          {
+            "name": "port_19381_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:19381",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "port_39181_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:39181",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "isolated_database_absent",
+            "database": "claude_pool_r9_load_20261203_080910_full_62847",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-pg",
+              "psql",
+              "-U",
+              "claude_pool",
+              "-d",
+              "postgres",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-Atqc",
+              "SELECT 1 FROM pg_database WHERE datname = 'claude_pool_r9_load_20261203_080910_full_62847'"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "redis_db_13_empty",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-redis",
+              "redis-cli",
+              "-n",
+              "13",
+              "--raw",
+              "DBSIZE"
+            ],
+            "exit_code": 0,
+            "stdout": "0",
+            "stderr": ""
+          },
+          {
+            "name": "instance_directory_absent",
+            "path": "/tmp/platform-refactor-r9-load-instance-20261203_080910_full_62847",
+            "ok": true
+          },
+          {
+            "name": "candidate_binary_sha256_unchanged",
+            "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+            "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "error": null,
+            "ok": true
+          }
+        ],
+        "count": 6,
+        "ok": true
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "files": {
+    "debug-preview-boundary.patch": "d838dee4ef2bec921f7608e08de5dd551d31f04babb2c76259af7a4b3d371a0b",
+    "static-audit.json": "ed2e43dbe0c4a4fc9daa09549bcd5a8c045785640a5ca688343059211e4cf331",
+    "README.md": "7363680e5d3caec5349af326d15bfa390a48c4f8e24264d0bc62e51bdd9b62ff",
+    "build_candidate.py": "eb55f870d8aae22e5f6f9b0e136cf302bbcb1aaf877d432af5f6c33cb764da52"
+  },
+  "frozen": true,
+  "repo_written": false,
+  "cargo_executed": false,
+  "rustfmt": "PASS",
+  "git_apply_check": "PASS"
+}

@@ -1,0 +1,234 @@
+[
+  {
+    "mode": "quick",
+    "case": "heterogeneous_accounts",
+    "rss_mib_start_peak_end": [
+      35.234375,
+      83.4375,
+      34.6875
+    ],
+    "fd_start_peak_end": [
+      88,
+      113,
+      48
+    ],
+    "fd_end_by_kind": {
+      "total": 48,
+      "downstream": 1,
+      "upstream": 0,
+      "db": 17,
+      "other": 30
+    },
+    "recomputed_original_rules": {
+      "rss": true,
+      "other": true,
+      "downstream": true,
+      "upstream": true,
+      "db_class": true
+    },
+    "all_rules_pass": true
+  },
+  {
+    "mode": "defaults",
+    "case": "heterogeneous_accounts",
+    "rss_mib_start_peak_end": [
+      55.703125,
+      69.421875,
+      35.859375
+    ],
+    "fd_start_peak_end": [
+      88,
+      113,
+      72
+    ],
+    "fd_end_by_kind": {
+      "total": 72,
+      "downstream": 1,
+      "upstream": 24,
+      "db": 17,
+      "other": 30
+    },
+    "recomputed_original_rules": {
+      "rss": true,
+      "other": true,
+      "downstream": true,
+      "upstream": true,
+      "db_class": true
+    },
+    "all_rules_pass": true
+  },
+  {
+    "mode": "defaults",
+    "case": "long_streams_hold_slots",
+    "rss_mib_start_peak_end": [
+      35.859375,
+      76.390625,
+      39.453125
+    ],
+    "fd_start_peak_end": [
+      72,
+      139,
+      88
+    ],
+    "fd_end_by_kind": {
+      "total": 88,
+      "downstream": 1,
+      "upstream": 40,
+      "db": 17,
+      "other": 30
+    },
+    "recomputed_original_rules": {
+      "rss": true,
+      "other": true,
+      "downstream": true,
+      "upstream": true,
+      "db_class": true
+    },
+    "all_rules_pass": true
+  },
+  {
+    "mode": "full",
+    "case": "heterogeneous_accounts",
+    "rss_mib_start_peak_end": [
+      57.0625,
+      79.640625,
+      32.71875
+    ],
+    "fd_start_peak_end": [
+      88,
+      113,
+      72
+    ],
+    "fd_end_by_kind": {
+      "total": 72,
+      "downstream": 1,
+      "upstream": 24,
+      "db": 17,
+      "other": 30
+    },
+    "recomputed_original_rules": {
+      "rss": true,
+      "other": true,
+      "downstream": true,
+      "upstream": true,
+      "db_class": true
+    },
+    "all_rules_pass": true
+  },
+  {
+    "mode": "full",
+    "case": "long_streams_hold_slots",
+    "rss_mib_start_peak_end": [
+      42.234375,
+      76.28125,
+      30.0625
+    ],
+    "fd_start_peak_end": [
+      68,
+      140,
+      88
+    ],
+    "fd_end_by_kind": {
+      "total": 88,
+      "downstream": 1,
+      "upstream": 40,
+      "db": 17,
+      "other": 30
+    },
+    "recomputed_original_rules": {
+      "rss": true,
+      "other": true,
+      "downstream": true,
+      "upstream": true,
+      "db_class": true
+    },
+    "all_rules_pass": true
+  },
+  {
+    "mode": "full",
+    "case": "long_stream_sessions",
+    "rss_mib_start_peak_end": [
+      30,
+      57.40625,
+      32.34375
+    ],
+    "fd_start_peak_end": [
+      88,
+      90,
+      67
+    ],
+    "fd_end_by_kind": {
+      "total": 67,
+      "downstream": 1,
+      "upstream": 20,
+      "db": 16,
+      "other": 30
+    },
+    "recomputed_original_rules": {
+      "rss": true,
+      "other": true,
+      "downstream": true,
+      "upstream": true,
+      "db_class": true
+    },
+    "all_rules_pass": true
+  },
+  {
+    "mode": "full",
+    "case": "mixed_chaos_soak",
+    "rss_mib_start_peak_end": [
+      32.34375,
+      67.9375,
+      32.234375
+    ],
+    "fd_start_peak_end": [
+      67,
+      130,
+      54
+    ],
+    "fd_end_by_kind": {
+      "total": 54,
+      "downstream": 1,
+      "upstream": 6,
+      "db": 17,
+      "other": 30
+    },
+    "recomputed_original_rules": {
+      "rss": true,
+      "other": true,
+      "downstream": true,
+      "upstream": true,
+      "db_class": true
+    },
+    "all_rules_pass": true
+  },
+  {
+    "mode": "full",
+    "case": "everything_at_once",
+    "rss_mib_start_peak_end": [
+      32.234375,
+      61.84375,
+      32.25
+    ],
+    "fd_start_peak_end": [
+      54,
+      130,
+      50
+    ],
+    "fd_end_by_kind": {
+      "total": 50,
+      "downstream": 1,
+      "upstream": 6,
+      "db": 13,
+      "other": 30
+    },
+    "recomputed_original_rules": {
+      "rss": true,
+      "other": true,
+      "downstream": true,
+      "upstream": true,
+      "db_class": true
+    },
+    "all_rules_pass": true
+  }
+]

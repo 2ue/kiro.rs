@@ -28,7 +28,7 @@ pnpm --dir ui build
 cargo build --release --locked --bin claude-pool
 ```
 
-默认产物位于 `target/release/claude-pool`；如果本地 `.cargo/config.toml` 配置了共享 target，使用该目录下的 `release/claude-pool`。下文用 `cargo run --release --locked --bin claude-pool --` 启动，兼容两种目录布局。发布前核对 CLI 版本，预期输出 `claude-pool 1.0.19`：
+默认产物位于 `target/release/claude-pool`；如果本地 `.cargo/config.toml` 配置了共享 target，使用该目录下的 `release/claude-pool`。下文用 `cargo run --release --locked --bin claude-pool --` 启动，兼容两种目录布局。发布前核对 CLI 版本；版本号以 [Cargo.toml](Cargo.toml) 的 `[package].version` 为准：
 
 ```bash
 cargo run --release --locked --bin claude-pool -- --version
@@ -110,15 +110,15 @@ mkdir -p config logs
 cp config.example.json config/config.json
 # 编辑 config/config.json 中的下游密钥与管理密钥
 export CLAUDE_POOL_POSTGRES_PASSWORD='replace-with-database-password'
-export CLAUDE_POOL_VERSION=1.0.14
+export CLAUDE_POOL_VERSION="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
 docker compose -f docker-compose.database.yml up -d
 ```
 
 自建镜像：
 
 ```bash
-docker build -t claude-pool:1.0.14 .
-CLAUDE_POOL_IMAGE=claude-pool CLAUDE_POOL_VERSION=1.0.14 \
+docker build -t "claude-pool:$CLAUDE_POOL_VERSION" .
+CLAUDE_POOL_IMAGE=claude-pool \
   docker compose -f docker-compose.database.yml up -d
 ```
 
@@ -129,7 +129,7 @@ CLAUDE_POOL_IMAGE=claude-pool CLAUDE_POOL_VERSION=1.0.14 \
 | 项 | `claude-main` | `main`（kiro-rs） |
 |---|---|---|
 | 包名 / 二进制 | `claude-pool` | `kiro-rs` |
-| 版本来源 | `Cargo.toml`（当前 `1.0.19`） | `Cargo.toml` |
+| 版本来源 | `Cargo.toml` 的 `[package].version` | `Cargo.toml` |
 | 发布 tag | `claude-vMAJOR.MINOR.PATCH` | `vMAJOR.MINOR.PATCH` |
 | 镜像 | `ghcr.io/2ue/claude-pool`、`docker.io/<user>/claude-pool` | `ghcr.io/2ue/kiro-rs` |
 | 质量门禁 | 对 `claude-main` 的 push / PR 跑全量门禁 | 对 `main` |
@@ -139,10 +139,11 @@ CLAUDE_POOL_IMAGE=claude-pool CLAUDE_POOL_VERSION=1.0.14 \
 ```bash
 # 1. 顺延版本号：Cargo.toml、Cargo.lock、package.json、ui/package.json 四处一致
 # 2. 提交
-git commit -am "chore(release): 1.0.14"
+release_version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+git commit -am "chore(release): $release_version"
 # 3. 推送分支并打 tag，tag 必须严格等于 claude-v + Cargo 版本
 git push origin claude-main
-git tag claude-v1.0.14 && git push origin claude-v1.0.14
+git tag "claude-v$release_version" && git push origin "claude-v$release_version"
 ```
 
 tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Cargo 版本一致、运行 release 档质量门禁、构建 amd64 与 arm64 镜像并推送多架构 manifest；`latest` 只在 `claude-v*` 命名空间内按最高版本更新。
@@ -194,7 +195,7 @@ tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Car
 | `host`、`port` | 示例 `0.0.0.0`、`8990`；代码默认 `127.0.0.1`、`8080` | 监听地址与端口 |
 | `postgres.url` | 示例本地 `25432` | 配置、账号、用量、模型、审计的权威存储；启动必需 |
 | `postgres.maxConnections`、`usageMaxConnections` | `16`、`6` | 业务与 usage 独立连接池 |
-| `postgres.migrateOnStart`、`compressUsageRollupsOnStart` | `true`、`false` | schema 初始化与历史 rollup 压缩开关 |
+| `postgres.migrateOnStart`、`compressUsageRollupsOnStart` | `true`、`false` | 启动 schema 迁移；历史压缩使用显式 maintenance 命令，启动压缩配置不得开启 |
 | `redis.url`、`keyPrefix` | 示例本地 `26379`；前缀默认 `claude_pool:local` | 调度协调与热加载；同集群实例使用相同前缀 |
 | `observabilityRedis.url`、`keyPrefix` | `null`、`claude_pool:observability` | 可选观测 Redis；必须与业务 Redis 属于不同服务进程；未配置则使用 PostgreSQL/本机观测 |
 | `apiKey`、`apiKeys` | 一个主密钥及附加数组 | 下游鉴权密钥集合 |
@@ -224,7 +225,7 @@ tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Car
 | `usageRecordRetentionEnabled`、`usageRecordRetentionDays` | `false`、`90` | 用量明细自动清理默认关闭；开启后按批物理删除过期明细，汇总与趋势保留 |
 | `runtimeConfigMigrationVersion` | `2` | 内部配置迁移标记 |
 
-账号池常用默认值为全局并发 `512`、排队 `64`、调度等待 `60s`、跨账号尝试 `3`、请求超时 `180s`、流空闲超时 `180s`、首输出超时 `120s`。质量评分和自动禁用默认关闭。详见 [04 调度](docs/claude-pool-refactor/04-调度.md)。
+账号池代码默认值为全局并发 `1024`、排队 `256`、调度等待 `60s`、跨账号尝试 `3`、请求超时 `180s`、流空闲超时 `180s`、首输出超时 `45s`。`accounts.platforms` 可对当前平台覆盖全局并发和排队上限，未设置时继承原全局值。质量评分和自动禁用默认关闭。详见 [04 调度](docs/claude-pool-refactor/04-调度.md)。
 
 ### usage 策略
 
@@ -248,7 +249,7 @@ tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Car
 | `CLAUDE_POOL_POSTGRES_URL` | 覆盖 PostgreSQL 连接 |
 | `CLAUDE_POOL_POSTGRES_MAX_CONNECTIONS`、`CLAUDE_POOL_POSTGRES_USAGE_MAX_CONNECTIONS` | 覆盖两类连接池容量 |
 | `CLAUDE_POOL_POSTGRES_MIGRATE_ON_START` | 控制启动 schema 迁移 |
-| `CLAUDE_POOL_POSTGRES_COMPRESS_USAGE_ROLLUPS_ON_START` | 控制历史 rollup 压缩，默认关闭 |
+| `CLAUDE_POOL_POSTGRES_COMPRESS_USAGE_ROLLUPS_ON_START` | 历史兼容字段；不得开启，历史压缩使用显式 maintenance 命令 |
 | `CLAUDE_POOL_REDIS_URL` | 覆盖业务 Redis 连接 |
 | `CLAUDE_POOL_OBSERVABILITY_REDIS_URL`、`CLAUDE_POOL_OBSERVABILITY_REDIS_KEY_PREFIX` | 可选独立观测 Redis |
 | `CLAUDE_POOL_UI_MODE`、`CLAUDE_POOL_UI_DIR` | UI 模式及 filesystem 目录；模式为 `embedded` / `redirect` / `proxy` / `filesystem` / `disabled` |
@@ -301,7 +302,7 @@ tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Car
 | `/ha` | `current_high_cache` | input `sample-max=96` |
 | `/na` | `no_cache` | 继承默认字段策略 |
 
-这些差异来自路由定义，修改路由策略即可改变。流保活使用 SSE 注释帧，详见[流式保活与代理超时](docs/streaming-keepalive.md)。
+这些差异来自路由定义，修改路由策略即可改变。Claude 流保活由适配器生成 SSE `event: ping` 帧，详见[流式保活与代理超时](docs/streaming-keepalive.md)。
 
 账号池错误出口遵循 [11 章 3.10](docs/claude-pool-refactor/11-实施说明与关键逻辑契约.md#310-错误分类与对外映射)：
 
@@ -358,7 +359,7 @@ cargo run --release --locked --bin claude-pool -- -c config.json import-legacy l
 ```bash
 cargo fmt --all
 cargo test --bin claude-pool -q
-cargo test --bin claude-pool -- account::golden_tests
+cargo test --bin claude-pool -- dispatch::golden_tests
 pnpm --dir ui check
 pnpm --dir ui build
 ```
@@ -376,41 +377,47 @@ CLAUDE_POOL_REQUIRE_STORAGE_TESTS=1 \
 
 ## 项目结构
 
-以下路径以当前实现为准，设计目录目标见 [11 章第 2 节](docs/claude-pool-refactor/11-实施说明与关键逻辑契约.md#2-目标目录结构)。
+模块职责与依赖边界见 [架构与请求链路](docs/claude-pool-refactor/02-目标架构与请求链路.md) 和 [平台架构设计](docs/platform-refactor/02-总体方案.md)。当前注册的适配器为 Claude，入口和账号记录显式携带平台；同一次请求只选择同平台账号。
 
 ```text
 src/
-├── main.rs                       装配、启动、健康检查、后台任务
-├── model/
-│   ├── config.rs                 配置类型、默认值、校验
-│   ├── runtime.rs                RuntimeConfigStore 与热加载
-│   ├── routes.rs                 路由定义、预编译与合并
-│   ├── prefix_tool_plus_policy.rs plus 策略配置
-│   └── prompt_injection/         注入与路由功能配置
-├── anthropic/
-│   ├── router.rs、middleware.rs   协议路由、鉴权与路由限制
-│   ├── handlers.rs、handlers/    请求入口与路由功能处理
-│   ├── body_patch.rs             定点改写白名单
-│   ├── conversation_id.rs        稳定会话标识
-│   ├── cache.rs、prompt_cache.rs、prompt_cache_creation_control.rs
-│   ├── bounded_shaping.rs、prefix_tool_plus_shaping.rs  usage 算法
-│   └── usage.rs、pricing.rs、model_capabilities.rs      用量与目录
-├── account/
-│   ├── mod.rs                    账号、调度、lease、传输、流处理与投影编排
-│   ├── body_pipeline.rs、model_pipeline.rs、retry_pipeline.rs
-│   ├── usage_projection.rs、early_commit.rs
-│   └── tests.rs、golden_tests.rs
-├── storage/                      PostgreSQL、Redis、账号事件与演示数据
-├── admin/                        管理 API、配置包、路由场景与诊断入口
-├── migration/                    旧配置包导出、映射、差异报告与导入
-├── common/、diagnostics/         公共工具与采集
-├── ui/                           静态页面服务
-├── http_client.rs、token.rs      HTTP 客户端与 token 估算
-└── bin/pool_loadtest.rs          压测工具
-ui/                              React 控制台
-tests/golden/usage/               usage 快照
-docs/                            部署、开发说明与设计记录
+├── main.rs                    创建 Tokio runtime，调用 app::run
+├── app/                       启动装配、CLI、运行事件、健康检查与退出
+├── gateway/                   路由、鉴权、准入、raw body入口与本地端点
+├── dispatch/                  DispatchManager、快照、选择、lease、容量、换号与流编排
+│   └── tests/                 selection/lease/capacity/failover/stream/record/health
+├── platform/
+│   ├── registry.rs            平台适配器注册与查找
+│   ├── ingress.rs、request.rs、stream.rs、usage.rs、errors.rs  适配器接口
+│   └── claude/                Claude请求探测、类型、模型规则、出站协议、SSE、usage与错误
+│       ├── features/          thinking、历史清洗、payload、图片与提示词注入
+│       └── tests/             stream/usage/errors/upstream 跨层集成测试
+├── accounts/                  Account、请求/覆盖类型、质量状态与账号视图
+├── config/                    配置、路由、默认值、功能开关与 RuntimeConfigStore
+├── models/                    模型目录、解析、映射与放行规则编排
+├── billing/                   价格目录、成本计算与账号计费
+├── usage/                     用量记录、异步写入、统计查询、额度与持久化端口
+├── shaping/                   缓存追踪、模拟、usage投影、边界/频次/成本下限
+│   ├── tests/projection.rs    投影跨层集成测试
+│   └── golden_tests.rs        48个usage golden的测试入口
+├── storage/
+│   ├── postgres/              schema、账号/配置、usage读写/清理与审计
+│   ├── redis/                 调度协调、lease、质量与可选观测缓存
+│   └── usage_ports.rs         usage持久化端口的存储实现
+├── common/                    通用工具、SSE/BodyPatch纯契约和领域值
+│   └── contracts/             平台、请求事实、流事件、usage、错误与价格契约
+├── admin/                     管理API、配置包、路由场景与诊断
+├── migration/                 旧配置包导出、映射、差异报告与导入
+├── diagnostics/、ui/           诊断采集与静态页面服务
+├── http_client.rs             HTTP客户端与连接策略
+└── bin/pool_loadtest.rs        压测工具
+ui/                            React控制台
+tests/golden/usage/             固定usage快照
+tests/refactor_snapshots/       整形、路由与SSE固定预期
+docs/                          部署、使用说明和架构文档
 ```
+
+按被测领域存放的 shaping/Claude 跨层集成测试由 `dispatch::tests` 的 `#[path]` 模块挂载，golden 由 `dispatch::golden_tests` 挂载。物理目录与被测职责对应，测试继续共享原调度夹具及私有作用域，避免扩大生产接口。
 
 ## 技术栈
 

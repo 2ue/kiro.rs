@@ -1,0 +1,5 @@
+{
+  "at": "2026-12-03T07:27:46.790337+00:00",
+  "database": "claude_pool_r9_load_20261203_072129_quick_85354",
+  "scope": "one read-only PG wait and ready snapshot; no causality conclusion"
+}

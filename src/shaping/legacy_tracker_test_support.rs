@@ -5,7 +5,11 @@ pub(crate) use crate::platform::claude::shaping_inputs::request_qualifies_for_pr
 pub use crate::shaping::tracker::*;
 
 pub(crate) fn canonicalize_cache_value(value: &serde_json::Value) -> String {
-    crate::common::cache_value::canonicalize_cache_value(value, &["cache_control"])
+    let adapter = crate::platform::adapter(crate::platform::Platform::Claude);
+    crate::common::cache_value::canonicalize_cache_value(
+        value,
+        adapter.shaping_inputs().canonical_ignored_keys(),
+    )
 }
 
 #[cfg(test)]

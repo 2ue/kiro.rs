@@ -1,0 +1,49 @@
+{
+  "scope": "read_only_local_native_cli_embedded_source_evidence",
+  "package_version": "2.1.280",
+  "native_binary_sha256": "387a5c5dcdbb815085edf0baf79591f9d8894efe922bceaf3d75b1b08055229d",
+  "source_offsets": {
+    "json_verbose_accumulator": 193713028,
+    "json_output_switch": 193714772,
+    "switch_end": 193715061
+  },
+  "source_excerpt": "let Mo=T.outputFormat===\"json\"&&T.verbose,Yn=[],ur,Ds=vh(),Gs=T.outputFormat!==\"json\"&&T.o\n...\nswitch(T.outputFormat){case\"json\":if(!ur||ur.type!==\"result\"){process.stderr.write(`Error: No messages returned from query\n`),t(\"runHeadless: no result message returned from query\",{level:\"error\"}),co(1);return}if(T.verbose){nr(b(Yn)+`\n`);break}nr(b(ur)+`\n`);break;case\"stream-json\":break;",
+  "interpretation": "json + verbose collects emitted events in Yn=[] and serializes Yn; non-verbose serializes the terminal result object ur",
+  "files": [
+    {
+      "path": "/Users/yuanfeijie/.volta/tools/image/packages/@anthropic-ai/claude-code/lib/node_modules/@anthropic-ai/claude-code/package.json",
+      "resolved_path": "/Users/yuanfeijie/.volta/tools/image/packages/@anthropic-ai/claude-code/lib/node_modules/@anthropic-ai/claude-code/package.json",
+      "sha256": "11803205d31e7f72027ec4b8e0634644c722a921372b6046e1c39bf77d41d622",
+      "bytes": 1476
+    },
+    {
+      "path": "/Users/yuanfeijie/.volta/tools/image/packages/@anthropic-ai/claude-code/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+      "resolved_path": "/Users/yuanfeijie/.volta/tools/image/packages/@anthropic-ai/claude-code/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+      "sha256": "387a5c5dcdbb815085edf0baf79591f9d8894efe922bceaf3d75b1b08055229d",
+      "bytes": 217254576
+    },
+    {
+      "path": "/Users/yuanfeijie/.volta/tools/image/packages/@anthropic-ai/claude-code/lib/node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-darwin-arm64/package.json",
+      "resolved_path": "/Users/yuanfeijie/.volta/tools/image/packages/@anthropic-ai/claude-code/lib/node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-darwin-arm64/package.json",
+      "sha256": "2303b4717683f6abc739b20b0c9ff29bf0f537b439543d08f8365b6551d08183",
+      "bytes": 277
+    },
+    {
+      "path": "/Users/yuanfeijie/.volta/tools/image/packages/@anthropic-ai/claude-code/lib/node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-darwin-arm64/claude",
+      "resolved_path": "/Users/yuanfeijie/.volta/tools/image/packages/@anthropic-ai/claude-code/lib/node_modules/@anthropic-ai/claude-code/node_modules/@anthropic-ai/claude-code-darwin-arm64/claude",
+      "sha256": "387a5c5dcdbb815085edf0baf79591f9d8894efe922bceaf3d75b1b08055229d",
+      "bytes": 217254576
+    },
+    {
+      "path": "/Users/yuanfeijie/.volta/bin/claude",
+      "resolved_path": "/Users/yuanfeijie/.volta/bin/volta-shim",
+      "sha256": "19a69fca73f47b939fd1eeca5b42855c53c10b47d0b6dfa653a878a893028c35",
+      "bytes": 10892408
+    }
+  ],
+  "s2_original_stdout_available": false,
+  "s2_retroactive_pass_claimed": false,
+  "claude_tasks_executed": false,
+  "services_started": false,
+  "cargo_executed": false
+}

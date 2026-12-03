@@ -1,0 +1,18 @@
+{
+  "scope": "file-only independent final archive check; no load/Cargo/services",
+  "source": "/tmp/platform-refactor-r9-load-audit-final-20261203",
+  "source_artifacts_verified": 105,
+  "original_reports_verified": 66,
+  "original_and_snapshot_hashes_match": true,
+  "files": {
+    "README.md": "d0b566347d328808ecbe4045d44e4159d57def5e09aa8ed6796de1ec12f6aa09",
+    "compact-summary.json": "90735ceda98a162f443fe7d7b9fc3ac9b6ca3742bc05d02ad9de841e743654af",
+    "artifact-hashes.json": "1dd2d8e9155c838ace5af6063205e78f203560900d01ce2c3ec7a7e98e78ef6c",
+    "original-report-hashes.json": "6a8ea5296313e49d2cdf3c05c629a3c3984d8eb46b3a6c9470ffbaaf7155b833",
+    "freeze-review.json": "cb52fce5708dda71e44462aab7ea5822c372a5335fc941a9a25beb9bb304e5d3",
+    "late-observer-summary.json": "90c3a282dbb7929354d0f8294cae04b16613aa9b5c306bc0e7d1a838e33a338f",
+    "resource-hard-gates-rechecked.json": "ce34dd8d79dd5cc02a5347ecf51bb605f1b63218f9c9f258afda812207c01032",
+    "quick/overload-verdict-replay.log": "2f478731bb12eef61af62c8c785de1b811b32a20ed5761b3192ee0b4e21c4314",
+    "full/overload-verdict-replay.log": "7ecaa60255d83b855df7c92871318e9345b7947fafae92118df97eba0fdcf321"
+  }
+}

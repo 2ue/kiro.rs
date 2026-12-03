@@ -102,7 +102,7 @@
     "clippy::unusual_byte_groupings | src/dispatch/snapshot.rs": 6,
     "clippy::unwrap_or_default | src/gateway/route_context.rs": 2,
     "clippy::useless_format | src/platform/claude/features/history_sanitize.rs": 1,
-    "dead_code | src/accounts/mod.rs": 4,
+    "dead_code | src/accounts/mod.rs": 2,
     "dead_code | src/common/capacity_signal.rs": 1,
     "dead_code | src/common/contracts/facts.rs": 4,
     "dead_code | src/common/contracts/models.rs": 2,

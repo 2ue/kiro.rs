@@ -4,8 +4,8 @@
 //! multi-instance deployment therefore has an aggregate limit equal to the sum
 //! of each instance's configured limit.
 
-use crate::gateway::key_limits::{KeyLimitDecision, RequestKeyLimiter};
 use crate::storage::redis::RedisStore;
+use crate::usage::key_limits::{KeyLimitDecision, RequestKeyLimiter};
 use std::{
     collections::{BTreeSet, HashMap},
     pin::Pin,
@@ -1699,7 +1699,7 @@ mod tests {
 
     #[tokio::test]
     async fn usage_limited_keys_fail_closed_without_redis_and_never_reach_the_handler() {
-        use crate::gateway::key_limits::{KeyLimitMetric, KeyLimitPeriod, KeyUsageLimit};
+        use crate::usage::key_limits::{KeyLimitMetric, KeyLimitPeriod, KeyUsageLimit};
 
         let controller = Arc::new(RequestAdmissionController::new(config(100, 4, 0, 0)));
         let limited = identity("usage-limited-key");

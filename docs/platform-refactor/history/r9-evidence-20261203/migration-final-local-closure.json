@@ -1,0 +1,34 @@
+{
+  "rows": 219,
+  "unique_ids": 219,
+  "new_r9_local_closure_rows": [
+    "R004",
+    "R039",
+    "R044",
+    "R045",
+    "R056",
+    "R065",
+    "R093",
+    "R123",
+    "R124",
+    "R133",
+    "R218",
+    "R219"
+  ],
+  "stage_or_spot_rows": 206,
+  "accepted_deferred_rows": [
+    "R212"
+  ],
+  "source_manifest_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+  "final_gates": [
+    "S3 default 1373/0/13",
+    "S3 no-default 1373/0/13",
+    "timing 8/0",
+    "Clippy549<=598",
+    "A12 66case/209phase PASS",
+    "A13 current and1.0.19 six cases PASS; compared fields equal"
+  ],
+  "source_mapping": "migration-219-rows.json",
+  "source_mapping_is_pre_final_snapshot": true,
+  "release_completed": false
+}

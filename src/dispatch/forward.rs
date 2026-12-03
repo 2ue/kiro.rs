@@ -97,9 +97,8 @@ pub(super) fn process_non_stream_response_usage_with_adapter(
         }
         return ProjectedNonStreamBody::without_protocol_contamination(bytes, usage_capture);
     };
-    adapter
-        .usage_codec()
-        .observe_raw(&mut usage_capture.upstream_usage, &value);
+    let raw_patch = adapter.usage_codec().read_raw_response_patch(&value);
+    usage_capture.upstream_usage.apply_patch(raw_patch);
     usage_capture.downstream_stop_reason = adapter.stream_semantics().stop_reason(&value);
     usage_capture.upstream_response_model =
         adapter.response_model_rewriter().declared_model(&value);
@@ -163,13 +162,10 @@ pub(super) fn process_non_stream_response_usage_with_adapter(
             }
         }
 
-        if let Some(reported) = usage_capture
-            .reported
-            .or(usage_capture.raw)
-            .filter(|_| pointer != "/usage")
-        {
-            changed |= adapter.usage_codec().write_body_usage(
+        if let Some(reported) = usage_capture.reported.or(usage_capture.raw) {
+            changed |= adapter.usage_codec().write_candidate_body_usage(
                 &mut value,
+                pointer,
                 reported,
                 usage_capture.projected,
             );
@@ -967,7 +963,9 @@ impl DispatchManager {
                                     stream_keepalive_interval,
                                 ) => {
                                     last_keepalive_at = Instant::now();
-                                    let ping = Bytes::from_static(b"event: ping\ndata: {\"type\": \"ping\"}\n\n");
+                                    let ping = Bytes::from_static(
+                                        stream_plan.adapter().early_commit_protocol().keepalive_event(),
+                                    );
                                     publish_known_stream_event(&usage_capture, ping.len());
                                     return Some((
                                         Ok(ping),

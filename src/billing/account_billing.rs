@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::common::contracts::upstream_usage::RawUsageSource;
 use crate::common::contracts::usage::CacheUsage;
-use crate::common::upstream_usage::RawUsageSource;
 
 use super::catalog::PricingCatalog;
 
@@ -27,7 +27,7 @@ pub struct AccountBilling {
     #[serde(skip)]
     pub upstream_response_model: Option<String>,
     #[serde(default)]
-    pub raw_usage_source: crate::common::upstream_usage::RawUsageSource,
+    pub raw_usage_source: crate::common::contracts::upstream_usage::RawUsageSource,
     pub raw_usage: AccountUsageSnapshot,
     pub raw_cost_usage: AccountUsageSnapshot,
     #[serde(default)]
@@ -75,7 +75,7 @@ pub(super) struct AccountBillingWire {
     #[serde(skip)]
     pub upstream_response_model: Option<String>,
     #[serde(default)]
-    pub raw_usage_source: crate::common::upstream_usage::RawUsageSource,
+    pub raw_usage_source: crate::common::contracts::upstream_usage::RawUsageSource,
     pub raw_usage: AccountUsageSnapshot,
     #[serde(default)]
     pub raw_cost_usage: Option<AccountUsageSnapshot>,

@@ -1,0 +1,29 @@
+{
+  "debug_exact_inlining_all_files": {
+    "src/platform/debug.rs": true,
+    "src/platform/claude/debug.rs": true,
+    "src/dispatch/debug.rs": true
+  },
+  "header_chain_exact": true,
+  "header_order": [
+    "request-id",
+    "x-request-id",
+    "anthropic-request-id"
+  ],
+  "header_to_str_after_first_present_selection": true,
+  "header_semantics": "首个已存在header为空或不可to_str时不继续fallback；caller仍unwrap_or_default；contentType读取顺序与历史anthropicRequestId字段名保持。",
+  "payload_type_semantics": "仅value.get(\"type\").and_then(Value::as_str)，None/null/non-string缺失，空串有效；caller仍or_else首次有效选择、同请求adapter、map(str::to_string)。",
+  "debug_parse_lock_or_sampling_reordering": false,
+  "admin_generate_paths": [
+    "/v1/messages"
+  ],
+  "generate_declaration_sha256": "af6a9e2afb90fb2de44819370e22676e51eb667ffa2c6e2bbca892fbcbedcb8a",
+  "preview_normalize_function_body_same": true,
+  "preview_full_file_restores_exactly_when_declaration_lookup_inlined": true,
+  "scenario_full_file_restores_exactly_when_declaration_lookup_inlined": true,
+  "path_semantics": "Claude静态唯一Generate path仍/v1/messages；preview保normalize→/v1根别名→其余prefix直接拼接，scenario保原prefix（含斜杠/重复v1）直接拼接；过滤排序去重不变。",
+  "new_error_branch": "仅当静态adapter缺失Generate声明时显式错误；当前Claude声明证明不可进入。不是对任意未来adapter的行为等同声明。",
+  "no_new_tests_or_assertions": true,
+  "no_cargo": true,
+  "no_repo_write": true
+}

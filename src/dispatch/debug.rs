@@ -331,17 +331,18 @@ fn account_usage_debug_capture(capture: &ExternalUsageCapture) -> serde_json::Va
     })
 }
 
-fn account_usage_debug_header_context(headers: &HeaderMap) -> serde_json::Value {
+fn account_usage_debug_header_context(
+    adapter: &'static dyn crate::platform::PlatformAdapter,
+    headers: &HeaderMap,
+) -> serde_json::Value {
     json!({
         "contentType": headers
             .get(header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .unwrap_or_default(),
-        "anthropicRequestId": headers
-            .get("request-id")
-            .or_else(|| headers.get("x-request-id"))
-            .or_else(|| headers.get("anthropic-request-id"))
-            .and_then(|value| value.to_str().ok())
+        "anthropicRequestId": adapter
+            .debug_summarizer()
+            .upstream_request_id(headers)
             .unwrap_or_default(),
     })
 }
@@ -480,7 +481,7 @@ pub(super) fn account_usage_debug_non_stream_record(
         "route": account_usage_debug_route_context(route, pool, outbound_model),
         "upstream": {
             "status": status.as_u16(),
-            "headers": account_usage_debug_header_context(response_headers),
+            "headers": account_usage_debug_header_context(route.ctx.adapter, response_headers),
             "body": account_usage_debug_bytes(upstream_body, max_bytes),
             "rawUsageCandidates": raw_json
                 .as_ref()
@@ -532,7 +533,7 @@ pub(super) fn account_wire_debug_non_stream_record(
         },
         "upstream": {
             "status": status.as_u16(),
-            "headers": account_usage_debug_header_context(response_headers),
+            "headers": account_usage_debug_header_context(route.ctx.adapter, response_headers),
             "body": account_wire_debug_bytes(upstream_body, max_bytes),
             "summary": account_wire_debug_response_summary_with_adapter(route.ctx.adapter, upstream_body),
             "usageCandidates": upstream_json
@@ -1122,9 +1123,9 @@ pub(super) fn record_external_usage_debug_parsed_event(
         match value {
             Some(value) => {
                 payload_type = payload_type.or_else(|| {
-                    value
-                        .get("type")
-                        .and_then(|value| value.as_str())
+                    plan.adapter()
+                        .debug_summarizer()
+                        .payload_type(value)
                         .map(str::to_string)
                 });
                 let candidates =
@@ -1270,9 +1271,9 @@ pub(super) fn account_wire_debug_observe_parsed_event_with_adapter(
         match value {
             Some(value) => {
                 payload_type = payload_type.or_else(|| {
-                    value
-                        .get("type")
-                        .and_then(serde_json::Value::as_str)
+                    adapter
+                        .debug_summarizer()
+                        .payload_type(value)
                         .map(str::to_string)
                 });
                 account_wire_debug_record_sse_semantic_with_adapter(

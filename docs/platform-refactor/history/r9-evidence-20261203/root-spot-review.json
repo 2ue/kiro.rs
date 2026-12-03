@@ -1,0 +1,56 @@
+{
+  "base": "6ed4599d",
+  "current_base": "7f7a712d",
+  "review_rows": {
+    "R137": {
+      "decision": "reviewed",
+      "actual": [
+        "src/platform/claude/features/history_sanitize_stream.rs",
+        "src/dispatch/stream_runtime.rs"
+      ],
+      "basis": "生产process_parsed/finish_parsed经StreamTransform，test-only bytes方法保原表达式；fatal/原子thinking/污染错误/finish刷段仍Claude，dispatch只持trait和parsed标志。R4链顺序与R8独立固定expected覆盖，非声称大改写body全等。"
+    },
+    "R139": {
+      "decision": "reviewed",
+      "actual": [
+        "src/dispatch/stream.rs",
+        "src/dispatch/stream_runtime.rs",
+        "src/dispatch/sse.rs"
+      ],
+      "basis": "生产ParsedSseEvent只解析一次；原raw观察→零修复→mask或usage→render→history→model→output/estimate顺序明确。drain保完整事件边界及未完成尾部；earlycommit协议接口处理重复start/backfill。同名bytes包装cfg(test)，不是旧生产协议副本。"
+    },
+    "R143": {
+      "decision": "reviewed",
+      "actual": [
+        "src/shaping/projection.rs",
+        "src/shaping/cost_floor.rs",
+        "src/dispatch/stream_runtime.rs",
+        "src/platform/claude/usage.rs"
+      ],
+      "basis": "dispatcher薄壳保policy模式早退；codec projection_input读取后纯shaping::project_usage，再write_usage_value；报表守卫/成本下限/最终caps/TTL次序仍shaping。48golden与投影旧测试、SSE固定expected是具体动态证据，不声称未覆盖输入形式化等价。"
+    },
+    "R151": {
+      "decision": "accepted_physical_integration_hub_location",
+      "actual": [
+        "src/dispatch/mod.rs:770"
+      ],
+      "basis": "sse helper+3 tests原4body保持。测试跨SSE多事件chunk边界与adapter终态委托，保留dispatch根集成hub及私有scope，和R8跨层逻辑hub决策一致；明确原platform/claude/tests/stream物理目标未逐字采用，不宣称这组已物理迁平台。"
+    }
+  },
+  "source_sha256": {
+    "src/dispatch/mod.rs": "2a5ad5216da1a908f34ef040ac6cdb43f741a0357afc2916bb8bcb60ef973d93",
+    "src/dispatch/sse.rs": "d9b557045f4abd97042b8ac332daa203159d6a2b5ca618265e4a73540ead26b6",
+    "src/dispatch/stream.rs": "7790faaf716424ab2b527d59c015c2fc910a7c5d362360b5a20ae85ee63e722c",
+    "src/dispatch/stream_runtime.rs": "5408e429ee215ce4a8ed89665c43cb9458ff473011add56ae1358ec02b8cd711",
+    "src/platform/claude/features/history_sanitize_stream.rs": "971fbc4a21fb1967421bbf7249315583f4bd102933c785544c00c8e451df4698",
+    "src/platform/claude/usage.rs": "d1db1551c5caa56f6030c7ef17912627c50ad01999c0a7dd141a5c42a283b715",
+    "src/shaping/cost_floor.rs": "4480e1910c9dd43021f6769846bc36001de4ed984324fd4b03408fd61b5b8f0c",
+    "src/shaping/projection.rs": "719b542cf1666e6a89eaa2f7c7ecea55c460f4d31cd164c0c7de9e055ba4cc61"
+  },
+  "evidence": [
+    "docs/platform-refactor/history/r4-verification-20261202.md",
+    "docs/platform-refactor/history/r8-verification-20261203.md",
+    "/tmp/platform-refactor-r9-default-full.log"
+  ],
+  "limits": "定点源码顺序/归属审阅与既有实际测试覆盖，不声称所有旧大函数body字节同或任意输入等价"
+}

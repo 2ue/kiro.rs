@@ -1,0 +1,10 @@
+# Preserve original SQL literal bytes, including final indentation. See R9 evidence.
+src/storage/postgres/sql/usage_cleanup/claim_cleanup_job.sql whitespace=-blank-at-eol,-blank-at-eof
+src/storage/postgres/sql/usage_cleanup/cleanup_job.sql whitespace=-blank-at-eol,-blank-at-eof
+src/storage/postgres/sql/usage_cleanup/create_cleanup_job.sql whitespace=-blank-at-eol,-blank-at-eof
+src/storage/postgres/sql/usage_cleanup/latest_cleanup_job.sql whitespace=-blank-at-eol,-blank-at-eof
+src/storage/postgres/sql/usage_cleanup/recoverable_cleanup_job.sql whitespace=-blank-at-eol,-blank-at-eof
+src/storage/postgres/sql/usage_cleanup/renew_cleanup_job_lease.sql whitespace=-blank-at-eol,-blank-at-eof
+src/storage/postgres/sql/usage_cleanup/request_cleanup_cancel.sql whitespace=-blank-at-eol,-blank-at-eof
+src/storage/postgres/sql/usage_cleanup/requeue_cleanup_job.sql whitespace=-blank-at-eol,-blank-at-eof
+src/storage/postgres/sql/usage_cleanup/update_cleanup_job_progress.sql whitespace=-blank-at-eol,-blank-at-eof

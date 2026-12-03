@@ -1,0 +1,69 @@
+{
+  "checks": [
+    {
+      "check": "owned_processes_stopped",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "processes": [
+          {
+            "role": "proxy",
+            "pid": 47374,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "mock",
+            "pid": 47326,
+            "exit_code": -15,
+            "alive": false
+          }
+        ]
+      }
+    },
+    {
+      "check": "owned_ports_released",
+      "passed": false,
+      "detail": {
+        "passed": false,
+        "proxy_free": false,
+        "mock_free": true
+      }
+    },
+    {
+      "check": "owned_database_removed",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "database": "claude_pool_r9_cli_c2047339795542fb"
+      }
+    },
+    {
+      "check": "owned_redis_namespace_removed",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "deleted_owned_keys": 1,
+        "remaining_db13_keys": 0,
+        "foreign_keys_deleted": 0
+      }
+    },
+    {
+      "check": "frozen_binary_integrity",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "sha256_after": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4"
+      }
+    },
+    {
+      "check": "owned_directory_removed",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "directory_removed": "/tmp/platform-refactor-r9-cli-owned-ol94er6x"
+      }
+    }
+  ],
+  "all_pass": false
+}

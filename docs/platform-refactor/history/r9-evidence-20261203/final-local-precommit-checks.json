@@ -1,0 +1,17 @@
+{
+  "source_files": 260,
+  "source_drift": [],
+  "markdown_files": 48,
+  "local_file_links": 935,
+  "bad_links": [],
+  "anchors_or_remote_urls_checked": false,
+  "module_dependencies": 0,
+  "protocol_literals": 0,
+  "cargo_rerun": false,
+  "resources": {
+    "ports_19381_39181_19391_39191_no_listeners": true,
+    "redis_db13_keys": 0,
+    "owned_cli_databases_remaining": 0,
+    "owned_proxy_mock_cli_processes_stopped": true
+  }
+}

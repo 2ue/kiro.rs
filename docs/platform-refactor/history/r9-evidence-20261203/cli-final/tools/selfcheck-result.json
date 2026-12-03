@@ -1,0 +1,6 @@
+{
+  "scope": "pure function fixtures only; no server or Claude tasks",
+  "original_checks": 17,
+  "parser_and_boundary_checks": 61,
+  "pass": true
+}

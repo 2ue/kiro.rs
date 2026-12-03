@@ -1,0 +1,2064 @@
+{
+  "scope": "real_claude_cli_with_controlled_synthetic_upstream",
+  "not_proven": [
+    "real_upstream_compatibility",
+    "1.0.19_baseline_equivalence",
+    "signed_thinking",
+    "real_subscription_or_Gemini_accounts"
+  ],
+  "frozen_binary_path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+  "expected_binary_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+  "database": "claude_pool_r9_cli_6ad19f8c6a1b478f",
+  "redis_db": 13,
+  "key_prefix": "platform-refactor-r9-cli-6ad19f8c6a1b478f",
+  "proxy_port": 19391,
+  "mock_port": 39191,
+  "cases": [
+    {
+      "case": "normal",
+      "elapsed_seconds": 6.551797208143398,
+      "exit_code": 0,
+      "timeout": false,
+      "client": {
+        "usage": [],
+        "terminal_usage": [],
+        "tools": [],
+        "partial_text_events": 0,
+        "errors": [],
+        "result_count": 0
+      },
+      "controlled_upstream": {
+        "control": {
+          "case": "normal",
+          "marker": "a13-23e5faac165b4d3980ecc643055a41e5",
+          "fixtureDir": "/tmp/platform-refactor-r9-cli-owned-fncsz07o/cli/normal"
+        },
+        "events": [
+          {
+            "index": 0,
+            "case": "normal",
+            "account_hash": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+            "startedMs": 1796295164130,
+            "inputSha256": "be627102dade29a4c13581933fe4e06ec71932e8dbcb013b5c6ff7e058ed458c",
+            "model": "claude-sonnet-4-20250514",
+            "requestedStream": true,
+            "pairs": 0,
+            "emittedTextChunks": 1,
+            "completed": true,
+            "reset": false,
+            "status": 200,
+            "finishedMs": 1796295164130,
+            "closedMs": 1796295164130
+          }
+        ]
+      },
+      "problems": [
+        "CLI did not terminate with a successful result",
+        "final deterministic marker missing",
+        "nonzero terminal input/output usage missing"
+      ],
+      "stdout_sha256": "02e067695507f29ac485762dd7fa491600c8680186a6372a0d6bc6a42522b87f",
+      "stderr_sha256": "4c80b27b7bc00ab8738598ea59d3d979b5d5b2d380a90050cb5962bc6d2dc403",
+      "stdout_bytes": 2913,
+      "stderr_bytes": 222,
+      "verdict": "FAIL",
+      "cli_diagnostics": {
+        "stderr_prefix": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+        "stderr_tail": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+        "terminal_results": []
+      },
+      "proxy_usage_records": [
+        {
+          "createdAt": "2026-12-03T10:52:44.132881+00:00",
+          "platform": "claude",
+          "endpoint": "/cc/v1/messages",
+          "stream": true,
+          "model": "claude-sonnet-4-20250514",
+          "status": "success",
+          "usageSource": "upstream_metadata",
+          "totalInputTokens": 139,
+          "compatInputTokens": 1234,
+          "billableInputTokens": 1234,
+          "outputTokens": 24,
+          "cacheReadInputTokens": 0,
+          "cacheCreationInputTokens": 0,
+          "durationMs": 212,
+          "usageProjectionApplied": false,
+          "request_id_sha256": "c6cc0d186bec5e070bd507a503ce2e58714d473dd5ebec463aa26b0b16e6e3d2",
+          "account_id_sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+          "account_label_sha256": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+          "attempts": [
+            {
+              "attempt": 1,
+              "outboundModel": "claude-sonnet-4-20250514",
+              "status": 200,
+              "action": "success",
+              "durationMs": 22,
+              "errorType": null,
+              "pool_id_sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+              "pool_label_sha256": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+              "error_message_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          ],
+          "inference_attempts": {
+            "maxAttempts": 4,
+            "consumed": 1,
+            "externalAttempts": 1,
+            "exhausted": false,
+            "downstreamCommitted": true
+          }
+        }
+      ]
+    },
+    {
+      "case": "stream",
+      "elapsed_seconds": 0.7558190000709146,
+      "exit_code": 0,
+      "timeout": false,
+      "client": {
+        "usage": [
+          {
+            "input_tokens": 1234,
+            "output_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0
+          },
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "partial_text_events": 4,
+        "errors": [],
+        "result_count": 1
+      },
+      "controlled_upstream": {
+        "control": {
+          "case": "stream",
+          "marker": "a13-8b71901298f34a05a8a3508841a82ba3",
+          "fixtureDir": "/tmp/platform-refactor-r9-cli-owned-fncsz07o/cli/stream"
+        },
+        "events": [
+          {
+            "index": 0,
+            "case": "stream",
+            "account_hash": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+            "startedMs": 1796295165448,
+            "inputSha256": "dc3e0522da575c03dacf6fb7aaeb6cca786df6329d3043f381d08f71a0a9d03d",
+            "model": "claude-sonnet-4-20250514",
+            "requestedStream": true,
+            "pairs": 0,
+            "emittedTextChunks": 4,
+            "completed": true,
+            "reset": false,
+            "status": 200,
+            "finishedMs": 1796295165689,
+            "closedMs": 1796295165689
+          }
+        ]
+      },
+      "problems": [],
+      "stdout_sha256": "56c12a5d784ac61edbb15bd09aa44ad8ddf1550931774b8b62c540f4af3ab217",
+      "stderr_sha256": "4c80b27b7bc00ab8738598ea59d3d979b5d5b2d380a90050cb5962bc6d2dc403",
+      "stdout_bytes": 5544,
+      "stderr_bytes": 222,
+      "verdict": "PASS",
+      "cli_diagnostics": {
+        "stderr_prefix": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+        "stderr_tail": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+        "terminal_results": [
+          {
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "result": "A13_PART_0 A13_PART_1 A13_PART_2 A13_STREAM_DONE",
+            "errors": null,
+            "stop_reason": "end_turn"
+          }
+        ]
+      },
+      "proxy_usage_records": [
+        {
+          "createdAt": "2026-12-03T10:52:45.690919+00:00",
+          "platform": "claude",
+          "endpoint": "/cc/v1/messages",
+          "stream": true,
+          "model": "claude-sonnet-4-20250514",
+          "status": "success",
+          "usageSource": "upstream_metadata",
+          "totalInputTokens": 139,
+          "compatInputTokens": 1234,
+          "billableInputTokens": 1234,
+          "outputTokens": 24,
+          "cacheReadInputTokens": 0,
+          "cacheCreationInputTokens": 0,
+          "durationMs": 265,
+          "usageProjectionApplied": false,
+          "request_id_sha256": "54b678a0ed58079a2bedbc37bdb3a93d262d78661643e05a693ad1ec37746c53",
+          "account_id_sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+          "account_label_sha256": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+          "attempts": [
+            {
+              "attempt": 1,
+              "outboundModel": "claude-sonnet-4-20250514",
+              "status": 200,
+              "action": "success",
+              "durationMs": 13,
+              "errorType": null,
+              "pool_id_sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+              "pool_label_sha256": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+              "error_message_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          ],
+          "inference_attempts": {
+            "maxAttempts": 4,
+            "consumed": 1,
+            "externalAttempts": 1,
+            "exhausted": false,
+            "downstreamCommitted": true
+          }
+        }
+      ]
+    },
+    {
+      "case": "tools",
+      "elapsed_seconds": 0.6052364581264555,
+      "exit_code": 0,
+      "timeout": false,
+      "client": {
+        "usage": [
+          {
+            "input_tokens": 1234,
+            "output_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0
+          },
+          {
+            "input_tokens": 1234,
+            "output_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0
+          },
+          {
+            "input_tokens": 1234,
+            "output_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0
+          },
+          {
+            "input_tokens": 3702,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 72,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "terminal_usage": [
+          {
+            "input_tokens": 3702,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 72,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [
+          {
+            "id": "toolu_a13_read_1",
+            "name": "Read"
+          },
+          {
+            "id": "toolu_a13_read_2",
+            "name": "Read"
+          }
+        ],
+        "partial_text_events": 1,
+        "errors": [],
+        "result_count": 1
+      },
+      "controlled_upstream": {
+        "control": {
+          "case": "tools",
+          "marker": "a13-9291193d8fa94a89bf0db2d5bf906c66",
+          "fixtureDir": "/tmp/platform-refactor-r9-cli-owned-fncsz07o/cli/tools"
+        },
+        "events": [
+          {
+            "index": 0,
+            "case": "tools",
+            "account_hash": "a19bbd7c2b6dbb3afe7011d6cec38e86449b0330e997c66f166c7d6aeda6bde2",
+            "startedMs": 1796295166851,
+            "inputSha256": "3edd3c42b30bf63832887026db74442c5c5b05c25c84d9359f594bbe2b467348",
+            "model": "claude-sonnet-4-20250514",
+            "requestedStream": true,
+            "pairs": 0,
+            "emittedTextChunks": 0,
+            "completed": true,
+            "reset": false,
+            "status": 200,
+            "toolId": "toolu_a13_read_1",
+            "finishedMs": 1796295166851,
+            "closedMs": 1796295166851
+          },
+          {
+            "index": 1,
+            "case": "tools",
+            "account_hash": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+            "startedMs": 1796295166948,
+            "inputSha256": "379ca1d829eda07090181210e2d758d5b3088f6c443db362fb91914090dae8d4",
+            "model": "claude-sonnet-4-20250514",
+            "requestedStream": true,
+            "pairs": 1,
+            "emittedTextChunks": 0,
+            "completed": true,
+            "reset": false,
+            "status": 200,
+            "toolId": "toolu_a13_read_2",
+            "finishedMs": 1796295166948,
+            "closedMs": 1796295166948
+          },
+          {
+            "index": 2,
+            "case": "tools",
+            "account_hash": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+            "startedMs": 1796295166987,
+            "inputSha256": "d415c326f0e962976e83f427df57ce49dbd41db4727ce4c416c1961fde9222ba",
+            "model": "claude-sonnet-4-20250514",
+            "requestedStream": true,
+            "pairs": 2,
+            "emittedTextChunks": 1,
+            "completed": true,
+            "reset": false,
+            "status": 200,
+            "finishedMs": 1796295166988,
+            "closedMs": 1796295166988
+          }
+        ]
+      },
+      "problems": [],
+      "stdout_sha256": "37ac4a20a20bf2aa0e2f7d0465debc880fa0578e6869548c6310414654f63c3d",
+      "stderr_sha256": "c9356ee4228a9d1a03b4c3f6f2f2c7593bb2ce80681d9e36c55313ce9848af1f",
+      "stdout_bytes": 10955,
+      "stderr_bytes": 666,
+      "verdict": "PASS",
+      "cli_diagnostics": {
+        "stderr_prefix": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\nThe model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\nThe model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+        "stderr_tail": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\nThe model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\nThe model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+        "terminal_results": [
+          {
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "result": "A13_TOOLS_DONE",
+            "errors": null,
+            "stop_reason": "end_turn"
+          }
+        ]
+      },
+      "proxy_usage_records": [
+        {
+          "createdAt": "2026-12-03T10:52:46.989368+00:00",
+          "platform": "claude",
+          "endpoint": "/cc/v1/messages",
+          "stream": true,
+          "model": "claude-sonnet-4-20250514",
+          "status": "success",
+          "usageSource": "upstream_metadata",
+          "totalInputTokens": 490,
+          "compatInputTokens": 1234,
+          "billableInputTokens": 1234,
+          "outputTokens": 24,
+          "cacheReadInputTokens": 0,
+          "cacheCreationInputTokens": 0,
+          "durationMs": 17,
+          "usageProjectionApplied": false,
+          "request_id_sha256": "a2b09463eca0dd8de53bc2fc883a8f6497340415e8294f31ac8017b9ea311a6b",
+          "account_id_sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+          "account_label_sha256": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+          "attempts": [
+            {
+              "attempt": 1,
+              "outboundModel": "claude-sonnet-4-20250514",
+              "status": 200,
+              "action": "success",
+              "durationMs": 9,
+              "errorType": null,
+              "pool_id_sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+              "pool_label_sha256": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+              "error_message_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          ],
+          "inference_attempts": {
+            "maxAttempts": 4,
+            "consumed": 1,
+            "externalAttempts": 1,
+            "exhausted": false,
+            "downstreamCommitted": true
+          }
+        },
+        {
+          "createdAt": "2026-12-03T10:52:46.950797+00:00",
+          "platform": "claude",
+          "endpoint": "/cc/v1/messages",
+          "stream": true,
+          "model": "claude-sonnet-4-20250514",
+          "status": "success",
+          "usageSource": "upstream_metadata",
+          "totalInputTokens": 441,
+          "compatInputTokens": 1234,
+          "billableInputTokens": 1234,
+          "outputTokens": 24,
+          "cacheReadInputTokens": 0,
+          "cacheCreationInputTokens": 0,
+          "durationMs": 45,
+          "usageProjectionApplied": false,
+          "request_id_sha256": "a4da2be6ca6fa4cd5a33daf45128148ff17225689fb613e2ac6d70e215993a89",
+          "account_id_sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+          "account_label_sha256": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+          "attempts": [
+            {
+              "attempt": 1,
+              "outboundModel": "claude-sonnet-4-20250514",
+              "status": 200,
+              "action": "success",
+              "durationMs": 30,
+              "errorType": null,
+              "pool_id_sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+              "pool_label_sha256": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+              "error_message_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          ],
+          "inference_attempts": {
+            "maxAttempts": 4,
+            "consumed": 1,
+            "externalAttempts": 1,
+            "exhausted": false,
+            "downstreamCommitted": true
+          }
+        },
+        {
+          "createdAt": "2026-12-03T10:52:46.854245+00:00",
+          "platform": "claude",
+          "endpoint": "/cc/v1/messages",
+          "stream": true,
+          "model": "claude-sonnet-4-20250514",
+          "status": "success",
+          "usageSource": "upstream_metadata",
+          "totalInputTokens": 392,
+          "compatInputTokens": 1234,
+          "billableInputTokens": 1234,
+          "outputTokens": 24,
+          "cacheReadInputTokens": 0,
+          "cacheCreationInputTokens": 0,
+          "durationMs": 27,
+          "usageProjectionApplied": false,
+          "request_id_sha256": "2a3b7bf1917d5d7226a15abed1956cbee1b9d429b1fef4aca7c54b1373a9516a",
+          "account_id_sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+          "account_label_sha256": "a19bbd7c2b6dbb3afe7011d6cec38e86449b0330e997c66f166c7d6aeda6bde2",
+          "attempts": [
+            {
+              "attempt": 1,
+              "outboundModel": "claude-sonnet-4-20250514",
+              "status": 200,
+              "action": "success",
+              "durationMs": 13,
+              "errorType": null,
+              "pool_id_sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+              "pool_label_sha256": "a19bbd7c2b6dbb3afe7011d6cec38e86449b0330e997c66f166c7d6aeda6bde2",
+              "error_message_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          ],
+          "inference_attempts": {
+            "maxAttempts": 4,
+            "consumed": 1,
+            "externalAttempts": 1,
+            "exhausted": false,
+            "downstreamCommitted": true
+          }
+        }
+      ]
+    },
+    {
+      "case": "failover",
+      "elapsed_seconds": 0.6043077500071377,
+      "exit_code": 0,
+      "timeout": false,
+      "client": {
+        "usage": [
+          {
+            "input_tokens": 1234,
+            "output_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0
+          },
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "partial_text_events": 1,
+        "errors": [],
+        "result_count": 1
+      },
+      "controlled_upstream": {
+        "control": {
+          "case": "failover",
+          "marker": "a13-91a027f37a044875af141460766c3d64",
+          "fixtureDir": "/tmp/platform-refactor-r9-cli-owned-fncsz07o/cli/failover"
+        },
+        "events": [
+          {
+            "index": 0,
+            "case": "failover",
+            "account_hash": "a19bbd7c2b6dbb3afe7011d6cec38e86449b0330e997c66f166c7d6aeda6bde2",
+            "startedMs": 1796295168148,
+            "inputSha256": "21d80bf5ce2c64676d2346b5741633ac3c9d4a512d3941e47ef9417d473363dd",
+            "model": "claude-sonnet-4-20250514",
+            "requestedStream": true,
+            "pairs": 0,
+            "emittedTextChunks": 0,
+            "completed": false,
+            "reset": false,
+            "status": 500
+          },
+          {
+            "index": 1,
+            "case": "failover",
+            "account_hash": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+            "startedMs": 1796295168200,
+            "inputSha256": "21d80bf5ce2c64676d2346b5741633ac3c9d4a512d3941e47ef9417d473363dd",
+            "model": "claude-sonnet-4-20250514",
+            "requestedStream": true,
+            "pairs": 0,
+            "emittedTextChunks": 1,
+            "completed": true,
+            "reset": false,
+            "status": 200,
+            "finishedMs": 1796295168200,
+            "closedMs": 1796295168200
+          }
+        ]
+      },
+      "problems": [],
+      "stdout_sha256": "b555fbac6398041c94b69c6500970130602287a6279ee874462a9e1ecf7c2117",
+      "stderr_sha256": "4c80b27b7bc00ab8738598ea59d3d979b5d5b2d380a90050cb5962bc6d2dc403",
+      "stdout_bytes": 4745,
+      "stderr_bytes": 222,
+      "verdict": "PASS",
+      "cli_diagnostics": {
+        "stderr_prefix": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+        "stderr_tail": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+        "terminal_results": [
+          {
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "result": "A13_FAILOVER_DONE",
+            "errors": null,
+            "stop_reason": "end_turn"
+          }
+        ]
+      },
+      "proxy_usage_records": [
+        {
+          "createdAt": "2026-12-03T10:52:48.201585+00:00",
+          "platform": "claude",
+          "endpoint": "/cc/v1/messages",
+          "stream": true,
+          "model": "claude-sonnet-4-20250514",
+          "status": "success",
+          "usageSource": "upstream_metadata",
+          "totalInputTokens": 139,
+          "compatInputTokens": 1234,
+          "billableInputTokens": 1234,
+          "outputTokens": 24,
+          "cacheReadInputTokens": 0,
+          "cacheCreationInputTokens": 0,
+          "durationMs": 98,
+          "usageProjectionApplied": false,
+          "request_id_sha256": "78f2e1960e5ad82aab423c352cb1eb56f296a64d00e79ae09adee1ad95438e53",
+          "account_id_sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+          "account_label_sha256": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+          "attempts": [
+            {
+              "attempt": 1,
+              "outboundModel": "claude-sonnet-4-20250514",
+              "status": 500,
+              "action": "retry_next",
+              "durationMs": 16,
+              "errorType": "server_error",
+              "pool_id_sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+              "pool_label_sha256": "a19bbd7c2b6dbb3afe7011d6cec38e86449b0330e997c66f166c7d6aeda6bde2",
+              "error_message_sha256": "a153bb2783ffbb063530fa54df02c7f19989e3a0f70ea7493ef526cd6829ca68"
+            },
+            {
+              "attempt": 2,
+              "outboundModel": "claude-sonnet-4-20250514",
+              "status": 200,
+              "action": "success",
+              "durationMs": 17,
+              "errorType": null,
+              "pool_id_sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+              "pool_label_sha256": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+              "error_message_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          ],
+          "inference_attempts": {
+            "maxAttempts": 4,
+            "consumed": 2,
+            "externalAttempts": 2,
+            "exhausted": false,
+            "downstreamCommitted": true
+          }
+        }
+      ],
+      "same_downstream_request_failover_verified": true
+    },
+    {
+      "case": "long_stream",
+      "elapsed_seconds": 35.88369625015184,
+      "exit_code": 0,
+      "timeout": false,
+      "client": {
+        "usage": [
+          {
+            "input_tokens": 1234,
+            "output_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0
+          },
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "partial_text_events": 35,
+        "errors": [],
+        "result_count": 1
+      },
+      "controlled_upstream": {
+        "control": {
+          "case": "long_stream",
+          "marker": "a13-5dce373bde244e8d90d1d775692b637c",
+          "fixtureDir": "/tmp/platform-refactor-r9-cli-owned-fncsz07o/cli/long_stream"
+        },
+        "events": [
+          {
+            "index": 0,
+            "case": "long_stream",
+            "account_hash": "a19bbd7c2b6dbb3afe7011d6cec38e86449b0330e997c66f166c7d6aeda6bde2",
+            "startedMs": 1796295171710,
+            "inputSha256": "eeeff8c85e0f149c1b046ff079bb24373168bec0034f6171c2d3a355838848f0",
+            "model": "claude-sonnet-4-20250514",
+            "requestedStream": true,
+            "pairs": 0,
+            "emittedTextChunks": 35,
+            "completed": true,
+            "reset": false,
+            "status": 200,
+            "finishedMs": 1796295205764,
+            "closedMs": 1796295205764
+          }
+        ]
+      },
+      "problems": [],
+      "stdout_sha256": "3f53a1786a662cd77ce1eaf97ad41a2baa7da9b14f19494348168b4a17f35cb0",
+      "stderr_sha256": "4c80b27b7bc00ab8738598ea59d3d979b5d5b2d380a90050cb5962bc6d2dc403",
+      "stdout_bytes": 14014,
+      "stderr_bytes": 222,
+      "verdict": "PASS",
+      "cli_diagnostics": {
+        "stderr_prefix": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+        "stderr_tail": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+        "terminal_results": [
+          {
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "result": "A13_PART_0 A13_PART_1 A13_PART_2 A13_PART_3 A13_PART_4 A13_PART_5 A13_PART_6 A13_PART_7 A13_PART_8 A13_PART_9 A13_PART_10 A13_PART_11 A13_PART_12 A13_PART_13 A13_PART_14 A13_PART_15 A13_PART_16 A13_PART_17 A13_PART_18 A13_PART_19 A13_PART_20 A13_PART_21 A13_PART_22 A13_PART_23 A13_PART_24 A13_PART_25 A13_PART_26 A13_PART_27 A13_PART_28 A13_PART_29 A13_PART_30 A13_PART_31 A13_PART_32 A13_PART_33 A13_LONG_STREAM_DONE",
+            "errors": null,
+            "stop_reason": "end_turn"
+          }
+        ]
+      },
+      "proxy_usage_records": [
+        {
+          "createdAt": "2026-12-03T10:53:25.780651+00:00",
+          "platform": "claude",
+          "endpoint": "/cc/v1/messages",
+          "stream": true,
+          "model": "claude-sonnet-4-20250514",
+          "status": "success",
+          "usageSource": "upstream_metadata",
+          "totalInputTokens": 141,
+          "compatInputTokens": 1234,
+          "billableInputTokens": 1234,
+          "outputTokens": 24,
+          "cacheReadInputTokens": 0,
+          "cacheCreationInputTokens": 0,
+          "durationMs": 34148,
+          "usageProjectionApplied": false,
+          "request_id_sha256": "4153bde00cbe7605aa7aa4eb5bdfe632e572ce0ff6f3e7f115e1018f2f719a18",
+          "account_id_sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+          "account_label_sha256": "a19bbd7c2b6dbb3afe7011d6cec38e86449b0330e997c66f166c7d6aeda6bde2",
+          "attempts": [
+            {
+              "attempt": 1,
+              "outboundModel": "claude-sonnet-4-20250514",
+              "status": 200,
+              "action": "success",
+              "durationMs": 28,
+              "errorType": null,
+              "pool_id_sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+              "pool_label_sha256": "a19bbd7c2b6dbb3afe7011d6cec38e86449b0330e997c66f166c7d6aeda6bde2",
+              "error_message_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          ],
+          "inference_attempts": {
+            "maxAttempts": 4,
+            "consumed": 1,
+            "externalAttempts": 1,
+            "exhausted": false,
+            "downstreamCommitted": true
+          }
+        }
+      ]
+    },
+    {
+      "case": "disconnect",
+      "elapsed_seconds": 0.8127654588315636,
+      "exit_code": 0,
+      "timeout": false,
+      "client": {
+        "usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          {
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "terminal_usage": [
+          {
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "partial_text_events": 1,
+        "errors": [],
+        "result_count": 1
+      },
+      "controlled_upstream": {
+        "control": {
+          "case": "disconnect",
+          "marker": "a13-7318f4ff837d4802b533794cd1076449",
+          "fixtureDir": "/tmp/platform-refactor-r9-cli-owned-fncsz07o/cli/disconnect"
+        },
+        "events": [
+          {
+            "index": 0,
+            "case": "disconnect",
+            "account_hash": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+            "startedMs": 1796295206741,
+            "inputSha256": "f2d2623b2fc11f07376d524e1c9177609c585774f1d28913768aff1ac870be8e",
+            "model": "claude-sonnet-4-20250514",
+            "requestedStream": true,
+            "pairs": 0,
+            "emittedTextChunks": 1,
+            "completed": false,
+            "reset": true,
+            "status": 200,
+            "resetMs": 1796295206741,
+            "closedMs": 1796295206992
+          },
+          {
+            "index": 1,
+            "case": "disconnect",
+            "account_hash": "a19bbd7c2b6dbb3afe7011d6cec38e86449b0330e997c66f166c7d6aeda6bde2",
+            "startedMs": 1796295207013,
+            "inputSha256": "5a9b6e5c267abbadcaf8794ed5439fa050f15f9400cdb5f3e5fae58c915cdeca",
+            "model": "claude-sonnet-4-20250514",
+            "requestedStream": false,
+            "pairs": 0,
+            "emittedTextChunks": 0,
+            "completed": true,
+            "reset": false,
+            "status": 200,
+            "finishedMs": 1796295207013
+          }
+        ]
+      },
+      "problems": [],
+      "stdout_sha256": "99dbdb7c58e5fb6e77f0243ef09e8dc57e2c88063705c7c1072ca37fb4e8b4ee",
+      "stderr_sha256": "a13b1135a964bf051ec5b3b43f59eddfecee4fa9c2301093da9ae0cb278f4ab1",
+      "stdout_bytes": 4303,
+      "stderr_bytes": 444,
+      "verdict": "PASS",
+      "cli_diagnostics": {
+        "stderr_prefix": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\nThe model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+        "stderr_tail": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\nThe model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+        "terminal_results": [
+          {
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "result": "A13_DISCONNECT_DONE",
+            "errors": null,
+            "stop_reason": "end_turn"
+          }
+        ]
+      },
+      "proxy_usage_records": [
+        {
+          "createdAt": "2026-12-03T10:53:27.013898+00:00",
+          "platform": "claude",
+          "endpoint": "/cc/v1/messages",
+          "stream": false,
+          "model": "claude-sonnet-4-20250514",
+          "status": "success",
+          "usageSource": "upstream_metadata",
+          "totalInputTokens": 140,
+          "compatInputTokens": 1234,
+          "billableInputTokens": 1234,
+          "outputTokens": 24,
+          "cacheReadInputTokens": 0,
+          "cacheCreationInputTokens": 0,
+          "durationMs": 16,
+          "usageProjectionApplied": false,
+          "request_id_sha256": "0c0b35cc3e8b873f1bf87fab6ee0fb75ad3f5cd40b10fb10530541a9331c2764",
+          "account_id_sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+          "account_label_sha256": "a19bbd7c2b6dbb3afe7011d6cec38e86449b0330e997c66f166c7d6aeda6bde2",
+          "attempts": [
+            {
+              "attempt": 1,
+              "outboundModel": "claude-sonnet-4-20250514",
+              "status": 200,
+              "action": "success",
+              "durationMs": 10,
+              "errorType": null,
+              "pool_id_sha256": "6b86b273ff34fce19d6b804eff5a3f5747ada4eaa22f1d49c01e52ddb7875b4b",
+              "pool_label_sha256": "a19bbd7c2b6dbb3afe7011d6cec38e86449b0330e997c66f166c7d6aeda6bde2",
+              "error_message_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          ],
+          "inference_attempts": {
+            "maxAttempts": 4,
+            "consumed": 1,
+            "externalAttempts": 1,
+            "exhausted": false,
+            "downstreamCommitted": true
+          }
+        },
+        {
+          "createdAt": "2026-12-03T10:53:26.993523+00:00",
+          "platform": "claude",
+          "endpoint": "/cc/v1/messages",
+          "stream": true,
+          "model": "claude-sonnet-4-20250514",
+          "status": "stream_error",
+          "usageSource": "request_estimate",
+          "totalInputTokens": 140,
+          "compatInputTokens": 0,
+          "billableInputTokens": 0,
+          "outputTokens": 0,
+          "cacheReadInputTokens": 0,
+          "cacheCreationInputTokens": 0,
+          "durationMs": 287,
+          "usageProjectionApplied": null,
+          "request_id_sha256": "f3e4849e31c321adc367c3d6f33206e272ce5305bb7f4807cbf621d67a9e75a5",
+          "account_id_sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+          "account_label_sha256": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+          "attempts": [
+            {
+              "attempt": 1,
+              "outboundModel": "claude-sonnet-4-20250514",
+              "status": 200,
+              "action": "success",
+              "durationMs": 11,
+              "errorType": null,
+              "pool_id_sha256": "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35",
+              "pool_label_sha256": "203670ed1ff8acf27960d51cf2b221f78bb90b5f822347632e0c6491f8510125",
+              "error_message_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+            }
+          ],
+          "inference_attempts": {
+            "maxAttempts": 4,
+            "consumed": 1,
+            "externalAttempts": 1,
+            "exhausted": false,
+            "downstreamCommitted": true
+          }
+        }
+      ]
+    }
+  ],
+  "admin_http_events": [
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts",
+      "request_body_sha256": "7253b9db4cc54c44edede0fe3696057a25695cd51019796cff4c87ed924ffb08",
+      "request_body_bytes": 487,
+      "status": 200,
+      "elapsed_seconds": 0.034155207918956876
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts",
+      "request_body_sha256": "ce6a5a97e1f62f9b50fd35eda8cf4d6f639102c08cfc90b10913aa422a61c92c",
+      "request_body_bytes": 487,
+      "status": 200,
+      "elapsed_seconds": 0.02296874998137355
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/config/runtime",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.006387291010469198
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/config/runtime",
+      "request_body_sha256": "f28bef17bab51900a44b0204a87ed24095fe20074a669ca74ccd3be23d391dee",
+      "request_body_bytes": 2257,
+      "status": 200,
+      "elapsed_seconds": 0.04277800000272691
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/config/runtime",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.011086458805948496
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/routes",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.002320874948054552
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/routes",
+      "request_body_sha256": "fa06f5e4f35dfcddd4e9cf4a98a99861e75c6d92f3785b90a9b9cc1fb22cecf1",
+      "request_body_bytes": 4965,
+      "status": 200,
+      "elapsed_seconds": 0.1258581669535488
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/routes",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.004621750209480524
+    },
+    {
+      "method": "GET",
+      "path": "/readyz",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.03751150006428361
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts/1/cooldown/clear",
+      "request_body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "request_body_bytes": 2,
+      "status": 200,
+      "elapsed_seconds": 0.03963045799173415
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts/2/cooldown/clear",
+      "request_body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "request_body_bytes": 2,
+      "status": 200,
+      "elapsed_seconds": 0.03361516701988876
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.057065000059083104
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.12439395789988339
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.014447499997913837
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts/1/cooldown/clear",
+      "request_body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "request_body_bytes": 2,
+      "status": 200,
+      "elapsed_seconds": 0.017365500098094344
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts/2/cooldown/clear",
+      "request_body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "request_body_bytes": 2,
+      "status": 200,
+      "elapsed_seconds": 0.021351416828110814
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.01642654207535088
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.015395499998703599
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.016038707923144102
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts/1/cooldown/clear",
+      "request_body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "request_body_bytes": 2,
+      "status": 200,
+      "elapsed_seconds": 0.017769291065633297
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts/2/cooldown/clear",
+      "request_body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "request_body_bytes": 2,
+      "status": 200,
+      "elapsed_seconds": 0.023194999899715185
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.02063774992711842
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.032940957928076386
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.015259291045367718
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts/1/cooldown/clear",
+      "request_body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "request_body_bytes": 2,
+      "status": 200,
+      "elapsed_seconds": 0.015750583028420806
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts/2/cooldown/clear",
+      "request_body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "request_body_bytes": 2,
+      "status": 200,
+      "elapsed_seconds": 0.01859995909035206
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.01531916600652039
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.1395847089588642
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.20088020898401737
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts/1/cooldown/clear",
+      "request_body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "request_body_bytes": 2,
+      "status": 200,
+      "elapsed_seconds": 0.37034545792266726
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts/2/cooldown/clear",
+      "request_body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "request_body_bytes": 2,
+      "status": 200,
+      "elapsed_seconds": 0.16819887491874397
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.37075374997220933
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.033799916971474886
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts/1/cooldown/clear",
+      "request_body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "request_body_bytes": 2,
+      "status": 200,
+      "elapsed_seconds": 0.034226082963868976
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts/2/cooldown/clear",
+      "request_body_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "request_body_bytes": 2,
+      "status": 200,
+      "elapsed_seconds": 0.027259499998763204
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.027591624995693564
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.01768829091452062
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-records?limit=1000",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.020155624952167273
+    },
+    {
+      "method": "GET",
+      "path": "/readyz",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.015507292002439499
+    },
+    {
+      "method": "GET",
+      "path": "/readyz",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.01453329180367291
+    },
+    {
+      "method": "GET",
+      "path": "/readyz",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.03651358303613961
+    },
+    {
+      "method": "GET",
+      "path": "/readyz",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.2742462498135865
+    },
+    {
+      "method": "GET",
+      "path": "/readyz",
+      "request_body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "request_body_bytes": 0,
+      "status": 200,
+      "elapsed_seconds": 0.0820339999627322
+    }
+  ],
+  "dependency_identity": [
+    {
+      "container": "platform-refactor-test-pg",
+      "internal_port": 5432,
+      "host_port": 35432,
+      "running": true
+    },
+    {
+      "container": "platform-refactor-test-redis",
+      "internal_port": 6379,
+      "host_port": 36379,
+      "running": true
+    }
+  ],
+  "proxy_process": {
+    "pid": 42451,
+    "executable_path": "/tmp/platform-refactor-r9-cli-owned-fncsz07o/claude-pool",
+    "sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+    "command_sha256": "20a82e1c8de4a837df66af7581da1e2be826c78d700bad0f21b51b5243d28def",
+    "mapped_executable_verified": true
+  },
+  "mock_process": {
+    "pid": 42351,
+    "node_path": "/Users/yuanfeijie/.volta/tools/image/node/24.21.0/bin/node",
+    "script_sha256": "1e482c4c2514194ebfdbd8df21a031aa5a35e54a2166813ba38d55818aed68f0"
+  },
+  "applied_accounts_policy": {
+    "enabled": true,
+    "globalMaxConcurrentRequests": 32,
+    "maxQueuedRequests": 64,
+    "capacityMode": "wait",
+    "dispatchMaxWaitSecs": 120,
+    "retryMaxAttempts": 4,
+    "retryStatusCodes": [
+      500,
+      502,
+      503,
+      504
+    ],
+    "retryOnNetworkError": true,
+    "retryOnProtocolError": true,
+    "samePoolRetryCount": 0,
+    "samePoolRetryStatusCodes": [
+      408,
+      425,
+      429,
+      500,
+      502,
+      503,
+      504,
+      529
+    ],
+    "samePoolRetryDelayMs": 500,
+    "transientFailurePriorityPenalty": 20,
+    "qualityAwareSchedulingEnabled": false,
+    "qualityEwmaAlpha": 0.2,
+    "qualitySampleTtlSecs": 600,
+    "qualityMinSamples": 5,
+    "qualityPriorityWeight": 1.0,
+    "qualityLoadWeight": 100.0,
+    "qualityErrorWeight": 100.0,
+    "qualityLatencyWeight": 10.0,
+    "qualityProbationWeight": 50.0,
+    "qualityTopK": 3,
+    "degradeWindowSecs": 120,
+    "degradeErrorRateThreshold": 0.5,
+    "degradeProbationSecs": 180,
+    "maxProbationSecs": 900,
+    "probeSharePercent": 5,
+    "recoveryRampSecs": 60,
+    "autoDisableEnabled": false,
+    "autoDisableOnAuthError": true,
+    "autoDisableOnSecurityLock": true,
+    "autoDisableOnQuotaExhausted": false,
+    "autoDisableOnMisconfiguredEndpoint": false,
+    "autoDisableFailureThreshold": 1,
+    "autoDisableWindowSecs": 60,
+    "autoDisableDurationSecs": 0,
+    "rateLimitCooldownSecs": 30,
+    "serverErrorCooldownSecs": 10,
+    "networkErrorCooldownSecs": 10,
+    "protocolErrorCooldownSecs": 10,
+    "modelUnavailableCooldownMode": "model",
+    "modelUnavailableCooldownSecs": 10,
+    "requestTimeoutSecs": 180,
+    "streamRequestTimeoutSecs": 180,
+    "streamIdleTimeoutSecs": 120,
+    "streamFirstOutputTimeoutSecs": 120,
+    "streamPreOutputRetryEnabled": true,
+    "autoDisableOnChannelDisabled": true,
+    "usageProjectionUpliftPercent": 0,
+    "usageProjectionCostFloorEnabled": false,
+    "usageProjectionCostFloorMarginPercent": 10,
+    "usageProjectionOutputUpliftMinTokens": 0,
+    "usageProjectionOutputUpliftPercent": 0,
+    "streamResponseMode": "event_passthrough",
+    "usageDebugEnabled": false,
+    "usageDebugDir": "/tmp/claude-pool/account-usage-debug",
+    "usageDebugMaxBodyBytes": 8192,
+    "usageDebugMaxFiles": 1000,
+    "wireDebugEnabled": false,
+    "wireDebugDir": "/tmp/claude-pool/account-wire-debug",
+    "wireDebugMaxBodyBytes": 8192,
+    "wireDebugMaxFiles": 1000
+  },
+  "owned_cc_route": {
+    "id": 2,
+    "prefix": "/cc",
+    "name": "/cc",
+    "enabled": true,
+    "cachePolicy": {
+      "cacheType": "no_cache",
+      "routeNamespace": false,
+      "simulation": null,
+      "creationControl": null,
+      "reportedUsage": null,
+      "bounds": null,
+      "prefixTool": null,
+      "prefixToolPlus": null,
+      "stableSegment": null,
+      "hitShaping": null,
+      "coldRequestGuard": null,
+      "zeroUsageRepair": null,
+      "cacheTtl": null
+    },
+    "reportedUsage": {
+      "enabled": false,
+      "skipNonStreamUsageProjection": false,
+      "strictCacheEligibilityStream": false,
+      "strictCacheEligibilityNonStream": false,
+      "finalCacheReadMaxTokens": 700000,
+      "finalCacheReadJitterMinTokens": 0,
+      "finalCacheReadJitterMaxTokens": 0,
+      "finalCacheCreationMaxTokens": 400000,
+      "finalCacheCreationJitterMinTokens": 20000,
+      "finalCacheCreationJitterMaxTokens": 45000,
+      "finalOutputGuardEnabled": true,
+      "outputUpliftMinTokens": 1000,
+      "outputUpliftPercent": 50,
+      "finalOutputMaxTokens": 200000,
+      "finalOutputJitterMinTokens": 5000,
+      "finalOutputJitterMaxTokens": 12000,
+      "input": {
+        "mode": "sample-max",
+        "maxTokens": 96,
+        "targetTokens": 0,
+        "normalMaxMultiplier": 1.1,
+        "moveDeltaToCacheRead": true
+      },
+      "output": {
+        "mode": "raw",
+        "maxTokens": 0,
+        "targetTokens": 0,
+        "normalMaxMultiplier": 1.1,
+        "moveDeltaToCacheRead": false
+      },
+      "cacheRead": {
+        "mode": "preserve",
+        "maxTokens": 0,
+        "targetTokens": 0,
+        "normalMaxMultiplier": 1.1,
+        "moveDeltaToCacheRead": false
+      },
+      "cacheCreation": {
+        "mode": "sample-target",
+        "maxTokens": 0,
+        "targetTokens": 3000,
+        "normalMaxMultiplier": 1.2,
+        "moveDeltaToCacheRead": false
+      }
+    },
+    "features": {
+      "missingMaxTokens": null,
+      "reasoningCompat": null,
+      "historySanitize": false,
+      "thinkingModelName": false,
+      "thinkingTrigger": "off",
+      "payloadGuard": {
+        "enabled": false,
+        "mode": "on_too_long",
+        "maxBytes": 4194304,
+        "safetyMarginBytes": 65536,
+        "trimHistory": true,
+        "externalEnabled": true,
+        "tooLongHandling": "client_compaction"
+      },
+      "payloadShaping": {
+        "enabled": false,
+        "truncateHistoricalToolResults": true,
+        "historicalToolResultMaxChars": 8000,
+        "historicalToolResultHeadLines": 80,
+        "historicalToolResultTailLines": 40,
+        "discardHistoricalThinking": true,
+        "compressToolDefinitions": true,
+        "toolDefinitionsBudgetBytes": 20000,
+        "toolDescriptionMaxChars": 4000,
+        "toolSchemaAnnotationMaxChars": 1000,
+        "webFetchTrimEnabled": true,
+        "webFetchBodyMaxChars": 12000,
+        "fitCurrentPayloadToBudget": false,
+        "truncateCurrentToolResults": false,
+        "currentToolResultMaxChars": 80000,
+        "truncateCurrentUserContent": false,
+        "currentUserContentMaxChars": 120000,
+        "truncateCurrentDocuments": false,
+        "currentDocumentMaxChars": 80000,
+        "truncateCurrentImages": false,
+        "currentImagesMaxBytes": 180000,
+        "oversizedImageHandling": "drop-with-placeholder"
+      },
+      "imageProcessing": null,
+      "returnRequestModel": null
+    },
+    "promptInjection": {
+      "taskQuality": {
+        "enabled": false
+      },
+      "languageConstraint": {
+        "enabled": false
+      },
+      "custom": {
+        "enabled": false
+      },
+      "identityPrompt": {
+        "enabled": false
+      }
+    },
+    "accountRule": {
+      "mode": "allow_all",
+      "rules": []
+    },
+    "modelRule": {
+      "mode": "allow_all",
+      "rules": []
+    }
+  },
+  "ready_before": {
+    "status": "ready",
+    "checks": {
+      "postgres": true,
+      "redis": true,
+      "redisRuntimeEvents": true
+    },
+    "dispatch": {
+      "queuedRequests": 0,
+      "globalInFlight": 0,
+      "pendingRedisReleases": 0,
+      "coordinatorAdmissionSaturated": 0,
+      "dispatchedTotal": 0,
+      "dispatchRatePerSec": 0.0,
+      "secsSinceLastDispatch": null,
+      "progressing": true
+    },
+    "runtimeLagMs": 99,
+    "lastRedisRuntimeEventAtMs": 1796295156461,
+    "lastRedisSubscribeErrorAtMs": 0
+  },
+  "resources_before": {
+    "pid": 42451,
+    "alive": true,
+    "rss_kib": 58176,
+    "fd_count": 37,
+    "fd_by_kind": {
+      "downstream": 1,
+      "upstream": 0,
+      "db": 11,
+      "other": 25
+    },
+    "lsof_sha256": "5e7570bb8d1c26f7513b793d8d7e0218a906fc36e310c4c38485aed6fab84ca6",
+    "lsof_exit_code": 0
+  },
+  "cli_version": "2.1.280 (Claude Code)",
+  "cli_binary_sha256": "19a69fca73f47b939fd1eeca5b42855c53c10b47d0b6dfa653a878a893028c35",
+  "ready_after": {
+    "status": "ready",
+    "checks": {
+      "postgres": true,
+      "redis": true,
+      "redisRuntimeEvents": true
+    },
+    "dispatch": {
+      "queuedRequests": 0,
+      "globalInFlight": 0,
+      "pendingRedisReleases": 0,
+      "coordinatorAdmissionSaturated": 0,
+      "dispatchedTotal": 10,
+      "dispatchRatePerSec": 0.4,
+      "secsSinceLastDispatch": 0.682850792,
+      "progressing": true
+    },
+    "runtimeLagMs": 2,
+    "lastRedisRuntimeEventAtMs": 1796295156461,
+    "lastRedisSubscribeErrorAtMs": 0
+  },
+  "resources_after": {
+    "pid": 42451,
+    "alive": true,
+    "rss_kib": 45568,
+    "fd_count": 39,
+    "fd_by_kind": {
+      "downstream": 1,
+      "upstream": 1,
+      "db": 12,
+      "other": 25
+    },
+    "lsof_sha256": "2b21d51035ded5ce9444c7e62f9306032649d35a2b24e2c33beddfd5a8d24dfd",
+    "lsof_exit_code": 0
+  },
+  "resource_settle": [
+    {
+      "offset_seconds": 0,
+      "ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 0,
+          "dispatchedTotal": 10,
+          "dispatchRatePerSec": 0.4,
+          "secsSinceLastDispatch": 1.523165584,
+          "progressing": true
+        },
+        "runtimeLagMs": 4,
+        "lastRedisRuntimeEventAtMs": 1796295156461,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "process": {
+        "pid": 42451,
+        "alive": true,
+        "rss_kib": 45168,
+        "fd_count": 39,
+        "fd_by_kind": {
+          "downstream": 1,
+          "upstream": 1,
+          "db": 12,
+          "other": 25
+        },
+        "lsof_sha256": "2b21d51035ded5ce9444c7e62f9306032649d35a2b24e2c33beddfd5a8d24dfd",
+        "lsof_exit_code": 0
+      }
+    },
+    {
+      "offset_seconds": 10,
+      "ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 0,
+          "dispatchedTotal": 10,
+          "dispatchRatePerSec": 0.0,
+          "secsSinceLastDispatch": 11.547679417,
+          "progressing": true
+        },
+        "runtimeLagMs": 11,
+        "lastRedisRuntimeEventAtMs": 1796295156461,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "process": {
+        "pid": 42451,
+        "alive": true,
+        "rss_kib": 37088,
+        "fd_count": 38,
+        "fd_by_kind": {
+          "downstream": 1,
+          "upstream": 0,
+          "db": 12,
+          "other": 25
+        },
+        "lsof_sha256": "43af575775aa0a3c896bab4de078cfc80a54dbf39295a7b7dfcb706f2f2d0c5a",
+        "lsof_exit_code": 0
+      }
+    },
+    {
+      "offset_seconds": 30,
+      "ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 0,
+          "dispatchedTotal": 10,
+          "dispatchRatePerSec": 0.0,
+          "secsSinceLastDispatch": 32.785430792,
+          "progressing": true
+        },
+        "runtimeLagMs": 105,
+        "lastRedisRuntimeEventAtMs": 1796295156461,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "process": {
+        "pid": 42451,
+        "alive": true,
+        "rss_kib": 36736,
+        "fd_count": 38,
+        "fd_by_kind": {
+          "downstream": 1,
+          "upstream": 0,
+          "db": 12,
+          "other": 25
+        },
+        "lsof_sha256": "43af575775aa0a3c896bab4de078cfc80a54dbf39295a7b7dfcb706f2f2d0c5a",
+        "lsof_exit_code": 0
+      }
+    },
+    {
+      "offset_seconds": 100,
+      "ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 0,
+          "dispatchedTotal": 10,
+          "dispatchRatePerSec": 0.0,
+          "secsSinceLastDispatch": 101.652632959,
+          "progressing": true
+        },
+        "runtimeLagMs": 14,
+        "lastRedisRuntimeEventAtMs": 1796295156461,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "process": {
+        "pid": 42451,
+        "alive": true,
+        "rss_kib": 37136,
+        "fd_count": 37,
+        "fd_by_kind": {
+          "downstream": 1,
+          "upstream": 0,
+          "db": 12,
+          "other": 24
+        },
+        "lsof_sha256": "45ad3e4c011697a2858934862da66378e2c848277a954bf8b057a3b5bd3f249e",
+        "lsof_exit_code": 0
+      }
+    }
+  ],
+  "all_requested_cases_pass": false,
+  "private_log_hashes": {
+    "proxy.log": {
+      "sha256": "6f19da47c6980990172ab16f83ce85cacc2f30898128f19ca55dc7d120d21c3d",
+      "bytes": 33547
+    },
+    "mock.log": {
+      "sha256": "6148ad06d9c53d803f4e6296a44eb15952b393269b417518937ee961d8554489",
+      "bytes": 43
+    }
+  },
+  "private_log_tail_excerpts": {
+    "proxy.log": ":34.683732Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mclaude_pool::app::runtime_events\u001b[0m\u001b[2m:\u001b[0m 已订阅 Redis 运行时事件\n\u001b[2m2026-12-03T10:52:36.326230Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mclaude_pool::app::runtime_events\u001b[0m\u001b[2m:\u001b[0m 已根据 Redis 通知热加载运行配置 \u001b[3mpayload\u001b[0m\u001b[2m=\u001b[0m\"{\\\"reason\\\":\\\"admin_config_changed\\\"}\"\n\u001b[2m2026-12-03T10:52:36.442463Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mclaude_pool::config::runtime\u001b[0m\u001b[2m:\u001b[0m 同步存储操作耗时较长 \u001b[3moperation\u001b[0m\u001b[2m=\u001b[0m\"持久化运行时配置到 PgSQL\" \u001b[3melapsed_ms\u001b[0m\u001b[2m=\u001b[0m111\n\u001b[2m2026-12-03T10:52:36.476381Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mclaude_pool::app::runtime_events\u001b[0m\u001b[2m:\u001b[0m 已根据 Redis 通知热加载运行配置 \u001b[3mpayload\u001b[0m\u001b[2m=\u001b[0m\"{\\\"reason\\\":\\\"admin_config_changed\\\"}\"\n\u001b[2m2026-12-03T10:52:37.011566Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mclaude_pool::app::stages\u001b[0m\u001b[2m:\u001b[0m 模型价格已按当前模型能力目录初始化 \u001b[3msource\u001b[0m\u001b[2m=\u001b[0mlitellm \u001b[3mmodel_count\u001b[0m\u001b[2m=\u001b[0m22\n\u001b[2m2026-12-03T10:52:44.401322Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mclaude_pool::usage::recorder\u001b[0m\u001b[2m:\u001b[0m 同步 usage 存储操作耗时较长 \u001b[3melapsed_ms\u001b[0m\u001b[2m=\u001b[0m121\n\u001b[2m2026-12-03T10:52:48.465472Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mclaude_pool::usage::recorder\u001b[0m\u001b[2m:\u001b[0m 同步 usage 存储操作耗时较长 \u001b[3melapsed_ms\u001b[0m\u001b[2m=\u001b[0m131\n\u001b[2m2026-12-03T10:52:49.182098Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mclaude_pool::usage::recorder\u001b[0m\u001b[2m:\u001b[0m 同步 usage 存储操作耗时较长 \u001b[3melapsed_ms\u001b[0m\u001b[2m=\u001b[0m194\n\u001b[2m2026-12-03T10:52:50.146288Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mclaude_pool::usage::recorder\u001b[0m\u001b[2m:\u001b[0m 同步 usage 存储操作耗时较长 \u001b[3melapsed_ms\u001b[0m\u001b[2m=\u001b[0m358\n\u001b[2m2026-12-03T10:53:26.992386Z\u001b[0m \u001b[33m WARN\u001b[0m \u001b[2mclaude_pool::dispatch::forward\u001b[0m\u001b[2m:\u001b[0m account stream read failed \u001b[3mrequest_id\u001b[0m\u001b[2m=\u001b[0mreq_01vaXLzRFAPjakGMxGDEw6Mm \u001b[3merror_id\u001b[0m\u001b[2m=\u001b[0mreq_01vaXLzRFAPjakGMxGDEw6Mm \u001b[3mpool_id\u001b[0m\u001b[2m=\u001b[0m2 \u001b[3mpool_name\u001b[0m\u001b[2m=\u001b[0m<synthetic-secret> \u001b[3merror_class\u001b[0m\u001b[2m=\u001b[0m\"external_stream_read_error\" \u001b[3mterminal_event\u001b[0m\u001b[2m=\u001b[0m\"overloaded_error\"\n\u001b[2m2026-12-03T10:55:10.118849Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mclaude_pool::app::shutdown\u001b[0m\u001b[2m:\u001b[0m 收到停止信号，停止接收新请求\n\u001b[2m2026-12-03T10:55:10.120110Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mclaude_pool::app::stages\u001b[0m\u001b[2m:\u001b[0m Usage writer 排空阶段已结束 \u001b[3mtimed_out\u001b[0m\u001b[2m=\u001b[0mfalse \u001b[3mpostgres_target\u001b[0m\u001b[2m=\u001b[0m9 \u001b[3mpostgres_finished\u001b[0m\u001b[2m=\u001b[0m9 \u001b[3mredis_target\u001b[0m\u001b[2m=\u001b[0m0 \u001b[3mredis_finished\u001b[0m\u001b[2m=\u001b[0m0\n\u001b[2m2026-12-03T10:55:10.120143Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mclaude_pool::app::stages\u001b[0m\u001b[2m:\u001b[0m 后台存储任务排空阶段已结束 \u001b[3maccepting\u001b[0m\u001b[2m=\u001b[0mtrue \u001b[3mqueued\u001b[0m\u001b[2m=\u001b[0m0 \u001b[3mtarget\u001b[0m\u001b[2m=\u001b[0m16 \u001b[3mfinished\u001b[0m\u001b[2m=\u001b[0m16 \u001b[3mtimed_out\u001b[0m\u001b[2m=\u001b[0mfalse\n\u001b[2m2026-12-03T10:55:10.120157Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mclaude_pool::app::stages\u001b[0m\u001b[2m:\u001b[0m 账号 Redis release intent 排空阶段已结束 \u001b[3mdrained\u001b[0m\u001b[2m=\u001b[0mtrue \u001b[3mpending\u001b[0m\u001b[2m=\u001b[0m0 \u001b[3menqueued\u001b[0m\u001b[2m=\u001b[0m10 \u001b[3mcompleted\u001b[0m\u001b[2m=\u001b[0m10 \u001b[3mretries\u001b[0m\u001b[2m=\u001b[0m0 \u001b[3mworker_starts\u001b[0m\u001b[2m=\u001b[0m10 \u001b[3mspawn_failures\u001b[0m\u001b[2m=\u001b[0m0\n\u001b[2m2026-12-03T10:55:10.120506Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mclaude_pool::app::stages\u001b[0m\u001b[2m:\u001b[0m Usage writer 已停止 \u001b[3malready_started\u001b[0m\u001b[2m=\u001b[0mfalse \u001b[3mdrained\u001b[0m\u001b[2m=\u001b[0mtrue \u001b[3mtimed_out\u001b[0m\u001b[2m=\u001b[0mfalse \u001b[3mpostgres_abandoned\u001b[0m\u001b[2m=\u001b[0m0 \u001b[3mredis_abandoned\u001b[0m\u001b[2m=\u001b[0m0 \u001b[3mpostgres_accepted\u001b[0m\u001b[2m=\u001b[0m9 \u001b[3mpostgres_finished\u001b[0m\u001b[2m=\u001b[0m9 \u001b[3mredis_accepted\u001b[0m\u001b[2m=\u001b[0m0 \u001b[3mredis_finished\u001b[0m\u001b[2m=\u001b[0m0\n\u001b[2m2026-12-03T10:55:10.121908Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mclaude_pool::app::stages\u001b[0m\u001b[2m:\u001b[0m 后台存储任务执行器已停止 \u001b[3malready_started\u001b[0m\u001b[2m=\u001b[0mfalse \u001b[3mdrained\u001b[0m\u001b[2m=\u001b[0mtrue \u001b[3mtimed_out\u001b[0m\u001b[2m=\u001b[0mfalse \u001b[3mabandoned\u001b[0m\u001b[2m=\u001b[0m0 \u001b[3maccepted\u001b[0m\u001b[2m=\u001b[0m16 \u001b[3mfinished\u001b[0m\u001b[2m=\u001b[0m16 \u001b[3mrejected_full\u001b[0m\u001b[2m=\u001b[0m0\n\u001b[2m2026-12-03T10:55:10.121938Z\u001b[0m \u001b[32m INFO\u001b[0m \u001b[2mclaude_pool::app::stages\u001b[0m\u001b[2m:\u001b[0m 后台生命周期关闭完成 \u001b[3melapsed_ms\u001b[0m\u001b[2m=\u001b[0m2 \u001b[3mtotal_budget_ms\u001b[0m\u001b[2m=\u001b[0m4000 \u001b[3mdeadline_exhausted\u001b[0m\u001b[2m=\u001b[0mfalse\n",
+    "mock.log": "A13 controlled upstream on 127.0.0.1:39191\n"
+  },
+  "cli_process_diagnostics": [
+    {
+      "pid": 44398,
+      "exit_code": 0,
+      "stderr_prefix": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+      "stderr_tail": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")"
+    },
+    {
+      "pid": 45369,
+      "exit_code": 0,
+      "stderr_prefix": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+      "stderr_tail": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")"
+    },
+    {
+      "pid": 45399,
+      "exit_code": 0,
+      "stderr_prefix": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\nThe model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\nThe model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+      "stderr_tail": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\nThe model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\nThe model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")"
+    },
+    {
+      "pid": 45462,
+      "exit_code": 0,
+      "stderr_prefix": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+      "stderr_tail": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")"
+    },
+    {
+      "pid": 45817,
+      "exit_code": 0,
+      "stderr_prefix": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+      "stderr_tail": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")"
+    },
+    {
+      "pid": 50705,
+      "exit_code": 0,
+      "stderr_prefix": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\nThe model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")",
+      "stderr_tail": "bytearray(b\"The model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\nThe model \\'claude-sonnet-4-20250514\\' is deprecated and will reach end-of-life on June 15th, 2026\\nPlease migrate to a newer model. Visit https://docs.anthropic.com/en/docs/resources/model-deprecations for more information.\\n\")"
+    }
+  ],
+  "cleanup": [
+    {
+      "check": "owned_processes_stopped",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "processes": [
+          {
+            "role": "cli",
+            "pid": 44398,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "cli",
+            "pid": 45369,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "cli",
+            "pid": 45399,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "cli",
+            "pid": 45462,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "cli",
+            "pid": 45817,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "cli",
+            "pid": 50705,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "proxy",
+            "pid": 42451,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "mock",
+            "pid": 42351,
+            "exit_code": -15,
+            "alive": false
+          }
+        ]
+      }
+    },
+    {
+      "check": "owned_ports_released",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "proxy_free": true,
+        "mock_free": true
+      }
+    },
+    {
+      "check": "owned_database_removed",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "database": "claude_pool_r9_cli_6ad19f8c6a1b478f"
+      }
+    },
+    {
+      "check": "owned_redis_namespace_removed",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "deleted_owned_keys": 2,
+        "remaining_db13_keys": 0,
+        "foreign_keys_deleted": 0
+      }
+    },
+    {
+      "check": "frozen_binary_integrity",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "sha256_after": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4"
+      }
+    },
+    {
+      "check": "owned_directory_removed",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "directory_removed": "/tmp/platform-refactor-r9-cli-owned-fncsz07o"
+      }
+    }
+  ],
+  "cleanup_all_pass": true
+}

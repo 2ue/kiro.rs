@@ -1,0 +1,189 @@
+{
+  "baseline": "6ed4599d",
+  "head_at_review": "7f7a712da553cc9596a5c0f85e2c4e79b0d8f397",
+  "scope": [
+    "R001",
+    "R072",
+    "R174",
+    "R176",
+    "R177"
+  ],
+  "source_hashes": {
+    "src/main.rs": "992a8548765087640e7885b69bc40a8a7972d3c0d472df5608b12b055f4b6980",
+    "src/app/mod.rs": "9abf1cc0b232e06a692d99eae1ed85a551ac42c3192bcb0141f0be49b678e23d",
+    "src/app/stages.rs": "2b84a8e45b1b04b75029b41f8e584c6a236e6a138af136c4457369dfbe35aa89",
+    "src/dispatch/route_request.rs": "8763a18262417e1af0701a4b53226b9d7babf785cfeeb5a2bd9f008881cc6ba9",
+    "src/dispatch/retry_route.rs": "35c084a738bc2eb917fa4dbce9c488d80f339c448166eb7baa84a493305e9739",
+    "src/gateway/entry.rs": "82a4556c9d844ea95dbd469dd04820b614cfac3454eaa4a496a766f6b877a453",
+    "src/gateway/request_entry.rs": "ae7156daf0e142ba7e234c8ed80fe4024888a238aae852f8aaf84a001216766b",
+    "src/gateway/local_endpoints.rs": "24688e0a627dc61a022a39e9b8db76c9ad5d50ab7cd42dd501a060bb18d8e6a1",
+    "src/platform/claude/request_cache.rs": "70c7a35f6cd36c334d1d87089f66dddedd1cfc5d74de50d818c21b4d0fb9bb1f",
+    "src/platform/claude/ingress.rs": "af6a9e2afb90fb2de44819370e22676e51eb667ffa2c6e2bbca892fbcbedcb8a",
+    "src/platform/claude/local.rs": "44bbd69882f3bef2b5d372a8faa23ae848e9451c06e1ff81bfa5512c4673deae",
+    "src/platform/claude/features/apply.rs": "024d6a98393ba7debffa324e155a1bac6c651876d01586e99f8d970ee42d4202",
+    "docs/platform-refactor/R2-接口契约修正建议.md": "2f084773c6b23bde2f2adad0e7ca82d4ab8cce8a03acc6178ae59f38b41e0c1d",
+    "docs/platform-refactor/history/r5-verification-20261203.md": "80bd75a6d70915a9509a8e63d690425b41e3149acbab7e0160445af19d17055d"
+  },
+  "ordered_markers": [
+    {
+      "marker": "CLI",
+      "old_offset": 54,
+      "current_stage_source_offset": 268
+    },
+    {
+      "marker": "file config",
+      "old_offset": 807,
+      "current_stage_source_offset": 1026
+    },
+    {
+      "marker": "PG",
+      "old_offset": 1309,
+      "current_stage_source_offset": 2075
+    },
+    {
+      "marker": "usage fence",
+      "old_offset": 1703,
+      "current_stage_source_offset": 2469
+    },
+    {
+      "marker": "Redis",
+      "old_offset": 2075,
+      "current_stage_source_offset": 2841
+    },
+    {
+      "marker": "bootstrap",
+      "old_offset": 2321,
+      "current_stage_source_offset": 3087
+    },
+    {
+      "marker": "runtime load",
+      "old_offset": 2577,
+      "current_stage_source_offset": 3343
+    },
+    {
+      "marker": "fault domain",
+      "old_offset": 3404,
+      "current_stage_source_offset": 4170
+    },
+    {
+      "marker": "observability",
+      "old_offset": 3969,
+      "current_stage_source_offset": 4735
+    },
+    {
+      "marker": "usage pool",
+      "old_offset": 7026,
+      "current_stage_source_offset": 7792
+    },
+    {
+      "marker": "client keys",
+      "old_offset": 7736,
+      "current_stage_source_offset": 9656
+    },
+    {
+      "marker": "usage recorder",
+      "old_offset": 8678,
+      "current_stage_source_offset": 10268
+    },
+    {
+      "marker": "pricing",
+      "old_offset": 9860,
+      "current_stage_source_offset": 11569
+    },
+    {
+      "marker": "model catalog",
+      "old_offset": 10267,
+      "current_stage_source_offset": 11961
+    },
+    {
+      "marker": "runtime",
+      "old_offset": 12664,
+      "current_stage_source_offset": 15820
+    },
+    {
+      "marker": "lag probe",
+      "old_offset": 12748,
+      "current_stage_source_offset": 15904
+    },
+    {
+      "marker": "manager",
+      "old_offset": 12811,
+      "current_stage_source_offset": 15967
+    },
+    {
+      "marker": "runtime listener",
+      "old_offset": 13997,
+      "current_stage_source_offset": 17155
+    },
+    {
+      "marker": "audit retention",
+      "old_offset": 14341,
+      "current_stage_source_offset": 17499
+    },
+    {
+      "marker": "usage retention",
+      "old_offset": 14737,
+      "current_stage_source_offset": 17895
+    },
+    {
+      "marker": "quality retention",
+      "old_offset": 15199,
+      "current_stage_source_offset": 18357
+    },
+    {
+      "marker": "pricing sync",
+      "old_offset": 15366,
+      "current_stage_source_offset": 18524
+    },
+    {
+      "marker": "capture",
+      "old_offset": 16967,
+      "current_stage_source_offset": 21264
+    },
+    {
+      "marker": "protocol router",
+      "old_offset": 17047,
+      "current_stage_source_offset": 21344
+    },
+    {
+      "marker": "health router",
+      "old_offset": 19459,
+      "current_stage_source_offset": 23837
+    },
+    {
+      "marker": "listen",
+      "old_offset": 20363,
+      "current_stage_source_offset": 25469
+    },
+    {
+      "marker": "serve",
+      "old_offset": 20518,
+      "current_stage_source_offset": 25624
+    },
+    {
+      "marker": "disconnect",
+      "old_offset": 20709,
+      "current_stage_source_offset": 25815
+    },
+    {
+      "marker": "drain",
+      "old_offset": 21611,
+      "current_stage_source_offset": 26717
+    },
+    {
+      "marker": "shutdown",
+      "old_offset": 23224,
+      "current_stage_source_offset": 28330
+    },
+    {
+      "marker": "fence release",
+      "old_offset": 24695,
+      "current_stage_source_offset": 29801
+    }
+  ],
+  "ordered_marker_check": "PASS",
+  "coverage_limit": "31 selected startup/shutdown markers only; not arbitrary behavior equivalence",
+  "repo_written": false,
+  "cargo_executed": false,
+  "dynamic_acceptance_claimed": false
+}

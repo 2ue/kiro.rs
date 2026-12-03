@@ -1,0 +1,425 @@
+{
+  "captured_at_utc": "2026-12-03T15:04:46.457770+00:00",
+  "outcome": "原调度/过载门禁三组全部通过；不支持usage零损失或全部成功落盘",
+  "batch": {
+    "status": "passed",
+    "exit_code": 0,
+    "started_at": "2026-12-03T07:21:29.531315+00:00",
+    "finished_at": "2026-12-03T10:37:35.482286+00:00",
+    "sha256": "26f0f69a4c42628e42ac69cd54bceaf9bfe672f8bf3ed10a1185b7e6788e477e"
+  },
+  "source_freeze": {
+    "files": 260,
+    "counts": {
+      "src-rs": 249,
+      "sql": 10,
+      "tests-rs": 1
+    },
+    "sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+    "current_zero_drift": true
+  },
+  "candidate_binary_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+  "modes": [
+    {
+      "mode": "quick",
+      "runner_exit_code": 0,
+      "elapsed_seconds": 2087.0,
+      "scheduler_cases": 16,
+      "scheduler_phases": 45,
+      "overload_cases": 5,
+      "overload_phases": 18,
+      "case_and_phase_verdicts_all_pass": true,
+      "phase_declarations_match_original_source": true,
+      "overload_original_verdict_replay_exit_code": 0,
+      "missing_reports": [],
+      "invalid_reports": [],
+      "concrete_failures": [],
+      "cleanup_six_of_six": true,
+      "recorded_source_and_inputs_before_after_zero_drift": true,
+      "original_resource_hard_gate_count": 1,
+      "original_resource_hard_gate_recalculation_pass": true,
+      "matrix_usage": {
+        "overload_cases_sampled": 5,
+        "first_sampled_cumulative_dropped": 2791,
+        "max_sampled_cumulative_dropped": 59832,
+        "last_sampled_cumulative_dropped": 59832,
+        "max_sampled_backlog": 4160,
+        "last_sampled_backlog": 3438,
+        "per_case_sample_window_deltas": {
+          "steady_ok": 0,
+          "spike_sub2api": 9174,
+          "storm_5xx": 0,
+          "storm_429": 0,
+          "queue_overflow": 47867
+        }
+      },
+      "late_usage": {
+        "rows": 8,
+        "valid_writer_samples": 7,
+        "error_count": 1,
+        "sampled_ranges": {
+          "writerAccepted": {
+            "first": 41032,
+            "max": 41718,
+            "last": 41718
+          },
+          "writerFinished": {
+            "first": 36872,
+            "max": 38472,
+            "last": 38472
+          },
+          "backlog": {
+            "first": 4160,
+            "max": 4160,
+            "last": 3246
+          },
+          "droppedPersistRecords": {
+            "first": 33742,
+            "max": 59832,
+            "last": 59832
+          },
+          "backpressuredPersistRecords": {
+            "first": 32609,
+            "max": 58699,
+            "last": 58699
+          },
+          "writerQueueAvailable": {
+            "first": 0,
+            "max": 914,
+            "last": 914
+          }
+        },
+        "first": {
+          "at": "2026-12-03T07:55:38.159150+00:00",
+          "writerAccepted": 41032,
+          "writerFinished": 36872,
+          "backlog": 4160,
+          "droppedPersistRecords": 33742,
+          "backpressuredPersistRecords": 32609,
+          "writerQueueAvailable": 0,
+          "ready_status": "ready",
+          "ready_checks": {
+            "postgres": true,
+            "redis": true,
+            "redisRuntimeEvents": true
+          },
+          "queuedRequests": 8,
+          "globalInFlight": 40,
+          "pendingRedisReleases": 0,
+          "progressing": true,
+          "secsSinceLastDispatch": 0.007312416,
+          "coordinatorAdmissionSaturated": 0,
+          "runtimeLagMs": 29
+        },
+        "last": {
+          "at": "2026-12-03T07:56:08.493284+00:00",
+          "writerAccepted": 41718,
+          "writerFinished": 38472,
+          "backlog": 3246,
+          "droppedPersistRecords": 59832,
+          "backpressuredPersistRecords": 58699,
+          "writerQueueAvailable": 914,
+          "ready_status": "ready",
+          "ready_checks": {
+            "postgres": true,
+            "redis": true,
+            "redisRuntimeEvents": true
+          },
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "progressing": true,
+          "secsSinceLastDispatch": 11.451793292,
+          "coordinatorAdmissionSaturated": 0,
+          "runtimeLagMs": 4
+        },
+        "last_accepted_work_terminated": false,
+        "zero_loss_supported": false,
+        "successful_persistence_drain_supported": false
+      },
+      "server_log": {
+        "bytes": 39827032,
+        "sha256": "217c2e7c156954a64ee702f5a4adc2519ec575b2dfde5299073ce6db3fa31b78",
+        "max_logged_cumulative_dropped": 33901,
+        "final_timeout_batches": 18,
+        "explicit_final_timeout_record_count_lower_bound": 1133
+      }
+    },
+    {
+      "mode": "defaults",
+      "runner_exit_code": 0,
+      "elapsed_seconds": 772.7,
+      "scheduler_cases": 8,
+      "scheduler_phases": 22,
+      "overload_cases": 0,
+      "overload_phases": 0,
+      "case_and_phase_verdicts_all_pass": true,
+      "phase_declarations_match_original_source": true,
+      "overload_original_verdict_replay_exit_code": null,
+      "missing_reports": [],
+      "invalid_reports": [],
+      "concrete_failures": [],
+      "cleanup_six_of_six": true,
+      "recorded_source_and_inputs_before_after_zero_drift": true,
+      "original_resource_hard_gate_count": 2,
+      "original_resource_hard_gate_recalculation_pass": true,
+      "matrix_usage": {
+        "overload_cases_sampled": 0,
+        "first_sampled_cumulative_dropped": null,
+        "max_sampled_cumulative_dropped": null,
+        "last_sampled_cumulative_dropped": null,
+        "max_sampled_backlog": null,
+        "last_sampled_backlog": null,
+        "per_case_sample_window_deltas": {}
+      },
+      "late_usage": {
+        "rows": 153,
+        "valid_writer_samples": 150,
+        "error_count": 3,
+        "sampled_ranges": {
+          "writerAccepted": {
+            "first": 0,
+            "max": 21681,
+            "last": 21681
+          },
+          "writerFinished": {
+            "first": 0,
+            "max": 18010,
+            "last": 18010
+          },
+          "backlog": {
+            "first": 0,
+            "max": 4160,
+            "last": 3671
+          },
+          "droppedPersistRecords": {
+            "first": 0,
+            "max": 3618,
+            "last": 3618
+          },
+          "backpressuredPersistRecords": {
+            "first": 0,
+            "max": 3426,
+            "last": 3426
+          },
+          "writerQueueAvailable": {
+            "first": 4096,
+            "max": 4096,
+            "last": 489
+          }
+        },
+        "first": {
+          "at": "2026-12-03T07:56:23.710525+00:00",
+          "writerAccepted": 0,
+          "writerFinished": 0,
+          "backlog": 0,
+          "droppedPersistRecords": 0,
+          "backpressuredPersistRecords": 0,
+          "writerQueueAvailable": 4096,
+          "ready_status": "ready",
+          "ready_checks": {
+            "postgres": true,
+            "redis": true,
+            "redisRuntimeEvents": true
+          },
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "progressing": true,
+          "secsSinceLastDispatch": null,
+          "coordinatorAdmissionSaturated": 0,
+          "runtimeLagMs": 5
+        },
+        "last": {
+          "at": "2026-12-03T08:09:00.050160+00:00",
+          "writerAccepted": 21681,
+          "writerFinished": 18010,
+          "backlog": 3671,
+          "droppedPersistRecords": 3618,
+          "backpressuredPersistRecords": 3426,
+          "writerQueueAvailable": 489,
+          "ready_status": "ready",
+          "ready_checks": {
+            "postgres": true,
+            "redis": true,
+            "redisRuntimeEvents": true
+          },
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "progressing": true,
+          "secsSinceLastDispatch": 5.079547334,
+          "coordinatorAdmissionSaturated": 0,
+          "runtimeLagMs": 11
+        },
+        "last_accepted_work_terminated": false,
+        "zero_loss_supported": false,
+        "successful_persistence_drain_supported": false
+      },
+      "server_log": {
+        "bytes": 234577,
+        "sha256": "fffa6c1ce85d9f28e3b5ddce8b29a13667b4b3e2120d1c8e0e82d8d34dd4268d",
+        "max_logged_cumulative_dropped": 2240,
+        "final_timeout_batches": 3,
+        "explicit_final_timeout_record_count_lower_bound": 192
+      }
+    },
+    {
+      "mode": "full",
+      "runner_exit_code": 0,
+      "elapsed_seconds": 8502.2,
+      "scheduler_cases": 20,
+      "scheduler_phases": 62,
+      "overload_cases": 17,
+      "overload_phases": 62,
+      "case_and_phase_verdicts_all_pass": true,
+      "phase_declarations_match_original_source": true,
+      "overload_original_verdict_replay_exit_code": 0,
+      "missing_reports": [],
+      "invalid_reports": [],
+      "concrete_failures": [],
+      "cleanup_six_of_six": true,
+      "recorded_source_and_inputs_before_after_zero_drift": true,
+      "original_resource_hard_gate_count": 5,
+      "original_resource_hard_gate_recalculation_pass": true,
+      "matrix_usage": {
+        "overload_cases_sampled": 17,
+        "first_sampled_cumulative_dropped": 3268,
+        "max_sampled_cumulative_dropped": 253898,
+        "last_sampled_cumulative_dropped": 253898,
+        "max_sampled_backlog": 4160,
+        "last_sampled_backlog": 0,
+        "per_case_sample_window_deltas": {
+          "steady_ok": 0,
+          "spike_sub2api": 11063,
+          "storm_5xx": 0,
+          "storm_429": 0,
+          "queue_overflow": 70338,
+          "sustained_sub2api": 110275,
+          "long_spike": 0,
+          "square_sub2api": 384,
+          "storm_reset": 0,
+          "storm_midstream": 0,
+          "spike_with_errors": 256,
+          "slow_wave": 0,
+          "slow_accounts_spike": 0,
+          "spike_impatient": 0,
+          "long_overload": 58058,
+          "pool_hang": 0,
+          "pool_trickle": 0
+        }
+      },
+      "late_usage": {
+        "rows": 1678,
+        "valid_writer_samples": 1676,
+        "error_count": 2,
+        "sampled_ranges": {
+          "writerAccepted": {
+            "first": 0,
+            "max": 121292,
+            "last": 121292
+          },
+          "writerFinished": {
+            "first": 0,
+            "max": 121292,
+            "last": 121292
+          },
+          "backlog": {
+            "first": 0,
+            "max": 4160,
+            "last": 0
+          },
+          "droppedPersistRecords": {
+            "first": 0,
+            "max": 253898,
+            "last": 253898
+          },
+          "backpressuredPersistRecords": {
+            "first": 0,
+            "max": 252618,
+            "last": 252618
+          },
+          "writerQueueAvailable": {
+            "first": 4096,
+            "max": 4096,
+            "last": 4096
+          }
+        },
+        "first": {
+          "at": "2026-12-03T08:09:20.190739+00:00",
+          "writerAccepted": 0,
+          "writerFinished": 0,
+          "backlog": 0,
+          "droppedPersistRecords": 0,
+          "backpressuredPersistRecords": 0,
+          "writerQueueAvailable": 4096,
+          "ready_status": "ready",
+          "ready_checks": {
+            "postgres": true,
+            "redis": true,
+            "redisRuntimeEvents": true
+          },
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "progressing": true,
+          "secsSinceLastDispatch": null,
+          "coordinatorAdmissionSaturated": 0,
+          "runtimeLagMs": 16
+        },
+        "last": {
+          "at": "2026-12-03T10:37:26.024587+00:00",
+          "writerAccepted": 121292,
+          "writerFinished": 121292,
+          "backlog": 0,
+          "droppedPersistRecords": 253898,
+          "backpressuredPersistRecords": 252618,
+          "writerQueueAvailable": 4096,
+          "ready_status": "ready",
+          "ready_checks": {
+            "postgres": true,
+            "redis": true,
+            "redisRuntimeEvents": true
+          },
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "progressing": true,
+          "secsSinceLastDispatch": 19.723150209,
+          "coordinatorAdmissionSaturated": 1,
+          "runtimeLagMs": 18
+        },
+        "last_accepted_work_terminated": true,
+        "zero_loss_supported": false,
+        "successful_persistence_drain_supported": false
+      },
+      "server_log": {
+        "bytes": 136490482,
+        "sha256": "9ddf4eca54e48df8d1cf2e81034d9536aceafe7e4c89b65d4ee47e9b8ef1d22c",
+        "max_logged_cumulative_dropped": 195840,
+        "final_timeout_batches": 20,
+        "explicit_final_timeout_record_count_lower_bound": 1280
+      }
+    }
+  ],
+  "no_service_DB_Docker_Cargo_or_load_calls_during_audit": true,
+  "all_original_reports_unchanged_at_final_recheck": true,
+  "raw_artifacts_for_tmp_only": true,
+  "limits": [
+    "每mode为不同进程；累计dropped不跨mode或按case相加。",
+    "writerFinished包含成功和最终失败/timeout放弃；backlog0只证明已接受工作终结。",
+    "应用dropped表示应用放弃；COMMIT响应附近取消时未经逐id核验不能断言每条物理未写入。",
+    "原scheduler无usage采样，PASS不等于持久化零损失。",
+    "现成late observer没有准确client退出锚点，不能称退出后100秒最终补证。",
+    "原overload末资源样本早于agent.destroy，db列含全部TCP，不是准确PG或post-client settle。",
+    "六项cleanup证明隔离资源清理记录，不证明持久化完整。",
+    "未诊断掉落根因，不以历史掉落豁免R9，也不直接判R9新增回归。"
+  ],
+  "totals": {
+    "cases": 66,
+    "scheduler_cases": 44,
+    "overload_cases": 22,
+    "phases": 209,
+    "original_resource_hard_gate_cases": 8
+  }
+}

@@ -1,0 +1,198 @@
+{
+  "functions": [
+    {
+      "function": "select",
+      "old_owner": "src/common/upstream_usage.rs",
+      "current_owner": "src/dispatch/capture.rs",
+      "body_tokens_identical": true
+    },
+    {
+      "function": "snapshot",
+      "old_owner": "src/common/upstream_usage.rs",
+      "current_owner": "src/dispatch/capture.rs",
+      "body_tokens_identical": true
+    },
+    {
+      "function": "apply_patch",
+      "old_owner": "src/common/upstream_usage.rs",
+      "current_owner": "src/dispatch/capture.rs",
+      "body_tokens_identical": true
+    },
+    {
+      "function": "as_str",
+      "old_owner": "src/common/upstream_usage.rs",
+      "current_owner": "src/common/contracts/upstream_usage.rs",
+      "body_tokens_identical": true
+    },
+    {
+      "function": "parse",
+      "old_owner": "src/common/upstream_usage.rs",
+      "current_owner": "src/common/contracts/upstream_usage.rs",
+      "body_tokens_identical": true
+    },
+    {
+      "function": "tokens",
+      "old_owner": "src/platform/claude/usage.rs",
+      "current_owner": "src/platform/claude/usage.rs",
+      "body_tokens_identical": true
+    },
+    {
+      "function": "read_usage_patch",
+      "old_owner": "src/platform/claude/usage.rs",
+      "current_owner": "src/platform/claude/usage.rs",
+      "body_tokens_identical": true
+    },
+    {
+      "function": "read_raw_patch",
+      "old_owner": "src/platform/claude/usage.rs",
+      "current_owner": "src/platform/claude/usage.rs",
+      "body_tokens_identical": true
+    }
+  ],
+  "all_moved_algorithm_and_raw_read_bodies_identical": true,
+  "codec_boundary": {
+    "new_codec_signature": "fn read_raw_response_patch(&self, value: &Value) -> UsagePatch",
+    "trait_accepts_or_returns_observed_state": false,
+    "claude_production_source_mentions_observed_state": false,
+    "new_codec_mutation_or_lock_calls": false,
+    "old_and_current_response_slot_order_identical": true,
+    "response_slot_order": [
+      "/usage",
+      "/message/usage",
+      "/delta/usage",
+      "/data/usage",
+      "/response/usage"
+    ],
+    "patch_fields_checked_exactly": true,
+    "patch_fields": [
+      "input",
+      "output",
+      "read",
+      "total",
+      "short",
+      "long"
+    ],
+    "candidate_presence_equivalence": "旧candidate默认usage=None；apply_patch仅在六字段全None时return，否则get_or_insert使usage=Some。因此candidate.usage.is_some等价于同六字段any(Option::is_some)，包括Some(0)。",
+    "valid_patch_applied_once": "旧临时candidate仅用于存在性检查，真实self应用一次；新codec返回首个有效patch，dispatch真实累计应用一次。无有效slot时默认全None patch应用为no-op。",
+    "field_read_count_change": "旧首个有效slot的read_usage_patch会执行两次（candidate与真实累计各一次）；新执行一次。JSON解码次数和候选slot遍历顺序保持。",
+    "neutral_apply_patch_tokens_identical": true,
+    "test_observe_wrapper_body_identical": true
+  },
+  "lock_and_execution_order": {
+    "old_capture_lock_expressions": 1,
+    "new_capture_lock_expressions": 1,
+    "new_patch_read_before_capture_lock": true,
+    "new_apply_before_debug_and_wire": true,
+    "pipeline_observe_before_repair_mask_projection": true,
+    "nonstream_raw_apply_before_stop_model_sanitize": true,
+    "semantics": "JSON Value来自该同步回调的event借用，codec无可变capture/dispatch依赖；先纯读patch、后取同一capture锁完成原累计。无新增锁、await或双锁嵌套；锁范围仅缩短。原raw累计仍先于debug、修复、掩错与投影。",
+    "limit": "源码顺序与状态变换静态审计，不代替主代理并发/回放实际测试。"
+  },
+  "storage": {
+    "resources": [
+      {
+        "path": "src/storage/postgres/sql/schema.sql",
+        "bytes": 26749,
+        "sha256": "a7cf8180d0f6ed2c0162ff6745cae0055ea02bb531af09ff00bda7a0145164a8",
+        "same_original_bytes": true
+      },
+      {
+        "path": "src/storage/postgres/sql/usage_cleanup/create_cleanup_job.sql",
+        "bytes": 368,
+        "sha256": "1016624719f37e94150067e556839fef853aa06cc4892a96a2a1cc294cf0f57b",
+        "same_original_bytes": true
+      },
+      {
+        "path": "src/storage/postgres/sql/usage_cleanup/latest_cleanup_job.sql",
+        "bytes": 690,
+        "sha256": "4f5a4010f303cd249099558e402e85fe753d3877755cd0ba493104e5bbb0e141",
+        "same_original_bytes": true
+      },
+      {
+        "path": "src/storage/postgres/sql/usage_cleanup/cleanup_job.sql",
+        "bytes": 650,
+        "sha256": "d8ad77411c38ec2fb86ecc6ec7488483a0421904535b65c1f09f8a840bb6dc2b",
+        "same_original_bytes": true
+      },
+      {
+        "path": "src/storage/postgres/sql/usage_cleanup/recoverable_cleanup_job.sql",
+        "bytes": 869,
+        "sha256": "6d1f6fd7a528819933539957bafe1797d45c3aad9766b5e8ffb9086f8ef46358",
+        "same_original_bytes": true
+      },
+      {
+        "path": "src/storage/postgres/sql/usage_cleanup/claim_cleanup_job.sql",
+        "bytes": 1022,
+        "sha256": "526ac024e4147271edb2d50abe9f468cd3531ee3199f27f459fcf80d05323774",
+        "same_original_bytes": true
+      },
+      {
+        "path": "src/storage/postgres/sql/usage_cleanup/update_cleanup_job_progress.sql",
+        "bytes": 1211,
+        "sha256": "809329617241568fbed8ac8e2ce56d029ddf8bda47965ba0c14d7cf50878068d",
+        "same_original_bytes": true
+      },
+      {
+        "path": "src/storage/postgres/sql/usage_cleanup/renew_cleanup_job_lease.sql",
+        "bytes": 301,
+        "sha256": "d82f3c23fcad2b673d0e9c14777fc4afd868c367680ff52da85926f91bb62a5a",
+        "same_original_bytes": true
+      },
+      {
+        "path": "src/storage/postgres/sql/usage_cleanup/request_cleanup_cancel.sql",
+        "bytes": 1333,
+        "sha256": "11d7dc6e6110186ffa05d9b6628a9cd2eb51b4125661f66cf5cc6bf1addc8323",
+        "same_original_bytes": true
+      },
+      {
+        "path": "src/storage/postgres/sql/usage_cleanup/requeue_cleanup_job.sql",
+        "bytes": 1079,
+        "sha256": "9d3d0d2d8f21b50a1069f5afe10c0579f303ba1e8a7895e850dc2370a711ac5b",
+        "same_original_bytes": true
+      }
+    ],
+    "all_ten_resources_same_original_bytes": true,
+    "rust_applied_matches_audited_candidate": [
+      {
+        "path": "src/storage/postgres/schema.rs",
+        "applied_bytes_same_candidate": true,
+        "sha256": "a93bc4cd24b6487241100a064055872e0c3a14a5e0a0dd44c130c9595159f975"
+      },
+      {
+        "path": "src/storage/postgres/usage_cleanup.rs",
+        "applied_bytes_same_candidate": true,
+        "sha256": "36858d0f21fe57a68bdd711241d22ce0f570f3291841f6e8b6d389af749ba6cb"
+      }
+    ],
+    "schema_sha256": "a7cf8180d0f6ed2c0162ff6745cae0055ea02bb531af09ff00bda7a0145164a8",
+    "whitespace_attributes_exact_nine_cleanup_paths": true,
+    "whitespace_attributes_no_wildcard_or_all_disable": true,
+    "whitespace_attributes_exact_value": true,
+    "meaning": "持久列stop_reason仍原样存在SQL资源；不是删除协议字段。schema checksum不变；cleanup迁移遵守原字节约束。"
+  },
+  "enforce": [
+    {
+      "command": [
+        "node",
+        "scripts/ci/check-module-deps.mjs",
+        "--enforce"
+      ],
+      "exit_code": 0,
+      "stdout": "Module dependency check: 0 violations.\n",
+      "stderr": "",
+      "script_bytes_same_R8": true
+    },
+    {
+      "command": [
+        "node",
+        "scripts/ci/check-protocol-literals.mjs",
+        "--enforce"
+      ],
+      "exit_code": 0,
+      "stdout": "Protocol literal check: 0 violations.\n",
+      "stderr": "",
+      "script_bytes_same_R8": true
+    }
+  ],
+  "no_cargo_no_tests_no_db_no_repo_write": true
+}

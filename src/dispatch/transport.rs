@@ -344,24 +344,22 @@ pub(crate) fn apply_account_header_overrides(
 
 fn should_forward_header(name: &HeaderName) -> bool {
     let lower = name.as_str().to_ascii_lowercase();
-    !matches!(
-        lower.as_str(),
-        "host"
-            | "connection"
-            | "content-length"
-            | "transfer-encoding"
-            | "keep-alive"
-            | "proxy-authenticate"
-            | "proxy-authorization"
-            | "te"
-            | "trailer"
-            | "upgrade"
-            | "authorization"
-            | "x-api-key"
-            | "x-goog-api-key"
-            | "cookie"
-            | "accept-encoding"
-    )
+    !crate::common::auth::is_downstream_credential_header(&lower)
+        && !matches!(
+            lower.as_str(),
+            "host"
+                | "connection"
+                | "content-length"
+                | "transfer-encoding"
+                | "keep-alive"
+                | "proxy-authenticate"
+                | "proxy-authorization"
+                | "te"
+                | "trailer"
+                | "upgrade"
+                | "cookie"
+                | "accept-encoding"
+        )
 }
 
 /// Response headers relayed from an account upstream.

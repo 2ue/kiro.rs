@@ -1,0 +1,130 @@
+{
+  "captured_at_utc": "2026-12-03T16:13:51.235564+00:00",
+  "scope": "read_only_artifact_review_no_services_no_cargo",
+  "source_freeze_files": 260,
+  "source_drift": [],
+  "latest_current_cli_report": "/tmp/platform-refactor-r9-cli-evidence-glaebcz8/report.json",
+  "latest_current_cli_report_sha256": "242ceea7337287662e83390a875ef7824f682d594295bab556f1488b764b8ffe",
+  "cases": [
+    {
+      "case": "normal",
+      "verdict": "PASS",
+      "problems": [],
+      "first_upstream_started_ms": 1796313224914,
+      "usage": [
+        {
+          "request_id_sha256": "d3efaa3f2147937af5aad3fc4f2a58920fd4e1f29c5ac892013ece34bf8e5040",
+          "createdAt": "2026-12-03T15:53:44.917020+00:00",
+          "created_minus_case_upstream_ms": 3,
+          "attempt_statuses": [
+            200
+          ]
+        }
+      ]
+    },
+    {
+      "case": "stream",
+      "verdict": "PASS",
+      "problems": [],
+      "first_upstream_started_ms": 1796313226249,
+      "usage": [
+        {
+          "request_id_sha256": "539362851db61ab3477299aaff059d0972327fe04f0a50be087d15d37b0b16e3",
+          "createdAt": "2026-12-03T15:53:46.495688+00:00",
+          "created_minus_case_upstream_ms": 246,
+          "attempt_statuses": [
+            200
+          ]
+        }
+      ]
+    },
+    {
+      "case": "tools",
+      "verdict": "PASS",
+      "problems": [],
+      "first_upstream_started_ms": 1796313227704,
+      "usage": [
+        {
+          "request_id_sha256": "f2dcfa6465d27441e50a95b9cdf801076d4ad8791df1670fd11503b4031a4564",
+          "createdAt": "2026-12-03T15:53:47.706442+00:00",
+          "created_minus_case_upstream_ms": 2,
+          "attempt_statuses": [
+            200
+          ]
+        }
+      ]
+    },
+    {
+      "case": "failover",
+      "verdict": "FAIL",
+      "problems": [
+        "usage attempts did not prove 500-to-200 cross-account within one request"
+      ],
+      "first_upstream_started_ms": 1796313228555,
+      "usage": [
+        {
+          "request_id_sha256": "445b3f5078f543605ce7257b6ec3d277ba63ab45111f716da7c8f34f87667c25",
+          "createdAt": "2026-12-03T15:53:47.775212+00:00",
+          "created_minus_case_upstream_ms": -780,
+          "attempt_statuses": [
+            200
+          ]
+        },
+        {
+          "request_id_sha256": "520c12dc2cc07ea17c0fc52d09b362a37cbf4dfb507c0716f91b6af751def896",
+          "createdAt": "2026-12-03T15:53:47.749261+00:00",
+          "created_minus_case_upstream_ms": -806,
+          "attempt_statuses": [
+            200
+          ]
+        }
+      ]
+    },
+    {
+      "case": "long_stream",
+      "verdict": "PASS",
+      "problems": [],
+      "first_upstream_started_ms": 1796313229450,
+      "usage": [
+        {
+          "request_id_sha256": "33ce3b161757dde8203d69d668f8e2069c7968cfa907089b50fa150d6a7cbfbf",
+          "createdAt": "2026-12-03T15:53:48.578991+00:00",
+          "created_minus_case_upstream_ms": -872,
+          "attempt_statuses": [
+            500,
+            200
+          ]
+        }
+      ]
+    },
+    {
+      "case": "disconnect",
+      "verdict": "PASS",
+      "problems": [],
+      "first_upstream_started_ms": 1796313264132,
+      "usage": [
+        {
+          "request_id_sha256": "8fca34cee2bac0f12b2428b3b4b477e9db88bb5ee60a37b05dc5714339cb7b18",
+          "createdAt": "2026-12-03T15:54:24.420858+00:00",
+          "created_minus_case_upstream_ms": 288,
+          "attempt_statuses": [
+            200
+          ]
+        },
+        {
+          "request_id_sha256": "a7a6620f23fd5f222b0e11d8cdc2ce130b595162ed707fc2da093fcab34f9bcb",
+          "createdAt": "2026-12-03T15:54:24.386282+00:00",
+          "created_minus_case_upstream_ms": 254,
+          "attempt_statuses": [
+            200
+          ]
+        }
+      ]
+    }
+  ],
+  "limits": [
+    "原v3失败报告不可追溯改为通过。",
+    "时间及attempt足以证明归属污染；不独立证明全部请求或真实上游兼容。",
+    "baseline二进制存在，不等于baseline CLI报告已完成。"
+  ]
+}

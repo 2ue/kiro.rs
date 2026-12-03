@@ -1,0 +1,50 @@
+{
+  "files": [
+    {
+      "path": "src/dispatch/early_commit_route.rs",
+      "body_tokens_identical_after_inlining_exact_delegated_rules": true,
+      "all_original_assertions_exact": true
+    },
+    {
+      "path": "src/dispatch/forward.rs",
+      "body_tokens_identical_after_inlining_exact_delegated_rules": true,
+      "all_original_assertions_exact": true
+    },
+    {
+      "path": "src/dispatch/zero_usage_route.rs",
+      "body_tokens_identical_after_inlining_exact_delegated_rules": true,
+      "all_original_assertions_exact": true
+    },
+    {
+      "path": "src/platform/claude/early_commit.rs",
+      "body_tokens_identical_after_inlining_exact_delegated_rules": true,
+      "all_original_assertions_exact": true
+    },
+    {
+      "path": "src/platform/claude/usage.rs",
+      "body_tokens_identical_after_inlining_exact_delegated_rules": true,
+      "all_original_assertions_exact": true
+    },
+    {
+      "path": "src/platform/response.rs",
+      "body_tokens_identical_after_inlining_exact_delegated_rules": true,
+      "all_original_assertions_exact": true
+    },
+    {
+      "path": "src/platform/usage.rs",
+      "body_tokens_identical_after_inlining_exact_delegated_rules": true,
+      "all_original_assertions_exact": true
+    }
+  ],
+  "all_exact_inlining_checks_pass": true,
+  "all_original_assertions_exact": true,
+  "keepalive_bytes_same": true,
+  "upstream_keepalive_rule": "Option<&str> == Some(\"ping\"); no case-folding, no body type fallback",
+  "classifier_before_keepalive": true,
+  "body_usage_rule": "value.get_mut(\"usage\") only; no delta fallback, no object/null acceptance changes",
+  "candidate_write_rule": "source_pointer != \"/usage\" && self.write_body_usage(...), original short-circuit preserved; fallback calls unchanged",
+  "normalization": "Only whitespace/comments/optional trailing commas before closing delimiters; all original tokens restored after exact delegations inlined.",
+  "tests_added_or_modified": false,
+  "cargo_run": false,
+  "repo_written": false
+}

@@ -220,7 +220,10 @@ pub(super) fn apply_fallback_to_estimated_body(
     capture: &mut ExternalUsageCapture,
     ctx: &ZeroUsageRepairContext,
 ) {
-    let Some(usage) = value.get_mut("usage") else {
+    let Some(usage) = crate::platform::adapter(ctx.platform)
+        .usage_codec()
+        .body_usage_mut(value)
+    else {
         return;
     };
     let outcome = repair_usage_value(usage, None, 0, ctx);

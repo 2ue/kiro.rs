@@ -1,0 +1,78 @@
+{
+  "/tmp/platform-refactor-r9-s1-targeted.log": {
+    "bytes": 2042,
+    "sha256": "7e0245270e1a411ef8886e5105115f8085ae0c3c01eb76bac4cb27bb14020904"
+  },
+  "/tmp/platform-refactor-r9-s2-targeted.log": {
+    "bytes": 20584,
+    "sha256": "a502ed100d62613c7c8866a90d132d0dd58b04f630fb1e919290b4370152c439"
+  },
+  "/tmp/platform-refactor-r9-s3-targeted.log": {
+    "bytes": 25380,
+    "sha256": "37a01e8b4a90cf0cbeed3ebb436e52fec44606971186397c1f0eaa6c7298d7c5"
+  },
+  "/tmp/platform-refactor-r9-ui-tests.log": {
+    "bytes": 15879,
+    "sha256": "eecf189fff8b7c2b38aed08277302e7cd8e9be3f4d0543affd0b6e32a09b1cba"
+  },
+  "/tmp/platform-refactor-r9-ui-build.log": {
+    "bytes": 6110,
+    "sha256": "0763c20a1226a016009491318fb0395871d25249ee98530bbb730f3afb78b4ad"
+  },
+  "/tmp/platform-refactor-r9-cli-owned-s1.log": {
+    "bytes": 124,
+    "sha256": "c7a470863e166b28b6c9d13290292d943d56f84c1f079b2ce2a4f1a9fbcacc85"
+  },
+  "/tmp/platform-refactor-r9-load-batch-s3-20261203/quick-bootstrap.log": {
+    "bytes": 170,
+    "sha256": "7543f1b2ceb48a6bfbcee6d590fda2ed98b5cda6f26c7ed5162287337be7414b"
+  },
+  "/tmp/platform-refactor-r9-default-full.log": {
+    "bytes": 176774,
+    "sha256": "32512bb483d151d3b97e542c39d12966f402424bec5964695cea580394f6bf69"
+  },
+  "/tmp/platform-refactor-r9-timing.log": {
+    "bytes": 20208,
+    "sha256": "9755e96c82c8c8e6b48c8f9d46e66244a515ffe17557cdaee2d0d97bef888141"
+  },
+  "/tmp/platform-refactor-r9-clippy.log": {
+    "bytes": 240,
+    "sha256": "2abca6a397ec0e77d28970a9d668e8f27c8150174cc4004c1c8ef7f72479f08d"
+  },
+  "/tmp/platform-refactor-r9-nodefault-check.log": {
+    "bytes": 41571,
+    "sha256": "d29f9d40a38fad873df57af473d5ae5b2beefc5eecbb90ce758fab51cbecc4fb"
+  },
+  "/tmp/platform-refactor-r9-nodefault-full.log": {
+    "bytes": 176874,
+    "sha256": "0dfaa465a033f9a96834258c48cd79b3526f0037449cb5354784b2614384b620"
+  },
+  "/tmp/platform-refactor-r9-s3-default-full.log": {
+    "bytes": 176774,
+    "sha256": "9c8a6c6b35523fa12443d4e3f382e7c2624ad08af21dfb25466fc32ada444ad9"
+  },
+  "/tmp/platform-refactor-r9-s3-timing.log": {
+    "bytes": 20208,
+    "sha256": "451998933461b12abd9b9cf4200f99fc7fe03c8fde096d714cda56fbfea0ccc8"
+  },
+  "/tmp/platform-refactor-r9-s3-clippy.log": {
+    "bytes": 240,
+    "sha256": "d8541141a987649382d8fd04b3eb679764581dda54a54ec3bcb4d3c9c4759607"
+  },
+  "/tmp/platform-refactor-r9-s3-nodefault-check.log": {
+    "bytes": 41112,
+    "sha256": "d8a055e2e71267da7cbfb1bd048207ccceb2f33be97b28d4ad1c98feb9e98c29"
+  },
+  "/tmp/platform-refactor-r9-s3-nodefault-full.log": {
+    "bytes": 176874,
+    "sha256": "724900698352af55fe1040d907492fec1878661e4e163359687eb3e49976ee30"
+  },
+  "/tmp/platform-refactor-r9-s3-fmt.log": {
+    "bytes": 0,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  "/tmp/platform-refactor-r9-s3-candidate-build.log": {
+    "bytes": 41113,
+    "sha256": "75ec725ac124714b788f08a57f1d430365abe8d661a2c367d810e1330c4f9f7a"
+  }
+}

@@ -140,7 +140,10 @@ where
                 }
                 continue;
             }
-            if crate::dispatch::sse::event_name(&event).as_deref() == Some("ping") {
+            if adapter
+                .early_commit_protocol()
+                .is_keepalive_event_name(crate::dispatch::sse::event_name(&event).as_deref())
+            {
                 // 上游 ping 只说明连接活着；下游保活由本函数按固定间隔发送，避免重复。
                 continue;
             }

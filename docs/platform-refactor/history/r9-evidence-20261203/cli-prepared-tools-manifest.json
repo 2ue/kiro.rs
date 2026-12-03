@@ -1,0 +1,61 @@
+{
+  "scope": "准备工具冻结记录，未作为六场客户端运行或基线结果",
+  "files": {
+    "/tmp/platform-refactor-r9-cli-candidate/run_owned_instance.py": {
+      "sha256": "699349025c0a2069af1462194f70dd505831186527c00fc6a83f1ecfc3d59c8d",
+      "bytes": 28883
+    },
+    "/tmp/platform-refactor-r9-cli-candidate/run_cli_matrix.py": {
+      "sha256": "c65c74c33e9b56e8f20aa43d6a48e5bb79b001dca5e2bc15d46e67b2b0f7e6cb",
+      "bytes": 12796
+    },
+    "/tmp/platform-refactor-r9-cli-candidate/cli-controlled-upstream.mjs": {
+      "sha256": "1e482c4c2514194ebfdbd8df21a031aa5a35e54a2166813ba38d55818aed68f0",
+      "bytes": 7665
+    },
+    "/tmp/platform-refactor-r9-cli-candidate/owned-manifest.json": {
+      "sha256": "42a99adf6ad34eda6535d8654423a4daa146d9590c9b8360c1e7680b44fdaffa",
+      "bytes": 851
+    },
+    "/tmp/platform-refactor-r9-cli-baseline-candidate/run_owned_instance.py": {
+      "sha256": "4eea2aa7f18513df069405f22dfb923d38bc902304d3f2abbe8c098b9edba78e",
+      "bytes": 30256
+    },
+    "/tmp/platform-refactor-r9-cli-baseline-candidate/compare_reports.py": {
+      "sha256": "32c2a7c02b81bb9acc642e59c31db2f06882496163eb723919694cb5853bb559",
+      "bytes": 4606
+    },
+    "/tmp/platform-refactor-r9-cli-baseline-candidate/manifest.json": {
+      "sha256": "42f0e5b43c875844acfa2691a5a3176c15311855e6688c77a636906ffb900936",
+      "bytes": 958
+    },
+    "/tmp/platform-refactor-r9-cli-baseline-candidate/tag-static-audit.json": {
+      "sha256": "6e72dc68c94beca6699dd3f7627a114013cb95b0b2540ed6ab9539f4bc2e6d89",
+      "bytes": 2517
+    }
+  },
+  "run_order": "current CLI after load, then single old-tag build and baseline CLI, all serial",
+  "baseline_build_plan": {
+    "status": "not_started",
+    "purpose": "A13 六场受控上游真实 CLI 对照的旧版本二进制来源",
+    "repository": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor",
+    "tag": "claude-v1.0.19",
+    "tag_object": "81156e846a1b77d593c41acdc732e98399ff1d63",
+    "commit": "6ed4599d6a5f862fdbd1c629693d2a0958e095b0",
+    "checkout": "/tmp/platform-refactor-r9-baseline-v1.0.19",
+    "profile": "debug",
+    "features": "default",
+    "toolchain": "1.92.0-aarch64-apple-darwin",
+    "jobs": 1,
+    "target": "/tmp/kiro-rs-rust-analyzer-target",
+    "binary_destination": "/tmp/platform-refactor-r9-baseline-candidate/claude-pool-v1.0.19",
+    "constraints": [
+      "只在现有负载批次与当前六场CLI完成后执行",
+      "当前冻结候选已从共享target复制并核SHA，旧构建不覆盖该候选",
+      "用独立detached worktree，不改main或实施worktree源码",
+      "单次cargo build --locked --bin claude-pool，串行，不构建release或重跑旧矩阵",
+      "保存源码commit、构建命令、toolchain、日志与二进制SHA；不以version输出独立证明来源",
+      "不删除共享target、不推送、不发布"
+    ]
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "checked_files": {
+    "README.md": "cae9a2cd70d605c4ed5454412499026ec3a3b03809618b716da146838f6cff68",
+    "docs/streaming-keepalive.md": "c38712ed6896f2d2b681f7c6f21ad103f2e0deba28e5a0d718b4ca51e850e1c9",
+    "docs/platform-refactor/PROGRESS.md": "ce58555887573ac5e0739ab58528cbad78ae9e4a7d5098444960289678a40639",
+    "docs/platform-refactor/03-模块设计.md": "970d94eb4d23d2960a8e80357a0e6288c466285c6fda706c908804551474563b",
+    "docs/platform-refactor/04-文件迁移表.md": "ad63caaa7b566cfd2a79ba28216c9ed4a0b5718d3fa5c5489d6ddc1a1441ad6b",
+    "docs/platform-refactor/05-第一期实施步骤.md": "212a9e3f62fc72a2c039f19b2495e343a55d5d2bfa6c15eaf446a700aed50c56",
+    "docs/platform-refactor/09-第二期实施步骤.md": "efac0ff3d162a8ba2569a8ee14b4265cb8c4ad72c1b660c0c4686c8114ad8de9",
+    "docs/platform-refactor/10-验收.md": "71d619cb6e39661273c5b61d067aa5808c8b9e295ce049842b850cf50a998a2e",
+    "docs/claude-pool-refactor/02-目标架构与请求链路.md": "03bd695d664b3e7c45757bb6a65cdedfb9afdf854b8a893ca165062bb7880ec6",
+    "docs/claude-pool-refactor/11-实施说明与关键逻辑契约.md": "75a6db4248f4bc87db198ab13a79dea9c486febba34b0f942462e802d3a6bf93",
+    "docs/platform-refactor/history/r9-verification-20261203.md": "5749dc71c3b646828c4fb9528146ad4d2ca9947ea41087df770b44c27fd91e21",
+    "docs/platform-refactor/history/r9-release-readiness-20261203.md": "6e8cfddd7403d8d289a68b7a57c401ec9c6f4f9ab6b3674dea6fedd14f98f61d"
+  },
+  "local_file_links_checked": 784,
+  "bad_local_file_links": [],
+  "source_files": 260,
+  "source_drift": [],
+  "scope": "本地文件存在性与冻结一致性，不含远程URL或Markdown锚点",
+  "no_cargo_or_services": true
+}

@@ -11,6 +11,10 @@ use parking_lot::RwLock;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
+pub(crate) fn is_downstream_credential_header(name: &str) -> bool {
+    matches!(name, "authorization" | "x-api-key" | "x-goog-api-key")
+}
+
 /// 已认证的下游请求 API Key 身份。
 ///
 /// 这里只保留 SHA-256 digest。限流、日志关联和请求扩展都不得保存原始 key。

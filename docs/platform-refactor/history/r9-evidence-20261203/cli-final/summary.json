@@ -1,0 +1,201 @@
+{
+  "scope": "real Claude CLI 2.1.280 with same controlled synthetic upstream; current vs 1.0.19",
+  "reports": {
+    "current-report.json": {
+      "sha256": "9372ed0cb942379f57e0913ae0395b30ca200cb42538eef11f16ea633e1af152",
+      "binary_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+      "binary_version": "claude-pool 1.0.21",
+      "cases": [
+        {
+          "case": "normal",
+          "verdict": "PASS",
+          "expected_requests": 1,
+          "matched_records": 1,
+          "attempts": 1,
+          "upstream_calls": 1,
+          "longest_completed_ms": 0
+        },
+        {
+          "case": "stream",
+          "verdict": "PASS",
+          "expected_requests": 1,
+          "matched_records": 1,
+          "attempts": 1,
+          "upstream_calls": 1,
+          "longest_completed_ms": 245
+        },
+        {
+          "case": "tools",
+          "verdict": "PASS",
+          "expected_requests": 3,
+          "matched_records": 3,
+          "attempts": 3,
+          "upstream_calls": 3,
+          "longest_completed_ms": 1
+        },
+        {
+          "case": "failover",
+          "verdict": "PASS",
+          "expected_requests": 1,
+          "matched_records": 1,
+          "attempts": 2,
+          "upstream_calls": 2,
+          "longest_completed_ms": 0
+        },
+        {
+          "case": "long_stream",
+          "verdict": "PASS",
+          "expected_requests": 1,
+          "matched_records": 1,
+          "attempts": 1,
+          "upstream_calls": 1,
+          "longest_completed_ms": 34072
+        },
+        {
+          "case": "disconnect",
+          "verdict": "PASS",
+          "expected_requests": 2,
+          "matched_records": 2,
+          "attempts": 2,
+          "upstream_calls": 2,
+          "longest_completed_ms": 0
+        }
+      ],
+      "cleanup": 6,
+      "resources_before": {
+        "pid": 72313,
+        "alive": true,
+        "rss_kib": 42816,
+        "fd_count": 36,
+        "fd_by_kind": {
+          "downstream": 1,
+          "upstream": 0,
+          "db": 10,
+          "other": 25
+        },
+        "lsof_sha256": "19329a2ce2f5d32a7ff465785067fd3fbeef853b366af5596eb9c500f6114007",
+        "lsof_exit_code": 0
+      },
+      "settle_100": {
+        "pid": 72313,
+        "alive": true,
+        "rss_kib": 37232,
+        "fd_count": 36,
+        "fd_by_kind": {
+          "downstream": 1,
+          "upstream": 0,
+          "db": 11,
+          "other": 24
+        },
+        "lsof_sha256": "adc919aa831285fe2ab2fccad97cbbfbc1b69ae8a6251315e13222b18aac69da",
+        "lsof_exit_code": 0
+      },
+      "cli_version": "2.1.280 (Claude Code)",
+      "cli_sha256": "387a5c5dcdbb815085edf0baf79591f9d8894efe922bceaf3d75b1b08055229d",
+      "cli_integrity_after": true
+    },
+    "baseline-report.json": {
+      "sha256": "0a5e92826b1de0e73bc43bfa64232516515146749a74ca61cd04e7c345496fa3",
+      "binary_sha256": "cd75a550a09d5c2bdfd138f2abe3648a1d37b528c15592e61e60ccbe04c483fc",
+      "binary_version": "claude-pool 1.0.19",
+      "cases": [
+        {
+          "case": "normal",
+          "verdict": "PASS",
+          "expected_requests": 1,
+          "matched_records": 1,
+          "attempts": 1,
+          "upstream_calls": 1,
+          "longest_completed_ms": 0
+        },
+        {
+          "case": "stream",
+          "verdict": "PASS",
+          "expected_requests": 1,
+          "matched_records": 1,
+          "attempts": 1,
+          "upstream_calls": 1,
+          "longest_completed_ms": 246
+        },
+        {
+          "case": "tools",
+          "verdict": "PASS",
+          "expected_requests": 3,
+          "matched_records": 3,
+          "attempts": 3,
+          "upstream_calls": 3,
+          "longest_completed_ms": 1
+        },
+        {
+          "case": "failover",
+          "verdict": "PASS",
+          "expected_requests": 1,
+          "matched_records": 1,
+          "attempts": 2,
+          "upstream_calls": 2,
+          "longest_completed_ms": 0
+        },
+        {
+          "case": "long_stream",
+          "verdict": "PASS",
+          "expected_requests": 1,
+          "matched_records": 1,
+          "attempts": 1,
+          "upstream_calls": 1,
+          "longest_completed_ms": 34050
+        },
+        {
+          "case": "disconnect",
+          "verdict": "PASS",
+          "expected_requests": 2,
+          "matched_records": 2,
+          "attempts": 2,
+          "upstream_calls": 2,
+          "longest_completed_ms": 0
+        }
+      ],
+      "cleanup": 6,
+      "resources_before": {
+        "pid": 11248,
+        "alive": true,
+        "rss_kib": 46496,
+        "fd_count": 37,
+        "fd_by_kind": {
+          "downstream": 1,
+          "upstream": 0,
+          "db": 11,
+          "other": 25
+        },
+        "lsof_sha256": "bcf1fddff8aae59b3338bc4d85bb86effe3b59e235acd33eab753d5d8e22b34c",
+        "lsof_exit_code": 0
+      },
+      "settle_100": {
+        "pid": 11248,
+        "alive": true,
+        "rss_kib": 37472,
+        "fd_count": 37,
+        "fd_by_kind": {
+          "downstream": 1,
+          "upstream": 0,
+          "db": 12,
+          "other": 24
+        },
+        "lsof_sha256": "46acfd3486f23914521083a71019e42826378b1cd3854ee5c9cc65f1b5e5bcc8",
+        "lsof_exit_code": 0
+      },
+      "cli_version": "2.1.280 (Claude Code)",
+      "cli_sha256": "387a5c5dcdbb815085edf0baf79591f9d8894efe922bceaf3d75b1b08055229d",
+      "cli_integrity_after": true
+    }
+  },
+  "comparison_equal": true,
+  "not_proven": [
+    "real upstream compatibility",
+    "signed thinking",
+    "real Gemini accounts",
+    "general behavior equivalence",
+    "performance regression absence"
+  ],
+  "original_failures_preserved": true,
+  "cargo_rerun": false
+}

@@ -20,26 +20,31 @@
 | R5 | 完成 `c0f1d437` | [请求侧/gateway/dispatch验收](history/r5-verification-20261203.md) |
 | R6 | 完成 `3df1cdca` | [数据层验收](history/r6-verification-20261203.md)：完整旧结构真实迁移/幂等、HTTP配置包往返通过 |
 | R7 | 完成 `bab232ef` | [调度平台分区验收](history/r7-verification-20261203.md)，双矩阵1373/0/13、quick21/defaults8及资源补证PASS |
-| R8 | 完成 | [清壳验收](history/r8-verification-20261203.md)，双矩阵1373/0/13、时序8/0、Clippy551≤598、依赖0 |
-| R9 | 未开始 | 强制检查/文档/真实发布门禁 |
+| R8 | 完成 `7f7a712d` | [清壳验收](history/r8-verification-20261203.md)，双矩阵1373/0/13、时序8/0、Clippy551≤598、依赖0 |
+| R9 | 本地实施/验证完成（本提交）；发布未完成 | [最终本地验收记录](history/r9-verification-20261203.md)：S3常规门禁、A12共66场/209阶段、A13两版完整六场全部通过；比较字段一致，219行本地核销完成 |
 | G1–G7 | 未开始 | 第一期间真实发布后按序推进 |
 
 ## 最近验证
 
-R8默认/无默认完整均1373/0/13（545.78s/614.11s），独立时序8/0（58.01s），Clippy551≤598、UI179/0+生产构建、fmt/diff通过；252源码冻结零漂移。旧1408测试/6810断言全部保持，新增22SSE固定fixture断言；54旧资产原字节。模块依赖24→0，协议字面量13待R9。旧SSE独立导出两份原字节同后退役；详细失败/修正及验收见[R8](history/r8-verification-20261203.md)。
+R9 S3最终默认/无默认完整均1373/0/13（823.99s/948.48s），独立时序8/0（78.00s）、Clippy549≤598、A7/fmt、UI179/0+构建均通过；260源码/SQL冻结零漂移。普通debug候选`/tmp/platform-refactor-r9-candidate/claude-pool` SHA `fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4`。全部旧tests/断言/保护资产保持，扩展语义审计尾项已收口。
+
+A12 quick21/defaults8/full37共66场景/209阶段全部原PASS，每组六清理通过，105审计产物和66原报告hash复核一致；22开环原verdict副本重放及8个100秒资源硬判通过，见[最终审计](history/r9-evidence-20261203/load-final/README.md)。三个进程late末累计dropped分别59832/3618/253898，backlog3246/3671/0，不能称全部落盘。历史基线仅旧14章通过记录与九runner原字节可追溯，不冒认同输入性能A/B。
+
+A13当前与1.0.19各完整六场PASS、逐场usage关联完整、各组六清理通过；同native CLI2.1.280与同mock、同策略串行执行，比较器全部字段一致，见[最终对照](history/r9-evidence-20261203/cli-final/README.md)。原HTTP400、normal数组漏采、usage串场失败保留。219行完成本地核销（206阶段/定点、12R9、1项R212延期G1）。无生产源码漂移，无重复Cargo。
+
+R8默认/无默认完整均1373/0/13（545.78s/614.11s），独立时序8/0（58.01s），Clippy551≤598、UI179/0+生产构建、fmt/diff通过；252源码冻结零漂移。旧1408tests、6682测试断言（6810全源码断言）保持，新增22SSE固定fixture断言后为6704/6832；54旧资产原字节。模块依赖24→0，协议字面量13待R9。旧SSE独立导出两份原字节同后退役；详细失败/修正及验收见[R8](history/r8-verification-20261203.md)。
 
 R7已提交`bab232ef`，quick21/defaults8及独立资源补证PASS，原时序失败及证据边界保留；详见[R7](history/r7-verification-20261203.md)。R6`3df1cdca`的完整旧结构合成迁移及真实配置HTTP往返见[R6](history/r6-verification-20261203.md)。
 
 ## 活跃TODO
 
-1. R8本地提交后进入R9：收口13协议字面量报告、强制检查接CI、更新旧方案与README最终结构。
-2. R9先按真实归属处理普通日志名、跨协议密钥头阻断、test-only helper和中立持久列同形问题，不改DB列/迁适配器/拼字串躲检查；保持完整SQL字节与旧迁移checksum。
-3. Goal工具仍返回此前blocked且没有恢复接口；完整目标保留，实际已恢复推进，不把旧工具状态当新阻塞。
-4. 持续R8→R9；R9真实发布门禁按既定约束据实处理，不推送、不打tag、不发版、不碰main或现网。
-5. Gemini真实账号配置路径/环境变量名尚未提供；G3至少两个账号与样本、R9/G7真实发布不以本轮R6合成数据决定替代。
+1. R9本地实施/验证已完成：两原checker0/0、260源码零漂移、935本地文件链接有效，四测试端口/Redis13/CLI临时库均清理；本提交保全部证据，不重复完整测试或负载。
+2. R9第一期真实发布仍为G阶段前置；本轮不推送、不打tag、不发布。提交后依据[具体待审清单](history/r9-release-readiness-20261203.md)确认发布或调整本地推进门禁，不能自行越过。
+3. Goal工具仍返回此前blocked且没有恢复接口；完整目标保留，实际已持续推进，不把旧工具状态当新阻塞，也不标complete。
+4. G3两个真实Gemini账号/录制样本尚未提供；合成/受控上游验收不能替代该原门禁，待阶段决策。
 
 ## 资源与后续检索
 
-专用PG `platform-refactor-test-pg`（35432）、Redis `platform-refactor-test-redis`（36379）保留复用；只清本轮`claude_pool_test_*`schema及专用Redis。负载新DB/Redis13/19381与39181服务已清理；不操作`kiro-rs-*-local`。全部目标完成后移除本轮容器，共享target不删。
+专用PG `platform-refactor-test-pg`（35432）、Redis `platform-refactor-test-redis`（36379）保留复用；只清本轮隔离schema/随机DB及专用Redis。负载三组及本轮CLI均已结束并清理；负载使用19381/39181，CLI使用19391/39191，两者共享Redis13并严格串行；不操作`kiro-rs-*-local`。全部目标完成后移除本轮容器，共享target不删。
 
 更早历史见[归档](history/progress-through-r2-20261202.md)。Gemini草稿 `feat/gemini-protocol-draft@5ecf87ae` 仅供G4参考，不代表真实验收。R5旧预研 `/tmp/platform-refactor-r5-readonly-plan-20261202/README.md` 中permit入cache建议已被新候选纠正：保持原generate立即释放与count_tokens函数末释放，不缓存permit。

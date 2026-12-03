@@ -1,17 +1,18 @@
 # 流式保活与代理超时
 
-`claude-pool` 在上游空闲时向下游写入 SSE 注释帧，帮助连接经过反向代理时持续传输数据。当前实现不生成空内容块或空 delta。
+`claude-pool` 的 Claude 适配器在上游空闲时向下游写入 SSE `ping` 事件，帮助连接经过反向代理时持续传输数据。当前实现不生成空内容块或空 delta。
 
 ## 保活与超时
 
-注释帧为：
+Claude 保活帧为：
 
 ```text
-: keepalive
+event: ping
+data: {"type": "ping"}
 
 ```
 
-标准 SSE 客户端忽略注释，不会把它追加到正文、thinking 或工具参数。`src/account/mod.rs` 中的 `account_stream_keepalive_interval` 按以下规则选择间隔：
+支持 Anthropic SSE 的客户端将 `ping` 作为保活事件处理，不会把它追加到正文、thinking 或工具参数。事件字节由 `src/platform/claude/early_commit.rs` 的 `keepalive_event` 提供，`src/dispatch/stream_runtime.rs` 中的 `account_stream_keepalive_interval` 按以下规则选择间隔：
 
 - 配置了上游空闲超时：`clamp(streamIdleTimeoutSecs / 2, 1, 5)` 秒。
 - 空闲超时关闭时：5 秒。
@@ -62,4 +63,4 @@ curl -N --fail-with-body http://127.0.0.1:8990/cc/v1/messages \
   > response.sse
 ```
 
-在上游空闲窗口检查 `: keepalive`；正常完成应收到 `message_stop`。通过代理复测时对照直连结果，分别查看首字节延迟、注释帧间隔、最后事件和服务端超时记录。
+在上游空闲窗口检查 `event: ping` 与对应 `data`；正常完成应收到 `message_stop`。通过代理复测时对照直连结果，分别查看首字节延迟、保活帧间隔、最后事件和服务端超时记录。

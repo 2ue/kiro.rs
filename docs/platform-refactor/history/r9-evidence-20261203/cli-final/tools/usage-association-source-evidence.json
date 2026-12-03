@@ -1,0 +1,84 @@
+{
+  "scope": "read_only_usage_association_source_evidence",
+  "files": [
+    {
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/src/gateway/entry.rs",
+      "sha256": "82a4556c9d844ea95dbd469dd04820b614cfac3454eaa4a496a766f6b877a453",
+      "purpose": "client_request rawBody and proxy requestId"
+    },
+    {
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/src/usage/query.rs",
+      "sha256": "b9efd13aaed6c12ed36bc208ab217400ecffd93da62942445a7516b67485d550",
+      "purpose": "requestId exact match, never timestamp-only"
+    },
+    {
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/src/usage/record.rs",
+      "sha256": "c72c5b80405a9d7bbd0a24c60b96e3610fe78daac4f9551eb6e49f3ffc7b1ad5",
+      "purpose": "usage record id"
+    },
+    {
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/src/admin/handlers.rs",
+      "sha256": "f53231f5ae31516806a108d26d480321833edd010daa74b1171d71c682dd309a",
+      "purpose": "camelCase requestId query decode"
+    },
+    {
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/src/diagnostics/capture.rs",
+      "sha256": "6d3770c88566ec8e974fc1aab6755cbf2a6f6421f4de2d722ffe247307dbf28b",
+      "purpose": "session events, bounded capture, stop writer.join, seq/count, secret redaction"
+    },
+    {
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/src/admin/capture_handlers.rs",
+      "sha256": "aa878984f679d5782f615738d93d18167368edd909db8d95ec501f890968e77c",
+      "purpose": "start/stop APIs and stop await"
+    },
+    {
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/src/app/stages.rs",
+      "sha256": "2b84a8e45b1b04b75029b41f8e584c6a236e6a138af136c4457369dfbe35aa89",
+      "purpose": "owned capture directory env and observer"
+    },
+    {
+      "path": "/tmp/platform-refactor-r9-baseline-v1.0.19/src/anthropic/handlers.rs",
+      "sha256": "c6fc5ff4ecf50645289027223bdb396b78bf3dd6c6e54a4ea1b3318176159cea",
+      "purpose": "baseline client_request rawBody and requestId"
+    },
+    {
+      "path": "/tmp/platform-refactor-r9-baseline-v1.0.19/src/admin/handlers.rs",
+      "sha256": "6833526316f1ebc8061e7434ab21711d5687cf8ef913874765de826504fcb084",
+      "purpose": "baseline camelCase requestId query"
+    },
+    {
+      "path": "/tmp/platform-refactor-r9-baseline-v1.0.19/src/diagnostics/capture.rs",
+      "sha256": "3341ccd4fd8b72bc3ee925335a2cefffde0ccba2e2ea1d4356e4589e3207b025",
+      "purpose": "baseline capture events and join"
+    },
+    {
+      "path": "/tmp/platform-refactor-r9-baseline-v1.0.19/src/anthropic/usage.rs",
+      "sha256": "69c50de0c0b3ead5f6aa5e6812f392f046d3f1dcc66db5ac58bf60c396447db7",
+      "purpose": "baseline record id, exact query and request_summary"
+    },
+    {
+      "path": "/tmp/platform-refactor-r9-baseline-v1.0.19/src/main.rs",
+      "sha256": "7b40d068ec13c6a885ffc3f78fc6ce69d18c35aa32cf520da677f2954504fc95",
+      "purpose": "baseline capture directory env"
+    }
+  ],
+  "cli_native_sha256": "387a5c5dcdbb815085edf0baf79591f9d8894efe922bceaf3d75b1b08055229d",
+  "cli_assistant_request_id_source": {
+    "offset": 183613500,
+    "excerpt": "type:\"assistant\",message:s,session_id:K(),parent_tool_use_id:null,uuid:n.uuid,timestamp:n.timestamp,error:n.error,...n.requestId!==void 0&&{request_id:n.requestId},...fn(n),...Yt(s.content,s.model),...g.length>0&&{tool_use_meta:g}}]}case\"user\":{let s=mn(n);return[{type:\"user\",message:n.message,session_id:K(),parent_tool_use_id:null,uuid:n.uuid,timestamp:n.timestamp,isSynthetic:"
+  },
+  "interpretation": [
+    "client_request capture records rawBody marker and generated proxy requestId before dispatch",
+    "CLI assistant events expose request_id only when internal assistant.requestId exists, so they are a cross-check, not complete failed-request enumeration",
+    "stop capture joins writer after disabling new writes, then runner reads flushed events; droppedEvents0 and contiguous seq/eventCount required",
+    "exact admin query requestId compares record.id; each captured request must yield exactly one row matching endpoint/stream",
+    "failover original single-row 500+200 different-pool assertion retained",
+    "same count/status/account attempt multisets cross-check complete controlled upstream trace"
+  ],
+  "dynamic_validation": "NOT_RUN",
+  "repo_written": false,
+  "cargo_executed": false,
+  "services_started": false,
+  "cli_tasks_executed": false,
+  "database_commands_executed": false
+}

@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use tokio::time::Instant;
 
 use crate::common::contracts::platform::Platform;
+use crate::common::contracts::upstream_usage::RawUsageSource;
 use crate::common::serde_defaults::default_true;
-use crate::common::upstream_usage::RawUsageSource;
 use crate::config::{
     AccountsConfig, ModelMappingRule, RouteRuleMode, StreamResponseMode, normalize_route_rules,
 };
@@ -93,10 +93,6 @@ impl AccountHeaderProfile {
             Self::AnthropicPassthrough => "anthropic_passthrough",
             Self::ClaudeCodeMimic => "claude_code_mimic",
         }
-    }
-
-    pub(crate) fn uses_anthropic_header_policy(self) -> bool {
-        matches!(self, Self::AnthropicPassthrough | Self::ClaudeCodeMimic)
     }
 }
 
@@ -525,37 +521,35 @@ pub fn normalize_account_header_overrides(
 }
 
 pub(crate) fn account_header_override_blocked(lower: &str) -> bool {
-    matches!(
-        lower,
-        "host"
-            | "content-length"
-            | "content-type"
-            | "transfer-encoding"
-            | "connection"
-            | "keep-alive"
-            | "proxy-authenticate"
-            | "proxy-authorization"
-            | "proxy-connection"
-            | "te"
-            | "trailer"
-            | "upgrade"
-            | "authorization"
-            | "x-api-key"
-            | "x-goog-api-key"
-            | "cookie"
-            | "accept-encoding"
-            | "sec-websocket-key"
-            | "sec-websocket-version"
-            | "sec-websocket-extensions"
-            | "sec-websocket-protocol"
-            | "sec-websocket-accept"
-            | "session_id"
-            | "conversation_id"
-            | "x-codex-turn-state"
-            | "x-codex-turn-metadata"
-            | "chatgpt-account-id"
-            | "x-claude-code-session-id"
-            | "x-client-request-id"
-            | "x-grok-conv-id"
-    )
+    crate::common::auth::is_downstream_credential_header(lower)
+        || matches!(
+            lower,
+            "host"
+                | "content-length"
+                | "content-type"
+                | "transfer-encoding"
+                | "connection"
+                | "keep-alive"
+                | "proxy-authenticate"
+                | "proxy-authorization"
+                | "proxy-connection"
+                | "te"
+                | "trailer"
+                | "upgrade"
+                | "cookie"
+                | "accept-encoding"
+                | "sec-websocket-key"
+                | "sec-websocket-version"
+                | "sec-websocket-extensions"
+                | "sec-websocket-protocol"
+                | "sec-websocket-accept"
+                | "session_id"
+                | "conversation_id"
+                | "x-codex-turn-state"
+                | "x-codex-turn-metadata"
+                | "chatgpt-account-id"
+                | "x-claude-code-session-id"
+                | "x-client-request-id"
+                | "x-grok-conv-id"
+        )
 }

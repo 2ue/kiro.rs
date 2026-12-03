@@ -685,10 +685,12 @@ impl crate::dispatch::stream::StreamObserver for ExternalStreamObserver<'_> {
                 .event_may_have_usage(&event.original)
             && let Some(value) = event.joined_value()
         {
-            self.plan
+            let patch = self
+                .plan
                 .adapter()
                 .usage_codec()
-                .observe_raw(&mut capture.lock().upstream_usage, value);
+                .read_raw_response_patch(value);
+            capture.lock().upstream_usage.apply_patch(patch);
         }
         record_external_usage_debug_parsed_event(event, self.capture, self.plan);
         record_external_wire_debug_parsed_events(

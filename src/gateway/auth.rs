@@ -1,4 +1,4 @@
-//! Anthropic API 认证与旧路径过渡。
+//! 平台入口 API Key 认证与路由权限校验。
 
 use axum::{
     body::Body,

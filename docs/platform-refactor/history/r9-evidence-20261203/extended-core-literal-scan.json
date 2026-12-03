@@ -1,0 +1,2174 @@
+{
+  "method": "去除cfg(test)完整item；排除tests目录及*_tests/test_support文件；在剩余生产Rust中检查扩展协议字段、事件、JSON路径与字节event字符串。持久化列/日志/DTO需人工区分，非依赖checker现有列表。",
+  "hits": [
+    {
+      "file": "src/dispatch/health.rs",
+      "line": 377,
+      "literal": "\"model\"",
+      "source": "\"model\": model,"
+    },
+    {
+      "file": "src/dispatch/capacity.rs",
+      "line": 172,
+      "literal": "\"model\"",
+      "source": "Self::Model => \"model\","
+    },
+    {
+      "file": "src/dispatch/stream_runtime.rs",
+      "line": 150,
+      "literal": "\"text\"",
+      "source": "\"text\": text,"
+    },
+    {
+      "file": "src/dispatch/errors.rs",
+      "line": 185,
+      "literal": "\"error\"",
+      "source": "\"kind\": \"error\","
+    },
+    {
+      "file": "src/dispatch/debug.rs",
+      "line": 5,
+      "literal": "\"/tmp/claude-pool/account-usage-debug\"",
+      "source": "const ACCOUNT_USAGE_DEBUG_DEFAULT_DIR: &str = \"/tmp/claude-pool/account-usage-debug\";"
+    },
+    {
+      "file": "src/dispatch/debug.rs",
+      "line": 19,
+      "literal": "\"/tmp/claude-pool/account-wire-debug\"",
+      "source": "const ACCOUNT_WIRE_DEBUG_DEFAULT_DIR: &str = \"/tmp/claude-pool/account-wire-debug\";"
+    },
+    {
+      "file": "src/dispatch/debug.rs",
+      "line": 277,
+      "literal": "\"stream\"",
+      "source": "\"stream\": route.is_stream(),"
+    },
+    {
+      "file": "src/dispatch/debug.rs",
+      "line": 340,
+      "literal": "\"anthropicRequestId\"",
+      "source": "\"anthropicRequestId\": headers"
+    },
+    {
+      "file": "src/dispatch/debug.rs",
+      "line": 343,
+      "literal": "\"anthropic-request-id\"",
+      "source": ".or_else(|| headers.get(\"anthropic-request-id\"))"
+    },
+    {
+      "file": "src/dispatch/debug.rs",
+      "line": 366,
+      "literal": "\"stream\"",
+      "source": "\"stream\": route.is_stream(),"
+    },
+    {
+      "file": "src/dispatch/debug.rs",
+      "line": 632,
+      "literal": "\"stream\"",
+      "source": "spawn_account_usage_debug_write(config, route, \"stream\", payload);"
+    },
+    {
+      "file": "src/dispatch/debug.rs",
+      "line": 700,
+      "literal": "\"stream\"",
+      "source": "spawn_account_wire_debug_write(config, route, \"stream\", payload);"
+    },
+    {
+      "file": "src/dispatch/debug.rs",
+      "line": 1126,
+      "literal": "\"type\"",
+      "source": ".get(\"type\")"
+    },
+    {
+      "file": "src/dispatch/debug.rs",
+      "line": 1274,
+      "literal": "\"type\"",
+      "source": ".get(\"type\")"
+    },
+    {
+      "file": "src/usage/recorder.rs",
+      "line": 451,
+      "literal": "\"message\"",
+      "source": "| \"message\""
+    },
+    {
+      "file": "src/usage/query.rs",
+      "line": 64,
+      "literal": "\"/v1/\"",
+      "source": "let Some(index) = endpoint.rfind(\"/v1/\").or_else(|| {"
+    },
+    {
+      "file": "src/usage/query.rs",
+      "line": 282,
+      "literal": "\"error\"",
+      "source": "UsageRecordStatus::Error => \"error\","
+    },
+    {
+      "file": "src/usage/record.rs",
+      "line": 55,
+      "literal": "\"error\"",
+      "source": "\"error\" => Some(Self::Error),"
+    },
+    {
+      "file": "src/storage/usage_demo_seed.rs",
+      "line": 19,
+      "literal": "\"claude-opus-5-5\"",
+      "source": "const DEMO_MODELS: [&str; 3] = [\"claude-opus-5-5\", \"claude-sonnet-5\", \"claude-haiku-4-5\"];"
+    },
+    {
+      "file": "src/storage/usage_demo_seed.rs",
+      "line": 19,
+      "literal": "\"claude-sonnet-5\"",
+      "source": "const DEMO_MODELS: [&str; 3] = [\"claude-opus-5-5\", \"claude-sonnet-5\", \"claude-haiku-4-5\"];"
+    },
+    {
+      "file": "src/storage/usage_demo_seed.rs",
+      "line": 19,
+      "literal": "\"claude-haiku-4-5\"",
+      "source": "const DEMO_MODELS: [&str; 3] = [\"claude-opus-5-5\", \"claude-sonnet-5\", \"claude-haiku-4-5\"];"
+    },
+    {
+      "file": "src/storage/usage_demo_seed.rs",
+      "line": 21,
+      "literal": "\"/cc/v1/messages\"",
+      "source": "\"/cc/v1/messages\","
+    },
+    {
+      "file": "src/storage/usage_demo_seed.rs",
+      "line": 22,
+      "literal": "\"/v1/messages\"",
+      "source": "\"/v1/messages\","
+    },
+    {
+      "file": "src/storage/usage_demo_seed.rs",
+      "line": 23,
+      "literal": "\"/v1/count_tokens\"",
+      "source": "\"/v1/count_tokens\","
+    },
+    {
+      "file": "src/storage/usage_demo_seed.rs",
+      "line": 24,
+      "literal": "\"/api/messages\"",
+      "source": "\"/api/messages\","
+    },
+    {
+      "file": "src/storage/usage_demo_seed.rs",
+      "line": 426,
+      "literal": "\"claude-opus-5-5\"",
+      "source": "\"claude-opus-5-5\" => (0.000015, 0.000075, 0.0000015, 0.00001875),"
+    },
+    {
+      "file": "src/storage/usage_demo_seed.rs",
+      "line": 427,
+      "literal": "\"claude-sonnet-5\"",
+      "source": "\"claude-sonnet-5\" => (0.000003, 0.000015, 0.0000003, 0.00000375),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 560,
+      "literal": "\"total_input_tokens\"",
+      "source": "total_input_tokens: usage_i64(&totals, \"total_input_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 561,
+      "literal": "\"billable_input_tokens\"",
+      "source": "billable_input_tokens: usage_i64(&totals, \"billable_input_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 562,
+      "literal": "\"total_output_tokens\"",
+      "source": "total_output_tokens: usage_i64(&totals, \"total_output_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 697,
+      "literal": "\"total_input_tokens\"",
+      "source": ".arg(\"total_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 701,
+      "literal": "\"total_output_tokens\"",
+      "source": ".arg(\"total_output_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 705,
+      "literal": "\"total_cache_read_input_tokens\"",
+      "source": ".arg(\"total_cache_read_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 709,
+      "literal": "\"total_cache_creation_input_tokens\"",
+      "source": ".arg(\"total_cache_creation_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 749,
+      "literal": "\"local_prompt_cache_input_tokens\"",
+      "source": ".arg(\"local_prompt_cache_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 757,
+      "literal": "\"local_prompt_cache_read_input_tokens\"",
+      "source": ".arg(\"local_prompt_cache_read_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 765,
+      "literal": "\"local_prompt_cache_creation_input_tokens\"",
+      "source": ".arg(\"local_prompt_cache_creation_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 793,
+      "literal": "\"input_tokens\"",
+      "source": ".arg(\"input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 797,
+      "literal": "\"output_tokens\"",
+      "source": ".arg(\"output_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 801,
+      "literal": "\"billable_input_tokens\"",
+      "source": ".arg(\"billable_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 828,
+      "literal": "\"model\"",
+      "source": "\"model\","
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 832,
+      "literal": "\"model\"",
+      "source": "|key| self.key(usage_dashboard_top_metrics_key(\"model\", key)),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 865,
+      "literal": "\"error\"",
+      "source": "\"error\","
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 882,
+      "literal": "\"error\"",
+      "source": "|key| self.key(usage_dashboard_top_metrics_key(\"error\", key)),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1077,
+      "literal": "\"total_input_tokens\"",
+      "source": "total_input_tokens: usage_i64(&totals, \"total_input_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1078,
+      "literal": "\"total_output_tokens\"",
+      "source": "total_output_tokens: usage_i64(&totals, \"total_output_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1079,
+      "literal": "\"total_cache_read_input_tokens\"",
+      "source": "total_cache_read_input_tokens: usage_i64(&totals, \"total_cache_read_input_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1082,
+      "literal": "\"total_cache_creation_input_tokens\"",
+      "source": "\"total_cache_creation_input_tokens\","
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1090,
+      "literal": "\"local_prompt_cache_input_tokens\"",
+      "source": "local_prompt_cache_input_tokens: usage_i64(&totals, \"local_prompt_cache_input_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1093,
+      "literal": "\"local_prompt_cache_read_input_tokens\"",
+      "source": "\"local_prompt_cache_read_input_tokens\","
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1097,
+      "literal": "\"local_prompt_cache_creation_input_tokens\"",
+      "source": "\"local_prompt_cache_creation_input_tokens\","
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1207,
+      "literal": "\"model\"",
+      "source": ".dashboard_top_aggregates(USAGE_DASHBOARD_TOP_MODELS_KEY, \"model\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1216,
+      "literal": "\"error\"",
+      "source": ".dashboard_top_aggregates(USAGE_DASHBOARD_TOP_ERRORS_KEY, \"error\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1334,
+      "literal": "\"model\"",
+      "source": ".dashboard_top_aggregates(USAGE_DASHBOARD_TOP_MODELS_KEY, \"model\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1343,
+      "literal": "\"error\"",
+      "source": ".dashboard_top_aggregates(USAGE_DASHBOARD_TOP_ERRORS_KEY, \"error\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1422,
+      "literal": "\"input_tokens\"",
+      "source": "input_tokens += usage_i64(&bucket, \"input_tokens\");"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1423,
+      "literal": "\"output_tokens\"",
+      "source": "output_tokens += usage_i64(&bucket, \"output_tokens\");"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1424,
+      "literal": "\"billable_input_tokens\"",
+      "source": "billable_input_tokens += usage_i64(&bucket, \"billable_input_tokens\");"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1466,
+      "literal": "\"cache_read_input_tokens\"",
+      "source": "cache_read_input_tokens: usage_i64(&metrics, \"cache_read_input_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1467,
+      "literal": "\"cache_creation_input_tokens\"",
+      "source": "cache_creation_input_tokens: usage_i64(&metrics, \"cache_creation_input_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1580,
+      "literal": "\"total_input_tokens\"",
+      "source": "total_input_tokens: usage_i64(&metrics, \"total_input_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1581,
+      "literal": "\"billable_input_tokens\"",
+      "source": "billable_input_tokens: usage_i64(&metrics, \"billable_input_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1582,
+      "literal": "\"total_output_tokens\"",
+      "source": "total_output_tokens: usage_i64(&metrics, \"total_output_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1583,
+      "literal": "\"total_cache_read_input_tokens\"",
+      "source": "total_cache_read_input_tokens: usage_i64(&metrics, \"total_cache_read_input_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1586,
+      "literal": "\"total_cache_creation_input_tokens\"",
+      "source": "\"total_cache_creation_input_tokens\","
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1755,
+      "literal": "\"total_input_tokens\"",
+      "source": ".arg(\"total_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1759,
+      "literal": "\"billable_input_tokens\"",
+      "source": ".arg(\"billable_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1763,
+      "literal": "\"total_output_tokens\"",
+      "source": ".arg(\"total_output_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1767,
+      "literal": "\"total_cache_read_input_tokens\"",
+      "source": ".arg(\"total_cache_read_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1771,
+      "literal": "\"total_cache_creation_input_tokens\"",
+      "source": ".arg(\"total_cache_creation_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1922,
+      "literal": "\"total_input_tokens\"",
+      "source": ".arg(\"total_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1926,
+      "literal": "\"billable_input_tokens\"",
+      "source": ".arg(\"billable_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1930,
+      "literal": "\"total_output_tokens\"",
+      "source": ".arg(\"total_output_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1934,
+      "literal": "\"total_cache_read_input_tokens\"",
+      "source": ".arg(\"total_cache_read_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1938,
+      "literal": "\"total_cache_creation_input_tokens\"",
+      "source": ".arg(\"total_cache_creation_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1982,
+      "literal": "\"cache_read_input_tokens\"",
+      "source": ".arg(\"cache_read_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 1986,
+      "literal": "\"cache_creation_input_tokens\"",
+      "source": ".arg(\"cache_creation_input_tokens\")"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 2007,
+      "literal": "\"total_input_tokens\"",
+      "source": "let total_input_tokens = usage_i64(values, \"total_input_tokens\");"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 2008,
+      "literal": "\"total_cache_read_input_tokens\"",
+      "source": "let total_cache_read_input_tokens = usage_i64(values, \"total_cache_read_input_tokens\");"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 2025,
+      "literal": "\"billable_input_tokens\"",
+      "source": "billable_input_tokens: usage_i64(values, \"billable_input_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 2026,
+      "literal": "\"total_output_tokens\"",
+      "source": "total_output_tokens: usage_i64(values, \"total_output_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 2028,
+      "literal": "\"total_cache_creation_input_tokens\"",
+      "source": "total_cache_creation_input_tokens: usage_i64(values, \"total_cache_creation_input_tokens\"),"
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 2173,
+      "literal": "\"error\"",
+      "source": "\"error\","
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 2190,
+      "literal": "\"error\"",
+      "source": "UsageRecordStatus::Error => \"error\","
+    },
+    {
+      "file": "src/storage/redis/usage.rs",
+      "line": 2210,
+      "literal": "\"error\"",
+      "source": "\"error\" => \"错误\","
+    },
+    {
+      "file": "src/storage/redis/mod.rs",
+      "line": 40,
+      "literal": "\"__claude_pool_invalid_redis_type__\"",
+      "source": "const INVALID_REDIS_TYPE_SENTINEL: &str = \"__claude_pool_invalid_redis_type__\";"
+    },
+    {
+      "file": "src/storage/postgres/config.rs",
+      "line": 187,
+      "literal": "\"content\"",
+      "source": ".bind(id).bind(value[\"description\"].as_str()).bind(&value[\"content\"]).execute(&mut *tx).await?;"
+    },
+    {
+      "file": "src/storage/postgres/config.rs",
+      "line": 191,
+      "literal": "\"content\"",
+      "source": ".bind(name).bind(value[\"description\"].as_str()).bind(&value[\"content\"]).fetch_one(&mut *tx).await?"
+    },
+    {
+      "file": "src/storage/postgres/config.rs",
+      "line": 415,
+      "literal": "\"content\"",
+      "source": ".bind(id).bind(value[\"description\"].as_str()).bind(&value[\"content\"]).execute(&mut *tx).await?;"
+    },
+    {
+      "file": "src/storage/postgres/config.rs",
+      "line": 419,
+      "literal": "\"content\"",
+      "source": ".bind(name).bind(value[\"description\"].as_str()).bind(&value[\"content\"]).fetch_one(&mut *tx).await?"
+    },
+    {
+      "file": "src/storage/postgres/config.rs",
+      "line": 567,
+      "literal": "\"content\"",
+      "source": "serde_json::from_value(value[\"content\"][\"routes\"].clone())?;"
+    },
+    {
+      "file": "src/storage/postgres/config.rs",
+      "line": 569,
+      "literal": "\"content\"",
+      "source": "value[\"content\"][\"routes\"] = serde_json::to_value(routes)?;"
+    },
+    {
+      "file": "src/storage/postgres/config.rs",
+      "line": 570,
+      "literal": "\"content\"",
+      "source": "if let Some(accounts) = value[\"content\"][\"externalAccounts\"].as_array_mut() {"
+    },
+    {
+      "file": "src/storage/postgres/accounts.rs",
+      "line": 799,
+      "literal": "\"claude\"",
+      "source": "\"claude\" => Ok(Platform::Claude),"
+    },
+    {
+      "file": "src/storage/postgres/accounts.rs",
+      "line": 1120,
+      "literal": "\"error\"",
+      "source": "UsageRecordStatus::Error => \"error\","
+    },
+    {
+      "file": "src/storage/postgres/catalog.rs",
+      "line": 242,
+      "literal": "\"model\"",
+      "source": "model: row.try_get(\"model\")?,"
+    },
+    {
+      "file": "src/storage/postgres/catalog.rs",
+      "line": 247,
+      "literal": "\"cache_creation_input_token_cost\"",
+      "source": ".try_get(\"cache_creation_input_token_cost\")?,"
+    },
+    {
+      "file": "src/storage/postgres/catalog.rs",
+      "line": 249,
+      "literal": "\"cache_creation_1h_input_token_cost\"",
+      "source": ".try_get(\"cache_creation_1h_input_token_cost\")?,"
+    },
+    {
+      "file": "src/storage/postgres/catalog.rs",
+      "line": 397,
+      "literal": "\"model\"",
+      "source": "model: row.try_get(\"model\")?,"
+    },
+    {
+      "file": "src/storage/postgres/catalog.rs",
+      "line": 400,
+      "literal": "\"max_input_tokens\"",
+      "source": "max_input_tokens: row.try_get(\"max_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/catalog.rs",
+      "line": 401,
+      "literal": "\"max_output_tokens\"",
+      "source": "max_output_tokens: row.try_get(\"max_output_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/catalog.rs",
+      "line": 425,
+      "literal": "\"INSERT INTO model_capabilities (model, display_name, max_input_tokens, max_output_tokens, supports_prompt_caching, supported_input_types, source, listed) VALUES ($1, $1, 200000, 64000, true, ARRAY['TEXT'], 'account_discovery', false) ON CONFLICT (model) DO NOTHING RETURNING model\"",
+      "source": "let inserted = sqlx::query(\"INSERT INTO model_capabilities (model, display_name, max_input_tokens, max_output_tokens, supports_prompt_caching, supported_input_types, source, listed) VALUES ($1, $1, 200000, 64000, true, ARRAY['TEXT'], 'account_discovery', false) ON CONFLICT (model) DO NOTHING RETURNING model\").bind(&model).fetch_optional(&mut *tx).await?;"
+    },
+    {
+      "file": "src/storage/postgres/catalog.rs",
+      "line": 576,
+      "literal": "\"content\"",
+      "source": "content: row.try_get(\"content\")?,"
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "line": 58,
+      "literal": "\"total_compat_input_tokens\"",
+      "source": "column_name: \"total_compat_input_tokens\","
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "line": 62,
+      "literal": "\"total_compat_input_tokens\"",
+      "source": "column_name: \"total_compat_input_tokens\","
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "line": 142,
+      "literal": "\"data\"",
+      "source": "column_name: \"data\","
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "line": 343,
+      "literal": "\"CREATE INDEX IF NOT EXISTS idx_usage_cache_read_rollup_time_bucket ON usage_cache_read_rollup_time_buckets (bucket_start, cache_read_input_tokens)\"",
+      "source": "sql: \"CREATE INDEX IF NOT EXISTS idx_usage_cache_read_rollup_time_bucket ON usage_cache_read_rollup_time_buckets (bucket_start, cache_read_input_tokens)\","
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "line": 423,
+      "literal": "\"SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'accounts'::regclass AND conname = 'accounts_platform_check' AND convalidated AND pg_get_constraintdef(oid) = 'CHECK ((platform = ''claude''::text))')\"",
+      "source": "\"SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'accounts'::regclass AND conname = 'accounts_platform_check' AND convalidated AND pg_get_constraintdef(oid) = 'CHECK ((platform = ''claude''::text))')\""
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "line": 426,
+      "literal": "\"accounts.platform_check=claude\"",
+      "source": "missing.push(\"accounts.platform_check=claude\".to_string());"
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "line": 445,
+      "literal": "\"PostgreSQL schema is not compatible with this claude-pool binary; missing required tables/columns: {}. {}. Set CLAUDE_POOL_POSTGRES_MIGRATE_ON_START=true or postgres.migrateOnStart=true, restart once to migrate the database, and do not run the service with an old or partial schema.\"",
+      "source": "\"PostgreSQL schema is not compatible with this claude-pool binary; missing required tables/columns: {}. {}. Set CLAUDE_POOL_POSTGRES_MIGRATE_ON_START=true or postgres.migrateOnStart=true, restart once to migrate the database, and do not run the service with an old or partial schema.\","
+    },
+    {
+      "file": "src/storage/postgres/schema.rs",
+      "line": 780,
+      "literal": "\"data\"",
+      "source": "let value: serde_json::Value = row.try_get(\"data\")?;"
+    },
+    {
+      "file": "src/storage/postgres/usage_write.rs",
+      "line": 53,
+      "literal": "\"data\"",
+      "source": "let value: serde_json::Value = row.try_get(\"data\")?;"
+    },
+    {
+      "file": "src/storage/postgres/usage_write.rs",
+      "line": 914,
+      "literal": "\"model\"",
+      "source": "dimension: \"model\","
+    },
+    {
+      "file": "src/storage/postgres/usage_write.rs",
+      "line": 988,
+      "literal": "\"error\"",
+      "source": "dimension: \"error\","
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 19,
+      "literal": "\"model\"",
+      "source": "\"model\".to_string(),"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 22,
+      "literal": "\"error\"",
+      "source": "\"error\".to_string(),"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 154,
+      "literal": "\"model\"",
+      "source": "\"model\" => {"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 215,
+      "literal": "\"error\"",
+      "source": "\"error\" => {"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 632,
+      "literal": "\"UPDATE {table} SET total_compat_input_tokens = 0 WHERE total_compat_input_tokens <> 0\"",
+      "source": "\"UPDATE {table} SET total_compat_input_tokens = 0 WHERE total_compat_input_tokens <> 0\""
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 661,
+      "literal": "\"data\"",
+      "source": "let value: serde_json::Value = row.try_get(\"data\")?;"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 714,
+      "literal": "\"data\"",
+      "source": "let value: serde_json::Value = row.try_get(\"data\")?;"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 826,
+      "literal": "\"total_input_tokens\"",
+      "source": "total_input_tokens: row.try_get(\"total_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 827,
+      "literal": "\"total_output_tokens\"",
+      "source": "total_output_tokens: row.try_get(\"total_output_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 828,
+      "literal": "\"total_cache_read_input_tokens\"",
+      "source": "total_cache_read_input_tokens: row.try_get(\"total_cache_read_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 829,
+      "literal": "\"total_cache_creation_input_tokens\"",
+      "source": "total_cache_creation_input_tokens: row.try_get(\"total_cache_creation_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 836,
+      "literal": "\"local_prompt_cache_input_tokens\"",
+      "source": "local_prompt_cache_input_tokens: row.try_get(\"local_prompt_cache_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 838,
+      "literal": "\"local_prompt_cache_read_input_tokens\"",
+      "source": ".try_get(\"local_prompt_cache_read_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 840,
+      "literal": "\"local_prompt_cache_creation_input_tokens\"",
+      "source": ".try_get(\"local_prompt_cache_creation_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 864,
+      "literal": "\"realtime_input_tokens\"",
+      "source": "row.try_get(\"realtime_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 865,
+      "literal": "\"realtime_output_tokens\"",
+      "source": "row.try_get(\"realtime_output_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 866,
+      "literal": "\"realtime_billable_input_tokens\"",
+      "source": "row.try_get(\"realtime_billable_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 1126,
+      "literal": "\"model\"",
+      "source": "\"model\" => by_model.push(group),"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 1716,
+      "literal": "\" ORDER BY total_estimated_cost_usd DESC, requests DESC, total_input_tokens DESC, key LIMIT 10\"",
+      "source": "\" ORDER BY total_estimated_cost_usd DESC, requests DESC, total_input_tokens DESC, key LIMIT 10\""
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 1927,
+      "literal": "\"data\"",
+      "source": "let value: serde_json::Value = row.try_get(\"data\")?;"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2541,
+      "literal": "\" OR raw_cache_creation_input_tokens >= \"",
+      "source": "builder.push(\" OR raw_cache_creation_input_tokens >= \");"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2543,
+      "literal": "\" OR reported_cache_read_input_tokens >= \"",
+      "source": "builder.push(\" OR reported_cache_read_input_tokens >= \");"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2545,
+      "literal": "\" OR reported_cache_creation_input_tokens >= \"",
+      "source": "builder.push(\" OR reported_cache_creation_input_tokens >= \");"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2561,
+      "literal": "\" OR raw_cache_creation_input_tokens >= \"",
+      "source": "builder.push(\" OR raw_cache_creation_input_tokens >= \");"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2563,
+      "literal": "\" OR reported_cache_read_input_tokens >= \"",
+      "source": "builder.push(\" OR reported_cache_read_input_tokens >= \");"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2565,
+      "literal": "\" OR reported_cache_creation_input_tokens >= \"",
+      "source": "builder.push(\" OR reported_cache_creation_input_tokens >= \");"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2646,
+      "literal": "\"max_tokens\"",
+      "source": "max_tokens: row.try_get(\"max_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2688,
+      "literal": "\"stream\"",
+      "source": "stream: row.try_get(\"stream\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2689,
+      "literal": "\"model\"",
+      "source": "model: row.try_get(\"model\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2699,
+      "literal": "\"raw_input_tokens\"",
+      "source": "raw_input_tokens: row.try_get(\"raw_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2700,
+      "literal": "\"raw_output_tokens\"",
+      "source": "raw_output_tokens: row.try_get(\"raw_output_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2701,
+      "literal": "\"raw_cache_read_input_tokens\"",
+      "source": "raw_cache_read_input_tokens: row.try_get(\"raw_cache_read_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2702,
+      "literal": "\"raw_cache_creation_input_tokens\"",
+      "source": "raw_cache_creation_input_tokens: row.try_get(\"raw_cache_creation_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2703,
+      "literal": "\"reported_input_tokens\"",
+      "source": "reported_input_tokens: row.try_get(\"reported_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2704,
+      "literal": "\"reported_output_tokens\"",
+      "source": "reported_output_tokens: row.try_get(\"reported_output_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2705,
+      "literal": "\"reported_cache_read_input_tokens\"",
+      "source": "reported_cache_read_input_tokens: row.try_get(\"reported_cache_read_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2707,
+      "literal": "\"reported_cache_creation_input_tokens\"",
+      "source": ".try_get(\"reported_cache_creation_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2763,
+      "literal": "\"model\"",
+      "source": "Self::Model => \"model\","
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2766,
+      "literal": "\"error\"",
+      "source": "Self::Error => \"error\","
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2833,
+      "literal": "\"model\"",
+      "source": "\"model\","
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2883,
+      "literal": "\"{}/v1/%\"",
+      "source": "builder.push_bind(format!(\"{}/v1/%\", escape_like_pattern(prefix)));"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2885,
+      "literal": "\"最后一个 /v1/ 之前\"",
+      "source": "// LIKE 只是粗筛（能走前缀匹配）；再按\"最后一个 /v1/ 之前\"精确比较，"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 2939,
+      "literal": "\" AND cache_read_input_tokens >= \"",
+      "source": "builder.push(\" AND cache_read_input_tokens >= \");"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3429,
+      "literal": "\"total_input_tokens\"",
+      "source": "input_tokens: row.try_get(\"total_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3430,
+      "literal": "\"total_compat_input_tokens\"",
+      "source": "uncached_input_tokens: row.try_get(\"total_compat_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3431,
+      "literal": "\"total_output_tokens\"",
+      "source": "output_tokens: row.try_get(\"total_output_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3432,
+      "literal": "\"total_cache_read_input_tokens\"",
+      "source": "cache_read_input_tokens: row.try_get(\"total_cache_read_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3433,
+      "literal": "\"total_cache_creation_input_tokens\"",
+      "source": "cache_creation_input_tokens: row.try_get(\"total_cache_creation_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3837,
+      "literal": "\"total_input_tokens\"",
+      "source": "let total_input_tokens: i64 = row.try_get(\"total_input_tokens\")?;"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3838,
+      "literal": "\"total_cache_read_input_tokens\"",
+      "source": "let total_cache_read_input_tokens: i64 = row.try_get(\"total_cache_read_input_tokens\")?;"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3855,
+      "literal": "\"billable_input_tokens\"",
+      "source": "billable_input_tokens: row.try_get(\"billable_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3856,
+      "literal": "\"total_output_tokens\"",
+      "source": "total_output_tokens: row.try_get(\"total_output_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3858,
+      "literal": "\"total_cache_creation_input_tokens\"",
+      "source": "total_cache_creation_input_tokens: row.try_get(\"total_cache_creation_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3946,
+      "literal": "\"total_input_tokens\"",
+      "source": "total_input_tokens: row.try_get(\"total_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3947,
+      "literal": "\"billable_input_tokens\"",
+      "source": "billable_input_tokens: row.try_get(\"billable_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3948,
+      "literal": "\"total_output_tokens\"",
+      "source": "total_output_tokens: row.try_get(\"total_output_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3959,
+      "literal": "\"cache_read_input_tokens\"",
+      "source": "cache_read_input_tokens: row.try_get(\"cache_read_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3960,
+      "literal": "\"cache_creation_input_tokens\"",
+      "source": "cache_creation_input_tokens: row.try_get(\"cache_creation_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3972,
+      "literal": "\"total_input_tokens\"",
+      "source": "total_input_tokens: row.try_get(\"total_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3973,
+      "literal": "\"billable_input_tokens\"",
+      "source": "billable_input_tokens: row.try_get(\"billable_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3974,
+      "literal": "\"total_output_tokens\"",
+      "source": "total_output_tokens: row.try_get(\"total_output_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3975,
+      "literal": "\"total_cache_read_input_tokens\"",
+      "source": "total_cache_read_input_tokens: row.try_get(\"total_cache_read_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 3976,
+      "literal": "\"total_cache_creation_input_tokens\"",
+      "source": "total_cache_creation_input_tokens: row.try_get(\"total_cache_creation_input_tokens\")?,"
+    },
+    {
+      "file": "src/storage/postgres/usage_query.rs",
+      "line": 4001,
+      "literal": "\"error\"",
+      "source": "\"error\" => \"错误\","
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "line": 374,
+      "literal": "\"data\"",
+      "source": "let value: serde_json::Value = row.try_get(\"data\")?;"
+    },
+    {
+      "file": "src/storage/postgres/usage_cleanup.rs",
+      "line": 514,
+      "literal": "\"data\"",
+      "source": "let value: serde_json::Value = row.try_get(\"data\")?;"
+    },
+    {
+      "file": "src/admin/types.rs",
+      "line": 631,
+      "literal": "\"type\"",
+      "source": "#[serde(rename = \"type\")]"
+    },
+    {
+      "file": "src/admin/service.rs",
+      "line": 372,
+      "literal": "\"sk-claude-pool-{}\"",
+      "source": "format!(\"sk-claude-pool-{}\", URL_SAFE_NO_PAD.encode(bytes))"
+    },
+    {
+      "file": "src/admin/service.rs",
+      "line": 1791,
+      "literal": "\"error\"",
+      "source": "\"error\": \"无法序列化保存前配置\","
+    },
+    {
+      "file": "src/admin/service.rs",
+      "line": 1800,
+      "literal": "\"error\"",
+      "source": "\"error\": \"无法序列化保存后配置\","
+    },
+    {
+      "file": "src/admin/service.rs",
+      "line": 1924,
+      "literal": "\"type\"",
+      "source": "\"type\": \"object\","
+    },
+    {
+      "file": "src/admin/service.rs",
+      "line": 2628,
+      "literal": "\"model\"",
+      "source": "\"model\": item.model,"
+    },
+    {
+      "file": "src/admin/service.rs",
+      "line": 2788,
+      "literal": "\"model\"",
+      "source": "json!({ \"model\": model, \"source\": MANUAL_SOURCE }),"
+    },
+    {
+      "file": "src/admin/injection_preview.rs",
+      "line": 17,
+      "literal": "\"claude-sonnet-4-5\"",
+      "source": "\"claude-sonnet-4-5\".to_string()"
+    },
+    {
+      "file": "src/admin/injection_preview.rs",
+      "line": 36,
+      "literal": "\"default_thinking\"",
+      "source": "#[serde(default = \"default_thinking\")]"
+    },
+    {
+      "file": "src/admin/injection_preview.rs",
+      "line": 114,
+      "literal": "\"/v1/messages\"",
+      "source": "\"/v1/messages\".to_string()"
+    },
+    {
+      "file": "src/admin/injection_preview.rs",
+      "line": 116,
+      "literal": "\"{route}/v1/messages\"",
+      "source": "format!(\"{route}/v1/messages\")"
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 112,
+      "literal": "\"/usage-records\"",
+      "source": ".route(\"/usage-records\", get(get_usage_records))"
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 113,
+      "literal": "\"/usage-records-paged\"",
+      "source": ".route(\"/usage-records-paged\", get(get_usage_records_page))"
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 114,
+      "literal": "\"/usage-records/clear\"",
+      "source": ".route(\"/usage-records/clear\", post(clear_usage_records))"
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 116,
+      "literal": "\"/usage-records/cleanup/preview\"",
+      "source": "\"/usage-records/cleanup/preview\","
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 119,
+      "literal": "\"/usage-records/cleanup/start\"",
+      "source": ".route(\"/usage-records/cleanup/start\", post(start_usage_cleanup))"
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 120,
+      "literal": "\"/usage-records/cleanup/resume\"",
+      "source": ".route(\"/usage-records/cleanup/resume\", post(resume_usage_cleanup))"
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 122,
+      "literal": "\"/usage-records/cleanup/status\"",
+      "source": "\"/usage-records/cleanup/status\","
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 125,
+      "literal": "\"/usage-records/cleanup/cancel\"",
+      "source": ".route(\"/usage-records/cleanup/cancel\", post(cancel_usage_cleanup))"
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 126,
+      "literal": "\"/usage-summary\"",
+      "source": ".route(\"/usage-summary\", get(get_usage_summary))"
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 127,
+      "literal": "\"/usage-dashboard\"",
+      "source": ".route(\"/usage-dashboard\", get(get_usage_dashboard))"
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 129,
+      "literal": "\"/usage-dashboard/overview/summary\"",
+      "source": "\"/usage-dashboard/overview/summary\","
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 133,
+      "literal": "\"/usage-dashboard/overview/series\"",
+      "source": "\"/usage-dashboard/overview/series\","
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 137,
+      "literal": "\"/usage-dashboard/overview\"",
+      "source": "\"/usage-dashboard/overview\","
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 141,
+      "literal": "\"/usage-dashboard/overview/rankings\"",
+      "source": "\"/usage-dashboard/overview/rankings\","
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 144,
+      "literal": "\"/usage-dashboard/windows\"",
+      "source": ".route(\"/usage-dashboard/windows\", get(get_usage_dashboard_windows))"
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 145,
+      "literal": "\"/usage-dashboard/series\"",
+      "source": ".route(\"/usage-dashboard/series\", get(get_usage_dashboard_series))"
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 146,
+      "literal": "\"/usage-dashboard/top\"",
+      "source": ".route(\"/usage-dashboard/top\", get(get_usage_dashboard_top))"
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 148,
+      "literal": "\"/usage-dashboard/breakdown\"",
+      "source": "\"/usage-dashboard/breakdown\","
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 152,
+      "literal": "\"/usage-dashboard/account-billing\"",
+      "source": "\"/usage-dashboard/account-billing\","
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 156,
+      "literal": "\"/usage-dashboard/account-risk\"",
+      "source": "\"/usage-dashboard/account-risk\","
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 160,
+      "literal": "\"/usage-dashboard/account-latency\"",
+      "source": "\"/usage-dashboard/account-latency\","
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 164,
+      "literal": "\"/usage-dashboard/route-latency\"",
+      "source": "\"/usage-dashboard/route-latency\","
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 171,
+      "literal": "\"/usage-writer-stats\"",
+      "source": ".route(\"/usage-writer-stats\", get(get_usage_writer_stats))"
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 195,
+      "literal": "\"/security/request-keys/usage-limits\"",
+      "source": "\"/security/request-keys/usage-limits\","
+    },
+    {
+      "file": "src/admin/router.rs",
+      "line": 199,
+      "literal": "\"/security/request-keys/{id}/usage-limits/reset\"",
+      "source": "\"/security/request-keys/{id}/usage-limits/reset\","
+    },
+    {
+      "file": "src/admin/route_scenarios.rs",
+      "line": 548,
+      "literal": "\"{}/v1/messages\"",
+      "source": "let endpoint = format!(\"{}/v1/messages\", route.prefix);"
+    },
+    {
+      "file": "src/admin/config_transfer.rs",
+      "line": 225,
+      "literal": "\"content\"",
+      "source": "map_routes(&mut scenario[\"content\"][\"routes\"], &names);"
+    },
+    {
+      "file": "src/admin/config_transfer.rs",
+      "line": 226,
+      "literal": "\"content\"",
+      "source": "if let Some(accounts) = scenario[\"content\"][\"externalAccounts\"].as_array_mut() {"
+    },
+    {
+      "file": "src/admin/config_transfer.rs",
+      "line": 267,
+      "literal": "\"model\"",
+      "source": "\"model\","
+    },
+    {
+      "file": "src/admin/config_transfer.rs",
+      "line": 273,
+      "literal": "\"model\"",
+      "source": "\"model\","
+    },
+    {
+      "file": "src/admin/config_transfer.rs",
+      "line": 453,
+      "literal": "\"model\"",
+      "source": "if value[\"model\"]"
+    },
+    {
+      "file": "src/gateway/local_endpoints.rs",
+      "line": 161,
+      "literal": "\"model\"",
+      "source": "\"model\": model,"
+    },
+    {
+      "file": "src/gateway/envelope.rs",
+      "line": 73,
+      "literal": "\"error\"",
+      "source": "\"kind\": \"error\","
+    },
+    {
+      "file": "src/gateway/entry.rs",
+      "line": 145,
+      "literal": "\"stream\"",
+      "source": "\"stream\": stream_hint,"
+    }
+  ],
+  "excluded_test_files": [
+    {
+      "path": "src/dispatch/tests/failover.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/dispatch/tests/stream.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/dispatch/tests/health.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/dispatch/tests/capacity.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/dispatch/tests/mod.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/dispatch/tests/lease.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/dispatch/tests/selection.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/dispatch/tests/record.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/shaping/golden_tests.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/shaping/legacy_cache_tests.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/shaping/legacy_tracker_test_support.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/shaping/tests/projection.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/models/legacy_catalog_tests.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/billing/legacy_pricing_tests.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/admin/service_tests.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/gateway/tests/endpoints.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    },
+    {
+      "path": "src/gateway/tests/passthrough.rs",
+      "scope": "test file by path or parent cfg(test) test-support module"
+    }
+  ],
+  "scope_files": [
+    {
+      "path": "src/dispatch/failover.rs",
+      "source": "current_worktree",
+      "sha256": "df10e6fa12e06d588a710473540c55f01cfbdaef444754e302ae214415c5c2dd",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/response_model_route.rs",
+      "source": "current_worktree",
+      "sha256": "dc5358224b5f55cd699c764fb0d8d7044f6f7aec1557c4e339543ecfe7f46393",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/sse.rs",
+      "source": "current_worktree",
+      "sha256": "d9b557045f4abd97042b8ac332daa203159d6a2b5ca618265e4a73540ead26b6",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/stream.rs",
+      "source": "current_worktree",
+      "sha256": "7790faaf716424ab2b527d59c015c2fc910a7c5d362360b5a20ae85ee63e722c",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/usage_projection_route.rs",
+      "source": "current_worktree",
+      "sha256": "ddd9aae2b706be0befe606e6b62f2f15c741d855c5296478329e3d5b41875c48",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/health.rs",
+      "source": "current_worktree",
+      "sha256": "79b2bc5253c41e2f9106118d249b1a2d28e211e0f6250d6a75f52206baba6b41",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/body_route.rs",
+      "source": "current_worktree",
+      "sha256": "c9b7715ddff30e2421ff8ba5707eca22959c77d531a17070d6e3f37292df3e89",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/breaker.rs",
+      "source": "current_worktree",
+      "sha256": "a5bfa832eb487437870bcf12f3c1a15ee67c1ba7e0b01ae2ebdef9c818eecb07",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/transport.rs",
+      "source": "current_worktree",
+      "sha256": "9cb306bae27f3df22230aab95e1828e3d8c13a267fb41edeff53539b0e650185",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/early_commit_route.rs",
+      "source": "candidate",
+      "sha256": "cd1545db94d72a98de08a559df80c26e0e506457a98997ed33d14510709aac94",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/latency.rs",
+      "source": "current_worktree",
+      "sha256": "60a1ea5d6241027e12a33c93b592fc114f70975b1c36fab70340651693e2f654",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/capacity.rs",
+      "source": "current_worktree",
+      "sha256": "fb63cbb7304514d8d50072ae9b14eb71d3da00e21fba54c1d3e21eb1140f38d8",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/coordination.rs",
+      "source": "current_worktree",
+      "sha256": "7264f7d5055a4a6fb304c7e1d12046b18cc207495b89a727eaf3527fde1dd199",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/retry_route.rs",
+      "source": "current_worktree",
+      "sha256": "35c084a738bc2eb917fa4dbce9c488d80f339c448166eb7baa84a493305e9739",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/mod.rs",
+      "source": "current_worktree",
+      "sha256": "2a5ad5216da1a908f34ef040ac6cdb43f741a0357afc2916bb8bcb60ef973d93",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/early_commit.rs",
+      "source": "current_worktree",
+      "sha256": "d01312d0bded883256e7bf7160dc4ddf4854589caf986c022c0d1ae94653d612",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/snapshot.rs",
+      "source": "current_worktree",
+      "sha256": "a81393f4bbbddf48a959ee282c513a6822cab9d35bdcadedb80c7b5fc80a9f2c",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/stream_runtime.rs",
+      "source": "current_worktree",
+      "sha256": "5408e429ee215ce4a8ed89665c43cb9458ff473011add56ae1358ec02b8cd711",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/lease.rs",
+      "source": "current_worktree",
+      "sha256": "599a4b218e6b1c2ad54f70c0cbce5840b6a04c3b2f313cd62b0a608a7b7aee31",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/selection.rs",
+      "source": "current_worktree",
+      "sha256": "f650d51f8cdd56aa9b1d9c5e3bfc81bb4f2c99a223979cb5204a9b490b428ecc",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/errors.rs",
+      "source": "current_worktree",
+      "sha256": "f6189e29617c04884a9b1b37f1422039be098aac4913e6a23e1fccbd2179d47b",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/model_route.rs",
+      "source": "current_worktree",
+      "sha256": "78070f148148ee8fb7eb6ed38aefe1108d2f0d820bf9b2940056cd185118824c",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/chunk_facts.rs",
+      "source": "current_worktree",
+      "sha256": "4ceea4231b7b0d03450a815b5b79063203f7182ff1c098dd58d7f589dbce9a41",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/zero_usage_route.rs",
+      "source": "candidate",
+      "sha256": "25e129c93dbaae6145e66abcdd299b704d2903a271f0c00b2896f1fa53d2f361",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/debug.rs",
+      "source": "current_worktree",
+      "sha256": "a7f473bb5fd3bb1c1b86d45c2fd8b65fcd86cb28df7a074e86668800e535d408",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/forward.rs",
+      "source": "candidate",
+      "sha256": "4f3e214b4fd0d44213248e5da1eb427ee26ba9c19f0e0069fa31b91a90133f9e",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/record.rs",
+      "source": "current_worktree",
+      "sha256": "2e7d52df48300a9cb623fffac51bde65978abfe543515d10cc694b80575bca72",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/route_request.rs",
+      "source": "current_worktree",
+      "sha256": "8763a18262417e1af0701a4b53226b9d7babf785cfeeb5a2bd9f008881cc6ba9",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/capture.rs",
+      "source": "current_worktree",
+      "sha256": "5e9fef245fc134b5188607546dbaf37a24388649c4b81293778fde3a2fdfdba8",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/dispatch/tests/failover.rs",
+      "source": "current_worktree",
+      "sha256": "ef3f57cc14697f79ea9647ba87816df7c8236c18a6b26f8b3ccc8cdeb02c95a9",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/dispatch/tests/stream.rs",
+      "source": "current_worktree",
+      "sha256": "fcb4542852604fec3e3503615194885ce40e6338696936649c4968ad89b5b521",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/dispatch/tests/health.rs",
+      "source": "current_worktree",
+      "sha256": "15937ad82936995699f387d06c4e58e1aeb5d0de3901a347330cee38c0dd7d4d",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/dispatch/tests/capacity.rs",
+      "source": "current_worktree",
+      "sha256": "b68e109a0de6acc8bed9e19e9ff343eed795ace47d8cd0103651a9d921c6a48e",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/dispatch/tests/mod.rs",
+      "source": "current_worktree",
+      "sha256": "5b2adaa2eecd6c39b40e0b8ed0a50c74762c9a81be16283d3ae194841d7f708c",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/dispatch/tests/lease.rs",
+      "source": "current_worktree",
+      "sha256": "51da8531d4749856383c1bde78bbae13966e4d13a160dce11d1033ee4c1e4b54",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/dispatch/tests/selection.rs",
+      "source": "current_worktree",
+      "sha256": "c625e012e0d535b3b5ddc32ddfbb2da157a8f8ab1e717740c2ab60f5987d5f3d",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/dispatch/tests/record.rs",
+      "source": "current_worktree",
+      "sha256": "6144c2ef8fb2bcd3a4c0b967e8394bb644f4e62db7355af1eb01311f5c1785f5",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/shaping/policy.rs",
+      "source": "current_worktree",
+      "sha256": "c7646ae0dded8b7bae33a1d3f4b1184c317efd1b58f534b8aa716669f44a0391",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/shaping/cost_floor.rs",
+      "source": "current_worktree",
+      "sha256": "4480e1910c9dd43021f6769846bc36001de4ed984324fd4b03408fd61b5b8f0c",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/shaping/zero_usage.rs",
+      "source": "current_worktree",
+      "sha256": "55a1d760b71d79ea08c97689a3a51715007013ef44b87afba428c7e1e21d3581",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/shaping/reported.rs",
+      "source": "current_worktree",
+      "sha256": "1dfaf8f6a7bc2ef85a65a28d50001b47a50bdde9abb73309a19dd2cce1cd56c0",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/shaping/simulation.rs",
+      "source": "current_worktree",
+      "sha256": "c211c72c4496fdf750c8a456d88b0d9abb0aeae31c1fde8517071a279da2fe56",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/shaping/bounded.rs",
+      "source": "current_worktree",
+      "sha256": "7c133375c75dca07d33caaf29f3294633de5881497907519e47db428705c4934",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/shaping/projection_template.rs",
+      "source": "current_worktree",
+      "sha256": "274cd5898d7a91607c4f14bbcc5c828a8f9bfb1f7b35c11e4ad244dbe0e0be1a",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/shaping/hit_shaping.rs",
+      "source": "current_worktree",
+      "sha256": "9d1808f318a8f6361f66c11cc67ff90b8ac92b7410250a41d21532c52994738c",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/shaping/mod.rs",
+      "source": "current_worktree",
+      "sha256": "fe600f7d55dbab52dd8d056b902d5fcf8452f61423013a7e1d08522a2a490af1",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/shaping/creation_control.rs",
+      "source": "current_worktree",
+      "sha256": "50169bf892986ff552c2b44f4594ba66a452c2a6e49427ac742256f1a6494879",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/shaping/projection.rs",
+      "source": "current_worktree",
+      "sha256": "719b542cf1666e6a89eaa2f7c7ecea55c460f4d31cd164c0c7de9e055ba4cc61",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/shaping/golden_tests.rs",
+      "source": "current_worktree",
+      "sha256": "1a3f5a08d2ec67cc074b3b49181a6611b845609a7383626f4189dc741147b0c5",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/shaping/prefix_tool_plus.rs",
+      "source": "current_worktree",
+      "sha256": "12362c92074a1d87402c78d696ad01efa4158eefbba56d2dcd17f0bb23c39ff2",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/shaping/legacy_cache_tests.rs",
+      "source": "current_worktree",
+      "sha256": "4d2951988c8235fbe3628bfcd1810297312a24cb3df8bd41b50e1bf9f926701b",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/shaping/legacy_tracker_test_support.rs",
+      "source": "current_worktree",
+      "sha256": "051abf9f3b6705cae71bcd80f736c230c5cf71b1b1d34b0baeaef89908f91da9",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/shaping/ttl.rs",
+      "source": "current_worktree",
+      "sha256": "71a5043de1e682e678922dbb8ff66583b2df0fd8d4479fe2745e1f08ab84e93a",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/shaping/tests/projection.rs",
+      "source": "current_worktree",
+      "sha256": "d3d7ac639624c0a2a508c3a9c6d8fdc2747f3209c0449a9e5dd1bb1b3b7f3255",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/shaping/tracker/mod.rs",
+      "source": "current_worktree",
+      "sha256": "963a9c0d58346a93e335e8bd182335b666c3884d312a2ceaf0da3e753bef6964",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/models/legacy_catalog_tests.rs",
+      "source": "current_worktree",
+      "sha256": "a9d438b4d01c30da823b687ce0a0008e5f1e1a19ab747f29fdd584bf9adbefca",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/models/id.rs",
+      "source": "current_worktree",
+      "sha256": "1f7db7b2633f327ce858ccbe7347cbdd646762c5130e91058162d63f4ba81593",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/models/support.rs",
+      "source": "current_worktree",
+      "sha256": "bc18bea15b3554f6bc5f049607ba4c65b7b8a2e43858ad873f6b1073dfbd6594",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/models/catalog.rs",
+      "source": "current_worktree",
+      "sha256": "ec12b2206043f8377d6c536b6831f291be0b7b816d641f1ac1a9109ea879c8bb",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/models/mod.rs",
+      "source": "current_worktree",
+      "sha256": "5a18000c773aa5de81a6fd221ffcdd3f1273715719f3f7fef00941bf8a3503ff",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/models/mapping.rs",
+      "source": "current_worktree",
+      "sha256": "552ff4f62dd1487e69ba493349b35ce6d5ab6feb246627019eb9ccb79f87d416",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/models/resolution.rs",
+      "source": "current_worktree",
+      "sha256": "543b166dd6bec93bbdbc9a2bdfccac681b72694d04e120862d3422d7f69fb105",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/billing/account_billing.rs",
+      "source": "current_worktree",
+      "sha256": "da416435d2a056a944afcdd904cefaf85af397afd338661c976fecb9abf3b727",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/billing/legacy_pricing_tests.rs",
+      "source": "current_worktree",
+      "sha256": "89d838c7eb8ee9e1123d11582dda6aa1a6f8ff9919f4a9f102a4877d27d477b0",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/billing/catalog.rs",
+      "source": "current_worktree",
+      "sha256": "0910ed624903387a562ce2f09bc7f619e8674439baed477fedc36bf42271fc2c",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/billing/mod.rs",
+      "source": "current_worktree",
+      "sha256": "ed5202ca7a3b906f97d066718c84ca109d469ee9023a46b7ab17f3771a049e5b",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/billing/pricing.rs",
+      "source": "current_worktree",
+      "sha256": "c9c75d86ee9e3794f03e640471a04ab12858d5eab02532b4cce2e907e8948f33",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/usage/recorder.rs",
+      "source": "current_worktree",
+      "sha256": "930c132ef08da4a33cfd27f689cff0588b34c4280b983ce65df1d3c87fdb7040",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/usage/ports.rs",
+      "source": "current_worktree",
+      "sha256": "43950c8aa87c14a27662261fd87b5de5e89ad36b172cb6fc94a9ece5a8278863",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/usage/query.rs",
+      "source": "current_worktree",
+      "sha256": "b9efd13aaed6c12ed36bc208ab217400ecffd93da62942445a7516b67485d550",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/usage/mod.rs",
+      "source": "current_worktree",
+      "sha256": "4fa634f5d6759336b16a42a4040179f39b9f398eb2b2ea2114d2aa36eed6423b",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/usage/key_limits.rs",
+      "source": "current_worktree",
+      "sha256": "b20a6dafce9d05a5624f721886d6cdd5cf181cbd670fef9cb229c9caf9c6306c",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/usage/record.rs",
+      "source": "current_worktree",
+      "sha256": "c72c5b80405a9d7bbd0a24c60b96e3610fe78daac4f9551eb6e49f3ffc7b1ad5",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/usage/dashboard.rs",
+      "source": "current_worktree",
+      "sha256": "b389bbcbe63def6c4d585de67c703be5349b2ce5f8f1615efc3f0977ac6f9c84",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/account_events.rs",
+      "source": "current_worktree",
+      "sha256": "4ca0db33dcdfe9487ffffea1916259184eaed9dda3b7ed05a9eeb857385536e4",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/mod.rs",
+      "source": "current_worktree",
+      "sha256": "bb0efe52b3bf1ba77768f291357c59f63104b803f4d7a0d0ef0e1c829c3f2b05",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/usage_demo_seed.rs",
+      "source": "current_worktree",
+      "sha256": "788961437396befcccba613f8f69e383acc7600d7d7aa07b29c8a3f3338e7e08",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/usage_ports.rs",
+      "source": "current_worktree",
+      "sha256": "deb27e071c1d8f85e79a07f0b33e8a4a746df08643b0a8950fe2d0605961fbab",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/redis/usage.rs",
+      "source": "current_worktree",
+      "sha256": "296c79573cdf0622bcd5b2f4337b87102aa59d4c18db7eb7ddc91d333dec1187",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/redis/coordination.rs",
+      "source": "current_worktree",
+      "sha256": "7e74e85f70fc5d46d50fcde6d46aedcfefd928b5d4591b78c55e6ab8c5274044",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/redis/mod.rs",
+      "source": "current_worktree",
+      "sha256": "b8049ac1d22ec09f78a7687dd5413a3781c7c1d373d80b4d611f97981c1498dd",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/postgres/audit.rs",
+      "source": "current_worktree",
+      "sha256": "8e910c75da98b62d45418796175173a609a06210ef5415b6022c1e11c17f84c6",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/postgres/config.rs",
+      "source": "current_worktree",
+      "sha256": "25f25417f10775fd6c789e5dcc69bece6360fcf89ce5ff3bdbb6717a6ab8d066",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/postgres/accounts.rs",
+      "source": "current_worktree",
+      "sha256": "b55614ece21559c7fdd83673b1d896c6b86851d931770f4bb8956781a5f4e3a5",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/postgres/catalog.rs",
+      "source": "current_worktree",
+      "sha256": "9c6ce37586575425d0e8e91aaf6fdd1eeb7cd7d5142ae0fba5242a87ac4580ee",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/postgres/mod.rs",
+      "source": "current_worktree",
+      "sha256": "12f500a098be982532d99ed8f713419a53dafb9673c55136f1e527531b1d9039",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/postgres/schema.rs",
+      "source": "current_worktree",
+      "sha256": "a93bc4cd24b6487241100a064055872e0c3a14a5e0a0dd44c130c9595159f975",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/postgres/usage_write.rs",
+      "source": "current_worktree",
+      "sha256": "83c6bfd40be037649769feadd9e43d10cd50d6dbdb43a640743e6aec77396f53",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/postgres/usage_query.rs",
+      "source": "current_worktree",
+      "sha256": "4886d1004317ca237272482539dd0868c89eef4f7bd0eed546fcc54566ce0d81",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/storage/postgres/usage_cleanup.rs",
+      "source": "current_worktree",
+      "sha256": "36858d0f21fe57a68bdd711241d22ce0f570f3291841f6e8b6d389af749ba6cb",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/admin/handlers.rs",
+      "source": "current_worktree",
+      "sha256": "f53231f5ae31516806a108d26d480321833edd010daa74b1171d71c682dd309a",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/admin/usage_identity.rs",
+      "source": "current_worktree",
+      "sha256": "5ef92344ae21db26a3153d43d2fd4860bdba08f04c56c0f48810b55ed235697e",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/admin/types.rs",
+      "source": "current_worktree",
+      "sha256": "a06bb979a442891f004c2860473ab0e86d924e170b024413961123b39c2f4be0",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/admin/service_tests.rs",
+      "source": "current_worktree",
+      "sha256": "5adb73f297fea742c3bdb56d76e9f77f71ed24faae625c46dd4ae68e2740abfc",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/admin/error.rs",
+      "source": "current_worktree",
+      "sha256": "60b866ca92986682d85f0ed5bb4770c608780bbcde53e16ef2b02ac4daf5ae78",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/admin/service.rs",
+      "source": "current_worktree",
+      "sha256": "b10b300cb8c37480f99df05f5508a6bdc248dd83d2dc499de57871eda440373d",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/admin/injection_preview.rs",
+      "source": "current_worktree",
+      "sha256": "fe0bc383d5b86f1a515407ce8601ee12665a26233013b0ffcdc3b22ea2bb3a4c",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/admin/mod.rs",
+      "source": "current_worktree",
+      "sha256": "bae33884b3c845bc0aac7535879322261340c0d2d6f9102c26a314de554b4d27",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/admin/middleware.rs",
+      "source": "current_worktree",
+      "sha256": "bee839c297fd0fdd9b3c5dadf3eeda700cbd6f52cc8c281e8064aac12dbfe67b",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/admin/router.rs",
+      "source": "current_worktree",
+      "sha256": "cc709fd1b6e3dbb38bd151c0b0b7767598bd74ea863d564daa227d6dd86a8a07",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/admin/route_scenarios.rs",
+      "source": "current_worktree",
+      "sha256": "e5981a29cfd342faadb825ba5db45cb81e59fc3a725a75f5f381f42b1862a92e",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/admin/config_transfer.rs",
+      "source": "current_worktree",
+      "sha256": "349bc3338261d64f57c76467dee9d1212c8e7b4debea8b41d3bbbda0564de6fa",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/admin/management.rs",
+      "source": "current_worktree",
+      "sha256": "93762899fb01471dcd62900bac31a1806e72b3cf30480e0f50af7522c47709b0",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/admin/capture_handlers.rs",
+      "source": "current_worktree",
+      "sha256": "aa878984f679d5782f615738d93d18167368edd909db8d95ec501f890968e77c",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/gateway/route_context.rs",
+      "source": "current_worktree",
+      "sha256": "85714c3223080e31db7ed20c137bfa85a416ac2313b1d7d44154ef3b404385df",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/gateway/local_endpoints.rs",
+      "source": "current_worktree",
+      "sha256": "24688e0a627dc61a022a39e9b8db76c9ad5d50ab7cd42dd501a060bb18d8e6a1",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/gateway/ingress_capture.rs",
+      "source": "current_worktree",
+      "sha256": "a201087f056f9c221664b252999ca21b6f4b5214c7791a2bfd84b0795c36c98a",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/gateway/body.rs",
+      "source": "current_worktree",
+      "sha256": "a0439734b3f43b46e9a9b29edf3670b86e48a82cc83896edd81088b710e9cc12",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/gateway/auth.rs",
+      "source": "current_worktree",
+      "sha256": "9748997e648ef95fee345d12d48eb1dba511b9d7968c42bf624c1aec9129c3ab",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/gateway/rejection.rs",
+      "source": "current_worktree",
+      "sha256": "f631254ec10b58fdc199eb30449209f1e2700bf8f64a4de2b608f02af84a043a",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/gateway/request_entry.rs",
+      "source": "current_worktree",
+      "sha256": "ae7156daf0e142ba7e234c8ed80fe4024888a238aae852f8aaf84a001216766b",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/gateway/mod.rs",
+      "source": "current_worktree",
+      "sha256": "e67a8e10968c31677ff2469d9b00954a8a66145bd24836d739193d6b16e7257b",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/gateway/envelope.rs",
+      "source": "current_worktree",
+      "sha256": "1b1f20455c7a8aae181cbaaa2548393c28842869b85fe11983d9a7730446db22",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/gateway/state.rs",
+      "source": "current_worktree",
+      "sha256": "bd5fd987bdfb521e828f97ab47db0174864ccdfe9b58e4a0539c30904794f026",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/gateway/router.rs",
+      "source": "current_worktree",
+      "sha256": "5a7a97993cd4a99d40e35200ca8b68cdc18df8f04ddc09bcade65aeb7096a910",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/gateway/admission.rs",
+      "source": "current_worktree",
+      "sha256": "918111acd7fd56ab6ef5f62dd30aebb8ae4f32d76aff812509f4085cd9edccc0",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/gateway/entry.rs",
+      "source": "current_worktree",
+      "sha256": "82a4556c9d844ea95dbd469dd04820b614cfac3454eaa4a496a766f6b877a453",
+      "test_file_excluded": false
+    },
+    {
+      "path": "src/gateway/tests/endpoints.rs",
+      "source": "current_worktree",
+      "sha256": "3ecadf9870cedc4f190f675607b153c7b47687f2a2e495cb6c0aeddf9651f84f",
+      "test_file_excluded": true
+    },
+    {
+      "path": "src/gateway/tests/passthrough.rs",
+      "source": "current_worktree",
+      "sha256": "afe64d3a8fa405acbf6944793b95b7f580d7f0bba8dc96c2dcb73c1ee7b0b5b2",
+      "test_file_excluded": true
+    }
+  ],
+  "scope_count": 119,
+  "production_files_scanned": 102,
+  "candidate_override_files": 3,
+  "manual_classification": {
+    "flow_candidates_all_resolved": [
+      "standard stream ping bytes",
+      "early-commit exact ping event name",
+      "candidate /usage mirror condition",
+      "estimated body top-level usage mut lookup"
+    ],
+    "delegated_to_other_agent": [
+      "dispatch/debug production payload type and upstream anthropic request-id header",
+      "admin/injection_preview and route_scenarios endpoint/default model"
+    ],
+    "storage_persistence": [
+      "Redis/PostgreSQL metric columns and dashboard dimensions are existing storage schema; no live protocol response field parsing"
+    ],
+    "maintenance_fixture": [
+      "usage_demo_seed explicit Claude sample models/prices/endpoints only populate isolated demo data; never send upstream traffic"
+    ],
+    "neutral_sse_format": [
+      "data: and event: are shared SSE framing parser/writer, not Claude field semantics"
+    ],
+    "existing_usage_endpoint_identifier_contract": [
+      "usage/query.rs usage_route_prefix_for_endpoint and postgres usage_query route filter preserve existing stored endpoint grouping/filter semantics; migration table keeps usage query algorithm in usage/storage"
+    ],
+    "internal_dto_logs": [
+      "model/stream/text/error own diagnostic DTO keys, metadata deduplication, config content/type, administrative route names; no new platform parser"
+    ],
+    "cfg_test_confirmed": [
+      "zero_usage_route::repair_sse_event includes original delta/usage lookup and is wholly cfg(test); production repair_parsed_event_with_adapter uses codec.repair_slot_mut"
+    ]
+  }
+}

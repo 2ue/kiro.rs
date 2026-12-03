@@ -1,0 +1,7 @@
+{
+  "source": "/Users/yuanfeijie/.volta/tools/image/packages/@anthropic-ai/claude-code/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe",
+  "frozen": "/tmp/platform-refactor-r9-cli-native-frozen/claude",
+  "sha256": "387a5c5dcdbb815085edf0baf79591f9d8894efe922bceaf3d75b1b08055229d",
+  "bytes": 217254576,
+  "purpose": "real CLI as test client only; synthetic controlled upstream"
+}

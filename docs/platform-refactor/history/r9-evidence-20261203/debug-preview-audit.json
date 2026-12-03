@@ -1,0 +1,181 @@
+{
+  "repo_written": false,
+  "cargo_executed": false,
+  "dynamic_acceptance_claimed": false,
+  "files": [
+    "src/platform/debug.rs",
+    "src/platform/claude/debug.rs",
+    "src/dispatch/debug.rs",
+    "src/admin/injection_preview.rs",
+    "src/admin/route_scenarios.rs"
+  ],
+  "source_sha256": {
+    "src/platform/debug.rs": "3bbfac72de7bbb34c46d4d3a4e75cc339f42d274808a454bb7eab55a796a08bc",
+    "src/platform/claude/debug.rs": "a7080c492aad2d505208b142456664ae17e2045de9ff31252e67deb9a2c9ab92",
+    "src/dispatch/debug.rs": "a7f473bb5fd3bb1c1b86d45c2fd8b65fcd86cb28df7a074e86668800e535d408",
+    "src/admin/injection_preview.rs": "fe0bc383d5b86f1a515407ce8601ee12665a26233013b0ffcdc3b22ea2bb3a4c",
+    "src/admin/route_scenarios.rs": "e5981a29cfd342faadb825ba5db45cb81e59fc3a725a75f5f381f42b1862a92e"
+  },
+  "candidate_sha256": {
+    "src/platform/debug.rs": "20d4f0afd61189a020649c88c0bae1194434d7c3da583dcc4e4725a221cf8370",
+    "src/platform/claude/debug.rs": "6ba884e5fafa8e0936db5a905b7cec48739c32bd39db44f81e985110214ceb9d",
+    "src/dispatch/debug.rs": "fa91d6ac141033eb1d6d77e0f011afa9e24066ebe874066147471daf3bbcbb45",
+    "src/admin/injection_preview.rs": "d0a6fb4715f50f63c50a92e4334220c6ac064322acde0822261b3c43a566bd70",
+    "src/admin/route_scenarios.rs": "ea7302891ffe89d726e4ace794871cd7581485c549f513122a95fd7961db7af9"
+  },
+  "patch_sha256": "d838dee4ef2bec921f7608e08de5dd551d31f04babb2c76259af7a4b3d371a0b",
+  "header_selection_order": [
+    "request-id",
+    "x-request-id",
+    "anthropic-request-id"
+  ],
+  "header_decode_after_select": true,
+  "header_fixtures": [
+    {
+      "headers": [],
+      "legacy_and_candidate_result": "",
+      "invalid_first_does_not_fall_through": false
+    },
+    {
+      "headers": [
+        "None",
+        "None",
+        "None"
+      ],
+      "legacy_and_candidate_result": "",
+      "invalid_first_does_not_fall_through": false
+    },
+    {
+      "headers": [
+        "'one'",
+        "'two'",
+        "'three'"
+      ],
+      "legacy_and_candidate_result": "one",
+      "invalid_first_does_not_fall_through": false
+    },
+    {
+      "headers": [
+        "None",
+        "'two'",
+        "'three'"
+      ],
+      "legacy_and_candidate_result": "two",
+      "invalid_first_does_not_fall_through": false
+    },
+    {
+      "headers": [
+        "None",
+        "None",
+        "'three'"
+      ],
+      "legacy_and_candidate_result": "three",
+      "invalid_first_does_not_fall_through": false
+    },
+    {
+      "headers": [
+        "''",
+        "'two'",
+        "'three'"
+      ],
+      "legacy_and_candidate_result": "",
+      "invalid_first_does_not_fall_through": false
+    },
+    {
+      "headers": [
+        "b'\\xff'",
+        "'two'",
+        "'three'"
+      ],
+      "legacy_and_candidate_result": "",
+      "invalid_first_does_not_fall_through": true
+    }
+  ],
+  "header_chain_sha256": "53bbb170dc1dbb1f06f8ebd2e44f7311e135e28bba519863578a5b0cb5fe7c82",
+  "legacy_debug_test_helper_region_sha256": "1fe82e439a522cb8ce4905b582820d94f0ff9c7f2cee8786d78c7ec4f7b4c4cc",
+  "generate_declaration_source_sha256": "af6a9e2afb90fb2de44819370e22676e51eb667ffa2c6e2bbca892fbcbedcb8a",
+  "declared_generate_paths": [
+    "/v1/messages"
+  ],
+  "preview_normalization_and_endpoint_fixtures": [
+    {
+      "input": "/v1",
+      "normalized": "/v1",
+      "endpoint": "/v1/messages",
+      "byte_equal": true
+    },
+    {
+      "input": "/v1/",
+      "normalized": "/v1",
+      "endpoint": "/v1/messages",
+      "byte_equal": true
+    },
+    {
+      "input": " /cc/// ",
+      "normalized": "/cc",
+      "endpoint": "/cc/v1/messages",
+      "byte_equal": true
+    },
+    {
+      "input": "ha",
+      "normalized": "/ha",
+      "endpoint": "/ha/v1/messages",
+      "byte_equal": true
+    },
+    {
+      "input": "/dfcache/team///",
+      "normalized": "/dfcache/team",
+      "endpoint": "/dfcache/team/v1/messages",
+      "byte_equal": true
+    },
+    {
+      "input": " /dfcache/中文 ",
+      "normalized": "/dfcache/中文",
+      "endpoint": "/dfcache/中文/v1/messages",
+      "byte_equal": true
+    }
+  ],
+  "scenario_prefix_endpoint_fixtures": [
+    {
+      "prefix": "",
+      "endpoint": "/v1/messages",
+      "byte_equal": true
+    },
+    {
+      "prefix": "/cc",
+      "endpoint": "/cc/v1/messages",
+      "byte_equal": true
+    },
+    {
+      "prefix": "/ha",
+      "endpoint": "/ha/v1/messages",
+      "byte_equal": true
+    },
+    {
+      "prefix": "/na",
+      "endpoint": "/na/v1/messages",
+      "byte_equal": true
+    },
+    {
+      "prefix": "/dfcache/team",
+      "endpoint": "/dfcache/team/v1/messages",
+      "byte_equal": true
+    },
+    {
+      "prefix": "/cc/",
+      "endpoint": "/cc//v1/messages",
+      "byte_equal": true
+    },
+    {
+      "prefix": "/v1",
+      "endpoint": "/v1/v1/messages",
+      "byte_equal": true
+    }
+  ],
+  "diagnostic_locks_unchanged": true,
+  "diagnostic_parse_error_sites_unchanged": true,
+  "legacy_diagnostic_field_preserved": "anthropicRequestId",
+  "changed_production_payload_readers": 2,
+  "test_byte_parser_helpers_unchanged": true,
+  "new_missing_generate_error": "Only unreachable registry invariant for current registered Claude; explicit error rather than fabricated path."
+}

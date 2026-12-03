@@ -538,6 +538,15 @@ impl AdminService {
             }
         }
 
+        let generate_path = crate::platform::adapter(Platform::Claude)
+            .ingress()
+            .ingress_routes()
+            .iter()
+            .find(|ingress| ingress.action == crate::platform::ingress::IngressAction::Generate)
+            .map(|ingress| ingress.path)
+            .ok_or_else(|| {
+                AdminServiceError::InternalError("当前平台未声明生成入口".to_string())
+            })?;
         let uncovered_external_routes = scenario
             .content
             .routes
@@ -545,7 +554,7 @@ impl AdminService {
             .iter()
             .filter(|route| route.enabled)
             .filter(|route| {
-                let endpoint = format!("{}/v1/messages", route.prefix);
+                let endpoint = format!("{}{generate_path}", route.prefix);
                 !items.iter().any(|item| {
                     item.key.kind == RouteScenarioItemKind::ExternalAccount
                         && state.account_platforms.get(&item.key.id) == Some(&Platform::Claude)

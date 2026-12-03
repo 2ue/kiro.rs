@@ -1,0 +1,13 @@
+{
+  "binary": "/tmp/platform-refactor-r9-candidate/claude-pool",
+  "sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+  "base": "7f7a712d",
+  "source_hashes": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+  "source_hashes_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+  "build_profile": "debug",
+  "toolchain": "1.92.0",
+  "jobs": 1,
+  "build_exit": 0,
+  "build_seconds": 86.62,
+  "source_drift": []
+}

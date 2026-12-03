@@ -1,0 +1,1089 @@
+{
+  "plan": {
+    "modes": [
+      "quick",
+      "defaults",
+      "full"
+    ],
+    "binary": "/tmp/platform-refactor-r9-candidate/claude-pool",
+    "sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+    "source_freeze": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+    "source_freeze_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+    "start_env": "/tmp/platform-refactor-r9-load-prep/start-env.sh",
+    "runner": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh",
+    "containers": [
+      "platform-refactor-test-pg",
+      "platform-refactor-test-redis"
+    ],
+    "ports": [
+      19381,
+      39181
+    ],
+    "redis_db": 13,
+    "out": "/tmp/platform-refactor-r9-load-batch-s3-s2-20261203",
+    "repairs_external_state": false,
+    "background_or_daemon_launch": false
+  },
+  "started_at": "2026-12-03T07:21:29.531315+00:00",
+  "wrapper_pid": 85322,
+  "status": "passed",
+  "frozen_inputs": {
+    "/tmp/platform-refactor-r9-load-prep/start-env.sh": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+    "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+    "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/isolated-instance.sh": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+    "/tmp/platform-refactor-r9-load-batch-candidate/run-batch.py": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+    "/tmp/platform-refactor-r9-s3-source-hashes.json": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d"
+  },
+  "runs": [
+    {
+      "mode": "quick",
+      "started_at": "2026-12-03T07:21:29.531950+00:00",
+      "status": "passed",
+      "source_before": {
+        "at": "2026-12-03T07:21:29.599800+00:00",
+        "freeze": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+        "files": 260,
+        "drift": [],
+        "unexpected_source_files": [],
+        "ok": true
+      },
+      "inputs_before": {
+        "at": "2026-12-03T07:21:29.600059+00:00",
+        "checks": [
+          {
+            "path": "/tmp/platform-refactor-r9-load-prep/start-env.sh",
+            "expected_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "actual_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh",
+            "expected_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "actual_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/isolated-instance.sh",
+            "expected_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "actual_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-load-batch-candidate/run-batch.py",
+            "expected_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "actual_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+            "expected_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "actual_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "resources": {
+        "DB": "claude_pool_r9_load_20261203_072129_quick_85354",
+        "KEY_PREFIX": "platform-refactor-r9-20261203_072129_quick_85354",
+        "D": "/tmp/platform-refactor-r9-load-instance-20261203_072129_quick_85354",
+        "OUT_DIR": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354",
+        "PORT": "19381",
+        "MOCK_PORT": "39181",
+        "REDIS_DB": "13"
+      },
+      "stdout_log": "/tmp/platform-refactor-r9-load-batch-s3-s2-20261203/quick-stdout.log",
+      "runner_report_directory": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354",
+      "summary_path": "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/SUMMARY.md",
+      "cleanup_before": {
+        "at": "2026-12-03T07:21:30.171916+00:00",
+        "checks": [
+          {
+            "name": "port_19381_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:19381",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "port_39181_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:39181",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "isolated_database_absent",
+            "database": "claude_pool_r9_load_20261203_072129_quick_85354",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-pg",
+              "psql",
+              "-U",
+              "claude_pool",
+              "-d",
+              "postgres",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-Atqc",
+              "SELECT 1 FROM pg_database WHERE datname = 'claude_pool_r9_load_20261203_072129_quick_85354'"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "redis_db_13_empty",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-redis",
+              "redis-cli",
+              "-n",
+              "13",
+              "--raw",
+              "DBSIZE"
+            ],
+            "exit_code": 0,
+            "stdout": "0",
+            "stderr": ""
+          },
+          {
+            "name": "instance_directory_absent",
+            "path": "/tmp/platform-refactor-r9-load-instance-20261203_072129_quick_85354",
+            "ok": true
+          },
+          {
+            "name": "candidate_binary_sha256_unchanged",
+            "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+            "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "error": null,
+            "ok": true
+          }
+        ],
+        "count": 6,
+        "ok": true
+      },
+      "runner_pid": 85427,
+      "elapsed_seconds": 2087.0,
+      "runner_exit_code": 0,
+      "cleanup_after": {
+        "at": "2026-12-03T07:56:17.063511+00:00",
+        "checks": [
+          {
+            "name": "port_19381_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:19381",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "port_39181_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:39181",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "isolated_database_absent",
+            "database": "claude_pool_r9_load_20261203_072129_quick_85354",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-pg",
+              "psql",
+              "-U",
+              "claude_pool",
+              "-d",
+              "postgres",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-Atqc",
+              "SELECT 1 FROM pg_database WHERE datname = 'claude_pool_r9_load_20261203_072129_quick_85354'"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "redis_db_13_empty",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-redis",
+              "redis-cli",
+              "-n",
+              "13",
+              "--raw",
+              "DBSIZE"
+            ],
+            "exit_code": 0,
+            "stdout": "0",
+            "stderr": ""
+          },
+          {
+            "name": "instance_directory_absent",
+            "path": "/tmp/platform-refactor-r9-load-instance-20261203_072129_quick_85354",
+            "ok": true
+          },
+          {
+            "name": "candidate_binary_sha256_unchanged",
+            "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+            "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "error": null,
+            "ok": true
+          }
+        ],
+        "count": 6,
+        "ok": true
+      },
+      "source_after": {
+        "at": "2026-12-03T07:56:17.177660+00:00",
+        "freeze": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+        "files": 260,
+        "drift": [],
+        "unexpected_source_files": [],
+        "ok": true
+      },
+      "inputs_after": {
+        "at": "2026-12-03T07:56:17.180783+00:00",
+        "checks": [
+          {
+            "path": "/tmp/platform-refactor-r9-load-prep/start-env.sh",
+            "expected_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "actual_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh",
+            "expected_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "actual_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/isolated-instance.sh",
+            "expected_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "actual_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-load-batch-candidate/run-batch.py",
+            "expected_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "actual_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+            "expected_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "actual_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "report_files": [
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/SUMMARY.md",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/accounts_suspended_then_restored.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/accounts_suspended_then_restored.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_errors_never_recover.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_errors_never_recover.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_errors_then_recover.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_errors_then_recover.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_with_errors_recovering.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_with_errors_recovering.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_with_long_outage.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_with_long_outage.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_with_short_outage.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/burst_with_short_outage.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/client_timeouts.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/client_timeouts.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/connection_resets.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/connection_resets.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/heterogeneous_accounts.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/heterogeneous_accounts.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/instance.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/long_stream_burst.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/long_stream_burst.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/matrix.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/mid_stream_resets.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/mid_stream_resets.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/mock.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/normal.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/normal.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/overload-verdict.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/queue_overflow.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/queue_overflow.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/queue_overflow.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/queue_overflow.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/server.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/single_account_failing.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/single_account_failing.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/spike_sub2api.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/spike_sub2api.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/spike_sub2api.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/spike_sub2api.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/steady_ok.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/steady_ok.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/steady_ok.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/steady_ok.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/storm_429.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/storm_429.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/storm_429.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/storm_429.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/storm_5xx.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/storm_5xx.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/storm_5xx.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/storm_5xx.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/sudden_burst.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/sudden_burst.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/sudden_burst_sustained.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/sudden_burst_sustained.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/sustained_overload.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_072129_quick_85354/sustained_overload.log"
+      ],
+      "finished_at": "2026-12-03T07:56:17.181315+00:00"
+    },
+    {
+      "mode": "defaults",
+      "started_at": "2026-12-03T07:56:17.185101+00:00",
+      "status": "passed",
+      "source_before": {
+        "at": "2026-12-03T07:56:17.214416+00:00",
+        "freeze": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+        "files": 260,
+        "drift": [],
+        "unexpected_source_files": [],
+        "ok": true
+      },
+      "inputs_before": {
+        "at": "2026-12-03T07:56:17.216693+00:00",
+        "checks": [
+          {
+            "path": "/tmp/platform-refactor-r9-load-prep/start-env.sh",
+            "expected_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "actual_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh",
+            "expected_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "actual_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/isolated-instance.sh",
+            "expected_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "actual_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-load-batch-candidate/run-batch.py",
+            "expected_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "actual_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+            "expected_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "actual_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "resources": {
+        "DB": "claude_pool_r9_load_20261203_075617_defaults_52326",
+        "KEY_PREFIX": "platform-refactor-r9-20261203_075617_defaults_52326",
+        "D": "/tmp/platform-refactor-r9-load-instance-20261203_075617_defaults_52326",
+        "OUT_DIR": "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326",
+        "PORT": "19381",
+        "MOCK_PORT": "39181",
+        "REDIS_DB": "13"
+      },
+      "stdout_log": "/tmp/platform-refactor-r9-load-batch-s3-s2-20261203/defaults-stdout.log",
+      "runner_report_directory": "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326",
+      "summary_path": "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/SUMMARY.md",
+      "cleanup_before": {
+        "at": "2026-12-03T07:56:17.997466+00:00",
+        "checks": [
+          {
+            "name": "port_19381_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:19381",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "port_39181_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:39181",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "isolated_database_absent",
+            "database": "claude_pool_r9_load_20261203_075617_defaults_52326",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-pg",
+              "psql",
+              "-U",
+              "claude_pool",
+              "-d",
+              "postgres",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-Atqc",
+              "SELECT 1 FROM pg_database WHERE datname = 'claude_pool_r9_load_20261203_075617_defaults_52326'"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "redis_db_13_empty",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-redis",
+              "redis-cli",
+              "-n",
+              "13",
+              "--raw",
+              "DBSIZE"
+            ],
+            "exit_code": 0,
+            "stdout": "0",
+            "stderr": ""
+          },
+          {
+            "name": "instance_directory_absent",
+            "path": "/tmp/platform-refactor-r9-load-instance-20261203_075617_defaults_52326",
+            "ok": true
+          },
+          {
+            "name": "candidate_binary_sha256_unchanged",
+            "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+            "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "error": null,
+            "ok": true
+          }
+        ],
+        "count": 6,
+        "ok": true
+      },
+      "runner_pid": 52440,
+      "elapsed_seconds": 772.7,
+      "runner_exit_code": 0,
+      "cleanup_after": {
+        "at": "2026-12-03T08:09:10.321327+00:00",
+        "checks": [
+          {
+            "name": "port_19381_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:19381",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "port_39181_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:39181",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "isolated_database_absent",
+            "database": "claude_pool_r9_load_20261203_075617_defaults_52326",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-pg",
+              "psql",
+              "-U",
+              "claude_pool",
+              "-d",
+              "postgres",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-Atqc",
+              "SELECT 1 FROM pg_database WHERE datname = 'claude_pool_r9_load_20261203_075617_defaults_52326'"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "redis_db_13_empty",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-redis",
+              "redis-cli",
+              "-n",
+              "13",
+              "--raw",
+              "DBSIZE"
+            ],
+            "exit_code": 0,
+            "stdout": "0",
+            "stderr": ""
+          },
+          {
+            "name": "instance_directory_absent",
+            "path": "/tmp/platform-refactor-r9-load-instance-20261203_075617_defaults_52326",
+            "ok": true
+          },
+          {
+            "name": "candidate_binary_sha256_unchanged",
+            "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+            "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "error": null,
+            "ok": true
+          }
+        ],
+        "count": 6,
+        "ok": true
+      },
+      "source_after": {
+        "at": "2026-12-03T08:09:10.705227+00:00",
+        "freeze": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+        "files": 260,
+        "drift": [],
+        "unexpected_source_files": [],
+        "ok": true
+      },
+      "inputs_after": {
+        "at": "2026-12-03T08:09:10.707422+00:00",
+        "checks": [
+          {
+            "path": "/tmp/platform-refactor-r9-load-prep/start-env.sh",
+            "expected_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "actual_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh",
+            "expected_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "actual_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/isolated-instance.sh",
+            "expected_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "actual_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-load-batch-candidate/run-batch.py",
+            "expected_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "actual_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+            "expected_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "actual_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "report_files": [
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/SUMMARY.md",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/burst_with_errors_recovering.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/burst_with_errors_recovering.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/heterogeneous_accounts.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/heterogeneous_accounts.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/instance.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/long_streams_hold_slots.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/long_streams_hold_slots.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/matrix.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/mid_stream_resets.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/mid_stream_resets.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/mock.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/normal.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/normal.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/server.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/sudden_burst.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/sudden_burst.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/sudden_burst_sustained.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/sudden_burst_sustained.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/sustained_overload.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/sustained_overload.log"
+      ],
+      "finished_at": "2026-12-03T08:09:10.708300+00:00"
+    },
+    {
+      "mode": "full",
+      "started_at": "2026-12-03T08:09:10.712859+00:00",
+      "status": "passed",
+      "source_before": {
+        "at": "2026-12-03T08:09:10.759457+00:00",
+        "freeze": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+        "files": 260,
+        "drift": [],
+        "unexpected_source_files": [],
+        "ok": true
+      },
+      "inputs_before": {
+        "at": "2026-12-03T08:09:10.759757+00:00",
+        "checks": [
+          {
+            "path": "/tmp/platform-refactor-r9-load-prep/start-env.sh",
+            "expected_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "actual_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh",
+            "expected_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "actual_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/isolated-instance.sh",
+            "expected_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "actual_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-load-batch-candidate/run-batch.py",
+            "expected_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "actual_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+            "expected_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "actual_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "resources": {
+        "DB": "claude_pool_r9_load_20261203_080910_full_62847",
+        "KEY_PREFIX": "platform-refactor-r9-20261203_080910_full_62847",
+        "D": "/tmp/platform-refactor-r9-load-instance-20261203_080910_full_62847",
+        "OUT_DIR": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847",
+        "PORT": "19381",
+        "MOCK_PORT": "39181",
+        "REDIS_DB": "13"
+      },
+      "stdout_log": "/tmp/platform-refactor-r9-load-batch-s3-s2-20261203/full-stdout.log",
+      "runner_report_directory": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847",
+      "summary_path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/SUMMARY.md",
+      "cleanup_before": {
+        "at": "2026-12-03T08:09:11.504062+00:00",
+        "checks": [
+          {
+            "name": "port_19381_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:19381",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "port_39181_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:39181",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "isolated_database_absent",
+            "database": "claude_pool_r9_load_20261203_080910_full_62847",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-pg",
+              "psql",
+              "-U",
+              "claude_pool",
+              "-d",
+              "postgres",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-Atqc",
+              "SELECT 1 FROM pg_database WHERE datname = 'claude_pool_r9_load_20261203_080910_full_62847'"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "redis_db_13_empty",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-redis",
+              "redis-cli",
+              "-n",
+              "13",
+              "--raw",
+              "DBSIZE"
+            ],
+            "exit_code": 0,
+            "stdout": "0",
+            "stderr": ""
+          },
+          {
+            "name": "instance_directory_absent",
+            "path": "/tmp/platform-refactor-r9-load-instance-20261203_080910_full_62847",
+            "ok": true
+          },
+          {
+            "name": "candidate_binary_sha256_unchanged",
+            "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+            "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "error": null,
+            "ok": true
+          }
+        ],
+        "count": 6,
+        "ok": true
+      },
+      "runner_pid": 63086,
+      "elapsed_seconds": 8502.2,
+      "runner_exit_code": 0,
+      "cleanup_after": {
+        "at": "2026-12-03T10:37:35.369023+00:00",
+        "checks": [
+          {
+            "name": "port_19381_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:19381",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "port_39181_empty",
+            "ok": true,
+            "command": [
+              "/usr/sbin/lsof",
+              "-nP",
+              "-iTCP:39181",
+              "-sTCP:LISTEN",
+              "-t"
+            ],
+            "exit_code": 1,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "isolated_database_absent",
+            "database": "claude_pool_r9_load_20261203_080910_full_62847",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-pg",
+              "psql",
+              "-U",
+              "claude_pool",
+              "-d",
+              "postgres",
+              "-v",
+              "ON_ERROR_STOP=1",
+              "-Atqc",
+              "SELECT 1 FROM pg_database WHERE datname = 'claude_pool_r9_load_20261203_080910_full_62847'"
+            ],
+            "exit_code": 0,
+            "stdout": "",
+            "stderr": ""
+          },
+          {
+            "name": "redis_db_13_empty",
+            "ok": true,
+            "command": [
+              "docker",
+              "exec",
+              "platform-refactor-test-redis",
+              "redis-cli",
+              "-n",
+              "13",
+              "--raw",
+              "DBSIZE"
+            ],
+            "exit_code": 0,
+            "stdout": "0",
+            "stderr": ""
+          },
+          {
+            "name": "instance_directory_absent",
+            "path": "/tmp/platform-refactor-r9-load-instance-20261203_080910_full_62847",
+            "ok": true
+          },
+          {
+            "name": "candidate_binary_sha256_unchanged",
+            "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+            "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+            "error": null,
+            "ok": true
+          }
+        ],
+        "count": 6,
+        "ok": true
+      },
+      "source_after": {
+        "at": "2026-12-03T10:37:35.474297+00:00",
+        "freeze": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+        "files": 260,
+        "drift": [],
+        "unexpected_source_files": [],
+        "ok": true
+      },
+      "inputs_after": {
+        "at": "2026-12-03T10:37:35.476131+00:00",
+        "checks": [
+          {
+            "path": "/tmp/platform-refactor-r9-load-prep/start-env.sh",
+            "expected_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "actual_sha256": "ec5d86e1bd662baee81626da5d2bd152bde9ccf85869478115e000c3e8b82929",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/run-acceptance-matrix.sh",
+            "expected_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "actual_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+            "ok": true
+          },
+          {
+            "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/isolated-instance.sh",
+            "expected_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "actual_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-load-batch-candidate/run-batch.py",
+            "expected_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "actual_sha256": "63ef2a917cb5f3859a0e64bd3402b6cb678c634e399d5f314cc38503785b096c",
+            "ok": true
+          },
+          {
+            "path": "/tmp/platform-refactor-r9-s3-source-hashes.json",
+            "expected_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "actual_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+            "ok": true
+          }
+        ],
+        "ok": true
+      },
+      "report_files": [
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/SUMMARY.md",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/accounts_suspended_then_restored.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/accounts_suspended_then_restored.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_errors_never_recover.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_errors_never_recover.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_errors_then_recover.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_errors_then_recover.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_with_errors_recovering.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_with_errors_recovering.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_with_long_outage.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_with_long_outage.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_with_short_outage.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_with_short_outage.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/client_timeouts.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/client_timeouts.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/connection_resets.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/connection_resets.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/everything_at_once.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/everything_at_once.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/heterogeneous_accounts.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/heterogeneous_accounts.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/instance.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_overload.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_overload.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_overload.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_overload.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_spike.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_spike.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_spike.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_spike.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_stream_burst.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_stream_burst.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_stream_sessions.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_stream_sessions.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_streams_hold_slots.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_streams_hold_slots.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/matrix.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/mid_stream_resets.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/mid_stream_resets.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/mixed_chaos_soak.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/mixed_chaos_soak.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/mock.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/normal.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/normal.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/overload-verdict.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/pool_hang.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/pool_hang.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/pool_hang.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/pool_hang.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/pool_trickle.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/pool_trickle.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/pool_trickle.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/pool_trickle.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/queue_overflow.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/queue_overflow.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/queue_overflow.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/queue_overflow.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/server.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/single_account_failing.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/single_account_failing.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/slow_accounts_spike.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/slow_accounts_spike.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/slow_accounts_spike.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/slow_accounts_spike.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/slow_wave.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/slow_wave.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/slow_wave.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/slow_wave.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/spike_impatient.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/spike_impatient.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/spike_impatient.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/spike_impatient.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/spike_sub2api.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/spike_sub2api.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/spike_sub2api.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/spike_sub2api.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/spike_with_errors.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/spike_with_errors.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/spike_with_errors.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/spike_with_errors.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/square_sub2api.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/square_sub2api.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/square_sub2api.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/square_sub2api.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/steady_ok.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/steady_ok.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/steady_ok.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/steady_ok.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_429.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_429.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_429.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_429.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_5xx.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_5xx.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_5xx.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_5xx.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_midstream.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_midstream.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_midstream.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_midstream.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_reset.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_reset.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_reset.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/storm_reset.settings.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/sudden_burst.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/sudden_burst.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/sudden_burst_sustained.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/sudden_burst_sustained.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/sustained_overload.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/sustained_overload.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/sustained_sub2api.cpu.txt",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/sustained_sub2api.json",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/sustained_sub2api.log",
+        "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/sustained_sub2api.settings.log"
+      ],
+      "finished_at": "2026-12-03T10:37:35.478397+00:00"
+    }
+  ],
+  "finished_at": "2026-12-03T10:37:35.482286+00:00",
+  "exit_code": 0
+}

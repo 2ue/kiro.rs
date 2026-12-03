@@ -83,92 +83,39 @@ pub struct UsageCleanupJobProgress<'a> {
 
 impl PostgresUsageStore {
     pub async fn create_cleanup_job(&self, job: NewUsageCleanupJob<'_>) -> anyhow::Result<bool> {
-        let result = sqlx::query(
-            r#"
-            INSERT INTO usage_cleanup_jobs (
-                job_id, mode, include_summary, cutoff_at, batch_size, max_batches, max_rows,
-                pause_ms_between_batches, status, phase, started_at, updated_at
-            )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'queued', 'postgres', now(), now())
-            ON CONFLICT DO NOTHING
-            "#,
-        )
-        .bind(job.job_id)
-        .bind(job.mode)
-        .bind(job.include_summary)
-        .bind(job.cutoff_at)
-        .bind(usize_to_i64(job.batch_size))
-        .bind(usize_to_i64(job.max_batches))
-        .bind(job.max_rows.map(u64_to_i64))
-        .bind(u64_to_i64(job.pause_ms_between_batches))
-        .execute(self.store.pool())
-        .await?;
+        let result = sqlx::query(include_str!("sql/usage_cleanup/create_cleanup_job.sql"))
+            .bind(job.job_id)
+            .bind(job.mode)
+            .bind(job.include_summary)
+            .bind(job.cutoff_at)
+            .bind(usize_to_i64(job.batch_size))
+            .bind(usize_to_i64(job.max_batches))
+            .bind(job.max_rows.map(u64_to_i64))
+            .bind(u64_to_i64(job.pause_ms_between_batches))
+            .execute(self.store.pool())
+            .await?;
         Ok(result.rows_affected() == 1)
     }
 
     pub async fn latest_cleanup_job(&self) -> anyhow::Result<Option<UsageCleanupJobRow>> {
-        let row = sqlx::query(
-            r#"
-            SELECT job_id, mode, include_summary, cutoff_at, batch_size, max_batches, max_rows,
-                   pause_ms_between_batches, status, phase, matched_rows,
-                   remaining_rows, processed_rows, last_batch_rows, batches,
-                   cancel_requested, stop_reason, last_error, redis_deleted_keys,
-                   redis_delete_commands, redis_max_command_keys, redis_scan_passes,
-                   redis_used_del_fallback, redis_pass_limit_reached,
-                   started_at, updated_at, finished_at,
-                   lease_until
-            FROM usage_cleanup_jobs
-            ORDER BY started_at DESC, job_id DESC
-            LIMIT 1
-            "#,
-        )
-        .fetch_optional(self.store.pool())
-        .await?;
+        let row = sqlx::query(include_str!("sql/usage_cleanup/latest_cleanup_job.sql"))
+            .fetch_optional(self.store.pool())
+            .await?;
         row.map(usage_cleanup_job_from_row).transpose()
     }
 
     pub async fn cleanup_job(&self, job_id: &str) -> anyhow::Result<Option<UsageCleanupJobRow>> {
-        let row = sqlx::query(
-            r#"
-            SELECT job_id, mode, include_summary, cutoff_at, batch_size, max_batches, max_rows,
-                   pause_ms_between_batches, status, phase, matched_rows,
-                   remaining_rows, processed_rows, last_batch_rows, batches,
-                   cancel_requested, stop_reason, last_error, redis_deleted_keys,
-                   redis_delete_commands, redis_max_command_keys, redis_scan_passes,
-                   redis_used_del_fallback, redis_pass_limit_reached,
-                   started_at, updated_at, finished_at,
-                   lease_until
-            FROM usage_cleanup_jobs
-            WHERE job_id = $1
-            "#,
-        )
-        .bind(job_id)
-        .fetch_optional(self.store.pool())
-        .await?;
+        let row = sqlx::query(include_str!("sql/usage_cleanup/cleanup_job.sql"))
+            .bind(job_id)
+            .fetch_optional(self.store.pool())
+            .await?;
         row.map(usage_cleanup_job_from_row).transpose()
     }
 
     pub async fn recoverable_cleanup_job(&self) -> anyhow::Result<Option<UsageCleanupJobRow>> {
-        let row = sqlx::query(
-            r#"
-            SELECT job_id, mode, include_summary, cutoff_at, batch_size, max_batches, max_rows,
-                   pause_ms_between_batches, status, phase, matched_rows,
-                   remaining_rows, processed_rows, last_batch_rows, batches,
-                   cancel_requested, stop_reason, last_error, redis_deleted_keys,
-                   redis_delete_commands, redis_max_command_keys, redis_scan_passes,
-                   redis_used_del_fallback, redis_pass_limit_reached,
-                   started_at, updated_at, finished_at,
-                   lease_until
-            FROM usage_cleanup_jobs
-            WHERE status = 'queued'
-               OR (
-                    status = 'running'
-                    AND (lease_until IS NULL OR lease_until < now())
-               )
-            ORDER BY started_at ASC, job_id ASC
-            LIMIT 1
-            "#,
-        )
+        let row = sqlx::query(include_str!(
+            "sql/usage_cleanup/recoverable_cleanup_job.sql"
+        ))
         .fetch_optional(self.store.pool())
         .await?;
         row.map(usage_cleanup_job_from_row).transpose()
@@ -180,33 +127,12 @@ impl PostgresUsageStore {
         worker_id: &str,
         lease_secs: u64,
     ) -> anyhow::Result<Option<UsageCleanupJobRow>> {
-        let row = sqlx::query(
-            r#"
-            UPDATE usage_cleanup_jobs
-            SET status = 'running',
-                lease_owner = $2,
-                lease_until = now() + ($3::bigint * interval '1 second'),
-                updated_at = now()
-            WHERE job_id = $1
-              AND (
-                    status = 'queued'
-                    OR (status = 'running' AND (lease_until IS NULL OR lease_until < now()))
-              )
-            RETURNING job_id, mode, include_summary, cutoff_at, batch_size, max_batches, max_rows,
-                      pause_ms_between_batches, status, phase, matched_rows,
-                      remaining_rows, processed_rows, last_batch_rows, batches,
-                      cancel_requested, stop_reason, last_error, redis_deleted_keys,
-                      redis_delete_commands, redis_max_command_keys, redis_scan_passes,
-                      redis_used_del_fallback, redis_pass_limit_reached,
-                      started_at, updated_at, finished_at,
-                      lease_until
-            "#,
-        )
-        .bind(job_id)
-        .bind(worker_id)
-        .bind(u64_to_i64(lease_secs.max(1)))
-        .fetch_optional(self.store.pool())
-        .await?;
+        let row = sqlx::query(include_str!("sql/usage_cleanup/claim_cleanup_job.sql"))
+            .bind(job_id)
+            .bind(worker_id)
+            .bind(u64_to_i64(lease_secs.max(1)))
+            .fetch_optional(self.store.pool())
+            .await?;
         row.map(usage_cleanup_job_from_row).transpose()
     }
 
@@ -215,39 +141,9 @@ impl PostgresUsageStore {
         progress: UsageCleanupJobProgress<'_>,
         lease_secs: u64,
     ) -> anyhow::Result<Option<bool>> {
-        let row = sqlx::query(
-            r#"
-            UPDATE usage_cleanup_jobs
-            SET status = $3,
-                phase = $4,
-                processed_rows = $5,
-                last_batch_rows = $6,
-                batches = $7,
-                remaining_rows = $8,
-                matched_rows = CASE
-                    WHEN $17 AND $8::bigint = 0 THEN COALESCE(matched_rows, $5)
-                    ELSE matched_rows
-                END,
-                stop_reason = $9,
-                last_error = $10,
-                redis_deleted_keys = $11,
-                redis_delete_commands = $12,
-                redis_max_command_keys = $13,
-                redis_scan_passes = $14,
-                redis_used_del_fallback = $15,
-                redis_pass_limit_reached = $16,
-                lease_until = CASE
-                    WHEN $17 THEN NULL
-                    ELSE now() + ($18::bigint * interval '1 second')
-                END,
-                lease_owner = CASE WHEN $17 THEN NULL ELSE lease_owner END,
-                finished_at = CASE WHEN $17 THEN now() ELSE NULL END,
-                updated_at = now()
-            WHERE job_id = $1
-              AND lease_owner = $2
-            RETURNING cancel_requested
-            "#,
-        )
+        let row = sqlx::query(include_str!(
+            "sql/usage_cleanup/update_cleanup_job_progress.sql"
+        ))
         .bind(progress.job_id)
         .bind(progress.worker_id)
         .bind(progress.status)
@@ -279,17 +175,9 @@ impl PostgresUsageStore {
         worker_id: &str,
         lease_secs: u64,
     ) -> anyhow::Result<Option<bool>> {
-        let row = sqlx::query(
-            r#"
-            UPDATE usage_cleanup_jobs
-            SET lease_until = now() + ($3::bigint * interval '1 second'),
-                updated_at = now()
-            WHERE job_id = $1
-              AND lease_owner = $2
-              AND status = 'running'
-            RETURNING cancel_requested
-            "#,
-        )
+        let row = sqlx::query(include_str!(
+            "sql/usage_cleanup/renew_cleanup_job_lease.sql"
+        ))
         .bind(job_id)
         .bind(worker_id)
         .bind(u64_to_i64(lease_secs.max(1)))
@@ -304,34 +192,10 @@ impl PostgresUsageStore {
         &self,
         job_id: &str,
     ) -> anyhow::Result<Option<UsageCleanupJobRow>> {
-        let row = sqlx::query(
-            r#"
-            UPDATE usage_cleanup_jobs
-            SET cancel_requested = true,
-                status = CASE WHEN status = 'queued' THEN 'cancelled' ELSE status END,
-                stop_reason = CASE
-                    WHEN status = 'queued' THEN 'cancel_requested_before_start'
-                    ELSE stop_reason
-                END,
-                finished_at = CASE WHEN status = 'queued' THEN now() ELSE finished_at END,
-                lease_owner = CASE WHEN status = 'queued' THEN NULL ELSE lease_owner END,
-                lease_until = CASE WHEN status = 'queued' THEN NULL ELSE lease_until END,
-                updated_at = now()
-            WHERE job_id = $1
-              AND status IN ('queued', 'running')
-            RETURNING job_id, mode, include_summary, cutoff_at, batch_size, max_batches, max_rows,
-                      pause_ms_between_batches, status, phase, matched_rows,
-                      remaining_rows, processed_rows, last_batch_rows, batches,
-                      cancel_requested, stop_reason, last_error, redis_deleted_keys,
-                      redis_delete_commands, redis_max_command_keys, redis_scan_passes,
-                      redis_used_del_fallback, redis_pass_limit_reached,
-                      started_at, updated_at, finished_at,
-                      lease_until
-            "#,
-        )
-        .bind(job_id)
-        .fetch_optional(self.store.pool())
-        .await?;
+        let row = sqlx::query(include_str!("sql/usage_cleanup/request_cleanup_cancel.sql"))
+            .bind(job_id)
+            .fetch_optional(self.store.pool())
+            .await?;
         row.map(usage_cleanup_job_from_row).transpose()
     }
 
@@ -339,33 +203,10 @@ impl PostgresUsageStore {
         &self,
         job_id: &str,
     ) -> anyhow::Result<Option<UsageCleanupJobRow>> {
-        let row = sqlx::query(
-            r#"
-            UPDATE usage_cleanup_jobs
-            SET status = 'queued',
-                cancel_requested = false,
-                stop_reason = NULL,
-                last_error = NULL,
-                redis_pass_limit_reached = false,
-                finished_at = NULL,
-                lease_owner = NULL,
-                lease_until = NULL,
-                updated_at = now()
-            WHERE job_id = $1
-              AND status IN ('failed', 'cancelled', 'paused')
-            RETURNING job_id, mode, include_summary, cutoff_at, batch_size, max_batches, max_rows,
-                      pause_ms_between_batches, status, phase, matched_rows,
-                      remaining_rows, processed_rows, last_batch_rows, batches,
-                      cancel_requested, stop_reason, last_error, redis_deleted_keys,
-                      redis_delete_commands, redis_max_command_keys, redis_scan_passes,
-                      redis_used_del_fallback, redis_pass_limit_reached,
-                      started_at, updated_at, finished_at,
-                      lease_until
-            "#,
-        )
-        .bind(job_id)
-        .fetch_optional(self.store.pool())
-        .await?;
+        let row = sqlx::query(include_str!("sql/usage_cleanup/requeue_cleanup_job.sql"))
+            .bind(job_id)
+            .fetch_optional(self.store.pool())
+            .await?;
         row.map(usage_cleanup_job_from_row).transpose()
     }
 
@@ -918,43 +759,74 @@ pub(super) fn is_postgres_cleanup_retryable_timeout_error(error: &anyhow::Error)
     })
 }
 
+#[derive(sqlx::FromRow)]
+struct UsageCleanupJobDbRow {
+    job_id: String,
+    mode: String,
+    include_summary: bool,
+    cutoff_at: DateTime<Utc>,
+    batch_size: i32,
+    max_batches: i32,
+    max_rows: Option<i64>,
+    pause_ms_between_batches: i64,
+    status: String,
+    phase: String,
+    matched_rows: Option<i64>,
+    remaining_rows: Option<i64>,
+    processed_rows: i64,
+    last_batch_rows: i64,
+    batches: i32,
+    cancel_requested: bool,
+    stop_reason: Option<String>,
+    last_error: Option<String>,
+    redis_deleted_keys: i64,
+    redis_delete_commands: i64,
+    redis_max_command_keys: i32,
+    redis_scan_passes: i32,
+    redis_used_del_fallback: bool,
+    redis_pass_limit_reached: bool,
+    started_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+    finished_at: Option<DateTime<Utc>>,
+    lease_until: Option<DateTime<Utc>>,
+}
+
+impl From<UsageCleanupJobDbRow> for UsageCleanupJobRow {
+    fn from(row: UsageCleanupJobDbRow) -> Self {
+        Self {
+            job_id: row.job_id,
+            mode: row.mode,
+            include_summary: row.include_summary,
+            cutoff_at: row.cutoff_at,
+            batch_size: row.batch_size.max(0) as usize,
+            max_batches: row.max_batches.max(0) as usize,
+            max_rows: row.max_rows.map(|value| value.max(0) as u64),
+            pause_ms_between_batches: row.pause_ms_between_batches.max(0) as u64,
+            status: row.status,
+            phase: row.phase,
+            matched_rows: row.matched_rows.map(|value| value.max(0) as u64),
+            remaining_rows: row.remaining_rows.map(|value| value.max(0) as u64),
+            processed_rows: row.processed_rows.max(0) as u64,
+            last_batch_rows: row.last_batch_rows.max(0) as u64,
+            batches: row.batches.max(0) as usize,
+            cancel_requested: row.cancel_requested,
+            stop_reason: row.stop_reason,
+            last_error: row.last_error,
+            redis_deleted_keys: (row.redis_deleted_keys.max(0) as u64) as usize,
+            redis_delete_commands: (row.redis_delete_commands.max(0) as u64) as usize,
+            redis_max_command_keys: row.redis_max_command_keys.max(0) as usize,
+            redis_scan_passes: row.redis_scan_passes.max(0) as usize,
+            redis_used_del_fallback: row.redis_used_del_fallback,
+            redis_pass_limit_reached: row.redis_pass_limit_reached,
+            started_at: row.started_at,
+            updated_at: row.updated_at,
+            finished_at: row.finished_at,
+            lease_until: row.lease_until,
+        }
+    }
+}
+
 pub(super) fn usage_cleanup_job_from_row(row: PgRow) -> anyhow::Result<UsageCleanupJobRow> {
-    let optional_u64 = |column: &str| -> anyhow::Result<Option<u64>> {
-        let value: Option<i64> = row.try_get(column)?;
-        Ok(value.map(|value| value.max(0) as u64))
-    };
-    let nonnegative_int = |column: &str| -> anyhow::Result<usize> {
-        let value: i32 = row.try_get(column)?;
-        Ok(value.max(0) as usize)
-    };
-    Ok(UsageCleanupJobRow {
-        job_id: row.try_get("job_id")?,
-        mode: row.try_get("mode")?,
-        include_summary: row.try_get("include_summary")?,
-        cutoff_at: row.try_get("cutoff_at")?,
-        batch_size: nonnegative_int("batch_size")?,
-        max_batches: nonnegative_int("max_batches")?,
-        max_rows: optional_u64("max_rows")?,
-        pause_ms_between_batches: row_i64_to_u64(&row, "pause_ms_between_batches")?,
-        status: row.try_get("status")?,
-        phase: row.try_get("phase")?,
-        matched_rows: optional_u64("matched_rows")?,
-        remaining_rows: optional_u64("remaining_rows")?,
-        processed_rows: row_i64_to_u64(&row, "processed_rows")?,
-        last_batch_rows: row_i64_to_u64(&row, "last_batch_rows")?,
-        batches: nonnegative_int("batches")?,
-        cancel_requested: row.try_get("cancel_requested")?,
-        stop_reason: row.try_get("stop_reason")?,
-        last_error: row.try_get("last_error")?,
-        redis_deleted_keys: row_i64_to_u64(&row, "redis_deleted_keys")? as usize,
-        redis_delete_commands: row_i64_to_u64(&row, "redis_delete_commands")? as usize,
-        redis_max_command_keys: nonnegative_int("redis_max_command_keys")?,
-        redis_scan_passes: nonnegative_int("redis_scan_passes")?,
-        redis_used_del_fallback: row.try_get("redis_used_del_fallback")?,
-        redis_pass_limit_reached: row.try_get("redis_pass_limit_reached")?,
-        started_at: row.try_get("started_at")?,
-        updated_at: row.try_get("updated_at")?,
-        finished_at: row.try_get("finished_at")?,
-        lease_until: row.try_get("lease_until")?,
-    })
+    let decoded = <UsageCleanupJobDbRow as sqlx::FromRow<'_, PgRow>>::from_row(&row)?;
+    Ok(decoded.into())
 }

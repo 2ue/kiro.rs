@@ -1,0 +1,40 @@
+{
+  "files": [
+    {
+      "path": "src/dispatch/early_commit_route.rs",
+      "base_sha256": "8cd515f4c4fcf87dc2b61528ccefcdc815f1d66568ddd634d187271671f9ae93",
+      "candidate_sha256": "cd1545db94d72a98de08a559df80c26e0e506457a98997ed33d14510709aac94"
+    },
+    {
+      "path": "src/dispatch/forward.rs",
+      "base_sha256": "269100e81b9cbce17e8e2b9a559ba9d067a4b3b4a27b0a37d4c018bd027874c2",
+      "candidate_sha256": "4f3e214b4fd0d44213248e5da1eb427ee26ba9c19f0e0069fa31b91a90133f9e"
+    },
+    {
+      "path": "src/dispatch/zero_usage_route.rs",
+      "base_sha256": "4c79f5de0eec76de0681ae856bfbaf1be87b31c5a01940485d63d998c08d9409",
+      "candidate_sha256": "25e129c93dbaae6145e66abcdd299b704d2903a271f0c00b2896f1fa53d2f361"
+    },
+    {
+      "path": "src/platform/claude/early_commit.rs",
+      "base_sha256": "ccefa5a3c778eb16f44f2b94a0a091296b81c35301507f3595acd336d9db96c1",
+      "candidate_sha256": "d830fe95a2825bc5e46a87f9f9aa7fc00b59dd8ec3eff49c6373a555e65b22a6"
+    },
+    {
+      "path": "src/platform/claude/usage.rs",
+      "base_sha256": "d1db1551c5caa56f6030c7ef17912627c50ad01999c0a7dd141a5c42a283b715",
+      "candidate_sha256": "4fe95f725c0fdcd8c7802eea4a4a1642993876256c0a325d50233c69ef1527fc"
+    },
+    {
+      "path": "src/platform/response.rs",
+      "base_sha256": "a73fc160d3e940fef23f327e262c39ddc84d33a2e06097e71e3bfc1f1bb0991d",
+      "candidate_sha256": "692eaa84ba8e8dc7bc2a0a20e6f1488e2c694eb4542efd1dcffd6abf4936296b"
+    },
+    {
+      "path": "src/platform/usage.rs",
+      "base_sha256": "ae07dcb66a4b942c2609c9588b36b8a1dcaa9c9ead0ffdb5195f76e646ccbc71",
+      "candidate_sha256": "442ed8f36da25e093acb450e5d5e78d8e8fb4d74d633d016b8e596cfe311fe31"
+    }
+  ],
+  "patch_sha256": "3fdf2f04e7710688218a1b6a4eeaa2321db8ed94fa494c4d9ebefff027c4cbf2"
+}

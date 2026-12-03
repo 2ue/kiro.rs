@@ -4,7 +4,6 @@ pub(crate) mod body;
 pub(crate) mod entry;
 pub(crate) mod envelope;
 pub(crate) mod ingress_capture;
-pub mod key_limits;
 pub(crate) mod local_endpoints;
 pub(crate) mod rejection;
 pub(crate) mod route_context;

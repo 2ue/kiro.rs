@@ -1,0 +1,82 @@
+[
+  {
+    "owner": "SCHEMA_SQL",
+    "base_git_raw_bytes": 26749,
+    "current_bytes": 26749,
+    "base_git_raw_sha256": "a7cf8180d0f6ed2c0162ff6745cae0055ea02bb531af09ff00bda7a0145164a8",
+    "current_sha256": "a7cf8180d0f6ed2c0162ff6745cae0055ea02bb531af09ff00bda7a0145164a8",
+    "bytes_identical_direct_git_base": true
+  },
+  {
+    "owner": "create_cleanup_job",
+    "base_git_raw_bytes": 368,
+    "current_bytes": 368,
+    "base_git_raw_sha256": "1016624719f37e94150067e556839fef853aa06cc4892a96a2a1cc294cf0f57b",
+    "current_sha256": "1016624719f37e94150067e556839fef853aa06cc4892a96a2a1cc294cf0f57b",
+    "bytes_identical_direct_git_base": true
+  },
+  {
+    "owner": "latest_cleanup_job",
+    "base_git_raw_bytes": 690,
+    "current_bytes": 690,
+    "base_git_raw_sha256": "4f5a4010f303cd249099558e402e85fe753d3877755cd0ba493104e5bbb0e141",
+    "current_sha256": "4f5a4010f303cd249099558e402e85fe753d3877755cd0ba493104e5bbb0e141",
+    "bytes_identical_direct_git_base": true
+  },
+  {
+    "owner": "cleanup_job",
+    "base_git_raw_bytes": 650,
+    "current_bytes": 650,
+    "base_git_raw_sha256": "d8ad77411c38ec2fb86ecc6ec7488483a0421904535b65c1f09f8a840bb6dc2b",
+    "current_sha256": "d8ad77411c38ec2fb86ecc6ec7488483a0421904535b65c1f09f8a840bb6dc2b",
+    "bytes_identical_direct_git_base": true
+  },
+  {
+    "owner": "recoverable_cleanup_job",
+    "base_git_raw_bytes": 869,
+    "current_bytes": 869,
+    "base_git_raw_sha256": "6d1f6fd7a528819933539957bafe1797d45c3aad9766b5e8ffb9086f8ef46358",
+    "current_sha256": "6d1f6fd7a528819933539957bafe1797d45c3aad9766b5e8ffb9086f8ef46358",
+    "bytes_identical_direct_git_base": true
+  },
+  {
+    "owner": "claim_cleanup_job",
+    "base_git_raw_bytes": 1022,
+    "current_bytes": 1022,
+    "base_git_raw_sha256": "526ac024e4147271edb2d50abe9f468cd3531ee3199f27f459fcf80d05323774",
+    "current_sha256": "526ac024e4147271edb2d50abe9f468cd3531ee3199f27f459fcf80d05323774",
+    "bytes_identical_direct_git_base": true
+  },
+  {
+    "owner": "update_cleanup_job_progress",
+    "base_git_raw_bytes": 1211,
+    "current_bytes": 1211,
+    "base_git_raw_sha256": "809329617241568fbed8ac8e2ce56d029ddf8bda47965ba0c14d7cf50878068d",
+    "current_sha256": "809329617241568fbed8ac8e2ce56d029ddf8bda47965ba0c14d7cf50878068d",
+    "bytes_identical_direct_git_base": true
+  },
+  {
+    "owner": "renew_cleanup_job_lease",
+    "base_git_raw_bytes": 301,
+    "current_bytes": 301,
+    "base_git_raw_sha256": "d82f3c23fcad2b673d0e9c14777fc4afd868c367680ff52da85926f91bb62a5a",
+    "current_sha256": "d82f3c23fcad2b673d0e9c14777fc4afd868c367680ff52da85926f91bb62a5a",
+    "bytes_identical_direct_git_base": true
+  },
+  {
+    "owner": "request_cleanup_cancel",
+    "base_git_raw_bytes": 1333,
+    "current_bytes": 1333,
+    "base_git_raw_sha256": "11d7dc6e6110186ffa05d9b6628a9cd2eb51b4125661f66cf5cc6bf1addc8323",
+    "current_sha256": "11d7dc6e6110186ffa05d9b6628a9cd2eb51b4125661f66cf5cc6bf1addc8323",
+    "bytes_identical_direct_git_base": true
+  },
+  {
+    "owner": "requeue_cleanup_job",
+    "base_git_raw_bytes": 1079,
+    "current_bytes": 1079,
+    "base_git_raw_sha256": "9d3d0d2d8f21b50a1069f5afe10c0579f303ba1e8a7895e850dc2370a711ac5b",
+    "current_sha256": "9d3d0d2d8f21b50a1069f5afe10c0579f303ba1e8a7895e850dc2370a711ac5b",
+    "bytes_identical_direct_git_base": true
+  }
+]

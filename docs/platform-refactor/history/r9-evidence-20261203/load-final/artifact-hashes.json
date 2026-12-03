@@ -1,0 +1,438 @@
+{
+  "root": "/tmp/platform-refactor-r9-load-audit-final-20261203",
+  "captured_at_utc": "2026-12-03T15:04:46.663814+00:00",
+  "files": {
+    "README.md": {
+      "sha256": "d0b566347d328808ecbe4045d44e4159d57def5e09aa8ed6796de1ec12f6aa09",
+      "bytes": 6714
+    },
+    "batch-captured.json": {
+      "sha256": "26f0f69a4c42628e42ac69cd54bceaf9bfe672f8bf3ed10a1185b7e6788e477e",
+      "bytes": 51822
+    },
+    "compact-summary.json": {
+      "sha256": "90735ceda98a162f443fe7d7b9fc3ac9b6ca3742bc05d02ad9de841e743654af",
+      "bytes": 13879
+    },
+    "defaults/original-snapshots/burst_with_errors_recovering.json": {
+      "sha256": "c09c9f65fdef16f394347c39039c0a8581346217f02db799e3a84f844d7dc331",
+      "bytes": 30502
+    },
+    "defaults/original-snapshots/heterogeneous_accounts.json": {
+      "sha256": "5dcd7aae915c4e7ddcbd5e106a2770e01ad1b54c77dfd46d172a1c1984550358",
+      "bytes": 71433
+    },
+    "defaults/original-snapshots/long_streams_hold_slots.json": {
+      "sha256": "7ce1e1446a7435722cf82ac10adc5c1de91997d09eeb368da67ce1e115c84851",
+      "bytes": 53391
+    },
+    "defaults/original-snapshots/mid_stream_resets.json": {
+      "sha256": "b5e5d827b8eef6118208cd8e97a3666024c2fef610773c1a5764c80994375a95",
+      "bytes": 14424
+    },
+    "defaults/original-snapshots/normal.json": {
+      "sha256": "2a336681a99db654e9ca7a2205b1637c25ff76c1a146fcf8f98d017f8ef24c49",
+      "bytes": 8347
+    },
+    "defaults/original-snapshots/sudden_burst.json": {
+      "sha256": "78e55b60b2275c01ddc90bc32160d1284ce272d3053dcef67cc156affbdaf243",
+      "bytes": 23336
+    },
+    "defaults/original-snapshots/sudden_burst_sustained.json": {
+      "sha256": "81224deae1868a08c9d09b33dd3d15c02ae560f93bd4f0533f058672b5e59e30",
+      "bytes": 48019
+    },
+    "defaults/original-snapshots/sustained_overload.json": {
+      "sha256": "c1ca67e66ee7276deccd6ae7c42718f46f0bd55e064a005f12ef7615a4971ff3",
+      "bytes": 28230
+    },
+    "defaults/server-log-prefix.txt": {
+      "sha256": "fffa6c1ce85d9f28e3b5ddce8b29a13667b4b3e2120d1c8e0e82d8d34dd4268d",
+      "bytes": 234577
+    },
+    "defaults/summary.json": {
+      "sha256": "58408bd8d9f0069a6b4550c011c618e453de08abba73982c1f6697f6e36e062c",
+      "bytes": 29255
+    },
+    "freeze-review.json": {
+      "sha256": "cb52fce5708dda71e44462aab7ea5822c372a5335fc941a9a25beb9bb304e5d3",
+      "bytes": 30120
+    },
+    "full/original-snapshots/accounts_suspended_then_restored.json": {
+      "sha256": "f308bcb70f62d7332411ed8d192f9a17e4c9f9b0b5ad66cd4f3cda747755ffe7",
+      "bytes": 63012
+    },
+    "full/original-snapshots/burst_errors_never_recover.json": {
+      "sha256": "be7e84cba5a34fd4e613debd32b04127b490ca77aa028c7ed037eeaf6c6e2d38",
+      "bytes": 73934
+    },
+    "full/original-snapshots/burst_errors_then_recover.json": {
+      "sha256": "bcee947a970ee11d5f50cbc96f3b488da44ecd518b34440dd171e3f359f480a2",
+      "bytes": 43449
+    },
+    "full/original-snapshots/burst_with_errors_recovering.json": {
+      "sha256": "d1534eb1f86e01708597567ac2830b4c2666e7bd82b459f3084abc549ad3f786",
+      "bytes": 28560
+    },
+    "full/original-snapshots/burst_with_long_outage.json": {
+      "sha256": "8e0b1829f52697330661d8b3026493eb5ad064ebd6207a4b55b9fd2831b4a492",
+      "bytes": 27900
+    },
+    "full/original-snapshots/burst_with_short_outage.json": {
+      "sha256": "4df2aaaeeed7f772c339037cb2796713df4f0163d40f1388ddb291d4a0da80d4",
+      "bytes": 24093
+    },
+    "full/original-snapshots/client_timeouts.json": {
+      "sha256": "f61dd7763821765a1b24dea3a07404d4b91c61cda4b8cef1d465c4e132c2770d",
+      "bytes": 13009
+    },
+    "full/original-snapshots/connection_resets.json": {
+      "sha256": "3c2d7dfe4cbefdf67c455fa6b03f06e0db765154073c978d5cbe9765dc8f8c50",
+      "bytes": 15236
+    },
+    "full/original-snapshots/everything_at_once.json": {
+      "sha256": "0e10f718a7c0bea536286264f1cb7480437103c17ae58fb283ae09e520af9fc3",
+      "bytes": 251925
+    },
+    "full/original-snapshots/heterogeneous_accounts.json": {
+      "sha256": "4e40d1040a60690ed0a0936ac2583ba5ac45dd91c009c3777e14c71f5cc7eef5",
+      "bytes": 71037
+    },
+    "full/original-snapshots/long_overload.json": {
+      "sha256": "8951cbbaf0e4527db7318d58544296baa0c53f466c08de8d07b07973ad97b0ec",
+      "bytes": 176468
+    },
+    "full/original-snapshots/long_spike.json": {
+      "sha256": "4994267a5fe752f4cf3933c718dec78bb61aaff7a0655456be1255ea35106e0b",
+      "bytes": 249500
+    },
+    "full/original-snapshots/long_stream_burst.json": {
+      "sha256": "7d155beaa08b7b68c734fca7868bef4468d35cec68be7d9ec2ad1b7b555b0eec",
+      "bytes": 20790
+    },
+    "full/original-snapshots/long_stream_sessions.json": {
+      "sha256": "6ea9a28eae06fd645731c884123ce77ff1da4017a97d926b1ee656b60dc8620e",
+      "bytes": 385267
+    },
+    "full/original-snapshots/long_streams_hold_slots.json": {
+      "sha256": "14d9b61104d98b0f5f18ea3e90078e1be9367bd3f702fd46ba1d9f990da4ede6",
+      "bytes": 57340
+    },
+    "full/original-snapshots/mid_stream_resets.json": {
+      "sha256": "a8a078544a89078b0a8209af8f75a28630db0145fa5cbdab1c676214a52f6bdd",
+      "bytes": 15347
+    },
+    "full/original-snapshots/mixed_chaos_soak.json": {
+      "sha256": "0c24d265c5cf548e7473b8d58d54c16c97d151b0dd7fb668c54b00bb2d326f0e",
+      "bytes": 295579
+    },
+    "full/original-snapshots/normal.json": {
+      "sha256": "b3b89e04972b2c3cc4375add626bf9cdf151927957c283abc1dbef9e61fe664b",
+      "bytes": 7890
+    },
+    "full/original-snapshots/pool_hang.json": {
+      "sha256": "cd42703925b93e7a01c9a9be19effeaad5eb2a4f4fa9536da5d36adaeb66cc01",
+      "bytes": 151087
+    },
+    "full/original-snapshots/pool_trickle.json": {
+      "sha256": "a5f8e67d01276a232cf6b594cc6cabbb17c6b1d93e69625ed929bd1b835738a7",
+      "bytes": 101616
+    },
+    "full/original-snapshots/queue_overflow.json": {
+      "sha256": "8e468113c05ad7a65ec2719d213f6af21ecdc44f4252ce53910e8b589d52a149",
+      "bytes": 110327
+    },
+    "full/original-snapshots/single_account_failing.json": {
+      "sha256": "3d1cc05beab5709b61584a1bd9aa8696cf0c0fc0a9a05535c339e91cca8e0dbb",
+      "bytes": 15318
+    },
+    "full/original-snapshots/slow_accounts_spike.json": {
+      "sha256": "1ccdebcd2b7707c4a90fc03b4d09829a4ee0e9db0e9d776b6cc759de8a272f88",
+      "bytes": 72443
+    },
+    "full/original-snapshots/slow_wave.json": {
+      "sha256": "ac4e7e99a51fc03af73cf904fa30ba0022384810b739cc1457821d5223894fdd",
+      "bytes": 92756
+    },
+    "full/original-snapshots/spike_impatient.json": {
+      "sha256": "0b9c71a0b0b25c4be8bdcf8bf27c5d662e3c9fbc89d7c05826b7a6505ff3683a",
+      "bytes": 70001
+    },
+    "full/original-snapshots/spike_sub2api.json": {
+      "sha256": "71f833bcbd25bf86f615f8f8c1f258ed6a7e235185ed4aec87435f5e871ec8a6",
+      "bytes": 186946
+    },
+    "full/original-snapshots/spike_with_errors.json": {
+      "sha256": "5d5971cc347ce5e1b3aab568d044eba5f16557e403e9bfa6524170e36c781a7f",
+      "bytes": 119184
+    },
+    "full/original-snapshots/square_sub2api.json": {
+      "sha256": "e9d2a427e8b02d273e7000efd1a0e0c980d6053d3c021e9de2e22637ca1fd07b",
+      "bytes": 185136
+    },
+    "full/original-snapshots/steady_ok.json": {
+      "sha256": "d1a853334db786b1e8d097c007e22831b35f0f8eba572408fd91ec499342612a",
+      "bytes": 85845
+    },
+    "full/original-snapshots/storm_429.json": {
+      "sha256": "dc31bc773adc6433d6cde5ef9ede1024053f00ef3f559f75368df2252e5de6b2",
+      "bytes": 113817
+    },
+    "full/original-snapshots/storm_5xx.json": {
+      "sha256": "054391293ca0f0b227e4b396ce2b0a89d61e7a4f899bd97ef3a5b221385a08e0",
+      "bytes": 115501
+    },
+    "full/original-snapshots/storm_midstream.json": {
+      "sha256": "a04f84f9de4ea3c867d1a1659eeeed583b8d18e475c5caa2d03c79ddec77ed84",
+      "bytes": 113356
+    },
+    "full/original-snapshots/storm_reset.json": {
+      "sha256": "d03e913d3d4aeb3a95ac50e23770f55642800032ca53ce7018c0f3860893558b",
+      "bytes": 93037
+    },
+    "full/original-snapshots/sudden_burst.json": {
+      "sha256": "8c93d990bf0d59fadda2c8c2cee9b74ae889045883db185eecf55644e0f36021",
+      "bytes": 22873
+    },
+    "full/original-snapshots/sudden_burst_sustained.json": {
+      "sha256": "4d54d9f4544d1436148d43c4f611b06bd57997b978b8d48559c0f2afad29ce75",
+      "bytes": 53258
+    },
+    "full/original-snapshots/sustained_overload.json": {
+      "sha256": "d50daf6f765735339a2aa3e1a4e6968a147893f7d224b1263956c13d0b3d0137",
+      "bytes": 26400
+    },
+    "full/original-snapshots/sustained_sub2api.json": {
+      "sha256": "6553ee9f319db28fb304543095f1828ca5f53743e6cc8b0a279342c814da16f2",
+      "bytes": 278368
+    },
+    "full/overload-verdict-replay.log": {
+      "sha256": "7ecaa60255d83b855df7c92871318e9345b7947fafae92118df97eba0fdcf321",
+      "bytes": 966
+    },
+    "full/server-log-prefix.txt": {
+      "sha256": "9ddf4eca54e48df8d1cf2e81034d9536aceafe7e4c89b65d4ee47e9b8ef1d22c",
+      "bytes": 136490482
+    },
+    "full/summary.json": {
+      "sha256": "ca810942dd61bf31b0d6dc72a8e7f7f9e66519897ba9cd8960219bd74de1d7a3",
+      "bytes": 445207
+    },
+    "full/verdict-replay-copies/long_overload.json": {
+      "sha256": "8951cbbaf0e4527db7318d58544296baa0c53f466c08de8d07b07973ad97b0ec",
+      "bytes": 176468
+    },
+    "full/verdict-replay-copies/long_spike.json": {
+      "sha256": "4994267a5fe752f4cf3933c718dec78bb61aaff7a0655456be1255ea35106e0b",
+      "bytes": 249500
+    },
+    "full/verdict-replay-copies/pool_hang.json": {
+      "sha256": "cd42703925b93e7a01c9a9be19effeaad5eb2a4f4fa9536da5d36adaeb66cc01",
+      "bytes": 151087
+    },
+    "full/verdict-replay-copies/pool_trickle.json": {
+      "sha256": "a5f8e67d01276a232cf6b594cc6cabbb17c6b1d93e69625ed929bd1b835738a7",
+      "bytes": 101616
+    },
+    "full/verdict-replay-copies/queue_overflow.json": {
+      "sha256": "8e468113c05ad7a65ec2719d213f6af21ecdc44f4252ce53910e8b589d52a149",
+      "bytes": 110327
+    },
+    "full/verdict-replay-copies/slow_accounts_spike.json": {
+      "sha256": "1ccdebcd2b7707c4a90fc03b4d09829a4ee0e9db0e9d776b6cc759de8a272f88",
+      "bytes": 72443
+    },
+    "full/verdict-replay-copies/slow_wave.json": {
+      "sha256": "ac4e7e99a51fc03af73cf904fa30ba0022384810b739cc1457821d5223894fdd",
+      "bytes": 92756
+    },
+    "full/verdict-replay-copies/spike_impatient.json": {
+      "sha256": "0b9c71a0b0b25c4be8bdcf8bf27c5d662e3c9fbc89d7c05826b7a6505ff3683a",
+      "bytes": 70001
+    },
+    "full/verdict-replay-copies/spike_sub2api.json": {
+      "sha256": "71f833bcbd25bf86f615f8f8c1f258ed6a7e235185ed4aec87435f5e871ec8a6",
+      "bytes": 186946
+    },
+    "full/verdict-replay-copies/spike_with_errors.json": {
+      "sha256": "5d5971cc347ce5e1b3aab568d044eba5f16557e403e9bfa6524170e36c781a7f",
+      "bytes": 119184
+    },
+    "full/verdict-replay-copies/square_sub2api.json": {
+      "sha256": "e9d2a427e8b02d273e7000efd1a0e0c980d6053d3c021e9de2e22637ca1fd07b",
+      "bytes": 185136
+    },
+    "full/verdict-replay-copies/steady_ok.json": {
+      "sha256": "d1a853334db786b1e8d097c007e22831b35f0f8eba572408fd91ec499342612a",
+      "bytes": 85845
+    },
+    "full/verdict-replay-copies/storm_429.json": {
+      "sha256": "dc31bc773adc6433d6cde5ef9ede1024053f00ef3f559f75368df2252e5de6b2",
+      "bytes": 113817
+    },
+    "full/verdict-replay-copies/storm_5xx.json": {
+      "sha256": "054391293ca0f0b227e4b396ce2b0a89d61e7a4f899bd97ef3a5b221385a08e0",
+      "bytes": 115501
+    },
+    "full/verdict-replay-copies/storm_midstream.json": {
+      "sha256": "a04f84f9de4ea3c867d1a1659eeeed583b8d18e475c5caa2d03c79ddec77ed84",
+      "bytes": 113356
+    },
+    "full/verdict-replay-copies/storm_reset.json": {
+      "sha256": "d03e913d3d4aeb3a95ac50e23770f55642800032ca53ce7018c0f3860893558b",
+      "bytes": 93037
+    },
+    "full/verdict-replay-copies/sustained_sub2api.json": {
+      "sha256": "6553ee9f319db28fb304543095f1828ca5f53743e6cc8b0a279342c814da16f2",
+      "bytes": 278368
+    },
+    "late-observer-captured.jsonl": {
+      "sha256": "ca9a1e50b852cb58cf8237ea32d27316c2da3bfe1fb5020f23619addb4707b5a",
+      "bytes": 2037760
+    },
+    "late-observer-summary.json": {
+      "sha256": "90c3a282dbb7929354d0f8294cae04b16613aa9b5c306bc0e7d1a838e33a338f",
+      "bytes": 15242
+    },
+    "original-report-hashes.json": {
+      "sha256": "6a8ea5296313e49d2cdf3c05c629a3c3984d8eb46b3a6c9470ffbaaf7155b833",
+      "bytes": 28199
+    },
+    "quick/original-snapshots/accounts_suspended_then_restored.json": {
+      "sha256": "7de3c19351e051bb76513873c9deba51f82fdb22fc32cf65feefa1ab11eb33de",
+      "bytes": 62067
+    },
+    "quick/original-snapshots/burst_errors_never_recover.json": {
+      "sha256": "7892df9037d54edd9ddb80ac4ef930c3b9822ffa2b2432722b94afda10ab0d44",
+      "bytes": 71629
+    },
+    "quick/original-snapshots/burst_errors_then_recover.json": {
+      "sha256": "75df4b2b63bcbfbfc728846bc07cd9c43721180198a1bb2ce9f910db9015730f",
+      "bytes": 38297
+    },
+    "quick/original-snapshots/burst_with_errors_recovering.json": {
+      "sha256": "be5f33fb2015ec7a6a7c30cfc617136ddcafc03a6c3468f4c6bbb3f668619778",
+      "bytes": 30490
+    },
+    "quick/original-snapshots/burst_with_long_outage.json": {
+      "sha256": "424c1a6ebdf86f9b3bc4aa764225d8f96dddfb3ded93a50d273b268f6e9849bb",
+      "bytes": 29793
+    },
+    "quick/original-snapshots/burst_with_short_outage.json": {
+      "sha256": "ada3a0c6587f65bceea3c21b7ec68997bd8d3f061976f208f02bf3520928dcbf",
+      "bytes": 23643
+    },
+    "quick/original-snapshots/client_timeouts.json": {
+      "sha256": "c760b29c6bd7be74fc24710db5420d53deb4a734059a9cd4352e593f8353bfef",
+      "bytes": 13022
+    },
+    "quick/original-snapshots/connection_resets.json": {
+      "sha256": "2d845052e00deb0a8d1dae7c8383921279411caed5e6af4de6a2fe84990e7167",
+      "bytes": 15111
+    },
+    "quick/original-snapshots/heterogeneous_accounts.json": {
+      "sha256": "4cc00e87b8c953e421365940a2c5c8164e4c6a8c01066a9077a673b92be089d6",
+      "bytes": 63035
+    },
+    "quick/original-snapshots/long_stream_burst.json": {
+      "sha256": "0abc8df27cc7f79c1be256384780870ebf0920ec84a764fa9b7278a9068f3657",
+      "bytes": 20320
+    },
+    "quick/original-snapshots/mid_stream_resets.json": {
+      "sha256": "bded48f93c85204e69928ea3472bedca669f6034d5540324634a41212be670a7",
+      "bytes": 14887
+    },
+    "quick/original-snapshots/normal.json": {
+      "sha256": "811d2543b3c22efb587ceda983d9dad4ff8db8b614c60600b96b8ea12a7ae1eb",
+      "bytes": 8343
+    },
+    "quick/original-snapshots/queue_overflow.json": {
+      "sha256": "13f3a6a30230b2317fced1bcdd68c02cef38347c1fc12169786a7695745fed7d",
+      "bytes": 129349
+    },
+    "quick/original-snapshots/single_account_failing.json": {
+      "sha256": "88f3490f2750bbafd52874cad47a8349b4b92c8ca4cc76700afeb4046e008060",
+      "bytes": 16278
+    },
+    "quick/original-snapshots/spike_sub2api.json": {
+      "sha256": "03cfb1be8ae60abf5de9ad62eefb76f4e668f532920a9e033b367030ff4217e3",
+      "bytes": 156085
+    },
+    "quick/original-snapshots/steady_ok.json": {
+      "sha256": "b888d2a9cc387e13fe9775c2a9deb464da3d5fce3cd91e9c6ac6f0d6262567a3",
+      "bytes": 83067
+    },
+    "quick/original-snapshots/storm_429.json": {
+      "sha256": "7735441826d8e680b7be509c256cab27fcc97ebc696817998b872f8a4b5336dd",
+      "bytes": 92197
+    },
+    "quick/original-snapshots/storm_5xx.json": {
+      "sha256": "784d57f84aaf6d5d999d2524ae482049d072b82878b776addbf9702f0f4c84a9",
+      "bytes": 101392
+    },
+    "quick/original-snapshots/sudden_burst.json": {
+      "sha256": "522e6b657d58e7d8c22dba718b73f81bbca5287e3897600f3ee163956226bcf2",
+      "bytes": 23348
+    },
+    "quick/original-snapshots/sudden_burst_sustained.json": {
+      "sha256": "97ae1831da234f1d6fd0d071599efae34681b494ccf2dd2d7ae0c1be1d4d65f9",
+      "bytes": 48496
+    },
+    "quick/original-snapshots/sustained_overload.json": {
+      "sha256": "9162e211c3180efa2b105c595dbe6e5e036a44b6c23d7869f39ba8a561c35ddd",
+      "bytes": 29146
+    },
+    "quick/overload-verdict-replay.log": {
+      "sha256": "2f478731bb12eef61af62c8c785de1b811b32a20ed5761b3192ee0b4e21c4314",
+      "bytes": 292
+    },
+    "quick/server-log-prefix.txt": {
+      "sha256": "217c2e7c156954a64ee702f5a4adc2519ec575b2dfde5299073ce6db3fa31b78",
+      "bytes": 39827032
+    },
+    "quick/summary.json": {
+      "sha256": "b8fe20b89c6dab79542cc7c79282f1b291afc21013373260db9e1979ae85b5f9",
+      "bytes": 160688
+    },
+    "quick/verdict-replay-copies/queue_overflow.json": {
+      "sha256": "13f3a6a30230b2317fced1bcdd68c02cef38347c1fc12169786a7695745fed7d",
+      "bytes": 129349
+    },
+    "quick/verdict-replay-copies/spike_sub2api.json": {
+      "sha256": "03cfb1be8ae60abf5de9ad62eefb76f4e668f532920a9e033b367030ff4217e3",
+      "bytes": 156085
+    },
+    "quick/verdict-replay-copies/steady_ok.json": {
+      "sha256": "b888d2a9cc387e13fe9775c2a9deb464da3d5fce3cd91e9c6ac6f0d6262567a3",
+      "bytes": 83067
+    },
+    "quick/verdict-replay-copies/storm_429.json": {
+      "sha256": "7735441826d8e680b7be509c256cab27fcc97ebc696817998b872f8a4b5336dd",
+      "bytes": 92197
+    },
+    "quick/verdict-replay-copies/storm_5xx.json": {
+      "sha256": "784d57f84aaf6d5d999d2524ae482049d072b82878b776addbf9702f0f4c84a9",
+      "bytes": 101392
+    },
+    "resource-hard-gates-rechecked.json": {
+      "sha256": "ce34dd8d79dd5cc02a5347ecf51bb605f1b63218f9c9f258afda812207c01032",
+      "bytes": 4219
+    },
+    "summary.json": {
+      "sha256": "b354a42889e7cc3944922dc38bba15edf53d75658ff5cec64c220c66ec50bbe1",
+      "bytes": 765200
+    }
+  },
+  "reference_files": {
+    "/tmp/platform-refactor-r9-s3-source-hashes.json": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+    "/tmp/platform-refactor-r9-load-batch-s3-s2-20261203/results.json": "26f0f69a4c42628e42ac69cd54bceaf9bfe672f8bf3ed10a1185b7e6788e477e",
+    "/tmp/platform-refactor-r9-load-late-observation/samples.jsonl": "ca9a1e50b852cb58cf8237ea32d27316c2da3bfe1fb5020f23619addb4707b5a",
+    "/tmp/platform-refactor-r9-load-readonly-audit-tool/audit.py": "a557b439de8d697dde5afe54cc6829838975eaa0ec2a659f163a3dbbde0df2d5"
+  },
+  "candidate_binary": {
+    "path": "/tmp/platform-refactor-r9-candidate/claude-pool",
+    "expected_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+    "actual_sha256": "fa53dfd70b00f621c1d3df1886fd8483aaa98d576e83cce9eb5a33cf8294d7b4",
+    "ok": true
+  }
+}

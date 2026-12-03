@@ -1,0 +1,167 @@
+{
+  "s2_to_s3_changed_files": [
+    "src/admin/injection_preview.rs",
+    "src/admin/route_scenarios.rs",
+    "src/dispatch/debug.rs",
+    "src/dispatch/early_commit_route.rs",
+    "src/dispatch/forward.rs",
+    "src/dispatch/zero_usage_route.rs",
+    "src/platform/claude/debug.rs",
+    "src/platform/claude/early_commit.rs",
+    "src/platform/claude/usage.rs",
+    "src/platform/debug.rs",
+    "src/platform/response.rs",
+    "src/platform/usage.rs"
+  ],
+  "changed_count": 12,
+  "files": [
+    {
+      "path": "src/admin/injection_preview.rs",
+      "baseline_matches_s2": true,
+      "current_matches_s3": true,
+      "all_old_assertion_tokens_and_order_identical": true,
+      "old_test_bodies_and_attrs_identical": true,
+      "old_tests": 0,
+      "current_tests": 0,
+      "lock_token_count_before": 0,
+      "lock_token_count_after": 0
+    },
+    {
+      "path": "src/admin/route_scenarios.rs",
+      "baseline_matches_s2": true,
+      "current_matches_s3": true,
+      "all_old_assertion_tokens_and_order_identical": true,
+      "old_test_bodies_and_attrs_identical": true,
+      "old_tests": 0,
+      "current_tests": 0,
+      "lock_token_count_before": 0,
+      "lock_token_count_after": 0
+    },
+    {
+      "path": "src/dispatch/debug.rs",
+      "baseline_matches_s2": true,
+      "current_matches_s3": true,
+      "all_old_assertion_tokens_and_order_identical": true,
+      "old_test_bodies_and_attrs_identical": true,
+      "old_tests": 0,
+      "current_tests": 0,
+      "lock_token_count_before": 6,
+      "lock_token_count_after": 6
+    },
+    {
+      "path": "src/dispatch/early_commit_route.rs",
+      "baseline_matches_s2": true,
+      "current_matches_s3": true,
+      "all_old_assertion_tokens_and_order_identical": true,
+      "old_test_bodies_and_attrs_identical": true,
+      "old_tests": 2,
+      "current_tests": 2,
+      "lock_token_count_before": 2,
+      "lock_token_count_after": 2
+    },
+    {
+      "path": "src/dispatch/forward.rs",
+      "baseline_matches_s2": true,
+      "current_matches_s3": true,
+      "all_old_assertion_tokens_and_order_identical": true,
+      "old_test_bodies_and_attrs_identical": true,
+      "old_tests": 0,
+      "current_tests": 0,
+      "lock_token_count_before": 8,
+      "lock_token_count_after": 8
+    },
+    {
+      "path": "src/dispatch/zero_usage_route.rs",
+      "baseline_matches_s2": true,
+      "current_matches_s3": true,
+      "all_old_assertion_tokens_and_order_identical": true,
+      "old_test_bodies_and_attrs_identical": true,
+      "old_tests": 11,
+      "current_tests": 11,
+      "lock_token_count_before": 4,
+      "lock_token_count_after": 4
+    },
+    {
+      "path": "src/platform/claude/debug.rs",
+      "baseline_matches_s2": true,
+      "current_matches_s3": true,
+      "all_old_assertion_tokens_and_order_identical": true,
+      "old_test_bodies_and_attrs_identical": true,
+      "old_tests": 1,
+      "current_tests": 1,
+      "lock_token_count_before": 0,
+      "lock_token_count_after": 0
+    },
+    {
+      "path": "src/platform/claude/early_commit.rs",
+      "baseline_matches_s2": true,
+      "current_matches_s3": true,
+      "all_old_assertion_tokens_and_order_identical": true,
+      "old_test_bodies_and_attrs_identical": true,
+      "old_tests": 7,
+      "current_tests": 7,
+      "lock_token_count_before": 0,
+      "lock_token_count_after": 0
+    },
+    {
+      "path": "src/platform/claude/usage.rs",
+      "baseline_matches_s2": true,
+      "current_matches_s3": true,
+      "all_old_assertion_tokens_and_order_identical": true,
+      "old_test_bodies_and_attrs_identical": true,
+      "old_tests": 1,
+      "current_tests": 1,
+      "lock_token_count_before": 0,
+      "lock_token_count_after": 0
+    },
+    {
+      "path": "src/platform/debug.rs",
+      "baseline_matches_s2": true,
+      "current_matches_s3": true,
+      "all_old_assertion_tokens_and_order_identical": true,
+      "old_test_bodies_and_attrs_identical": true,
+      "old_tests": 0,
+      "current_tests": 0,
+      "lock_token_count_before": 0,
+      "lock_token_count_after": 0
+    },
+    {
+      "path": "src/platform/response.rs",
+      "baseline_matches_s2": true,
+      "current_matches_s3": true,
+      "all_old_assertion_tokens_and_order_identical": true,
+      "old_test_bodies_and_attrs_identical": true,
+      "old_tests": 0,
+      "current_tests": 0,
+      "lock_token_count_before": 0,
+      "lock_token_count_after": 0
+    },
+    {
+      "path": "src/platform/usage.rs",
+      "baseline_matches_s2": true,
+      "current_matches_s3": true,
+      "all_old_assertion_tokens_and_order_identical": true,
+      "old_test_bodies_and_attrs_identical": true,
+      "old_tests": 0,
+      "current_tests": 0,
+      "lock_token_count_before": 0,
+      "lock_token_count_after": 0
+    }
+  ],
+  "all_changed_old_tests_exact": true,
+  "all_changed_old_assertions_exact": true,
+  "s3_freeze_sha256": "3cb1f3c073fef37af790b831072015a2fe011a0dac62ec930dd917eda552257d",
+  "s3_scope_complete": true,
+  "drift": [],
+  "all_58_protected_assets_same_R8": true,
+  "fixture171_same_R8": true,
+  "additional_ci_change": [
+    {
+      "path": "scripts/ci/clippy-baseline.json",
+      "bytes_same": false,
+      "sha256": "ae9782e85f6cc851828f38d1a10345f56b7fd2eb90cd0e38b0500ec4f6deda80"
+    }
+  ],
+  "ci_change_reason": "clippy-baseline dead_code accounts bucket 4→2 only; not one of58 protected assets, not an assertion/ignore/checker change",
+  "no_cargo_no_tests_no_db_no_repo_write": true
+}

@@ -1,0 +1,3850 @@
+{
+  "captured_at_utc": "2026-12-03T09:15:15.744695+00:00",
+  "scope": "一次只读defaults8与full20 scheduler JSON及原script，不读server日志、不轮询batch/overload/服务",
+  "source_hashes": {
+    "scripts/loadtest/scheduler-scenarios.mjs": "9d4f59f56e06139f7939f5fce5ed9f9987cda06a7d925ccad95644d378484d1c",
+    "scripts/loadtest/lib/process-sample.mjs": "98d0a233593b377ffef2640c41a2b149df0ac27576708ce5073c52f98d8854b7",
+    "scripts/loadtest/run-acceptance-matrix.sh": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18"
+  },
+  "auditor_helper_sha256": "a557b439de8d697dde5afe54cc6829838975eaa0ec2a659f163a3dbbde0df2d5",
+  "modes": {
+    "defaults": {
+      "source": "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326",
+      "cases_expected": 8,
+      "cases_present": 8,
+      "phase_count": 22,
+      "all_original_case_phase_PASS": true,
+      "all_phase_declarations_match": true,
+      "all_ready_samples200": true,
+      "total_requests": 25107,
+      "required_terminal_phases": 5,
+      "resource_hard_cases": [
+        "heterogeneous_accounts",
+        "long_streams_hold_slots"
+      ],
+      "cases": [
+        {
+          "case": "normal",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/normal.json",
+          "bytes": 8347,
+          "sha256": "2a336681a99db654e9ca7a2205b1637c25ff76c1a146fcf8f98d017f8ef24c49",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "normal",
+              "concurrency": 6,
+              "durationMs": 11085,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 182,
+              "byStatus": {
+                "200": 182
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 363,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 10,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 1,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 60.859375,
+              "fd": 42,
+              "fdByKind": {
+                "total": 42,
+                "downstream": 1,
+                "upstream": 0,
+                "db": 11,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 82.5,
+              "fd": 59
+            },
+            "end": {
+              "rssMb": 39.65625,
+              "fd": 52,
+              "fdByKind": {
+                "total": 52,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 15,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "sudden_burst",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/sudden_burst.json",
+          "bytes": 23336,
+          "sha256": "78e55b60b2275c01ddc90bc32160d1284ce272d3053dcef67cc156affbdaf243",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 3,
+              "durationMs": 6704,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 54,
+              "byStatus": {
+                "200": 54
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 379,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "burst",
+              "concurrency": 60,
+              "durationMs": 16721,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 1788,
+              "byStatus": {
+                "200": 1788
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 931,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 15,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 3,
+              "durationMs": 8885,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 75,
+              "byStatus": {
+                "200": 75
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 350,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 8,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 3,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 39.65625,
+              "fd": 52,
+              "fdByKind": {
+                "total": 52,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 15,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 75.609375,
+              "fd": 150
+            },
+            "end": {
+              "rssMb": 58.5625,
+              "fd": 89,
+              "fdByKind": {
+                "total": 89,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 18,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "sustained_overload",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/sustained_overload.json",
+          "bytes": 28230,
+          "sha256": "c1ca67e66ee7276deccd6ae7c42718f46f0bd55e064a005f12ef7615a4971ff3",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "overload",
+              "concurrency": 60,
+              "durationMs": 42129,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 1063,
+              "byStatus": {
+                "200": 1063
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 4563,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 38,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 3,
+              "durationMs": 8780,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 75,
+              "byStatus": {
+                "200": 75
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 349,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 8,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 2,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 57.453125,
+              "fd": 89,
+              "fdByKind": {
+                "total": 89,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 18,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 72.75,
+              "fd": 150
+            },
+            "end": {
+              "rssMb": 41.03125,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "burst_with_errors_recovering",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/burst_with_errors_recovering.json",
+          "bytes": 30502,
+          "sha256": "c09c9f65fdef16f394347c39039c0a8581346217f02db799e3a84f844d7dc331",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 6,
+              "durationMs": 5492,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 90,
+              "byStatus": {
+                "200": 90
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 483,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 5,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "burst_errors",
+              "concurrency": 40,
+              "durationMs": 17792,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 989,
+              "byStatus": {
+                "200": 985,
+                "502": 4
+              },
+              "errorTypes": {
+                "502:api_error": 4
+              },
+              "okRate": 99.6,
+              "p95": 1564,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 16,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "recovered",
+              "concurrency": 40,
+              "durationMs": 11094,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 1156,
+              "byStatus": {
+                "200": 1156
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 421,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 10,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 3,
+              "durationMs": 6492,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 57,
+              "byStatus": {
+                "200": 57
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 382,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 4,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 40.125,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 88.703125,
+              "fd": 129
+            },
+            "end": {
+              "rssMb": 55.953125,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "heterogeneous_accounts",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/heterogeneous_accounts.json",
+          "bytes": 71433,
+          "sha256": "5dcd7aae915c4e7ddcbd5e106a2770e01ad1b54c77dfd46d172a1c1984550358",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 6,
+              "durationMs": 6557,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 114,
+              "byStatus": {
+                "200": 114
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 364,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "bad_and_slow",
+              "concurrency": 24,
+              "durationMs": 52776,
+              "expect": {
+                "ok_rate_min": 0.97,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 2389,
+              "byStatus": {
+                "200": 2389
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 387,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 48,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "plus_trickle",
+              "concurrency": 24,
+              "durationMs": 67878,
+              "expect": {
+                "ok_rate_min": 0.95,
+                "max_stall_secs": 2,
+                "require_terminal": true
+              },
+              "total": 3097,
+              "byStatus": {
+                "200": 3097
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 432,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 61,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 6,
+              "durationMs": 10310,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": true
+              },
+              "total": 162,
+              "byStatus": {
+                "200": 162
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 510,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 9,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 4,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 55.703125,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 69.421875,
+              "fd": 113
+            },
+            "end": {
+              "rssMb": 35.859375,
+              "fd": 72,
+              "fdByKind": {
+                "total": 72,
+                "downstream": 1,
+                "upstream": 24,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": true,
+          "original_resource_rule_recomputed_problems": []
+        },
+        {
+          "case": "long_streams_hold_slots",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/long_streams_hold_slots.json",
+          "bytes": 53391,
+          "sha256": "7ce1e1446a7435722cf82ac10adc5c1de91997d09eeb368da67ce1e115c84851",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 6,
+              "durationMs": 7706,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 93,
+              "byStatus": {
+                "200": 93
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 563,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "long_plus_short",
+              "concurrency": 50,
+              "durationMs": 91392,
+              "expect": {
+                "ok_rate_min": 0.97,
+                "max_stall_secs": 2,
+                "require_terminal": true
+              },
+              "total": 7328,
+              "byStatus": {
+                "200": 7328
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 1101,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 72,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 6,
+              "durationMs": 15993,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": true
+              },
+              "total": 240,
+              "byStatus": {
+                "200": 240
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 457,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 14,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 3,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 35.859375,
+              "fd": 72,
+              "fdByKind": {
+                "total": 72,
+                "downstream": 1,
+                "upstream": 24,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 76.390625,
+              "fd": 139
+            },
+            "end": {
+              "rssMb": 39.453125,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": true,
+          "original_resource_rule_recomputed_problems": []
+        },
+        {
+          "case": "mid_stream_resets",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/mid_stream_resets.json",
+          "bytes": 14424,
+          "sha256": "b5e5d827b8eef6118208cd8e97a3666024c2fef610773c1a5764c80994375a95",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "cut_streams",
+              "concurrency": 15,
+              "durationMs": 14295,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false,
+                "allowed_errors": [
+                  "overloaded_error",
+                  "api_error"
+                ]
+              },
+              "total": 140,
+              "byStatus": {
+                "200": 96,
+                "stream_error": 44
+              },
+              "errorTypes": {
+                "stream_error:overloaded_error": 44
+              },
+              "okRate": 68.6,
+              "p95": 1832,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 11,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 6,
+              "durationMs": 6623,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": true
+              },
+              "total": 66,
+              "byStatus": {
+                "200": 66
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 617,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 5,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 2,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 36.515625,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 61.046875,
+              "fd": 88
+            },
+            "end": {
+              "rssMb": 37.75,
+              "fd": 60,
+              "fdByKind": {
+                "total": 60,
+                "downstream": 1,
+                "upstream": 12,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "sudden_burst_sustained",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_075617_defaults_52326/sudden_burst_sustained.json",
+          "bytes": 48019,
+          "sha256": "81224deae1868a08c9d09b33dd3d15c02ae560f93bd4f0533f058672b5e59e30",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 3,
+              "durationMs": 7650,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 33,
+              "byStatus": {
+                "200": 33
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 908,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 5,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "burst",
+              "concurrency": 80,
+              "durationMs": 91088,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 5829,
+              "byStatus": {
+                "200": 5829
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 2464,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 67,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 3,
+              "durationMs": 11466,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 87,
+              "byStatus": {
+                "200": 87
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 395,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 10,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 3,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 40.34375,
+              "fd": 60,
+              "fdByKind": {
+                "total": 60,
+                "downstream": 1,
+                "upstream": 12,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 73.578125,
+              "fd": 169
+            },
+            "end": {
+              "rssMb": 54.5625,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        }
+      ]
+    },
+    "full": {
+      "source": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847",
+      "cases_expected": 20,
+      "cases_present": 20,
+      "phase_count": 62,
+      "all_original_case_phase_PASS": true,
+      "all_phase_declarations_match": true,
+      "all_ready_samples200": true,
+      "total_requests": 62554,
+      "required_terminal_phases": 10,
+      "resource_hard_cases": [
+        "heterogeneous_accounts",
+        "long_streams_hold_slots",
+        "long_stream_sessions",
+        "mixed_chaos_soak",
+        "everything_at_once"
+      ],
+      "cases": [
+        {
+          "case": "normal",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/normal.json",
+          "bytes": 7890,
+          "sha256": "b3b89e04972b2c3cc4375add626bf9cdf151927957c283abc1dbef9e61fe664b",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "normal",
+              "concurrency": 6,
+              "durationMs": 10231,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 166,
+              "byStatus": {
+                "200": 166
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 547,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 9,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 1,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 73.703125,
+              "fd": 42,
+              "fdByKind": {
+                "total": 42,
+                "downstream": 1,
+                "upstream": 0,
+                "db": 11,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 73.703125,
+              "fd": 59
+            },
+            "end": {
+              "rssMb": 43.4375,
+              "fd": 52,
+              "fdByKind": {
+                "total": 52,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 15,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "sudden_burst",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/sudden_burst.json",
+          "bytes": 22873,
+          "sha256": "8c93d990bf0d59fadda2c8c2cee9b74ae889045883db185eecf55644e0f36021",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 3,
+              "durationMs": 6603,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 54,
+              "byStatus": {
+                "200": 54
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 404,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "burst",
+              "concurrency": 60,
+              "durationMs": 16186,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 1645,
+              "byStatus": {
+                "200": 1645
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 982,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 14,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 3,
+              "durationMs": 9149,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 69,
+              "byStatus": {
+                "200": 69
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 416,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 8,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 3,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 43.4375,
+              "fd": 52,
+              "fdByKind": {
+                "total": 52,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 15,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 72.46875,
+              "fd": 150
+            },
+            "end": {
+              "rssMb": 40.109375,
+              "fd": 89,
+              "fdByKind": {
+                "total": 89,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 18,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "sustained_overload",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/sustained_overload.json",
+          "bytes": 26400,
+          "sha256": "d50daf6f765735339a2aa3e1a4e6968a147893f7d224b1263956c13d0b3d0137",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "overload",
+              "concurrency": 60,
+              "durationMs": 43474,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 1015,
+              "byStatus": {
+                "200": 1015
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 4750,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 35,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 3,
+              "durationMs": 8417,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 64,
+              "byStatus": {
+                "200": 64
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 522,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 7,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 2,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 40.109375,
+              "fd": 89,
+              "fdByKind": {
+                "total": 89,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 18,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 72.234375,
+              "fd": 151
+            },
+            "end": {
+              "rssMb": 36.875,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "burst_with_errors_recovering",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_with_errors_recovering.json",
+          "bytes": 28560,
+          "sha256": "d1534eb1f86e01708597567ac2830b4c2666e7bd82b459f3084abc549ad3f786",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 6,
+              "durationMs": 6162,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 78,
+              "byStatus": {
+                "200": 78
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 540,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 5,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "burst_errors",
+              "concurrency": 40,
+              "durationMs": 17891,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 690,
+              "byStatus": {
+                "200": 687,
+                "502": 3
+              },
+              "errorTypes": {
+                "502:api_error": 3
+              },
+              "okRate": 99.6,
+              "p95": 2006,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 14,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "recovered",
+              "concurrency": 40,
+              "durationMs": 13734,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 583,
+              "byStatus": {
+                "200": 583
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 3561,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 9,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 3,
+              "durationMs": 6599,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 43,
+              "byStatus": {
+                "200": 43
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 532,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 5,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 4,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 36.765625,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 80.296875,
+              "fd": 130
+            },
+            "end": {
+              "rssMb": 39.046875,
+              "fd": 87,
+              "fdByKind": {
+                "total": 87,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 16,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "burst_with_short_outage",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_with_short_outage.json",
+          "bytes": 24093,
+          "sha256": "4df2aaaeeed7f772c339037cb2796713df4f0163d40f1388ddb291d4a0da80d4",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 6,
+              "durationMs": 5495,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 54,
+              "byStatus": {
+                "200": 54
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 884,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 4,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "outage",
+              "concurrency": 30,
+              "durationMs": 8134,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 46,
+              "byStatus": {
+                "529": 46
+              },
+              "errorTypes": {
+                "529:overloaded_error": 46
+              },
+              "okRate": 0,
+              "p95": 4768,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "recovered",
+              "concurrency": 30,
+              "durationMs": 11297,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 618,
+              "byStatus": {
+                "200": 618
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 729,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 9,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 3,
+              "durationMs": 6422,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 42,
+              "byStatus": {
+                "200": 42
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 538,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 5,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 4,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 37.921875,
+              "fd": 87,
+              "fdByKind": {
+                "total": 87,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 16,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 63.890625,
+              "fd": 119
+            },
+            "end": {
+              "rssMb": 42.078125,
+              "fd": 87,
+              "fdByKind": {
+                "total": 87,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 16,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "burst_with_long_outage",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_with_long_outage.json",
+          "bytes": 27900,
+          "sha256": "8e0b1829f52697330661d8b3026493eb5ad064ebd6207a4b55b9fd2831b4a492",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 6,
+              "durationMs": 6310,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 72,
+              "byStatus": {
+                "200": 72
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 613,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 5,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "outage",
+              "concurrency": 30,
+              "durationMs": 34731,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 270,
+              "byStatus": {
+                "429": 270
+              },
+              "errorTypes": {
+                "429:rate_limit_error": 270
+              },
+              "okRate": 0,
+              "p95": 4288,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 22,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "recovered",
+              "concurrency": 6,
+              "durationMs": 17050,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 182,
+              "byStatus": {
+                "200": 182
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 748,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 12,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 3,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 41.640625,
+              "fd": 87,
+              "fdByKind": {
+                "total": 87,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 16,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 60.453125,
+              "fd": 120
+            },
+            "end": {
+              "rssMb": 38.984375,
+              "fd": 78,
+              "fdByKind": {
+                "total": 78,
+                "downstream": 1,
+                "upstream": 30,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "single_account_failing",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/single_account_failing.json",
+          "bytes": 15318,
+          "sha256": "3d1cc05beab5709b61584a1bd9aa8696cf0c0fc0a9a05535c339e91cca8e0dbb",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "one_bad_account",
+              "concurrency": 12,
+              "durationMs": 16701,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 378,
+              "byStatus": {
+                "200": 378
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 777,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 13,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 6,
+              "durationMs": 6830,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 90,
+              "byStatus": {
+                "200": 90
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 531,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 5,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 2,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 35.71875,
+              "fd": 79,
+              "fdByKind": {
+                "total": 79,
+                "downstream": 2,
+                "upstream": 30,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 59.328125,
+              "fd": 91
+            },
+            "end": {
+              "rssMb": 39.703125,
+              "fd": 78,
+              "fdByKind": {
+                "total": 78,
+                "downstream": 1,
+                "upstream": 30,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "connection_resets",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/connection_resets.json",
+          "bytes": 15236,
+          "sha256": "3c2d7dfe4cbefdf67c455fa6b03f06e0db765154073c978d5cbe9765dc8f8c50",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "resets",
+              "concurrency": 20,
+              "durationMs": 13679,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 552,
+              "byStatus": {
+                "200": 547,
+                "502": 5
+              },
+              "errorTypes": {
+                "502:api_error": 5
+              },
+              "okRate": 99.1,
+              "p95": 869,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 12,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 6,
+              "durationMs": 6546,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 114,
+              "byStatus": {
+                "200": 114
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 364,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 2,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 39.703125,
+              "fd": 78,
+              "fdByKind": {
+                "total": 78,
+                "downstream": 1,
+                "upstream": 30,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 81.515625,
+              "fd": 89
+            },
+            "end": {
+              "rssMb": 81.515625,
+              "fd": 63,
+              "fdByKind": {
+                "total": 63,
+                "downstream": 1,
+                "upstream": 15,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "long_stream_burst",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_stream_burst.json",
+          "bytes": 20790,
+          "sha256": "7d155beaa08b7b68c734fca7868bef4468d35cec68be7d9ec2ad1b7b555b0eec",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "long_streams",
+              "concurrency": 30,
+              "durationMs": 26222,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": true
+              },
+              "total": 120,
+              "byStatus": {
+                "200": 120
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 6311,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 24,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 3,
+              "durationMs": 6568,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": true
+              },
+              "total": 57,
+              "byStatus": {
+                "200": 57
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 345,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 2,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 81.515625,
+              "fd": 63,
+              "fdByKind": {
+                "total": 63,
+                "downstream": 1,
+                "upstream": 15,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 85.65625,
+              "fd": 109
+            },
+            "end": {
+              "rssMb": 71.703125,
+              "fd": 78,
+              "fdByKind": {
+                "total": 78,
+                "downstream": 1,
+                "upstream": 30,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "mid_stream_resets",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/mid_stream_resets.json",
+          "bytes": 15347,
+          "sha256": "a8a078544a89078b0a8209af8f75a28630db0145fa5cbdab1c676214a52f6bdd",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "cut_streams",
+              "concurrency": 15,
+              "durationMs": 14120,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false,
+                "allowed_errors": [
+                  "overloaded_error",
+                  "api_error"
+                ]
+              },
+              "total": 159,
+              "byStatus": {
+                "200": 115,
+                "stream_error": 44
+              },
+              "errorTypes": {
+                "stream_error:overloaded_error": 44
+              },
+              "okRate": 72.3,
+              "p95": 1393,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 13,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 6,
+              "durationMs": 5430,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": true
+              },
+              "total": 90,
+              "byStatus": {
+                "200": 90
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 361,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 5,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 2,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 71.703125,
+              "fd": 78,
+              "fdByKind": {
+                "total": 78,
+                "downstream": 1,
+                "upstream": 30,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 74.71875,
+              "fd": 91
+            },
+            "end": {
+              "rssMb": 68,
+              "fd": 60,
+              "fdByKind": {
+                "total": 60,
+                "downstream": 1,
+                "upstream": 12,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "client_timeouts",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/client_timeouts.json",
+          "bytes": 13009,
+          "sha256": "f61dd7763821765a1b24dea3a07404d4b91c61cda4b8cef1d465c4e132c2770d",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "impatient_clients",
+              "concurrency": 12,
+              "durationMs": 9317,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false,
+                "allowed_statuses": [
+                  "client_timeout"
+                ]
+              },
+              "total": 120,
+              "byStatus": {
+                "client_timeout": 120
+              },
+              "errorTypes": {
+                "client_timeout:-": 120
+              },
+              "okRate": 0,
+              "p95": 1153,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 8,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 6,
+              "durationMs": 5480,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 90,
+              "byStatus": {
+                "200": 90
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 392,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 5,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 2,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 68,
+              "fd": 60,
+              "fdByKind": {
+                "total": 60,
+                "downstream": 1,
+                "upstream": 12,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 68.109375,
+              "fd": 73
+            },
+            "end": {
+              "rssMb": 62.1875,
+              "fd": 54,
+              "fdByKind": {
+                "total": 54,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "burst_errors_then_recover",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_errors_then_recover.json",
+          "bytes": 43449,
+          "sha256": "bcee947a970ee11d5f50cbc96f3b488da44ecd518b34440dd171e3f359f480a2",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 3,
+              "durationMs": 6625,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 57,
+              "byStatus": {
+                "200": 57
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 382,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "errors",
+              "concurrency": 60,
+              "durationMs": 33053,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 735,
+              "byStatus": {
+                "502": 735
+              },
+              "errorTypes": {
+                "502:api_error": 735
+              },
+              "okRate": 0,
+              "p95": 3005,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 30,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "recovered",
+              "concurrency": 60,
+              "durationMs": 21169,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false,
+                "recovery_within_secs": 10
+              },
+              "total": 2411,
+              "byStatus": {
+                "200": 2411
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 969,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 19,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 3,
+              "durationMs": 10888,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 93,
+              "byStatus": {
+                "200": 93
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 346,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 10,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 4,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 62.1875,
+              "fd": 54,
+              "fdByKind": {
+                "total": 54,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 90.453125,
+              "fd": 149
+            },
+            "end": {
+              "rssMb": 77.03125,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "burst_errors_never_recover",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/burst_errors_never_recover.json",
+          "bytes": 73934,
+          "sha256": "be7e84cba5a34fd4e613debd32b04127b490ca77aa028c7ed037eeaf6c6e2d38",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 3,
+              "durationMs": 6505,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 57,
+              "byStatus": {
+                "200": 57
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 355,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "errors",
+              "concurrency": 60,
+              "durationMs": 122420,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 0,
+                "require_terminal": false,
+                "allowed_errors": [
+                  "overloaded_error",
+                  "api_error"
+                ],
+                "error_only": true,
+                "bounded_p95": true
+              },
+              "total": 2892,
+              "byStatus": {
+                "502": 2892
+              },
+              "errorTypes": {
+                "502:api_error": 2892
+              },
+              "okRate": 0,
+              "p95": 2967,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 110,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after_failing",
+              "concurrency": 3,
+              "durationMs": 21591,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 0,
+                "require_terminal": false,
+                "allowed_errors": [
+                  "overloaded_error",
+                  "api_error"
+                ],
+                "error_only": true,
+                "bounded_p95": true
+              },
+              "total": 27,
+              "byStatus": {
+                "502": 27
+              },
+              "errorTypes": {
+                "502:api_error": 27
+              },
+              "okRate": 0,
+              "p95": 2331,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 20,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 3,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 77.03125,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 80.359375,
+              "fd": 150
+            },
+            "end": {
+              "rssMb": 55,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "sudden_burst_sustained",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/sudden_burst_sustained.json",
+          "bytes": 53258,
+          "sha256": "4d54d9f4544d1436148d43c4f611b06bd57997b978b8d48559c0f2afad29ce75",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 3,
+              "durationMs": 6521,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 57,
+              "byStatus": {
+                "200": 57
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 366,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "burst",
+              "concurrency": 80,
+              "durationMs": 91299,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 9241,
+              "byStatus": {
+                "200": 9241
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 1616,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 77,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 3,
+              "durationMs": 10827,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 93,
+              "byStatus": {
+                "200": 93
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 353,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 10,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 3,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 55,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 95.625,
+              "fd": 170
+            },
+            "end": {
+              "rssMb": 57.0625,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "heterogeneous_accounts",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/heterogeneous_accounts.json",
+          "bytes": 71037,
+          "sha256": "4e40d1040a60690ed0a0936ac2583ba5ac45dd91c009c3777e14c71f5cc7eef5",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 6,
+              "durationMs": 6582,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 114,
+              "byStatus": {
+                "200": 114
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 355,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "bad_and_slow",
+              "concurrency": 24,
+              "durationMs": 51368,
+              "expect": {
+                "ok_rate_min": 0.97,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 2406,
+              "byStatus": {
+                "200": 2406
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 393,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 47,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "plus_trickle",
+              "concurrency": 24,
+              "durationMs": 68510,
+              "expect": {
+                "ok_rate_min": 0.95,
+                "max_stall_secs": 2,
+                "require_terminal": true
+              },
+              "total": 3064,
+              "byStatus": {
+                "200": 3064
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 462,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 61,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 6,
+              "durationMs": 10450,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": true
+              },
+              "total": 170,
+              "byStatus": {
+                "200": 170
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 468,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 9,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 4,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 57.0625,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 79.640625,
+              "fd": 113
+            },
+            "end": {
+              "rssMb": 32.71875,
+              "fd": 72,
+              "fdByKind": {
+                "total": 72,
+                "downstream": 1,
+                "upstream": 24,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": true,
+          "original_resource_rule_recomputed_problems": []
+        },
+        {
+          "case": "accounts_suspended_then_restored",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/accounts_suspended_then_restored.json",
+          "bytes": 63012,
+          "sha256": "f308bcb70f62d7332411ed8d192f9a17e4c9f9b0b5ad66cd4f3cda747755ffe7",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 12,
+              "durationMs": 6493,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 228,
+              "byStatus": {
+                "200": 228
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 357,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "three_suspended",
+              "concurrency": 20,
+              "durationMs": 61089,
+              "expect": {
+                "ok_rate_min": 0.97,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 3549,
+              "byStatus": {
+                "200": 3549
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 399,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 55,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "restored",
+              "concurrency": 20,
+              "durationMs": 41019,
+              "expect": {
+                "ok_rate_min": 0.97,
+                "max_stall_secs": 2,
+                "require_terminal": false,
+                "require_all_accounts_used": true
+              },
+              "total": 2395,
+              "byStatus": {
+                "200": 2395
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 402,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 37,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 6,
+              "durationMs": 8855,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 150,
+              "byStatus": {
+                "200": 150
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 363,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 8,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 4,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 31.703125,
+              "fd": 72,
+              "fdByKind": {
+                "total": 72,
+                "downstream": 1,
+                "upstream": 24,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 68.171875,
+              "fd": 89
+            },
+            "end": {
+              "rssMb": 41.296875,
+              "fd": 68,
+              "fdByKind": {
+                "total": 68,
+                "downstream": 1,
+                "upstream": 20,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": false,
+          "original_resource_rule_recomputed_problems": null
+        },
+        {
+          "case": "long_streams_hold_slots",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_streams_hold_slots.json",
+          "bytes": 57340,
+          "sha256": "14d9b61104d98b0f5f18ea3e90078e1be9367bd3f702fd46ba1d9f990da4ede6",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 6,
+              "durationMs": 6579,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 114,
+              "byStatus": {
+                "200": 114
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 375,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "long_plus_short",
+              "concurrency": 50,
+              "durationMs": 91611,
+              "expect": {
+                "ok_rate_min": 0.97,
+                "max_stall_secs": 2,
+                "require_terminal": true
+              },
+              "total": 9791,
+              "byStatus": {
+                "200": 9791
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 719,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 80,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "after",
+              "concurrency": 6,
+              "durationMs": 15874,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": true
+              },
+              "total": 252,
+              "byStatus": {
+                "200": 252
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 450,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 14,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 3,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 42.234375,
+              "fd": 68,
+              "fdByKind": {
+                "total": 68,
+                "downstream": 1,
+                "upstream": 20,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 76.28125,
+              "fd": 140
+            },
+            "end": {
+              "rssMb": 30.0625,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": true,
+          "original_resource_rule_recomputed_problems": []
+        },
+        {
+          "case": "long_stream_sessions",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/long_stream_sessions.json",
+          "bytes": 385267,
+          "sha256": "6ea9a28eae06fd645731c884123ce77ff1da4017a97d926b1ee656b60dc8620e",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "sessions",
+              "concurrency": 20,
+              "durationMs": 906973,
+              "expect": {
+                "ok_rate_min": 1,
+                "max_stall_secs": 2,
+                "require_terminal": true,
+                "require_rounds": 30
+              },
+              "total": 600,
+              "byStatus": {
+                "200": 600
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 30577,
+              "stallSecs": 0,
+              "rounds": [
+                30,
+                30,
+                30,
+                30,
+                30,
+                30,
+                30,
+                30,
+                30,
+                30,
+                30,
+                30,
+                30,
+                30,
+                30,
+                30,
+                30,
+                30,
+                30,
+                30
+              ],
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": true,
+              "timeline_samples": 819,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 1,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 30,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 57.40625,
+              "fd": 90
+            },
+            "end": {
+              "rssMb": 32.34375,
+              "fd": 67,
+              "fdByKind": {
+                "total": 67,
+                "downstream": 1,
+                "upstream": 20,
+                "db": 16,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": true,
+          "original_resource_rule_recomputed_problems": []
+        },
+        {
+          "case": "mixed_chaos_soak",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/mixed_chaos_soak.json",
+          "bytes": 295579,
+          "sha256": "0c24d265c5cf548e7473b8d58d54c16c97d151b0dd7fb668c54b00bb2d326f0e",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "chaos_1",
+              "concurrency": 40,
+              "durationMs": 63305,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false,
+                "allowed_errors": [
+                  "api_error",
+                  "overloaded_error",
+                  "rate_limit_error"
+                ]
+              },
+              "total": 1434,
+              "byStatus": {
+                "200": 1427,
+                "502": 7
+              },
+              "errorTypes": {
+                "502:api_error": 7
+              },
+              "okRate": 99.5,
+              "p95": 2988,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 57,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "chaos_2",
+              "concurrency": 40,
+              "durationMs": 63536,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false,
+                "allowed_errors": [
+                  "api_error",
+                  "overloaded_error",
+                  "rate_limit_error"
+                ]
+              },
+              "total": 1445,
+              "byStatus": {
+                "200": 1436,
+                "429": 9
+              },
+              "errorTypes": {
+                "429:rate_limit_error": 9
+              },
+              "okRate": 99.4,
+              "p95": 3010,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 58,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "chaos_3",
+              "concurrency": 40,
+              "durationMs": 62083,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false,
+                "allowed_errors": [
+                  "api_error",
+                  "overloaded_error",
+                  "rate_limit_error"
+                ]
+              },
+              "total": 1682,
+              "byStatus": {
+                "200": 1665,
+                "502": 17
+              },
+              "errorTypes": {
+                "502:api_error": 17
+              },
+              "okRate": 99,
+              "p95": 1807,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 56,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "chaos_4",
+              "concurrency": 40,
+              "durationMs": 61679,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false,
+                "allowed_errors": [
+                  "api_error",
+                  "overloaded_error",
+                  "rate_limit_error"
+                ]
+              },
+              "total": 2013,
+              "byStatus": {
+                "200": 1435,
+                "stream_error": 578
+              },
+              "errorTypes": {
+                "stream_error:overloaded_error": 578
+              },
+              "okRate": 71.3,
+              "p95": 1455,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 56,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "chaos_5",
+              "concurrency": 40,
+              "durationMs": 89585,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false,
+                "allowed_errors": [
+                  "api_error",
+                  "overloaded_error",
+                  "rate_limit_error"
+                ]
+              },
+              "total": 985,
+              "byStatus": {
+                "200": 985
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 1596,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 80,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "chaos_6",
+              "concurrency": 40,
+              "durationMs": 62840,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false,
+                "allowed_errors": [
+                  "api_error",
+                  "overloaded_error",
+                  "rate_limit_error"
+                ]
+              },
+              "total": 600,
+              "byStatus": {
+                "200": 600
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 4420,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 55,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "chaos_7",
+              "concurrency": 40,
+              "durationMs": 63000,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false,
+                "allowed_errors": [
+                  "api_error",
+                  "overloaded_error",
+                  "rate_limit_error"
+                ]
+              },
+              "total": 1273,
+              "byStatus": {
+                "200": 1267,
+                "502": 6
+              },
+              "errorTypes": {
+                "502:api_error": 6
+              },
+              "okRate": 99.5,
+              "p95": 3300,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 49,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "chaos_8",
+              "concurrency": 40,
+              "durationMs": 62534,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false,
+                "allowed_errors": [
+                  "api_error",
+                  "overloaded_error",
+                  "rate_limit_error"
+                ]
+              },
+              "total": 1242,
+              "byStatus": {
+                "200": 1233,
+                "429": 9
+              },
+              "errorTypes": {
+                "429:rate_limit_error": 9
+              },
+              "okRate": 99.3,
+              "p95": 3578,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 47,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "chaos_9",
+              "concurrency": 40,
+              "durationMs": 62540,
+              "expect": {
+                "ok_rate_min": 0,
+                "max_stall_secs": 2,
+                "require_terminal": false,
+                "allowed_errors": [
+                  "api_error",
+                  "overloaded_error",
+                  "rate_limit_error"
+                ]
+              },
+              "total": 1539,
+              "byStatus": {
+                "200": 1517,
+                "502": 22
+              },
+              "errorTypes": {
+                "502:api_error": 22
+              },
+              "okRate": 98.6,
+              "p95": 2165,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 51,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "recovered",
+              "concurrency": 6,
+              "durationMs": 61001,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": true
+              },
+              "total": 959,
+              "byStatus": {
+                "200": 959
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 502,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 52,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 10,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 32.34375,
+              "fd": 67,
+              "fdByKind": {
+                "total": 67,
+                "downstream": 1,
+                "upstream": 20,
+                "db": 16,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 67.9375,
+              "fd": 130
+            },
+            "end": {
+              "rssMb": 32.234375,
+              "fd": 54,
+              "fdByKind": {
+                "total": 54,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": true,
+          "original_resource_rule_recomputed_problems": []
+        },
+        {
+          "case": "everything_at_once",
+          "path": "/tmp/platform-refactor-r9-load-results-20261203_080910_full_62847/everything_at_once.json",
+          "bytes": 251925,
+          "sha256": "0e10f718a7c0bea536286264f1cb7480437103c17ae58fb283ae09e520af9fc3",
+          "scenario_matches": true,
+          "verdict": "PASS",
+          "problems": [],
+          "phases": [
+            {
+              "phase": "baseline",
+              "concurrency": 6,
+              "durationMs": 6538,
+              "expect": {
+                "ok_rate_min": 0.99,
+                "max_stall_secs": 2,
+                "require_terminal": false
+              },
+              "total": 109,
+              "byStatus": {
+                "200": 109
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 413,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 6,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "storm",
+              "concurrency": 40,
+              "durationMs": 518755,
+              "expect": {
+                "ok_rate_min": 0.85,
+                "max_stall_secs": 5,
+                "require_terminal": false,
+                "allowed_errors": [
+                  "api_error",
+                  "overloaded_error",
+                  "rate_limit_error"
+                ]
+              },
+              "total": 2297,
+              "byStatus": {
+                "200": 2197,
+                "502": 19,
+                "stream_error": 81
+              },
+              "errorTypes": {
+                "stream_error:overloaded_error": 81,
+                "502:api_error": 19
+              },
+              "okRate": 95.6,
+              "p95": 42460,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 461,
+              "require_terminal_evidence": "原phase不要求全部终止成功；仍全局拒绝stream_cut，允许明确error envelope。",
+              "raw_per_request_terminal_bytes_retained": false
+            },
+            {
+              "phase": "recovered",
+              "concurrency": 6,
+              "durationMs": 60749,
+              "expect": {
+                "ok_rate_min": 0.9,
+                "max_stall_secs": 2,
+                "require_terminal": true
+              },
+              "total": 1019,
+              "byStatus": {
+                "200": 1019
+              },
+              "errorTypes": {},
+              "okRate": 100,
+              "p95": 419,
+              "stallSecs": 0,
+              "rounds": null,
+              "verdict": "PASS",
+              "problems": [],
+              "declaration_same": true,
+              "recomputed_available_checks_problems": [],
+              "required_rounds_exact": null,
+              "timeline_samples": 54,
+              "require_terminal_evidence": "原sendOne将200流缺message_stop归stream_cut；本phase成功200全部经过原tail终止检查。",
+              "raw_per_request_terminal_bytes_retained": false
+            }
+          ],
+          "phase_count": 3,
+          "phase_declarations_match": true,
+          "all_timeline_ready200": true,
+          "stalled_seconds": 0,
+          "resources": {
+            "start": {
+              "rssMb": 32.234375,
+              "fd": 54,
+              "fdByKind": {
+                "total": 54,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 61.84375,
+              "fd": 130
+            },
+            "end": {
+              "rssMb": 32.25,
+              "fd": 50,
+              "fdByKind": {
+                "total": 50,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 13,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "resource_100s_hard_rule_applicable": true,
+          "original_resource_rule_recomputed_problems": []
+        }
+      ]
+    }
+  },
+  "concrete_failures": [],
+  "full_overload_or_cleanup_claimed": false,
+  "usage_persistence_or_drain_claimed": false,
+  "verification_limits": [
+    "报告保聚合status和原verdict；不含每条response terminal原bytes，不能逐response独立重放终止符。",
+    "first10s recovery per-request elapsed与单条errorType不全保；原判定通过保留，未伪造可重算证据。",
+    "DB类包括PG与Redis，不拆为精确PG；资源peak RSS与FD各取最大不必同时。",
+    "100s hard rule保持原or条件(RSS<=peak80%或start+150)，不声称全部资源回初值。",
+    "scheduler不采usage writer dropped/backlog，不能拿case PASS证明持久化无掉落。"
+  ],
+  "no_Cargo_services_HTTP_SQL_or_original_report_writes": true
+}

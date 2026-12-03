@@ -1,0 +1,31 @@
+{
+  "source": "/tmp/platform-refactor-r9-load-instance-20261203_072129_quick_85354/server-matrix.log",
+  "captured_bytes": 1386834,
+  "captured_prefix_sha256": "fce993a17cd9cd0a1bb0e33e8c2266cc9f4e93ef4b9da4e433442cd86bc01a54",
+  "initial_observed_drop": {
+    "line": 843,
+    "text": "2026-12-03T07:24:55.998518Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01ZM5AyZqtytCF4syjrFXLxp record_count=64 attempt=3 timeout_secs=5 dropped=64"
+  },
+  "same_request_attempts": [
+    {
+      "line": 841,
+      "text": "2026-12-03T07:24:45.664327Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 超时，准备重试 request_id=req_01ZM5AyZqtytCF4syjrFXLxp record_count=64 attempt=1 timeout_secs=5"
+    },
+    {
+      "line": 842,
+      "text": "2026-12-03T07:24:50.791347Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 超时，准备重试 request_id=req_01ZM5AyZqtytCF4syjrFXLxp record_count=64 attempt=2 timeout_secs=5"
+    },
+    {
+      "line": 843,
+      "text": "2026-12-03T07:24:55.998518Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01ZM5AyZqtytCF4syjrFXLxp record_count=64 attempt=3 timeout_secs=5 dropped=64"
+    }
+  ],
+  "scope": "本次抓取日志前缀；日志仍写入，hash仅此抓取字节，不冒称最终日志hash",
+  "final_drop_events_in_this_prefix": [
+    {
+      "line": 843,
+      "text": "2026-12-03T07:24:55.998518Z  WARN claude_pool::usage::recorder: 批量写入 PgSQL usage record 最终超时，已放弃本批持久化 request_id=req_01ZM5AyZqtytCF4syjrFXLxp record_count=64 attempt=3 timeout_secs=5 dropped=64"
+    }
+  ],
+  "max_dropped_counter_observed": 64
+}

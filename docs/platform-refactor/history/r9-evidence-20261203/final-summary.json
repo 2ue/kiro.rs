@@ -1,0 +1,89 @@
+{
+  "base": "7f7a712d",
+  "freeze": "/tmp/platform-refactor-r9-s2-source-hashes.json",
+  "freeze_count": 260,
+  "freeze_drift": [],
+  "freeze_exact_source_set": true,
+  "freeze_extra_source": [],
+  "freeze_missing_source": [],
+  "s1_to_s2_source_changes": [
+    "src/shaping/legacy_tracker_test_support.rs"
+  ],
+  "old_tests": {
+    "old": 1408,
+    "current": 1408,
+    "matched": 1408
+  },
+  "old_tests_body_byte_identical": 1406,
+  "old_tests_body_token_identical": 1406,
+  "old_tests_body_relocation_only": [
+    {
+      "test": "upstream_last_replays_171_redacted_real_responses",
+      "old_file": "src/common/upstream_usage.rs",
+      "current_file": "src/dispatch/capture.rs",
+      "old_line": 175,
+      "current_line": 326,
+      "body_bytes_same": false,
+      "body_tokens_same": false,
+      "body_tokens_same_after_R9_relocation": true,
+      "old_assertions": 4,
+      "current_assertions": 4,
+      "assertions_tokens_exactly_same": true,
+      "attributes_same": true,
+      "ignore_same": true
+    },
+    {
+      "test": "usage_limited_keys_fail_closed_without_redis_and_never_reach_the_handler",
+      "old_file": "src/gateway/admission.rs",
+      "current_file": "src/gateway/admission.rs",
+      "old_line": 1701,
+      "current_line": 1701,
+      "body_bytes_same": false,
+      "body_tokens_same": false,
+      "body_tokens_same_after_R9_relocation": true,
+      "old_assertions": 7,
+      "current_assertions": 7,
+      "assertions_tokens_exactly_same": true,
+      "attributes_same": true,
+      "ignore_same": true
+    }
+  ],
+  "missing_tests": [],
+  "changed_old_assertions": [],
+  "changed_attrs": [],
+  "changed_ignore": [],
+  "old_test_assertions": 6704,
+  "global_assertions": {
+    "old": 6832,
+    "current": 6832,
+    "missing_old_without_semantic_normalization": []
+  },
+  "protected_assets": {
+    "count": 58,
+    "same": true
+  },
+  "fixture_171": {
+    "path": "src/common/fixtures/upstream-usage-171.json",
+    "bytes": 81569,
+    "sha256": "da96d6b9ca4968e35dd5edc87daba52b28ac81b7c12f99252ed69ddc4520d92e",
+    "bytes_same": true,
+    "samples": 171
+  },
+  "algorithm_bodies_identical": true,
+  "codec_boundary_no_observed_mutation": true,
+  "storage_sql_direct_git_base_same": true,
+  "storage_functions_checked": 58,
+  "storage_unexpected_function_changes": [],
+  "storage_conversions_checked": 28,
+  "enforce_exit_codes": [
+    0,
+    0
+  ],
+  "no_cargo_no_tests_no_db_no_repo_write": true,
+  "result": "PASS STATIC; dynamic verification owned by parent",
+  "freeze_scope": {
+    "src_rs": 249,
+    "tests_rs": 1,
+    "sql": 10
+  }
+}
