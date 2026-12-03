@@ -1,0 +1,278 @@
+{
+  "date": "2026-12-03",
+  "status": "implementation and focused local validation completed; not committed or deployed",
+  "environment": {
+    "rust": "1.92.0",
+    "node": "v24.21.0",
+    "pnpm": "10.34.6",
+    "cargoBuildJobs": 3,
+    "devAndTestDebugInfo": 0,
+    "frontendToolchain": "local Node/pnpm; pinned release toolchain not certified"
+  },
+  "commands": {
+    "wrapper": "feature/tests/run-cargo-scoped.sh <branch-scope> -- bash -c <one logical batch>",
+    "rust": [
+      "cargo fmt --all -- --check",
+      "cargo test --locked --bin kiro-rs request_screening -- --nocapture",
+      "cargo test --locked --bin kiro-rs reasoning_guard -- --nocapture",
+      "cargo test --locked --bin kiro-rs force_hide_thinking -- --nocapture",
+      "cargo test --locked --bin kiro-rs request_rejection -- --nocapture",
+      "main only: KIRO_SCREENING_EXCERPTS=<local-bundle>/证据数据/内容指纹与指令节选.json KIRO_SCREENING_AUDIT_REPORT=docs/analysis/evidence/k1-request-screening-20261203/excerpt-audit.json cargo test --locked --bin kiro-rs request_screening_capture_excerpt_audit -- --ignored --nocapture",
+      "cargo build --locked --bin kiro-rs"
+    ],
+    "frontend": [
+      "pnpm --dir ui build",
+      "node --experimental-strip-types --test ui/tests/*.test.ts"
+    ],
+    "browser": "PREVIEW_URL=<owned-ui-preview> CHECK_BRANCH=<branch> REPORT=<owned-report> node feature/evidence/request-screening-20261203/browser-editable.cjs",
+    "inventory": "node feature/tests/inventory-build-artifacts.mjs --json --no-docker"
+  },
+  "branches": {
+    "main": {
+      "baseCommit": "ed9e7b3b24349f46ea1258c079764062fbb71c49",
+      "scopedBatch": "request-screening-main-final",
+      "exitCode": 0,
+      "fmtCheck": "passed after correcting initial import formatting",
+      "rustGroups": {
+        "request_screening": {
+          "passed": 9,
+          "failed": 0,
+          "ignored": 1
+        },
+        "reasoning_guard": {
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0
+        },
+        "force_hide_thinking": {
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0
+        },
+        "request_rejection": {
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        },
+        "capture_excerpt_audit": {
+          "passed": 1,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      "passedTests": 22,
+      "build": {
+        "profile": "dev, debug info disabled",
+        "status": "passed",
+        "version": "kiro-rs 0.0.277",
+        "sha256": "a58477c08d023ceb24aaeb67a8ec5447070f9e79142d854a82b6e679efa02656"
+      },
+      "sourceManifestFiles": 30,
+      "sourceHashesMatch": true,
+      "scopedTargetRemoved": true,
+      "reservationReleased": true,
+      "inventory": {
+        "targetCount": 0,
+        "reservationCount": 0,
+        "invalidReservationCount": 0,
+        "targetProcessCount": 0,
+        "tempEntriesInspected": 1552,
+        "tempRootsInspected": 1,
+        "tempRootsUnreadable": 0,
+        "tempScanTruncated": false,
+        "processInspectionComplete": true,
+        "blockerCount": 0,
+        "releaseGate": "pass"
+      },
+      "frontend": {
+        "exitCode": 0,
+        "typescriptAndVite": "passed",
+        "tests": 109,
+        "failed": 0,
+        "templateContract": "frontend and Rust JSON byte-identical",
+        "buildWarning": "some chunks >500kB; build passed",
+        "browser": {
+          "passed": true,
+          "checks": [
+            "independent screening tab",
+            "16 editable off templates",
+            "add rule and AND/OR keyword groups",
+            "exclude phrases",
+            "actions saved and refresh restored",
+            "draft preview sends correct JSON",
+            "plain text paste appends one OR group",
+            "JSON prevalidation and confirm before replace/add",
+            "delete only selected rule",
+            "JSON export contains current rules",
+            "add template copy",
+            "390px no overflow"
+          ],
+          "pageErrors": [],
+          "savedRuleCounts": [
+            17,
+            17,
+            18,
+            17
+          ],
+          "previewCalls": 2
+        },
+        "uiIndexSha256": "68ccfebea37572f54aa941dd9dd48b9aa3f98b2ef77bef22dbd3140571c245a3"
+      }
+    },
+    "forced-main": {
+      "baseCommit": "d20a4195df77bd271ce57ac929fb4e50c4bbfe58",
+      "scopedBatch": "request-screening-forced-final",
+      "exitCode": 0,
+      "fmtCheck": "passed after correcting initial import formatting",
+      "rustGroups": {
+        "request_screening": {
+          "passed": 9,
+          "failed": 0,
+          "ignored": 1
+        },
+        "reasoning_guard": {
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0
+        },
+        "force_hide_thinking": {
+          "passed": 5,
+          "failed": 0,
+          "ignored": 0
+        },
+        "request_rejection": {
+          "passed": 2,
+          "failed": 0,
+          "ignored": 0
+        }
+      },
+      "passedTests": 21,
+      "build": {
+        "profile": "dev, debug info disabled",
+        "status": "passed",
+        "version": "kiro-rs 0.0.286",
+        "sha256": "cb2f3b19baedfbde5cf7efdff31230e98ab42b71194a53631522bded650acd9e"
+      },
+      "sourceManifestFiles": 30,
+      "sourceHashesMatch": true,
+      "scopedTargetRemoved": true,
+      "reservationReleased": true,
+      "inventory": {
+        "targetCount": 0,
+        "reservationCount": 0,
+        "invalidReservationCount": 0,
+        "targetProcessCount": 0,
+        "tempEntriesInspected": 1552,
+        "tempRootsInspected": 1,
+        "tempRootsUnreadable": 0,
+        "tempScanTruncated": false,
+        "processInspectionComplete": true,
+        "blockerCount": 0,
+        "releaseGate": "pass"
+      },
+      "frontend": {
+        "exitCode": 0,
+        "typescriptAndVite": "passed",
+        "tests": 109,
+        "failed": 0,
+        "templateContract": "frontend and Rust JSON byte-identical",
+        "buildWarning": "some chunks >500kB; build passed",
+        "browser": {
+          "passed": true,
+          "checks": [
+            "independent screening tab",
+            "16 editable off templates",
+            "add rule and AND/OR keyword groups",
+            "exclude phrases",
+            "actions saved and refresh restored",
+            "draft preview sends correct JSON",
+            "plain text paste appends one OR group",
+            "JSON prevalidation and confirm before replace/add",
+            "delete only selected rule",
+            "JSON export contains current rules",
+            "add template copy",
+            "390px no overflow"
+          ],
+          "pageErrors": [],
+          "savedRuleCounts": [
+            17,
+            17,
+            18,
+            17
+          ],
+          "previewCalls": 2
+        },
+        "uiIndexSha256": "d9e9803459bbe2ff2e98f4cc7c6e74c0a88bf429847e7ae225527727004f221c"
+      }
+    }
+  },
+  "captureReplay": {
+    "excerpts": 9678,
+    "matchingUniqueExcerpts": 182,
+    "associatedCallsOfMatchedExcerpts": 15188,
+    "uniquePerCategory": {
+      "instruction_override": {
+        "uniqueExcerpts": 77,
+        "associatedCalls": 140
+      },
+      "reasoning": {
+        "uniqueExcerpts": 31,
+        "associatedCalls": 60
+      },
+      "known_probe": {
+        "uniqueExcerpts": 22,
+        "associatedCalls": 14807
+      },
+      "roleplay": {
+        "uniqueExcerpts": 69,
+        "associatedCalls": 219
+      },
+      "tavern": {
+        "uniqueExcerpts": 12,
+        "associatedCalls": 26
+      }
+    },
+    "selectedExamples": {
+      "C06391": [],
+      "C05746": [],
+      "C00022": [],
+      "C05432": [
+        "thinking-format"
+      ],
+      "C04300": [
+        "thinking-format"
+      ]
+    },
+    "rawTotalsMeaning": "excerpt-audit.json totals count rule hits; a body matching multiple rules in one category is counted more than once. uniquePerCategory deduplicates by contentId within each category.",
+    "limitations": "selected excerpts only; missing full requests and role boundaries; all templates enabled for replay; associated calls include retries; not production block rate or accuracy; sensitive NSFW lines were omitted from supplied excerpts"
+  },
+  "notRun": [
+    "real Claude Code CLI",
+    "live C1 against the designated instance",
+    "full Rust suite/default and no-default TLS matrix",
+    "release build and pinned release frontend toolchain",
+    "Docker build/publish",
+    "load/chaos/soak and distributed behavior"
+  ],
+  "productionModified": false,
+  "cleanup": {
+    "status": "completed",
+    "ownedUiPreviewPortsClosed": [
+      19055,
+      19056
+    ],
+    "ownedTmpDirectoriesRemoved": [
+      "main: tmp/request-screening-validation/",
+      "forced-main: tmp/request-screening-validation/"
+    ],
+    "frozenBinaries": "hashes recorded, binaries removed with owned temp dirs",
+    "scopedTargetsRemoved": true,
+    "reservationsReleased": true,
+    "designatedInstanceUntouched": {
+      "port": 19023,
+      "pid": 19654,
+      "owner": "another checkout task"
+    },
+    "otherTasksFiles": "preserved, including main refusal-account-health changes and k1 empty-response evidence, forced ui/node_modules symlink"
+  }
+}

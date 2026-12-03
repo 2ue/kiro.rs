@@ -19275,6 +19275,11 @@ mod tests {
         let store = PostgresStore::connect_test(&config).await.unwrap();
         clean(&store).await;
 
+        config.force_hide_thinking = true;
+        config.reasoning_extraction_guard.enabled = true;
+        config.request_screening.rules[0].action =
+            crate::model::request_screening::ScreeningAction::Observe;
+        config.request_screening.rules[0].exempt_key_ids = vec!["trusted-client".into()];
         config.load_balancing_mode = "balanced".to_string();
         config.reported_usage.path_overrides.insert(
             "/custom".to_string(),
@@ -19285,6 +19290,9 @@ mod tests {
         );
         store.save_runtime_config(&config).await.unwrap();
         let loaded_config = store.load_runtime_config().await.unwrap().unwrap();
+        assert!(loaded_config.force_hide_thinking);
+        assert!(loaded_config.reasoning_extraction_guard.enabled);
+        assert_eq!(loaded_config.request_screening, config.request_screening);
         assert_eq!(loaded_config.load_balancing_mode, "balanced");
         assert_eq!(
             loaded_config

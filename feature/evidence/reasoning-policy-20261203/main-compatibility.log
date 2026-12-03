@@ -1,0 +1,17 @@
+
+running 1 test
+test anthropic::converter::tests::omitted_display_thinking_replay_continues_tool_turn ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3288 filtered out; finished in 0.01s
+
+
+running 1 test
+test anthropic::converter::tests::opaque_thinking_signature_still_replays_as_native_reasoning ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3288 filtered out; finished in 0.00s
+
+
+running 1 test
+test anthropic::handlers::tests::thinking_signature_retry_body_removes_active_paired_reasoning_without_breaking_tool_continuation ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3288 filtered out; finished in 0.00s

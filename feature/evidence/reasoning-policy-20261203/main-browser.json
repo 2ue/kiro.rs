@@ -1,0 +1,29 @@
+{
+  "passed": true,
+  "pageErrors": [],
+  "checks": [
+    "old configuration defaults off",
+    "mode disabled with guard off",
+    "independent switches",
+    "extended mode saved",
+    "refresh preserves settings",
+    "explicit mode and disabled guard saved",
+    "mobile no overflow"
+  ],
+  "saves": [
+    {
+      "forceHideThinking": true,
+      "reasoningExtractionGuard": {
+        "enabled": true,
+        "mode": "extended"
+      }
+    },
+    {
+      "forceHideThinking": true,
+      "reasoningExtractionGuard": {
+        "enabled": false,
+        "mode": "explicit"
+      }
+    }
+  ]
+}

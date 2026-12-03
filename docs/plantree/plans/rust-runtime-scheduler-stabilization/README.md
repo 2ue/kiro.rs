@@ -19,6 +19,7 @@ Authority:
 1. [Roadmap](roadmap.md)
 2. [Implementation status](implementation-status.md)
 3. Topics:
+   - [思考文本输出与索取拦截](topics/reasoning-output-policy.md)
    - [拒答账号保护与模型目录复核](topics/refusal-account-health.md)
    - [本地重试健康交接与共享等待预算](topics/local-retry-health-handoff.md)
    - [外部池与本地凭证调度](topics/external-pool-local-first-scheduler.md)
@@ -58,6 +59,10 @@ Authority:
    - [Issue status governance](indexes/issue-status-governance.md)
 6. History:
    - [Evidence index](history/evidence-index.md)
+
+当前新增：[现网请求筛查与规则分析](../../../analysis/k1-request-screening-analysis-20261203.md)。
+
+当前新增：[可编辑请求筛查规则](topics/request-screening-rules.md)。
 
 ## Scope
 

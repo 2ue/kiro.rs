@@ -4,6 +4,8 @@ Last reviewed: 2026-11-28 Asia/Shanghai
 
 ## Done
 
+- 2026-12-03：[可编辑请求筛查规则](topics/request-screening-rules.md)：main、forced-main独立标签页、16个可编辑模板、文本/JSON粘贴、关键词/正则/结构/重复行为与试测完成。各21项Rust与109项UI、开发构建、浏览器通过；main额外9,678节选回放通过。未提交/发布；完整release与真实CLI门另列于[验证证据](../../../../feature/evidence/request-screening-20261203/README.md)。
+
 - [本地重试健康交接与共享等待预算](topics/local-retry-health-handoff.md)：保留正常首次调度，只读 k1 取证，本地实现、HTTP54/54、CLI3/3、15min持续负载23,664/23,664完成，未发布。
 
 - Account model allowlist/denylist modes: mutually exclusive account policies, single/batch editors,
@@ -105,7 +107,13 @@ Last reviewed: 2026-11-28 Asia/Shanghai
   upstream request. Production root-cause attribution remains pending redacted config and
   request-timeline evidence. See [evidence](../../../../feature/evidence/service-audit-backlog-remediation-20260924.md).
 
+## Done (2026-12-03)
+
+- [思考文本输出与索取拦截](topics/reasoning-output-policy.md)：main、forced-main 已实现两个默认关闭的独立开关及明确/扩展标准，各 27 个 Rust 用例、108 项 UI 测试、开发构建和浏览器验证通过。[证据](../../../../feature/evidence/reasoning-policy-20261203/README.md)。尚未提交或发布；真实 CLI、全量及 release 门独立列为验证缺口。
+
 ## In Progress
+
+
 
 - 2026-12-01：基于最新 `origin/main` 0.0.273 / `ff4525f4`，在独立 worktree 实施
   [空回策略与计费](topics/empty-response-policy-and-billing.md)。证据覆盖一小时 usage、

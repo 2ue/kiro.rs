@@ -1431,6 +1431,19 @@ pub async fn get_runtime_config(State(state): State<AdminState>) -> impl IntoRes
     Json(state.service.get_runtime_config())
 }
 
+pub async fn preview_request_screening(
+    Json(payload): Json<crate::anthropic::request_screening::PreviewRequest>,
+) -> impl IntoResponse {
+    match crate::anthropic::request_screening::preview(payload) {
+        Ok(value) => Json(value).into_response(),
+        Err(message) => (
+            axum::http::StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":message})),
+        )
+            .into_response(),
+    }
+}
+
 /// PUT /api/admin/config/runtime
 /// 更新运行时全局配置
 pub async fn update_runtime_config(

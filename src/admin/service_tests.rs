@@ -2348,3 +2348,69 @@ fn model_filter_admin_model_search_uses_current_policy() {
         "fable"
     ));
 }
+
+#[test]
+fn reasoning_policy_updates_and_audit_keep_switches_independent() {
+    let before = crate::model::config::Config::default();
+    let mut after = before.clone();
+    after.force_hide_thinking = true;
+    after.reasoning_extraction_guard.enabled = true;
+    after.reasoning_extraction_guard.mode =
+        crate::model::reasoning_guard::ReasoningExtractionMode::Extended;
+    let detail = AdminService::runtime_config_audit_detail(&before, &after);
+    let paths = detail["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|change| change["path"].as_str())
+        .collect::<Vec<_>>();
+    assert!(paths.contains(&"forceHideThinking"));
+    assert!(paths.contains(&"reasoningExtractionGuard.enabled"));
+    assert!(paths.contains(&"reasoningExtractionGuard.mode"));
+    let mut base = serde_json::json!({
+        "credentialRpm": 0, "credentialTransientCooldownSecs": 10,
+        "credentialMaxCooldownSecs": 300, "credentialWarmupRequests": 0, "compressionEnabled": false,
+    });
+    let empty: UpdateRuntimeConfigRequest = serde_json::from_value(base.clone()).unwrap();
+    assert!(empty.force_hide_thinking.is_none());
+    assert!(empty.reasoning_extraction_guard.is_none());
+    base["forceHideThinking"] = serde_json::json!(false);
+    base["reasoningExtractionGuard"] = serde_json::json!({"enabled":true,"mode":"explicit"});
+    let update: UpdateRuntimeConfigRequest = serde_json::from_value(base.clone()).unwrap();
+    assert_eq!(update.force_hide_thinking, Some(false));
+    assert!(update.reasoning_extraction_guard.unwrap().enabled);
+    base["reasoningExtractionGuard"]["mode"] = serde_json::json!("unknown");
+    assert!(serde_json::from_value::<UpdateRuntimeConfigRequest>(base).is_err());
+}
+
+#[test]
+fn request_screening_update_and_audit_preserve_editable_rules() {
+    use crate::model::request_screening::ScreeningAction;
+    let before = crate::model::config::Config::default();
+    let mut after = before.clone();
+    after.request_screening.rules[0].action = ScreeningAction::Block;
+    after.request_screening.rules[1].action = ScreeningAction::Observe;
+    let detail = AdminService::runtime_config_audit_detail(&before, &after);
+    assert!(detail["changes"].as_array().unwrap().iter().any(|change| {
+        change["path"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("requestScreening")
+    }));
+    let mut base = serde_json::json!({"credentialRpm":0,"credentialTransientCooldownSecs":10,"credentialMaxCooldownSecs":300,"credentialWarmupRequests":0,"compressionEnabled":false});
+    assert!(
+        serde_json::from_value::<UpdateRuntimeConfigRequest>(base.clone())
+            .unwrap()
+            .request_screening
+            .is_none()
+    );
+    base["requestScreening"] = serde_json::to_value(&after.request_screening).unwrap();
+    let policy = serde_json::from_value::<UpdateRuntimeConfigRequest>(base.clone())
+        .unwrap()
+        .request_screening
+        .unwrap();
+    assert_eq!(policy, after.request_screening);
+    policy.validate().unwrap();
+    base["requestScreening"]["rules"][0]["action"] = serde_json::json!("unknown");
+    assert!(serde_json::from_value::<UpdateRuntimeConfigRequest>(base).is_err());
+}

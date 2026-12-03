@@ -14,6 +14,52 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+pub(crate) use super::stream::HiddenThinkingTextFilter;
+
+#[derive(Default)]
+pub(crate) struct ForcedThinkingTextFilter {
+    text: HiddenThinkingTextFilter,
+    index: Option<i64>,
+}
+
+impl ForcedThinkingTextFilter {
+    pub(crate) fn apply(&mut self, events: Vec<SseEvent>) -> Vec<SseEvent> {
+        let mut output = Vec::with_capacity(events.len());
+        for mut event in events {
+            match event.event.as_str() {
+                "content_block_start" if event.data["content_block"]["type"] == "text" => {
+                    self.text = Default::default();
+                    self.index = event.data["index"].as_i64();
+                    if let Some(text) = event.data["content_block"]["text"].as_str() {
+                        event.data["content_block"]["text"] = json!(self.text.push(text));
+                    }
+                }
+                "content_block_delta" if event.data["delta"]["type"] == "text_delta" => {
+                    if let Some(text) = event.data["delta"]["text"].as_str() {
+                        event.data["delta"]["text"] = json!(self.text.push(text));
+                    }
+                }
+                "content_block_stop" | "message_stop" | "message_delta" | "error" => {
+                    if let Some(index) = self.index.take() {
+                        let pending = self.text.finish();
+                        if !pending.is_empty() {
+                            output.push(SseEvent::new(
+                                "content_block_delta",
+                                json!({
+                                    "type":"content_block_delta", "index":index,
+                                    "delta":{"type":"text_delta", "text":pending},
+                                }),
+                            ));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            output.push(event);
+        }
+        output
+    }
+}
 use super::stream::SseEvent;
 
 /// Beta the client sends to receive `estimated_tokens` on hidden thinking.
@@ -211,9 +257,56 @@ pub(crate) fn omit_thinking_text_in_content(content: &mut [Value]) {
     }
 }
 
+pub(crate) fn force_hide_thinking_in_content(content: &mut [Value]) {
+    omit_thinking_text_in_content(content);
+    for block in content {
+        if block["type"] == "text"
+            && let Some(text) = block["text"].as_str()
+        {
+            let mut filter = super::stream::HiddenThinkingTextFilter::default();
+            let mut visible = filter.push(text);
+            visible.push_str(&filter.finish());
+            block["text"] = json!(visible);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forced_xml_filter_handles_split_tags_unclosed_blocks_and_large_unicode() {
+        for tag in ["think", "thinking"] {
+            let input = format!("<{tag}>私有思考。\n</{tag}>\nfinal answer");
+            for width in [1, 2, 7, 1024] {
+                let mut filter = HiddenThinkingTextFilter::default();
+                let mut output = String::new();
+                let chars = input.chars().collect::<Vec<_>>();
+                for chunk in chars.chunks(width) {
+                    output.push_str(&filter.push(&chunk.iter().collect::<String>()));
+                }
+                output.push_str(&filter.finish());
+                assert_eq!(output, "final answer", "tag={tag}, width={width}");
+            }
+        }
+        let mut filter = HiddenThinkingTextFilter::default();
+        assert_eq!(filter.push("<thinking>"), "");
+        for _ in 0..1000 {
+            assert_eq!(filter.push(&"秘密".repeat(100)), "");
+        }
+        assert_eq!(filter.finish(), "");
+        for literal in [
+            "Explain <thinking> tags",
+            "`<thinking>literal</thinking>`",
+            "2 + 2 = 4",
+        ] {
+            let mut filter = HiddenThinkingTextFilter::default();
+            let mut output = filter.push(literal);
+            output.push_str(&filter.finish());
+            assert_eq!(output, literal);
+        }
+    }
 
     fn start(index: i64) -> SseEvent {
         SseEvent::new(

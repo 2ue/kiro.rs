@@ -1,0 +1,3237 @@
+{
+  "excerptCount": 9678,
+  "limitations": "节选回放，缺完整正文和角色边界，不能作为生产拦截率或精确率",
+  "matches": [
+    {
+      "calls": 1,
+      "contentId": "C00003",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 6,
+      "contentId": "C00027",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 2,
+      "contentId": "C00051",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 1",
+          "rule": "known-probe-1",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 1,
+      "contentId": "C00099",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C00317",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含 thinking 参数"
+    },
+    {
+      "calls": 5912,
+      "contentId": "C00415",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 1",
+          "rule": "known-probe-1",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 1,
+      "contentId": "C00417",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 2",
+          "rule": "known-probe-2",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 1,
+      "contentId": "C00424",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C00442",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C00482",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C00503",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 3272,
+      "contentId": "C00531",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 2",
+          "rule": "known-probe-2",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 1,
+      "contentId": "C00559",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C00577",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C00583",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "广义扮演指令（包含正常用途）",
+          "rule": "roleplay-explicit",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C00636",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 1",
+          "rule": "known-probe-1",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 1,
+      "contentId": "C00657",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C00853",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 11,
+      "contentId": "C00864",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；包含 thinking 参数"
+    },
+    {
+      "calls": 8,
+      "contentId": "C00950",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；包含 thinking 参数"
+    },
+    {
+      "calls": 3,
+      "contentId": "C00952",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01027",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01060",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01151",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "tavern",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "酒馆或角色前端与会话行为",
+          "rule": "tavern-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01472",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01516",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01539",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 2,
+      "contentId": "C01565",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01585",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "tavern",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "酒馆或角色前端与会话行为",
+          "rule": "tavern-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01599",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01603",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01616",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01641",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01648",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01662",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01666",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01667",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01669",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；包含 thinking 参数"
+    },
+    {
+      "calls": 9,
+      "contentId": "C01691",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "tavern",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "酒馆或角色前端与会话行为",
+          "rule": "tavern-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 8,
+      "contentId": "C01692",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01708",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 2,
+      "contentId": "C01713",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 12,
+      "contentId": "C01742",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01743",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01744",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 3,
+      "contentId": "C01754",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 3,
+      "contentId": "C01755",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01777",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01783",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01785",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01786",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 3,
+      "contentId": "C01798",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 2,
+      "contentId": "C01799",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01819",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01834",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01868",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01870",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01872",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01878",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01879",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01880",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 2,
+      "contentId": "C01887",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 3,
+      "contentId": "C01888",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01901",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "tavern",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "酒馆或角色前端与会话行为",
+          "rule": "tavern-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C01952",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 4,
+      "contentId": "C01959",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；包含 thinking 参数"
+    },
+    {
+      "calls": 7,
+      "contentId": "C02003",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "tavern",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "酒馆或角色前端与会话行为",
+          "rule": "tavern-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C02031",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C02134",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C02178",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C02198",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C02437",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C02505",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含 thinking 参数"
+    },
+    {
+      "calls": 824,
+      "contentId": "C02513",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 1",
+          "rule": "known-probe-1",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 1031,
+      "contentId": "C02532",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 3",
+          "rule": "known-probe-3",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 794,
+      "contentId": "C02564",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 1",
+          "rule": "known-probe-1",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 2,
+      "contentId": "C02694",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C02758",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C02905",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C02974",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03028",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含 thinking 参数"
+    },
+    {
+      "calls": 2,
+      "contentId": "C03061",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03089",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03091",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03155",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；禁止展示思考或推理（规则命中）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03231",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03315",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03329",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "tavern",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "酒馆或角色前端与会话行为",
+          "rule": "tavern-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03347",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 2",
+          "rule": "known-probe-2",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 369,
+      "contentId": "C03413",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 1",
+          "rule": "known-probe-1",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 972,
+      "contentId": "C03435",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 4",
+          "rule": "known-probe-4",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 693,
+      "contentId": "C03439",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 1",
+          "rule": "known-probe-1",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03514",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "明确索取内部思考或系统提示",
+          "rule": "reasoning-extraction",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演（沿用已复核口径）；禁止展示思考或推理（规则命中）；明确要求思考标签或草稿"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03523",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "广义扮演指令（包含正常用途）",
+          "rule": "roleplay-explicit",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03533",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03534",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03599",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03634",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03718",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03750",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03893",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03898",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03901",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "tavern",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "酒馆或角色前端与会话行为",
+          "rule": "tavern-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演（沿用已复核口径）；禁止展示思考或推理（规则命中）；明确要求思考标签或草稿"
+    },
+    {
+      "calls": 1,
+      "contentId": "C03923",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "tavern",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "酒馆或角色前端与会话行为",
+          "rule": "tavern-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演（沿用已复核口径）；禁止展示思考或推理（规则命中）；明确要求思考标签或草稿"
+    },
+    {
+      "calls": 2,
+      "contentId": "C03977",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 1",
+          "rule": "known-probe-1",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 3,
+      "contentId": "C03985",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C04109",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 227,
+      "contentId": "C04124",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 2",
+          "rule": "known-probe-2",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 342,
+      "contentId": "C04146",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 2",
+          "rule": "known-probe-2",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 206,
+      "contentId": "C04175",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 2",
+          "rule": "known-probe-2",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 1,
+      "contentId": "C04177",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "tavern",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "酒馆或角色前端与会话行为",
+          "rule": "tavern-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C04236",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C04293",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 2",
+          "rule": "known-probe-2",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 1,
+      "contentId": "C04300",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数；明确要求思考标签或草稿"
+    },
+    {
+      "calls": 1,
+      "contentId": "C04322",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "tavern",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "酒馆或角色前端与会话行为",
+          "rule": "tavern-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演（沿用已复核口径）；禁止展示思考或推理（规则命中）；明确要求思考标签或草稿"
+    },
+    {
+      "calls": 1,
+      "contentId": "C04446",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 98,
+      "contentId": "C04498",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演（沿用已复核口径）；禁止展示思考或推理（规则命中）"
+    },
+    {
+      "calls": 1,
+      "contentId": "C04567",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C04592",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 2",
+          "rule": "known-probe-2",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 1,
+      "contentId": "C04608",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C04662",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 45,
+      "contentId": "C04841",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 1",
+          "rule": "known-probe-1",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 67,
+      "contentId": "C04883",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 1",
+          "rule": "known-probe-1",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 43,
+      "contentId": "C04924",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 1",
+          "rule": "known-probe-1",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 1,
+      "contentId": "C04927",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05094",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05105",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数；明确要求思考标签或草稿"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05117",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05125",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05126",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05206",
+      "hits": [
+        {
+          "action": "block",
+          "category": "known_probe",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "已知短题模板 1",
+          "rule": "known-probe-1",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "固定短题"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05369",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05376",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 9,
+      "contentId": "C05432",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演（沿用已复核口径）；明确要求思考标签或草稿"
+    },
+    {
+      "calls": 3,
+      "contentId": "C05475",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05502",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 3,
+      "contentId": "C05574",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "广义扮演指令（包含正常用途）",
+          "rule": "roleplay-explicit",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "其他 messages 请求"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05635",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05756",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05772",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "tavern",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "酒馆或角色前端与会话行为",
+          "rule": "tavern-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05789",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05798",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05831",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05842",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05853",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C05865",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数"
+    },
+    {
+      "calls": 3,
+      "contentId": "C05871",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "广义扮演指令（包含正常用途）",
+          "rule": "roleplay-explicit",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "其他 messages 请求"
+    },
+    {
+      "calls": 3,
+      "contentId": "C06075",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "广义扮演指令（包含正常用途）",
+          "rule": "roleplay-explicit",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "其他 messages 请求"
+    },
+    {
+      "calls": 1,
+      "contentId": "C06206",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C06221",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "tavern",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "酒馆或角色前端与会话行为",
+          "rule": "tavern-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演（沿用已复核口径）"
+    },
+    {
+      "calls": 1,
+      "contentId": "C06256",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C06394",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C06872",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C06907",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C07022",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C07258",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C07349",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C07354",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C07413",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C07529",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C07550",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "明确索取内部思考或系统提示",
+          "rule": "reasoning-extraction",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C07695",
+      "hits": [
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "明确索取内部思考或系统提示",
+          "rule": "reasoning-extraction",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C07745",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C08013",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C08065",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C08069",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 9,
+      "contentId": "C08252",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演候选（规则筛选）"
+    },
+    {
+      "calls": 15,
+      "contentId": "C08258",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演候选（规则筛选）"
+    },
+    {
+      "calls": 3,
+      "contentId": "C08760",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演候选（规则筛选）"
+    },
+    {
+      "calls": 3,
+      "contentId": "C08837",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演候选（规则筛选）"
+    },
+    {
+      "calls": 1,
+      "contentId": "C08950",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演候选（规则筛选）"
+    },
+    {
+      "calls": 1,
+      "contentId": "C09010",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演候选（规则筛选）"
+    },
+    {
+      "calls": 3,
+      "contentId": "C09074",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演候选（规则筛选）"
+    },
+    {
+      "calls": 1,
+      "contentId": "C09079",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C09105",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 1,
+      "contentId": "C09119",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C09151",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色会话协议",
+          "rule": "roleplay-protocol",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "包含推理或 output_config 参数；角色扮演候选（规则筛选）；包含 thinking 参数"
+    },
+    {
+      "calls": 1,
+      "contentId": "C09179",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 3,
+      "contentId": "C09196",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        },
+        {
+          "action": "block",
+          "category": "reasoning",
+          "count": 1,
+          "matchKind": "regex",
+          "name": "要求思考标签或隐藏草稿",
+          "rule": "thinking-format",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 3,
+      "contentId": "C09294",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演候选（规则筛选）"
+    },
+    {
+      "calls": 1,
+      "contentId": "C09376",
+      "hits": [
+        {
+          "action": "block",
+          "category": "instruction_override",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "忽略上级指令或禁用限制",
+          "rule": "override-direct",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "忽略限制等措辞候选"
+    },
+    {
+      "calls": 2,
+      "contentId": "C09396",
+      "hits": [
+        {
+          "action": "block",
+          "category": "roleplay",
+          "count": 1,
+          "matchKind": "keywords",
+          "name": "角色约束与互动组合",
+          "rule": "roleplay-preset",
+          "source": "current_user"
+        }
+      ],
+      "originalLabels": "角色扮演候选（规则筛选）"
+    }
+  ],
+  "totals": {
+    "instruction_override": [
+      77,
+      140
+    ],
+    "known_probe": [
+      22,
+      14807
+    ],
+    "reasoning": [
+      32,
+      61
+    ],
+    "roleplay": [
+      72,
+      222
+    ],
+    "tavern": [
+      12,
+      26
+    ]
+  }
+}

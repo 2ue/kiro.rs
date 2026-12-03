@@ -7,3 +7,5 @@ pub mod kiro_rs_tool_plus;
 pub mod model_processing;
 pub mod model_support;
 pub mod prompt_injection;
+pub mod reasoning_guard;
+pub mod request_screening;

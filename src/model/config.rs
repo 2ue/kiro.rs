@@ -11,6 +11,8 @@ pub use super::prompt_injection::{
     InjectionId, PromptInjectionConfig, ResolvedInjections, RouteFeatureSet, RouteFeaturesConfig,
     UpstreamKind,
 };
+pub use super::reasoning_guard::ReasoningExtractionGuard;
+pub use super::request_screening::RequestScreeningConfig;
 
 use crate::anthropic::{
     inference_attempt_budget::DEFAULT_AUXILIARY_UPSTREAM_MAX_CONCURRENT_REQUESTS,
@@ -6031,6 +6033,16 @@ pub struct Config {
     #[serde(default = "default_extract_thinking")]
     pub extract_thinking: bool,
 
+    /// 强制隐藏响应中的思考文本；客户端 display 参数不能覆盖，默认关闭。
+    #[serde(default)]
+    pub force_hide_thinking: bool,
+
+    #[serde(default)]
+    pub reasoning_extraction_guard: ReasoningExtractionGuard,
+
+    #[serde(default)]
+    pub request_screening: RequestScreeningConfig,
+
     /// 旧配置字段，只用于迁移：现在是 `routeFeatures` 的 `thinkingTrigger`。
     #[serde(default, skip_serializing)]
     pub thinking_trigger_mode: Option<ThinkingTriggerMode>,
@@ -7544,6 +7556,9 @@ impl Default for Config {
             model_resolution_mode: default_model_resolution_mode(),
             model_mapping: ModelMappingConfig::default(),
             extract_thinking: default_extract_thinking(),
+            force_hide_thinking: false,
+            reasoning_extraction_guard: ReasoningExtractionGuard::default(),
+            request_screening: RequestScreeningConfig::default(),
             thinking_trigger_mode: None,
             prompt_cache_target_read_ratio: default_prompt_cache_target_read_ratio(),
             prompt_cache_token_scale: default_prompt_cache_token_scale(),

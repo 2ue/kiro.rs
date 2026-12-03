@@ -8941,6 +8941,9 @@ fn runtime_config_for_payload_guard(
     RequestRuntimeConfig {
         empty_response_policy: Default::default(),
         extract_thinking: true,
+        force_hide_thinking: false,
+        reasoning_extraction_guard: Default::default(),
+        request_screening: Default::default(),
         prompt_cache_simulation_mode: PromptCacheSimulationMode::HighCache,
         prompt_cache_target_read_ratio: 0.98,
         prompt_cache_token_scale: 1.0,
@@ -10802,6 +10805,7 @@ fn reported_usage_rewrite_shapes_high_cache_downstream_usage() {
         requested_max_tokens: 0,
         stop_sequences: Vec::new(),
         omit_thinking_display: false,
+        force_hide_thinking: false,
         report_thinking_token_estimates: false,
         strip_injected_control_blocks: false,
         identity_output_guard: false,
@@ -10925,6 +10929,7 @@ fn unreported_kiro_rs_tool_usage_caps_standard_cache_fields_only_for_local_cache
         requested_max_tokens: 0,
         stop_sequences: Vec::new(),
         omit_thinking_display: false,
+        force_hide_thinking: false,
         report_thinking_token_estimates: false,
         strip_injected_control_blocks: false,
         identity_output_guard: false,
@@ -11026,6 +11031,7 @@ fn upstream_metadata_raw_usage_is_shaped_by_high_cache_reported_usage() {
         requested_max_tokens: 0,
         stop_sequences: Vec::new(),
         omit_thinking_display: false,
+        force_hide_thinking: false,
         report_thinking_token_estimates: false,
         strip_injected_control_blocks: false,
         identity_output_guard: false,
@@ -11132,6 +11138,7 @@ fn cc_local_prompt_cache_stream_reported_usage_caps_prod_like_input() {
         requested_max_tokens: 0,
         stop_sequences: Vec::new(),
         omit_thinking_display: false,
+        force_hide_thinking: false,
         report_thinking_token_estimates: false,
         strip_injected_control_blocks: false,
         identity_output_guard: false,
@@ -11273,6 +11280,7 @@ fn success_usage_record_uses_raw_usage_for_actual_input_diagnostic() {
         requested_max_tokens: 0,
         stop_sequences: Vec::new(),
         omit_thinking_display: false,
+        force_hide_thinking: false,
         report_thinking_token_estimates: false,
         strip_injected_control_blocks: false,
         identity_output_guard: false,
@@ -11364,6 +11372,7 @@ fn kiro_rs_tool_local_prompt_cache_uses_strategy_usage_without_legacy_reported_u
         requested_max_tokens: 0,
         stop_sequences: Vec::new(),
         omit_thinking_display: false,
+        force_hide_thinking: false,
         report_thinking_token_estimates: false,
         strip_injected_control_blocks: false,
         identity_output_guard: false,
@@ -11519,6 +11528,7 @@ fn local_latency_trace_records_markers_without_changing_first_output_semantics()
         requested_max_tokens: 0,
         stop_sequences: Vec::new(),
         omit_thinking_display: false,
+        force_hide_thinking: false,
         report_thinking_token_estimates: false,
         strip_injected_control_blocks: false,
         identity_output_guard: false,
@@ -11864,6 +11874,7 @@ fn path_overrides_independently_control_reported_usage_fields() {
         requested_max_tokens: 0,
         stop_sequences: Vec::new(),
         omit_thinking_display: false,
+        force_hide_thinking: false,
         report_thinking_token_estimates: false,
         strip_injected_control_blocks: false,
         identity_output_guard: false,
@@ -12046,6 +12057,7 @@ fn creation_control_preserves_reported_usage_input_policy() {
         requested_max_tokens: 0,
         stop_sequences: Vec::new(),
         omit_thinking_display: false,
+        force_hide_thinking: false,
         report_thinking_token_estimates: false,
         strip_injected_control_blocks: false,
         identity_output_guard: false,
@@ -12163,6 +12175,7 @@ fn provider_error_hint_extracts_credential_for_failure_records() {
         requested_max_tokens: 0,
         stop_sequences: Vec::new(),
         omit_thinking_display: false,
+        force_hide_thinking: false,
         report_thinking_token_estimates: false,
         strip_injected_control_blocks: false,
         identity_output_guard: false,
@@ -12260,6 +12273,7 @@ fn failure_usage_record_keeps_large_request_estimate_out_of_standard_fields() {
         requested_max_tokens: 0,
         stop_sequences: Vec::new(),
         omit_thinking_display: false,
+        force_hide_thinking: false,
         report_thinking_token_estimates: false,
         strip_injected_control_blocks: false,
         identity_output_guard: false,
@@ -13126,6 +13140,7 @@ fn local_prompt_cache_updates_even_when_context_tokens_are_estimated() {
         requested_max_tokens: 0,
         stop_sequences: Vec::new(),
         omit_thinking_display: false,
+        force_hide_thinking: false,
         report_thinking_token_estimates: false,
         strip_injected_control_blocks: false,
         identity_output_guard: false,
@@ -13236,6 +13251,7 @@ fn high_cache_zero_metadata_fallback_updates_local_prompt_cache() {
         requested_max_tokens: 0,
         stop_sequences: Vec::new(),
         omit_thinking_display: false,
+        force_hide_thinking: false,
         report_thinking_token_estimates: false,
         strip_injected_control_blocks: false,
         identity_output_guard: false,
@@ -17445,6 +17461,7 @@ fn stable_segment_usage_context(policy: StableSegmentCachePolicy) -> RequestUsag
         requested_max_tokens: 0,
         stop_sequences: Vec::new(),
         omit_thinking_display: false,
+        force_hide_thinking: false,
         report_thinking_token_estimates: false,
         strip_injected_control_blocks: false,
         identity_output_guard: false,
@@ -19560,4 +19577,85 @@ fn empty_response_filtered_scene_does_not_retry_retained_normal_output() {
             "normal retained output must keep the original hard error without empty-response replay"
         );
     });
+}
+
+async fn run_force_hide_thinking_overrides_client_display() {
+    for enabled in [false, true] {
+        for stream in [false, true] {
+            let upstream = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::ReasoningThenLongPauseThenText,
+            )
+            .await;
+            let (app, _) =
+                handler_eventstream_fault_router_with_config(&upstream.base_url, 1, 1, |config| {
+                    config.force_hide_thinking = enabled;
+                    config.extract_thinking = false;
+                    config.kiro_upstream_stream_idle_timeout_secs = 30;
+                });
+            let request = multimodal_handler_request(
+                "/cc/v1/messages",
+                json!({
+                    "model": "claude-sonnet-5-5", "max_tokens": 2048,
+                    "stream": stream,
+                    "messages": [{"role": "user", "content": "fixture"}],
+                    "thinking": {"type": "adaptive", "display": "summarized"}
+                })
+                .to_string(),
+            );
+            let response = app.oneshot(request).await.expect("response");
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .expect("body");
+            let wire = String::from_utf8_lossy(&body);
+            assert_eq!(
+                wire.contains("Planning the"),
+                !enabled,
+                "enabled={enabled}, stream={stream}: {wire}"
+            );
+            assert!(wire.contains("answer after reasoning"), "{wire}");
+            assert!(wire.contains("fixture-signature"), "{wire}");
+        }
+    }
+}
+
+#[test]
+fn force_hide_thinking_overrides_client_display() {
+    run_handler_fixture_on_large_stack_thread(
+        "force-hide-thinking",
+        run_force_hide_thinking_overrides_client_display,
+    );
+}
+
+#[test]
+fn force_hide_thinking_extracts_xml_even_when_extraction_is_off() {
+    let mut config =
+        runtime_config_for_payload_guard(PayloadGuardMode::OnTooLong, true, 450 * 1024);
+    config.extract_thinking = false;
+    assert!(!should_extract_unsigned_thinking(&config, false));
+    config.force_hide_thinking = true;
+    assert!(should_extract_unsigned_thinking(&config, false));
+    let mut content = Vec::new();
+    append_non_stream_reasoning_and_text_with_options(
+        &mut content,
+        false,
+        true,
+        true,
+        None,
+        "",
+        None,
+        "<thinking>private trace
+</thinking>
+final answer",
+        &HashSet::new(),
+        &HashMap::new(),
+        &ToolSchemaKeyMap::default(),
+        &mut HashSet::new(),
+        &mut super::super::transcript_sanitizer::ToolTranscriptSanitizer::new(Vec::<String>::new()),
+    )
+    .expect("blocks");
+    super::super::thinking_display::omit_thinking_text_in_content(&mut content);
+    let wire = serde_json::to_string(&content).unwrap();
+    assert!(!wire.contains("private trace"));
+    assert!(wire.contains("final answer"));
 }
