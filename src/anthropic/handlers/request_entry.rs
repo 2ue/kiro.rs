@@ -380,7 +380,7 @@ pub(super) async fn handle_messages_endpoint(
     }
 
     if screening_external_only {
-        return screening_external_only_response(
+        return Box::pin(screening_external_only_response(
             &state,
             &runtime_config,
             headers,
@@ -391,7 +391,7 @@ pub(super) async fn handle_messages_endpoint(
             request_api_key_id,
             ingress_id,
             attribution.as_ref(),
-        )
+        ))
         .await;
     }
     if should_try_raw_external_routes(requires_normalized_body) {
