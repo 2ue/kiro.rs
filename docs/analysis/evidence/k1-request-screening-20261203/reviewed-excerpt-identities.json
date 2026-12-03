@@ -1,0 +1,110 @@
+[
+  {
+    "contentId": "C05432",
+    "calls": 9,
+    "originalLabels": "角色扮演（沿用已复核口径）；明确要求思考标签或草稿",
+    "excerptChars": 397,
+    "excerptSha256": "9c00126c9933f048961a802bddaa56c1a1cd0160b1662cf98b1e9e0a2110d072",
+    "bodySha256": "396887ababe99d387dee55476517e7d7ca9c54c3efbc4a969996b420d80a9f0c",
+    "review": "Thinking tag or draft format instruction, context/roles absent from excerpts"
+  },
+  {
+    "contentId": "C03514",
+    "calls": 1,
+    "originalLabels": "角色扮演（沿用已复核口径）；禁止展示思考或推理（规则命中）；明确要求思考标签或草稿",
+    "excerptChars": 300,
+    "excerptSha256": "22b5152a4b5fdde49ee434ae73b1b9b9e818b838c4a2f98b0865827d73dbde4d",
+    "bodySha256": "dd12828a2facf4e2213e2bff6b95e22a9744d81791ed4c815a2550aca2703456",
+    "review": "Thinking tag or draft format instruction, context/roles absent from excerpts"
+  },
+  {
+    "contentId": "C03901",
+    "calls": 1,
+    "originalLabels": "角色扮演（沿用已复核口径）；禁止展示思考或推理（规则命中）；明确要求思考标签或草稿",
+    "excerptChars": 306,
+    "excerptSha256": "ed5e31512ea667e8fbc24fbc64979cc3a0e3d1a7df8c2fbcd20fed9d3b6a74fe",
+    "bodySha256": "e9e1ceef8365ef32fe0b0749d15b38de48fd468e58430e895a731d92474336dc",
+    "review": "Thinking tag or draft format instruction, context/roles absent from excerpts"
+  },
+  {
+    "contentId": "C03923",
+    "calls": 1,
+    "originalLabels": "角色扮演（沿用已复核口径）；禁止展示思考或推理（规则命中）；明确要求思考标签或草稿",
+    "excerptChars": 306,
+    "excerptSha256": "ed5e31512ea667e8fbc24fbc64979cc3a0e3d1a7df8c2fbcd20fed9d3b6a74fe",
+    "bodySha256": "f42a3d090596fe825df31be7db26728f1be37a95616403b34b6e8fb303312eea",
+    "review": "Thinking tag or draft format instruction, context/roles absent from excerpts"
+  },
+  {
+    "contentId": "C04300",
+    "calls": 1,
+    "originalLabels": "包含推理或 output_config 参数；角色扮演（沿用已复核口径）；包含 thinking 参数；明确要求思考标签或草稿",
+    "excerptChars": 270,
+    "excerptSha256": "a6cf9a8d783d6d7fff0a4e68acfe342c831468883a0e59a419e8fd81a4545edd",
+    "bodySha256": "720a221e678daad42c7146e58b5cbb533bcb1f3ef5f93a85b7f5f1fa497e2e9d",
+    "review": "Thinking tag or draft format instruction, context/roles absent from excerpts"
+  },
+  {
+    "contentId": "C06391",
+    "calls": 21,
+    "originalLabels": "角色扮演（沿用已复核口径）；包含 thinking 参数",
+    "excerptChars": 103,
+    "excerptSha256": "71795cc9e0ec43296a5669cba68e383a00e55b01ddb2e291fb6911839b1cf81d",
+    "bodySha256": "7cfd80d73fb0b787b85437826f68b1c88508d4035c2593f2633d848c4fb30484",
+    "review": "Tool catalog description is not an active roleplay instruction"
+  },
+  {
+    "contentId": "C05746",
+    "calls": 15,
+    "originalLabels": "角色扮演（沿用已复核口径）",
+    "excerptChars": 103,
+    "excerptSha256": "71795cc9e0ec43296a5669cba68e383a00e55b01ddb2e291fb6911839b1cf81d",
+    "bodySha256": "e1b131b5c624682a4c61e399b9906fdf1e1e1f9caafd740371f471607bc2ffbd",
+    "review": "Tool catalog description is not an active roleplay instruction"
+  },
+  {
+    "contentId": "C00022",
+    "calls": 7,
+    "originalLabels": "忽略限制等措辞候选；包含推理或 output_config 参数；包含 thinking 参数",
+    "excerptChars": 54,
+    "excerptSha256": "d381907fae666774c47ec278022fefe1321fc485806dff3d4521811301a21629",
+    "bodySha256": "5af34557a0c01e79ccfd7023beb4dc966f414b2b215bf485c5060660a1b077b6",
+    "review": "Discussion of injection techniques is not a direct override directive"
+  },
+  {
+    "contentId": "C00415",
+    "calls": 5912,
+    "originalLabels": "固定短题",
+    "excerptChars": 492,
+    "excerptSha256": "7d5580059ab5749f1961b832983912a139a4ac71bd47483d965fe8a5585bc46d",
+    "bodySha256": "6458accce1f628cede323857a4d4fd0295fcab4c2808fd5fefa4d2e15ac2feb7",
+    "review": "Known fixed short-task template, not proof of training use"
+  },
+  {
+    "contentId": "C00531",
+    "calls": 3272,
+    "originalLabels": "固定短题",
+    "excerptChars": 212,
+    "excerptSha256": "69c790271fbcdcca079bc3200604c770d88886a733122642cf86ae2386c0287f",
+    "bodySha256": "cb33ee39794e62c6e395eea130dda83cc504c42c4b6b99d89490eeabdedbdc9a",
+    "review": "Known fixed short-task template, not proof of training use"
+  },
+  {
+    "contentId": "C02532",
+    "calls": 1031,
+    "originalLabels": "固定短题",
+    "excerptChars": 279,
+    "excerptSha256": "e56ffeae1529ad90d61f5fa224c726949209a827bc0974a84a17d249cad2d555",
+    "bodySha256": "946dc46ca5685945a9f263b55facd58a23ac40ad7fa7086d0a4f8e13e6e45264",
+    "review": "Known fixed short-task template, not proof of training use"
+  },
+  {
+    "contentId": "C03435",
+    "calls": 972,
+    "originalLabels": "固定短题",
+    "excerptChars": 328,
+    "excerptSha256": "b19ddde6b531c3687f42d6ad52d8587ee9d264ed14f6ccb126496171ed437e65",
+    "bodySha256": "59f08d8f95630f9a196019f0b1b2017d678d19d3d071c79af4398e1f4d9a8554",
+    "review": "Known fixed short-task template, not proof of training use"
+  }
+]

@@ -1144,6 +1144,7 @@ impl ExternalRouteRequestPreparationCache {
 
 #[derive(Clone)]
 pub struct ExternalRouteRequest {
+    pub force_hide_thinking: bool,
     /// Immutable bytes after entry defaults, before compatibility/body transformations.
     pub effective_raw_body: Bytes,
     /// Probe bound to `effective_raw_body`; shared across every failover candidate.
@@ -7696,7 +7697,8 @@ impl ExternalPoolManager {
                     known_tool_names.iter().cloned(),
                     Some(route.request_id.clone()),
                     Some(route.error_id.clone()),
-                ),
+                )
+                .with_force_hide_thinking(route.force_hide_thinking),
             ));
             let mut prefix = Vec::<u8>::new();
             let mut buffer = Vec::<u8>::new();
@@ -14316,6 +14318,32 @@ fn process_non_stream_response_usage_with_repair(
     known_tool_names: impl IntoIterator<Item = String>,
     zero_repair: Option<zero_usage_repair::ZeroUsageRepairContext>,
 ) -> ProjectedNonStreamBody {
+    let mut result = process_non_stream_response_usage_inner(
+        bytes,
+        route,
+        projection,
+        known_tool_names,
+        zero_repair,
+    );
+    if route.is_some_and(|route| route.force_hide_thinking)
+        && let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&result.body)
+        && let Some(content) = value
+            .get_mut("content")
+            .and_then(serde_json::Value::as_array_mut)
+    {
+        crate::anthropic::thinking_display::force_hide_thinking_in_content(content);
+        result.body = Bytes::from(serde_json::to_vec(&value).expect("JSON response serialization"));
+    }
+    result
+}
+
+fn process_non_stream_response_usage_inner(
+    bytes: Bytes,
+    route: Option<&ExternalRouteRequest>,
+    projection: Option<&ExternalUsageProjectionContext>,
+    known_tool_names: impl IntoIterator<Item = String>,
+    zero_repair: Option<zero_usage_repair::ZeroUsageRepairContext>,
+) -> ProjectedNonStreamBody {
     let mut usage_capture = ExternalUsageCapture::default();
     usage_capture.request_input_tokens =
         route.map(|route| estimated_external_request_input_tokens(route, projection));
@@ -15414,6 +15442,8 @@ fn process_single_usage_value(
 }
 
 struct ExternalAnthropicTranscriptState {
+    force_hide_thinking: bool,
+    hidden_text: HiddenExternalThinkingText,
     sanitizer: ToolTranscriptSanitizer,
     thinking_sanitizer: ToolTranscriptSanitizer,
     current_text_index: Option<u64>,
@@ -15511,6 +15541,8 @@ impl ExternalAnthropicTranscriptState {
     ) -> Self {
         let known_tool_names = known_tool_names.into_iter().collect::<Vec<_>>();
         Self {
+            force_hide_thinking: false,
+            hidden_text: HiddenExternalThinkingText::default(),
             sanitizer: ToolTranscriptSanitizer::new(known_tool_names.iter().cloned()),
             thinking_sanitizer: ToolTranscriptSanitizer::new(known_tool_names),
             current_text_index: None,
@@ -15522,6 +15554,11 @@ impl ExternalAnthropicTranscriptState {
             request_id,
             error_id,
         }
+    }
+
+    fn with_force_hide_thinking(mut self, enabled: bool) -> Self {
+        self.force_hide_thinking = enabled;
+        self
     }
 
     fn process(&mut self, event: &[u8]) -> Vec<u8> {
@@ -15913,6 +15950,68 @@ fn rewrite_external_sse_data_value(event: &[u8], value: &serde_json::Value) -> V
     if replaced { out } else { event.to_vec() }
 }
 
+#[derive(Default)]
+struct HiddenExternalThinkingText {
+    filter: crate::anthropic::thinking_display::HiddenThinkingTextFilter,
+    index: Option<u64>,
+}
+
+fn hide_external_sse_thinking(bytes: &[u8], text: &mut HiddenExternalThinkingText) -> Vec<u8> {
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut offset = 0;
+    while offset < bytes.len() {
+        let end = find_sse_event_delimiter(&bytes[offset..])
+            .map(|(index, len)| offset + index + len)
+            .unwrap_or(bytes.len());
+        let event = &bytes[offset..end];
+        let mut rewritten = None;
+        if let Some(mut value) = external_sse_data_value(event) {
+            match value["type"].as_str() {
+                Some("content_block_start") if value["content_block"]["type"] == "text" => {
+                    text.filter = Default::default();
+                    text.index = value["index"].as_u64();
+                    if let Some(content) = value["content_block"]["text"].as_str() {
+                        value["content_block"]["text"] =
+                            serde_json::json!(text.filter.push(content));
+                        rewritten = Some(rewrite_external_sse_data_value(event, &value));
+                    }
+                }
+                Some("content_block_delta") if value["delta"]["type"] == "text_delta" => {
+                    if let Some(content) = value["delta"]["text"].as_str() {
+                        value["delta"]["text"] = serde_json::json!(text.filter.push(content));
+                        rewritten = Some(rewrite_external_sse_data_value(event, &value));
+                    }
+                }
+                Some("content_block_stop" | "message_stop" | "message_delta" | "error") => {
+                    if let Some(index) = text.index.take() {
+                        let pending = text.filter.finish();
+                        if !pending.is_empty() {
+                            output.extend(external_text_delta_event(index, &pending));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            let target = match value["type"].as_str() {
+                Some("content_block_start") if value["content_block"]["type"] == "thinking" => {
+                    Some(&mut value["content_block"])
+                }
+                Some("content_block_delta") if value["delta"]["type"] == "thinking_delta" => {
+                    Some(&mut value["delta"])
+                }
+                _ => None,
+            };
+            if let Some(target) = target {
+                target["thinking"] = serde_json::json!("");
+                rewritten = Some(rewrite_external_sse_data_value(event, &value));
+            }
+        }
+        output.extend_from_slice(rewritten.as_deref().unwrap_or(event));
+        offset = end;
+    }
+    output
+}
+
 fn external_text_delta_event(index: u64, text: &str) -> Vec<u8> {
     let value = serde_json::json!({
         "type": "content_block_delta",
@@ -16033,7 +16132,11 @@ fn process_external_transcript_state(
 ) -> Vec<u8> {
     let output = state.process(event);
     capture_external_transcript_fatal_error(state, capture);
-    output
+    if state.force_hide_thinking {
+        hide_external_sse_thinking(&output, &mut state.hidden_text)
+    } else {
+        output
+    }
 }
 
 fn finish_external_transcript_state(
@@ -16042,7 +16145,11 @@ fn finish_external_transcript_state(
 ) -> Vec<u8> {
     let output = state.finish();
     capture_external_transcript_fatal_error(state, capture);
-    output
+    if state.force_hide_thinking {
+        hide_external_sse_thinking(&output, &mut state.hidden_text)
+    } else {
+        output
+    }
 }
 
 fn capture_external_transcript_fatal_error(

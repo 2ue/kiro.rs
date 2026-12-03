@@ -447,6 +447,7 @@ struct RequestUsageContext {
     /// 推理对客户端隐藏（`display` 为 `omitted`/`updates`，或请求没写 `display` 而模型的
     /// 官方默认是 `omitted`）：thinking 块只下发空文本与 signature。
     omit_thinking_display: bool,
+    force_hide_thinking: bool,
     /// 客户端带 `thinking-token-count-2026-05-13` beta：隐藏推理期间附带 `estimated_tokens`。
     report_thinking_token_estimates: bool,
     /// 是否清洗正文中复述的代理注入控制块；客户端自身使用同名标签时关闭。
@@ -984,6 +985,7 @@ struct ExternalFallbackContext {
     provider: Arc<KiroProvider>,
     manager: Arc<ExternalPoolManager>,
     config: ExternalPoolsConfig,
+    force_hide_thinking: bool,
     effective_raw_body: Bytes,
     effective_raw_probe: Arc<RawMessagesBodyProbe>,
     raw_body: Bytes,
@@ -1068,6 +1070,9 @@ struct CredentialErrorHint {
 #[derive(Debug, Clone)]
 struct RequestRuntimeConfig {
     extract_thinking: bool,
+    force_hide_thinking: bool,
+    reasoning_extraction_guard: crate::model::config::ReasoningExtractionGuard,
+    request_screening: crate::model::config::RequestScreeningConfig,
     prompt_cache_simulation_mode: PromptCacheSimulationMode,
     prompt_cache_target_read_ratio: f64,
     prompt_cache_token_scale: f64,
@@ -1161,6 +1166,9 @@ impl RequestRuntimeConfig {
     fn from_app_state(state: &AppState) -> Self {
         Self {
             extract_thinking: state.extract_thinking,
+            force_hide_thinking: state.force_hide_thinking,
+            reasoning_extraction_guard: state.reasoning_extraction_guard,
+            request_screening: state.request_screening.clone(),
             prompt_cache_simulation_mode: state.prompt_cache_simulation_mode,
             prompt_cache_target_read_ratio: state.prompt_cache_target_read_ratio,
             prompt_cache_token_scale: state.prompt_cache_token_scale,
@@ -1241,6 +1249,9 @@ impl RequestRuntimeConfig {
     ) -> Self {
         Self {
             extract_thinking: config.extract_thinking,
+            force_hide_thinking: config.force_hide_thinking,
+            reasoning_extraction_guard: config.reasoning_extraction_guard,
+            request_screening: config.request_screening.clone(),
             prompt_cache_simulation_mode,
             prompt_cache_target_read_ratio: if config.prompt_cache_target_read_ratio.is_finite() {
                 config.prompt_cache_target_read_ratio.clamp(0.0, 0.99)
@@ -2242,6 +2253,7 @@ fn raw_external_route_request_with_hints(
         cache_route_for_request_stream(cache_route.clone(), stream_hint.unwrap_or(false));
     let policy = &effective_cache_route.policy;
     ExternalRouteRequest {
+        force_hide_thinking: runtime_config.force_hide_thinking,
         effective_raw_body: raw_body.clone(),
         effective_raw_probe: Some(raw_probe),
         preparation_cache: Arc::new(ExternalRouteRequestPreparationCache::default()),
@@ -2334,6 +2346,7 @@ fn build_external_fallback_context(
         provider,
         manager,
         config,
+        force_hide_thinking: runtime_config.force_hide_thinking,
         effective_raw_body,
         effective_raw_probe,
         raw_body,
@@ -2884,6 +2897,7 @@ impl ExternalFallbackContext {
         local_attempts: Vec<KiroCredentialAttempt>,
     ) -> Result<ExternalRouteRequest, PayloadGuardError> {
         Ok(ExternalRouteRequest {
+            force_hide_thinking: self.force_hide_thinking,
             effective_raw_body: self.effective_raw_body.clone(),
             effective_raw_probe: Some(self.effective_raw_probe.clone()),
             preparation_cache: Arc::new(ExternalRouteRequestPreparationCache::default()),
@@ -6536,6 +6550,7 @@ fn prepare_usage_context(
         None,
         None,
         false,
+        state.force_hide_thinking,
     )
 }
 
@@ -6553,6 +6568,7 @@ fn prepare_usage_context_with_inference_attempt_budget(
     request_api_key_id: Option<String>,
     top_level_cache_ttl: Option<super::cache::CacheWriteTtl>,
     report_thinking_token_estimates: bool,
+    force_hide_thinking: bool,
 ) -> RequestUsageContext {
     let policy = cache_route.policy;
     let simulation_mode = prompt_cache_simulation_mode_for_policy(&policy);
@@ -6724,12 +6740,14 @@ fn prepare_usage_context_with_inference_attempt_budget(
         stop_sequences: super::stop_sequence::normalize_stop_sequences(
             payload.stop_sequences.as_deref(),
         ),
-        omit_thinking_display: request_hides_reasoning(
-            payload,
-            model_resolution
-                .as_ref()
-                .and_then(|resolution| resolution.upstream_model.as_deref()),
-        ),
+        force_hide_thinking,
+        omit_thinking_display: force_hide_thinking
+            || request_hides_reasoning(
+                payload,
+                model_resolution
+                    .as_ref()
+                    .and_then(|resolution| resolution.upstream_model.as_deref()),
+            ),
         report_thinking_token_estimates,
         strip_injected_control_blocks: !super::control_block_cleaner::request_mentions_control_tags(
             payload,
@@ -8401,9 +8419,10 @@ fn should_extract_unsigned_thinking(
     runtime_config: &RequestRuntimeConfig,
     thinking_enabled: bool,
 ) -> bool {
-    runtime_config.extract_thinking
-        && thinking_enabled
-        && runtime_config.compat_profile.allows_unsigned_thinking()
+    runtime_config.force_hide_thinking
+        || (runtime_config.extract_thinking
+            && thinking_enabled
+            && runtime_config.compat_profile.allows_unsigned_thinking())
 }
 
 /// Forced model mapping, before anything is sent: a compaction block from the client replaces the
@@ -9312,6 +9331,7 @@ async fn post_messages_inner(
             request_api_key_id.clone(),
             top_level_cache_ttl,
             request_reports_thinking_token_estimates(&headers),
+            runtime_config.force_hide_thinking,
         );
         let request_id = usage_context.request_id.clone();
         let error_id = usage_context.error_id.clone();
@@ -9634,6 +9654,7 @@ async fn post_messages_inner(
         request_api_key_id,
         top_level_cache_ttl,
         request_reports_thinking_token_estimates(&headers),
+        runtime_config.force_hide_thinking,
     );
     usage_context.request_capture = request_capture;
     if let Some(report) = payload_guard_report.clone() {
@@ -9693,8 +9714,8 @@ async fn post_messages_inner(
                 .unwrap_or(&payload.model),
             input_tokens,
             usage_context.context_window_tokens,
-            thinking_enabled,
-            extract_xml_thinking,
+            thinking_enabled || runtime_config.force_hide_thinking,
+            extract_xml_thinking || runtime_config.force_hide_thinking,
             runtime_config.body_conversion.synthetic_thinking_signatures
                 && runtime_config.compat_profile.allows_unsigned_thinking(),
             tool_name_map,
@@ -10331,6 +10352,7 @@ impl StreamContextTemplate {
         ctx.set_code_execution(self.code_execution.clone());
         ctx.set_synthetic_thinking_signatures(self.synthetic_thinking_signatures);
         ctx.set_stop_sequences(credential_usage.request.stop_sequences.clone());
+        ctx.set_force_hide_thinking(credential_usage.request.force_hide_thinking);
         ctx.set_omit_thinking_display(
             credential_usage.request.omit_thinking_display,
             credential_usage.request.report_thinking_token_estimates,
@@ -16392,7 +16414,9 @@ async fn handle_non_stream_request(
     // 正文里复述的 Hash 映射工具名还原为原名，下游不应看到代理内部名称。
     super::tool_name_restore::restore_tool_names_in_content(&tool_name_map, &mut content);
 
-    if credential_usage.request.omit_thinking_display {
+    if credential_usage.request.force_hide_thinking {
+        super::thinking_display::force_hide_thinking_in_content(&mut content);
+    } else if credential_usage.request.omit_thinking_display {
         super::thinking_display::omit_thinking_text_in_content(&mut content);
     }
     // After hiding the reasoning, so a progress update (`display: "updates"`) keeps its text.

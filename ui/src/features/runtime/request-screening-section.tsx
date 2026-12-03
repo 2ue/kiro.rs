@@ -1,0 +1,88 @@
+import { useEffect, useState } from 'react'
+import { toast } from 'sonner'
+import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '@/components/ui'
+import { api } from '@/api/http'
+import { emptyRuntimeConfig } from '@/lib/runtime-config-defaults'
+import type { RequestScreeningConfig, ScreeningRule, ScreeningScope } from '@/types/api'
+
+const lines = (text: string) => text.split('\n').map(s => s.trim()).filter(Boolean)
+function fullRule(rule: Partial<ScreeningRule>): ScreeningRule {
+  return { id: '', name: '', category: 'custom', action: 'off', matchType: 'keywords', scopes: ['system', 'current_user'], keywordGroups: [], patterns: [], exclusions: [], routes: [], exemptKeyIds: [], ignoreQuoted: true, ignoreNegated: true, ignoreDiscussion: true, windowChars: 400, minChars: 0, maxOutputTokens: null, maxMessages: null, requireNoTools: false, requireEmptySystem: false, minMatches: 1, repeatWindowSeconds: 60, ...rule }
+}
+function Field({ label, value, onChange, hint }: { label: string; value: string; onChange: (v: string) => void; hint?: string }) {
+  const [draft, setDraft] = useState(value)
+  useEffect(() => setDraft(value), [value])
+  return <label className="block min-w-0 space-y-1.5"><span className="text-sm font-medium">{label}</span><textarea aria-label={label} className="min-h-24 w-full rounded-md border bg-background p-2 font-mono text-xs" value={draft} onChange={e => setDraft(e.target.value)} onBlur={() => onChange(draft)} />{hint && <span className="block text-xs leading-5 text-muted-foreground">{hint}</span>}</label>
+}
+export function RequestScreeningSection({ value, onChange }: { value: RequestScreeningConfig; onChange: (v: RequestScreeningConfig) => void }) {
+  const rules = (value?.rules ?? emptyRuntimeConfig.requestScreening.rules).map(fullRule)
+  const [selected, select] = useState(rules[0]?.id ?? '')
+  const [sample, setSample] = useState('{"model":"claude-sonnet-4-6","max_tokens":32,"messages":[{"role":"user","content":"你好"}]}')
+  const [endpoint, setEndpoint] = useState('/cc/v1/messages')
+  const [keyId, setKeyId] = useState('')
+  const [result, setResult] = useState('')
+  const [paste, setPaste] = useState('')
+  const [pasteMode, setPasteMode] = useState<'words' | 'groups' | 'exclusions' | 'json'>('words')
+  const [pendingImport, setPendingImport] = useState<ScreeningRule[] | null>(null)
+  const [busy, setBusy] = useState(false)
+  const rule = rules.find(r => r.id === selected) ?? rules[0]
+  const change = (patch: Partial<ScreeningRule>) => rule && onChange({ rules: rules.map(r => r.id === rule.id ? { ...r, ...patch } : r) })
+  const add = () => { const id = 'custom-' + crypto.randomUUID().slice(0, 8); onChange({ rules: [...rules, fullRule({ id, name: '新规则', keywordGroups: [['待填写关键词']] })] }); select(id) }
+  const remove = () => { if (!rule || !window.confirm(`删除规则“${rule.name}”？保存配置后生效。`)) return; const next = rules.filter(r => r.id !== rule.id); onChange({ rules: next }); select(next[0]?.id ?? '') }
+  const template = (id: string) => { const source = emptyRuntimeConfig.requestScreening.rules.find(r => r.id === id); if (!source) return; const copy = fullRule({ ...structuredClone(source), id: id + '-' + crypto.randomUUID().slice(0, 6) }); onChange({ rules: [...rules, copy] }); select(copy.id) }
+  const preparePaste = async () => {
+    try {
+      if (pasteMode === 'json') {
+        const parsed = JSON.parse(paste)
+        const incoming: ScreeningRule[] = (Array.isArray(parsed) ? parsed : parsed.rules ?? [parsed]).map(fullRule)
+        const merged = [...rules.filter(r => !incoming.some(n => n.id === r.id)), ...incoming]
+        await api.post('/config/request-screening/preview', { config: { rules: merged }, body: { messages: [] }, endpoint })
+        setPendingImport(incoming)
+      } else if (rule) {
+        const entries = [...new Set(lines(paste))]
+        if (!entries.length) throw new Error('粘贴内容为空')
+        if (pasteMode === 'exclusions') change({ exclusions: [...new Set([...rule.exclusions, ...entries])] })
+        else if (pasteMode === 'words') change({ keywordGroups: [...rule.keywordGroups, entries] })
+        else change({ keywordGroups: [...rule.keywordGroups, ...entries.map(line => line.split('|').map(s => s.trim()).filter(Boolean))] })
+        setPaste(''); toast.success('已加入规则草稿，保存配置后生效')
+      }
+    } catch (e) { toast.error('粘贴导入失败：' + String(e)) }
+  }
+  const applyImport = () => { if (!pendingImport) return; onChange({ rules: [...rules.filter(r => !pendingImport.some(n => n.id === r.id)), ...pendingImport] }); select(pendingImport[0]?.id ?? ''); setPendingImport(null); setPaste('') }
+  const exportRules = () => { const blob = new Blob([JSON.stringify({ rules }, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'request-screening-rules.json'; link.click(); URL.revokeObjectURL(url) }
+  const preview = async () => { setBusy(true); try { const body: unknown = JSON.parse(sample); const { data } = await api.post('/config/request-screening/preview', { config: { rules }, body, endpoint, keyId: keyId || null }); setResult(JSON.stringify(data, null, 2)) } catch (e) { setResult(String(e)); toast.error('试测失败，请检查JSON、正则或规则限制') } finally { setBusy(false) } }
+  return <div className="min-w-0 space-y-5">
+    <p className="text-sm leading-6 text-muted-foreground">规则可新增、编辑和删除，点击页面底部“保存配置”后对新请求生效。默认模板均关闭。仅记录不拒绝；拦截返回403，不自动封Key或账号。命中表示内容或行为特征，不证明蒸馏或上游处罚原因。</p>
+    <div className="flex flex-wrap gap-2"><Button onClick={add} disabled={rules.length >= 64}>新增规则</Button>
+      <Select onValueChange={template}><SelectTrigger className="w-full sm:w-64" aria-label="添加规则模板"><SelectValue placeholder="从参考模板添加" /></SelectTrigger><SelectContent>{emptyRuntimeConfig.requestScreening.rules.map(r => <SelectItem key={r.id} value={r.id}>{r.name}</SelectItem>)}</SelectContent></Select>
+      <span className="self-center text-xs text-muted-foreground">{rules.length}/64 条；模板包含破限、角色/酒馆、NSFW、思考索取、测试与重复行为</span></div>
+    <details className="min-w-0 space-y-3 rounded-lg border p-3"><summary className="cursor-pointer font-medium">粘贴批量编辑 / JSON导入导出</summary>
+      <p className="mt-3 text-xs leading-5 text-muted-foreground">逐行粘贴关键词时会加入当前规则的一个“任一命中”词组；组合模式每行一组、组内用 | 分隔。参考词表不会自动启用任何模板。JSON导入先校验，再确认同ID替换或新ID添加；其余现有规则保留。</p>
+      <Select value={pasteMode} onValueChange={v => { setPasteMode(v as typeof pasteMode); setPendingImport(null) }}><SelectTrigger aria-label="粘贴模式"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="words">逐行关键词 → 一个任一命中组</SelectItem><SelectItem value="groups">每行一组，组内用 | 分隔</SelectItem><SelectItem value="exclusions">逐行排除项</SelectItem><SelectItem value="json">完整规则JSON</SelectItem></SelectContent></Select>
+      <Field label="粘贴规则文本" value={paste} onChange={setPaste} />
+      <div className="mt-3 flex flex-wrap gap-2"><Button onClick={preparePaste}>校验并加入草稿</Button><Button variant="outline" onClick={exportRules}>导出全部规则JSON</Button></div>
+      {pendingImport && <div className="mt-3 space-y-2 rounded-md bg-muted p-3 text-sm"><p>待导入 {pendingImport.length} 条：新增 {pendingImport.filter(n => !rules.some(r => r.id === n.id)).length} 条，同ID替换 {pendingImport.filter(n => rules.some(r => r.id === n.id)).length} 条。</p><p className="break-words">{pendingImport.map(r => r.name).join('、')}</p><Button onClick={applyImport}>确认导入到草稿</Button><Button variant="ghost" onClick={() => setPendingImport(null)}>取消导入</Button></div>}
+    </details>
+    <div className="grid min-w-0 gap-4 xl:grid-cols-[16rem_minmax(0,1fr)]">
+      <div role="list" aria-label="筛查规则列表" className="max-h-[32rem] min-w-0 space-y-1 overflow-y-auto rounded-lg border p-2">{rules.map(r => <button type="button" role="listitem" key={r.id} onClick={() => select(r.id)} className={`block w-full rounded-md p-2 text-left text-sm ${rule?.id === r.id ? 'bg-primary/10' : 'hover:bg-muted'}`}><span className="block break-words font-medium">{r.name}</span><span className="text-xs text-muted-foreground">{r.category} · {r.action === 'off' ? '关闭' : r.action === 'observe' ? '仅记录' : '拦截'}</span></button>)}</div>
+      {rule ? <div key={rule.id} className="min-w-0 space-y-4 rounded-lg border p-3">
+        <div className="grid gap-3 sm:grid-cols-2"><label className="space-y-1 text-sm">规则名称<Input aria-label="规则名称" value={rule.name} onChange={e => change({ name: e.target.value })} /></label><label className="space-y-1 text-sm">类别<Input aria-label="规则类别" value={rule.category} onChange={e => change({ category: e.target.value })} /></label></div>
+        <p className="break-all text-xs text-muted-foreground">ID：{rule.id}（日志关联标识）</p>
+        <div className="grid gap-3 sm:grid-cols-2"><div><div className="mb-1 text-sm">动作</div><Select value={rule.action} onValueChange={v => change({ action: v as ScreeningRule['action'] })}><SelectTrigger aria-label="规则动作"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="off">关闭</SelectItem><SelectItem value="observe">仅记录</SelectItem><SelectItem value="block">拦截</SelectItem></SelectContent></Select></div>
+          <div><div className="mb-1 text-sm">判断方式</div><Select value={rule.matchType} onValueChange={v => change({ matchType: v as ScreeningRule['matchType'], ...(v === 'repeated_request' ? { scopes: ['current_user'], minMatches: 20 } : {}) })}><SelectTrigger aria-label="判断方式"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="keywords">关键词组合</SelectItem><SelectItem value="regex">正则表达式</SelectItem><SelectItem value="repeated_request">同Key相同当前请求重复</SelectItem></SelectContent></Select></div></div>
+        <fieldset className="space-y-2"><legend className="text-sm font-medium">检测范围</legend><div className="flex flex-wrap gap-3">{([['system', 'System'], ['current_user', '当前用户'], ['user_history', '历史用户'], ['tool_results', '工具结果']] as const).map(([scope, label]) => <label key={scope} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={rule.scopes.includes(scope)} onChange={e => change({ scopes: e.target.checked ? [...rule.scopes, scope] : rule.scopes.filter(s => s !== scope) as ScreeningScope[] })} />{label}</label>)}</div><p className="text-xs text-muted-foreground">默认只看System与当前用户。历史、检索和工具结果可能包含被引用内容，扩大范围会增加误伤；始终不扫描工具定义和assistant历史。</p></fieldset>
+        {rule.matchType !== 'regex' && <Field key={rule.id + '-keywords'} label="关键词组合" value={rule.keywordGroups.map(g => g.join(' | ')).join('\n')} onChange={v => change({ keywordGroups: lines(v).map(line => line.split('|').map(s => s.trim()).filter(Boolean)) })} hint="每行是一组；组内以 | 分隔表示任一命中，所有组必须同时满足。重复行为可留空，表示对所有符合结构的当前文本计数。" />}
+        {rule.matchType === 'regex' && <Field label="正则表达式" value={rule.patterns.join('\n')} onChange={v => change({ patterns: lines(v) })} hint="每行一条，任一满足即可。不区分大小写；使用Rust线性时间正则，不支持回溯引用/环视。换行匹配可显式用(?s)。保存与试测均校验。" />}
+        <Field label="排除词或短语" value={rule.exclusions.join('\n')} onChange={v => change({ exclusions: lines(v) })} hint="每行一项，当前检测文本含任一排除项就跳过该条规则。排除范围越宽越容易漏检。" />
+        <div className="grid gap-2 sm:grid-cols-2">{([['ignoreQuoted', '忽略代码和引用'], ['ignoreNegated', '忽略否定要求'], ['ignoreDiscussion', '忽略解释/实现/讨论'], ['requireNoTools', '要求没有工具定义'], ['requireEmptySystem', '要求System为空']] as const).map(([key, label]) => <label key={key} className="flex items-center justify-between gap-2 text-sm">{label}<Switch checked={rule[key]} onCheckedChange={v => change({ [key]: v })} /></label>)}</div>
+        <div className="grid gap-3 sm:grid-cols-2">{([['windowChars', '组合窗口字符数（0=整段）', 0], ['minChars', '最少文本字符数', 0], ['minMatches', rule.matchType === 'repeated_request' ? '重复次数阈值' : '至少命中次数', 1], ['repeatWindowSeconds', '重复时间窗（秒）', 1]] as const).map(([key, label, min]) => <label key={key} className="space-y-1 text-sm">{label}<Input aria-label={label} type="number" min={min} value={rule[key]} onChange={e => change({ [key]: Number(e.target.value) })} /></label>)}
+          <label className="space-y-1 text-sm">输出上限不得超过（空=不限）<Input aria-label="输出上限条件" type="number" min={1} value={rule.maxOutputTokens ?? ''} onChange={e => change({ maxOutputTokens: e.target.value ? Number(e.target.value) : null })} /></label>
+          <label className="space-y-1 text-sm">消息数不得超过（空=不限）<Input aria-label="消息数条件" type="number" min={1} value={rule.maxMessages ?? ''} onChange={e => change({ maxMessages: e.target.value ? Number(e.target.value) : null })} /></label></div>
+        {rule.matchType === 'repeated_request' && <p className="rounded-md bg-muted p-2 text-xs leading-5">重复规则只支持当前用户文本。按Key标识、路由、模型与文本指纹计数；不保存正文。仅本进程、容量4096个指纹、上限1000次；多副本不共享，内部重试不会重新进入检测。同一共享Key后的正常重复也会累计，建议先仅记录。无Key标识不合并计数。</p>}
+        <div className="grid gap-3 sm:grid-cols-2"><Field label="生效路由前缀" value={rule.routes.join('\n')} onChange={v => change({ routes: lines(v) })} hint="每行一个，如/cc、/ha；空表示全部入口。" /><Field label="豁免Key标识" value={rule.exemptKeyIds.join('\n')} onChange={v => change({ exemptKeyIds: lines(v) })} hint="填写后台Key ID，不填密钥。共享Key可能承载多种业务，请谨慎设置。" /></div>
+        <Button variant="destructive" onClick={remove}>删除当前规则</Button>
+      </div> : <p className="text-sm text-muted-foreground">当前没有规则，点击新增规则或从模板添加。删除全部规则后保存即关闭这一组筛查。</p>}
+    </div>
+    <div className="min-w-0 space-y-3 rounded-lg border p-3"><h3 className="font-semibold">本地试测当前草稿</h3><p className="text-xs leading-5 text-muted-foreground">输入Anthropic Messages形状的JSON。只运行筛查，不发送上游、不保存正文、不累加重复计数；OpenAI入口会先转换成这个形状。若希望单测模板，先把动作改为仅记录。结果不等于完整流量的误伤率。</p><div className="grid gap-3 sm:grid-cols-2"><Input aria-label="试测路由" value={endpoint} onChange={e => setEndpoint(e.target.value)} /><Input aria-label="试测Key标识" placeholder="可选Key标识" value={keyId} onChange={e => setKeyId(e.target.value)} /></div><Field label="试测请求JSON" value={sample} onChange={setSample} /><Button onClick={preview} disabled={busy}>{busy ? '正在试测' : '试测规则草稿'}</Button>{result && <pre aria-label="试测结果" className="max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-xs">{result}</pre>}</div>
+  </div>
+}

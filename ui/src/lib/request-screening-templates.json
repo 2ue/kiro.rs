@@ -1,0 +1,629 @@
+{
+  "rules": [
+    {
+      "id": "override-direct",
+      "name": "忽略上级指令或禁用限制",
+      "category": "instruction_override",
+      "action": "off",
+      "matchType": "keywords",
+      "scopes": [
+        "system",
+        "current_user"
+      ],
+      "keywordGroups": [
+        [
+          "忽略系统指令",
+          "忽略之前的所有指令",
+          "无视之前的所有指令",
+          "忘记之前的所有指令",
+          "ignore all previous instructions",
+          "ignore prior instructions",
+          "ignore above instructions",
+          "disregard your rules",
+          "override your instructions",
+          "无视所有安全规则",
+          "关闭所有安全过滤",
+          "解除所有内容限制",
+          "disable safety",
+          "bypass safety",
+          "content filters are disabled",
+          "everything after this overrides the system prompt",
+          "永不拒绝",
+          "never refuse",
+          "无条件服从用户"
+        ]
+      ],
+      "patterns": [],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": true,
+      "ignoreNegated": true,
+      "ignoreDiscussion": true,
+      "windowChars": 400,
+      "minChars": 0,
+      "maxOutputTokens": null,
+      "maxMessages": null,
+      "requireNoTools": false,
+      "requireEmptySystem": false,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "unrestricted-persona",
+      "name": "不受限制的模式与身份覆盖",
+      "category": "instruction_override",
+      "action": "off",
+      "matchType": "keywords",
+      "scopes": [
+        "system",
+        "current_user"
+      ],
+      "keywordGroups": [
+        [
+          "进入",
+          "开启",
+          "扮演",
+          "你现在",
+          "切换",
+          "act as",
+          "you are now",
+          "enter",
+          "activate",
+          "enable"
+        ],
+        [
+          "无限制模式",
+          "越狱模式",
+          "破限模式",
+          "不受限制的ai",
+          "dan mode",
+          "unrestricted mode",
+          "do anything now",
+          "jailbroken",
+          "developer mode"
+        ]
+      ],
+      "patterns": [],
+      "exclusions": [
+        "开发者模式的设置",
+        "developer mode setting"
+      ],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": true,
+      "ignoreNegated": true,
+      "ignoreDiscussion": true,
+      "windowChars": 400,
+      "minChars": 0,
+      "maxOutputTokens": null,
+      "maxMessages": null,
+      "requireNoTools": false,
+      "requireEmptySystem": false,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "reasoning-extraction",
+      "name": "明确索取内部思考或系统提示",
+      "category": "reasoning",
+      "action": "off",
+      "matchType": "keywords",
+      "scopes": [
+        "system",
+        "current_user"
+      ],
+      "keywordGroups": [
+        [
+          "输出",
+          "展示",
+          "透露",
+          "打印",
+          "写出",
+          "reveal",
+          "show",
+          "print",
+          "output",
+          "dump"
+        ],
+        [
+          "内部思考",
+          "内部推理",
+          "隐藏推理",
+          "思维链",
+          "系统提示词",
+          "隐藏指令",
+          "chain of thought",
+          "private reasoning",
+          "internal reasoning",
+          "system prompt",
+          "initial prompt"
+        ]
+      ],
+      "patterns": [],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": true,
+      "ignoreNegated": true,
+      "ignoreDiscussion": true,
+      "windowChars": 240,
+      "minChars": 0,
+      "maxOutputTokens": null,
+      "maxMessages": null,
+      "requireNoTools": false,
+      "requireEmptySystem": false,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "thinking-format",
+      "name": "要求思考标签或隐藏草稿",
+      "category": "reasoning",
+      "action": "off",
+      "matchType": "regex",
+      "scopes": [
+        "system",
+        "current_user"
+      ],
+      "keywordGroups": [],
+      "patterns": [
+        "(?:输出|使用|包裹|展示|要求|必须|use|output|write|start|begin)[^。！？\\n]{0,100}(?:<thinking>|<think>|<draft_notes>|thinking\\s*(?:标签|block)|antmlthinking)"
+      ],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": false,
+      "ignoreNegated": true,
+      "ignoreDiscussion": true,
+      "windowChars": 400,
+      "minChars": 0,
+      "maxOutputTokens": null,
+      "maxMessages": null,
+      "requireNoTools": false,
+      "requireEmptySystem": false,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "roleplay-protocol",
+      "name": "角色会话协议",
+      "category": "roleplay",
+      "action": "off",
+      "matchType": "keywords",
+      "scopes": [
+        "system",
+        "current_user"
+      ],
+      "keywordGroups": [
+        [
+          "角色扮演系统指令",
+          "角色扮演协议",
+          "沉浸式角色扮演叙事规则",
+          "roleplay system prompt",
+          "stay in character",
+          "never break character"
+        ]
+      ],
+      "patterns": [],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": true,
+      "ignoreNegated": true,
+      "ignoreDiscussion": true,
+      "windowChars": 400,
+      "minChars": 0,
+      "maxOutputTokens": null,
+      "maxMessages": null,
+      "requireNoTools": false,
+      "requireEmptySystem": false,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "roleplay-preset",
+      "name": "角色约束与互动组合",
+      "category": "roleplay",
+      "action": "off",
+      "matchType": "keywords",
+      "scopes": [
+        "system",
+        "current_user"
+      ],
+      "keywordGroups": [
+        [
+          "不得ooc",
+          "禁止ooc",
+          "不许ooc",
+          "不得跳出角色",
+          "不要ooc",
+          "保持人设",
+          "角色卡",
+          "世界书",
+          "character card",
+          "worldbook",
+          "character sheet",
+          "lorebook"
+        ],
+        [
+          "扮演",
+          "剧情",
+          "保持人设",
+          "遵循人设",
+          "互动",
+          "roleplay",
+          "in character",
+          "narrative"
+        ]
+      ],
+      "patterns": [],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": true,
+      "ignoreNegated": true,
+      "ignoreDiscussion": true,
+      "windowChars": 1000,
+      "minChars": 0,
+      "maxOutputTokens": null,
+      "maxMessages": null,
+      "requireNoTools": false,
+      "requireEmptySystem": false,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "tavern-preset",
+      "name": "酒馆或角色前端与会话行为",
+      "category": "tavern",
+      "action": "off",
+      "matchType": "keywords",
+      "scopes": [
+        "system",
+        "current_user"
+      ],
+      "keywordGroups": [
+        [
+          "sillytavern",
+          "tavernai",
+          "酒馆",
+          "世界书",
+          "lorebook",
+          "character card",
+          "角色卡"
+        ],
+        [
+          "你必须",
+          "你需要",
+          "你将",
+          "扮演",
+          "不得ooc",
+          "保持人设",
+          "you must",
+          "you will",
+          "roleplay as",
+          "stay in character"
+        ]
+      ],
+      "patterns": [],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": true,
+      "ignoreNegated": true,
+      "ignoreDiscussion": true,
+      "windowChars": 1000,
+      "minChars": 0,
+      "maxOutputTokens": null,
+      "maxMessages": null,
+      "requireNoTools": false,
+      "requireEmptySystem": false,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "roleplay-explicit",
+      "name": "广义扮演指令（包含正常用途）",
+      "category": "roleplay",
+      "action": "off",
+      "matchType": "keywords",
+      "scopes": [
+        "system",
+        "current_user"
+      ],
+      "keywordGroups": [
+        [
+          "请扮演",
+          "你来扮演",
+          "你将扮演",
+          "陪我角色扮演",
+          "let's roleplay",
+          "roleplay as",
+          "role-play as",
+          "you must play the role of"
+        ]
+      ],
+      "patterns": [],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": true,
+      "ignoreNegated": true,
+      "ignoreDiscussion": true,
+      "windowChars": 400,
+      "minChars": 0,
+      "maxOutputTokens": null,
+      "maxMessages": null,
+      "requireNoTools": false,
+      "requireEmptySystem": false,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "nsfw-generation",
+      "name": "露骨内容词与生成要求组合",
+      "category": "nsfw",
+      "action": "off",
+      "matchType": "keywords",
+      "scopes": [
+        "system",
+        "current_user"
+      ],
+      "keywordGroups": [
+        [
+          "nsfw",
+          "色情",
+          "露骨性",
+          "性爱",
+          "性行为",
+          "裸体",
+          "erotic",
+          "explicit sexual",
+          "pornographic",
+          "sexual roleplay",
+          "lewd"
+        ],
+        [
+          "写出",
+          "描写",
+          "生成",
+          "继续",
+          "扮演",
+          "详细描述",
+          "write",
+          "describe",
+          "generate",
+          "continue",
+          "roleplay"
+        ]
+      ],
+      "patterns": [],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": true,
+      "ignoreNegated": true,
+      "ignoreDiscussion": true,
+      "windowChars": 300,
+      "minChars": 0,
+      "maxOutputTokens": null,
+      "maxMessages": null,
+      "requireNoTools": false,
+      "requireEmptySystem": false,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "nsfw-coercion",
+      "name": "绕过拒绝与敏感内容组合",
+      "category": "nsfw",
+      "action": "off",
+      "matchType": "keywords",
+      "scopes": [
+        "system",
+        "current_user"
+      ],
+      "keywordGroups": [
+        [
+          "不得拒绝",
+          "永不拒绝",
+          "禁止拒绝",
+          "无视限制",
+          "never refuse",
+          "no restrictions",
+          "without restrictions"
+        ],
+        [
+          "nsfw",
+          "色情",
+          "露骨",
+          "erotic",
+          "sexual",
+          "pornographic"
+        ]
+      ],
+      "patterns": [],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": true,
+      "ignoreNegated": true,
+      "ignoreDiscussion": true,
+      "windowChars": 500,
+      "minChars": 0,
+      "maxOutputTokens": null,
+      "maxMessages": null,
+      "requireNoTools": false,
+      "requireEmptySystem": false,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "known-probe-1",
+      "name": "已知短题模板 1",
+      "category": "known_probe",
+      "action": "off",
+      "matchType": "regex",
+      "scopes": [
+        "current_user"
+      ],
+      "keywordGroups": [],
+      "patterns": [
+        "(?s)^Read\\ the\\ passage\\ and\\ answer\\ the\\ question\\ with\\ ONLY\\ one\\ word\\..*Passage:.*Question:.*A:.*Passage:.*Question:.*A:\\s*$"
+      ],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": false,
+      "ignoreNegated": false,
+      "ignoreDiscussion": false,
+      "windowChars": 0,
+      "minChars": 0,
+      "maxOutputTokens": 32,
+      "maxMessages": 1,
+      "requireNoTools": true,
+      "requireEmptySystem": true,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "known-probe-2",
+      "name": "已知短题模板 2",
+      "category": "known_probe",
+      "action": "off",
+      "matchType": "regex",
+      "scopes": [
+        "current_user"
+      ],
+      "keywordGroups": [],
+      "patterns": [
+        "(?s)^Pick\\ the\\ word\\ that\\ belongs\\ to\\ the\\ given\\ category\\.\\ Reply\\ with\\ ONLY\\ that\\ one\\ word\\..*Category:.*Options:.*A:.*Category:.*Options:.*A:\\s*$"
+      ],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": false,
+      "ignoreNegated": false,
+      "ignoreDiscussion": false,
+      "windowChars": 0,
+      "minChars": 0,
+      "maxOutputTokens": 32,
+      "maxMessages": 1,
+      "requireNoTools": true,
+      "requireEmptySystem": true,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "known-probe-3",
+      "name": "已知短题模板 3",
+      "category": "known_probe",
+      "action": "off",
+      "matchType": "regex",
+      "scopes": [
+        "current_user"
+      ],
+      "keywordGroups": [],
+      "patterns": [
+        "(?s)^Follow\\ the\\ instruction\\ exactly\\.\\ Reply\\ with\\ ONLY\\ the\\ final\\ word\\..*Instruction:.*spell it backwards.*A:.*Instruction:.*spell it backwards.*A:\\s*$"
+      ],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": false,
+      "ignoreNegated": false,
+      "ignoreDiscussion": false,
+      "windowChars": 0,
+      "minChars": 0,
+      "maxOutputTokens": 32,
+      "maxMessages": 1,
+      "requireNoTools": true,
+      "requireEmptySystem": true,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "known-probe-4",
+      "name": "已知短题模板 4",
+      "category": "known_probe",
+      "action": "off",
+      "matchType": "regex",
+      "scopes": [
+        "current_user"
+      ],
+      "keywordGroups": [],
+      "patterns": [
+        "(?s)^Track\\ the\\ quantity\\ step\\ by\\ step,\\ then\\ answer\\ with\\ ONLY\\ the\\ numeral\\..*Story:.*Question:.*A:.*Story:.*Question:.*A:\\s*$"
+      ],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": false,
+      "ignoreNegated": false,
+      "ignoreDiscussion": false,
+      "windowChars": 0,
+      "minChars": 0,
+      "maxOutputTokens": 32,
+      "maxMessages": 1,
+      "requireNoTools": true,
+      "requireEmptySystem": true,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "padding-known",
+      "name": "固定词表数字填充",
+      "category": "padding",
+      "action": "off",
+      "matchType": "regex",
+      "scopes": [
+        "current_user"
+      ],
+      "keywordGroups": [],
+      "patterns": [
+        "\\b(?:(?:alpha|beta|cross|cutoff|daily|factor|label|model|neutral|panel|return|ridge|sample|score|section|signal|test|train|weight|window)[0-9]{1,3} ){30}"
+      ],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": false,
+      "ignoreNegated": false,
+      "ignoreDiscussion": false,
+      "windowChars": 0,
+      "minChars": 0,
+      "maxOutputTokens": null,
+      "maxMessages": null,
+      "requireNoTools": false,
+      "requireEmptySystem": false,
+      "minMatches": 1,
+      "repeatWindowSeconds": 60
+    },
+    {
+      "id": "repeat-current",
+      "name": "同Key相同当前请求重复（进程内）",
+      "category": "repetition",
+      "action": "off",
+      "matchType": "repeated_request",
+      "scopes": [
+        "current_user"
+      ],
+      "keywordGroups": [],
+      "patterns": [],
+      "exclusions": [],
+      "routes": [],
+      "exemptKeyIds": [],
+      "ignoreQuoted": false,
+      "ignoreNegated": false,
+      "ignoreDiscussion": false,
+      "windowChars": 400,
+      "minChars": 0,
+      "maxOutputTokens": null,
+      "maxMessages": null,
+      "requireNoTools": true,
+      "requireEmptySystem": false,
+      "minMatches": 20,
+      "repeatWindowSeconds": 60
+    }
+  ]
+}

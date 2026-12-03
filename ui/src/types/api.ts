@@ -2853,6 +2853,9 @@ export interface RuntimeConfig {
   modelMapping: ModelMappingConfig
   forcedModelMapping: ForcedModelMappingConfig
   extractThinking: boolean
+  forceHideThinking: boolean
+  reasoningExtractionGuard: { enabled: boolean; mode: 'explicit' | 'extended' }
+  requestScreening: RequestScreeningConfig
   exposeProxyWarnings: boolean
   auditLogRetentionEnabled: boolean
   auditLogRetentionDays: number
@@ -3612,3 +3615,16 @@ export interface SubscriptionModelListItem {
 export interface SubscriptionModelListsResponse {
   items: SubscriptionModelListItem[]
 }
+
+export type ScreeningAction = 'off' | 'observe' | 'block'
+export type ScreeningMatch = 'keywords' | 'regex' | 'repeated_request'
+export type ScreeningScope = 'system' | 'current_user' | 'user_history' | 'tool_results'
+export interface ScreeningRule {
+  id: string; name: string; category: string; action: ScreeningAction; matchType: ScreeningMatch
+  scopes: ScreeningScope[]; keywordGroups: string[][]; patterns: string[]; exclusions: string[]
+  routes: string[]; exemptKeyIds: string[]; ignoreQuoted: boolean; ignoreNegated: boolean
+  ignoreDiscussion: boolean; windowChars: number; minChars: number; maxOutputTokens: number | null
+  maxMessages: number | null; requireNoTools: boolean; requireEmptySystem: boolean
+  minMatches: number; repeatWindowSeconds: number
+}
+export interface RequestScreeningConfig { rules: ScreeningRule[] }

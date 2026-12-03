@@ -391,6 +391,76 @@ const THINK_XML_TAG: ThinkingXmlTag = ThinkingXmlTag {
 
 const THINKING_XML_TAGS: &[ThinkingXmlTag] = &[THINKING_XML_TAG, THINK_XML_TAG];
 
+#[derive(Default)]
+pub(crate) struct HiddenThinkingTextFilter {
+    buffer: String,
+    hidden: Option<ThinkingXmlTag>,
+    previous: Option<char>,
+    visible: bool,
+}
+
+impl HiddenThinkingTextFilter {
+    pub(crate) fn push(&mut self, text: &str) -> String {
+        if self.visible {
+            return text.to_string();
+        }
+        self.buffer.push_str(text);
+        self.drain(false)
+    }
+
+    pub(crate) fn finish(&mut self) -> String {
+        self.drain(true)
+    }
+
+    fn drain(&mut self, complete: bool) -> String {
+        if self.visible {
+            return std::mem::take(&mut self.buffer);
+        }
+        if self.hidden.is_none() {
+            let trimmed = self.buffer.trim_start();
+            if let Some(tag) = THINKING_XML_TAGS
+                .iter()
+                .find(|tag| trimmed.starts_with(tag.open))
+            {
+                let consumed = self.buffer.len() - trimmed.len() + tag.open.len();
+                self.hidden = Some(*tag);
+                self.buffer.drain(..consumed);
+            } else if !complete
+                && THINKING_XML_TAGS
+                    .iter()
+                    .any(|tag| tag.open.starts_with(trimmed))
+            {
+                // Leading whitespace has no delivered content and must not grow without bound.
+                if trimmed.is_empty() {
+                    self.buffer.clear();
+                }
+                return String::new();
+            } else {
+                self.visible = true;
+                return std::mem::take(&mut self.buffer);
+            }
+        }
+        let tag = self.hidden.expect("hidden tag selected");
+        if let Some((index, separator)) =
+            find_real_thinking_end_tag_for(&self.buffer, tag, self.previous, complete)
+        {
+            self.buffer.drain(..index + tag.close.len() + separator);
+            self.visible = true;
+            return std::mem::take(&mut self.buffer);
+        }
+        // Retain only enough context to recognize a split closing tag and quoted mentions.
+        let discard = find_char_boundary(&self.buffer, self.buffer.len().saturating_sub(128));
+        if discard > 0 {
+            self.previous = self.buffer[..discard].chars().next_back();
+            self.buffer.drain(..discard);
+        }
+        if complete {
+            self.buffer.clear();
+        }
+        String::new()
+    }
+}
+
 fn max_thinking_open_tag_len() -> usize {
     THINKING_XML_TAGS
         .iter()
@@ -1946,6 +2016,7 @@ pub struct StreamContext {
     /// 请求的 thinking 显示方式隐藏推理（`omitted`/`updates`，或模型默认 `omitted`）时，
     /// 去掉 thinking 文本、保留块结构与签名；带 token 计数 beta 时附带进度估算。
     omitted_thinking_filter: Option<super::thinking_display::OmittedThinkingFilter>,
+    forced_thinking_text_filter: Option<super::thinking_display::ForcedThinkingTextFilter>,
     /// 把正文中复述的 Hash 映射工具名还原为原名。
     tool_name_text_restorer: Option<super::tool_name_restore::ToolNameTextRestorer>,
     /// 清洗正文中复述的代理注入控制块（`<thinking_mode>` 等）。
@@ -2161,6 +2232,7 @@ impl StreamContext {
             response_tool_policy: ResponseToolPolicy::default(),
             stop_sequence_filter: None,
             omitted_thinking_filter: None,
+            forced_thinking_text_filter: None,
             tool_name_text_restorer,
             control_block_cleaner: None,
             identity_guard: None,
@@ -2216,6 +2288,10 @@ impl StreamContext {
     pub fn set_omit_thinking_display(&mut self, omit: bool, report_token_estimates: bool) {
         self.omitted_thinking_filter = omit
             .then(|| super::thinking_display::OmittedThinkingFilter::new(report_token_estimates));
+    }
+
+    pub fn set_force_hide_thinking(&mut self, enabled: bool) {
+        self.forced_thinking_text_filter = enabled.then(Default::default);
     }
 
     /// 启用正文控制块清洗；客户端自身使用同名标签时应关闭。
@@ -2279,6 +2355,10 @@ impl StreamContext {
         };
         let events = match self.tool_name_text_restorer.as_mut() {
             Some(restorer) => restorer.apply(events),
+            None => events,
+        };
+        let events = match self.forced_thinking_text_filter.as_mut() {
+            Some(filter) => filter.apply(events),
             None => events,
         };
         let events = match self.omitted_thinking_filter.as_mut() {

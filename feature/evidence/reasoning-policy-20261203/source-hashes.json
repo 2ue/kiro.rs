@@ -1,0 +1,56 @@
+{
+  "main": {
+    "baseCommit": "ed9e7b3b24349f46ea1258c079764062fbb71c49",
+    "files": {
+      "src/admin/service.rs": "4e65820c231142b0f64e73b944f5138916a091766811db5f2bd24a3787027779",
+      "src/admin/service_tests.rs": "6048e1ad8bfef90d915eeb2d5ab121bb7531556f884924b4f066a0a9cdee21fa",
+      "src/admin/types.rs": "56eeebf03dfa78c7bd07734c406336766c6bc73f7076a35d5653d280e623b5c4",
+      "src/anthropic/handlers.rs": "206c50e1ac52203cc74381393fecd4ab68b7da33ea60d3415bd66da2b0867bd0",
+      "src/anthropic/handlers/request_entry.rs": "6bc0276cfbdb625eff8084e99646b8e711ef3de171034f065cc96a2e13adce7e",
+      "src/anthropic/handlers/tests.rs": "1eacafb8e9ac9e401bc837028363a55d288327482d0f1712caa0418667f50027",
+      "src/anthropic/middleware.rs": "9fbf3619c4aa523477d8769d4a7d2cccbfc89a34abcb2746abf7ef72d3ca7778",
+      "src/anthropic/mod.rs": "98d0e6e5a193e3a29891b33cfd28e34f6637590b44b811dc20338a9f1c13986a",
+      "src/anthropic/request_admission.rs": "2d8fc7121edf5e07d2885580c577b18e3d41d00a9e2a17b9297e489f88b0e783",
+      "src/anthropic/router.rs": "67f0e343c9d01cfb0fa931dfb9c9280e8bb58620429380990a0fa3c869e00730",
+      "src/anthropic/stream.rs": "39c599b9aed100a2b167656b27885348c6d8a274d5f0d2c5d6bac5b1926e4ef3",
+      "src/anthropic/thinking_display.rs": "5f0078ad4a549582ac3be8452afd49b0bf1cef72dee3315dbde3dbc797185f2b",
+      "src/external_pool.rs": "897c59027d153e564fefb3ccd530ad71de7460463ff3a104ea993f78762643be",
+      "src/external_pool/tests.rs": "e6b9a14ab56ccdfc8e5d87a3e1db78713a0eebce308fd12c11ca3116467aa9a4",
+      "src/model/config.rs": "f1e234c9a327037265eedf7d3ce6ae12a2c1b26b40c18835ed8cac082eb75203",
+      "src/model/mod.rs": "feaf79dcbf9f34798b718647905366af2d7e8691b61a73e41e2297bb11169709",
+      "ui/src/features/audit/audit-detail.tsx": "35d2fcf228ce48b220cd2e2869fe32da093a33f6c882e2706958b37af66a38bf",
+      "ui/src/features/runtime/runtime-page.tsx": "5613bd0ce4393f9f4aea0c45c68bb4b5028a59116812b41e859cab322a73506a",
+      "ui/src/lib/runtime-config-defaults.ts": "cbb42cff05ec7396eb0defa28244970dbd0f985b63bcd6e3e47a351f35899380",
+      "ui/src/types/api.ts": "63c2e51337e05e8dd9fefbb7ef6cf0fe9104ffd585065f28578be3560de52c24",
+      "src/model/reasoning_guard.rs": "fc596548af37c57e924bd57bb79701a567a2eb8d8d463b6eff93c17c6318b7ea",
+      "src/anthropic/reasoning_guard.rs": "5f11a2db4963fe1893308d1cd0f10fefa6af6c5d4641bbb429f469ef5ada75c7"
+    }
+  },
+  "forced-main": {
+    "baseCommit": "d20a4195df77bd271ce57ac929fb4e50c4bbfe58",
+    "files": {
+      "src/admin/service.rs": "4136b8cf50d3ad0ee7a4a139f8c8ddd3a24c0a3bdaa8b84530e666bdf2d181dd",
+      "src/admin/service_tests.rs": "6048e1ad8bfef90d915eeb2d5ab121bb7531556f884924b4f066a0a9cdee21fa",
+      "src/admin/types.rs": "d35db75b8152e921a6df6c884acaab30409015f23dbc0962977e1ce2852afb09",
+      "src/anthropic/handlers.rs": "5822f7e7a1e38118ec964602358a2b1e6620257e343efa09c7f49e1fb2f3428b",
+      "src/anthropic/handlers/request_entry.rs": "5162f848dddee8c23a9c9eb00f9e88d0533589a6b43cd4909235ca970d528284",
+      "src/anthropic/handlers/tests.rs": "5f19ce7a7cf893ede381dfb91368cecdcc9515f08cbc62195a363e61bbae954d",
+      "src/anthropic/middleware.rs": "9fbf3619c4aa523477d8769d4a7d2cccbfc89a34abcb2746abf7ef72d3ca7778",
+      "src/anthropic/mod.rs": "8a2c198709f32a889da7848045e87a524a9a22e98577522750be8c8924aed537",
+      "src/anthropic/request_admission.rs": "2d8fc7121edf5e07d2885580c577b18e3d41d00a9e2a17b9297e489f88b0e783",
+      "src/anthropic/router.rs": "67f0e343c9d01cfb0fa931dfb9c9280e8bb58620429380990a0fa3c869e00730",
+      "src/anthropic/stream.rs": "2c60d4de62c8d06b11d1c4893edc4405c9fcc4de5035bb0ee351d69e16bc3b70",
+      "src/anthropic/thinking_display.rs": "5f0078ad4a549582ac3be8452afd49b0bf1cef72dee3315dbde3dbc797185f2b",
+      "src/external_pool.rs": "897c59027d153e564fefb3ccd530ad71de7460463ff3a104ea993f78762643be",
+      "src/external_pool/tests.rs": "473c65e2be4cbab720e5284c3fae327d20ef50ef4c5ea6fbce3cb0004413492f",
+      "src/model/config.rs": "f20374c6bb239ec6cc83c9fd728eca15cf9a088290e1aa959104d86fa0003799",
+      "src/model/mod.rs": "4cce853e773612189d47ee0188b9c9cf9054d532e4316282165350818aac45c9",
+      "ui/src/features/audit/audit-detail.tsx": "35d2fcf228ce48b220cd2e2869fe32da093a33f6c882e2706958b37af66a38bf",
+      "ui/src/features/runtime/runtime-page.tsx": "326300541ab0b7ad5d9cd663b7689be34ad9d237849f2345baaf2c2cbec4cc9b",
+      "ui/src/lib/runtime-config-defaults.ts": "21972358204f3184b62bcc4b406b2f9f563f6a082df765092d713cfa1d26615f",
+      "ui/src/types/api.ts": "5a1e498ffb0673b8f5251e2704d978345d5a28fb38128b107e42249878a6c0ff",
+      "src/model/reasoning_guard.rs": "fc596548af37c57e924bd57bb79701a567a2eb8d8d463b6eff93c17c6318b7ea",
+      "src/anthropic/reasoning_guard.rs": "5f11a2db4963fe1893308d1cd0f10fefa6af6c5d4641bbb429f469ef5ada75c7"
+    }
+  }
+}

@@ -2076,6 +2076,9 @@ pub struct RuntimeConfigResponse {
     pub model_mapping: ModelMappingConfig,
     pub forced_model_mapping: crate::model::forced_model_mapping::ForcedModelMappingConfig,
     pub extract_thinking: bool,
+    pub force_hide_thinking: bool,
+    pub reasoning_extraction_guard: crate::model::config::ReasoningExtractionGuard,
+    pub request_screening: crate::model::config::RequestScreeningConfig,
     pub expose_proxy_warnings: bool,
     pub audit_log_retention_enabled: bool,
     pub audit_log_retention_days: u32,
@@ -2376,6 +2379,12 @@ pub struct UpdateRuntimeConfigRequest {
     pub forced_model_mapping: Option<crate::model::forced_model_mapping::ForcedModelMappingConfig>,
     #[serde(default)]
     pub extract_thinking: Option<bool>,
+    #[serde(default)]
+    pub force_hide_thinking: Option<bool>,
+    #[serde(default)]
+    pub reasoning_extraction_guard: Option<crate::model::config::ReasoningExtractionGuard>,
+    #[serde(default)]
+    pub request_screening: Option<crate::model::config::RequestScreeningConfig>,
     /// 已停用的旧字段，现在是 `routeFeatures.defaults.thinkingTrigger`。收到时返回 400。
     #[serde(default)]
     pub thinking_trigger_mode: Option<serde_json::Value>,

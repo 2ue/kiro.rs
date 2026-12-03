@@ -1,0 +1,16 @@
+{
+  "filename": "keywords.txt",
+  "sha256": "67d8f77d8071e86d3411226dd88c1876f88e56dc3122cc40d99aaac0f5204162",
+  "bytes": 10001,
+  "lines": 537,
+  "uniqueLines": 537,
+  "treatment": "reference only; not copied as a default blocklist",
+  "distinctions": [
+    "instruction override",
+    "sensitive domain vocabulary",
+    "technical tools or commands",
+    "semantic equivalents and obfuscation candidates"
+  ],
+  "defaultAction": "all supplied templates off",
+  "templateCount": 16
+}

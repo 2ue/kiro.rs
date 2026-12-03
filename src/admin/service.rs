@@ -7508,6 +7508,9 @@ impl AdminService {
             model_mapping: config.model_mapping.clone().normalized(),
             forced_model_mapping: config.forced_model_mapping.clone().normalized(),
             extract_thinking: config.extract_thinking,
+            force_hide_thinking: config.force_hide_thinking,
+            reasoning_extraction_guard: config.reasoning_extraction_guard,
+            request_screening: config.request_screening.clone(),
             expose_proxy_warnings: config.expose_proxy_warnings,
             audit_log_retention_enabled: config.audit_log_retention_enabled,
             audit_log_retention_days: config.audit_log_retention_days,
@@ -7979,6 +7982,16 @@ impl AdminService {
             .unwrap_or_else(|| current_config.forced_model_mapping.clone())
             .normalized();
         self.validate_forced_model_targets(&forced_model_mapping)?;
+        let request_screening = req
+            .request_screening
+            .clone()
+            .unwrap_or_else(|| current_config.request_screening.clone());
+        let reasoning_extraction_guard = req
+            .reasoning_extraction_guard
+            .unwrap_or(current_config.reasoning_extraction_guard);
+        let force_hide_thinking = req
+            .force_hide_thinking
+            .unwrap_or(current_config.force_hide_thinking);
         let extract_thinking = req
             .extract_thinking
             .unwrap_or(current_config.extract_thinking);
@@ -8323,6 +8336,9 @@ impl AdminService {
         cache_policy_raw
             .validate(cache_validation_config.legacy_cache_route_policy_default())
             .map_err(AdminServiceError::InvalidCredential)?;
+        request_screening
+            .validate()
+            .map_err(AdminServiceError::InvalidCredential)?;
         validate_external_pools_config(&external_pools)
             .map_err(AdminServiceError::InvalidCredential)?;
         if high_cache_threshold < 0 {
@@ -8492,6 +8508,9 @@ impl AdminService {
                 config.model_mapping = model_mapping;
                 config.forced_model_mapping = forced_model_mapping;
                 config.extract_thinking = extract_thinking;
+                config.force_hide_thinking = force_hide_thinking;
+                config.reasoning_extraction_guard = reasoning_extraction_guard;
+                config.request_screening = request_screening.clone();
                 config.expose_proxy_warnings = expose_proxy_warnings;
                 config.audit_log_retention_enabled = audit_log_retention_enabled;
                 config.audit_log_retention_days = audit_log_retention_days;

@@ -12041,6 +12041,7 @@ fn external_payload_guard_retry_route_trims_and_disables_second_retry() {
 #[tokio::test]
 async fn external_capacity_scheduler_error_uses_request_id_and_error_type() {
     let route = ExternalRouteRequest {
+        force_hide_thinking: false,
         effective_raw_body: Bytes::new(),
         effective_raw_probe: None,
         preparation_cache: Arc::new(ExternalRouteRequestPreparationCache::default()),
@@ -13334,6 +13335,7 @@ fn test_route(model: &str) -> ExternalRouteRequest {
     let payload = test_payload(model);
     let request_input_tokens = count_external_route_input_tokens(&payload);
     ExternalRouteRequest {
+        force_hide_thinking: false,
         effective_raw_body: Bytes::new(),
         effective_raw_probe: None,
         preparation_cache: Arc::new(ExternalRouteRequestPreparationCache::default()),
@@ -23536,4 +23538,126 @@ fn empty_delivery_billing_keeps_raw_cost_diagnostic_but_billable_cost_zero() {
     assert_eq!(billing.reported_cost_usd, 0.0);
     assert_eq!(billing.raw_usage.input_tokens, 900);
     assert!(!billing.cost_floor_applied);
+}
+
+#[test]
+fn force_hide_thinking_external_non_stream_preserves_answer_tools_and_signatures() {
+    for enabled in [false, true] {
+        for raw in [false, true] {
+            let mut route = if raw {
+                raw_test_route(br#"{"model":"claude-sonnet-4-6","thinking":{"type":"enabled","display":"summarized"}}"#)
+            } else {
+                test_route("claude-sonnet-4-6")
+            };
+            route.force_hide_thinking = enabled;
+            let value = json!({"type":"message", "content":[
+                {"type":"thinking","thinking":"private trace","signature":"opaque-signature"},
+                {"type":"redacted_thinking","data":"opaque-redacted"},
+                {"type":"text","text":"final answer"},
+                {"type":"tool_use","id":"tool_1","name":"Bash","input":{"command":"pwd"}}
+            ], "usage":{"input_tokens":100,"output_tokens":50}});
+            let result = process_non_stream_response_usage_with_repair(
+                Bytes::from(serde_json::to_vec(&value).unwrap()),
+                Some(&route),
+                None,
+                ["Bash".to_string()],
+                None,
+            );
+            let actual: serde_json::Value = serde_json::from_slice(&result.body).unwrap();
+            assert_eq!(
+                actual["content"][0]["thinking"],
+                if enabled { "" } else { "private trace" }
+            );
+            assert_eq!(actual["content"][0]["signature"], "opaque-signature");
+            assert_eq!(
+                &actual["content"].as_array().unwrap()[1..],
+                &value["content"].as_array().unwrap()[1..]
+            );
+            assert_eq!(actual["usage"], value["usage"]);
+            assert!(!result.protocol_contamination);
+        }
+    }
+}
+
+#[test]
+fn force_hide_thinking_external_stream_preserves_answer_tools_and_signatures() {
+    let values = [
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"initial private trace","signature":""}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"private trace"}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"opaque-signature"}}),
+        json!({"type":"content_block_stop","index":0}),
+        json!({"type":"content_block_start","index":1,"content_block":{"type":"text","text":"final answer"}}),
+        json!({"type":"content_block_stop","index":1}),
+        json!({"type":"content_block_start","index":2,"content_block":{"type":"tool_use","id":"tool_1","name":"Bash","input":{}}}),
+        json!({"type":"content_block_stop","index":2}),
+    ];
+    for enabled in [false, true] {
+        let mut state = ExternalAnthropicTranscriptState::new(["Bash".to_string()])
+            .with_force_hide_thinking(enabled);
+        let mut out = Vec::new();
+        for value in &values {
+            let event = format!(
+                "event: {}\r\ndata: {value}\r\n\r\n",
+                value["type"].as_str().unwrap()
+            );
+            out.extend(process_external_transcript_state(
+                &mut state,
+                event.as_bytes(),
+                None,
+            ));
+        }
+        out.extend(finish_external_transcript_state(&mut state, None));
+        let wire = String::from_utf8(out).unwrap();
+        assert_eq!(wire.contains("private trace"), !enabled, "{wire}");
+        assert!(wire.contains("opaque-signature"));
+        assert!(wire.contains("final answer"));
+        assert!(wire.contains("tool_1"));
+        assert!(!state.fatal);
+    }
+}
+
+#[test]
+fn force_hide_thinking_external_xml_deltas_and_non_stream_are_filtered() {
+    let mut state =
+        ExternalAnthropicTranscriptState::new(Vec::<String>::new()).with_force_hide_thinking(true);
+    let mut wire = Vec::new();
+    let values = [
+        json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":"<thi"}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nking>private trace.\n</thi"}}),
+        json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"nking>\nfinal answer"}}),
+        json!({"type":"content_block_stop","index":0}),
+    ];
+    for value in values {
+        let event = format!(
+            "event: {}\ndata: {value}\n\n",
+            value["type"].as_str().unwrap()
+        );
+        wire.extend(process_external_transcript_state(
+            &mut state,
+            event.as_bytes(),
+            None,
+        ));
+    }
+    let wire = String::from_utf8(wire).unwrap();
+    assert!(!wire.contains("private trace"), "{wire}");
+    assert!(wire.contains("final answer"), "{wire}");
+    for raw in [false, true] {
+        let mut route = if raw {
+            raw_test_route(br#"{"model":"claude-sonnet-4-6"}"#)
+        } else {
+            test_route("claude-sonnet-4-6")
+        };
+        route.force_hide_thinking = true;
+        let body = json!({"type":"message","content":[{"type":"text","text":"<thinking>private trace.\n</thinking>\nfinal answer"}],"usage":{"input_tokens":100,"output_tokens":50}});
+        let result = process_non_stream_response_usage_with_repair(
+            Bytes::from(body.to_string()),
+            Some(&route),
+            None,
+            Vec::<String>::new(),
+            None,
+        );
+        let body: serde_json::Value = serde_json::from_slice(&result.body).unwrap();
+        assert_eq!(body["content"][0]["text"], "final answer");
+        assert_eq!(body["usage"]["output_tokens"], 50);
+    }
 }

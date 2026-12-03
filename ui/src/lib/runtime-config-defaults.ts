@@ -1,3 +1,4 @@
+import screeningTemplates from './request-screening-templates.json' with { type: 'json' }
 import type {
   EmptyResponsePolicy,
   EmptyResponseScenario,
@@ -942,6 +943,9 @@ export const emptyRuntimeConfig: RuntimeConfig = {
   modelMapping: defaultModelMappingConfig(),
   forcedModelMapping: defaultForcedModelMapping(),
   extractThinking: true,
+  forceHideThinking: false,
+  reasoningExtractionGuard: { enabled: false, mode: 'explicit' },
+  requestScreening: screeningTemplates as unknown as RuntimeConfig['requestScreening'],
   exposeProxyWarnings: false,
   auditLogRetentionEnabled: false,
   auditLogRetentionDays: 15,

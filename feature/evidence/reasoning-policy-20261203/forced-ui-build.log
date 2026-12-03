@@ -1,0 +1,83 @@
+
+> kiro-ui@1.0.0 build <forced-worktree>/ui
+> tsc -b && vite build
+
+vite v5.4.21 building for production...
+transforming...
+✓ 2483 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                       0.87 kB │ gzip:   0.57 kB
+dist/assets/index-C30kyuD4.css                      101.40 kB │ gzip:  17.23 kB
+dist/assets/use-debounced-value-C4D9vf-j.js           0.19 kB │ gzip:   0.17 kB
+dist/assets/play-DMMxsTjf.js                          0.31 kB │ gzip:   0.25 kB
+dist/assets/plus-BfaWUIx6.js                          0.33 kB │ gzip:   0.25 kB
+dist/assets/filter-B3xn4bkU.js                        0.33 kB │ gzip:   0.26 kB
+dist/assets/arrow-left-DwINbj96.js                    0.34 kB │ gzip:   0.27 kB
+dist/assets/search-Dgl7oQHX.js                        0.34 kB │ gzip:   0.27 kB
+dist/assets/page-header-DXuCTlKH.js                   0.34 kB │ gzip:   0.23 kB
+dist/assets/power-CRwOznfv.js                         0.35 kB │ gzip:   0.27 kB
+dist/assets/info-5Ijsc-zH.js                          0.37 kB │ gzip:   0.28 kB
+dist/assets/rotate-ccw-BWvhSBBf.js                    0.37 kB │ gzip:   0.29 kB
+dist/assets/dollar-sign-Buf4HXZ3.js                   0.39 kB │ gzip:   0.30 kB
+dist/assets/copy-DsK3Rk-L.js                          0.40 kB │ gzip:   0.31 kB
+dist/assets/settings-2-BtVRxBru.js                    0.42 kB │ gzip:   0.30 kB
+dist/assets/upload-B_88_qcg.js                        0.43 kB │ gzip:   0.32 kB
+dist/assets/download-q-tgEFWt.js                      0.44 kB │ gzip:   0.32 kB
+dist/assets/eraser-BbP3ZbPe.js                        0.44 kB │ gzip:   0.32 kB
+dist/assets/pencil-AFC2XMzi.js                        0.45 kB │ gzip:   0.33 kB
+dist/assets/pen-line-BS9o2AOd.js                      0.45 kB │ gzip:   0.33 kB
+dist/assets/wallet-CHtE9Dqk.js                        0.46 kB │ gzip:   0.31 kB
+dist/assets/file-up-3i_7dt3u.js                       0.47 kB │ gzip:   0.32 kB
+dist/assets/refresh-cw-BPZ_wn1i.js                    0.49 kB │ gzip:   0.33 kB
+dist/assets/save-DeU_AavE.js                          0.50 kB │ gzip:   0.33 kB
+dist/assets/copy-plus-2mMglUQN.js                     0.53 kB │ gzip:   0.36 kB
+dist/assets/trash-2-D46UNkDh.js                       0.53 kB │ gzip:   0.36 kB
+dist/assets/router-CUa85gZF.js                        0.55 kB │ gzip:   0.36 kB
+dist/assets/modal-shell-BXNJUBPZ.js                   0.56 kB │ gzip:   0.36 kB
+dist/assets/arrow-up-ClXH4nyL.js                      0.62 kB │ gzip:   0.32 kB
+dist/assets/circle-x-DP_rVMig.js                      0.67 kB │ gzip:   0.32 kB
+dist/assets/wand-sparkles-DUlexNDg.js                 0.69 kB │ gzip:   0.40 kB
+dist/assets/toolbar-CKyliK5Z.js                       0.76 kB │ gzip:   0.43 kB
+dist/assets/badge-B1K8Q6RN.js                         0.77 kB │ gzip:   0.44 kB
+dist/assets/section-card-B1XIIFI9.js                  0.79 kB │ gzip:   0.42 kB
+dist/assets/field-BMdrP4jO.js                         1.25 kB │ gzip:   0.52 kB
+dist/assets/stat-card-Dh463PDB.js                     1.62 kB │ gzip:   0.72 kB
+dist/assets/test-models-BwLq4k8u.js                   2.33 kB │ gzip:   0.87 kB
+dist/assets/route-selector-0HQupvkC.js                2.34 kB │ gzip:   1.26 kB
+dist/assets/format-C45Cnbgd.js                        2.63 kB │ gzip:   0.82 kB
+dist/assets/injection-model-MfrnrATT.js               2.69 kB │ gzip:   1.44 kB
+dist/assets/external-pool-components-Bp9DCEfN.js      2.84 kB │ gzip:   0.83 kB
+dist/assets/pagination-3XfBN9LW.js                    3.70 kB │ gzip:   1.68 kB
+dist/assets/supported-model-tags-CQ1M3S0_.js          4.62 kB │ gzip:   2.34 kB
+dist/assets/use-usage-CDzDoiOq.js                     8.95 kB │ gzip:   1.85 kB
+dist/assets/credential-utils-CSCO_S2R.js             10.85 kB │ gzip:   4.41 kB
+dist/assets/external-pool-utils-CGPVtV6v.js          12.45 kB │ gzip:   5.14 kB
+dist/assets/external-pool-risk-page-8tQFzFdd.js      14.23 kB │ gzip:   4.89 kB
+dist/assets/prompt-injection-page-D8foRQxU.js        16.25 kB │ gzip:   6.63 kB
+dist/assets/public-pool-page-2BGyGIcy.js             17.68 kB │ gzip:   6.77 kB
+dist/assets/security-page-CTDjvqCv.js                22.01 kB │ gzip:   8.61 kB
+dist/assets/route-scenarios-page-XMgEFKwU.js         22.12 kB │ gzip:   8.19 kB
+dist/assets/external-pools-config-page-BaRP1y7m.js   22.81 kB │ gzip:   6.61 kB
+dist/assets/runtime-config-defaults-Dso0wT78.js      28.29 kB │ gzip:   8.54 kB
+dist/assets/models-page-02K4WYgE.js                  29.06 kB │ gzip:   8.86 kB
+dist/assets/audit-page-BQLSTsgQ.js                   30.46 kB │ gzip:  11.94 kB
+dist/assets/cache-policies-page-CpJMRI4d.js          34.41 kB │ gzip:  13.61 kB
+dist/assets/proxies-page-t6bATayq.js                 41.93 kB │ gzip:  14.01 kB
+dist/assets/external-pools-page-DVenQSSY.js          43.80 kB │ gzip:  15.56 kB
+dist/assets/inventory-page-Ch8jddsv.js               52.39 kB │ gzip:  19.63 kB
+dist/assets/credential-card-CP-pgqXc.js              55.40 kB │ gzip:  16.97 kB
+dist/assets/credentials-page-33xChVyf.js             61.81 kB │ gzip:  21.77 kB
+dist/assets/runtime-sections-C40qwxeh.js             63.21 kB │ gzip:  20.69 kB
+dist/assets/overview-page-DHG_TKhW.js                67.76 kB │ gzip:  21.90 kB
+dist/assets/usage-page-Bc0OAGeg.js                   69.26 kB │ gzip:  21.28 kB
+dist/assets/inventory-group-picker-Cvaz_A2e.js       70.79 kB │ gzip:  23.27 kB
+dist/assets/runtime-page-DBJ9klpH.js                120.64 kB │ gzip:  41.83 kB
+dist/assets/usage-helpers-C7WAupqa.js               142.97 kB │ gzip:  38.03 kB
+dist/assets/index-CjhGcRBl.js                       817.68 kB │ gzip: 258.61 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 1m 29s

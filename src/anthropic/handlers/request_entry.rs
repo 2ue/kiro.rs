@@ -1,6 +1,10 @@
 use super::*;
 
 const MAX_ENTRY_ERROR_MESSAGE_CHARS: usize = 512;
+static SCREENING_LOG_THROTTLE: std::sync::LazyLock<crate::common::log_throttle::LogThrottle> =
+    std::sync::LazyLock::new(|| {
+        crate::common::log_throttle::LogThrottle::new(std::time::Duration::from_secs(1))
+    });
 
 pub(super) async fn handle_messages_endpoint(
     state: AppState,
@@ -81,6 +85,81 @@ pub(super) async fn handle_messages_endpoint(
             Some(&raw_probe),
         );
         return error.to_response(&request_id);
+    }
+    let screening_hits = match super::super::request_screening::inspect(
+        &raw_body,
+        &runtime_config.request_screening,
+        &endpoint,
+        request_api_key_id.as_deref(),
+        false,
+    ) {
+        Ok(hits) => hits,
+        Err(error) => {
+            tracing::error!(
+                endpoint,
+                error,
+                "request screening configuration or request is invalid"
+            );
+            let response = envelope::error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                "Request screening could not evaluate this request.",
+            );
+            record_pre_usage_rejection_with_metadata_and_context(
+                attribution.as_ref(),
+                RequestRejectionReason::RequestScreeningBlocked,
+                &endpoint,
+                &response,
+                Some(json!({"requestScreening":{"evaluationFailed":true}})),
+                request_rejection_usage_context_from_probe(&raw_probe),
+            );
+            return response;
+        }
+    };
+    if !screening_hits.is_empty() {
+        let blocked = screening_hits
+            .iter()
+            .any(|hit| hit.action == crate::model::request_screening::ScreeningAction::Block);
+        if let Some(suppressed) = SCREENING_LOG_THROTTLE.admit() {
+            tracing::info!(endpoint, ingress_id = ?ingress_id, hits = ?screening_hits, blocked, suppressed_since_last = suppressed, "request screening matched");
+        }
+        if blocked {
+            let response = envelope::error_response(
+                StatusCode::FORBIDDEN,
+                "permission_error",
+                "Request rejected by the configured request screening policy.",
+            );
+            record_pre_usage_rejection_with_metadata_and_context(
+                attribution.as_ref(),
+                RequestRejectionReason::RequestScreeningBlocked,
+                &endpoint,
+                &response,
+                Some(json!({"requestScreening": {"hits": screening_hits}})),
+                request_rejection_usage_context_from_probe(&raw_probe),
+            );
+            return response;
+        }
+    }
+    if super::super::reasoning_guard::blocks_request(
+        &raw_body,
+        runtime_config.reasoning_extraction_guard,
+    ) {
+        let response = envelope::error_response(
+            StatusCode::FORBIDDEN,
+            "permission_error",
+            "Requests for private thinking or internal reasoning traces are not allowed.",
+        );
+        record_pre_usage_rejection_with_metadata_and_context(
+            attribution.as_ref(),
+            RequestRejectionReason::ReasoningExtractionBlocked,
+            &endpoint,
+            &response,
+            Some(
+                json!({"reasoningExtractionGuard": {"mode": runtime_config.reasoning_extraction_guard.mode}}),
+            ),
+            request_rejection_usage_context_from_probe(&raw_probe),
+        );
+        return response;
     }
     let mut requires_normalized_body = false;
     let compat = runtime_config.local_request_compat;

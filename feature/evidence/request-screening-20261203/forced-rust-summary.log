@@ -1,0 +1,43 @@
+Initial rustfmt import-wrapping failure was corrected before the final source freeze. The scoped batch resumed and exited 0; the successful final pass is below.
+validation-build-admission scope=request-screening-forced-final admitted=true available_kib=56279936 floor_kib=20971520 active_reserved_kib=0 requested_kib=12582912 incremental=0
+FINAL_VALIDATION_FAILED_WAITING
+    Finished `test` profile [unoptimized] target(s) in 14m 32s
+     Running unittests src/main.rs (target/.validation-build-request-screening-forced-final.pid-39488.rbiy62/debug/deps/kiro_rs-4adaa038435b103d)
+running 10 tests
+test anthropic::request_screening::tests::request_screening_capture_excerpt_audit ... ignored, operator local capture excerpt bundle
+test anthropic::request_screening::tests::request_screening_historical_and_tool_data_require_opt_in ... ok
+test anthropic::request_screening::tests::request_screening_editable_rules_scopes_exclusions_routes_and_no_tools ... ok
+test anthropic::request_screening::tests::request_screening_repetition_is_per_key_bounded_and_preview_does_not_mutate ... ok
+test anthropic::request_screening::tests::request_screening_window_regex_preview_and_behavior_boundaries ... ok
+test model::request_screening::tests::request_screening_defaults_validation_and_round_trip ... ok
+test admin::service::tests::request_screening_update_and_audit_preserve_editable_rules ... ok
+test anthropic::request_screening::tests::request_screening_directives_and_false_positive_controls ... ok
+test anthropic::request_screening::tests::request_screening_roleplay_nsfw_and_padding_templates ... ok
+test anthropic::router::tests::request_screening_modes_apply_before_raw_routes_and_across_protocol_adapters ... ok
+test result: ok. 9 passed; 0 failed; 1 ignored; 0 measured; 3453 filtered out; finished in 2.09s
+    Finished `test` profile [unoptimized] target(s) in 3.93s
+     Running unittests src/main.rs (target/.validation-build-request-screening-forced-final.pid-39488.rbiy62/debug/deps/kiro_rs-4adaa038435b103d)
+running 5 tests
+test anthropic::reasoning_guard::tests::explicit_requests_and_extended_opt_in_are_distinct ... ok
+test anthropic::reasoning_guard::tests::discussion_negation_quotations_and_normal_steps_are_allowed ... ok
+test anthropic::reasoning_guard::tests::only_current_user_text_is_inspected_and_disabled_policy_is_inert ... ok
+test model::reasoning_guard::tests::reasoning_policy_defaults_round_trips_and_rejects_unknown_modes ... ok
+test anthropic::router::tests::reasoning_guard_rejects_before_provider_across_protocols_and_routes ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 3458 filtered out; finished in 1.69s
+    Finished `test` profile [unoptimized] target(s) in 4.34s
+     Running unittests src/main.rs (target/.validation-build-request-screening-forced-final.pid-39488.rbiy62/debug/deps/kiro_rs-4adaa038435b103d)
+running 5 tests
+test external_pool::tests::force_hide_thinking_external_stream_preserves_answer_tools_and_signatures ... ok
+test anthropic::handlers::tests::force_hide_thinking_extracts_xml_even_when_extraction_is_off ... ok
+test external_pool::tests::force_hide_thinking_external_xml_deltas_and_non_stream_are_filtered ... ok
+test external_pool::tests::force_hide_thinking_external_non_stream_preserves_answer_tools_and_signatures ... ok
+test anthropic::handlers::tests::force_hide_thinking_overrides_client_display ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 3458 filtered out; finished in 13.14s
+    Finished `test` profile [unoptimized] target(s) in 12.38s
+     Running unittests src/main.rs (target/.validation-build-request-screening-forced-final.pid-39488.rbiy62/debug/deps/kiro_rs-4adaa038435b103d)
+running 2 tests
+test anthropic::request_admission::tests::request_rejection_reason_count_covers_every_index ... ok
+test anthropic::usage::tests::sampled_request_rejection_factory_preserves_bounded_contract_for_five_rounds ... ok
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 3461 filtered out; finished in 0.00s
+    Finished `dev` profile [unoptimized] target(s) in 3m 19s
+validation-build-cleanup scope=request-screening-forced-final size_kib=1171312 available_kib=52262904 removed=true reservation_released=true

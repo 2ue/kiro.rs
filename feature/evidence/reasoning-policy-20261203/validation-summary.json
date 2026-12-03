@@ -1,0 +1,123 @@
+{
+  "date": "2026-12-03",
+  "rustVersion": "1.92.0",
+  "entryMatrixCombinations": 60,
+  "branches": {
+    "main": {
+      "testsPassedUnique": 27,
+      "testExecutions": 29,
+      "cargoTestBatches": 6,
+      "compatibilityExactTests": 3,
+      "binaryBuild": "pass (dev, debug info disabled)",
+      "binarySha256": "c64174e4708be57992799d3e6e4543846f33fb0c73a18fcbc5014a3c8528185d",
+      "testBinarySha256": "6725179ea77f03c2cdc72af985fdb784b0fe40f5eb1223ac104efdcd298471f7",
+      "cargoFormat": "pass",
+      "frontendBuild": "pass",
+      "frontendTests": {
+        "passed": 108,
+        "failed": 0
+      },
+      "browser": "pass",
+      "scopedTargetRemoved": true,
+      "reservationReleased": true,
+      "testNames": [
+        "admin::service::tests::reasoning_policy_updates_and_audit_keep_switches_independent",
+        "anthropic::converter::tests::omitted_display_thinking_replay_continues_tool_turn",
+        "anthropic::converter::tests::opaque_thinking_signature_still_replays_as_native_reasoning",
+        "anthropic::handlers::tests::force_hide_thinking_extracts_xml_even_when_extraction_is_off",
+        "anthropic::handlers::tests::force_hide_thinking_overrides_client_display",
+        "anthropic::handlers::tests::handler_thinking_display_follows_official_defaults",
+        "anthropic::handlers::tests::thinking_signature_retry_body_removes_active_paired_reasoning_without_breaking_tool_continuation",
+        "anthropic::reasoning_guard::tests::discussion_negation_quotations_and_normal_steps_are_allowed",
+        "anthropic::reasoning_guard::tests::explicit_requests_and_extended_opt_in_are_distinct",
+        "anthropic::reasoning_guard::tests::only_current_user_text_is_inspected_and_disabled_policy_is_inert",
+        "anthropic::request_admission::tests::request_rejection_reason_count_covers_every_index",
+        "anthropic::router::tests::reasoning_guard_rejects_before_provider_across_protocols_and_routes",
+        "anthropic::stream::tests::omitted_thinking_display_hides_xml_thinking_text",
+        "anthropic::thinking_display::tests::a_block_with_no_text_still_gets_its_single_empty_delta_before_the_signature",
+        "anthropic::thinking_display::tests::beta_header_is_matched_as_one_list_entry",
+        "anthropic::thinking_display::tests::estimates_are_tracked_per_block",
+        "anthropic::thinking_display::tests::estimates_are_whole_quanta_rate_limited_and_sum_to_the_hidden_text",
+        "anthropic::thinking_display::tests::forced_xml_filter_handles_split_tags_unclosed_blocks_and_large_unicode",
+        "anthropic::thinking_display::tests::hidden_text_never_reaches_the_client",
+        "anthropic::thinking_display::tests::non_streaming_clears_thinking_text_only",
+        "anthropic::thinking_display::tests::streaming_follows_the_official_omitted_trace",
+        "anthropic::types::tests::thinking_display_is_parsed_leniently",
+        "anthropic::usage::tests::sampled_request_rejection_factory_preserves_bounded_contract_for_five_rounds",
+        "external_pool::tests::force_hide_thinking_external_non_stream_preserves_answer_tools_and_signatures",
+        "external_pool::tests::force_hide_thinking_external_stream_preserves_answer_tools_and_signatures",
+        "external_pool::tests::force_hide_thinking_external_xml_deltas_and_non_stream_are_filtered",
+        "model::reasoning_guard::tests::reasoning_policy_defaults_round_trips_and_rejects_unknown_modes"
+      ],
+      "binaryHelpSmoke": {
+        "exitCode": 0,
+        "stdoutSha256": "72230de0d8cc108611b9637b029097e995c89b2482c8a0d797b53c1cc89f5acf"
+      }
+    },
+    "forced": {
+      "testsPassedUnique": 27,
+      "testExecutions": 29,
+      "cargoTestBatches": 6,
+      "compatibilityExactTests": 3,
+      "binaryBuild": "pass (dev, debug info disabled)",
+      "binarySha256": "7d92953f4d3b39f32230e907c3265d45b398c6be10acd808ba65367d1f1dc906",
+      "testBinarySha256": "9b508570aa9a12ef7c73ad857854698cae9a5f3a27770d564674ea7aca340b2e",
+      "cargoFormat": "pass",
+      "frontendBuild": "pass",
+      "frontendTests": {
+        "passed": 108,
+        "failed": 0
+      },
+      "browser": "pass",
+      "scopedTargetRemoved": true,
+      "reservationReleased": true,
+      "testNames": [
+        "admin::service::tests::reasoning_policy_updates_and_audit_keep_switches_independent",
+        "anthropic::converter::tests::omitted_display_thinking_replay_continues_tool_turn",
+        "anthropic::converter::tests::opaque_thinking_signature_still_replays_as_native_reasoning",
+        "anthropic::handlers::tests::force_hide_thinking_extracts_xml_even_when_extraction_is_off",
+        "anthropic::handlers::tests::force_hide_thinking_overrides_client_display",
+        "anthropic::handlers::tests::handler_thinking_display_follows_official_defaults",
+        "anthropic::handlers::tests::thinking_signature_retry_body_removes_active_paired_reasoning_without_breaking_tool_continuation",
+        "anthropic::reasoning_guard::tests::discussion_negation_quotations_and_normal_steps_are_allowed",
+        "anthropic::reasoning_guard::tests::explicit_requests_and_extended_opt_in_are_distinct",
+        "anthropic::reasoning_guard::tests::only_current_user_text_is_inspected_and_disabled_policy_is_inert",
+        "anthropic::request_admission::tests::request_rejection_reason_count_covers_every_index",
+        "anthropic::router::tests::reasoning_guard_rejects_before_provider_across_protocols_and_routes",
+        "anthropic::stream::tests::omitted_thinking_display_hides_xml_thinking_text",
+        "anthropic::thinking_display::tests::a_block_with_no_text_still_gets_its_single_empty_delta_before_the_signature",
+        "anthropic::thinking_display::tests::beta_header_is_matched_as_one_list_entry",
+        "anthropic::thinking_display::tests::estimates_are_tracked_per_block",
+        "anthropic::thinking_display::tests::estimates_are_whole_quanta_rate_limited_and_sum_to_the_hidden_text",
+        "anthropic::thinking_display::tests::forced_xml_filter_handles_split_tags_unclosed_blocks_and_large_unicode",
+        "anthropic::thinking_display::tests::hidden_text_never_reaches_the_client",
+        "anthropic::thinking_display::tests::non_streaming_clears_thinking_text_only",
+        "anthropic::thinking_display::tests::streaming_follows_the_official_omitted_trace",
+        "anthropic::types::tests::thinking_display_is_parsed_leniently",
+        "anthropic::usage::tests::sampled_request_rejection_factory_preserves_bounded_contract_for_five_rounds",
+        "external_pool::tests::force_hide_thinking_external_non_stream_preserves_answer_tools_and_signatures",
+        "external_pool::tests::force_hide_thinking_external_stream_preserves_answer_tools_and_signatures",
+        "external_pool::tests::force_hide_thinking_external_xml_deltas_and_non_stream_are_filtered",
+        "model::reasoning_guard::tests::reasoning_policy_defaults_round_trips_and_rejects_unknown_modes"
+      ],
+      "binaryHelpSmoke": {
+        "exitCode": 0,
+        "stdoutSha256": "5c51551cf48050faba8b77609327295bbc7f43a56fdde93f686405e75c303c7a"
+      }
+    }
+  },
+  "notRun": [
+    "real Claude CLI / designated online C1 service",
+    "full Rust suite and both TLS feature matrices",
+    "release profile and release pipeline"
+  ],
+  "productionModified": false,
+  "newMarkdownLinksChecked": 16,
+  "cleanup": {
+    "temporaryBinariesRemoved": true,
+    "temporaryEvidenceDirectoriesRemoved": true,
+    "ownedScopedTargetsRemaining": 0,
+    "ownedPreviewPortsListening": false,
+    "existing19023ProcessUnchanged": true
+  }
+}

@@ -1,0 +1,15 @@
+Commands exited 0: pnpm --dir ui build; node --experimental-strip-types --test ui/tests/*.test.ts
+> kiro-ui@1.0.0 build <worktree>/ui
+> tsc -b && vite build
+vite v5.4.21 building for production...
+✓ 2485 modules transformed.
+(!) Some chunks are larger than 500 kB after minification. Consider:
+✓ built in 11.85s
+ℹ tests 109
+ℹ suites 0
+ℹ pass 109
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 621.174625

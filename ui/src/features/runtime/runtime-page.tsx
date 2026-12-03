@@ -75,6 +75,7 @@ import { knownRoutes } from '@/features/prompt-injection/injection-model'
 import { ForcedModelMappingSection } from './forced-model-mapping-section'
 import type { EmptyResponseScenario, EmptyResponseRule, EmptyResponseAction, EmptyResponsePolicy, KiroAgentModeStrategy, LoadBalancingMode, ModelMappingConfig, PayloadGuardMode, RuntimeConfig } from '@/types/api'
 import { VersionEndpointSection } from './version-endpoint-section'
+import { RequestScreeningSection } from './request-screening-section'
 import {
   normalizeDefinedCacheRoute,
   normalizeDefinedCacheRoutes,
@@ -96,6 +97,7 @@ type RuntimeSectionKey =
   | 'startupProxy'
   | 'compat'
   | 'requestCompat'
+  | 'screening'
   | 'versionEndpoint'
 
 const runtimeSections: Array<{
@@ -114,6 +116,7 @@ const runtimeSections: Array<{
   { key: 'modelMapping', title: '模型解析', desc: '模型名解析策略和映射规则', icon: <Shield className="h-4 w-4" /> },
   { key: 'forcedModelMapping', title: '强制模型收敛', desc: 'Claude 请求改发到目标模型，对外仍显示原模型', icon: <GitMerge className="h-4 w-4" /> },
   { key: 'startupProxy', title: '启动代理', desc: '启动期全局代理只读状态', icon: <Router className="h-4 w-4" /> },
+  { key: 'screening', title: '请求筛查', desc: '规则编辑、结构条件、重复检测与试测', icon: <Shield className="h-4 w-4" /> },
   { key: 'compat', title: '接口兼容', desc: '兼容模式、Kiro 工作模式和响应诊断', icon: <Shield className="h-4 w-4" /> },
   { key: 'requestCompat', title: '参数兼容', desc: '客户端参数写法不规范时改写还是拒绝', icon: <Wand2 className="h-4 w-4" /> },
   { key: 'versionEndpoint', title: '版本与端点', desc: '客户端版本生命周期和同账号端点故障转移', icon: <GitBranch className="h-4 w-4" /> },
@@ -342,6 +345,9 @@ function StartupProxySection({ config }: { config: RuntimeConfig }) {
 function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
   const next: RuntimeConfig = {
     ...draft,
+    requestScreening: { ...emptyRuntimeConfig.requestScreening, ...draft.requestScreening },
+    forceHideThinking: Boolean(draft.forceHideThinking),
+    reasoningExtractionGuard: { enabled: Boolean(draft.reasoningExtractionGuard?.enabled), mode: draft.reasoningExtractionGuard?.mode === 'extended' ? 'extended' : 'explicit' },
     emptyResponsePolicy: { enabled: draft.emptyResponsePolicy.enabled, scenarios: Object.fromEntries(Object.entries(draft.emptyResponsePolicy.scenarios).map(([key, rule]) => [key, { ...rule, maxRetries: toWhole(rule!.maxRetries, 0, 99) }])) },
     credentialRpm: toWhole(draft.credentialRpm),
     requestAdmission: {
@@ -608,6 +614,7 @@ export function RuntimePage() {
         kiroEndpointFallbackOrder: (config.data.kiroEndpointFallbackOrder ?? []).filter((name) => SUPPORTED_OAUTH_ENDPOINT_FALLBACKS.has(name)),
         imageProcessing: normalizeImageProcessing(config.data.imageProcessing ?? defaultImageProcessing()),
         bodyConversion,
+        requestScreening: { ...emptyRuntimeConfig.requestScreening, ...config.data.requestScreening },
         emptyResponsePolicy: config.data.emptyResponsePolicy ?? defaultEmptyResponsePolicy(),
         promptInjection: normalizePromptInjection(config.data.promptInjection),
         routeFeatures: normalizeRouteFeatures(config.data.routeFeatures),
@@ -789,7 +796,7 @@ export function RuntimePage() {
       />
 
       <div className="grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">
-        <aside className="rounded-xl bg-card p-2 shadow-sm lg:sticky lg:top-4 lg:self-start" aria-label="运行配置分类">
+        <aside className="min-w-0 rounded-xl bg-card p-2 shadow-sm lg:sticky lg:top-4 lg:self-start" aria-label="运行配置分类">
           <div className="flex gap-2 overflow-x-auto lg:flex-col lg:overflow-visible" role="tablist" aria-label="运行配置分类">
             {runtimeSections.map((section) => {
               const active = section.key === activeSection
@@ -821,7 +828,7 @@ export function RuntimePage() {
           </div>
         </aside>
 
-        <section className="rounded-xl bg-card p-4 shadow-sm">
+        <section className="min-w-0 rounded-xl bg-card p-4 shadow-sm">
           <div className="mb-5 flex items-start gap-3">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4">
               {activeMeta.icon}
@@ -1794,7 +1801,9 @@ export function RuntimePage() {
               <VersionEndpointSection draft={draft} setConfig={set} onLifecycle={setVersionLifecycle} />
             )}
 
-            {activeSection === 'compat' && (
+            {activeSection === 'screening' && <RequestScreeningSection value={draft.requestScreening} onChange={set('requestScreening')} />}
+
+          {activeSection === 'compat' && (
               <div className="space-y-4">
                 <div className="grid gap-4 md:grid-cols-2">
                   <div className="space-y-1.5">
@@ -1920,8 +1929,20 @@ export function RuntimePage() {
                   </div>
                 </div>
                 <TwoCol>
+                  <TogField label="强制隐藏思考文本" desc="开启后，本地账号和外部池均不向客户端返回思考文本，客户端无法重新开启；模型仍可继续推理。默认关闭。" checked={draft.forceHideThinking} onChange={set('forceHideThinking')} />
                   <TogField label="整理思考内容" desc="把响应里的思考内容单独整理出来，方便客户端按固定格式展示。" checked={draft.extractThinking} onChange={set('extractThinking')} />
                   <TogField label="显示处理告警" desc="把代理处理中的提醒返回给客户端，方便排查问题。" checked={draft.exposeProxyWarnings} onChange={set('exposeProxyWarnings')} />
+                </TwoCol>
+                <TwoCol>
+                  <TogField label="拒绝索要内部思考" desc="只检查当前用户消息。明确索要思维链时直接拒绝，不调用模型；默认关闭。忽略代码、引用、历史和工具结果。" checked={draft.reasoningExtractionGuard?.enabled ?? false} onChange={(enabled) => set('reasoningExtractionGuard')({ ...draft.reasoningExtractionGuard, mode: draft.reasoningExtractionGuard?.mode ?? 'explicit', enabled })} />
+                  <div className="space-y-1.5">
+                    <div className="text-sm font-semibold">思考索取判断标准</div>
+                    <Select disabled={!draft.reasoningExtractionGuard?.enabled} value={draft.reasoningExtractionGuard?.mode ?? 'explicit'} onValueChange={(mode) => set('reasoningExtractionGuard')({ ...draft.reasoningExtractionGuard, enabled: draft.reasoningExtractionGuard?.enabled ?? false, mode: mode as 'explicit' | 'extended' })}>
+                      <SelectTrigger size="sm"><SelectValue /></SelectTrigger>
+                      <SelectContent><SelectItem value="explicit">明确索取内部思考（推荐）</SelectItem><SelectItem value="extended">扩展识别推理轨迹</SelectItem></SelectContent>
+                    </Select>
+                    <p className="text-xs leading-5 text-muted-foreground">明确模式要求“展示、输出”等指令与“思维链、内部推理”等目标同时出现。扩展模式还识别“完整推理过程、your thought process”等表达，误判可能更高。正常解题步骤、概念讨论和否定要求允许通过。</p>
+                  </div>
                 </TwoCol>
                 <div className="space-y-4 border-t border-border/70 pt-4">
                   <TogField

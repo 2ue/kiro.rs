@@ -2,6 +2,10 @@
 
 Last reviewed: 2026-11-28 Asia/Shanghai
 
+2026-12-03 completed follow-up：[可编辑请求筛查规则](topics/request-screening-rules.md)。main、forced-main实施与定向本地验证完成；各21项Rust、109项UI、开发构建和浏览器通过，main额外9,678节选审计通过。16模板默认关闭，可逐条编辑及文本/JSON导入导出。未提交/发布；真实CLI、全量/TLS/release与分布式行为未计通过，见[最终证据](../../../../feature/evidence/request-screening-20261203/README.md)。
+
+2026-12-03 completed follow-up：[思考文本输出与索取拦截](topics/reasoning-output-policy.md)。main、forced-main 本地实现及定向验证完成，两个开关默认关闭；各 27 个 Rust 用例、108 项 UI 测试、开发构建和浏览器通过。未提交/发布；真实 CLI 与全量 release 门仍缺，详见[证据](../../../../feature/evidence/reasoning-policy-20261203/README.md)。
+
 2026-11-23 completed follow-up: [账号模型白名单/黑名单及防风暴](topics/account-model-filter-modes.md)。三个分支已实现并发布；精确源码及全量检查见[发布证据](../../../../feature/evidence/account-model-filter-modes-20261123.md)。本项无剩余实现或发布 TODO。
 
 2026-11-23 completed follow-up: [账号级 rawUsage 统一双字段及发布证据](topics/upstream-raw-usage-accounting.md#最终交付与发布证据2026-11-23).

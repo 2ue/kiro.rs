@@ -1,0 +1,2 @@
+validation-build-admission scope=reasoning-policy-forced-format admitted=true available_kib=57150924 floor_kib=20971520 active_reserved_kib=12582912 requested_kib=12582912 incremental=0
+validation-build-cleanup scope=reasoning-policy-forced-format size_kib=28 available_kib=56026608 removed=true reservation_released=true

@@ -39,11 +39,11 @@ use super::{
         get_usage_dashboard_overview_summary, get_usage_dashboard_series, get_usage_dashboard_top,
         get_usage_dashboard_windows, get_usage_records, get_usage_records_page, get_usage_summary,
         get_usage_writer_stats, import_proxy_resources, list_kiro_api_keys,
-        pin_kiro_client_version, preview_prompt_injection, preview_usage_cleanup,
-        refresh_credentials_info, reset_failure_count, reset_request_key_usage,
-        resume_usage_cleanup, rollback_kiro_client_version, save_kiro_api_key,
-        set_credential_concurrency, set_credential_disabled, set_credential_fast,
-        set_credential_overage, set_credential_priority, set_credential_proxy,
+        pin_kiro_client_version, preview_prompt_injection, preview_request_screening,
+        preview_usage_cleanup, refresh_credentials_info, reset_failure_count,
+        reset_request_key_usage, resume_usage_cleanup, rollback_kiro_client_version,
+        save_kiro_api_key, set_credential_concurrency, set_credential_disabled,
+        set_credential_fast, set_credential_overage, set_credential_priority, set_credential_proxy,
         set_credential_rate_limit_auto_disable, set_credential_regions,
         set_credential_route_policy, set_credential_rpm, set_credential_supported_models,
         set_credential_warmup, set_external_pool_enabled, set_external_pool_supported_models,
@@ -354,6 +354,10 @@ pub fn create_admin_router(state: AdminState) -> Router {
         .route(
             "/config/runtime",
             get(get_runtime_config).put(update_runtime_config),
+        )
+        .route(
+            "/config/request-screening/preview",
+            post(preview_request_screening),
         )
         .route(
             "/config/kiro-version/check",
