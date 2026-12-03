@@ -1,0 +1,10 @@
+{
+  "tag": "v0.0.277",
+  "oldTagObject": "1e760ab77d042ea4df5edb6eb1e5047aebb79837",
+  "oldCommit": "5add0c92c45f3ee584d975894b31ef24fc8208db",
+  "replacementCommit": "417bcbb06232b0c9a00f8438af1421e155b94ce3",
+  "authorization": "User: 重建失败的tag",
+  "oldPublishRun": 46807014897,
+  "oldConclusion": "cancelled",
+  "oldImage": "ghcr.io/2ue/kiro-rs:0.0.277 not found"
+}

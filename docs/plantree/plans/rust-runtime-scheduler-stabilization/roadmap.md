@@ -4,7 +4,7 @@ Last reviewed: 2026-11-28 Asia/Shanghai
 
 ## Done
 
-- 2026-12-03：[可编辑请求筛查规则](topics/request-screening-rules.md)：main、forced-main独立标签页、16个可编辑模板、文本/JSON粘贴、关键词/正则/结构/重复行为与试测完成。各21项Rust与109项UI、开发构建、浏览器通过；main额外9,678节选回放通过。未提交/发布；完整release与真实CLI门另列于[验证证据](../../../../feature/evidence/request-screening-20261203/README.md)。
+- 2026-12-03：[可编辑请求筛查规则](topics/request-screening-rules.md)与思考策略已发布v0.0.277 / forced-v0.0.287；两条完整Linux质量门、UI109、浏览器12、双架构镜像及版本冒烟通过，详见[发布证据](../../../../feature/evidence/request-screening-release-20261203/README.md)。后续forced默认思考配置另计。
 
 - [本地重试健康交接与共享等待预算](topics/local-retry-health-handoff.md)：保留正常首次调度，只读 k1 取证，本地实现、HTTP54/54、CLI3/3、15min持续负载23,664/23,664完成，未发布。
 

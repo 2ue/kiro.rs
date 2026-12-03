@@ -1,0 +1,196 @@
+{
+  "date": "2026-12-03",
+  "workCommits": {
+    "main": "417bcbb06232b0c9a00f8438af1421e155b94ce3",
+    "forced-main": "dff1e73e51e8438fe80a14aeab9ef68ae1513f3b"
+  },
+  "releaseTargets": {
+    "main": "v0.0.277",
+    "forced-main": "forced-v0.0.287"
+  },
+  "mainFullQuality": {
+    "runId": 47022844308,
+    "status": "success",
+    "url": "https://github.com/2ue/kiro.rs/actions/runs/47022844308",
+    "default": {
+      "mainTestsPassed": 3280,
+      "mainIgnored": 19,
+      "loadtestPassed": 31
+    },
+    "noDefault": {
+      "mainTestsPassed": 3280,
+      "mainIgnored": 19,
+      "loadtestPassed": 31
+    },
+    "timingPassed": 10,
+    "clippy": {
+      "actual": 744,
+      "baseline": 849,
+      "status": "passed"
+    },
+    "releaseBuild": "passed",
+    "storage": "real isolated PostgreSQL and Redis; required tests enabled"
+  },
+  "frontend": {
+    "main": {
+      "testsPassed": 109,
+      "browserChecks": 12,
+      "status": "passed"
+    },
+    "forced-main": {
+      "testsPassed": 109,
+      "browserChecks": 12,
+      "status": "passed"
+    }
+  },
+  "additionalNodeContracts": {
+    "initial": {
+      "total": 301,
+      "passed": 270,
+      "failed": 9,
+      "skipped": 22
+    },
+    "baselineSourceContracts": {
+      "baseline": "ed9e7b3b",
+      "total": 14,
+      "passed": 7,
+      "failed": 7,
+      "sameFailures": true
+    },
+    "wireSignalPinnedSerial": {
+      "total": 42,
+      "passed": 39,
+      "failed": 3,
+      "status": "failed: cleanup timing/timeout under host load"
+    },
+    "lifecycleSerial": "failed cleanup timing and then hung after tests; exact owned runner terminated; exact mock fixture residue removed",
+    "notClaimedPassed": "Initial broad301/first serial failures remain recorded; final unchanged lifecycle/signal63 passed. Seven baseline source-text failures remain.",
+    "scope": "additional runner/source-string contracts outside official full Rust gate; existing fixtures left unchanged",
+    "finalIdleLifecycleRun": {
+      "tests": 63,
+      "passed": 63,
+      "failed": 0,
+      "node": "22.23.0",
+      "sha256": "0f0898a77fd4cacac7540bbad26aab66756b7b4db48bdf9dc743356bc50237f8",
+      "status": "passed without changing assertions or inner timeouts"
+    },
+    "remainingFailures": "7 historical source-text contracts reproduced unchanged on baseline; final lifecycle/signal run passed63/63"
+  },
+  "localFullBatches": "cancelled after official full main Linux CI passed; no local full/release success claimed",
+  "buildInventory": "pass, target/reservation/process/blocker = 0",
+  "notRun": [
+    "new candidate against live 19023",
+    "real Claude CLI against this candidate"
+  ],
+  "reason": "19023 owned by another active checkout session; not stopped or replaced",
+  "publish": {
+    "main": {
+      "runId": 47024987974,
+      "tag": "v0.0.277",
+      "commit": "417bcbb06232b0c9a00f8438af1421e155b94ce3",
+      "status": "success",
+      "manifest": {
+        "image": "ghcr.io/2ue/kiro-rs:0.0.277",
+        "digest": "sha256:0fde51f99d0c90b4df93f945c7a1b7990f67c8caa93a7d32bb6c568eba10e142",
+        "latestMatches": true,
+        "platforms": [
+          {
+            "platform": {
+              "architecture": "arm64",
+              "os": "linux"
+            },
+            "digest": "sha256:ad44bc92eae8a8b26949d13a28d83f45fd23331ce5f61f0b69343a737d8cc7ed",
+            "version": "0.0.277",
+            "revision": "417bcbb06232b0c9a00f8438af1421e155b94ce3"
+          },
+          {
+            "platform": {
+              "architecture": "amd64",
+              "os": "linux"
+            },
+            "digest": "sha256:ffffdc393b7027eff4702a9a0b808eb36c71dd0cb2a09c46728d5c20b2861c2e",
+            "version": "0.0.277",
+            "revision": "417bcbb06232b0c9a00f8438af1421e155b94ce3"
+          }
+        ]
+      },
+      "arm64ContainerSmoke": {
+        "command": "docker run --rm --network none --platform linux/arm64 ghcr.io/2ue/kiro-rs:0.0.277 /app/kiro-rs --version",
+        "exitCode": 0,
+        "output": "kiro-rs 0.0.277"
+      },
+      "initialSmokeCorrection": "First invocation supplied --version as a Docker CMD without the executable; corrected command above passed."
+    },
+    "forced-main": {
+      "runId": 47025026101,
+      "tag": "forced-v0.0.287",
+      "releaseCommit": "fa42c14a00aea0ae21065917e0abe5a360b88cf4",
+      "status": "success",
+      "manifest": {
+        "image": "ghcr.io/2ue/kiro-rs-forced:0.0.287",
+        "digest": "sha256:b76569f0d7446f4f2e5021d3fd3069a693c707e88eb525d4f70c02b3045e93ff",
+        "latestMatches": true,
+        "platforms": [
+          {
+            "platform": {
+              "architecture": "arm64",
+              "os": "linux"
+            },
+            "digest": "sha256:7effa8bb1a3cf615be0b714b490d38e1a0c79240ff7c89aa42b1cdb79a9bc9e7",
+            "version": "0.0.287",
+            "revision": "fa42c14a00aea0ae21065917e0abe5a360b88cf4"
+          },
+          {
+            "platform": {
+              "architecture": "amd64",
+              "os": "linux"
+            },
+            "digest": "sha256:8be3c42f3b8397522af0fd3a2468b61b034629945640a6e90779b590c31a1b16",
+            "version": "0.0.287",
+            "revision": "fa42c14a00aea0ae21065917e0abe5a360b88cf4"
+          }
+        ]
+      },
+      "arm64ContainerSmoke": {
+        "exitCode": 0,
+        "output": "0.0.287: Pulling from 2ue/kiro-rs-forced\nd38b9a414575: Pulling fs layer\nb41a1ec9ad1d: Pulling fs layer\n938f63ca2361: Pulling fs layer\nd38b9a414575: Download complete\n938f63ca2361: Download complete\nb41a1ec9ad1d: Download complete\nDigest: sha256:b76569f0d7446f4f2e5021d3fd3069a693c707e88eb525d4f70c02b3045e93ff\nStatus: Downloaded newer image for ghcr.io/2ue/kiro-rs-forced:0.0.287\nkiro-rs 0.0.287",
+        "network": "none"
+      }
+    }
+  },
+  "cleanup": {
+    "localCargoTargets": "removed by wrappers",
+    "reservations": "released",
+    "ownedTestDatabase": "dropped",
+    "old19023": "PID19654 retained",
+    "mockBrowserPreviews": "stopped",
+    "rawArtifacts": "archived summaries; raw cleanup follows"
+  },
+  "forcedFullQuality": {
+    "runId": 47025026101,
+    "sourceCommit": "fa42c14a00aea0ae21065917e0abe5a360b88cf4",
+    "status": "success",
+    "defaultJob": 143975757021,
+    "noDefaultJob": 143975756996,
+    "qualityJob": 143975756871,
+    "timingJob": 143975756849,
+    "default": {
+      "mainTestsPassed": 3444,
+      "mainIgnored": 19,
+      "loadtestPassed": 31
+    },
+    "noDefault": {
+      "mainTestsPassed": 3444,
+      "mainIgnored": 19,
+      "loadtestPassed": 31
+    },
+    "timingPassed": 10,
+    "clippy": {
+      "actual": 738,
+      "baseline": 849,
+      "status": "passed"
+    },
+    "releaseBuild": "passed",
+    "storage": "real PostgreSQL and Redis; required tests enabled"
+  }
+}

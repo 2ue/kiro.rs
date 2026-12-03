@@ -1,0 +1,12 @@
+$ tsc -b && vite build
+vite v5.4.21 building for production...
+✓ 2485 modules transformed.
+✓ built in 19.03s
+ℹ tests 109
+ℹ suites 0
+ℹ pass 109
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 844.079125

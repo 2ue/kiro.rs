@@ -1,0 +1,8 @@
+default: 2026-12-03T03:19:01.1767327Z test result: ok. 3444 passed; 0 failed; 19 ignored; 0 measured; 0 filtered out; finished in 412.13s
+default: 2026-12-03T03:19:03.9264451Z test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.68s
+no-default: 2026-12-03T03:15:30.6716354Z test result: ok. 3444 passed; 0 failed; 19 ignored; 0 measured; 0 filtered out; finished in 317.56s
+no-default: 2026-12-03T03:15:32.1905245Z test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.49s
+quality: 2026-12-03T03:07:31.5980285Z ✓ built in 4.48s
+quality: 2026-12-03T03:10:18.2959100Z Clippy emitted 738 warnings; the checked-in baseline allows 849.
+quality: 2026-12-03T03:16:38.9518380Z     Finished `release` profile [optimized] target(s) in 6m 20s
+timing: 2026-12-03T03:11:49.7870733Z test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 3453 filtered out; finished in 45.30s

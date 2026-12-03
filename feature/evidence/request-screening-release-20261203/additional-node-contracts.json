@@ -1,0 +1,82 @@
+{
+  "main-node-contracts.log": {
+    "sha256": "0220d2628b5d236ca4909172e8ac443f9c4ff1d28399ffc2b51a9c290980d77b",
+    "bytes": 118911,
+    "summary": [
+      "ℹ tests 301",
+      "ℹ pass 270",
+      "ℹ fail 9",
+      "ℹ cancelled 0",
+      "ℹ skipped 22",
+      "ℹ duration_ms 153365.747084"
+    ],
+    "failureNames": [
+      "✖ raw assistant-history sanitizer keeps marker-free request bodies byte-identical (7.937958ms)",
+      "✖ assistant sanitizer only mutates assistant text or thinking and keeps tool/user payloads as data (1.657667ms)",
+      "✖ signed and redacted thinking contamination is atomic and never recombined with stale integrity data (0.511ms)",
+      "✖ request entry blocks strict contamination and prevents raw external bypass after sanitization (566.986583ms)",
+      "✖ stream response contamination uses fail-closed terminal semantics instead of blank or partial success (288.223833ms)",
+      "✖ non-stream response contamination records usage failure and returns sanitized gateway error (272.528666ms)",
+      "✖ current and history tool-result-only placeholders stay semantic without transcript prose (21.265125ms)",
+      "✖ success cleanup round 1 (29819.955084ms)",
+      "✖ command_timeout round 3 bounds child timeout and naturally drains handles (5126.873292ms)"
+    ]
+  },
+  "baseline-source-contracts.log": {
+    "sha256": "2e0317ab6ded6ce8441ac9d3d01a11e9beec7b4eebe9e41ca66588e373341dfa",
+    "bytes": 94402,
+    "summary": [
+      "ℹ tests 14",
+      "ℹ pass 7",
+      "ℹ fail 7",
+      "ℹ cancelled 0",
+      "ℹ skipped 0",
+      "ℹ duration_ms 103605.793917"
+    ],
+    "failureNames": [
+      "✖ raw assistant-history sanitizer keeps marker-free request bodies byte-identical (3.905791ms)",
+      "✖ assistant sanitizer only mutates assistant text or thinking and keeps tool/user payloads as data (2.622667ms)",
+      "✖ signed and redacted thinking contamination is atomic and never recombined with stale integrity data (1.314916ms)",
+      "✖ request entry blocks strict contamination and prevents raw external bypass after sanitization (193.941042ms)",
+      "✖ stream response contamination uses fail-closed terminal semantics instead of blank or partial success (196.645916ms)",
+      "✖ non-stream response contamination records usage failure and returns sanitized gateway error (165.658ms)",
+      "✖ current and history tool-result-only placeholders stay semantic without transcript prose (282.304167ms)"
+    ]
+  },
+  "node-lifecycle-serial.log": {
+    "sha256": "8d55b7b713bb7421a2973eea79c55f3bab98db7289dc71345ba58a72ad5de1f3",
+    "bytes": 4879,
+    "summary": [
+      "ℹ tests 22",
+      "ℹ pass 17",
+      "ℹ fail 4",
+      "ℹ cancelled 1",
+      "ℹ skipped 0",
+      "ℹ duration_ms 445270.528833"
+    ],
+    "failureNames": [
+      "✖ success cleanup round 3 (18754.689917ms)",
+      "✖ SIGHUP cleanup round 1 (9030.39725ms)",
+      "✖ SIGTERM cleanup round 1 (6824.697708ms)",
+      "✖ SIGKILL owner waits for command group before stale reap round 1 (10241.531666ms)",
+      "✖ feature/tests/thinking-effort-kiro-wire-signal.test.mjs (7.026667ms)"
+    ]
+  },
+  "node-wire-signal-pinned.log": {
+    "sha256": "17907ae6c07b6f0f82bda87b044fd782f05bf4ab23f3c4cb20d6bdc4037e3d73",
+    "bytes": 12051,
+    "summary": [
+      "# tests 42",
+      "# pass 39",
+      "# fail 3",
+      "# cancelled 0",
+      "# skipped 0",
+      "# duration_ms 111844.666666"
+    ],
+    "failureNames": [
+      "not ok 22 - cleanup_timeout round 1 cleans all owned resources",
+      "not ok 24 - cleanup_timeout round 3 cleans all owned resources",
+      "not ok 30 - redis_timeout round 3 retries cleanup and preserves foreign Redis state"
+    ]
+  }
+}

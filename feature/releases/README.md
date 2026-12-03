@@ -6,6 +6,10 @@ Status: `v0.0.172` source/tag pushed; Docker image workflow in progress; deploym
 
 在所有适用门禁通过前，本目录不会记录“可发布”。发布时必须先同步远端分支与 tag，使用项目版本权威计算新版本，工作修复提交与版本提交分开，先推分支再推 tag，不修改依赖要求版本，不 force push。
 
+## 2026-12-03 请求筛查与思考策略发布
+
+普通版`v0.0.277`按授权重建取消标签，forced版`forced-v0.0.287`正常升patch。两个发布任务、完整质量门、amd64/arm64清单与arm64版本冒烟均成功；版本、提交、digest及已知测试边界见[最终证据](../evidence/request-screening-release-20261203/README.md)。未部署生产。
+
 ## 2026-07-23 发布准备状态
 
 当前 release model 为 Rust crate：根 `Cargo.toml` `[package].version` 是项目版本权威。2026-07-23 发布前 `git fetch origin --prune --tags` 后，远端最新 semver tag 为 `v0.0.113`；当前根版本在工作提交后仍为 `0.0.109`，因此下一版从远端最新 tag 推导为：
