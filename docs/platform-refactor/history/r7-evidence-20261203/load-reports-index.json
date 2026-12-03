@@ -1,0 +1,159 @@
+{
+  "quick": {
+    "report_count": 21,
+    "reports": {
+      "accounts_suspended_then_restored": {
+        "sha256": "1e72d85d96f0915c431a7075851c4f4f712df36734d5139132d90bc02e960eb1",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/accounts_suspended_then_restored.json"
+      },
+      "client_timeouts": {
+        "sha256": "45b48e9bb516c4a01e4edff77f146522c179e6dca5ccc356877a1e571bc4c25c",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/client_timeouts.json"
+      },
+      "sudden_burst": {
+        "sha256": "2d4492548458ac8edd1dab475ccc40ba62d4e936f73081661333a01087e1d762",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/sudden_burst.json"
+      },
+      "steady_ok": {
+        "sha256": "f8ddad2cd28d25048455cf79f07027133941436309bfb35ce4ca9b61ab040655",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/steady_ok.json"
+      },
+      "normal": {
+        "sha256": "274da730de350dc5617de9be9de974ca2cc5d77afbec9584df81b13d47f29c8a",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/normal.json"
+      },
+      "spike_sub2api": {
+        "sha256": "9a089a004bc4b7e5fbaec5cf68be900981dd68b5ce1f3bffab7efc12e1b8df39",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/spike_sub2api.json"
+      },
+      "long_stream_burst": {
+        "sha256": "6f78e85075901c62b847f73defe9f9507d23e315ccd3f17107d6b240c19d3830",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/long_stream_burst.json"
+      },
+      "storm_5xx": {
+        "sha256": "064b2461ead2590cb76934dad29a0a3eeb4d0f13ee3033e9cf2aa927701f6095",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/storm_5xx.json"
+      },
+      "burst_with_errors_recovering": {
+        "sha256": "3903ba71660946a4c5c409cb622e23625c7abb236138d6b9f8b23cc94fecb29c",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/burst_with_errors_recovering.json"
+      },
+      "mid_stream_resets": {
+        "sha256": "aac08aafe155dc482667352977aa81c082cbff7873f8f13c9b3c2009b62122da",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/mid_stream_resets.json"
+      },
+      "burst_with_long_outage": {
+        "sha256": "653933e80f55c4b678ca425c7eee33ba1c7d26ba8978b3b148ea602d41557c6e",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/burst_with_long_outage.json"
+      },
+      "burst_errors_never_recover": {
+        "sha256": "ec681615232bdfbb7f4dc13bff7d072cfe2019a7ff2d487c7568ae9e2f8e5bef",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/burst_errors_never_recover.json"
+      },
+      "sustained_overload": {
+        "sha256": "702b23317a54acc338f8b027bc8193e0991b302a40d16375d11167444328f142",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/sustained_overload.json"
+      },
+      "sudden_burst_sustained": {
+        "sha256": "b97d9bf18bc6cc51c8a63f3b34ff29b3a93f8677e67cfe992e4d15b4230d711d",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/sudden_burst_sustained.json"
+      },
+      "queue_overflow": {
+        "sha256": "7d5b0db2b5d94b68e595748378c4f2dad96a206b0de0a8259d1217fc3f04d219",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/queue_overflow.json"
+      },
+      "heterogeneous_accounts": {
+        "sha256": "f0bb16874e11e042a8105178dd1079b3a95535b8f47322102bfa155718ee05f6",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/heterogeneous_accounts.json"
+      },
+      "burst_errors_then_recover": {
+        "sha256": "dfe952c564069274e13b93e5bf4edc7b31a049b144eddb2260aaff24f281a668",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/burst_errors_then_recover.json"
+      },
+      "storm_429": {
+        "sha256": "95d0fc0decc0687d2646c39836e5d596393340f41cedf54c25800d5a8b571269",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/storm_429.json"
+      },
+      "single_account_failing": {
+        "sha256": "33d3f9674e6c1b52e4ed27b8ff1a2e5b524f9930a6b3b3cf0590fcf7d93a3d94",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/single_account_failing.json"
+      },
+      "connection_resets": {
+        "sha256": "767c193775be1e49de027eba18be9ea2e173118ab7bec50d0f174ee5bf841c14",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/connection_resets.json"
+      },
+      "burst_with_short_outage": {
+        "sha256": "cf759a8354684d34cdcf3d93aaff856e60cdab937660788773031df936edd139",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920/burst_with_short_outage.json"
+      }
+    },
+    "runner_exit": 0
+  },
+  "defaults": {
+    "report_count": 8,
+    "reports": {
+      "sudden_burst": {
+        "sha256": "6922e708ca86d1e0f095d612ade28c9ca08fc2f6993d7ec0dd4f46b5aaddc40a",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_041511_defaults_50725/sudden_burst.json"
+      },
+      "long_streams_hold_slots": {
+        "sha256": "0b1d0bc7aabada9d6702cbb5419cfcd15099506e24382d8993ff2af5b4a34775",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_041511_defaults_50725/long_streams_hold_slots.json"
+      },
+      "normal": {
+        "sha256": "70c93081615dc5501e2558a9f6344cc6fb23dc12113f01efa8756b37cff8888d",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_041511_defaults_50725/normal.json"
+      },
+      "burst_with_errors_recovering": {
+        "sha256": "343fb1ed295aab60e00a2b753a9202752dd06329e7e6bb79f960cf40a31b8878",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_041511_defaults_50725/burst_with_errors_recovering.json"
+      },
+      "mid_stream_resets": {
+        "sha256": "29d2ea2031805401cebd7cf9782a0d8b0bea2d89950eee51f5da524e9271ebf8",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_041511_defaults_50725/mid_stream_resets.json"
+      },
+      "sustained_overload": {
+        "sha256": "efb5f714c4e76a10712febc04094ca6bb1e0c0ae8122cb6b332b0a304c3065b2",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_041511_defaults_50725/sustained_overload.json"
+      },
+      "sudden_burst_sustained": {
+        "sha256": "e9fa80357608a7be4485472c671fcd9d012b0f2b22a49fbf103062c3e116100a",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_041511_defaults_50725/sudden_burst_sustained.json"
+      },
+      "heterogeneous_accounts": {
+        "sha256": "5cc770f508742bd24383bf478d402024a6d60a0d77c1c6d96c05eefc7a91ff66",
+        "verdict": "PASS",
+        "raw_path": "/tmp/platform-refactor-r7-load-results-20261203_041511_defaults_50725/heterogeneous_accounts.json"
+      }
+    },
+    "runner_exit": 0
+  }
+}

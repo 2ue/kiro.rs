@@ -259,7 +259,7 @@ impl AccountManager {
             }
         };
         self.invalidate_account_runtime_capacity_state();
-        self.capacity_signal.notify_state_changed();
+        self.notify_capacity_state_changed();
         reason_streak
     }
 
@@ -291,7 +291,7 @@ impl AccountManager {
             ),
         }
         self.invalidate_account_runtime_capacity_state();
-        self.capacity_signal.notify_state_changed();
+        self.notify_capacity_state_changed();
     }
 
     /// 账号名：优先权威快照里的名字，拿不到就用 `#id`。只读缓存，不触发加载。
@@ -403,7 +403,7 @@ impl AccountManager {
             self.record_cooldown_event(pool_id, &reason, duration, Some(&written));
         }
         self.invalidate_account_runtime_capacity_state();
-        self.capacity_signal.notify_state_changed();
+        self.notify_capacity_state_changed();
     }
 
     pub async fn clear_pool_cooldowns(&self, pool_id: u64) -> anyhow::Result<usize> {
@@ -422,7 +422,7 @@ impl AccountManager {
             .del_pattern(format!("account:{pool_id}:transient_failures:*"))
             .await?;
         self.invalidate_account_runtime_capacity_state();
-        self.capacity_signal.notify_state_changed();
+        self.notify_capacity_state_changed();
         Ok(pool_deleted
             .saturating_add(model_deleted)
             .saturating_add(reason_deleted))

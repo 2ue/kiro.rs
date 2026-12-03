@@ -1,0 +1,1973 @@
+{
+  "scope": "read-only audit of existing R7 quick and R4 evidence; no service/DB/Docker/Cargo/load operations",
+  "source": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920",
+  "runner_exit_from_cleanup_evidence": 0,
+  "all_expected_21_reports_present": true,
+  "all_registered_report_hashes_match": true,
+  "scheduler_16_reports_and_every_phase_pass": true,
+  "scheduler_phase_count": 45,
+  "overload_5_verdicts_independently_replayed_pass": true,
+  "overload_phase_count": 18,
+  "cleanup_all_6_checks_true": true,
+  "cleanup_checks": {
+    "port_19381_absent": true,
+    "port_39181_absent": true,
+    "database_absent": true,
+    "redis13_empty": true,
+    "instance_directory_removed": true,
+    "binary_sha_unchanged": true
+  },
+  "baseline_redacted_sha256": "c575ba33e1ebe815312a6361f3ab062494e952cc544d48cf9f25562b1197e565",
+  "baseline_is_r4_not_unavailable_r0_dynamic_run": true,
+  "all_scheduler_expectations_and_overload_profiles_match_r4": true,
+  "usage_conclusion": {
+    "zero_loss_claim_supported": false,
+    "all_backlog_drained_before_shutdown_claim_supported": false,
+    "dropped_metric": "cumulative droppedPersistRecords sampled from usage-writer-stats; not per-case counters",
+    "first_overload_dropped": 206,
+    "last_overload_dropped": 64527,
+    "queue_overflow_new_drops_observed": 62746,
+    "queue_overflow_final_backlog": 3675,
+    "peak_backlog": 4160,
+    "existing_scheduler_verdict_checks_usage": false,
+    "existing_overload_verdict_checks_usage_drops_or_backlog": false,
+    "impact": "existing scheduler/overload quick gate passes; does not establish zero loss or final persistence drain; R4 also recorded drops/backlog, so this alone does not establish R7 regression"
+  },
+  "resource_conclusion": {
+    "process_alive_all_21_start_end_samples": true,
+    "heterogeneous_classified_resource_check_pass": true,
+    "overload_rss_end_below_each_own_peak": true,
+    "overload_precise_db_socket_count_supported": false,
+    "post_client_exit_settle_or_soak_supported": false,
+    "limits": [
+      "overload samples omit ports, so db counts all TCP including downstream keepalive and upstream sockets",
+      "overload final resource sample precedes client Agent.destroy and offers no idle-pool settle window",
+      "only heterogeneous_accounts in quick executes classified fdLeakProblems after100s settle",
+      "usage backlog remains3675 at final queue sample; cleanup stopped process and removed DB, not proof backlog persisted",
+      "R4 separate settle evidence cannot substitute an unperformed R7 settle"
+    ]
+  },
+  "cases": [
+    {
+      "name": "normal",
+      "kind": "scheduler",
+      "report_sha256": "274da730de350dc5617de9be9de974ca2cc5d77afbec9584df81b13d47f29c8a",
+      "report_verdict": "PASS",
+      "phase_count": 1,
+      "phase_statuses": {
+        "200": 131
+      },
+      "resource": {
+        "start": {
+          "rssMb": 54.796875,
+          "fd": 41,
+          "fdByKind": {
+            "total": 41,
+            "downstream": 1,
+            "upstream": 0,
+            "db": 10,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 78.109375,
+          "fd": 59
+        },
+        "end": {
+          "rssMb": 34.1875,
+          "fd": 52,
+          "fdByKind": {
+            "total": 52,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 15,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 38.625,
+          "fd": 36,
+          "fdByKind": {
+            "total": 36,
+            "downstream": 1,
+            "upstream": 0,
+            "db": 11,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 46.578125,
+          "fd": 51
+        },
+        "end": {
+          "rssMb": 31.40625,
+          "fd": 44,
+          "fdByKind": {
+            "total": 44,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 13,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "sudden_burst",
+      "kind": "scheduler",
+      "report_sha256": "2d4492548458ac8edd1dab475ccc40ba62d4e936f73081661333a01087e1d762",
+      "report_verdict": "PASS",
+      "phase_count": 3,
+      "phase_statuses": {
+        "200": 1459
+      },
+      "resource": {
+        "start": {
+          "rssMb": 34.03125,
+          "fd": 52,
+          "fdByKind": {
+            "total": 52,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 15,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 72.8125,
+          "fd": 150
+        },
+        "end": {
+          "rssMb": 39.390625,
+          "fd": 89,
+          "fdByKind": {
+            "total": 89,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 18,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 31.40625,
+          "fd": 44,
+          "fdByKind": {
+            "total": 44,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 13,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 68.328125,
+          "fd": 143
+        },
+        "end": {
+          "rssMb": 42.484375,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "sustained_overload",
+      "kind": "scheduler",
+      "report_sha256": "702b23317a54acc338f8b027bc8193e0991b302a40d16375d11167444328f142",
+      "report_verdict": "PASS",
+      "phase_count": 2,
+      "phase_statuses": {
+        "200": 940
+      },
+      "resource": {
+        "start": {
+          "rssMb": 39.25,
+          "fd": 89,
+          "fdByKind": {
+            "total": 89,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 18,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 69.03125,
+          "fd": 150
+        },
+        "end": {
+          "rssMb": 36.296875,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 42.265625,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 72.890625,
+          "fd": 143
+        },
+        "end": {
+          "rssMb": 40.15625,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "burst_with_errors_recovering",
+      "kind": "scheduler",
+      "report_sha256": "3903ba71660946a4c5c409cb622e23625c7abb236138d6b9f8b23cc94fecb29c",
+      "report_verdict": "PASS",
+      "phase_count": 4,
+      "phase_statuses": {
+        "200": 1562,
+        "502": 5
+      },
+      "resource": {
+        "start": {
+          "rssMb": 36.28125,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 68.765625,
+          "fd": 129
+        },
+        "end": {
+          "rssMb": 33.28125,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 40.109375,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 80.859375,
+          "fd": 123
+        },
+        "end": {
+          "rssMb": 34.78125,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "burst_with_short_outage",
+      "kind": "scheduler",
+      "report_sha256": "cf759a8354684d34cdcf3d93aaff856e60cdab937660788773031df936edd139",
+      "report_verdict": "PASS",
+      "phase_count": 4,
+      "phase_statuses": {
+        "200": 624,
+        "529": 60
+      },
+      "resource": {
+        "start": {
+          "rssMb": 33.265625,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 64.921875,
+          "fd": 119
+        },
+        "end": {
+          "rssMb": 37.703125,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 34.609375,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 73.546875,
+          "fd": 113
+        },
+        "end": {
+          "rssMb": 32.40625,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "burst_with_long_outage",
+      "kind": "scheduler",
+      "report_sha256": "653933e80f55c4b678ca425c7eee33ba1c7d26ba8978b3b148ea602d41557c6e",
+      "report_verdict": "PASS",
+      "phase_count": 3,
+      "phase_statuses": {
+        "200": 252,
+        "429": 334
+      },
+      "resource": {
+        "start": {
+          "rssMb": 33.671875,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 61.671875,
+          "fd": 119
+        },
+        "end": {
+          "rssMb": 33.125,
+          "fd": 78,
+          "fdByKind": {
+            "total": 78,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 32.40625,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 61.34375,
+          "fd": 113
+        },
+        "end": {
+          "rssMb": 32.3125,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "single_account_failing",
+      "kind": "scheduler",
+      "report_sha256": "33d3f9674e6c1b52e4ed27b8ff1a2e5b524f9930a6b3b3cf0590fcf7d93a3d94",
+      "report_verdict": "PASS",
+      "phase_count": 2,
+      "phase_statuses": {
+        "200": 384
+      },
+      "resource": {
+        "start": {
+          "rssMb": 33.125,
+          "fd": 78,
+          "fdByKind": {
+            "total": 78,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 61.3125,
+          "fd": 91
+        },
+        "end": {
+          "rssMb": 43.484375,
+          "fd": 78,
+          "fdByKind": {
+            "total": 78,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 32.296875,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 60.40625,
+          "fd": 95
+        },
+        "end": {
+          "rssMb": 32.28125,
+          "fd": 72,
+          "fdByKind": {
+            "total": 72,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "connection_resets",
+      "kind": "scheduler",
+      "report_sha256": "767c193775be1e49de027eba18be9ea2e173118ab7bec50d0f174ee5bf841c14",
+      "report_verdict": "PASS",
+      "phase_count": 2,
+      "phase_statuses": {
+        "200": 487,
+        "502": 4
+      },
+      "resource": {
+        "start": {
+          "rssMb": 36.859375,
+          "fd": 78,
+          "fdByKind": {
+            "total": 78,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 65.328125,
+          "fd": 86
+        },
+        "end": {
+          "rssMb": 40.625,
+          "fd": 61,
+          "fdByKind": {
+            "total": 61,
+            "downstream": 1,
+            "upstream": 13,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 32.25,
+          "fd": 72,
+          "fdByKind": {
+            "total": 72,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 63.1875,
+          "fd": 88
+        },
+        "end": {
+          "rssMb": 34.21875,
+          "fd": 60,
+          "fdByKind": {
+            "total": 60,
+            "downstream": 1,
+            "upstream": 18,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "long_stream_burst",
+      "kind": "scheduler",
+      "report_sha256": "6f78e85075901c62b847f73defe9f9507d23e315ccd3f17107d6b240c19d3830",
+      "report_verdict": "PASS",
+      "phase_count": 2,
+      "phase_statuses": {
+        "200": 156
+      },
+      "resource": {
+        "start": {
+          "rssMb": 32.875,
+          "fd": 61,
+          "fdByKind": {
+            "total": 61,
+            "downstream": 1,
+            "upstream": 13,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 61.6875,
+          "fd": 109
+        },
+        "end": {
+          "rssMb": 39.15625,
+          "fd": 78,
+          "fdByKind": {
+            "total": 78,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 34.21875,
+          "fd": 60,
+          "fdByKind": {
+            "total": 60,
+            "downstream": 1,
+            "upstream": 18,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 55.703125,
+          "fd": 103
+        },
+        "end": {
+          "rssMb": 31.4375,
+          "fd": 72,
+          "fdByKind": {
+            "total": 72,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "mid_stream_resets",
+      "kind": "scheduler",
+      "report_sha256": "aac08aafe155dc482667352977aa81c082cbff7873f8f13c9b3c2009b62122da",
+      "report_verdict": "PASS",
+      "phase_count": 2,
+      "phase_statuses": {
+        "200": 157,
+        "stream_error": 43
+      },
+      "resource": {
+        "start": {
+          "rssMb": 35.734375,
+          "fd": 78,
+          "fdByKind": {
+            "total": 78,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 60.3125,
+          "fd": 84
+        },
+        "end": {
+          "rssMb": 33.96875,
+          "fd": 62,
+          "fdByKind": {
+            "total": 62,
+            "downstream": 1,
+            "upstream": 14,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 31.4375,
+          "fd": 72,
+          "fdByKind": {
+            "total": 72,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 59.1875,
+          "fd": 82
+        },
+        "end": {
+          "rssMb": 31.53125,
+          "fd": 54,
+          "fdByKind": {
+            "total": 54,
+            "downstream": 1,
+            "upstream": 12,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "client_timeouts",
+      "kind": "scheduler",
+      "report_sha256": "45b48e9bb516c4a01e4edff77f146522c179e6dca5ccc356877a1e571bc4c25c",
+      "report_verdict": "PASS",
+      "phase_count": 2,
+      "phase_statuses": {
+        "client_timeout": 108,
+        "200": 72
+      },
+      "resource": {
+        "start": {
+          "rssMb": 33.703125,
+          "fd": 62,
+          "fdByKind": {
+            "total": 62,
+            "downstream": 1,
+            "upstream": 14,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 60.34375,
+          "fd": 73
+        },
+        "end": {
+          "rssMb": 37.96875,
+          "fd": 54,
+          "fdByKind": {
+            "total": 54,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 31.53125,
+          "fd": 54,
+          "fdByKind": {
+            "total": 54,
+            "downstream": 1,
+            "upstream": 12,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 57.4375,
+          "fd": 67
+        },
+        "end": {
+          "rssMb": 31.96875,
+          "fd": 48,
+          "fdByKind": {
+            "total": 48,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "burst_errors_then_recover",
+      "kind": "scheduler",
+      "report_sha256": "dfe952c564069274e13b93e5bf4edc7b31a049b144eddb2260aaff24f281a668",
+      "report_verdict": "PASS",
+      "phase_count": 4,
+      "phase_statuses": {
+        "200": 1701,
+        "502": 641
+      },
+      "resource": {
+        "start": {
+          "rssMb": 37.78125,
+          "fd": 54,
+          "fdByKind": {
+            "total": 54,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 79.859375,
+          "fd": 149
+        },
+        "end": {
+          "rssMb": 44.375,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 31.96875,
+          "fd": 48,
+          "fdByKind": {
+            "total": 48,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 74.921875,
+          "fd": 143
+        },
+        "end": {
+          "rssMb": 36.921875,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "burst_errors_never_recover",
+      "kind": "scheduler",
+      "report_sha256": "ec681615232bdfbb7f4dc13bff7d072cfe2019a7ff2d487c7568ae9e2f8e5bef",
+      "report_verdict": "PASS",
+      "phase_count": 3,
+      "phase_statuses": {
+        "200": 45,
+        "502": 2511
+      },
+      "resource": {
+        "start": {
+          "rssMb": 44.171875,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 74.859375,
+          "fd": 149
+        },
+        "end": {
+          "rssMb": 47.921875,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 35.203125,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 71.796875,
+          "fd": 143
+        },
+        "end": {
+          "rssMb": 28.6875,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "sudden_burst_sustained",
+      "kind": "scheduler",
+      "report_sha256": "b97d9bf18bc6cc51c8a63f3b34ff29b3a93f8677e67cfe992e4d15b4230d711d",
+      "report_verdict": "PASS",
+      "phase_count": 3,
+      "phase_statuses": {
+        "200": 7895
+      },
+      "resource": {
+        "start": {
+          "rssMb": 44.234375,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 89.890625,
+          "fd": 169
+        },
+        "end": {
+          "rssMb": 45.65625,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 28.6875,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 82.984375,
+          "fd": 163
+        },
+        "end": {
+          "rssMb": 37.0625,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "heterogeneous_accounts",
+      "kind": "scheduler",
+      "report_sha256": "f0bb16874e11e042a8105178dd1079b3a95535b8f47322102bfa155718ee05f6",
+      "report_verdict": "PASS",
+      "phase_count": 4,
+      "phase_statuses": {
+        "200": 3003
+      },
+      "resource": {
+        "start": {
+          "rssMb": 43.484375,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 71.953125,
+          "fd": 113
+        },
+        "end": {
+          "rssMb": 30.046875,
+          "fd": 72,
+          "fdByKind": {
+            "total": 72,
+            "downstream": 1,
+            "upstream": 24,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 36.921875,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 69.34375,
+          "fd": 107
+        },
+        "end": {
+          "rssMb": 27.46875,
+          "fd": 66,
+          "fdByKind": {
+            "total": 66,
+            "downstream": 1,
+            "upstream": 24,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "accounts_suspended_then_restored",
+      "kind": "scheduler",
+      "report_sha256": "1e72d85d96f0915c431a7075851c4f4f712df36734d5139132d90bc02e960eb1",
+      "report_verdict": "PASS",
+      "phase_count": 4,
+      "phase_statuses": {
+        "200": 3402
+      },
+      "resource": {
+        "start": {
+          "rssMb": 29.046875,
+          "fd": 55,
+          "fdByKind": {
+            "total": 55,
+            "downstream": 1,
+            "upstream": 7,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 71.53125,
+          "fd": 89
+        },
+        "end": {
+          "rssMb": 30.578125,
+          "fd": 68,
+          "fdByKind": {
+            "total": 68,
+            "downstream": 1,
+            "upstream": 20,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 27.46875,
+          "fd": 66,
+          "fdByKind": {
+            "total": 66,
+            "downstream": 1,
+            "upstream": 24,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 67.421875,
+          "fd": 83
+        },
+        "end": {
+          "rssMb": 38.953125,
+          "fd": 62,
+          "fdByKind": {
+            "total": 62,
+            "downstream": 1,
+            "upstream": 20,
+            "db": 17,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": null,
+      "usage_dropped_cumulative": null,
+      "redis_usage_backlog": null,
+      "baseline_usage_backlog": null,
+      "baseline_usage_dropped_cumulative": null,
+      "all_ready_samples_200": true,
+      "scheduler_stall_seconds": 0
+    },
+    {
+      "name": "steady_ok",
+      "kind": "overload",
+      "report_sha256": "f8ddad2cd28d25048455cf79f07027133941436309bfb35ce4ca9b61ab040655",
+      "report_verdict": "PASS",
+      "phase_count": 2,
+      "phase_statuses": {
+        "200": 240
+      },
+      "resource": {
+        "start": {
+          "rssMb": 38.625,
+          "fd": 68,
+          "fdByKind": {
+            "total": 68,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 38,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 54.375,
+          "fd": 92
+        },
+        "end": {
+          "rssMb": 37.390625,
+          "fd": 92,
+          "fdByKind": {
+            "total": 92,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 62,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 43.59375,
+          "fd": 62,
+          "fdByKind": {
+            "total": 62,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 38,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 50.390625,
+          "fd": 82
+        },
+        "end": {
+          "rssMb": 38.6875,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 58,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": {
+        "first": 0,
+        "max": 8,
+        "last": 0
+      },
+      "usage_dropped_cumulative": {
+        "first": 206,
+        "max": 206,
+        "last": 206
+      },
+      "redis_usage_backlog": {
+        "first": 0,
+        "max": 0,
+        "last": 0
+      },
+      "baseline_usage_backlog": {
+        "first": 201,
+        "max": 201,
+        "last": 0
+      },
+      "baseline_usage_dropped_cumulative": {
+        "first": 1754,
+        "max": 1754,
+        "last": 1754
+      },
+      "all_ready_samples_200": true,
+      "accounts_end": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "pending_releases": {
+        "first": 0,
+        "max": 1,
+        "last": 0
+      },
+      "usage_lag_samples": 0,
+      "resource_category_limit": "overload processSample receives no ports: db includes all TCP, not just PostgreSQL"
+    },
+    {
+      "name": "spike_sub2api",
+      "kind": "overload",
+      "report_sha256": "9a089a004bc4b7e5fbaec5cf68be900981dd68b5ce1f3bffab7efc12e1b8df39",
+      "report_verdict": "PASS",
+      "phase_count": 4,
+      "phase_statuses": {
+        "200": 1180,
+        "529": 3737
+      },
+      "resource": {
+        "start": {
+          "rssMb": 30.90625,
+          "fd": 67,
+          "fdByKind": {
+            "total": 67,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 37,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 131.96875,
+          "fd": 390
+        },
+        "end": {
+          "rssMb": 42.234375,
+          "fd": 390,
+          "fdByKind": {
+            "total": 390,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 360,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 35.9375,
+          "fd": 60,
+          "fdByKind": {
+            "total": 60,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 36,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 122.75,
+          "fd": 384
+        },
+        "end": {
+          "rssMb": 36.703125,
+          "fd": 384,
+          "fdByKind": {
+            "total": 384,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 360,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": {
+        "first": 0,
+        "max": 4160,
+        "last": 1852
+      },
+      "usage_dropped_cumulative": {
+        "first": 206,
+        "max": 1781,
+        "last": 1781
+      },
+      "redis_usage_backlog": {
+        "first": 0,
+        "max": 0,
+        "last": 0
+      },
+      "baseline_usage_backlog": {
+        "first": 0,
+        "max": 4160,
+        "last": 0
+      },
+      "baseline_usage_dropped_cumulative": {
+        "first": 1754,
+        "max": 16410,
+        "last": 16410
+      },
+      "all_ready_samples_200": true,
+      "accounts_end": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "pending_releases": {
+        "first": 0,
+        "max": 3,
+        "last": 0
+      },
+      "usage_lag_samples": 53,
+      "resource_category_limit": "overload processSample receives no ports: db includes all TCP, not just PostgreSQL"
+    },
+    {
+      "name": "storm_5xx",
+      "kind": "overload",
+      "report_sha256": "064b2461ead2590cb76934dad29a0a3eeb4d0f13ee3033e9cf2aa927701f6095",
+      "report_verdict": "PASS",
+      "phase_count": 4,
+      "phase_statuses": {
+        "200": 255,
+        "502": 59
+      },
+      "resource": {
+        "start": {
+          "rssMb": 49.859375,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 58,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 63.84375,
+          "fd": 117
+        },
+        "end": {
+          "rssMb": 57.953125,
+          "fd": 117,
+          "fdByKind": {
+            "total": 117,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 87,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 35.765625,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 58,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 57.09375,
+          "fd": 103
+        },
+        "end": {
+          "rssMb": 46.328125,
+          "fd": 102,
+          "fdByKind": {
+            "total": 102,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 78,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": {
+        "first": 1404,
+        "max": 1404,
+        "last": 0
+      },
+      "usage_dropped_cumulative": {
+        "first": 1781,
+        "max": 1781,
+        "last": 1781
+      },
+      "redis_usage_backlog": {
+        "first": 0,
+        "max": 0,
+        "last": 0
+      },
+      "baseline_usage_backlog": {
+        "first": 0,
+        "max": 10,
+        "last": 0
+      },
+      "baseline_usage_dropped_cumulative": {
+        "first": 16410,
+        "max": 16410,
+        "last": 16410
+      },
+      "all_ready_samples_200": true,
+      "accounts_end": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "pending_releases": {
+        "first": 0,
+        "max": 4,
+        "last": 0
+      },
+      "usage_lag_samples": 0,
+      "resource_category_limit": "overload processSample receives no ports: db includes all TCP, not just PostgreSQL"
+    },
+    {
+      "name": "storm_429",
+      "kind": "overload",
+      "report_sha256": "95d0fc0decc0687d2646c39836e5d596393340f41cedf54c25800d5a8b571269",
+      "report_verdict": "PASS",
+      "phase_count": 4,
+      "phase_statuses": {
+        "200": 324,
+        "429": 88
+      },
+      "resource": {
+        "start": {
+          "rssMb": 50.046875,
+          "fd": 77,
+          "fdByKind": {
+            "total": 77,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 47,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 78.609375,
+          "fd": 197
+        },
+        "end": {
+          "rssMb": 49.59375,
+          "fd": 197,
+          "fdByKind": {
+            "total": 197,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 167,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 34.25,
+          "fd": 70,
+          "fdByKind": {
+            "total": 70,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 46,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 73.03125,
+          "fd": 196
+        },
+        "end": {
+          "rssMb": 38.9375,
+          "fd": 196,
+          "fdByKind": {
+            "total": 196,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 172,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": {
+        "first": 0,
+        "max": 15,
+        "last": 0
+      },
+      "usage_dropped_cumulative": {
+        "first": 1781,
+        "max": 1781,
+        "last": 1781
+      },
+      "redis_usage_backlog": {
+        "first": 0,
+        "max": 0,
+        "last": 0
+      },
+      "baseline_usage_backlog": {
+        "first": 0,
+        "max": 31,
+        "last": 0
+      },
+      "baseline_usage_dropped_cumulative": {
+        "first": 16410,
+        "max": 16410,
+        "last": 16410
+      },
+      "all_ready_samples_200": true,
+      "accounts_end": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "pending_releases": {
+        "first": 0,
+        "max": 1,
+        "last": 0
+      },
+      "usage_lag_samples": 0,
+      "resource_category_limit": "overload processSample receives no ports: db includes all TCP, not just PostgreSQL"
+    },
+    {
+      "name": "queue_overflow",
+      "kind": "overload",
+      "report_sha256": "7d5b0db2b5d94b68e595748378c4f2dad96a206b0de0a8259d1217fc3f04d219",
+      "report_verdict": "PASS",
+      "phase_count": 4,
+      "phase_statuses": {
+        "200": 1004,
+        "529": 33245
+      },
+      "resource": {
+        "start": {
+          "rssMb": 44.90625,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 58,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 133.875,
+          "fd": 390
+        },
+        "end": {
+          "rssMb": 50.484375,
+          "fd": 390,
+          "fdByKind": {
+            "total": 390,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 360,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "baseline_resource": {
+        "start": {
+          "rssMb": 37.375,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 58,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 140.484375,
+          "fd": 384
+        },
+        "end": {
+          "rssMb": 51.625,
+          "fd": 380,
+          "fdByKind": {
+            "total": 380,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 356,
+            "other": 24
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "phase_expectations_or_overload_profile_identical_to_r4": true,
+      "usage_backlog": {
+        "first": 0,
+        "max": 4160,
+        "last": 3675
+      },
+      "usage_dropped_cumulative": {
+        "first": 1781,
+        "max": 64527,
+        "last": 64527
+      },
+      "redis_usage_backlog": {
+        "first": 0,
+        "max": 0,
+        "last": 0
+      },
+      "baseline_usage_backlog": {
+        "first": 0,
+        "max": 4160,
+        "last": 3668
+      },
+      "baseline_usage_dropped_cumulative": {
+        "first": 16410,
+        "max": 83928,
+        "last": 83928
+      },
+      "all_ready_samples_200": true,
+      "accounts_end": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "pending_releases": {
+        "first": 0,
+        "max": 2,
+        "last": 0
+      },
+      "usage_lag_samples": 61,
+      "resource_category_limit": "overload processSample receives no ports: db includes all TCP, not just PostgreSQL"
+    }
+  ],
+  "evidence_hashes": {
+    "cleanup-evidence.json": "d83a4891969ad4c864246b0ba47eed585f094eb7c804828e61c2cfaa60781faf",
+    "overload-verdict.log": "2b5483476b9bfddaf88d2e966dffd22bf146e309c5886196c4c89791b6f93b7c",
+    "SUMMARY.md": "30d3d78dc4f286cf33fa3e194ac61d3d43fa83c8b14e0cc624537da0f77111dc",
+    "server.log": "24a75f679540a1c2072ff3ad453812e205be3aba0067039d5348a46ebe23af13"
+  },
+  "no_original_report_rewritten": true
+}

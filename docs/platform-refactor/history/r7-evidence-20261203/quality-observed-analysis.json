@@ -1,0 +1,487 @@
+{
+  "source_samples": 60,
+  "empty_observations": 4,
+  "nonempty_observations": 56,
+  "namespaces": [
+    "c8dddd78-abf6-4f96-b1ae-32715610368d"
+  ],
+  "quality_row_observations": 112,
+  "first_nonempty_elapsed": 3.187521959,
+  "last_observed_elapsed": 36.857456125,
+  "accounts": [
+    {
+      "account_id": 1,
+      "first": {
+        "sample_index": 4,
+        "elapsed": 3.187521959,
+        "namespace": "c8dddd78-abf6-4f96-b1ae-32715610368d",
+        "account_id": 1,
+        "ttl_ms": 599689,
+        "degrade_window_failure_count": 7,
+        "degrade_window_sample_count": 7,
+        "recent_error_rate": 0.7902848,
+        "sample_count": 7,
+        "degrade_window_started_at_ms": 1796268747114
+      },
+      "last": {
+        "sample_index": 59,
+        "elapsed": 36.857456125,
+        "namespace": "c8dddd78-abf6-4f96-b1ae-32715610368d",
+        "account_id": 1,
+        "ttl_ms": 599835,
+        "degrade_window_sample_count": 546,
+        "sample_count": 546,
+        "probation_level": 2,
+        "probation_cleared_at_ms": 1796268750660,
+        "degrade_window_failure_count": 64,
+        "degrade_window_started_at_ms": 1796268747114,
+        "recent_error_rate": 1.9470336506241e-47,
+        "latency_ewma_ms": 839.56186782869,
+        "probation_until_ms": 1796268750660
+      },
+      "sample_count_monotonic": true,
+      "failure_count_monotonic": true,
+      "probation_level_transitions": [
+        0,
+        1,
+        2
+      ],
+      "probation_until_observed_values": [
+        null,
+        1796268748642,
+        1796268750660
+      ],
+      "window_failure_rates": {
+        "first": 1.0,
+        "last": 0.11721611721611722
+      }
+    },
+    {
+      "account_id": 2,
+      "first": {
+        "sample_index": 4,
+        "elapsed": 3.187521959,
+        "namespace": "c8dddd78-abf6-4f96-b1ae-32715610368d",
+        "account_id": 2,
+        "ttl_ms": 599719,
+        "latency_ewma_ms": 571.64407748494,
+        "degrade_window_failure_count": 0,
+        "degrade_window_sample_count": 16,
+        "sample_count": 16,
+        "degrade_window_started_at_ms": 1796268747126,
+        "recent_error_rate": 0
+      },
+      "last": {
+        "sample_index": 59,
+        "elapsed": 36.857456125,
+        "namespace": "c8dddd78-abf6-4f96-b1ae-32715610368d",
+        "account_id": 2,
+        "ttl_ms": 599807,
+        "latency_ewma_ms": 828.71134118786,
+        "degrade_window_failure_count": 0,
+        "degrade_window_sample_count": 814,
+        "sample_count": 814,
+        "degrade_window_started_at_ms": 1796268747126,
+        "recent_error_rate": 0
+      },
+      "sample_count_monotonic": true,
+      "failure_count_monotonic": true,
+      "probation_level_transitions": [
+        0
+      ],
+      "probation_until_observed_values": [
+        null
+      ],
+      "window_failure_rates": {
+        "first": 0.0,
+        "last": 0.0
+      }
+    }
+  ],
+  "constant_quality_plateaus": [
+    {
+      "account_id": 1,
+      "observations": 47,
+      "start_elapsed": 5.890619167,
+      "end_elapsed": 33.693268499999995,
+      "duration_seconds": 27.802649332999994,
+      "first_index": 8,
+      "last_index": 54,
+      "sample_count": 92,
+      "failure_count": 64,
+      "recent_error_rate": 0.0019342800972152,
+      "latency_ewma_ms": 804.83293774514
+    },
+    {
+      "account_id": 2,
+      "observations": 47,
+      "start_elapsed": 5.890619167,
+      "end_elapsed": 33.693268499999995,
+      "duration_seconds": 27.802649332999994,
+      "first_index": 8,
+      "last_index": 54,
+      "sample_count": 500,
+      "failure_count": 0,
+      "recent_error_rate": 0,
+      "latency_ewma_ms": 1222.5677062571
+    }
+  ],
+  "prior_redis15_persisted": {
+    "rows": 27,
+    "namespaces": 14,
+    "groups": {
+      "22efdba0-0df6-4da1-af7e-5fb1764b7d56": [
+        {
+          "account_id": 1,
+          "sample_count": 117,
+          "failure_count": 64,
+          "window_failure_rate": 0.5470085470085471,
+          "recent_error_rate": 7.3075035996576e-06,
+          "latency_ewma_ms": 766.338065562,
+          "probation_level": 1,
+          "probation_until_ms": 1796268210058,
+          "ttl_ms": 501563
+        },
+        {
+          "account_id": 2,
+          "sample_count": 1243,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 1392.9759993199,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 502357
+        }
+      ],
+      "7df921da-b884-47c4-9a68-056887260ab0": [
+        {
+          "account_id": 1,
+          "sample_count": 98,
+          "failure_count": 98,
+          "window_failure_rate": 1.0,
+          "recent_error_rate": 0.99999999968171,
+          "latency_ewma_ms": null,
+          "probation_level": 1,
+          "probation_until_ms": 1796268033185,
+          "ttl_ms": 145403
+        },
+        {
+          "account_id": 2,
+          "sample_count": 512,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 793.89265097312,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 145438
+        }
+      ],
+      "bfccaea6-b1c4-4dc0-aa8b-51f8af7247a2": [
+        {
+          "account_id": 2,
+          "sample_count": 352,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 613.61997519997,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 158709
+        },
+        {
+          "account_id": 1,
+          "sample_count": 160,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 732.37176028126,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 158875
+        }
+      ],
+      "3c99f245-eca9-4a4b-a478-2b44502e4b53": [
+        {
+          "account_id": 2,
+          "sample_count": 279,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 688.68465056339,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 520654
+        },
+        {
+          "account_id": 1,
+          "sample_count": 233,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 829.84034552546,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 520795
+        }
+      ],
+      "9a73919e-85df-4d5e-83e4-f6a17c325889": [
+        {
+          "account_id": 2,
+          "sample_count": 166,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 977.18447083093,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 465380
+        },
+        {
+          "account_id": 3,
+          "sample_count": 170,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 949.8905998305,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 465377
+        },
+        {
+          "account_id": 1,
+          "sample_count": 176,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 884.8545244493,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 465313
+        }
+      ],
+      "996a057f-15a3-48f4-9d31-9fe8c065d89c": [
+        {
+          "account_id": 1,
+          "sample_count": 512,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 1265.4480992798,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 153552
+        }
+      ],
+      "f5bda494-0a07-47f1-a4cc-6b6c2f000a92": [
+        {
+          "account_id": 2,
+          "sample_count": 889,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 839.42628225862,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 351483
+        },
+        {
+          "account_id": 1,
+          "sample_count": 471,
+          "failure_count": 64,
+          "window_failure_rate": 0.13588110403397027,
+          "recent_error_rate": 4.051513773518e-40,
+          "latency_ewma_ms": 810.04814012712,
+          "probation_level": 1,
+          "probation_until_ms": 1796268028728,
+          "ttl_ms": 351486
+        }
+      ],
+      "c9149c52-0159-4536-9b25-a3eb73652e8e": [
+        {
+          "account_id": 1,
+          "sample_count": 64,
+          "failure_count": 64,
+          "window_failure_rate": 1.0,
+          "recent_error_rate": 0.99999937228983,
+          "latency_ewma_ms": null,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 523148
+        }
+      ],
+      "4c9cd2e1-0a68-422c-ba0a-53155de05c2d": [
+        {
+          "account_id": 1,
+          "sample_count": 74,
+          "failure_count": 74,
+          "window_failure_rate": 1.0,
+          "recent_error_rate": 0.99999993260013,
+          "latency_ewma_ms": null,
+          "probation_level": 1,
+          "probation_until_ms": 1796268394166,
+          "ttl_ms": 506653
+        },
+        {
+          "account_id": 2,
+          "sample_count": 512,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 868.69436681752,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 506750
+        }
+      ],
+      "b6d05814-d638-45b6-bce5-2b0447197eb8": [
+        {
+          "account_id": 3,
+          "sample_count": 169,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 825.64820288539,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 315718
+        },
+        {
+          "account_id": 1,
+          "sample_count": 161,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 828.12566800428,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 315708
+        },
+        {
+          "account_id": 2,
+          "sample_count": 182,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 835.00381041568,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 315731
+        }
+      ],
+      "9a7f651d-a3b5-419f-a761-32635c8acbc5": [
+        {
+          "account_id": 2,
+          "sample_count": 1221,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 735.72382979598,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 141873
+        },
+        {
+          "account_id": 1,
+          "sample_count": 139,
+          "failure_count": 64,
+          "window_failure_rate": 0.460431654676259,
+          "recent_error_rate": 5.3919859488235e-08,
+          "latency_ewma_ms": 434.93438216694,
+          "probation_level": 1,
+          "probation_until_ms": 1796267850517,
+          "ttl_ms": 141374
+        }
+      ],
+      "eea082b6-67c4-499a-b02b-1365a4786062": [
+        {
+          "account_id": 1,
+          "sample_count": 256,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 735.64063810767,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 106530
+        },
+        {
+          "account_id": 3,
+          "sample_count": 130,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 768.29048446084,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 106574
+        },
+        {
+          "account_id": 2,
+          "sample_count": 126,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 796.63146301961,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 106584
+        }
+      ],
+      "9ae041b9-04fe-4ea9-9a1f-6fb1384c6181": [
+        {
+          "account_id": 1,
+          "sample_count": 512,
+          "failure_count": 0,
+          "window_failure_rate": 0.0,
+          "recent_error_rate": 0,
+          "latency_ewma_ms": 942.07476023717,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 516028
+        }
+      ],
+      "1f09f4ab-347c-49f9-b4f1-b97fc3e65f10": [
+        {
+          "account_id": 1,
+          "sample_count": 85,
+          "failure_count": 85,
+          "window_failure_rate": 1.0,
+          "recent_error_rate": 0.99999999421039,
+          "latency_ewma_ms": null,
+          "probation_level": null,
+          "probation_until_ms": null,
+          "ttl_ms": 160647
+        }
+      ]
+    },
+    "time_series": false,
+    "specific_test_namespace_mapping_present": false
+  },
+  "last_quality_only_score_if_equal_load_zero_streak_no_ramp": {
+    "median_latency": 834.136604508275,
+    "penalties_by_account": {
+      "1": {
+        "error_penalty": 9.7351682531205e-46,
+        "latency_penalty": 0.06504046568742967
+      },
+      "2": {
+        "error_penalty": 0,
+        "latency_penalty": 0
+      }
+    },
+    "score_gap": 0.06504046568742967,
+    "worse_account": 1,
+    "worse_account_topk_probability": 0.4842520118205581,
+    "assumptions": "quality-only score; no observed inflight/streak/ramp; not a reconstruction of actual selections"
+  },
+  "single_test_result": {
+    "exit": 0,
+    "seconds": 37.365023666999996,
+    "samples": 60,
+    "redis_db": 14,
+    "observation_only": true,
+    "source_modified": false
+  }
+}

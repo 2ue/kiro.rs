@@ -1,0 +1,42 @@
+{
+  "quality_selection_region": {
+    "bytes_same": true,
+    "bytes": 25967
+  },
+  "health_change_is_only_four_signal_broadcast_replacements": true,
+  "wait_loop": {
+    "has_quality_wave": false,
+    "reads_runtime": true,
+    "condition": "runtime.transient_failure_streak == 0 && probation_over",
+    "checks_recovery_progress": false,
+    "checks_error_ewma": false,
+    "checks_latency_ewma": false
+  },
+  "top_k_two_candidate_score_gap_examples": [
+    {
+      "score_gap": 0,
+      "worse_candidate_probability": 0.5
+    },
+    {
+      "score_gap": 2,
+      "worse_candidate_probability": 0.25
+    },
+    {
+      "score_gap": 10,
+      "worse_candidate_probability": 0.08333333333333333
+    },
+    {
+      "score_gap": 13,
+      "worse_candidate_probability": 0.06666666666666667
+    },
+    {
+      "score_gap": 20,
+      "worse_candidate_probability": 0.045454545454545456
+    },
+    {
+      "score_gap": 50,
+      "worse_candidate_probability": 0.019230769230769232
+    }
+  ],
+  "no_claim_of_root_cause": "Failing run has no final quality, latency, in-flight, probation or queue snapshots. Static possibilities must not be presented as observed cause."
+}

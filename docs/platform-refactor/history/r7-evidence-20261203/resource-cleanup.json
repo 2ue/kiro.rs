@@ -1,0 +1,13 @@
+{
+  "database": "claude_pool_r7_settle_20261203_042924_49775",
+  "instance_dir": "/tmp/platform-refactor-r7-settle-instance-20261203_042924_49775",
+  "checks": {
+    "port_19381_absent": true,
+    "port_39181_absent": true,
+    "database_absent": true,
+    "redis13_empty": true,
+    "instance_directory_removed": true,
+    "binary_sha_unchanged": true
+  },
+  "all_passed": true
+}

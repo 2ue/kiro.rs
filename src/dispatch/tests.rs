@@ -1085,7 +1085,7 @@ async fn run_external_coordinator_perf_round(
                 let lease_id = lease.lease_id.clone();
                 lease.disarm();
                 let released = direct_redis
-                    .release_account_confirmed_lease(pool.id, &lease_id)
+                    .release_account_confirmed_lease(Platform::Claude, pool.id, &lease_id)
                     .await
                     .map_err(|err| format!("direct release failed: {err}"))?;
                 if !released {
@@ -3404,7 +3404,14 @@ async fn account_atomic_acquire_honors_pool_cooldown_and_fails_closed_on_bad_sta
             .await
             .unwrap();
         let malformed = manager
-            .scan_pool_availability_uncached(&HashSet::new(), &config, true, None, None)
+            .scan_pool_availability_uncached(
+                Platform::Claude,
+                &HashSet::new(),
+                &config,
+                true,
+                None,
+                None,
+            )
             .await;
         assert!(malformed.selected_pool.is_none());
         assert!(malformed.availability.coordinator_unavailable);
@@ -4165,8 +4172,11 @@ async fn account_cached_immediate_availability_is_no_wait_under_pg_lock_for_five
                 let manager = wave_manager.clone();
                 let config = wave_config.clone();
                 async move {
-                    manager
-                        .has_cached_immediately_available_pool_for_model(&config, "claude-sonnet-4")
+                    manager.has_cached_immediately_available_pool_for_model(
+                        Platform::Claude,
+                        &config,
+                        "claude-sonnet-4",
+                    )
                 }
             }))
             .await
@@ -4224,12 +4234,17 @@ async fn account_cached_immediate_availability_uses_cached_runtime_capacity() {
         .unwrap();
 
     assert!(
-        !manager.has_cached_immediately_available_pool_for_model(&config, "claude-sonnet-4"),
+        !manager.has_cached_immediately_available_pool_for_model(
+            Platform::Claude,
+            &config,
+            "claude-sonnet-4"
+        ),
         "cold cached route gate must not synchronously read Redis/PgSQL"
     );
     assert!(
         manager
             .has_immediately_available_pool_for_model(
+                Platform::Claude,
                 &config,
                 "claude-sonnet-4",
                 Duration::from_secs(2),
@@ -4238,7 +4253,11 @@ async fn account_cached_immediate_availability_uses_cached_runtime_capacity() {
         "authoritative availability should populate the runtime cache"
     );
     assert!(
-        manager.has_cached_immediately_available_pool_for_model(&config, "claude-sonnet-4"),
+        manager.has_cached_immediately_available_pool_for_model(
+            Platform::Claude,
+            &config,
+            "claude-sonnet-4"
+        ),
         "cached route gate should use the warmed authoritative/runtime snapshots"
     );
 
@@ -4251,6 +4270,7 @@ async fn account_cached_immediate_availability_uses_cached_runtime_capacity() {
     assert!(
         !manager
             .has_immediately_available_pool_for_model(
+                Platform::Claude,
                 &config,
                 "claude-sonnet-4",
                 Duration::from_secs(2),
@@ -4259,7 +4279,11 @@ async fn account_cached_immediate_availability_uses_cached_runtime_capacity() {
         "authoritative availability should observe the full account"
     );
     assert!(
-        !manager.has_cached_immediately_available_pool_for_model(&config, "claude-sonnet-4"),
+        !manager.has_cached_immediately_available_pool_for_model(
+            Platform::Claude,
+            &config,
+            "claude-sonnet-4"
+        ),
         "cached route gate must not steer local traffic to a full account"
     );
 
@@ -4269,6 +4293,7 @@ async fn account_cached_immediate_availability_uses_cached_runtime_capacity() {
     assert!(
         manager
             .has_immediately_available_pool_for_model(
+                Platform::Claude,
                 &config,
                 "claude-sonnet-4",
                 Duration::from_secs(2),
@@ -4277,7 +4302,11 @@ async fn account_cached_immediate_availability_uses_cached_runtime_capacity() {
         "authoritative availability should recover after release"
     );
     assert!(
-        manager.has_cached_immediately_available_pool_for_model(&config, "claude-sonnet-4"),
+        manager.has_cached_immediately_available_pool_for_model(
+            Platform::Claude,
+            &config,
+            "claude-sonnet-4"
+        ),
         "cached route gate should recover after release and runtime cache refresh"
     );
 
@@ -4318,7 +4347,13 @@ async fn account_cancelled_waiter_releases_redis_queue_lease() {
     });
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
-            if manager.redis.account_dispatch_queue_size().await.unwrap() == 1 {
+            if manager
+                .redis
+                .account_dispatch_queue_size(Platform::Claude)
+                .await
+                .unwrap()
+                == 1
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -4335,7 +4370,13 @@ async fn account_cancelled_waiter_releases_redis_queue_lease() {
     assert!(join_error.is_cancelled());
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
-            if manager.redis.account_dispatch_queue_size().await.unwrap() == 0 {
+            if manager
+                .redis
+                .account_dispatch_queue_size(Platform::Claude)
+                .await
+                .unwrap()
+                == 0
+            {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -4496,6 +4537,7 @@ async fn account_confirmed_heartbeat_keeps_lease_alive_past_max_age_for_five_rou
         let snapshot = manager
             .redis
             .account_coordinator_snapshot(
+                Platform::Claude,
                 pool.id,
                 Some(max_age),
                 &cooldown_keys,
@@ -4578,7 +4620,14 @@ async fn account_coordinator_admission_bounds_10k_simultaneous_first_timeout_wav
         assert!(install.status().is_success(), "round {round}: {install:?}");
 
         let first_wave = futures::future::join_all((0..10_000).map(|_| {
-            manager.scan_pool_availability_uncached(&excluded, &config, true, None, None)
+            manager.scan_pool_availability_uncached(
+                Platform::Claude,
+                &excluded,
+                &config,
+                true,
+                None,
+                None,
+            )
         }))
         .await;
         let remove = client
@@ -4616,7 +4665,7 @@ async fn account_coordinator_admission_bounds_10k_simultaneous_first_timeout_wav
         tokio::time::sleep(Duration::from_millis(1_250)).await;
         let attempts_before_recovery = manager.redis.account_hot_path_round_trips();
         let recovery_race = futures::future::join_all(
-            (0..128).map(|_| manager.load_pool_runtime_snapshots(&pool_ids, &[])),
+            (0..128).map(|_| manager.load_pool_runtime_snapshots(Platform::Claude, &pool_ids, &[])),
         )
         .await;
         assert_eq!(
@@ -4631,7 +4680,14 @@ async fn account_coordinator_admission_bounds_10k_simultaneous_first_timeout_wav
         );
         for recovery_probe in 0..5 {
             let recovered = manager
-                .scan_pool_availability_uncached(&excluded, &config, true, None, None)
+                .scan_pool_availability_uncached(
+                    Platform::Claude,
+                    &excluded,
+                    &config,
+                    true,
+                    None,
+                    None,
+                )
                 .await;
             assert_eq!(
                 recovered.selected_pool.map(|pool| pool.id),
@@ -4687,7 +4743,7 @@ async fn account_coordinator_breaker_bounds_10k_failures_and_single_recovery_pro
 
         assert!(
             manager
-                .load_pool_runtime_snapshots(&pool_ids, &[])
+                .load_pool_runtime_snapshots(Platform::Claude, &pool_ids, &[])
                 .await
                 .is_err(),
             "round {round}: injected Redis failure must open the breaker"
@@ -4701,7 +4757,8 @@ async fn account_coordinator_breaker_bounds_10k_failures_and_single_recovery_pro
         assert_eq!(manager.redis.account_hot_path_round_trips(), 1);
 
         let fail_fast = futures::future::join_all(
-            (0..10_000).map(|_| manager.load_pool_runtime_snapshots(&pool_ids, &[])),
+            (0..10_000)
+                .map(|_| manager.load_pool_runtime_snapshots(Platform::Claude, &pool_ids, &[])),
         )
         .await;
         assert!(
@@ -4718,7 +4775,7 @@ async fn account_coordinator_breaker_bounds_10k_failures_and_single_recovery_pro
 
         tokio::time::sleep(Duration::from_millis(1_050)).await;
         let recovery_race = futures::future::join_all(
-            (0..128).map(|_| manager.load_pool_runtime_snapshots(&pool_ids, &[])),
+            (0..128).map(|_| manager.load_pool_runtime_snapshots(Platform::Claude, &pool_ids, &[])),
         )
         .await;
         assert_eq!(
@@ -4734,7 +4791,7 @@ async fn account_coordinator_breaker_bounds_10k_failures_and_single_recovery_pro
 
         for recovery_probe in 0..5 {
             let recovered = manager
-                .load_pool_runtime_snapshots(&pool_ids, &[])
+                .load_pool_runtime_snapshots(Platform::Claude, &pool_ids, &[])
                 .await
                 .unwrap();
             assert_eq!(recovered.len(), 1, "round {round}, {recovery_probe}");
@@ -4928,7 +4985,7 @@ async fn assert_coordinator_local_lease_admission(breaker_open: bool) {
     }
     if !breaker_open {
         let error = manager
-            .load_pool_runtime_snapshots(&[pool.id], &[])
+            .load_pool_runtime_snapshots(Platform::Claude, &[pool.id], &[])
             .await
             .err()
             .unwrap();
@@ -5145,7 +5202,7 @@ async fn account_coordinator_failure_fails_closed_in_fail_fast_mode_without_queu
     let route = test_route("claude-sonnet-4-5");
     let mut queue_guard = None;
     let mut wait_started_at = None;
-    let mut capacity_waiter = manager.capacity_signal.register();
+    let mut capacity_waiter = manager.capacity_signal(Platform::Claude).register();
 
     let decision = manager
         .handle_capacity_unavailable(
@@ -5176,7 +5233,11 @@ async fn account_coordinator_failure_fails_closed_in_fail_fast_mode_without_queu
     assert_eq!(error.route_error_type, "account_coordinator_unavailable");
     assert!(queue_guard.is_none());
     assert_eq!(
-        manager.redis.account_dispatch_queue_size().await.unwrap(),
+        manager
+            .redis
+            .account_dispatch_queue_size(Platform::Claude,)
+            .await
+            .unwrap(),
         0
     );
 
@@ -5198,7 +5259,7 @@ async fn account_coordinator_failure_wait_mode_retries_without_queue_admission()
     let route = test_route("claude-sonnet-4-5");
     let mut queue_guard = None;
     let mut wait_started_at = None;
-    let mut capacity_waiter = manager.capacity_signal.register();
+    let mut capacity_waiter = manager.capacity_signal(Platform::Claude).register();
 
     let started = Instant::now();
     let decision = manager
@@ -5234,12 +5295,16 @@ async fn account_coordinator_failure_wait_mode_retries_without_queue_admission()
     );
     assert!(queue_guard.is_none());
     assert_eq!(
-        manager.redis.account_dispatch_queue_size().await.unwrap(),
+        manager
+            .redis
+            .account_dispatch_queue_size(Platform::Claude,)
+            .await
+            .unwrap(),
         0
     );
 
     let mut expired_wait_started_at = Some(Instant::now() - Duration::from_secs(2));
-    let mut expired_waiter = manager.capacity_signal.register();
+    let mut expired_waiter = manager.capacity_signal(Platform::Claude).register();
     let expired = manager
         .handle_capacity_unavailable(
             &route,
@@ -5379,7 +5444,7 @@ async fn account_data_generation_invalidates_peer_without_clearing_on_policy_onl
     let pool = postgres.create_account(request).await.unwrap();
     assert!(
         manager_b
-            .has_eligible_pool_for_model(&config, "model-before-event")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "model-before-event")
             .await
     );
     let cached_generation = manager_b.static_pool_snapshot_generation_for_test();
@@ -5407,12 +5472,12 @@ async fn account_data_generation_invalidates_peer_without_clearing_on_policy_onl
     assert!(manager_b.static_pool_snapshot_generation_for_test() > cached_generation);
     assert!(
         manager_b
-            .has_eligible_pool_for_model(&config, "model-after-event")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "model-after-event")
             .await
     );
     assert!(
         !manager_b
-            .has_eligible_pool_for_model(&config, "model-before-event")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "model-before-event")
             .await
     );
     postgres.drop_test_schema().await.unwrap();
@@ -6132,7 +6197,7 @@ async fn account_fallback_eligibility_bypasses_stale_empty_cache() {
     };
 
     let cached_empty = manager
-        .pool_availability_snapshot(&HashSet::new(), &config)
+        .pool_availability_snapshot(Platform::Claude, &HashSet::new(), &config)
         .await;
     assert_eq!(cached_empty.eligible_pools, 0);
     assert_eq!(cached_empty.available_pools, 0);
@@ -6143,13 +6208,13 @@ async fn account_fallback_eligibility_bypasses_stale_empty_cache() {
 
     assert!(
         manager
-            .has_eligible_pool_for_model(&config, "claude-sonnet-4")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "claude-sonnet-4")
             .await,
         "fallback eligibility must observe a newly created model-limited pool without waiting for cache expiry"
     );
     assert!(
         !manager
-            .has_eligible_pool_for_model(&config, "claude-opus-4")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "claude-opus-4")
             .await,
         "model-limited pools must not be eligible for a different model"
     );
@@ -6235,6 +6300,7 @@ async fn account_heartbeat_redis_faults_fail_closed_before_prune_and_recover_fiv
 
             let before_lost = direct_redis
                 .acquire_account_lease(
+                    Platform::Claude,
                     pool.id,
                     &format!("pre-loss-probe-{fault}-{round}"),
                     &lease.coordination_epoch,
@@ -6329,7 +6395,7 @@ async fn account_heartbeat_touch_false_marks_lease_lost_and_recovers_five_of_fiv
         assert!(
             manager
                 .redis
-                .release_account_confirmed_lease(pool.id, &lease.lease_id)
+                .release_account_confirmed_lease(Platform::Claude, pool.id, &lease.lease_id)
                 .await
                 .unwrap(),
             "round {round}: test must remove the active lease"
@@ -6387,6 +6453,7 @@ async fn account_immediate_availability_requires_current_capacity_and_recovers()
     assert!(
         manager
             .has_immediately_available_pool_for_model(
+                Platform::Claude,
                 &config,
                 "claude-sonnet-4",
                 Duration::from_secs(2),
@@ -6407,6 +6474,7 @@ async fn account_immediate_availability_requires_current_capacity_and_recovers()
     assert!(
         !manager
             .has_immediately_available_pool_for_model(
+                Platform::Claude,
                 &config,
                 "claude-sonnet-4",
                 Duration::from_secs(2),
@@ -6422,6 +6490,7 @@ async fn account_immediate_availability_requires_current_capacity_and_recovers()
     assert!(
         manager
             .has_immediately_available_pool_for_model(
+                Platform::Claude,
                 &config,
                 "claude-sonnet-4",
                 Duration::from_secs(2),
@@ -6457,6 +6526,7 @@ async fn account_lease_touch_and_drop_release_are_accepted_and_drained() {
     assert!(
         manager
             .touch_pool(
+                Platform::Claude,
                 pool.id,
                 &lease.lease_id,
                 ACCOUNT_LEASE_MAX_AGE_SECS as usize * 2,
@@ -6606,6 +6676,7 @@ async fn account_local_mutation_after_snapshot_expiry_keeps_other_pools_dispatch
     );
     let failover = manager
         .scan_pool_availability_from_snapshot(
+            Platform::Claude,
             &snapshot,
             &HashSet::from([first.id]),
             &config,
@@ -6651,13 +6722,13 @@ async fn account_manager_distinguishes_global_capacity_from_no_pool() {
 
     assert!(
         manager
-            .select_pool(&HashSet::new(), &config)
+            .select_pool(Platform::Claude, &HashSet::new(), &config)
             .await
             .is_none()
     );
-    assert!(manager.has_eligible_pool(&config).await);
+    assert!(manager.has_eligible_pool(Platform::Claude, &config).await);
     let snapshot = manager
-        .pool_availability_snapshot(&HashSet::new(), &config)
+        .pool_availability_snapshot(Platform::Claude, &HashSet::new(), &config)
         .await;
     assert_eq!(snapshot.eligible_pools, 2);
     assert_eq!(snapshot.available_pools, 0);
@@ -6667,7 +6738,10 @@ async fn account_manager_distinguishes_global_capacity_from_no_pool() {
     drop(lease);
     let mut selected = None;
     for _ in 0..20 {
-        if let Some(pool) = manager.select_pool(&HashSet::new(), &config).await {
+        if let Some(pool) = manager
+            .select_pool(Platform::Claude, &HashSet::new(), &config)
+            .await
+        {
             selected = Some(pool);
             break;
         }
@@ -6698,7 +6772,7 @@ async fn account_manager_respects_disabled_switch_and_disabled_pools() {
         .await
         .unwrap();
 
-    assert!(!manager.has_available_pool(&config).await);
+    assert!(!manager.has_available_pool(Platform::Claude, &config).await);
     let disabled_outcome = manager
         .forward_with_failover_result(config.clone(), test_route("claude-sonnet-4-5"))
         .await;
@@ -6712,7 +6786,7 @@ async fn account_manager_respects_disabled_switch_and_disabled_pools() {
 
     config.enabled = true;
     let selected = manager
-        .select_pool(&HashSet::new(), &config)
+        .select_pool(Platform::Claude, &HashSet::new(), &config)
         .await
         .expect("enabled account should be selected");
     assert_eq!(selected.id, enabled.id);
@@ -6746,7 +6820,7 @@ async fn account_manager_selects_multiple_pools_by_priority_and_capacity() {
         .unwrap();
 
     let first = manager
-        .select_pool(&HashSet::new(), &config)
+        .select_pool(Platform::Claude, &HashSet::new(), &config)
         .await
         .expect("primary pool should be selected first");
     assert_eq!(first.id, primary.id);
@@ -6756,7 +6830,7 @@ async fn account_manager_selects_multiple_pools_by_priority_and_capacity() {
         PoolAcquireResult::Unavailable(_) => panic!("primary pool lease should be acquired"),
     };
     let second = manager
-        .select_pool(&HashSet::new(), &config)
+        .select_pool(Platform::Claude, &HashSet::new(), &config)
         .await
         .expect("secondary pool should be selected when primary is full");
     assert_eq!(second.id, secondary.id);
@@ -6766,7 +6840,7 @@ async fn account_manager_selects_multiple_pools_by_priority_and_capacity() {
         PoolAcquireResult::Unavailable(_) => panic!("secondary pool lease should be acquired"),
     };
     let third = manager
-        .select_pool(&HashSet::new(), &config)
+        .select_pool(Platform::Claude, &HashSet::new(), &config)
         .await
         .expect("tertiary pool should be selected when higher-priority pools are full");
     assert_eq!(third.id, tertiary.id);
@@ -6775,7 +6849,10 @@ async fn account_manager_selects_multiple_pools_by_priority_and_capacity() {
     drop(second_lease);
     let mut after_release = None;
     for _ in 0..20 {
-        if let Some(pool) = manager.select_pool(&HashSet::new(), &config).await {
+        if let Some(pool) = manager
+            .select_pool(Platform::Claude, &HashSet::new(), &config)
+            .await
+        {
             if pool.id == primary.id {
                 after_release = Some(pool);
                 break;
@@ -6807,7 +6884,7 @@ async fn account_manager_uncached_snapshot_detects_full_pool_after_available_cac
         .unwrap();
 
     let cached_available = manager
-        .pool_availability_snapshot(&HashSet::new(), &config)
+        .pool_availability_snapshot(Platform::Claude, &HashSet::new(), &config)
         .await;
     assert_eq!(cached_available.eligible_pools, 1);
     assert_eq!(cached_available.available_pools, 1);
@@ -6817,7 +6894,14 @@ async fn account_manager_uncached_snapshot_detects_full_pool_after_available_cac
         PoolAcquireResult::Unavailable(_) => panic!("pool lease should be acquired"),
     };
     let selection = manager
-        .scan_pool_availability_uncached(&HashSet::new(), &config, true, None, None)
+        .scan_pool_availability_uncached(
+            Platform::Claude,
+            &HashSet::new(),
+            &config,
+            true,
+            None,
+            None,
+        )
         .await;
     assert!(selection.selected_pool.is_none());
     let uncached_full = selection.availability;
@@ -6953,7 +7037,7 @@ async fn account_model_unavailable_cooldown_is_model_scoped_and_does_not_queue()
 
     let mut queue_guard = None;
     let mut wait_started_at = None;
-    let mut capacity_waiter = manager.capacity_signal.register();
+    let mut capacity_waiter = manager.capacity_signal(Platform::Claude).register();
     let decision = manager
         .handle_capacity_unavailable(
             &route_a,
@@ -6972,7 +7056,11 @@ async fn account_model_unavailable_cooldown_is_model_scoped_and_does_not_queue()
     assert_eq!(error.route_error_type, "model_unavailable");
     assert!(queue_guard.is_none());
     assert_eq!(
-        manager.redis.account_dispatch_queue_size().await.unwrap(),
+        manager
+            .redis
+            .account_dispatch_queue_size(Platform::Claude,)
+            .await
+            .unwrap(),
         0
     );
 
@@ -7046,7 +7134,11 @@ async fn account_non_stream_response_after_dispatch_deadline_is_not_cut_off() {
     let warm_pools = manager.load_authoritative_pool_snapshot().await.unwrap();
     let warm_pool_ids = warm_pools.iter().map(|pool| pool.id).collect::<Vec<_>>();
     for runtime in manager
-        .load_selection_runtime_snapshots(&warm_pool_ids, &["claude-sonnet-4-6".to_string()])
+        .load_selection_runtime_snapshots(
+            Platform::Claude,
+            &warm_pool_ids,
+            &["claude-sonnet-4-6".to_string()],
+        )
         .await
         .unwrap()
     {
@@ -8550,7 +8642,14 @@ async fn account_redis_disconnect_fails_closed_and_recovers() {
 
     for round in 0..5 {
         let healthy = manager
-            .scan_pool_availability_uncached(&HashSet::new(), &config, true, None, None)
+            .scan_pool_availability_uncached(
+                Platform::Claude,
+                &HashSet::new(),
+                &config,
+                true,
+                None,
+                None,
+            )
             .await;
         assert_eq!(
             healthy.selected_pool.as_ref().map(|selected| selected.id),
@@ -8591,7 +8690,14 @@ async fn account_redis_disconnect_fails_closed_and_recovers() {
 
         let disrupted = tokio::time::timeout(
             Duration::from_secs(3),
-            manager.scan_pool_availability_uncached(&HashSet::new(), &config, true, None, None),
+            manager.scan_pool_availability_uncached(
+                Platform::Claude,
+                &HashSet::new(),
+                &config,
+                true,
+                None,
+                None,
+            ),
         )
         .await;
         let remove = client
@@ -8616,7 +8722,14 @@ async fn account_redis_disconnect_fails_closed_and_recovers() {
         let recovered = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let selection = manager
-                    .scan_pool_availability_uncached(&HashSet::new(), &config, true, None, None)
+                    .scan_pool_availability_uncached(
+                        Platform::Claude,
+                        &HashSet::new(),
+                        &config,
+                        true,
+                        None,
+                        None,
+                    )
                     .await;
                 if selection.selected_pool.is_some() {
                     break selection;
@@ -8633,7 +8746,14 @@ async fn account_redis_disconnect_fails_closed_and_recovers() {
         );
         for recovery_probe in 0..5 {
             let recovered = manager
-                .scan_pool_availability_uncached(&HashSet::new(), &config, true, None, None)
+                .scan_pool_availability_uncached(
+                    Platform::Claude,
+                    &HashSet::new(),
+                    &config,
+                    true,
+                    None,
+                    None,
+                )
                 .await;
             assert_eq!(
                 recovered.selected_pool.map(|selected| selected.id),
@@ -8707,7 +8827,7 @@ async fn account_redis_hot_path_is_repeatable_across_selection_and_acquire() {
         let started = Instant::now();
         assert!(
             manager
-                .has_eligible_pool_for_model(&config, &route.requested_model())
+                .has_eligible_pool_for_model(Platform::Claude, &config, &route.requested_model())
                 .await,
             "round {round}: configured pool should remain eligible"
         );
@@ -8793,7 +8913,14 @@ async fn account_redis_restart_fails_closed_and_recovers_five_of_five() {
 
     for round in 0..5 {
         let healthy = manager
-            .scan_pool_availability_uncached(&HashSet::new(), &config, true, None, None)
+            .scan_pool_availability_uncached(
+                Platform::Claude,
+                &HashSet::new(),
+                &config,
+                true,
+                None,
+                None,
+            )
             .await;
         assert_eq!(
             healthy.selected_pool.map(|selected| selected.id),
@@ -8811,7 +8938,14 @@ async fn account_redis_restart_fails_closed_and_recovers_five_of_five() {
         .unwrap();
         let disrupted = tokio::time::timeout(
             Duration::from_secs(3),
-            manager.scan_pool_availability_uncached(&HashSet::new(), &config, true, None, None),
+            manager.scan_pool_availability_uncached(
+                Platform::Claude,
+                &HashSet::new(),
+                &config,
+                true,
+                None,
+                None,
+            ),
         )
         .await;
         let start_container = container.clone();
@@ -8838,7 +8972,14 @@ async fn account_redis_restart_fails_closed_and_recovers_five_of_five() {
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
                 let recovered = manager
-                    .scan_pool_availability_uncached(&HashSet::new(), &config, true, None, None)
+                    .scan_pool_availability_uncached(
+                        Platform::Claude,
+                        &HashSet::new(),
+                        &config,
+                        true,
+                        None,
+                        None,
+                    )
                     .await;
                 if recovered.selected_pool.is_some() {
                     break;
@@ -8851,7 +8992,14 @@ async fn account_redis_restart_fails_closed_and_recovers_five_of_five() {
 
         for recovery_probe in 0..5 {
             let recovered = manager
-                .scan_pool_availability_uncached(&HashSet::new(), &config, true, None, None)
+                .scan_pool_availability_uncached(
+                    Platform::Claude,
+                    &HashSet::new(),
+                    &config,
+                    true,
+                    None,
+                    None,
+                )
                 .await;
             assert_eq!(
                 recovered.selected_pool.map(|selected| selected.id),
@@ -9334,6 +9482,7 @@ async fn account_release_dispatcher_drains_10k_real_leases_after_commit_unknown_
             let lease_id = format!("release-storm-{round}-{index}");
             let acquired = direct_redis
                 .acquire_account_lease(
+                    Platform::Claude,
                     pool_id,
                     &lease_id,
                     &coordination_epoch,
@@ -9353,6 +9502,7 @@ async fn account_release_dispatcher_drains_10k_real_leases_after_commit_unknown_
                 .try_reserve()
                 .expect("10k leases must fit within the explicit release capacity");
             leases.push(AccountLease {
+                platform: Platform::Claude,
                 _in_flight_observation: InFlightObservation::new(manager.dispatch_counters.clone()),
                 manager: manager.clone(),
                 pool_id,
@@ -9367,6 +9517,7 @@ async fn account_release_dispatcher_drains_10k_real_leases_after_commit_unknown_
         }
         let seeded = direct_redis
             .account_coordinator_snapshot(
+                Platform::Claude,
                 pool_id,
                 Some(Duration::from_secs(60)),
                 std::slice::from_ref(&cooldown_key),
@@ -9436,6 +9587,7 @@ async fn account_release_dispatcher_drains_10k_real_leases_after_commit_unknown_
             .expect("duplicate test intent must reserve temporary capacity");
         manager.release_dispatcher.enqueue(
             AccountReleaseIntent {
+                platform: Platform::Claude,
                 pool_id,
                 lease_id: format!("release-storm-{round}-0"),
                 release_kind: AccountLeaseReleaseKind::Confirmed,
@@ -9493,6 +9645,7 @@ async fn account_release_dispatcher_drains_10k_real_leases_after_commit_unknown_
 
         let final_snapshot = direct_redis
             .account_coordinator_snapshot(
+                Platform::Claude,
                 pool_id,
                 Some(Duration::from_secs(60)),
                 std::slice::from_ref(&cooldown_key),
@@ -10074,7 +10227,12 @@ async fn account_route_mode_is_applied_per_pool_for_selection_and_eligibility() 
     );
     assert!(
         manager
-            .has_eligible_pool_for_route_and_model(&config, &cc_route.ctx.endpoint, &model)
+            .has_eligible_pool_for_route_and_model(
+                Platform::Claude,
+                &config,
+                &cc_route.ctx.endpoint,
+                &model
+            )
             .await
     );
 
@@ -10090,7 +10248,12 @@ async fn account_route_mode_is_applied_per_pool_for_selection_and_eligibility() 
     );
     assert!(
         manager
-            .has_eligible_pool_for_route_and_model(&config, &v1_route.ctx.endpoint, &model)
+            .has_eligible_pool_for_route_and_model(
+                Platform::Claude,
+                &config,
+                &v1_route.ctx.endpoint,
+                &model
+            )
             .await
     );
 
@@ -10105,7 +10268,12 @@ async fn account_route_mode_is_applied_per_pool_for_selection_and_eligibility() 
     );
     assert!(
         manager
-            .has_eligible_pool_for_route_and_model(&config, &ha_route.ctx.endpoint, &model)
+            .has_eligible_pool_for_route_and_model(
+                Platform::Claude,
+                &config,
+                &ha_route.ctx.endpoint,
+                &model
+            )
             .await
     );
 
@@ -10502,6 +10670,7 @@ async fn account_selection_runtime_snapshot_coalesces_128_waiters_for_five_round
     manager.redis.reset_account_hot_path_round_trips();
     let bootstrap = manager
         .scan_pool_availability_from_snapshot(
+            Platform::Claude,
             &authoritative,
             &excluded,
             &config,
@@ -10531,6 +10700,7 @@ async fn account_selection_runtime_snapshot_coalesces_128_waiters_for_five_round
         manager.redis.reset_account_hot_path_round_trips();
         let selections = futures::future::join_all((0..128).map(|_| {
             manager.scan_pool_availability_from_snapshot(
+                Platform::Claude,
                 &authoritative,
                 &excluded,
                 &config,
@@ -10711,7 +10881,7 @@ async fn account_static_eligibility_invalidation_observes_every_pool_mutation() 
 
     assert!(
         !manager
-            .has_eligible_pool_for_model(&config, "claude-sonnet-4")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "claude-sonnet-4")
             .await
     );
     let mut request = create_pool_request("static-invalidation", 1, true);
@@ -10719,7 +10889,7 @@ async fn account_static_eligibility_invalidation_observes_every_pool_mutation() 
     let pool = postgres.create_account(request).await.unwrap();
     assert!(
         !manager
-            .has_eligible_pool_for_model(&config, "claude-sonnet-4")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "claude-sonnet-4")
             .await,
         "a cached generation must remain stable until explicit invalidation"
     );
@@ -10730,7 +10900,7 @@ async fn account_static_eligibility_invalidation_observes_every_pool_mutation() 
     expected_generation = manager.static_pool_snapshot_generation_for_test();
     assert!(
         manager
-            .has_eligible_pool_for_model(&config, "claude-sonnet-4")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "claude-sonnet-4")
             .await
     );
 
@@ -10743,12 +10913,12 @@ async fn account_static_eligibility_invalidation_observes_every_pool_mutation() 
     expected_generation = manager.static_pool_snapshot_generation_for_test();
     assert!(
         !manager
-            .has_eligible_pool_for_model(&config, "claude-sonnet-4")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "claude-sonnet-4")
             .await
     );
     assert!(
         manager
-            .has_eligible_pool_for_model(&config, "claude-opus-4")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "claude-opus-4")
             .await
     );
 
@@ -10758,7 +10928,7 @@ async fn account_static_eligibility_invalidation_observes_every_pool_mutation() 
     expected_generation = manager.static_pool_snapshot_generation_for_test();
     assert!(
         !manager
-            .has_eligible_pool_for_model(&config, "claude-opus-4")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "claude-opus-4")
             .await
     );
 
@@ -10768,7 +10938,7 @@ async fn account_static_eligibility_invalidation_observes_every_pool_mutation() 
     expected_generation = manager.static_pool_snapshot_generation_for_test();
     assert!(
         manager
-            .has_eligible_pool_for_model(&config, "claude-opus-4")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "claude-opus-4")
             .await
     );
 
@@ -10786,12 +10956,12 @@ async fn account_static_eligibility_invalidation_observes_every_pool_mutation() 
     expected_generation = manager.static_pool_snapshot_generation_for_test();
     assert!(
         manager
-            .has_eligible_pool_for_model(&config, "claude-opus-4",)
+            .has_eligible_pool_for_model(Platform::Claude, &config, "claude-opus-4",)
             .await
     );
     assert!(
         manager
-            .has_eligible_pool_for_model(&config, "claude-opus-4",)
+            .has_eligible_pool_for_model(Platform::Claude, &config, "claude-opus-4",)
             .await
     );
 
@@ -10804,7 +10974,7 @@ async fn account_static_eligibility_invalidation_observes_every_pool_mutation() 
     expected_generation = manager.static_pool_snapshot_generation_for_test();
     assert!(
         !manager
-            .has_eligible_pool_for_model(&config, "claude-opus-4")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "claude-opus-4")
             .await
     );
 
@@ -10814,7 +10984,7 @@ async fn account_static_eligibility_invalidation_observes_every_pool_mutation() 
     expected_generation = manager.static_pool_snapshot_generation_for_test();
     assert!(
         manager
-            .has_eligible_pool_for_model(&config, "claude-opus-4")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "claude-opus-4")
             .await
     );
 
@@ -10823,7 +10993,7 @@ async fn account_static_eligibility_invalidation_observes_every_pool_mutation() 
     assert!(manager.static_pool_snapshot_generation_for_test() > expected_generation);
     assert!(
         !manager
-            .has_eligible_pool_for_model(&config, "claude-opus-4")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "claude-opus-4")
             .await
     );
 
@@ -10852,7 +11022,7 @@ async fn account_static_eligibility_pg_failure_is_negative_cached_without_rpm_fa
                 let config = config.clone();
                 async move {
                     manager
-                        .has_eligible_pool_for_model(&config, "claude-sonnet-4")
+                        .has_eligible_pool_for_model(Platform::Claude, &config, "claude-sonnet-4")
                         .await
                 }
             }))
@@ -10869,7 +11039,7 @@ async fn account_static_eligibility_pg_failure_is_negative_cached_without_rpm_fa
                 let config = config.clone();
                 async move {
                     manager
-                        .has_eligible_pool_for_model(&config, "claude-opus-4")
+                        .has_eligible_pool_for_model(Platform::Claude, &config, "claude-opus-4")
                         .await
                 }
             }))
@@ -10926,27 +11096,47 @@ async fn account_static_eligibility_snapshot_singleflights_models_and_body_modes
                     match index % 5 {
                         0 => {
                             manager
-                                .has_eligible_pool_for_model(&config, "claude-sonnet-4")
+                                .has_eligible_pool_for_model(
+                                    Platform::Claude,
+                                    &config,
+                                    "claude-sonnet-4",
+                                )
                                 .await
                         }
                         1 => {
                             manager
-                                .has_eligible_pool_for_model(&config, "claude-sonnet-4")
+                                .has_eligible_pool_for_model(
+                                    Platform::Claude,
+                                    &config,
+                                    "claude-sonnet-4",
+                                )
                                 .await
                         }
                         2 => {
                             manager
-                                .has_eligible_pool_for_model(&config, "claude-opus-4")
+                                .has_eligible_pool_for_model(
+                                    Platform::Claude,
+                                    &config,
+                                    "claude-opus-4",
+                                )
                                 .await
                         }
                         3 => {
                             manager
-                                .has_eligible_pool_for_model(&config, "claude-opus-4")
+                                .has_eligible_pool_for_model(
+                                    Platform::Claude,
+                                    &config,
+                                    "claude-opus-4",
+                                )
                                 .await
                         }
                         _ => {
                             !manager
-                                .has_eligible_pool_for_model(&config, "claude-future-9")
+                                .has_eligible_pool_for_model(
+                                    Platform::Claude,
+                                    &config,
+                                    "claude-future-9",
+                                )
                                 .await
                         }
                     }
@@ -10982,6 +11172,7 @@ async fn account_static_eligibility_snapshot_singleflights_models_and_body_modes
                 async move {
                     manager
                         .has_eligible_pool_for_model(
+                            Platform::Claude,
                             &config,
                             if index % 2 == 0 {
                                 "claude-sonnet-4"
@@ -11025,40 +11216,56 @@ async fn account_static_eligibility_ttl_recovers_cross_instance_changes_for_thre
     for round in 0..3 {
         let model = format!("claude-cross-instance-{round}");
         manager.invalidate_static_pool_snapshot();
-        assert!(!manager.has_eligible_pool_for_model(&config, &model).await);
+        assert!(
+            !manager
+                .has_eligible_pool_for_model(Platform::Claude, &config, &model)
+                .await
+        );
 
         let mut request = create_pool_request(&format!("cross-instance-{round}"), 1, true);
         request.supported_models = vec![model.clone()];
         let pool = postgres.create_account(request).await.unwrap();
         assert!(
-            !manager.has_eligible_pool_for_model(&config, &model).await,
+            !manager
+                .has_eligible_pool_for_model(Platform::Claude, &config, &model)
+                .await,
             "round {round}: a peer mutation remains boundedly stale before TTL"
         );
 
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(
-            !manager.has_eligible_pool_for_model(&config, &model).await,
+            !manager
+                .has_eligible_pool_for_model(Platform::Claude, &config, &model)
+                .await,
             "round {round}: the first expired read returns same-generation stale while refreshing"
         );
         wait_for_static_pool_background_idle(&manager, Duration::from_millis(750)).await;
         assert!(
-            manager.has_eligible_pool_for_model(&config, &model).await,
+            manager
+                .has_eligible_pool_for_model(Platform::Claude, &config, &model)
+                .await,
             "round {round}: background TTL refresh must discover a peer-created pool"
         );
 
         postgres.soft_delete_account(pool.id).await.unwrap();
         assert!(
-            manager.has_eligible_pool_for_model(&config, &model).await,
+            manager
+                .has_eligible_pool_for_model(Platform::Claude, &config, &model)
+                .await,
             "round {round}: the cached snapshot remains stable inside its TTL"
         );
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert!(
-            manager.has_eligible_pool_for_model(&config, &model).await,
+            manager
+                .has_eligible_pool_for_model(Platform::Claude, &config, &model)
+                .await,
             "round {round}: the first expired read returns same-generation stale while refreshing"
         );
         wait_for_static_pool_background_idle(&manager, Duration::from_millis(750)).await;
         assert!(
-            !manager.has_eligible_pool_for_model(&config, &model).await,
+            !manager
+                .has_eligible_pool_for_model(Platform::Claude, &config, &model)
+                .await,
             "round {round}: background TTL refresh must drop a peer-deleted pool"
         );
     }
@@ -11086,7 +11293,7 @@ async fn account_static_snapshot_invalidation_never_serves_old_generation_under_
     let pool = postgres.create_account(request).await.unwrap();
     assert!(
         manager
-            .has_eligible_pool_for_model(&config, "model-generation-old")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "model-generation-old")
             .await
     );
 
@@ -11113,6 +11320,7 @@ async fn account_static_snapshot_invalidation_never_serves_old_generation_under_
                 let started = Instant::now();
                 let eligible = manager
                     .has_eligible_pool_for_model(
+                        Platform::Claude,
                         &config,
                         if index % 2 == 0 {
                             "model-generation-old"
@@ -11182,7 +11390,7 @@ async fn account_static_snapshot_invalidation_never_serves_old_generation_under_
     let recovery_refreshes_before = manager.static_pool_snapshot_background_refreshes_for_test();
     assert!(
         !manager
-            .has_eligible_pool_for_model(&config, "model-generation-new")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "model-generation-new")
             .await,
         "the retry-triggering read still returns the fail-closed negative snapshot"
     );
@@ -11197,12 +11405,12 @@ async fn account_static_snapshot_invalidation_never_serves_old_generation_under_
     );
     assert!(
         manager
-            .has_eligible_pool_for_model(&config, "model-generation-new")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "model-generation-new")
             .await
     );
     assert!(
         !manager
-            .has_eligible_pool_for_model(&config, "model-generation-old")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "model-generation-old")
             .await
     );
 
@@ -11213,7 +11421,7 @@ async fn account_static_snapshot_invalidation_never_serves_old_generation_under_
     let timeout_started = Instant::now();
     assert!(
         manager
-            .has_eligible_pool_for_model(&config, "model-generation-new")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "model-generation-new")
             .await,
         "same-generation last-good data must remain immediately available"
     );
@@ -11242,7 +11450,7 @@ async fn account_static_snapshot_invalidation_never_serves_old_generation_under_
         let config = config.clone();
         async move {
             manager
-                .has_eligible_pool_for_model(&config, "model-generation-new")
+                .has_eligible_pool_for_model(Platform::Claude, &config, "model-generation-new")
                 .await
         }
     }))
@@ -11264,13 +11472,13 @@ async fn account_static_snapshot_invalidation_never_serves_old_generation_under_
     tokio::time::sleep(Duration::from_millis(1_050)).await;
     assert!(
         manager
-            .has_eligible_pool_for_model(&config, "model-generation-new")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "model-generation-new")
             .await
     );
     wait_for_static_pool_background_idle(&manager, Duration::from_millis(750)).await;
     assert!(
         manager
-            .has_eligible_pool_for_model(&config, "model-generation-new")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "model-generation-new")
             .await
     );
     assert_eq!(
@@ -11300,7 +11508,7 @@ async fn account_static_snapshot_swr_avoids_pg_lock_hol_c32_c128_for_three_round
     postgres.create_account(request).await.unwrap();
     assert!(
         manager
-            .has_eligible_pool_for_model(&config, "model-static-swr")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "model-static-swr")
             .await
     );
 
@@ -11322,7 +11530,11 @@ async fn account_static_snapshot_swr_avoids_pg_lock_hol_c32_c128_for_three_round
                         barrier.wait().await;
                         let started = Instant::now();
                         let eligible = manager
-                            .has_eligible_pool_for_model(&config, "model-static-swr")
+                            .has_eligible_pool_for_model(
+                                Platform::Claude,
+                                &config,
+                                "model-static-swr",
+                            )
                             .await;
                         (eligible, started.elapsed().as_micros())
                     })
@@ -11717,6 +11929,7 @@ fn external_release_ready_queue_bypasses_more_than_one_batch_of_poison_for_five_
         let now = Instant::now();
         for index in 0..=ACCOUNT_RELEASE_BATCH_SIZE {
             let intent = AccountReleaseIntent {
+                platform: Platform::Claude,
                 pool_id: round + 1,
                 lease_id: format!("poison-{round}-{index}"),
                 release_kind: AccountLeaseReleaseKind::Confirmed,
@@ -11732,6 +11945,7 @@ fn external_release_ready_queue_bypasses_more_than_one_batch_of_poison_for_five_
             );
         }
         let healthy = AccountReleaseIntent {
+            platform: Platform::Claude,
             pool_id: round + 10_000,
             lease_id: format!("healthy-{round}"),
             release_kind: AccountLeaseReleaseKind::Confirmed,
@@ -11758,6 +11972,7 @@ fn external_release_transport_backoff_retains_but_does_not_send_new_work() {
     let now = Instant::now();
     let retry_at = now + Duration::from_secs(30);
     let intent = AccountReleaseIntent {
+        platform: Platform::Claude,
         pool_id: 1,
         lease_id: "queued-during-outage".to_string(),
         release_kind: AccountLeaseReleaseKind::Confirmed,
@@ -13782,7 +13997,7 @@ async fn legacy_zero_external_wait_reaches_a_bounded_final_error() {
     let route = test_route("claude-sonnet-4-5");
     let mut queue_guard = None;
     let mut wait_started_at = Some(Instant::now() - Duration::from_secs(61));
-    let mut capacity_waiter = manager.capacity_signal.register();
+    let mut capacity_waiter = manager.capacity_signal(Platform::Claude).register();
     let decision = manager
         .handle_capacity_unavailable(
             &route,
@@ -13865,13 +14080,13 @@ async fn malformed_account_rows_are_isolated_and_fail_closed_for_five_rounds() {
 
             assert!(
                 !manager
-                    .has_eligible_pool_for_model(&config, "model-corrupt-only")
+                    .has_eligible_pool_for_model(Platform::Claude, &config, "model-corrupt-only")
                     .await,
                 "round {round}, case {case}: malformed row must not authorize static fallback"
             );
             assert!(
                 manager
-                    .has_eligible_pool_for_model(&config, "model-healthy-only")
+                    .has_eligible_pool_for_model(Platform::Claude, &config, "model-healthy-only")
                     .await,
                 "round {round}, case {case}: healthy row must remain eligible"
             );
@@ -15129,19 +15344,20 @@ async fn real_redis_external_poison_does_not_block_or_emit_false_capacity_for_fi
         let redis = Arc::new(RedisStore::connect(&config).await.unwrap());
         let poison_pool = 20_000 + round;
         redis
-            .set_external_release_wrongtype_for_test(poison_pool, true)
+            .set_external_release_wrongtype_for_test(Platform::Claude, poison_pool, true)
             .await
             .unwrap();
         let capacity_signal = Arc::new(CapacitySignal::default());
         let selection_runtime_snapshot = Arc::new(SyncMutex::new(None));
         let dispatcher = AccountReleaseDispatcher::new(
             redis.clone(),
-            capacity_signal.clone(),
+            Arc::new(HashMap::from([(Platform::Claude, capacity_signal.clone())])),
             selection_runtime_snapshot,
         );
         let poison_permit = dispatcher.try_reserve().unwrap();
         dispatcher.enqueue(
             AccountReleaseIntent {
+                platform: Platform::Claude,
                 pool_id: poison_pool,
                 lease_id: "poison".to_string(),
                 release_kind: AccountLeaseReleaseKind::Confirmed,
@@ -15161,6 +15377,7 @@ async fn real_redis_external_poison_does_not_block_or_emit_false_capacity_for_fi
         let healthy_permit = dispatcher.try_reserve().unwrap();
         dispatcher.enqueue(
             AccountReleaseIntent {
+                platform: Platform::Claude,
                 pool_id: poison_pool + 100,
                 lease_id: "already-absent".to_string(),
                 release_kind: AccountLeaseReleaseKind::Confirmed,
@@ -15183,7 +15400,7 @@ async fn real_redis_external_poison_does_not_block_or_emit_false_capacity_for_fi
         );
 
         redis
-            .set_external_release_wrongtype_for_test(poison_pool, false)
+            .set_external_release_wrongtype_for_test(Platform::Claude, poison_pool, false)
             .await
             .unwrap();
         assert!(
@@ -21836,6 +22053,7 @@ fn route_models_are_the_intersection_of_listing_route_and_account_rules() {
     ] {
         let route = routes.route_mut(prefix);
         let models = filter_models_for_route(
+            Platform::Claude,
             route,
             &format!("{prefix}/v1/models"),
             crate::platform::adapter(crate::platform::Platform::Claude)
@@ -21856,6 +22074,7 @@ fn route_models_are_the_intersection_of_listing_route_and_account_rules() {
         };
         assert!(
             filter_models_for_route(
+                Platform::Claude,
                 route,
                 &format!("{prefix}/v1/models"),
                 crate::platform::adapter(crate::platform::Platform::Claude)
@@ -21873,6 +22092,7 @@ fn route_models_are_the_intersection_of_listing_route_and_account_rules() {
     let mut route = crate::model::routes::RouteConfig::new("/ha");
     assert!(
         filter_models_for_route(
+            Platform::Claude,
             &route,
             "/ha/v1/models",
             crate::platform::adapter(crate::platform::Platform::Claude)
@@ -21885,6 +22105,7 @@ fn route_models_are_the_intersection_of_listing_route_and_account_rules() {
     route.prefix = "/cc".into();
     assert!(
         !filter_models_for_route(
+            Platform::Claude,
             &route,
             "/cc/v1/models",
             crate::platform::adapter(crate::platform::Platform::Claude)
@@ -22848,7 +23069,7 @@ async fn model_filter_rejected_bursts_have_no_capacity_io_or_cache_reload_fanout
     };
     assert!(
         !manager
-            .has_eligible_pool_for_model(&config, "fable-5")
+            .has_eligible_pool_for_model(Platform::Claude, &config, "fable-5")
             .await
     );
     let loads = manager.static_pool_snapshot_pg_loads_for_test();
@@ -22861,7 +23082,7 @@ async fn model_filter_rejected_bursts_have_no_capacity_io_or_cache_reload_fanout
             async move {
                 assert!(
                     !manager
-                        .has_eligible_pool_for_model(&config, "fable-5")
+                        .has_eligible_pool_for_model(Platform::Claude, &config, "fable-5")
                         .await
                 );
                 for model in ["fable-5", "public-alias"] {
@@ -22905,7 +23126,7 @@ async fn model_filter_rejected_bursts_have_no_capacity_io_or_cache_reload_fanout
         let config = config.clone();
         async move {
             manager
-                .has_eligible_pool_for_model(&config, "fable-5")
+                .has_eligible_pool_for_model(Platform::Claude, &config, "fable-5")
                 .await
         }
     }))
@@ -23713,4 +23934,69 @@ fn refactor_invalid_utf8_diagnostic_cache_is_only_created_for_active_debug_captu
             assert!(capture.upstream_usage.snapshot().is_none());
         }
     }
+}
+
+#[tokio::test]
+async fn platform_degraded_capacity_override_releases_permits_and_wakes_waiters() {
+    let Some((manager, _postgres)) = test_account_manager().await else {
+        return;
+    };
+    let mut pool = test_pool("http://127.0.0.1:9", false);
+    pool.id = 91001;
+    pool.max_concurrent_requests = 1;
+    let mut other_pool = pool.clone();
+    other_pool.id += 1;
+    let mut config = AccountsConfig {
+        global_max_concurrent_requests: 3,
+        ..AccountsConfig::default()
+    };
+    config.platforms.insert(
+        Platform::Claude,
+        crate::config::PlatformCapacityOverride {
+            global_max_concurrent_requests: Some(1),
+            max_queued_requests: None,
+        },
+    );
+    let lease = match manager.acquire_degraded_fallback_local_pool(&pool, &config) {
+        PoolAcquireResult::Acquired(lease) => lease,
+        PoolAcquireResult::Unavailable(unavailable) => panic!("{unavailable:?}"),
+    };
+    match manager.acquire_degraded_fallback_local_pool(&other_pool, &config) {
+        PoolAcquireResult::Unavailable(unavailable) => {
+            assert_eq!(unavailable.detail, "degraded_global_capacity_full");
+        }
+        PoolAcquireResult::Acquired(_) => panic!("platform override must bound degraded capacity"),
+    }
+    let signal = manager.capacity_signal(Platform::Claude);
+    let epoch = signal.capacity_epoch();
+    let mut waiter = signal.register();
+    *manager.selection_runtime_snapshot.lock() = Some(CachedSelectionRuntimeSnapshot {
+        key: SelectionRuntimeSnapshotKey {
+            platform: Platform::Claude,
+            pool_ids: vec![pool.id],
+            models: vec![],
+        },
+        snapshots: vec![],
+        expires_at: Instant::now() + Duration::from_secs(30),
+    });
+    drop(lease);
+    assert!(manager.selection_runtime_snapshot.lock().is_none());
+    assert!(signal.capacity_epoch() > epoch);
+    timeout(Duration::from_secs(1), waiter.wait_for_change())
+        .await
+        .unwrap();
+    let reacquired = match manager.acquire_degraded_fallback_local_pool(&pool, &config) {
+        PoolAcquireResult::Acquired(lease) => lease,
+        PoolAcquireResult::Unavailable(unavailable) => panic!("{unavailable:?}"),
+    };
+    drop(reacquired);
+    config
+        .platforms
+        .get_mut(&Platform::Claude)
+        .unwrap()
+        .global_max_concurrent_requests = Some(0);
+    let first = manager.acquire_degraded_fallback_local_pool(&pool, &config);
+    let second = manager.acquire_degraded_fallback_local_pool(&other_pool, &config);
+    assert!(matches!(first, PoolAcquireResult::Acquired(_)));
+    assert!(matches!(second, PoolAcquireResult::Acquired(_)));
 }

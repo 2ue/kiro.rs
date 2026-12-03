@@ -1,0 +1,337 @@
+[
+  {
+    "value": {
+      "degrade_window_sample_count": 117,
+      "sample_count": 117,
+      "probation_level": 1,
+      "probation_cleared_at_ms": 1796268210058,
+      "degrade_window_failure_count": 64,
+      "degrade_window_started_at_ms": 1796268177960,
+      "recent_error_rate": 7.3075035996576e-06,
+      "latency_ewma_ms": 766.338065562,
+      "probation_until_ms": 1796268210058
+    },
+    "key": "claude_pool:test:account:22efdba0-0df6-4da1-af7e-5fb1764b7d56:account:1:quality",
+    "ttl": 501563
+  },
+  {
+    "value": {
+      "probation_until_ms": 1796268033185,
+      "probation_cleared_at_ms": 1796268033185,
+      "degrade_window_failure_count": 98,
+      "degrade_window_sample_count": 98,
+      "degrade_window_started_at_ms": 1796267853513,
+      "sample_count": 98,
+      "recent_error_rate": 0.99999999968171,
+      "probation_level": 1
+    },
+    "key": "claude_pool:test:account:7df921da-b884-47c4-9a68-056887260ab0:account:1:quality",
+    "ttl": 145403
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 613.61997519997,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 352,
+      "sample_count": 352,
+      "degrade_window_started_at_ms": 1796267866822,
+      "recent_error_rate": 0
+    },
+    "key": "claude_pool:test:account:bfccaea6-b1c4-4dc0-aa8b-51f8af7247a2:account:2:quality",
+    "ttl": 158709
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 688.68465056339,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 279,
+      "sample_count": 279,
+      "recent_error_rate": 0,
+      "degrade_window_started_at_ms": 1796268228506
+    },
+    "key": "claude_pool:test:account:3c99f245-eca9-4a4b-a478-2b44502e4b53:account:2:quality",
+    "ttl": 520654
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 977.18447083093,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 166,
+      "sample_count": 166,
+      "degrade_window_started_at_ms": 1796268173319,
+      "recent_error_rate": 0
+    },
+    "key": "claude_pool:test:account:9a73919e-85df-4d5e-83e4-f6a17c325889:account:2:quality",
+    "ttl": 465380
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 1265.4480992798,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 512,
+      "sample_count": 512,
+      "degrade_window_started_at_ms": 1796267860440,
+      "recent_error_rate": 0
+    },
+    "key": "claude_pool:test:account:996a057f-15a3-48f4-9d31-9fe8c065d89c:account:1:quality",
+    "ttl": 153552
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 839.42628225862,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 889,
+      "sample_count": 889,
+      "recent_error_rate": 0,
+      "degrade_window_started_at_ms": 1796268026924
+    },
+    "key": "claude_pool:test:account:f5bda494-0a07-47f1-a4cc-6b6c2f000a92:account:2:quality",
+    "ttl": 351483
+  },
+  {
+    "value": {
+      "degrade_window_failure_count": 64,
+      "degrade_window_sample_count": 64,
+      "sample_count": 64,
+      "degrade_window_started_at_ms": 1796268232591,
+      "recent_error_rate": 0.99999937228983
+    },
+    "key": "claude_pool:test:account:c9149c52-0159-4536-9b25-a3eb73652e8e:account:1:quality",
+    "ttl": 523148
+  },
+  {
+    "value": {
+      "probation_until_ms": 1796268394166,
+      "probation_cleared_at_ms": 1796268394166,
+      "degrade_window_failure_count": 74,
+      "sample_count": 74,
+      "degrade_window_started_at_ms": 1796268214429,
+      "recent_error_rate": 0.99999993260013,
+      "degrade_window_sample_count": 74,
+      "probation_level": 1
+    },
+    "key": "claude_pool:test:account:4c9cd2e1-0a68-422c-ba0a-53155de05c2d:account:1:quality",
+    "ttl": 506653
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 825.64820288539,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 169,
+      "sample_count": 169,
+      "recent_error_rate": 0,
+      "degrade_window_started_at_ms": 1796268023756
+    },
+    "key": "claude_pool:test:account:b6d05814-d638-45b6-bce5-2b0447197eb8:account:3:quality",
+    "ttl": 315718
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 735.72382979598,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 1221,
+      "sample_count": 1221,
+      "recent_error_rate": 0,
+      "degrade_window_started_at_ms": 1796267818368
+    },
+    "key": "claude_pool:test:account:9a7f651d-a3b5-419f-a761-32635c8acbc5:account:2:quality",
+    "ttl": 141873
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 735.64063810767,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 256,
+      "sample_count": 256,
+      "degrade_window_started_at_ms": 1796267814590,
+      "recent_error_rate": 0
+    },
+    "key": "claude_pool:test:account:eea082b6-67c4-499a-b02b-1365a4786062:account:1:quality",
+    "ttl": 106530
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 949.8905998305,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 170,
+      "sample_count": 170,
+      "degrade_window_started_at_ms": 1796268173219,
+      "recent_error_rate": 0
+    },
+    "key": "claude_pool:test:account:9a73919e-85df-4d5e-83e4-f6a17c325889:account:3:quality",
+    "ttl": 465377
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 868.69436681752,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 512,
+      "sample_count": 512,
+      "degrade_window_started_at_ms": 1796268214605,
+      "recent_error_rate": 0
+    },
+    "key": "claude_pool:test:account:4c9cd2e1-0a68-422c-ba0a-53155de05c2d:account:2:quality",
+    "ttl": 506750
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 732.37176028126,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 160,
+      "sample_count": 160,
+      "degrade_window_started_at_ms": 1796267866980,
+      "recent_error_rate": 0
+    },
+    "key": "claude_pool:test:account:bfccaea6-b1c4-4dc0-aa8b-51f8af7247a2:account:1:quality",
+    "ttl": 158875
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 884.8545244493,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 176,
+      "sample_count": 176,
+      "degrade_window_started_at_ms": 1796268173150,
+      "recent_error_rate": 0
+    },
+    "key": "claude_pool:test:account:9a73919e-85df-4d5e-83e4-f6a17c325889:account:1:quality",
+    "ttl": 465313
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 829.84034552546,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 233,
+      "sample_count": 233,
+      "recent_error_rate": 0,
+      "degrade_window_started_at_ms": 1796268228668
+    },
+    "key": "claude_pool:test:account:3c99f245-eca9-4a4b-a478-2b44502e4b53:account:1:quality",
+    "ttl": 520795
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 942.07476023717,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 512,
+      "sample_count": 512,
+      "degrade_window_started_at_ms": 1796268223936,
+      "recent_error_rate": 0
+    },
+    "key": "claude_pool:test:account:9ae041b9-04fe-4ea9-9a1f-6fb1384c6181:account:1:quality",
+    "ttl": 516028
+  },
+  {
+    "value": {
+      "degrade_window_sample_count": 139,
+      "sample_count": 139,
+      "probation_level": 1,
+      "probation_cleared_at_ms": 1796267850517,
+      "degrade_window_failure_count": 64,
+      "degrade_window_started_at_ms": 1796267818364,
+      "recent_error_rate": 5.3919859488235e-08,
+      "latency_ewma_ms": 434.93438216694,
+      "probation_until_ms": 1796267850517
+    },
+    "key": "claude_pool:test:account:9a7f651d-a3b5-419f-a761-32635c8acbc5:account:1:quality",
+    "ttl": 141374
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 828.12566800428,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 161,
+      "sample_count": 161,
+      "recent_error_rate": 0,
+      "degrade_window_started_at_ms": 1796268023727
+    },
+    "key": "claude_pool:test:account:b6d05814-d638-45b6-bce5-2b0447197eb8:account:1:quality",
+    "ttl": 315708
+  },
+  {
+    "value": {
+      "degrade_window_sample_count": 471,
+      "sample_count": 471,
+      "probation_level": 1,
+      "probation_cleared_at_ms": 1796268028728,
+      "degrade_window_failure_count": 64,
+      "degrade_window_started_at_ms": 1796268026963,
+      "recent_error_rate": 4.051513773518e-40,
+      "latency_ewma_ms": 810.04814012712,
+      "probation_until_ms": 1796268028728
+    },
+    "key": "claude_pool:test:account:f5bda494-0a07-47f1-a4cc-6b6c2f000a92:account:1:quality",
+    "ttl": 351486
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 1392.9759993199,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 1243,
+      "sample_count": 1243,
+      "recent_error_rate": 0,
+      "degrade_window_started_at_ms": 1796268177940
+    },
+    "key": "claude_pool:test:account:22efdba0-0df6-4da1-af7e-5fb1764b7d56:account:2:quality",
+    "ttl": 502357
+  },
+  {
+    "value": {
+      "degrade_window_failure_count": 85,
+      "degrade_window_started_at_ms": 1796267870174,
+      "sample_count": 85,
+      "recent_error_rate": 0.99999999421039,
+      "degrade_window_sample_count": 85
+    },
+    "key": "claude_pool:test:account:1f09f4ab-347c-49f9-b4f1-b97fc3e65f10:account:1:quality",
+    "ttl": 160647
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 768.29048446084,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 130,
+      "sample_count": 130,
+      "degrade_window_started_at_ms": 1796267814641,
+      "recent_error_rate": 0
+    },
+    "key": "claude_pool:test:account:eea082b6-67c4-499a-b02b-1365a4786062:account:3:quality",
+    "ttl": 106574
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 796.63146301961,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 126,
+      "sample_count": 126,
+      "degrade_window_started_at_ms": 1796267814713,
+      "recent_error_rate": 0
+    },
+    "key": "claude_pool:test:account:eea082b6-67c4-499a-b02b-1365a4786062:account:2:quality",
+    "ttl": 106584
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 793.89265097312,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 512,
+      "sample_count": 512,
+      "degrade_window_started_at_ms": 1796267853555,
+      "recent_error_rate": 0
+    },
+    "key": "claude_pool:test:account:7df921da-b884-47c4-9a68-056887260ab0:account:2:quality",
+    "ttl": 145438
+  },
+  {
+    "value": {
+      "latency_ewma_ms": 835.00381041568,
+      "degrade_window_failure_count": 0,
+      "degrade_window_sample_count": 182,
+      "sample_count": 182,
+      "degrade_window_started_at_ms": 1796268023888,
+      "recent_error_rate": 0
+    },
+    "key": "claude_pool:test:account:b6d05814-d638-45b6-bce5-2b0447197eb8:account:2:quality",
+    "ttl": 315731
+  }
+]

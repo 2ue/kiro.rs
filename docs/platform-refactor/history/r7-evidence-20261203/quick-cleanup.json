@@ -1,0 +1,126 @@
+{
+  "resources": {
+    "out_dir": "/tmp/platform-refactor-r7-load-results-20261203_033706_quick_40920",
+    "database": "claude_pool_r7_load_20261203_033706_quick_40920",
+    "key_prefix": "platform-refactor-r7-20261203_033706_quick_40920",
+    "instance_dir": "/tmp/platform-refactor-r7-load-instance-20261203_033706_quick_40920"
+  },
+  "checks": {
+    "port_19381_absent": true,
+    "port_39181_absent": true,
+    "database_absent": true,
+    "redis13_empty": true,
+    "instance_directory_removed": true,
+    "binary_sha_unchanged": true
+  },
+  "reports": [
+    {
+      "name": "accounts_suspended_then_restored",
+      "verdict": "PASS",
+      "sha256": "1e72d85d96f0915c431a7075851c4f4f712df36734d5139132d90bc02e960eb1"
+    },
+    {
+      "name": "client_timeouts",
+      "verdict": "PASS",
+      "sha256": "45b48e9bb516c4a01e4edff77f146522c179e6dca5ccc356877a1e571bc4c25c"
+    },
+    {
+      "name": "sudden_burst",
+      "verdict": "PASS",
+      "sha256": "2d4492548458ac8edd1dab475ccc40ba62d4e936f73081661333a01087e1d762"
+    },
+    {
+      "name": "steady_ok",
+      "verdict": "PASS",
+      "sha256": "f8ddad2cd28d25048455cf79f07027133941436309bfb35ce4ca9b61ab040655"
+    },
+    {
+      "name": "normal",
+      "verdict": "PASS",
+      "sha256": "274da730de350dc5617de9be9de974ca2cc5d77afbec9584df81b13d47f29c8a"
+    },
+    {
+      "name": "spike_sub2api",
+      "verdict": "PASS",
+      "sha256": "9a089a004bc4b7e5fbaec5cf68be900981dd68b5ce1f3bffab7efc12e1b8df39"
+    },
+    {
+      "name": "long_stream_burst",
+      "verdict": "PASS",
+      "sha256": "6f78e85075901c62b847f73defe9f9507d23e315ccd3f17107d6b240c19d3830"
+    },
+    {
+      "name": "storm_5xx",
+      "verdict": "PASS",
+      "sha256": "064b2461ead2590cb76934dad29a0a3eeb4d0f13ee3033e9cf2aa927701f6095"
+    },
+    {
+      "name": "burst_with_errors_recovering",
+      "verdict": "PASS",
+      "sha256": "3903ba71660946a4c5c409cb622e23625c7abb236138d6b9f8b23cc94fecb29c"
+    },
+    {
+      "name": "mid_stream_resets",
+      "verdict": "PASS",
+      "sha256": "aac08aafe155dc482667352977aa81c082cbff7873f8f13c9b3c2009b62122da"
+    },
+    {
+      "name": "burst_with_long_outage",
+      "verdict": "PASS",
+      "sha256": "653933e80f55c4b678ca425c7eee33ba1c7d26ba8978b3b148ea602d41557c6e"
+    },
+    {
+      "name": "burst_errors_never_recover",
+      "verdict": "PASS",
+      "sha256": "ec681615232bdfbb7f4dc13bff7d072cfe2019a7ff2d487c7568ae9e2f8e5bef"
+    },
+    {
+      "name": "sustained_overload",
+      "verdict": "PASS",
+      "sha256": "702b23317a54acc338f8b027bc8193e0991b302a40d16375d11167444328f142"
+    },
+    {
+      "name": "sudden_burst_sustained",
+      "verdict": "PASS",
+      "sha256": "b97d9bf18bc6cc51c8a63f3b34ff29b3a93f8677e67cfe992e4d15b4230d711d"
+    },
+    {
+      "name": "queue_overflow",
+      "verdict": "PASS",
+      "sha256": "7d5b0db2b5d94b68e595748378c4f2dad96a206b0de0a8259d1217fc3f04d219"
+    },
+    {
+      "name": "heterogeneous_accounts",
+      "verdict": "PASS",
+      "sha256": "f0bb16874e11e042a8105178dd1079b3a95535b8f47322102bfa155718ee05f6"
+    },
+    {
+      "name": "burst_errors_then_recover",
+      "verdict": "PASS",
+      "sha256": "dfe952c564069274e13b93e5bf4edc7b31a049b144eddb2260aaff24f281a668"
+    },
+    {
+      "name": "storm_429",
+      "verdict": "PASS",
+      "sha256": "95d0fc0decc0687d2646c39836e5d596393340f41cedf54c25800d5a8b571269"
+    },
+    {
+      "name": "single_account_failing",
+      "verdict": "PASS",
+      "sha256": "33d3f9674e6c1b52e4ed27b8ff1a2e5b524f9930a6b3b3cf0590fcf7d93a3d94"
+    },
+    {
+      "name": "connection_resets",
+      "verdict": "PASS",
+      "sha256": "767c193775be1e49de027eba18be9ea2e173118ab7bec50d0f174ee5bf841c14"
+    },
+    {
+      "name": "burst_with_short_outage",
+      "verdict": "PASS",
+      "sha256": "cf759a8354684d34cdcf3d93aaff856e60cdab937660788773031df936edd139"
+    }
+  ],
+  "runner_exit": 0,
+  "scheduler_passed": 16,
+  "overload_passed": 5
+}

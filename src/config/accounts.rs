@@ -1,5 +1,7 @@
 #[allow(unused_imports)]
 use super::*;
+use crate::common::contracts::platform::Platform;
+use std::collections::BTreeMap;
 
 /// 外部备用号池并发满时的处理模式。
 ///
@@ -110,6 +112,15 @@ impl StreamResponseMode {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlatformCapacityOverride {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub global_max_concurrent_requests: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_queued_requests: Option<u32>,
+}
+
 /// 外部备用号池全局策略配置。
 ///
 /// 注意：因质量评分权重为 `f64`，本结构体只实现 `PartialEq` 不实现 `Eq`。
@@ -131,6 +142,8 @@ pub struct AccountsConfig {
     pub global_max_concurrent_requests: u32,
     #[serde(default = "default_account_max_queued_requests")]
     pub max_queued_requests: u32,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub platforms: BTreeMap<Platform, PlatformCapacityOverride>,
     #[serde(default)]
     pub capacity_mode: CapacityMode,
     #[serde(default = "default_account_dispatch_max_wait_secs")]
@@ -329,6 +342,7 @@ impl Default for AccountsConfig {
             enabled: true,
             global_max_concurrent_requests: default_account_global_max_concurrent_requests(),
             max_queued_requests: default_account_max_queued_requests(),
+            platforms: BTreeMap::new(),
             capacity_mode: CapacityMode::default(),
             dispatch_max_wait_secs: default_account_dispatch_max_wait_secs(),
             retry_max_attempts: default_account_retry_max_attempts(),
@@ -396,6 +410,20 @@ impl Default for AccountsConfig {
 }
 
 impl AccountsConfig {
+    pub fn effective_global_max_concurrent_requests(&self, platform: Platform) -> u32 {
+        self.platforms
+            .get(&platform)
+            .and_then(|capacity| capacity.global_max_concurrent_requests)
+            .unwrap_or(self.global_max_concurrent_requests)
+    }
+
+    pub fn effective_max_queued_requests(&self, platform: Platform) -> u32 {
+        self.platforms
+            .get(&platform)
+            .and_then(|capacity| capacity.max_queued_requests)
+            .unwrap_or(self.max_queued_requests)
+    }
+
     /// Return a finite external capacity wait even when a legacy or API client
     /// submits zero. Keeping this bound at runtime prevents a stale config from
     /// turning a local scheduler outage into an indefinitely queued request.
@@ -433,6 +461,26 @@ pub(crate) fn route_policy_allows(mode: RouteRuleMode, rules: &[String], endpoin
 }
 
 pub(crate) fn validate_accounts_config(config: &AccountsConfig) -> Result<(), String> {
+    for (platform, capacity) in &config.platforms {
+        if capacity
+            .global_max_concurrent_requests
+            .is_some_and(|value| value > 100_000)
+        {
+            return Err(format!(
+                "platforms.{}.globalMaxConcurrentRequests 不能大于 100000",
+                platform.as_str()
+            ));
+        }
+        if capacity
+            .max_queued_requests
+            .is_some_and(|value| value > 100_000)
+        {
+            return Err(format!(
+                "platforms.{}.maxQueuedRequests 不能大于 100000",
+                platform.as_str()
+            ));
+        }
+    }
     if config.global_max_concurrent_requests > 100_000 {
         return Err("globalMaxConcurrentRequests 不能大于 100000".to_string());
     }
@@ -585,4 +633,103 @@ pub(crate) fn validate_accounts_config(config: &AccountsConfig) -> Result<(), St
         return Err("wireDebugMaxFiles 不能大于 100000".to_string());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod platform_capacity_tests {
+    use super::*;
+
+    #[test]
+    fn legacy_accounts_config_omits_empty_platform_overrides() {
+        let config: AccountsConfig = serde_json::from_value(serde_json::json!({
+            "globalMaxConcurrentRequests": 17,
+            "maxQueuedRequests": 23,
+        }))
+        .unwrap();
+        assert!(config.platforms.is_empty());
+        assert_eq!(
+            config.effective_global_max_concurrent_requests(Platform::Claude),
+            17
+        );
+        assert_eq!(config.effective_max_queued_requests(Platform::Claude), 23);
+        assert!(
+            serde_json::to_value(config)
+                .unwrap()
+                .get("platforms")
+                .is_none()
+        );
+        assert!(
+            serde_json::to_value(AccountsConfig::default())
+                .unwrap()
+                .get("platforms")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn platform_capacity_overrides_preserve_zero_and_per_field_fallback() {
+        let mut config: AccountsConfig = serde_json::from_value(serde_json::json!({
+            "globalMaxConcurrentRequests": 17,
+            "maxQueuedRequests": 23,
+            "platforms": {"claude": {"globalMaxConcurrentRequests": 0}}
+        }))
+        .unwrap();
+        assert_eq!(
+            config.effective_global_max_concurrent_requests(Platform::Claude),
+            0
+        );
+        assert_eq!(config.effective_max_queued_requests(Platform::Claude), 23);
+        config
+            .platforms
+            .get_mut(&Platform::Claude)
+            .unwrap()
+            .max_queued_requests = Some(0);
+        assert_eq!(config.effective_max_queued_requests(Platform::Claude), 0);
+        let value = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            value["platforms"]["claude"]["globalMaxConcurrentRequests"],
+            0
+        );
+        assert_eq!(value["platforms"]["claude"]["maxQueuedRequests"], 0);
+        let decoded: AccountsConfig = serde_json::from_value(value).unwrap();
+        assert_eq!(decoded, config);
+    }
+
+    #[test]
+    fn platform_capacity_validation_checks_each_override_boundary() {
+        let mut config = AccountsConfig::default();
+        config.platforms.insert(
+            Platform::Claude,
+            PlatformCapacityOverride {
+                global_max_concurrent_requests: Some(100_000),
+                max_queued_requests: Some(100_000),
+            },
+        );
+        validate_accounts_config(&config).unwrap();
+        config
+            .platforms
+            .get_mut(&Platform::Claude)
+            .unwrap()
+            .global_max_concurrent_requests = Some(100_001);
+        assert!(
+            validate_accounts_config(&config)
+                .unwrap_err()
+                .contains("platforms.claude.globalMaxConcurrentRequests")
+        );
+        config
+            .platforms
+            .get_mut(&Platform::Claude)
+            .unwrap()
+            .global_max_concurrent_requests = None;
+        config
+            .platforms
+            .get_mut(&Platform::Claude)
+            .unwrap()
+            .max_queued_requests = Some(100_001);
+        assert!(
+            validate_accounts_config(&config)
+                .unwrap_err()
+                .contains("platforms.claude.maxQueuedRequests")
+        );
+    }
 }

@@ -1,0 +1,197 @@
+{
+  "base": "3df1cdca",
+  "function_checks": [
+    {
+      "file": "src/dispatch/tests.rs",
+      "function": "account_dispatch_fence_coalesces_only_in_flight_c32_c128_for_five_rounds",
+      "r6_line": 5533,
+      "current_line": 5598,
+      "whole_function_bytes_same": true,
+      "body_bytes_same": true,
+      "body_tokens_same": true,
+      "attrs_same": true,
+      "r6_sha256": "0dd83f9f5a5991252bbbc65042ec9606dcead734383bc192b159f91240ad678c",
+      "current_sha256": "0dd83f9f5a5991252bbbc65042ec9606dcead734383bc192b159f91240ad678c"
+    },
+    {
+      "file": "src/dispatch/tests.rs",
+      "function": "test_account_manager",
+      "r6_line": 42,
+      "current_line": 42,
+      "whole_function_bytes_same": true,
+      "body_bytes_same": true,
+      "body_tokens_same": true,
+      "attrs_same": true,
+      "r6_sha256": "466afb16f2a8c31ace7c0c39954b9b2ff347ea94d7254b9c284692221d82014c",
+      "current_sha256": "466afb16f2a8c31ace7c0c39954b9b2ff347ea94d7254b9c284692221d82014c"
+    },
+    {
+      "file": "src/dispatch/tests.rs",
+      "function": "lock_account_table",
+      "r6_line": 1161,
+      "current_line": 1161,
+      "whole_function_bytes_same": true,
+      "body_bytes_same": true,
+      "body_tokens_same": true,
+      "attrs_same": true,
+      "r6_sha256": "c74c845d1d75e838c13fb1093d479f7df483d43325a142f3bd780fd8560a6968",
+      "current_sha256": "c74c845d1d75e838c13fb1093d479f7df483d43325a142f3bd780fd8560a6968"
+    },
+    {
+      "file": "src/dispatch/tests.rs",
+      "function": "unlock_account_table",
+      "r6_line": 1176,
+      "current_line": 1176,
+      "whole_function_bytes_same": true,
+      "body_bytes_same": true,
+      "body_tokens_same": true,
+      "attrs_same": true,
+      "r6_sha256": "5a896609cb52a2fd181e51d6ecbd43818ca0429e54783b23bf6dcad4ecda951d",
+      "current_sha256": "5a896609cb52a2fd181e51d6ecbd43818ca0429e54783b23bf6dcad4ecda951d"
+    },
+    {
+      "file": "src/dispatch/tests.rs",
+      "function": "create_pool_request",
+      "r6_line": 1126,
+      "current_line": 1126,
+      "whole_function_bytes_same": true,
+      "body_bytes_same": true,
+      "body_tokens_same": true,
+      "attrs_same": true,
+      "r6_sha256": "beef6204bd056bf709df74a1fbb49445ae280d20bf2a0a4b5e655f6606428154",
+      "current_sha256": "beef6204bd056bf709df74a1fbb49445ae280d20bf2a0a4b5e655f6606428154"
+    },
+    {
+      "file": "src/dispatch/lease.rs",
+      "function": "validate_pool_dispatch_fence",
+      "r6_line": 944,
+      "current_line": 988,
+      "whole_function_bytes_same": true,
+      "body_bytes_same": true,
+      "body_tokens_same": true,
+      "attrs_same": true,
+      "r6_sha256": "1a19c95a7556af6977b9fa5058a2cca01b0d471e70071004220ca7cecd4c54ae",
+      "current_sha256": "1a19c95a7556af6977b9fa5058a2cca01b0d471e70071004220ca7cecd4c54ae"
+    },
+    {
+      "file": "src/dispatch/lease.rs",
+      "function": "query_pool_dispatch_fence",
+      "r6_line": 991,
+      "current_line": 1035,
+      "whole_function_bytes_same": true,
+      "body_bytes_same": true,
+      "body_tokens_same": true,
+      "attrs_same": true,
+      "r6_sha256": "34ed2283c0d49d468fd3c34ea7fec89e362f2f586dd2a1dd8c96c8ad9966b48b",
+      "current_sha256": "34ed2283c0d49d468fd3c34ea7fec89e362f2f586dd2a1dd8c96c8ad9966b48b"
+    },
+    {
+      "file": "src/dispatch/lease.rs",
+      "function": "dispatch_fence_pg_loads_for_test",
+      "r6_line": 1040,
+      "current_line": 1084,
+      "whole_function_bytes_same": true,
+      "body_bytes_same": true,
+      "body_tokens_same": true,
+      "attrs_same": true,
+      "r6_sha256": "abfd351f6fcf48710963b3fe48f6d58b3bbd1b96b0a94bf5bc06e4ff43cae902",
+      "current_sha256": "abfd351f6fcf48710963b3fe48f6d58b3bbd1b96b0a94bf5bc06e4ff43cae902"
+    },
+    {
+      "file": "src/dispatch/lease.rs",
+      "function": "deterministic_duration_jitter",
+      "r6_line": 822,
+      "current_line": 854,
+      "whole_function_bytes_same": true,
+      "body_bytes_same": true,
+      "body_tokens_same": true,
+      "attrs_same": true,
+      "r6_sha256": "3bcc1178e6a72d2c303ce7a4edca8247db2c88ac151f84130a531ca8f4ff32ab",
+      "current_sha256": "3bcc1178e6a72d2c303ce7a4edca8247db2c88ac151f84130a531ca8f4ff32ab"
+    },
+    {
+      "file": "src/storage/postgres/accounts.rs",
+      "function": "account_dispatch_revision_matches",
+      "r6_line": 144,
+      "current_line": 144,
+      "whole_function_bytes_same": true,
+      "body_bytes_same": true,
+      "body_tokens_same": true,
+      "attrs_same": true,
+      "r6_sha256": "8f8e5de5faf973053616f6902f2e637691cf02857670ee05e0c0fdac275ff839",
+      "current_sha256": "8f8e5de5faf973053616f6902f2e637691cf02857670ee05e0c0fdac275ff839"
+    },
+    {
+      "file": "src/dispatch/lease.rs",
+      "region": "PoolDispatchFenceResult + PoolDispatchFenceFlight + impl",
+      "bytes_same": true,
+      "r6_sha256": "b0788971be1f19b6f030c45197fd334d0a7b9a3b0abfcdc3849232820ef2beaa",
+      "current_sha256": "b0788971be1f19b6f030c45197fd334d0a7b9a3b0abfcdc3849232820ef2beaa"
+    }
+  ],
+  "whole_dependency_files": [
+    {
+      "path": "src/dispatch/breaker.rs",
+      "bytes_same": true,
+      "r6_sha256": "a5bfa832eb487437870bcf12f3c1a15ee67c1ba7e0b01ae2ebdef9c818eecb07",
+      "current_sha256": "a5bfa832eb487437870bcf12f3c1a15ee67c1ba7e0b01ae2ebdef9c818eecb07"
+    },
+    {
+      "path": "src/storage/postgres/accounts.rs",
+      "bytes_same": true,
+      "r6_sha256": "183291d7fbdd047db1d10eaf1e271a28499e28e41cbc4d55f7e09177541007ca",
+      "current_sha256": "183291d7fbdd047db1d10eaf1e271a28499e28e41cbc4d55f7e09177541007ca"
+    },
+    {
+      "path": "src/storage/postgres/mod.rs",
+      "bytes_same": true,
+      "r6_sha256": "5efb1607a8478e8ab2ba948f2e371bb6bdb7babec19ef618ea3b28948e9de733",
+      "current_sha256": "5efb1607a8478e8ab2ba948f2e371bb6bdb7babec19ef618ea3b28948e9de733"
+    },
+    {
+      "path": "src/accounts/mod.rs",
+      "bytes_same": true,
+      "r6_sha256": "218338568fb71fa4eebd99d390e40aa9bd686badb8dec32adcd88e949697272f",
+      "current_sha256": "218338568fb71fa4eebd99d390e40aa9bd686badb8dec32adcd88e949697272f"
+    },
+    {
+      "path": "Cargo.toml",
+      "bytes_same": true,
+      "r6_sha256": "f69bc6789b90ce502a4875cc26d8f017705e6fe36f0198195c683e59f718f5bb",
+      "current_sha256": "f69bc6789b90ce502a4875cc26d8f017705e6fe36f0198195c683e59f718f5bb"
+    },
+    {
+      "path": "Cargo.lock",
+      "bytes_same": true,
+      "r6_sha256": "bc8fb12c88873ddcb766f3391454b968b2c75fcac16ef533a9b9ac16e2d7471f",
+      "current_sha256": "bc8fb12c88873ddcb766f3391454b968b2c75fcac16ef533a9b9ac16e2d7471f"
+    }
+  ],
+  "constants": {
+    "ACCOUNT_DISPATCH_FENCE_TIMEOUT": "const ACCOUNT_DISPATCH_FENCE_TIMEOUT: Duration = Duration::from_millis(500);",
+    "ACCOUNT_DISPATCH_FENCE_SHARED_WAIT_TIMEOUT": "const ACCOUNT_DISPATCH_FENCE_SHARED_WAIT_TIMEOUT: Duration = Duration::from_millis(600);"
+  },
+  "manager_fence_state_markers": [
+    {
+      "marker": "dispatch_fence_flights: Arc<SyncMutex<DispatchFenceFlights>>",
+      "present_unchanged": true
+    },
+    {
+      "marker": "type DispatchFenceFlights = HashMap<(u64, u64), Arc<PoolDispatchFenceFlight>>;",
+      "present_unchanged": true
+    },
+    {
+      "marker": "selection_breaker: Arc::new(AccountSelectionBreaker::default())",
+      "present_unchanged": true
+    },
+    {
+      "marker": "dispatch_fence_flights: Arc::new(SyncMutex::new(HashMap::new()))",
+      "present_unchanged": true
+    },
+    {
+      "marker": "dispatch_fence_pg_loads: Arc::new(AtomicU64::new(0))",
+      "present_unchanged": true
+    }
+  ],
+  "no_cargo_no_tests_no_db": true
+}

@@ -628,7 +628,7 @@ pub(super) fn synthetic_external_capacity_error_diagnostics(
     metadata_insert(
         &mut metadata,
         "maxQueuedRequests",
-        config.max_queued_requests,
+        config.effective_max_queued_requests(route.ctx.facts.platform),
     );
     if let Some(context) = context {
         metadata_insert(&mut metadata, "capacityWaitReason", context.reason.as_str());

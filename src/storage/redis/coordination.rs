@@ -85,6 +85,7 @@ pub enum AccountLeaseAcquireResult {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountLeaseReleaseRequest {
+    pub platform: Platform,
     pub pool_id: u64,
     pub lease_id: String,
     pub pending: bool,
@@ -188,12 +189,12 @@ pub(super) const DISPATCH_QUEUE_RENEW_SCRIPT: &str = r#"
 "#;
 
 impl RedisStore {
-    pub async fn account_dispatch_queue_size(&self) -> anyhow::Result<u32> {
+    pub async fn account_dispatch_queue_size(&self, platform: Platform) -> anyhow::Result<u32> {
         let mut manager = self.scheduler_capacity_manager();
         let count: i64 = redis::cmd("EVAL")
             .arg(DISPATCH_QUEUE_PRUNE_AND_COUNT_SCRIPT)
             .arg(1)
-            .arg(self.key(account_global_queue_key()))
+            .arg(self.key(account_global_queue_key(platform)))
             .query_async(&mut manager)
             .await?;
         Ok(count.max(0) as u32)
@@ -237,6 +238,7 @@ impl RedisStore {
     #[cfg(test)]
     pub async fn account_coordinator_snapshot(
         &self,
+        platform: Platform,
         pool_id: u64,
         max_age: Option<StdDuration>,
         cooldown_keys: &[String],
@@ -244,6 +246,7 @@ impl RedisStore {
     ) -> anyhow::Result<AccountCoordinatorSnapshot> {
         let mut snapshots = self
             .account_coordinator_snapshots(
+                platform,
                 &[AccountCoordinatorSnapshotRequest {
                     pool_id,
                     cooldown_keys: cooldown_keys.to_vec(),
@@ -269,10 +272,11 @@ impl RedisStore {
     #[cfg(test)]
     pub async fn set_external_release_wrongtype_for_test(
         &self,
+        platform: Platform,
         pool_id: u64,
         poisoned: bool,
     ) -> anyhow::Result<()> {
-        let key = self.key(&account_in_flight_keys(pool_id).last_seen);
+        let key = self.key(&account_in_flight_keys(platform, pool_id).last_seen);
         let mut manager = self.scheduler_capacity_manager();
         if poisoned {
             redis::cmd("SET")
@@ -292,11 +296,13 @@ impl RedisStore {
     #[cfg(test)]
     pub async fn release_account_confirmed_lease(
         &self,
+        platform: Platform,
         pool_id: u64,
         lease_id: &str,
     ) -> anyhow::Result<bool> {
         let result = self
             .release_account_leases_batch(&[AccountLeaseReleaseRequest {
+                platform,
                 pool_id,
                 lease_id: lease_id.to_string(),
                 pending: false,
@@ -481,6 +487,7 @@ impl RedisStore {
 
     pub async fn acquire_account_lease(
         &self,
+        platform: Platform,
         pool_id: u64,
         lease_id: &str,
         coordination_epoch: &str,
@@ -568,8 +575,8 @@ impl RedisStore {
             end
             return {1, 0, count + 1, global_count + 1}
         "#;
-        let keys = account_in_flight_keys(pool_id);
-        let global_keys = account_global_in_flight_keys();
+        let keys = account_in_flight_keys(platform, pool_id);
+        let global_keys = account_global_in_flight_keys(platform);
         let mut manager = self.scheduler_capacity_manager();
         #[cfg(test)]
         self.account_hot_path_round_trips
@@ -708,11 +715,11 @@ impl RedisStore {
 
             return result
         "#;
-        let global_keys = account_global_in_flight_keys();
         let mut command = redis::cmd("EVAL");
         command.arg(script).arg(requests.len().saturating_mul(5));
         for request in requests {
-            let keys = account_in_flight_keys(request.pool_id);
+            let keys = account_in_flight_keys(request.platform, request.pool_id);
+            let global_keys = account_global_in_flight_keys(request.platform);
             command
                 .arg(self.key(&keys.last_seen))
                 .arg(self.key(&keys.acquired))
@@ -744,13 +751,14 @@ impl RedisStore {
 
     pub async fn touch_account_lease(
         &self,
+        platform: Platform,
         pool_id: u64,
         lease_id: &str,
         ttl_secs: usize,
         coordination_epoch: &str,
     ) -> anyhow::Result<bool> {
-        let keys = account_in_flight_keys(pool_id);
-        let global_keys = account_global_in_flight_keys();
+        let keys = account_in_flight_keys(platform, pool_id);
+        let global_keys = account_global_in_flight_keys(platform);
         let script = r#"
             local lease_id = ARGV[1]
             local expected_epoch = ARGV[3]
@@ -806,6 +814,7 @@ impl RedisStore {
 
     pub async fn account_coordinator_snapshots(
         &self,
+        platform: Platform,
         requests: &[AccountCoordinatorSnapshotRequest],
         max_age: Option<StdDuration>,
         coordination_epoch: &str,
@@ -894,7 +903,7 @@ impl RedisStore {
             end
             return result
         "#;
-        let global_keys = account_global_in_flight_keys();
+        let global_keys = account_global_in_flight_keys(platform);
         let mut manager = self.scheduler_capacity_manager();
         let redis_key_count = requests.iter().fold(4usize, |count, request| {
             count.saturating_add(
@@ -912,7 +921,7 @@ impl RedisStore {
             .arg(self.key(&global_keys.last_seen))
             .arg(self.key(&global_keys.acquired));
         for request in requests {
-            let keys = account_in_flight_keys(request.pool_id);
+            let keys = account_in_flight_keys(platform, request.pool_id);
             command
                 .arg(self.key(&keys.last_seen))
                 .arg(self.key(&keys.acquired));
@@ -1186,6 +1195,7 @@ impl RedisStore {
 
     pub async fn try_enter_account_dispatch_queue(
         &self,
+        platform: Platform,
         lease_id: &str,
         max_queued: u32,
         ttl_secs: u64,
@@ -1194,7 +1204,7 @@ impl RedisStore {
         let admitted: i64 = redis::cmd("EVAL")
             .arg(DISPATCH_QUEUE_ADMIT_SCRIPT)
             .arg(1)
-            .arg(self.key(account_global_queue_key()))
+            .arg(self.key(account_global_queue_key(platform)))
             .arg(max_queued)
             .arg(ttl_secs.max(60))
             .arg(lease_id)
@@ -1205,6 +1215,7 @@ impl RedisStore {
 
     pub async fn renew_account_dispatch_queue(
         &self,
+        platform: Platform,
         lease_id: &str,
         ttl_secs: u64,
     ) -> anyhow::Result<bool> {
@@ -1212,7 +1223,7 @@ impl RedisStore {
         let renewed: i64 = redis::cmd("EVAL")
             .arg(DISPATCH_QUEUE_RENEW_SCRIPT)
             .arg(1)
-            .arg(self.key(account_global_queue_key()))
+            .arg(self.key(account_global_queue_key(platform)))
             .arg(ttl_secs.max(60))
             .arg(lease_id)
             .query_async(&mut manager)
@@ -1220,12 +1231,16 @@ impl RedisStore {
         Ok(renewed == 1)
     }
 
-    pub async fn leave_account_dispatch_queue(&self, lease_id: &str) -> anyhow::Result<bool> {
+    pub async fn leave_account_dispatch_queue(
+        &self,
+        platform: Platform,
+        lease_id: &str,
+    ) -> anyhow::Result<bool> {
         let mut manager = self.scheduler_capacity_manager();
         let removed: i64 = redis::cmd("EVAL")
             .arg(DISPATCH_QUEUE_RELEASE_SCRIPT)
             .arg(1)
-            .arg(self.key(account_global_queue_key()))
+            .arg(self.key(account_global_queue_key(platform)))
             .arg(lease_id)
             .query_async(&mut manager)
             .await?;
@@ -1233,8 +1248,8 @@ impl RedisStore {
     }
 }
 
-pub(super) fn account_global_queue_key() -> &'static str {
-    "account:global:queue_leases:v1"
+pub(super) fn account_global_queue_key(platform: Platform) -> String {
+    account_capacity_key(platform, "global:queue_leases:v1")
 }
 
 pub(super) fn decode_account_coordinator_guard_state(
@@ -1265,19 +1280,27 @@ pub(super) struct InFlightKeys {
     pub(super) released: String,
 }
 
-pub(super) fn account_in_flight_keys(pool_id: u64) -> InFlightKeys {
-    InFlightKeys {
-        last_seen: format!("account:inflight:{}:last_seen", pool_id),
-        acquired: format!("account:inflight:{}:acquired", pool_id),
-        released: format!("account:inflight:{}:released", pool_id),
+fn account_capacity_key(platform: Platform, suffix: impl std::fmt::Display) -> String {
+    if platform == Platform::Claude {
+        format!("account:{suffix}")
+    } else {
+        format!("account:platform:{}:{suffix}", platform.as_str())
     }
 }
 
-pub(super) fn account_global_in_flight_keys() -> InFlightKeys {
+pub(super) fn account_in_flight_keys(platform: Platform, pool_id: u64) -> InFlightKeys {
     InFlightKeys {
-        last_seen: "account:global:inflight:last_seen".to_string(),
-        acquired: "account:global:inflight:acquired".to_string(),
-        released: "account:global:inflight:released".to_string(),
+        last_seen: account_capacity_key(platform, format_args!("inflight:{pool_id}:last_seen")),
+        acquired: account_capacity_key(platform, format_args!("inflight:{pool_id}:acquired")),
+        released: account_capacity_key(platform, format_args!("inflight:{pool_id}:released")),
+    }
+}
+
+pub(super) fn account_global_in_flight_keys(platform: Platform) -> InFlightKeys {
+    InFlightKeys {
+        last_seen: account_capacity_key(platform, "global:inflight:last_seen"),
+        acquired: account_capacity_key(platform, "global:inflight:acquired"),
+        released: account_capacity_key(platform, "global:inflight:released"),
     }
 }
 

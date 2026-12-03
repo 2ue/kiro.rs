@@ -633,6 +633,7 @@ pub(crate) fn normalize_catalog_model(model: &str) -> Option<String> {
 impl AccountManager {
     pub(super) fn has_cached_eligible_pool_matching(
         &self,
+        platform: Platform,
         config: &AccountsConfig,
         model_candidates: Option<&[String]>,
         endpoint: Option<&str>,
@@ -640,12 +641,13 @@ impl AccountManager {
         if !config.enabled {
             return false;
         }
-        let Some(pools) = self.cached_static_pool_snapshot_for_local_route() else {
+        let Some(pools) = self.cached_static_pool_snapshot_for_platform(platform) else {
             return false;
         };
         let now = Utc::now();
         pools.iter().any(|pool| {
-            pool.enabled
+            pool.platform == platform
+                && pool.enabled
                 && !pool.is_auto_disabled_at(now)
                 && route_account_allowed(config, pool.id, endpoint, model_candidates)
                 && account_eligibility_route_allowed(pool, endpoint)
@@ -655,6 +657,7 @@ impl AccountManager {
 
     pub(super) async fn has_eligible_pool_matching(
         &self,
+        platform: Platform,
         config: &AccountsConfig,
         model_candidates: Option<&[String]>,
         endpoint: Option<&str>,
@@ -662,10 +665,11 @@ impl AccountManager {
         if !config.enabled {
             return false;
         }
-        let pools = self.load_static_pool_snapshot().await;
+        let pools = self.load_static_pool_snapshot_for_platform(platform).await;
         let now = Utc::now();
         pools.iter().any(|pool| {
-            pool.enabled
+            pool.platform == platform
+                && pool.enabled
                 && !pool.is_auto_disabled_at(now)
                 && route_account_allowed(config, pool.id, endpoint, model_candidates)
                 && account_eligibility_route_allowed(pool, endpoint)
@@ -675,6 +679,7 @@ impl AccountManager {
 
     pub(super) fn has_cached_immediately_available_pool_matching(
         &self,
+        platform: Platform,
         config: &AccountsConfig,
         model_candidates: Option<&[String]>,
         endpoint: Option<&str>,
@@ -682,14 +687,16 @@ impl AccountManager {
         if !config.enabled {
             return false;
         }
-        let Some(authoritative_pools) = self.cached_authoritative_pool_snapshot_for_local_route()
+        let Some(authoritative_pools) =
+            self.cached_authoritative_pool_snapshot_for_platform(platform)
         else {
             return false;
         };
         let pools = authoritative_pools
             .iter()
             .filter(|pool| {
-                pool.enabled
+                pool.platform == platform
+                    && pool.enabled
                     && !pool.is_auto_disabled_now()
                     && route_account_allowed(config, pool.id, endpoint, model_candidates)
                     && account_route_allowed(pool, endpoint)
@@ -709,6 +716,7 @@ impl AccountManager {
             };
         let pool_ids = pools.iter().map(|pool| pool.id).collect::<Vec<_>>();
         let key = SelectionRuntimeSnapshotKey {
+            platform,
             pool_ids,
             models: requested_model_cooldowns.to_vec(),
         };
@@ -717,6 +725,7 @@ impl AccountManager {
             return false;
         };
         let selection = self.scan_pool_availability_from_filtered_pools_and_runtimes(
+            platform,
             pools,
             materialize_selection_runtime_snapshots(cached_runtimes),
             config,
@@ -727,6 +736,7 @@ impl AccountManager {
 
     pub(super) async fn has_immediately_available_pool_matching(
         &self,
+        platform: Platform,
         config: &AccountsConfig,
         model_candidates: Option<&[String]>,
         endpoint: Option<&str>,
@@ -737,7 +747,10 @@ impl AccountManager {
         }
         let max_wait = max_wait.max(Duration::from_millis(1));
         let check = async {
-            let authoritative_pools = match self.load_authoritative_pool_snapshot().await {
+            let authoritative_pools = match self
+                .load_authoritative_pool_snapshot_for_platform(platform)
+                .await
+            {
                 Ok(pools) => pools,
                 Err(err) => {
                     tracing::debug!(
@@ -751,6 +764,7 @@ impl AccountManager {
             let cooldown_candidates = model_candidates.unwrap_or(&[]);
             let selection = self
                 .scan_pool_availability_from_snapshot(
+                    platform,
                     &authoritative_pools,
                     &HashSet::new(),
                     config,
@@ -777,10 +791,11 @@ impl AccountManager {
     #[cfg(test)]
     pub(super) async fn select_pool(
         &self,
+        platform: Platform,
         excluded: &HashSet<u64>,
         config: &AccountsConfig,
     ) -> Option<Account> {
-        self.scan_pool_availability_uncached(excluded, config, true, None, None)
+        self.scan_pool_availability_uncached(platform, excluded, config, true, None, None)
             .await
             .selected_pool
     }
@@ -810,6 +825,7 @@ impl AccountManager {
             });
         let authoritative_pools = filtered.as_ref().unwrap_or(authoritative_pools);
         self.scan_pool_availability_from_snapshot(
+            route.ctx.facts.platform,
             authoritative_pools,
             excluded,
             config,
@@ -834,7 +850,8 @@ impl AccountManager {
         let candidates = authoritative_pools
             .iter()
             .filter(|pool| {
-                !excluded.contains(&pool.id)
+                pool.platform == route.ctx.facts.platform
+                    && !excluded.contains(&pool.id)
                     && pool.enabled
                     && !pool.is_auto_disabled_now()
                     && route_account_allowed(
@@ -884,7 +901,10 @@ impl AccountManager {
         if !config.enabled {
             return PoolSelectionSnapshot::default();
         }
-        let authoritative_pools = match self.load_authoritative_pool_snapshot().await {
+        let authoritative_pools = match self
+            .load_authoritative_pool_snapshot_for_platform(route.ctx.facts.platform)
+            .await
+        {
             Ok(pools) => pools,
             Err(unavailable) => return selection_unavailable_snapshot(unavailable),
         };
@@ -895,6 +915,7 @@ impl AccountManager {
     #[cfg(test)]
     pub(super) async fn scan_pool_availability_uncached(
         &self,
+        platform: Platform,
         excluded: &HashSet<u64>,
         config: &AccountsConfig,
         include_selection: bool,
@@ -904,7 +925,10 @@ impl AccountManager {
         if !config.enabled {
             return PoolSelectionSnapshot::default();
         }
-        let authoritative_pools = match self.load_authoritative_pool_snapshot().await {
+        let authoritative_pools = match self
+            .load_authoritative_pool_snapshot_for_platform(platform)
+            .await
+        {
             Ok(pools) => pools,
             Err(unavailable) => return selection_unavailable_snapshot(unavailable),
         };
@@ -912,6 +936,7 @@ impl AccountManager {
             normalize_account_support_candidates(candidates.iter().flatten().copied())
         });
         self.scan_pool_availability_from_snapshot(
+            platform,
             &authoritative_pools,
             excluded,
             config,
@@ -925,6 +950,7 @@ impl AccountManager {
 
     pub(super) async fn scan_pool_availability_from_snapshot(
         &self,
+        platform: Platform,
         authoritative_pools: &Arc<Vec<Account>>,
         excluded: &HashSet<u64>,
         config: &AccountsConfig,
@@ -939,7 +965,8 @@ impl AccountManager {
         let pools = authoritative_pools
             .iter()
             .filter(|pool| {
-                !excluded.contains(&pool.id)
+                pool.platform == platform
+                    && !excluded.contains(&pool.id)
                     && pool.enabled
                     && !pool.is_auto_disabled_now()
                     && route_account_allowed(config, pool.id, endpoint, model_candidates)
@@ -967,7 +994,7 @@ impl AccountManager {
             };
         let pool_ids = pools.iter().map(|pool| pool.id).collect::<Vec<_>>();
         let runtimes = match self
-            .load_selection_runtime_snapshots(&pool_ids, requested_model_cooldowns)
+            .load_selection_runtime_snapshots(platform, &pool_ids, requested_model_cooldowns)
             .await
         {
             Ok(runtimes) => runtimes,
@@ -1012,6 +1039,7 @@ impl AccountManager {
             }
         };
         self.scan_pool_availability_from_filtered_pools_and_runtimes(
+            platform,
             pools,
             runtimes,
             config,
@@ -1021,6 +1049,7 @@ impl AccountManager {
 
     pub(super) fn scan_pool_availability_from_filtered_pools_and_runtimes(
         &self,
+        platform: Platform,
         pools: Vec<Account>,
         runtimes: Vec<anyhow::Result<PoolRuntimeSnapshot>>,
         config: &AccountsConfig,
@@ -1032,6 +1061,10 @@ impl AccountManager {
             ..PoolAvailabilitySnapshot::default()
         };
         for (pool, runtime) in pools.into_iter().zip(runtimes) {
+            if pool.platform != platform {
+                availability.eligible_pools = availability.eligible_pools.saturating_sub(1);
+                continue;
+            }
             let runtime = match runtime {
                 Ok(runtime) => runtime,
                 Err(err) => {
@@ -1126,16 +1159,18 @@ impl AccountManager {
     #[cfg(test)]
     pub(super) async fn pool_availability_snapshot(
         &self,
+        platform: Platform,
         excluded: &HashSet<u64>,
         config: &AccountsConfig,
     ) -> PoolAvailabilitySnapshot {
-        self.pool_availability_snapshot_inner(excluded, config, true)
+        self.pool_availability_snapshot_inner(platform, excluded, config, true)
             .await
     }
 
     #[cfg(test)]
     pub(super) async fn pool_availability_snapshot_inner(
         &self,
+        platform: Platform,
         excluded: &HashSet<u64>,
         config: &AccountsConfig,
         allow_cache: bool,
@@ -1144,7 +1179,7 @@ impl AccountManager {
             return PoolAvailabilitySnapshot::default();
         }
         let cacheable = allow_cache && excluded.is_empty();
-        let cache_key = "all";
+        let cache_key = platform.as_str();
         let now = Instant::now();
         let cached_snapshot = cacheable
             .then(|| {
@@ -1160,7 +1195,7 @@ impl AccountManager {
         }
 
         let snapshot = self
-            .scan_pool_availability_uncached(excluded, config, false, None, None)
+            .scan_pool_availability_uncached(platform, excluded, config, false, None, None)
             .await
             .availability;
         if cacheable {
@@ -1196,7 +1231,7 @@ impl AccountManager {
         if in_flight >= per_pool_max {
             return Some("pool_concurrency_full".to_string());
         }
-        let global_max = config.global_max_concurrent_requests;
+        let global_max = config.effective_global_max_concurrent_requests(pool.platform);
         if global_max > 0 && global_in_flight >= global_max {
             return Some("global_concurrency_full".to_string());
         }

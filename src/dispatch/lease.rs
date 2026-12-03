@@ -1,6 +1,7 @@
 //! 调度职责：lease。
 
 use super::*;
+use crate::common::contracts::platform::Platform;
 
 const ACCOUNT_LEASE_TOUCH_INTERVAL_SECS: u64 = 30;
 
@@ -21,6 +22,7 @@ const ACCOUNT_DISPATCH_FENCE_TIMEOUT: Duration = Duration::from_millis(500);
 const ACCOUNT_DISPATCH_FENCE_SHARED_WAIT_TIMEOUT: Duration = Duration::from_millis(600);
 
 pub(super) struct AccountLease {
+    pub(super) platform: Platform,
     pub(super) manager: AccountManager,
     pub(super) pool_id: u64,
     pub(super) lease_id: String,
@@ -85,6 +87,7 @@ impl AccountLeaseHeartbeatState {
 impl AccountLeaseHeartbeat {
     pub(super) fn spawn(
         manager: AccountManager,
+        platform: Platform,
         pool_id: u64,
         lease_id: String,
         coordination_epoch: String,
@@ -95,6 +98,7 @@ impl AccountLeaseHeartbeat {
         let task = tokio::spawn(async move {
             run_account_lease_heartbeat(
                 manager,
+                platform,
                 pool_id,
                 lease_id,
                 coordination_epoch,
@@ -131,6 +135,7 @@ pub(super) enum AccountLeaseReleaseKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct AccountReleaseIntent {
+    pub(super) platform: Platform,
     pub(super) pool_id: u64,
     pub(super) lease_id: String,
     pub(super) release_kind: AccountLeaseReleaseKind,
@@ -206,7 +211,7 @@ pub(super) struct AccountReleaseDispatcherStats {
 
 pub(super) struct AccountReleaseDispatcher {
     pub(super) redis: Arc<RedisStore>,
-    pub(super) capacity_signal: Arc<CapacitySignal>,
+    pub(super) capacity_signals: Arc<HashMap<Platform, Arc<CapacitySignal>>>,
     pub(super) selection_runtime_snapshot: Arc<SyncMutex<Option<CachedSelectionRuntimeSnapshot>>>,
     pub(super) capacity: Arc<Semaphore>,
     drained_notify: Notify,
@@ -229,12 +234,12 @@ pub struct AccountReleaseDrainReport {
 impl AccountReleaseDispatcher {
     pub(super) fn new(
         redis: Arc<RedisStore>,
-        capacity_signal: Arc<CapacitySignal>,
+        capacity_signals: Arc<HashMap<Platform, Arc<CapacitySignal>>>,
         selection_runtime_snapshot: Arc<SyncMutex<Option<CachedSelectionRuntimeSnapshot>>>,
     ) -> Arc<Self> {
         Arc::new(Self {
             redis,
-            capacity_signal,
+            capacity_signals,
             selection_runtime_snapshot,
             capacity: Arc::new(Semaphore::new(ACCOUNT_RELEASE_CAPACITY)),
             drained_notify: Notify::new(),
@@ -328,6 +333,7 @@ impl AccountReleaseDispatcher {
             let requests = batch
                 .iter()
                 .map(|intent| AccountLeaseReleaseRequest {
+                    platform: intent.platform,
                     pool_id: intent.pool_id,
                     lease_id: intent.lease_id.clone(),
                     pending: intent.release_kind == AccountLeaseReleaseKind::Pending,
@@ -340,7 +346,7 @@ impl AccountReleaseDispatcher {
             .await;
 
             let mut completed = 0usize;
-            let mut released_capacity = 0usize;
+            let mut released_capacity: HashMap<Platform, usize> = HashMap::new();
             let batch_response_valid = match result {
                 Ok(Ok(results)) if results.len() == batch.len() => {
                     let mut state = self.state.lock();
@@ -348,7 +354,7 @@ impl AccountReleaseDispatcher {
                         if result.completed && state.pending.remove(intent).is_some() {
                             completed += 1;
                             if result.removed {
-                                released_capacity += 1;
+                                *released_capacity.entry(intent.platform).or_default() += 1;
                             }
                         }
                     }
@@ -384,7 +390,12 @@ impl AccountReleaseDispatcher {
                     .fetch_add(completed as u64, Ordering::Relaxed);
                 self.selection_runtime_snapshot.lock().take();
             }
-            self.capacity_signal.capacity_released(released_capacity);
+            for (platform, credits) in released_capacity {
+                self.capacity_signals
+                    .get(&platform)
+                    .expect("registered platform capacity signal")
+                    .capacity_released(credits);
+            }
             if failed == 0 {
                 tokio::task::yield_now().await;
                 continue;
@@ -442,6 +453,7 @@ impl AccountReleaseDispatcher {
 impl AccountLease {
     pub(super) fn pending(
         manager: AccountManager,
+        platform: Platform,
         pool_id: u64,
         lease_id: String,
         coordination_epoch: String,
@@ -451,6 +463,7 @@ impl AccountLease {
         Self {
             _in_flight_observation: InFlightObservation::new(manager.dispatch_counters.clone()),
             manager,
+            platform,
             pool_id,
             lease_id,
             coordination_epoch,
@@ -464,6 +477,7 @@ impl AccountLease {
 
     fn degraded_fallback_local(
         manager: AccountManager,
+        platform: Platform,
         pool_id: u64,
         lease_id: String,
         release_permit: OwnedSemaphorePermit,
@@ -472,6 +486,7 @@ impl AccountLease {
         Self {
             _in_flight_observation: InFlightObservation::new(manager.dispatch_counters.clone()),
             manager,
+            platform,
             pool_id,
             lease_id,
             coordination_epoch: "degraded-fallback-local".to_string(),
@@ -493,6 +508,7 @@ impl AccountLease {
         self.manager.invalidate_account_runtime_capacity_state();
         self.heartbeat = Some(AccountLeaseHeartbeat::spawn(
             self.manager.clone(),
+            self.platform,
             self.pool_id,
             self.lease_id.clone(),
             self.coordination_epoch.clone(),
@@ -519,6 +535,10 @@ impl Drop for AccountLease {
             AccountLeaseState::DegradedFallbackLocal => {
                 let _ = self.release_permit.take();
                 let _ = self.global_permit.take();
+                self.manager.invalidate_account_runtime_capacity_state();
+                self.manager
+                    .capacity_signal(self.platform)
+                    .capacity_released(1);
                 return;
             }
             AccountLeaseState::Disarmed => return,
@@ -530,6 +550,7 @@ impl Drop for AccountLease {
             .expect("armed account lease must retain release capacity");
         release_account_lease_reliably(
             self.manager.clone(),
+            self.platform,
             self.pool_id,
             self.lease_id.clone(),
             release_kind,
@@ -540,6 +561,7 @@ impl Drop for AccountLease {
 
 async fn run_account_lease_heartbeat(
     manager: AccountManager,
+    platform: Platform,
     pool_id: u64,
     lease_id: String,
     coordination_epoch: String,
@@ -586,6 +608,7 @@ async fn run_account_lease_heartbeat(
             touch = timeout(
                 operation_timeout,
                 manager.touch_pool(
+                    platform,
                     pool_id,
                     &lease_id,
                     lease_ttl_secs,
@@ -642,6 +665,7 @@ async fn run_account_lease_heartbeat(
 
 fn release_account_lease_reliably(
     manager: AccountManager,
+    platform: Platform,
     pool_id: u64,
     lease_id: String,
     release_kind: AccountLeaseReleaseKind,
@@ -649,6 +673,7 @@ fn release_account_lease_reliably(
 ) {
     manager.release_dispatcher.enqueue(
         AccountReleaseIntent {
+            platform,
             pool_id,
             lease_id,
             release_kind,
@@ -659,6 +684,7 @@ fn release_account_lease_reliably(
 
 async fn release_account_queue_lease_with_retry(
     manager: AccountManager,
+    platform: Platform,
     lease_id: String,
     attempts: usize,
 ) -> anyhow::Result<bool> {
@@ -667,7 +693,9 @@ async fn release_account_queue_lease_with_retry(
     for attempt in 0..attempts {
         match timeout(
             ACCOUNT_QUEUE_REDIS_OPERATION_TIMEOUT,
-            manager.redis.leave_account_dispatch_queue(&lease_id),
+            manager
+                .redis
+                .leave_account_dispatch_queue(platform, &lease_id),
         )
         .await
         {
@@ -687,11 +715,15 @@ async fn release_account_queue_lease_with_retry(
     Err(last_error.expect("at least one account queue release attempt must run"))
 }
 
-pub(super) fn release_account_queue_lease_reliably(manager: AccountManager, lease_id: String) {
+pub(super) fn release_account_queue_lease_reliably(
+    manager: AccountManager,
+    platform: Platform,
+    lease_id: String,
+) {
     let fallback_manager = manager.clone();
     let fallback_lease_id = lease_id.clone();
     let admitted = spawn_critical_storage_task("释放账号 Redis 调度排队 lease", async move {
-        release_account_queue_lease_with_retry(manager, lease_id, 2)
+        release_account_queue_lease_with_retry(manager, platform, lease_id, 2)
             .await
             .map(|_| ())
     });
@@ -701,7 +733,7 @@ pub(super) fn release_account_queue_lease_reliably(manager: AccountManager, leas
     spawn_external_release_fallback(
         "关键队列拒绝后异步释放账号 Redis 调度排队 lease",
         async move {
-            release_account_queue_lease_with_retry(fallback_manager, fallback_lease_id, 2)
+            release_account_queue_lease_with_retry(fallback_manager, platform, fallback_lease_id, 2)
                 .await
                 .map(|_| ())
         },
@@ -876,6 +908,14 @@ impl AccountManager {
         config: &AccountsConfig,
         route: &DispatchRequest,
     ) -> PoolAcquireResult {
+        if pool.platform != route.ctx.facts.platform {
+            return PoolAcquireResult::Unavailable(PoolAcquireUnavailable {
+                reason: PoolCapacityWaitReason::Full,
+                wait_for: None,
+                exclude_pool_for_reselect: true,
+                detail: "account_platform_mismatch",
+            });
+        }
         let model_cooldown_candidates = route.model_cooldown_candidates();
         self.acquire_pool_with_model_cooldowns(pool, config, &model_cooldown_candidates)
             .await
@@ -886,14 +926,17 @@ impl AccountManager {
         pool: &Account,
         config: &AccountsConfig,
     ) -> PoolAcquireResult {
-        let global_max = config.global_max_concurrent_requests;
+        let platform = pool.platform;
+        let global_max = config.effective_global_max_concurrent_requests(platform);
         let global_permit = if global_max > 0 {
             let limiter = {
                 let mut limiters = self.degraded_global_leases.lock();
                 // 全局上限改过之后旧值的信号量同样只会积累，不会再被取到。
-                limiters.retain(|existing_max, _| *existing_max == global_max);
+                limiters.retain(|(existing_platform, existing_max), _| {
+                    *existing_platform != platform || *existing_max == global_max
+                });
                 limiters
-                    .entry(global_max)
+                    .entry((platform, global_max))
                     .or_insert_with(|| Arc::new(Semaphore::new(global_max as usize)))
                     .clone()
             };
@@ -927,6 +970,7 @@ impl AccountManager {
         match limiter.try_acquire_owned() {
             Ok(permit) => PoolAcquireResult::Acquired(AccountLease::degraded_fallback_local(
                 self.clone(),
+                platform,
                 pool.id,
                 uuid::Uuid::new_v4().to_string(),
                 permit,
@@ -1142,6 +1186,7 @@ impl AccountManager {
         let lease_id = uuid::Uuid::new_v4().to_string();
         let mut pending_lease = Some(AccountLease::pending(
             self.clone(),
+            pool.platform,
             pool.id,
             lease_id.clone(),
             coordination_epoch.clone(),
@@ -1151,11 +1196,12 @@ impl AccountManager {
         let acquire_result = match timeout(
             ACCOUNT_COORDINATOR_REDIS_OPERATION_TIMEOUT,
             self.redis.acquire_account_lease(
+                pool.platform,
                 pool.id,
                 &lease_id,
                 &coordination_epoch,
                 pool.max_concurrent_requests.max(1),
-                config.global_max_concurrent_requests,
+                config.effective_global_max_concurrent_requests(pool.platform),
                 Some(max_age),
                 &cooldown_keys,
             ),
@@ -1309,6 +1355,7 @@ impl AccountManager {
 
     pub(super) async fn touch_pool(
         &self,
+        platform: Platform,
         pool_id: u64,
         lease_id: &str,
         ttl_secs: usize,
@@ -1320,7 +1367,7 @@ impl AccountManager {
         }
         match self
             .redis
-            .touch_account_lease(pool_id, lease_id, ttl_secs, coordination_epoch)
+            .touch_account_lease(platform, pool_id, lease_id, ttl_secs, coordination_epoch)
             .await
         {
             Ok(touched) => return Ok(touched),

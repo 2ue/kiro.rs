@@ -29,7 +29,8 @@ pub(super) fn route_prefers_early_commit(
     let eligible = pools
         .iter()
         .filter(|pool| {
-            pool.enabled
+            pool.platform == route.ctx.facts.platform
+                && pool.enabled
                 && !pool.is_auto_disabled_now()
                 && route_account_allowed(
                     config,
@@ -100,7 +101,9 @@ impl AccountManager {
             return Box::pin(self.forward_with_failover_inner(config, route, None)).await;
         }
         // 只加载一次权威快照并交给换池循环复用，不因判断模式多等一次。
-        let snapshot = self.load_authoritative_pool_snapshot().await;
+        let snapshot = self
+            .load_authoritative_pool_snapshot_for_platform(route.ctx.facts.platform)
+            .await;
         let early_commit = snapshot
             .as_ref()
             .is_ok_and(|pools| route_prefers_early_commit(pools, &route, &config));
@@ -267,7 +270,10 @@ impl AccountManager {
         let dispatch_deadline = external_dispatch_deadline(&route, &config);
         let authoritative_pools = match preloaded_snapshot {
             Some(snapshot) => snapshot,
-            None => self.load_authoritative_pool_snapshot().await,
+            None => {
+                self.load_authoritative_pool_snapshot_for_platform(route.ctx.facts.platform)
+                    .await
+            }
         };
         let authoritative_pools = match authoritative_pools {
             Ok(pools) => pools,
@@ -303,7 +309,7 @@ impl AccountManager {
         );
         let enabled = authoritative_pools
             .iter()
-            .filter(|pool| pool.enabled)
+            .filter(|pool| pool.platform == route.ctx.facts.platform && pool.enabled)
             .collect::<Vec<_>>();
         if !enabled.is_empty()
             && !enabled.iter().any(|pool| {
@@ -385,7 +391,7 @@ impl AccountManager {
                 );
             }
             last_failure_was_pre_output = false;
-            let mut capacity_waiter = self.capacity_signal.register();
+            let mut capacity_waiter = self.capacity_signal(route.ctx.facts.platform).register();
             if max_pool_attempts.is_some_and(|max_attempts| pool_attempt_index >= max_attempts) {
                 break;
             }

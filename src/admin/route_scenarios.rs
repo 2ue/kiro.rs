@@ -12,6 +12,7 @@ use serde_json::json;
 use super::error::AdminServiceError;
 use super::service::{AdminService, block_on_admin_store_public};
 use crate::account::UpdateAccountRequest;
+use crate::common::contracts::platform::Platform;
 use crate::model::config::{RouteRuleMode, normalize_route_rules};
 
 const MAX_SCENARIO_NAME_CHARS: usize = 64;
@@ -213,6 +214,7 @@ pub struct RouteScenarioApplyResponse {
 
 /// Current state of every item a scenario covers.
 struct RouteState {
+    account_platforms: BTreeMap<u64, Platform>,
     routes: crate::model::routes::RoutesConfig,
     external_accounts: BTreeMap<u64, (String, RoutePolicy)>,
 }
@@ -364,6 +366,7 @@ impl AdminService {
     fn route_state(&self) -> Result<RouteState, AdminServiceError> {
         let config = self.route_scenario_runtime_config();
         let pools = self.list_accounts()?;
+        let account_platforms = pools.iter().map(|pool| (pool.id, pool.platform)).collect();
         let external_accounts = pools
             .into_iter()
             .map(|pool| {
@@ -377,6 +380,7 @@ impl AdminService {
             })
             .collect();
         Ok(RouteState {
+            account_platforms,
             routes: config.routes,
             external_accounts,
         })
@@ -544,6 +548,7 @@ impl AdminService {
                 let endpoint = format!("{}/v1/messages", route.prefix);
                 !items.iter().any(|item| {
                     item.key.kind == RouteScenarioItemKind::ExternalAccount
+                        && state.account_platforms.get(&item.key.id) == Some(&Platform::Claude)
                         && route.account_rule.allows_account(item.key.id)
                         && policy_accepts(&item.after, &endpoint)
                 })

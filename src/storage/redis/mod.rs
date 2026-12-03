@@ -13,6 +13,7 @@ use redis::{AsyncCommands, ToRedisArgs};
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 
+use crate::common::contracts::platform::Platform;
 use crate::model::config::{Config, RedisConfig};
 use crate::usage::{
     REALTIME_USAGE_WINDOW_SECS, UsageAccountBillingByPool, UsageAccountBillingSummary,
@@ -217,10 +218,6 @@ impl RedisStore {
         self.key("events:runtime_config_changed")
     }
 
-    pub fn dispatch_wakeup_channel(&self) -> String {
-        self.key("events:dispatch_wakeup")
-    }
-
     pub fn account_data_changed_channel(&self) -> String {
         self.key("events:account_data_changed")
     }
@@ -230,7 +227,6 @@ impl RedisStore {
         pubsub
             .subscribe(self.runtime_config_changed_channel())
             .await?;
-        pubsub.subscribe(self.dispatch_wakeup_channel()).await?;
         pubsub
             .subscribe(self.account_data_changed_channel())
             .await?;
@@ -862,6 +858,22 @@ mod tests {
         assert_ne!(account_quality_key(7), account_quality_key(8));
     }
 
+    #[test]
+    fn claude_account_capacity_keys_preserve_existing_redis_namespace() {
+        assert_eq!(
+            account_global_queue_key(Platform::Claude),
+            "account:global:queue_leases:v1"
+        );
+        let pool = account_in_flight_keys(Platform::Claude, 7);
+        assert_eq!(pool.last_seen, "account:inflight:7:last_seen");
+        assert_eq!(pool.acquired, "account:inflight:7:acquired");
+        assert_eq!(pool.released, "account:inflight:7:released");
+        let global = account_global_in_flight_keys(Platform::Claude);
+        assert_eq!(global.last_seen, "account:global:inflight:last_seen");
+        assert_eq!(global.acquired, "account:global:inflight:acquired");
+        assert_eq!(global.released, "account:global:inflight:released");
+    }
+
     // ---- 账号被动质量采样：Redis Lua 往返测试 ----
 
     #[tokio::test]
@@ -872,10 +884,10 @@ mod tests {
         };
 
         let store = RedisStore::connect(&config).await.unwrap();
-        let queue_key = store.key(account_global_queue_key());
+        let queue_key = store.key(account_global_queue_key(Platform::Claude));
         assert!(
             store
-                .try_enter_account_dispatch_queue("earlier-waiter", 2, 60)
+                .try_enter_account_dispatch_queue(Platform::Claude, "earlier-waiter", 2, 60)
                 .await
                 .unwrap()
         );
@@ -889,7 +901,7 @@ mod tests {
 
         assert!(
             store
-                .try_enter_account_dispatch_queue("later-waiter", 2, 120)
+                .try_enter_account_dispatch_queue(Platform::Claude, "later-waiter", 2, 120)
                 .await
                 .unwrap()
         );
@@ -910,7 +922,7 @@ mod tests {
 
         assert!(
             store
-                .renew_account_dispatch_queue("earlier-waiter", 180)
+                .renew_account_dispatch_queue(Platform::Claude, "earlier-waiter", 180)
                 .await
                 .unwrap(),
             "an unbounded waiter must be able to renew its own lease"
@@ -931,20 +943,20 @@ mod tests {
         assert_eq!(later_before_renewal, later_after_renewal);
         assert!(
             !store
-                .renew_account_dispatch_queue("missing-waiter", 180)
+                .renew_account_dispatch_queue(Platform::Claude, "missing-waiter", 180)
                 .await
                 .unwrap()
         );
 
         assert!(
             store
-                .leave_account_dispatch_queue("earlier-waiter")
+                .leave_account_dispatch_queue(Platform::Claude, "earlier-waiter")
                 .await
                 .unwrap()
         );
         assert!(
             store
-                .leave_account_dispatch_queue("later-waiter")
+                .leave_account_dispatch_queue(Platform::Claude, "later-waiter")
                 .await
                 .unwrap()
         );

@@ -1,0 +1,20 @@
+{
+  "history/r7-evidence-20261203/quality-observed-single-result.json": "91b94a2967a2dae0d0c34c9cbf4a221d3aee8425ba4f61d314baf879ea800a0b",
+  "history/r7-evidence-20261203/quality-persisted-runtime.json": "3425d300ed3a5931671deceab4906cd05d7a8f8b66295ef8c1e39de2f2a8db93",
+  "history/r7-evidence-20261203/quick-independent-audit.json": "71c03a25eaa7c455b7ccb914d30c442fdceafb6f8deb0b45f1354b6a607165cb",
+  "history/r7-evidence-20261203/test-invariants-s1.json": "81e4ab88235d5a05d1f56fb08bde1ee334f85b0804db4a0e4270e5f8f63c006d",
+  "history/r7-evidence-20261203/fence-source-comparison.json": "2993ce9d994f6a17d3c537c6cb83a609ca26dca87197d4b6065215df2e0530ed",
+  "history/r7-evidence-20261203/asset-hashes.json": "fdaabc6aa64ba3fce72cb9e41ca22fb7a126208ffb1d31675902ff68ae907214",
+  "history/r7-evidence-20261203/load-runner-baseline-audit.json": "a96a8f4ede93ca04cf1bd5056991cd0c2ba084ccf845323d222cbcccbbcc0d19",
+  "history/r7-evidence-20261203/load-reports-index.json": "d1ce96c5ebabbaf76a081f3779d221a9c362fbb8b2480be14e0a6b8328c997dc",
+  "history/r7-evidence-20261203/resource-cleanup.json": "0a133b532830e3470cd8269ca65e972f61d12b644b9a2986f9581cf4f3b023b4",
+  "history/r7-evidence-20261203/quick-summary.md": "30d3d78dc4f286cf33fa3e194ac61d3d43fa83c8b14e0cc624537da0f77111dc",
+  "history/r7-evidence-20261203/defaults-cleanup.json": "7aac6de669a27cb0220f1b3e4f08cc41e0191cdf96f0451145a7b43aa4721814",
+  "history/r7-evidence-20261203/resource-settle.json": "beca8d95c653b80f29a3d8a79dcea353680b4fcdcafa98ab6e1e7f1caaf392a8",
+  "history/r7-evidence-20261203/candidate-manifest.json": "3958ad671127e62078639a32835340d078757de2bd5edb89f8a6e1bf332af543",
+  "history/r7-evidence-20261203/quick-cleanup.json": "d83a4891969ad4c864246b0ba47eed585f094eb7c804828e61c2cfaa60781faf",
+  "history/r7-evidence-20261203/quality-preconditions.json": "a591a9967117ca195ec1ee0f4652eb25866cee0de1da47cbde6728049f52d4ef",
+  "history/r7-evidence-20261203/quality-source-comparison.json": "fc009f719d0f1b13a44640cf96dd8e608f85d28f9c283d01c57c33b51f7bfd70",
+  "history/r7-evidence-20261203/quality-observed-analysis.json": "ff639d097832aa4a0e8f7cbfcdcc554f355d3bc450fa69557ce0bc5503972597",
+  "history/r7-evidence-20261203/defaults-summary.md": "83f2f4d92400be3b4ae39cc59ce714fdef7b84c90cab458d8f1698fbd05221d5"
+}

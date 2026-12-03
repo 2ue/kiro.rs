@@ -1,0 +1,66 @@
+{
+  "runner_sources": {
+    "scripts/loadtest/run-acceptance-matrix.sh": {
+      "current_sha256": "03861305e96ed878b77512758cd7f57fe557da44192242463a818e51959e5f18",
+      "r0_exists": true,
+      "same_as_r0": true,
+      "cargo_mentions": false
+    },
+    "scripts/loadtest/lib/isolated-instance.sh": {
+      "current_sha256": "be8e8f4ff4891be085233088edecf52067f5171e9fc5e4ede7198eb6e13c157b",
+      "r0_exists": true,
+      "same_as_r0": true,
+      "cargo_mentions": false
+    },
+    "scripts/loadtest/overload-run.sh": {
+      "current_sha256": "f6f42834967dbd73672013d62e817921d21a7bc9a5f1eb4ba1e63023ad0562f5",
+      "r0_exists": true,
+      "same_as_r0": true,
+      "cargo_mentions": false
+    },
+    "scripts/loadtest/overload-verdict.py": {
+      "current_sha256": "73c466f3e05cacec8357e097cb22a9da5b31925ca7ff425dcde51009825044e2",
+      "r0_exists": true,
+      "same_as_r0": true,
+      "cargo_mentions": false
+    },
+    "scripts/loadtest/acceptance-summary.py": {
+      "current_sha256": "6a40497020a7878affa2878aba1c14e715cc5ec7280a9921b362d580ede52595",
+      "r0_exists": true,
+      "same_as_r0": true,
+      "cargo_mentions": false
+    },
+    "scripts/loadtest/scheduler-scenarios.mjs": {
+      "current_sha256": "9d4f59f56e06139f7939f5fce5ed9f9987cda06a7d925ccad95644d378484d1c",
+      "r0_exists": true,
+      "same_as_r0": true,
+      "cargo_mentions": false
+    },
+    "scripts/loadtest/overload-probe.mjs": {
+      "current_sha256": "e2a27f1a6d647ccab98864c850d6cda3c8197101c87d5e4a26ca08fd69599443",
+      "r0_exists": true,
+      "same_as_r0": true,
+      "cargo_mentions": false
+    },
+    "scripts/loadtest/scale-profile.py": {
+      "current_sha256": "7252c89bc8b2ffa0a86892d7ed25bf624f4ebca1002a7a03f5acc3e772fe3cbc",
+      "r0_exists": true,
+      "same_as_r0": true,
+      "cargo_mentions": false
+    },
+    "scripts/loadtest/lib/process-sample.mjs": {
+      "current_sha256": "98d0a233593b377ffef2640c41a2b149df0ac27576708ce5073c52f98d8854b7",
+      "r0_exists": true,
+      "same_as_r0": true,
+      "cargo_mentions": false
+    }
+  },
+  "redis_audit": {
+    "all_13_lua_raw_bytes_preserved": true,
+    "src_dispatch_wakeup_occurrences": 0,
+    "batch_release_uses_each_request_platform": true,
+    "claude_key_compatibility_assertion_present": true
+  },
+  "runtime_executed": false,
+  "cargo_executed": false
+}

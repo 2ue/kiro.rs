@@ -1,6 +1,7 @@
 //! 调度职责：capacity。
 
 use super::*;
+use crate::common::contracts::platform::Platform;
 
 const ACCOUNT_QUEUE_LEASE_SAFETY_MARGIN_SECS: u64 = 60;
 
@@ -11,6 +12,7 @@ pub(super) const ACCOUNT_QUEUE_REDIS_OPERATION_TIMEOUT: Duration = Duration::fro
 pub(super) const ACCOUNT_QUEUE_REDIS_RETRY_DELAY: Duration = Duration::from_millis(50);
 
 pub(super) struct AccountQueueGuard {
+    pub(super) platform: Platform,
     pub(super) manager: AccountManager,
     pub(super) lease_id: String,
     pub(super) lease_ttl_secs: u64,
@@ -43,9 +45,15 @@ pub(super) fn account_queue_lease_policy(max_wait: Option<Duration>) -> QueueLea
 }
 
 impl AccountQueueGuard {
-    pub(super) fn new(manager: AccountManager, lease_id: String, policy: QueueLeasePolicy) -> Self {
+    pub(super) fn new(
+        manager: AccountManager,
+        platform: Platform,
+        lease_id: String,
+        policy: QueueLeasePolicy,
+    ) -> Self {
         Self {
             manager,
+            platform,
             lease_id,
             lease_ttl_secs: policy.ttl_secs,
             next_renew_at: policy.renewal_required.then(|| {
@@ -70,9 +78,11 @@ impl AccountQueueGuard {
         }
         let renewed = timeout(
             ACCOUNT_QUEUE_REDIS_OPERATION_TIMEOUT,
-            self.manager
-                .redis
-                .renew_account_dispatch_queue(&self.lease_id, self.lease_ttl_secs),
+            self.manager.redis.renew_account_dispatch_queue(
+                self.platform,
+                &self.lease_id,
+                self.lease_ttl_secs,
+            ),
         )
         .await
         .map_err(|_| {
@@ -95,7 +105,11 @@ impl AccountQueueGuard {
             return;
         }
         self.released = true;
-        release_account_queue_lease_reliably(self.manager.clone(), self.lease_id.clone());
+        release_account_queue_lease_reliably(
+            self.manager.clone(),
+            self.platform,
+            self.lease_id.clone(),
+        );
     }
 }
 
@@ -397,7 +411,11 @@ impl AccountManager {
 
         if queue_guard.is_none() {
             match self
-                .enter_account_queue(config.max_queued_requests, max_wait)
+                .enter_account_queue(
+                    route.ctx.facts.platform,
+                    config.effective_max_queued_requests(route.ctx.facts.platform),
+                    max_wait,
+                )
                 .await
             {
                 Ok(Some(guard)) => *queue_guard = Some(guard),
@@ -519,16 +537,18 @@ impl AccountManager {
 
     pub(super) async fn enter_account_queue(
         &self,
+        platform: Platform,
         max_queued: u32,
         max_wait: Duration,
     ) -> anyhow::Result<Option<AccountQueueGuard>> {
         let lease_id = uuid::Uuid::new_v4().to_string();
         let lease_policy = account_queue_lease_policy(Some(max_wait));
         // Arm cleanup before awaiting Redis so cancellation and commit-unknown both remove this ID.
-        let guard = AccountQueueGuard::new(self.clone(), lease_id.clone(), lease_policy);
+        let guard = AccountQueueGuard::new(self.clone(), platform, lease_id.clone(), lease_policy);
         let admitted = timeout(
             ACCOUNT_QUEUE_REDIS_OPERATION_TIMEOUT,
             self.redis.try_enter_account_dispatch_queue(
+                platform,
                 &lease_id,
                 max_queued,
                 lease_policy.ttl_secs,

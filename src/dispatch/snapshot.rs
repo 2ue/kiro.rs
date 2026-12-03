@@ -1,6 +1,7 @@
 //! 调度职责：snapshot。
 
 use super::*;
+use crate::common::contracts::platform::Platform;
 
 #[cfg(test)]
 pub(super) const ACCOUNT_AVAILABILITY_CACHE_TTL: Duration = Duration::from_millis(250);
@@ -81,6 +82,7 @@ pub(super) struct CachedPoolAvailabilitySnapshot {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SelectionRuntimeSnapshotKey {
+    pub(super) platform: Platform,
     pub(super) pool_ids: Vec<u64>,
     pub(super) models: Vec<String>,
 }
@@ -105,6 +107,7 @@ pub(super) fn materialize_selection_runtime_snapshots(
 pub(super) struct CachedStaticPoolSnapshot {
     pub(super) generation: u64,
     pub(super) pools: Arc<Vec<AccountEligibility>>,
+    pools_by_platform: HashMap<Platform, Arc<Vec<AccountEligibility>>>,
     pub(super) fresh_until: Instant,
     pub(super) stale_until: Instant,
     load_succeeded: bool,
@@ -114,6 +117,7 @@ pub(super) struct CachedStaticPoolSnapshot {
 pub(super) struct CachedAuthoritativePoolSnapshot {
     pub(super) generation: u64,
     pub(super) result: Result<Arc<Vec<Account>>, AccountSelectionUnavailable>,
+    pools_by_platform: HashMap<Platform, Arc<Vec<Account>>>,
     pub(super) fresh_until: Instant,
     pub(super) stale_until: Instant,
 }
@@ -128,6 +132,39 @@ pub(super) enum CachedStaticPoolSnapshotState {
 pub(super) enum CachedAuthoritativePoolSnapshotState {
     Fresh(Result<Arc<Vec<Account>>, AccountSelectionUnavailable>),
     Stale(Arc<Vec<Account>>),
+}
+
+fn empty_static_pool_snapshot() -> Arc<Vec<AccountEligibility>> {
+    static EMPTY: OnceLock<Arc<Vec<AccountEligibility>>> = OnceLock::new();
+    EMPTY.get_or_init(|| Arc::new(Vec::new())).clone()
+}
+
+fn empty_authoritative_pool_snapshot() -> Arc<Vec<Account>> {
+    static EMPTY: OnceLock<Arc<Vec<Account>>> = OnceLock::new();
+    EMPTY.get_or_init(|| Arc::new(Vec::new())).clone()
+}
+
+fn platform_pool_buckets<T: Clone>(
+    pools: &Arc<Vec<T>>,
+    platform_of: impl Fn(&T) -> Platform,
+) -> HashMap<Platform, Arc<Vec<T>>> {
+    let Some(first) = pools.first().map(&platform_of) else {
+        return HashMap::new();
+    };
+    if pools.iter().all(|pool| platform_of(pool) == first) {
+        return HashMap::from([(first, pools.clone())]);
+    }
+    let mut buckets: HashMap<Platform, Vec<T>> = HashMap::new();
+    for pool in pools.iter() {
+        buckets
+            .entry(platform_of(pool))
+            .or_default()
+            .push(pool.clone());
+    }
+    buckets
+        .into_iter()
+        .map(|(platform, pools)| (platform, Arc::new(pools)))
+        .collect()
 }
 
 #[cfg(test)]
@@ -369,6 +406,7 @@ impl AccountManager {
         *snapshot = Some(CachedStaticPoolSnapshot {
             generation,
             pools: pools.clone(),
+            pools_by_platform: platform_pool_buckets(&pools, |pool| pool.platform),
             fresh_until: now + fresh_ttl,
             stale_until: now + stale_ttl.max(fresh_ttl),
             load_succeeded,
@@ -377,6 +415,8 @@ impl AccountManager {
             snapshot.take();
             return None;
         }
+        drop(snapshot);
+        self.notify_capacity_state_changed();
         Some(pools)
     }
 
@@ -397,10 +437,13 @@ impl AccountManager {
         }
         *snapshot = Some(CachedAuthoritativePoolSnapshot {
             generation,
+            pools_by_platform: platform_pool_buckets(&pools, |pool| pool.platform),
             result: Ok(pools),
             fresh_until: now + fresh_ttl,
             stale_until: now + stale_ttl.max(fresh_ttl),
         });
+        drop(snapshot);
+        self.notify_capacity_state_changed();
         true
     }
 
@@ -539,6 +582,7 @@ impl AccountManager {
         self.selection_runtime_snapshot.lock().take();
         #[cfg(test)]
         self.availability_cache.lock().take();
+        self.notify_capacity_state_changed();
     }
 
     pub(super) fn invalidate_account_runtime_capacity_state(&self) {
@@ -626,19 +670,28 @@ impl AccountManager {
         });
     }
 
-    pub(super) fn static_pool_snapshot_state(
+    fn static_pool_snapshot_state_for_platform(
         &self,
         generation: u64,
+        platform: Option<Platform>,
     ) -> Option<CachedStaticPoolSnapshotState> {
         let now = Instant::now();
         let snapshot = self.static_pool_snapshot.lock();
         let cached = snapshot
             .as_ref()
             .filter(|cached| cached.generation == generation && cached.stale_until > now)?;
+        let pools = match platform {
+            Some(platform) => cached
+                .pools_by_platform
+                .get(&platform)
+                .cloned()
+                .unwrap_or_else(empty_static_pool_snapshot),
+            None => cached.pools.clone(),
+        };
         Some(if cached.fresh_until > now {
-            CachedStaticPoolSnapshotState::Fresh(cached.pools.clone())
+            CachedStaticPoolSnapshotState::Fresh(pools)
         } else {
-            CachedStaticPoolSnapshotState::Stale(cached.pools.clone())
+            CachedStaticPoolSnapshotState::Stale(pools)
         })
     }
 
@@ -711,15 +764,17 @@ impl AccountManager {
         let preserved = snapshot.as_ref().filter(|cached| {
             cached.generation == generation && cached.load_succeeded && cached.stale_until > now
         });
-        let (pools, fresh_until, stale_until, load_succeeded) = match preserved {
+        let (pools, pools_by_platform, fresh_until, stale_until, load_succeeded) = match preserved {
             Some(cached) => (
                 cached.pools.clone(),
+                cached.pools_by_platform.clone(),
                 (now + failure_retry).min(cached.stale_until),
                 cached.stale_until,
                 true,
             ),
             None => (
-                Arc::new(Vec::new()),
+                empty_static_pool_snapshot(),
+                HashMap::new(),
                 now + failure_retry,
                 now + stale_ttl,
                 false,
@@ -728,6 +783,7 @@ impl AccountManager {
         *snapshot = Some(CachedStaticPoolSnapshot {
             generation,
             pools: pools.clone(),
+            pools_by_platform,
             fresh_until,
             stale_until: stale_until.max(fresh_until),
             load_succeeded,
@@ -778,9 +834,19 @@ impl AccountManager {
         self.publish_static_pool_snapshot_success(generation, pools)
     }
 
-    pub(super) async fn load_static_pool_snapshot(&self) -> Arc<Vec<AccountEligibility>> {
+    pub(super) async fn load_static_pool_snapshot_for_platform(
+        &self,
+        platform: Platform,
+    ) -> Arc<Vec<AccountEligibility>> {
+        self.load_static_pool_snapshot_inner(Some(platform)).await
+    }
+
+    async fn load_static_pool_snapshot_inner(
+        &self,
+        platform: Option<Platform>,
+    ) -> Arc<Vec<AccountEligibility>> {
         let generation = self.static_pool_snapshot_generation.load(Ordering::Acquire);
-        match self.static_pool_snapshot_state(generation) {
+        match self.static_pool_snapshot_state_for_platform(generation, platform) {
             Some(CachedStaticPoolSnapshotState::Fresh(pools)) => return pools,
             Some(CachedStaticPoolSnapshotState::Stale(pools)) => {
                 self.maybe_spawn_static_pool_snapshot_refresh(generation);
@@ -797,19 +863,32 @@ impl AccountManager {
         .await
         {
             Ok(refresh_guard) => refresh_guard,
-            Err(_) => return Arc::new(Vec::new()),
+            Err(_) => return empty_static_pool_snapshot(),
         };
         let generation = self.static_pool_snapshot_generation.load(Ordering::Acquire);
-        match self.static_pool_snapshot_state(generation) {
+        match self.static_pool_snapshot_state_for_platform(generation, platform) {
             Some(CachedStaticPoolSnapshotState::Fresh(pools)) => pools,
             Some(CachedStaticPoolSnapshotState::Stale(pools)) => {
                 self.spawn_static_pool_snapshot_refresh(generation, refresh_guard);
                 pools
             }
-            None => self
-                .refresh_static_pool_snapshot(generation, refresh_guard, deadline)
-                .await
-                .unwrap_or_else(|| Arc::new(Vec::new())),
+            None => {
+                let pools = self
+                    .refresh_static_pool_snapshot(generation, refresh_guard, deadline)
+                    .await;
+                match platform {
+                    None => pools.unwrap_or_else(empty_static_pool_snapshot),
+                    Some(_) => {
+                        match self.static_pool_snapshot_state_for_platform(generation, platform) {
+                            Some(
+                                CachedStaticPoolSnapshotState::Fresh(pools)
+                                | CachedStaticPoolSnapshotState::Stale(pools),
+                            ) => pools,
+                            None => empty_static_pool_snapshot(),
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -851,9 +930,10 @@ impl AccountManager {
             .map(|snapshot| snapshot.pools.len())
     }
 
-    pub(super) fn cached_authoritative_pool_snapshot(
+    fn cached_authoritative_pool_snapshot_state(
         &self,
         generation: u64,
+        platform: Option<Platform>,
     ) -> Option<CachedAuthoritativePoolSnapshotState> {
         let now = Instant::now();
         self.authoritative_pool_snapshot
@@ -861,12 +941,24 @@ impl AccountManager {
             .as_ref()
             .filter(|snapshot| snapshot.generation == generation && snapshot.stale_until > now)
             .map(|snapshot| {
+                let result = snapshot
+                    .result
+                    .as_ref()
+                    .map(|pools| match platform {
+                        Some(platform) => snapshot
+                            .pools_by_platform
+                            .get(&platform)
+                            .cloned()
+                            .unwrap_or_else(empty_authoritative_pool_snapshot),
+                        None => pools.clone(),
+                    })
+                    .map_err(Clone::clone);
                 if snapshot.fresh_until > now {
-                    CachedAuthoritativePoolSnapshotState::Fresh(snapshot.result.clone())
+                    CachedAuthoritativePoolSnapshotState::Fresh(result)
                 } else {
-                    match &snapshot.result {
-                        Ok(pools) => CachedAuthoritativePoolSnapshotState::Stale(pools.clone()),
-                        Err(err) => CachedAuthoritativePoolSnapshotState::Fresh(Err(err.clone())),
+                    match result {
+                        Ok(pools) => CachedAuthoritativePoolSnapshotState::Stale(pools),
+                        Err(err) => CachedAuthoritativePoolSnapshotState::Fresh(Err(err)),
                     }
                 }
             })
@@ -896,16 +988,23 @@ impl AccountManager {
                             && existing.result.is_ok()
                     })
                     .and_then(|existing| match &existing.result {
-                        Ok(pools) => Some((existing.stale_until, pools.clone())),
+                        Ok(pools) => Some((
+                            existing.stale_until,
+                            pools.clone(),
+                            existing.pools_by_platform.clone(),
+                        )),
                         Err(_) => None,
                     });
-                if let Some((stale_until, pools)) = existing_pools {
+                if let Some((stale_until, pools, pools_by_platform)) = existing_pools {
                     *snapshot = Some(CachedAuthoritativePoolSnapshot {
                         generation,
+                        pools_by_platform,
                         result: Ok(pools),
                         fresh_until: now + ACCOUNT_AUTHORITATIVE_SNAPSHOT_FAILURE_RETRY,
                         stale_until,
                     });
+                    drop(snapshot);
+                    self.notify_capacity_state_changed();
                     return true;
                 }
                 Err(err)
@@ -922,10 +1021,16 @@ impl AccountManager {
         };
         *snapshot = Some(CachedAuthoritativePoolSnapshot {
             generation,
+            pools_by_platform: result
+                .as_ref()
+                .map(|pools| platform_pool_buckets(pools, |pool| pool.platform))
+                .unwrap_or_default(),
             result,
             fresh_until,
             stale_until,
         });
+        drop(snapshot);
+        self.notify_capacity_state_changed();
         true
     }
 
@@ -953,11 +1058,19 @@ impl AccountManager {
         self.spawn_authoritative_pool_snapshot_refresh(generation, refresh_guard);
     }
 
-    pub(super) fn cached_static_pool_snapshot_for_local_route(
+    pub(super) fn cached_static_pool_snapshot_for_platform(
         &self,
+        platform: Platform,
+    ) -> Option<Arc<Vec<AccountEligibility>>> {
+        self.cached_static_pool_snapshot_inner(Some(platform))
+    }
+
+    fn cached_static_pool_snapshot_inner(
+        &self,
+        platform: Option<Platform>,
     ) -> Option<Arc<Vec<AccountEligibility>>> {
         let generation = self.static_pool_snapshot_generation.load(Ordering::Acquire);
-        match self.static_pool_snapshot_state(generation) {
+        match self.static_pool_snapshot_state_for_platform(generation, platform) {
             Some(CachedStaticPoolSnapshotState::Fresh(pools)) => Some(pools),
             Some(CachedStaticPoolSnapshotState::Stale(pools)) => {
                 self.maybe_spawn_static_pool_snapshot_refresh(generation);
@@ -970,11 +1083,19 @@ impl AccountManager {
         }
     }
 
-    pub(super) fn cached_authoritative_pool_snapshot_for_local_route(
+    pub(super) fn cached_authoritative_pool_snapshot_for_platform(
         &self,
+        platform: Platform,
+    ) -> Option<Arc<Vec<Account>>> {
+        self.cached_authoritative_pool_snapshot_inner(Some(platform))
+    }
+
+    fn cached_authoritative_pool_snapshot_inner(
+        &self,
+        platform: Option<Platform>,
     ) -> Option<Arc<Vec<Account>>> {
         let generation = self.static_pool_snapshot_generation.load(Ordering::Acquire);
-        match self.cached_authoritative_pool_snapshot(generation) {
+        match self.cached_authoritative_pool_snapshot_state(generation, platform) {
             Some(CachedAuthoritativePoolSnapshotState::Fresh(Ok(pools))) => Some(pools),
             Some(CachedAuthoritativePoolSnapshotState::Fresh(Err(err))) => {
                 tracing::debug!(
@@ -1068,8 +1189,24 @@ impl AccountManager {
         }
     }
 
+    #[cfg(test)]
     pub(super) async fn load_authoritative_pool_snapshot(
         &self,
+    ) -> Result<Arc<Vec<Account>>, AccountSelectionUnavailable> {
+        self.load_authoritative_pool_snapshot_inner(None).await
+    }
+
+    pub(super) async fn load_authoritative_pool_snapshot_for_platform(
+        &self,
+        platform: Platform,
+    ) -> Result<Arc<Vec<Account>>, AccountSelectionUnavailable> {
+        self.load_authoritative_pool_snapshot_inner(Some(platform))
+            .await
+    }
+
+    async fn load_authoritative_pool_snapshot_inner(
+        &self,
+        platform: Option<Platform>,
     ) -> Result<Arc<Vec<Account>>, AccountSelectionUnavailable> {
         let deadline = Instant::now() + self.authoritative_pool_snapshot_wait_timeout;
         loop {
@@ -1078,7 +1215,7 @@ impl AccountManager {
             changed.as_mut().enable();
 
             let generation = self.static_pool_snapshot_generation.load(Ordering::Acquire);
-            match self.cached_authoritative_pool_snapshot(generation) {
+            match self.cached_authoritative_pool_snapshot_state(generation, platform) {
                 Some(CachedAuthoritativePoolSnapshotState::Fresh(result)) => return result,
                 Some(CachedAuthoritativePoolSnapshotState::Stale(pools)) => {
                     self.maybe_spawn_authoritative_pool_snapshot_refresh(generation);
@@ -1092,7 +1229,7 @@ impl AccountManager {
                 .try_lock_owned()
             {
                 let generation = self.static_pool_snapshot_generation.load(Ordering::Acquire);
-                match self.cached_authoritative_pool_snapshot(generation) {
+                match self.cached_authoritative_pool_snapshot_state(generation, platform) {
                     Some(CachedAuthoritativePoolSnapshotState::Fresh(result)) => return result,
                     Some(CachedAuthoritativePoolSnapshotState::Stale(pools)) => {
                         self.spawn_authoritative_pool_snapshot_refresh(generation, refresh_guard);
@@ -1104,7 +1241,7 @@ impl AccountManager {
             }
 
             let generation = self.static_pool_snapshot_generation.load(Ordering::Acquire);
-            match self.cached_authoritative_pool_snapshot(generation) {
+            match self.cached_authoritative_pool_snapshot_state(generation, platform) {
                 Some(CachedAuthoritativePoolSnapshotState::Fresh(result)) => return result,
                 Some(CachedAuthoritativePoolSnapshotState::Stale(pools)) => return Ok(pools),
                 None => {}
@@ -1133,7 +1270,7 @@ impl AccountManager {
         pool_id: u64,
         models: &[String],
     ) -> anyhow::Result<PoolRuntimeSnapshot> {
-        self.load_pool_runtime_snapshots(&[pool_id], models)
+        self.load_pool_runtime_snapshots(Platform::Claude, &[pool_id], models)
             .await?
             .pop()
             .ok_or_else(|| anyhow::anyhow!("Redis returned no account runtime snapshot"))
@@ -1142,6 +1279,7 @@ impl AccountManager {
 
     pub(super) async fn load_pool_runtime_snapshots(
         &self,
+        platform: Platform,
         pool_ids: &[u64],
         models: &[String],
     ) -> anyhow::Result<Vec<anyhow::Result<PoolRuntimeSnapshot>>> {
@@ -1180,6 +1318,7 @@ impl AccountManager {
             match timeout(
                 ACCOUNT_COORDINATOR_REDIS_OPERATION_TIMEOUT,
                 self.redis.account_coordinator_snapshots(
+                    platform,
                     &requests,
                     Some(Duration::from_secs(
                         DEFAULT_ACCOUNT_REQUEST_TIMEOUT_SECS.saturating_mul(2),
@@ -1247,10 +1386,12 @@ impl AccountManager {
 
     pub(super) async fn load_selection_runtime_snapshots(
         &self,
+        platform: Platform,
         pool_ids: &[u64],
         models: &[String],
     ) -> anyhow::Result<Vec<anyhow::Result<PoolRuntimeSnapshot>>> {
         let key = SelectionRuntimeSnapshotKey {
+            platform,
             pool_ids: pool_ids.to_vec(),
             models: models.to_vec(),
         };
@@ -1263,7 +1404,9 @@ impl AccountManager {
             return Ok(materialize_selection_runtime_snapshots(snapshots));
         }
 
-        let snapshots = self.load_pool_runtime_snapshots(pool_ids, models).await?;
+        let snapshots = self
+            .load_pool_runtime_snapshots(platform, pool_ids, models)
+            .await?;
         let cacheable = snapshots
             .into_iter()
             .map(|snapshot| snapshot.map_err(|err| err.to_string()))
@@ -1297,7 +1440,7 @@ impl AccountManager {
                 return;
             }
             let snapshots = match manager
-                .load_pool_runtime_snapshots(&key.pool_ids, &key.models)
+                .load_pool_runtime_snapshots(key.platform, &key.pool_ids, &key.models)
                 .await
             {
                 Ok(snapshots) => snapshots,
@@ -1347,5 +1490,77 @@ impl AccountManager {
             snapshot.pool_cooldown_remaining_secs,
             snapshot.pool_cooldown_reason,
         ))
+    }
+}
+
+#[cfg(test)]
+mod platform_bucket_tests {
+    use super::*;
+
+    #[test]
+    fn authoritative_platform_bucket_reuses_all_and_preserves_selection_order() {
+        let mut high = crate::dispatch::tests::test_pool("https://example.test", false);
+        high.id = 7;
+        high.priority = 1;
+        let mut low = high.clone();
+        low.id = 2;
+        low.priority = 9;
+        let mut pools = vec![low, high];
+        AccountManager::sort_authoritative_pools(&mut pools);
+        let pools = Arc::new(pools);
+        let buckets = platform_pool_buckets(&pools, |pool| pool.platform);
+        let bucket = buckets.get(&Platform::Claude).unwrap();
+        assert!(Arc::ptr_eq(bucket, &pools));
+        assert_eq!(
+            bucket.iter().map(|pool| pool.id).collect::<Vec<_>>(),
+            [7, 2]
+        );
+        assert!(
+            buckets
+                .iter()
+                .all(|(platform, bucket)| { bucket.iter().all(|pool| pool.platform == *platform) })
+        );
+    }
+
+    #[test]
+    fn eligibility_platform_bucket_reuses_all_and_preserves_id_order() {
+        let mut first = crate::dispatch::tests::test_pool("https://example.test", false);
+        first.id = 7;
+        let mut second = first.clone();
+        second.id = 2;
+        let mut pools = vec![
+            account_eligibility_from_pool(&first),
+            account_eligibility_from_pool(&second),
+        ];
+        AccountManager::sort_static_pool_eligibility(&mut pools);
+        let pools = Arc::new(pools);
+        let buckets = platform_pool_buckets(&pools, |pool| pool.platform);
+        let bucket = buckets.get(&Platform::Claude).unwrap();
+        assert!(Arc::ptr_eq(bucket, &pools));
+        assert_eq!(
+            bucket.iter().map(|pool| pool.id).collect::<Vec<_>>(),
+            [2, 7]
+        );
+        assert!(
+            buckets
+                .iter()
+                .all(|(platform, bucket)| { bucket.iter().all(|pool| pool.platform == *platform) })
+        );
+    }
+
+    #[test]
+    fn empty_platform_snapshot_has_no_fallback_to_unrelated_pools() {
+        let pools: Arc<Vec<Account>> = Arc::new(Vec::new());
+        let buckets = platform_pool_buckets(&pools, |pool| pool.platform);
+        assert!(buckets.is_empty());
+        assert!(buckets.get(&Platform::Claude).is_none());
+        assert!(Arc::ptr_eq(
+            &empty_authoritative_pool_snapshot(),
+            &empty_authoritative_pool_snapshot()
+        ));
+        assert!(Arc::ptr_eq(
+            &empty_static_pool_snapshot(),
+            &empty_static_pool_snapshot()
+        ));
     }
 }

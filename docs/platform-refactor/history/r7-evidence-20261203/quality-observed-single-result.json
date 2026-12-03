@@ -1,0 +1,8 @@
+{
+  "exit": 0,
+  "seconds": 37.365023666999996,
+  "samples": 60,
+  "redis_db": 14,
+  "observation_only": true,
+  "source_modified": false
+}

@@ -19,6 +19,7 @@ use crate::models::support::{
 };
 use crate::models::support::{account_model_filter_allows, normalize_account_support_candidates};
 
+use crate::common::contracts::platform::Platform;
 #[cfg(test)]
 use crate::common::upstream_usage::RawUsageSource;
 use crate::common::upstream_usage::UpstreamUsage;
@@ -206,7 +207,7 @@ pub struct AccountManager {
     http1_title_case_client: reqwest::Client,
     native_tls_client: reqwest::Client,
     native_tls_http1_title_case_client: reqwest::Client,
-    capacity_signal: Arc<CapacitySignal>,
+    capacity_signals: Arc<HashMap<Platform, Arc<CapacitySignal>>>,
     #[cfg(test)]
     availability_cache: Arc<SyncMutex<Option<CachedPoolAvailabilitySnapshot>>>,
     static_pool_snapshot: Arc<SyncMutex<Option<CachedStaticPoolSnapshot>>>,
@@ -264,7 +265,7 @@ pub struct AccountManager {
     coordinator_recovery_grace: Duration,
     release_dispatcher: Arc<AccountReleaseDispatcher>,
     degraded_fallback_local_leases: Arc<SyncMutex<DegradedAccountLeases>>,
-    degraded_global_leases: Arc<SyncMutex<HashMap<u32, Arc<Semaphore>>>>,
+    degraded_global_leases: Arc<SyncMutex<HashMap<(Platform, u32), Arc<Semaphore>>>>,
     local_mutation_dispatch_trust: Arc<SyncMutex<HashMap<(u64, u64), Instant>>>,
 }
 
@@ -273,11 +274,16 @@ type DegradedAccountLeases = HashMap<(u64, u32), Arc<Semaphore>>;
 
 impl AccountManager {
     pub fn new(postgres: Arc<PostgresStore>, redis: Arc<RedisStore>) -> Self {
-        let capacity_signal = Arc::new(CapacitySignal::default());
+        let capacity_signals = Arc::new(
+            crate::platform::registry()
+                .iter()
+                .map(|adapter| (adapter.platform(), Arc::new(CapacitySignal::default())))
+                .collect::<HashMap<_, _>>(),
+        );
         let selection_runtime_snapshot = Arc::new(SyncMutex::new(None));
         let release_dispatcher = AccountReleaseDispatcher::new(
             redis.clone(),
-            capacity_signal.clone(),
+            capacity_signals.clone(),
             selection_runtime_snapshot.clone(),
         );
         Self {
@@ -299,7 +305,7 @@ impl AccountManager {
                 AccountWireProfile::Http1TitleCase,
                 AccountTlsProfile::NativeTls,
             ),
-            capacity_signal,
+            capacity_signals,
             #[cfg(test)]
             availability_cache: Arc::new(SyncMutex::new(None)),
             static_pool_snapshot: Arc::new(SyncMutex::new(None)),
@@ -375,11 +381,28 @@ impl AccountManager {
             .unwrap_or(0)
     }
 
+    fn capacity_signal(&self, platform: Platform) -> Arc<CapacitySignal> {
+        self.capacity_signals
+            .get(&platform)
+            .expect("registered platform capacity signal")
+            .clone()
+    }
+
+    fn notify_capacity_state_changed(&self) {
+        for signal in self.capacity_signals.values() {
+            signal.notify_state_changed();
+        }
+    }
+
     pub async fn dispatch_status(&self) -> DispatchStatus {
-        let queued = timeout(
-            Duration::from_millis(500),
-            self.redis.account_dispatch_queue_size(),
-        )
+        let queued = timeout(Duration::from_millis(500), async {
+            let mut total = 0u32;
+            for platform in self.capacity_signals.keys() {
+                total =
+                    total.saturating_add(self.redis.account_dispatch_queue_size(*platform).await?);
+            }
+            Ok::<_, anyhow::Error>(total)
+        })
         .await
         .ok()
         .and_then(Result::ok);
@@ -422,10 +445,25 @@ impl AccountManager {
 
     pub async fn status(&self, config: &AccountsConfig) -> anyhow::Result<Vec<AccountStatus>> {
         let pools = self.postgres.list_accounts(true).await?;
-        let pool_ids = pools.iter().map(|pool| pool.id).collect::<Vec<_>>();
-        let runtimes = self.load_pool_runtime_snapshots(&pool_ids, &[]).await?;
+        let mut ids_by_platform: BTreeMap<Platform, Vec<u64>> = BTreeMap::new();
+        for pool in &pools {
+            ids_by_platform
+                .entry(pool.platform)
+                .or_default()
+                .push(pool.id);
+        }
+        let mut runtime_by_id = HashMap::new();
+        for (platform, ids) in ids_by_platform {
+            let runtimes = self
+                .load_pool_runtime_snapshots(platform, &ids, &[])
+                .await?;
+            runtime_by_id.extend(ids.into_iter().zip(runtimes));
+        }
         let mut statuses = Vec::with_capacity(pools.len());
-        for (pool, runtime) in pools.into_iter().zip(runtimes) {
+        for pool in pools {
+            let runtime = runtime_by_id
+                .remove(&pool.id)
+                .unwrap_or_else(|| Err(anyhow::anyhow!("missing account coordinator snapshot")));
             let Ok(runtime) = runtime else {
                 statuses.push(AccountStatus {
                     dispatched_total: self.account_dispatched_total(pool.id),
@@ -482,64 +520,80 @@ impl AccountManager {
 
     pub async fn filter_route_models(
         &self,
+        platform: Platform,
         route: &crate::config::routes::RouteConfig,
         endpoint: &str,
         models: Vec<crate::common::contracts::models::CatalogModel>,
     ) -> Vec<crate::common::contracts::models::CatalogModel> {
-        let pools = self.load_static_pool_snapshot().await;
-        filter_models_for_route(route, endpoint, models, &pools)
+        let pools = self.load_static_pool_snapshot_for_platform(platform).await;
+        filter_models_for_route(platform, route, endpoint, models, &pools)
     }
 
     #[cfg(test)]
-    pub async fn has_available_pool(&self, config: &AccountsConfig) -> bool {
-        self.pool_availability_snapshot(&HashSet::new(), config)
+    pub async fn has_available_pool(&self, platform: Platform, config: &AccountsConfig) -> bool {
+        self.pool_availability_snapshot(platform, &HashSet::new(), config)
             .await
             .available_pools
             > 0
     }
 
     #[cfg(test)]
-    pub async fn has_eligible_pool(&self, config: &AccountsConfig) -> bool {
-        self.has_eligible_pool_matching(config, None, None).await
+    pub async fn has_eligible_pool(&self, platform: Platform, config: &AccountsConfig) -> bool {
+        self.has_eligible_pool_matching(platform, config, None, None)
+            .await
     }
 
     #[cfg(test)]
-    pub async fn has_eligible_pool_for_model(&self, config: &AccountsConfig, model: &str) -> bool {
+    pub async fn has_eligible_pool_for_model(
+        &self,
+        platform: Platform,
+        config: &AccountsConfig,
+        model: &str,
+    ) -> bool {
         let model_candidates = normalize_account_support_candidates([model]);
-        self.has_eligible_pool_matching(config, Some(&model_candidates), None)
+        self.has_eligible_pool_matching(platform, config, Some(&model_candidates), None)
             .await
     }
 
     pub async fn has_eligible_pool_for_route_and_model(
         &self,
+        platform: Platform,
         config: &AccountsConfig,
         endpoint: &str,
         model: &str,
     ) -> bool {
         let model_candidates = normalize_account_support_candidates([model]);
-        self.has_eligible_pool_matching(config, Some(&model_candidates), Some(endpoint))
+        self.has_eligible_pool_matching(platform, config, Some(&model_candidates), Some(endpoint))
             .await
     }
 
     pub fn has_cached_eligible_pool_for_route_and_model(
         &self,
+        platform: Platform,
         config: &AccountsConfig,
         endpoint: &str,
         model: &str,
     ) -> bool {
         let model_candidates = normalize_account_support_candidates([model]);
-        self.has_cached_eligible_pool_matching(config, Some(&model_candidates), Some(endpoint))
+        self.has_cached_eligible_pool_matching(
+            platform,
+            config,
+            Some(&model_candidates),
+            Some(endpoint),
+        )
     }
 
     #[cfg(test)]
     pub async fn has_immediately_available_pool_for_model(
         &self,
+        platform: Platform,
         config: &AccountsConfig,
         model: &str,
         max_wait: Duration,
     ) -> bool {
         let model_candidates = normalize_account_support_candidates([model]);
         self.has_immediately_available_pool_matching(
+            platform,
             config,
             Some(&model_candidates),
             None,
@@ -550,6 +604,7 @@ impl AccountManager {
 
     pub async fn has_immediately_available_pool_for_route_and_model(
         &self,
+        platform: Platform,
         config: &AccountsConfig,
         endpoint: &str,
         model: &str,
@@ -557,6 +612,7 @@ impl AccountManager {
     ) -> bool {
         let model_candidates = normalize_account_support_candidates([model]);
         self.has_immediately_available_pool_matching(
+            platform,
             config,
             Some(&model_candidates),
             Some(endpoint),
@@ -568,21 +624,29 @@ impl AccountManager {
     #[cfg(test)]
     pub fn has_cached_immediately_available_pool_for_model(
         &self,
+        platform: Platform,
         config: &AccountsConfig,
         model: &str,
     ) -> bool {
         let model_candidates = normalize_account_support_candidates([model]);
-        self.has_cached_immediately_available_pool_matching(config, Some(&model_candidates), None)
+        self.has_cached_immediately_available_pool_matching(
+            platform,
+            config,
+            Some(&model_candidates),
+            None,
+        )
     }
 
     pub fn has_cached_immediately_available_pool_for_route_and_model(
         &self,
+        platform: Platform,
         config: &AccountsConfig,
         endpoint: &str,
         model: &str,
     ) -> bool {
         let model_candidates = normalize_account_support_candidates([model]);
         self.has_cached_immediately_available_pool_matching(
+            platform,
             config,
             Some(&model_candidates),
             Some(endpoint),
@@ -807,6 +871,7 @@ mod golden_tests;
 pub(crate) mod tests;
 
 fn filter_models_for_route(
+    platform: Platform,
     route: &crate::config::routes::RouteConfig,
     endpoint: &str,
     models: Vec<crate::common::contracts::models::CatalogModel>,
@@ -819,7 +884,8 @@ fn filter_models_for_route(
                 && route.enabled
                 && route.model_rule.allows_model(&model.id)
                 && pools.iter().any(|pool| {
-                    pool.enabled
+                    pool.platform == platform
+                        && pool.enabled
                         && route.account_rule.allows_account(pool.id)
                         && account_eligibility_route_allowed(pool, Some(endpoint))
                         && account_eligibility_matches_supported_models(

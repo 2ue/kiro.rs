@@ -43,6 +43,7 @@ async fn route_models(state: &AppState, endpoint: &str) -> Vec<CatalogModel> {
     };
     manager
         .filter_route_models(
+            state.adapter.platform(),
             route,
             endpoint,
             state
