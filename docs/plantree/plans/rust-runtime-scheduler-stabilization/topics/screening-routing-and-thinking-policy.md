@@ -1,6 +1,6 @@
 # 请求筛查转移、审计与统一思考策略
 
-状态：execute-ready，2026-12-03；继续现有请求筛查与思考输出策略。
+状态：已实现、验证并发布，2026-12-03；main `v0.0.278`、forced `forced-v0.0.289`。
 
 ## 已接受合同
 
@@ -24,3 +24,10 @@
 ## 完整链路补齐
 
 旧`reasoningExtractionGuard`作为内置block命中进入同一筛查记录链，保留其reasoning_extraction_blocked分类、命中短语与有界上下文；不再出现已拦截却在独立页面缺失。配置检测失败也记录block/evaluationFailed。记录页展示失败类别与消息，区分动作与实际处理结果。预览明确返回externalOnly。所有命中拒绝逐条保留，不沿用入口拒绝采样。
+
+
+## 发布落地
+
+main 发布提交 `e5f718f6c29c6f21f677bf2b65b81491d6df1eee`、forced 发布提交 `7da6076fad479eb43b6f73519be4e1ba3ae3b82d` 均通过完整质量与镜像发布。旧 `reasoningExtractionGuard` 已合入统一筛查记录，检测失败和逐次拒绝保留标识及失败原因。两种 TLS 下 main 各3290通过，forced各3457通过，均0失败；PG持久化/分页/汇总、外池专用端到端与本地/MCP发送禁止、新legacy guard测试通过。两镜像双架构和latest、OCI版本/代码SHA及无网二进制版本均核实。
+
+[完整发布证据](../../../../../feature/evidence/screening-thinking-release-20261203/README.md)记录准确任务、digest、失败门修复与实测边界。之前两次Linux栈溢出门不计成功；f1–f5旧288的10次配置调用不作为本轮278/289新功能实测。本轮未部署生产。

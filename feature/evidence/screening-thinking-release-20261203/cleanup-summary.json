@@ -1,0 +1,43 @@
+{
+  "root": "forced/tmp/screening-thinking-forced-20261203",
+  "files": [
+    {
+      "path": "runtime-defaults.json",
+      "bytes": 28161,
+      "sha256": "9188f55dafa6cc5808a786ea0449ab7725bd5f99db948df06c2c4b7d0c9b053d"
+    },
+    {
+      "path": "screening.log",
+      "bytes": 2671,
+      "sha256": "e0e5395f35bcf59b36af958409e3ecc73311f627a2be724b498a53282c27b07c"
+    },
+    {
+      "path": "thinking.log",
+      "bytes": 10713,
+      "sha256": "81cd6e9d92d4f5c615a2c83670d2325a82e6db1af6b1d431140b3ecdb210cf1c"
+    },
+    {
+      "path": "ui-build.log",
+      "bytes": 6334,
+      "sha256": "5551d2d90261da01a45d13b64f0c29e7140100e56050a3b566f52bb92309cf32"
+    },
+    {
+      "path": "ui-preview.log",
+      "bytes": 138,
+      "sha256": "0d2f7309ac2898c52b5492f7daa8fab3d6eb6fbd8314c42003687f1a363a23ce"
+    },
+    {
+      "path": "ui-tests.log",
+      "bytes": 9563,
+      "sha256": "5002bca6a0bb0a9a40dea9a70865bcac95b94943ca12faa18e397989f86d9ebb"
+    }
+  ],
+  "count": 6,
+  "bytes": 57580,
+  "reason": "结果已在正式实现证据与完整CI摘要归档，父agent授权发布收尾清理",
+  "preserved": [
+    "ui/node_modules原symlink",
+    "其他会话文件",
+    "19023实例"
+  ]
+}
