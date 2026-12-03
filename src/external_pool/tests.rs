@@ -22369,7 +22369,12 @@ async fn early_commit_streams_thinking_and_tool_use_after_message_start() {
     let events = parse_downstream_sse(&body);
     assert_single_zeroed_message_start(&events, "msg_thinking");
     assert!(body.contains("let me think"), "{body}");
-    assert_eq!(events[1].0, "content_block_start", "{body}");
+    let first_content_event = events
+        .iter()
+        .skip(1)
+        .find(|(kind, _)| kind != "ping")
+        .map(|(kind, _)| kind.as_str());
+    assert_eq!(first_content_event, Some("content_block_start"), "{body}");
     let record = wait_for_usage_record(&recorder, request_id).await;
     assert_eq!(record.status, UsageRecordStatus::Success);
     postgres.drop_test_schema().await.unwrap();

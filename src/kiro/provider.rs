@@ -13978,8 +13978,8 @@ impl KiroProvider {
             let rctx = RequestContext {
                 credentials: &ctx.credentials,
                 token: &ctx.token,
-                machine_id: &machine_id,
-                config: &config,
+                machine_id,
+                config,
                 region_override: *region_override,
             };
             let mut all_models = Vec::new();
@@ -14005,7 +14005,7 @@ impl KiroProvider {
                     ctx.id,
                     endpoint.name(),
                     rctx.effective_api_region(),
-                    &config,
+                    config,
                     &request,
                 );
                 let request = request
@@ -14038,7 +14038,7 @@ impl KiroProvider {
                     ctx.id,
                     endpoint.name(),
                     rctx.effective_api_region(),
-                    &config,
+                    config,
                     &response,
                     Duration::ZERO,
                 );
@@ -14120,7 +14120,7 @@ impl KiroProvider {
                 next_endpoint = route_candidates[route_index + 1].0.name(),
                 next_region = route_candidates[route_index + 1]
                     .1
-                    .unwrap_or(ctx.credentials.effective_api_region(&config)),
+                    .unwrap_or(ctx.credentials.effective_api_region(config)),
                 "ListAvailableModels route failed; retrying the complete catalog on the next endpoint/Region: {endpoint_failure:?}"
             );
         }
