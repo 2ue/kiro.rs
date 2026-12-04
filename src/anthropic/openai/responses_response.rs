@@ -352,9 +352,8 @@ impl ResponsesStreamTranslator {
             "message_stop" => self.complete(),
             "error" => {
                 let error = &data["error"];
-                self.fail(
-                    error["type"].as_str().unwrap_or("api_error"),
-                    error["message"].as_str().unwrap_or("upstream error"),
+                self.fail_with_details(
+                    super::response::openai_error_with_details(error)["error"].clone(),
                 )
             }
             _ => Vec::new(),
@@ -370,6 +369,10 @@ impl ResponsesStreamTranslator {
 
     /// 以 `response.failed` 结束，带上已经输出的内容。
     pub(super) fn fail(&mut self, error_type: &str, message: &str) -> Vec<String> {
+        self.fail_with_details(openai_error(error_type, message)["error"].clone())
+    }
+
+    fn fail_with_details(&mut self, error: Value) -> Vec<String> {
         if self.finished {
             return Vec::new();
         }
@@ -380,7 +383,7 @@ impl ResponsesStreamTranslator {
             self.snapshot_output(),
             Some(self.usage.to_responses()),
             Value::Null,
-            openai_error(error_type, message)["error"].clone(),
+            error,
         );
         out.push(self.event("response.failed", json!({"response": response})));
         out

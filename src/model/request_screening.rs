@@ -97,6 +97,62 @@ pub struct SessionProtectionConfig {
     pub block_content_filtered_session: bool,
     pub block_cyber_session: bool,
     pub disable_selected_model_account: bool,
+    pub block_model_access_restricted_session: bool,
+    pub disable_model_access_restricted_account: bool,
+    /// Shared by protection and optional fee assessment; upstream error fields only.
+    pub upstream_error_markers: Vec<String>,
+    pub block_matched_error_session: bool,
+    /// Independent of `enabled`: generates an auditable fixed-fee receipt, never fake tokens.
+    pub handling_fee: UpstreamHandlingFeeConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct UpstreamHandlingFeeConfig {
+    pub enabled: bool,
+    pub amount_usd: String,
+}
+
+impl Default for UpstreamHandlingFeeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            amount_usd: "0".into(),
+        }
+    }
+}
+
+impl UpstreamHandlingFeeConfig {
+    /// USD at 1e-8 precision, matching the receiving gateway's monetary ledger.
+    pub fn amount_units(&self) -> Result<u64, String> {
+        let value = self.amount_usd.trim();
+        if value.is_empty() {
+            return Ok(0);
+        }
+        let parts = value.split('.').collect::<Vec<_>>();
+        if parts.len() > 2
+            || parts[0].is_empty()
+            || !parts
+                .iter()
+                .all(|part| part.bytes().all(|c| c.is_ascii_digit()))
+            || parts.get(1).is_some_and(|p| p.len() > 8)
+        {
+            return Err("处理费金额必须是非负美元小数，最多8位小数".into());
+        }
+        let whole = parts[0]
+            .parse::<u64>()
+            .map_err(|_| "处理费金额过大".to_string())?;
+        let fraction = parts.get(1).copied().unwrap_or("");
+        let fractional = format!("{fraction:0<8}").parse::<u64>().unwrap_or(0);
+        let units = whole
+            .checked_mul(100_000_000)
+            .and_then(|v| v.checked_add(fractional))
+            .ok_or_else(|| "处理费金额过大".to_string())?;
+        if units > 100_000_000_000 {
+            return Err("单次处理费最多1000美元".into());
+        }
+        Ok(units)
+    }
 }
 
 impl Default for SessionProtectionConfig {
@@ -106,7 +162,23 @@ impl Default for SessionProtectionConfig {
             block_on_local_rule: true,
             block_content_filtered_session: true,
             block_cyber_session: true,
-            disable_selected_model_account: true,
+            // A conversation refusal does not establish an account suspension.
+            disable_selected_model_account: false,
+            // New actions require an explicit operator choice on existing installs.
+            block_model_access_restricted_session: false,
+            disable_model_access_restricted_account: false,
+            upstream_error_markers: vec![
+                "CONTENT_FILTERED".into(),
+                "CYBER".into(),
+                "The selected model cannot continue this conversation".into(),
+                "Your access to this model is restricted.".into(),
+                "model_access_restricted".into(),
+            ],
+            block_matched_error_session: false,
+            handling_fee: UpstreamHandlingFeeConfig {
+                enabled: false,
+                amount_usd: "0".into(),
+            },
         }
     }
 }
@@ -130,6 +202,20 @@ impl RequestScreeningConfig {
         self.rules.iter().any(|r| r.action != ScreeningAction::Off)
     }
     pub fn validate(&self) -> Result<(), String> {
+        self.session_protection.handling_fee.amount_units()?;
+        if self.session_protection.upstream_error_markers.len() > 64
+            || self
+                .session_protection
+                .upstream_error_markers
+                .iter()
+                .any(|marker| {
+                    marker.trim().is_empty()
+                        || marker.chars().count() > 256
+                        || marker.contains(['\n', '\r'])
+                })
+        {
+            return Err("上游错误标识最多64行，每行1至256个字符".into());
+        }
         if self.rules.len() > 64 {
             return Err("请求筛查最多64条规则".into());
         }

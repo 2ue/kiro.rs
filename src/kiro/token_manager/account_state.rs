@@ -172,6 +172,8 @@ pub(super) enum DisabledReason {
     NoClaudeModels,
     /// Operator policy: a selected-model conversation refusal quarantines this account.
     SelectedModelRefusal,
+    /// Operator quarantine after an explicit upstream model permission restriction.
+    ModelAccessRestricted,
 }
 
 impl DisabledReason {
@@ -188,6 +190,7 @@ impl DisabledReason {
             DisabledReason::AccountLocked => "AccountLocked",
             DisabledReason::NoClaudeModels => "NoClaudeModels",
             DisabledReason::SelectedModelRefusal => "SelectedModelRefusal",
+            DisabledReason::ModelAccessRestricted => "ModelAccessRestricted",
         }
     }
 
@@ -204,6 +207,7 @@ impl DisabledReason {
             "AccountLocked" => Some(DisabledReason::AccountLocked),
             "NoClaudeModels" => Some(DisabledReason::NoClaudeModels),
             "SelectedModelRefusal" => Some(DisabledReason::SelectedModelRefusal),
+            "ModelAccessRestricted" => Some(DisabledReason::ModelAccessRestricted),
             _ => None,
         }
     }
@@ -221,6 +225,7 @@ impl DisabledReason {
             DisabledReason::AccountLocked => "账号锁定",
             DisabledReason::NoClaudeModels => "无可用 Claude 模型",
             DisabledReason::SelectedModelRefusal => "selected-model拒答，按策略禁用",
+            DisabledReason::ModelAccessRestricted => "上游模型访问受限，按策略禁用",
         }
     }
 }
@@ -232,6 +237,7 @@ pub enum CredentialRiskControlReason {
     AccountSuspended,
     AccountLocked,
     SelectedModelRefusal,
+    ModelAccessRestricted,
 }
 
 impl CredentialRiskControlReason {
@@ -244,6 +250,9 @@ impl CredentialRiskControlReason {
             CredentialRiskControlReason::AccountLocked => DisabledReason::AccountLocked,
             CredentialRiskControlReason::SelectedModelRefusal => {
                 DisabledReason::SelectedModelRefusal
+            }
+            CredentialRiskControlReason::ModelAccessRestricted => {
+                DisabledReason::ModelAccessRestricted
             }
         }
     }
@@ -260,6 +269,7 @@ impl CredentialRiskControlReason {
             CredentialRiskControlReason::SelectedModelRefusal => {
                 "selected-model拒答（运营策略禁用）"
             }
+            CredentialRiskControlReason::ModelAccessRestricted => "模型访问受限（运营策略禁用）",
         }
     }
 }
