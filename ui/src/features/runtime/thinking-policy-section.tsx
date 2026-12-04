@@ -16,7 +16,7 @@ function DefaultsFields({ value, onChange }: { value: ThinkingDefaults; onChange
   return <div className="grid gap-3 sm:grid-cols-2">
     <Choice label="推理计算默认值" value={value.computation} options={computationDefaults} onChange={computation => onChange({ ...value, computation: computation as ThinkingDefaults['computation'] })} />
     <Choice label="推理展示默认值" value={value.display} options={displayDefaults} onChange={display => onChange({ ...value, display: display as ThinkingDefaults['display'] })} />
-    <Choice label="固定预算默认值" value={typeof value.budgetTokens === 'number' ? 'custom' : value.budgetTokens} options={{ preserve: '保持原样', official: '协议兼容默认（最低合法预算）', custom: '自定义预算' }} onChange={mode => onChange({ ...value, budgetTokens: mode === 'custom' ? 1024 : mode as 'preserve' | 'official' })} />
+    <Choice label="固定预算默认值" value={typeof value.budgetTokens === 'number' ? 'custom' : value.budgetTokens} options={{ preserve: '保持原样', official: '协议兼容默认', custom: '自定义预算' }} onChange={mode => onChange({ ...value, budgetTokens: mode === 'custom' ? 1024 : mode as 'preserve' | 'official' })} />
     {typeof value.budgetTokens === 'number' && <label className="space-y-1 text-sm">默认预算 tokens<Input aria-label="默认推理预算" type="number" min={1024} max={2147483647} value={value.budgetTokens} onChange={event => onChange({ ...value, budgetTokens: Number(event.target.value) })} /></label>}
   </div>
 }
