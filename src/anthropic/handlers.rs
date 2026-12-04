@@ -7769,34 +7769,14 @@ fn resolve_request_model(
     endpoint: &str,
     payload: &MessagesRequest,
 ) -> Result<ModelResolution, Response> {
-    let tier_models = crate::model::model_support::normalize_supported_models(
-        runtime_config
-            .subscription_model_lists
-            .values()
-            .flat_map(|list| list.models.iter().cloned()),
-    );
-    let mut resolution = state
+    let resolution = state
         .model_capabilities
-        .resolve_model_with_additional_catalog(
+        .resolve_model_with_subscription_catalog(
             &payload.model,
             runtime_config.model_resolution_mode,
             &runtime_config.model_mapping,
-            &tier_models,
+            &runtime_config.subscription_model_lists,
         );
-    if let Some(model) = resolution.upstream_model.as_ref() {
-        let wire_ids = runtime_config
-            .subscription_model_lists
-            .values()
-            .filter_map(|list| {
-                list.metadata
-                    .get(model)
-                    .and_then(|item| item.wire_model_id.as_ref())
-            })
-            .collect::<std::collections::BTreeSet<_>>();
-        if wire_ids.len() == 1 && state.model_capabilities.wire_model_id_for(model).is_none() {
-            resolution.wire_model_id = wire_ids.into_iter().next().cloned();
-        }
-    }
     if resolution.source == ModelResolutionSource::Unsupported {
         return Err(envelope::error_response(
             StatusCode::BAD_REQUEST,

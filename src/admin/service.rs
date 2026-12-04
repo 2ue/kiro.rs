@@ -3607,11 +3607,14 @@ impl AdminService {
         }
 
         let runtime_config = self.token_manager.runtime_config();
-        let model_resolution = self.model_capabilities.resolve_model_with_mapping(
-            model,
-            runtime_config.model_resolution_mode,
-            &runtime_config.model_mapping,
-        );
+        let model_resolution = self
+            .model_capabilities
+            .resolve_model_with_subscription_catalog(
+                model,
+                runtime_config.model_resolution_mode,
+                &runtime_config.model_mapping,
+                &runtime_config.subscription_model_lists,
+            );
         if model_resolution.source == ModelResolutionSource::Unsupported {
             return Err(AdminServiceError::InvalidCredential(format!(
                 "不支持的测试模型: {}",
