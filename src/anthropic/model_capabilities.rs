@@ -721,6 +721,40 @@ impl ModelCapabilitiesCatalog {
         self.resolve_model_with_additional_catalog(requested_model, mode, model_mapping, &[])
     }
 
+    pub fn resolve_model_with_subscription_catalog(
+        &self,
+        requested_model: &str,
+        mode: ModelResolutionMode,
+        model_mapping: &ModelMappingConfig,
+        tier_lists: &crate::model::config::SubscriptionModelLists,
+    ) -> ModelResolution {
+        let tier_models = crate::model::model_support::normalize_supported_models(
+            tier_lists
+                .values()
+                .flat_map(|list| list.models.iter().cloned()),
+        );
+        let mut resolution = self.resolve_model_with_additional_catalog(
+            requested_model,
+            mode,
+            model_mapping,
+            &tier_models,
+        );
+        if let Some(model) = resolution.upstream_model.as_ref() {
+            let wire_ids = tier_lists
+                .values()
+                .filter_map(|list| {
+                    list.metadata
+                        .get(model)
+                        .and_then(|item| item.wire_model_id.as_ref())
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            if wire_ids.len() == 1 && self.wire_model_id_for(model).is_none() {
+                resolution.wire_model_id = wire_ids.into_iter().next().cloned();
+            }
+        }
+        resolution
+    }
+
     pub fn resolve_model_with_additional_catalog(
         &self,
         requested_model: &str,
@@ -2037,6 +2071,68 @@ const UNKNOWN_MODEL_CREATED_AT: i64 = 1_735_689_600;
 mod tests {
     use super::*;
     use crate::kiro::model::available_models::{KiroAvailableModel, KiroModelTokenLimits};
+
+    #[test]
+    fn model_identity_subscription_catalog_resolves_admin_targets_with_exact_wire() {
+        use crate::model::config::{SubscriptionModelList, SubscriptionModelMetadata};
+
+        let catalog = ModelCapabilitiesCatalog::new();
+        let mut tiers = crate::model::config::SubscriptionModelLists::from([(
+            "free".to_string(),
+            SubscriptionModelList {
+                models: vec!["custom-tier-model".to_string(), "minimax-m2.5".to_string()],
+                metadata: BTreeMap::from([(
+                    "custom-tier-model".to_string(),
+                    SubscriptionModelMetadata {
+                        wire_model_id: Some("wire/tier.model.v1".to_string()),
+                        ..Default::default()
+                    },
+                )]),
+                ..Default::default()
+            },
+        )]);
+        let resolve = |model: &str, lists: &crate::model::config::SubscriptionModelLists| {
+            catalog.resolve_model_with_subscription_catalog(
+                model,
+                ModelResolutionMode::ExactOnly,
+                &ModelMappingConfig::default(),
+                lists,
+            )
+        };
+        let resolved = resolve("custom-tier-model", &tiers);
+        assert_eq!(
+            resolved.upstream_model.as_deref(),
+            Some("custom-tier-model")
+        );
+        assert_eq!(
+            resolved.wire_model_id.as_deref(),
+            Some("wire/tier.model.v1")
+        );
+        assert_eq!(
+            resolve("minimax-m2.5", &tiers).upstream_model.as_deref(),
+            Some("minimax-m2.5")
+        );
+        assert_eq!(
+            resolve("minimax-m2-5", &tiers).source,
+            ModelResolutionSource::Unsupported
+        );
+
+        catalog.sync_from_kiro_models(vec![KiroAvailableModel {
+            model_id: "custom-tier-model".to_string(),
+            ..Default::default()
+        }]);
+        assert_eq!(
+            resolve("custom-tier-model", &tiers)
+                .wire_model_id
+                .as_deref(),
+            Some("custom-tier-model")
+        );
+        tiers.clear();
+        assert_eq!(
+            resolve("minimax-m2.5", &tiers).source,
+            ModelResolutionSource::Unsupported
+        );
+    }
 
     #[test]
     fn model_identity_catalog_preserves_wire_and_tier_only_resolution() {
