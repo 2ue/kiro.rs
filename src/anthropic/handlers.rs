@@ -9112,6 +9112,7 @@ async fn post_messages_inner(
         }
     };
     let runtime_config = request_runtime_config(&state, &provider);
+    let thinking_intent = super::thinking_policy::ThinkingIntent::capture(&payload);
     let request_body_bytes = raw_body.len().max(effective_raw_body.len());
     record_external_pool_wire_debug_handler_ingress(
         &runtime_config.external_pools,
@@ -9180,6 +9181,7 @@ async fn post_messages_inner(
                 &external_injections,
                 &mut external_payload,
             );
+            thinking_intent.restore(&mut external_payload);
             external.refresh_payload(&external_payload);
             let request_id = envelope::request_id();
             let direct_model_resolution = Some(external_request_model_resolution(&payload.model));
@@ -9257,13 +9259,12 @@ async fn post_messages_inner(
             &external_injections,
             &mut external_payload,
         );
+        thinking_intent.restore(&mut external_payload);
         external.refresh_payload(&external_payload);
     }
     super::prompt_injection::apply_to_messages_request(&local_injections, &mut payload);
-    let client_model = forced_target
-        .as_ref()
-        .map(|forced| forced.display_model.clone())
-        .unwrap_or_else(|| payload.model.clone());
+    thinking_intent.restore(&mut payload);
+    let client_model = thinking_intent.model().to_string();
     if let Err(message) = super::thinking_policy::apply_parsed_for_model(
         &mut payload,
         &runtime_config.thinking_policy,

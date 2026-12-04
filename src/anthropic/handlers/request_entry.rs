@@ -299,8 +299,32 @@ pub(super) async fn handle_messages_endpoint(
             return response;
         }
     }
+    let thinking_policy_input = raw_body.clone();
     let mut requires_normalized_body = false;
-    let compat = runtime_config.local_request_compat;
+    let runtime_config = {
+        let mut config = runtime_config.as_ref().clone();
+        if let Some(forced) = config.forced_model_mapping_for(&endpoint).cloned() {
+            config.thinking_policy = config.thinking_policy.with_legacy_forced_defaults(&forced);
+        }
+        Arc::new(config)
+    };
+    let mut compat = runtime_config.local_request_compat;
+    let policy_model = raw_probe.model.clone().unwrap_or_default();
+    if runtime_config
+        .thinking_policy
+        .preserves_computation(&endpoint, &policy_model)
+    {
+        compat.thinking_type_aliases = false;
+        compat.drop_effort_none = false;
+        compat.normalize_effort_case = false;
+        compat.drop_unknown_effort = false;
+    }
+    if runtime_config
+        .thinking_policy
+        .preserves_budget(&endpoint, &policy_model)
+    {
+        compat.repair_thinking_budget = false;
+    }
     match normalize_raw_client_reasoning_aliases_with_switches(&raw_body, &raw_probe, &compat) {
         Ok(Some(rewrite)) => {
             let (effort_action, original_effort) = match &rewrite.effort {
@@ -355,7 +379,41 @@ pub(super) async fn handle_messages_endpoint(
                 .and_then(|resolved| state.model_capabilities.max_output_tokens_for(resolved))
                 .or_else(|| state.model_capabilities.max_output_tokens_for(model))
         });
-    let budget_repair = if compat.repair_thinking_budget {
+    let (thinking_defaults, thinking_overrides) = runtime_config
+        .thinking_policy
+        .effective(&endpoint, &policy_model);
+    if thinking_overrides.mode != crate::model::thinking_policy::ThinkingMode::FollowUser {
+        match super::super::thinking_policy::apply_raw(
+            &raw_body,
+            &runtime_config.thinking_policy,
+            &endpoint,
+            &policy_model,
+        ) {
+            Ok(Some(body)) => {
+                raw_body = body;
+                raw_probe = probe_raw_messages_body(&raw_body);
+                requires_normalized_body = true;
+            }
+            Ok(None) => {}
+            Err(message) => {
+                let request_id = envelope::request_id();
+                let error = EntryRequestError::invalid(message, "thinking_policy_invalid");
+                record_entry_request_error(
+                    attribution.as_ref(),
+                    &endpoint,
+                    &request_id,
+                    &error,
+                    Some(&raw_probe),
+                );
+                return error.to_response(&request_id);
+            }
+        }
+    }
+    let configured_budget = matches!(
+        thinking_defaults.budget_tokens,
+        crate::model::thinking_policy::ThinkingBudgetDefault::Tokens(_)
+    );
+    let budget_repair = if compat.repair_thinking_budget && !configured_budget {
         normalize_raw_reasoning_protocol_with_probe_and_limit(
             &raw_body,
             &raw_probe,
@@ -397,6 +455,40 @@ pub(super) async fn handle_messages_endpoint(
         }
     }
 
+    match super::super::thinking_policy::apply_raw(
+        &raw_body,
+        &runtime_config.thinking_policy,
+        &endpoint,
+        raw_probe.model.as_deref().unwrap_or(""),
+    ) {
+        Ok(Some(body)) => {
+            raw_body = body;
+            raw_probe = probe_raw_messages_body(&raw_body);
+            requires_normalized_body = true;
+        }
+        Ok(None) => {}
+        Err(message) => {
+            let id = envelope::request_id();
+            let error = EntryRequestError::invalid(message, "thinking_policy_invalid");
+            record_entry_request_error(
+                attribution.as_ref(),
+                &endpoint,
+                &id,
+                &error,
+                Some(&raw_probe),
+            );
+            return error.to_response(&id);
+        }
+    }
+    inference_attempt_budget.set_thinking_policy_metadata(
+        super::super::thinking_policy::diagnostics(
+            &runtime_config.thinking_policy,
+            &endpoint,
+            raw_probe.model.as_deref().unwrap_or(""),
+            &thinking_policy_input,
+            &raw_body,
+        ),
+    );
     // Raw external routes preserve the request after missing-max-token and
     // recoverable-thinking normalization. Requests that needed any rewrite
     // bypass raw passthrough so all routes use the same parsed body.
@@ -427,31 +519,6 @@ pub(super) async fn handle_messages_endpoint(
         return error.to_response(&request_id);
     }
 
-    match super::super::thinking_policy::apply_raw(
-        &raw_body,
-        &runtime_config.thinking_policy,
-        &endpoint,
-        raw_probe.model.as_deref().unwrap_or(""),
-    ) {
-        Ok(Some(body)) => {
-            raw_body = body;
-            raw_probe = probe_raw_messages_body(&raw_body);
-            requires_normalized_body = true;
-        }
-        Ok(None) => {}
-        Err(message) => {
-            let id = envelope::request_id();
-            let error = EntryRequestError::invalid(message, "thinking_policy_invalid");
-            record_entry_request_error(
-                attribution.as_ref(),
-                &endpoint,
-                &id,
-                &error,
-                Some(&raw_probe),
-            );
-            return error.to_response(&id);
-        }
-    }
     let effective_raw_body = raw_body.clone();
 
     let raw_history_sanitization =
