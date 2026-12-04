@@ -174,11 +174,18 @@ fn build_normalized_request_base(
     if normalize_thinking {
         super::normalize_external_pool_thinking_value(&mut value);
     }
-    if route.inference_attempt_budget.has_thinking_policy_metadata() {
-        let thinking = crate::anthropic::request_facts::raw_thinking_value(&route.effective_raw_body)
-            .map_err(PayloadGuardError::Serialize)?;
-        if let Some(thinking) = thinking { value["thinking"] = thinking; }
-        else if let Some(object) = value.as_object_mut() { object.remove("thinking"); }
+    if route
+        .inference_attempt_budget
+        .has_thinking_policy_metadata()
+    {
+        let thinking =
+            crate::anthropic::request_facts::raw_thinking_value(&route.effective_raw_body)
+                .map_err(PayloadGuardError::Serialize)?;
+        if let Some(thinking) = thinking {
+            value["thinking"] = thinking;
+        } else if let Some(object) = value.as_object_mut() {
+            object.remove("thinking");
+        }
     }
     let normalized_image_media_types =
         crate::anthropic::body_processing::normalize_base64_image_media_types_in_request_value(

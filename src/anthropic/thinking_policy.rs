@@ -10,11 +10,33 @@ use std::collections::BTreeMap;
 
 fn official_computation(model: &str) -> Option<bool> {
     let (base, suffix) = super::model_capabilities::strip_model_compat_suffixes(model);
-    if suffix { return Some(true); }
+    if suffix {
+        return Some(true);
+    }
     let name = base.replace('.', "-");
     let belongs = |family: &str| name == family || name.starts_with(&format!("{family}-"));
-    if ["claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-mythos-5"].iter().any(|family| belongs(family)) { return Some(true); }
-    if ["claude-opus-4", "claude-sonnet-4", "claude-haiku-4", "claude-3"].iter().any(|family| belongs(family)) { return Some(false); }
+    if [
+        "claude-opus-5",
+        "claude-sonnet-5",
+        "claude-fable-5",
+        "claude-mythos-5",
+    ]
+    .iter()
+    .any(|family| belongs(family))
+    {
+        return Some(true);
+    }
+    if [
+        "claude-opus-4",
+        "claude-sonnet-4",
+        "claude-haiku-4",
+        "claude-3",
+    ]
+    .iter()
+    .any(|family| belongs(family))
+    {
+        return Some(false);
+    }
     None
 }
 
@@ -153,7 +175,9 @@ pub(crate) fn apply_raw(
     }
     let (defaults, overrides) = config.effective(route, model);
     let fields_probe = super::request_facts::probe_raw_messages_body(&Bytes::copy_from_slice(body));
-    if let Some(error) = fields_probe.scan_error() { return Err(error.to_string()); }
+    if let Some(error) = fields_probe.scan_error() {
+        return Err(error.to_string());
+    }
     let mut fields: BTreeMap<String, Box<RawValue>> =
         serde_json::from_slice(body).map_err(|e| e.to_string())?;
     let mut thinking = fields
@@ -347,7 +371,10 @@ impl ThinkingIntent {
     pub(crate) fn restore(&self, payload: &mut MessagesRequest) {
         payload.thinking = self.thinking.clone();
         if self.effort.is_some() || payload.output_config.is_some() {
-            payload.output_config.get_or_insert_with(Default::default).effort = self.effort.clone();
+            payload
+                .output_config
+                .get_or_insert_with(Default::default)
+                .effort = self.effort.clone();
         }
     }
     pub(crate) fn model(&self) -> &str {
@@ -554,7 +581,10 @@ mod tests {
         let intent = ThinkingIntent::capture(&request);
         request.output_config = None;
         intent.restore(&mut request);
-        assert_eq!(request.output_config.unwrap().effort.as_deref(), Some("medium"));
+        assert_eq!(
+            request.output_config.unwrap().effort.as_deref(),
+            Some("medium")
+        );
     }
 
     #[test]
