@@ -16091,7 +16091,12 @@ fn known_models_move_to_usable_same_family_catalog_and_unknown_models_stay_for_f
             );
             assert_eq!(result.source, ModelResolutionSource::FamilyNormalized);
             assert_eq!(result.requested_model, normalize_model_id(requested));
-            assert!(result.note.unwrap().contains(normalize_model_id(upstream).as_str()));
+            assert!(
+                result
+                    .note
+                    .unwrap()
+                    .contains(normalize_model_id(upstream).as_str())
+            );
         }
 
         // Completely unknown models are left for the upstream (and the 404 mapping).
