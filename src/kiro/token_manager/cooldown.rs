@@ -4,7 +4,7 @@ use super::account_state::{CredentialEntry, CredentialModelCooldown};
 use super::admin_snapshot::CredentialCooldownSnapshot;
 
 pub(super) fn model_state_key(model: &str) -> String {
-    model.trim().to_ascii_lowercase()
+    crate::model::model_identity::canonical_model_id(model)
 }
 
 pub(super) fn entry_global_cooldown_remaining(
@@ -85,7 +85,7 @@ pub(super) fn entry_cooldown_snapshots(
     for cooldown in model_cooldowns {
         if let Some(remaining) = cooldown.until.checked_duration_since(now) {
             cooldowns.push(CredentialCooldownSnapshot {
-                model: Some(cooldown.model.clone()),
+                model: Some(model_state_key(&cooldown.model)),
                 global: false,
                 remaining_secs: remaining.as_secs().saturating_add(1),
                 reason: cooldown.reason.clone(),

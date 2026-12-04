@@ -3624,7 +3624,10 @@ impl AdminService {
 
         let conversation_id = uuid::Uuid::new_v4().to_string();
         let agent_continuation_id = uuid::Uuid::new_v4().to_string();
-        let user_input = UserInputMessage::new(prompt, &model_id).with_origin("AI_EDITOR");
+        let wire_model_id = model_resolution
+            .wire_model_id
+            .unwrap_or_else(|| crate::model::model_identity::legacy_kiro_wire_model_id(&model_id));
+        let user_input = UserInputMessage::new(prompt, &wire_model_id).with_origin("AI_EDITOR");
         let conversation_state = ConversationState::new(conversation_id)
             .with_agent_continuation_id(agent_continuation_id)
             .with_agent_task_type("vibe")
@@ -3640,7 +3643,7 @@ impl AdminService {
         let request_body = serde_json::to_string(&kiro_request)
             .map_err(|e| AdminServiceError::InternalError(format!("序列化测试请求失败: {}", e)))?;
         Ok((
-            model.to_string(),
+            normalize_model_id(model),
             model_id,
             prompt.to_string(),
             request_body,
