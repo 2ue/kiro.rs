@@ -1,0 +1,10 @@
+{
+  "differences": [
+    {
+      "path": "/routeScenarios/0/id",
+      "kind": "missing",
+      "left": false,
+      "right": true
+    }
+  ]
+}

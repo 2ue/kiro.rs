@@ -1,0 +1,6 @@
+{
+  "binary": "/tmp/platform-refactor-g1-candidate/claude-pool",
+  "sha256": "acdbf5cc54437980a204bf49cd2aeb74858c4a9c3579c005cd4edb19dae10205",
+  "source_freeze": "/tmp/platform-refactor-g1-s2-source-hashes.json",
+  "source_files": 272
+}

@@ -1,0 +1,16 @@
+{
+  "base": "693be254",
+  "renamed_stage_contract_tests": {
+    "legacy_config_package_defaults_account_platform_without_changing_format_version": "legacy_config_package_defaults_account_platform_and_exports_version_two",
+    "account_requests_ignore_platform_in_the_first_phase": "account_requests_apply_platform_defaults_and_reject_invalid_platforms"
+  },
+  "changed_old_assertions_review": {
+    "parse_litellm_prices_uses_capability_models_without_static_whitelist": "ModelPricing expected only adds four None tier fields; all old prices and equality remain.",
+    "account_platform_decode_rejects_unknown_or_noncanonical_values": "G1 accepts Gemini; rejects unsupported/uppercase/blank values; old Claude canonical assertion remains."
+  },
+  "old_tests_remaining_1406_matched": true,
+  "missing_unexplained": [],
+  "ignored_or_attributes_changed": false,
+  "golden_snapshot_bytes_unchanged": true,
+  "notes": "Stage changes reviewed against G1 requirements; no usage algorithm or golden assertions waived."
+}

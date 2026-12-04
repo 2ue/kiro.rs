@@ -1117,6 +1117,7 @@ async fn update_account_keeps_real_proxy_credentials_when_form_submits_masked_ur
 
     let err = service
         .create_account(CreateAccountRequest {
+            platform: crate::common::contracts::platform::Platform::Claude,
             proxy_url: Some("http://***:***@127.0.0.1:18080/".into()),
             ..create.clone()
         })
@@ -1278,6 +1279,7 @@ async fn admin_audit_records_failed_changes_auth_failures_capture_and_export() {
 
     // 失败变更：每一条都应落 success=false 的审计。
     let create = CreateAccountRequest {
+        platform: crate::common::contracts::platform::Platform::Claude,
         tags: Vec::new(),
         proxy_url: None,
         cost_multiplier: 1.0,
@@ -1312,6 +1314,7 @@ async fn admin_audit_records_failed_changes_auth_failures_capture_and_export() {
     assert!(err.to_string().contains("账号密钥不能为空"), "{err}");
     let err = service
         .create_account(CreateAccountRequest {
+            platform: crate::common::contracts::platform::Platform::Claude,
             api_key: "sk-valid-key".into(),
             max_concurrent_requests: 0,
             ..create.clone()
@@ -1320,6 +1323,7 @@ async fn admin_audit_records_failed_changes_auth_failures_capture_and_export() {
     assert!(err.to_string().contains("maxConcurrentRequests"), "{err}");
     let err = service
         .create_account(CreateAccountRequest {
+            platform: crate::common::contracts::platform::Platform::Claude,
             api_key: "sk-valid-key".into(),
             proxy_url: Some("ftp://bad".into()),
             ..create.clone()
@@ -1399,6 +1403,7 @@ async fn admin_audit_records_failed_changes_auth_failures_capture_and_export() {
     // 成功路径：创建账号 → 提升模型 → 删除，promote 要有审计。
     let created = service
         .create_account(CreateAccountRequest {
+            platform: crate::common::contracts::platform::Platform::Claude,
             api_key: "sk-valid-key".into(),
             supported_models: vec!["claude-sonnet-4-5".into()],
             ..create
@@ -1560,4 +1565,17 @@ async fn admin_audit_records_failed_changes_auth_failures_capture_and_export() {
     assert_eq!(auth.detail["path"], json!("/accounts"));
     assert_eq!(auth.object_type, "admin_auth");
     assert!(!auth.detail.to_string().contains("wrong-key"));
+}
+
+#[test]
+fn account_discovery_request_preserves_explicit_platform() {
+    let request: DiscoverAccountSupportedModelsRequest =
+        serde_json::from_value(serde_json::json!({"platform":"gemini"})).unwrap();
+    assert_eq!(request.platform, Some(crate::platform::Platform::Gemini));
+    assert!(
+        serde_json::from_value::<DiscoverAccountSupportedModelsRequest>(
+            serde_json::json!({"platform":"unsupported"})
+        )
+        .is_err()
+    );
 }

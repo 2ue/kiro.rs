@@ -189,6 +189,12 @@ impl PostgresStore {
         request: CreateAccountRequest,
         mask_secrets: bool,
     ) -> anyhow::Result<Account> {
+        crate::accounts::platform_rules::validate(
+            request.platform,
+            request.auth_type,
+            request.header_profile,
+            request.append_beta_query,
+        )?;
         validate_account_input(
             &request.name,
             &request.base_url,
@@ -202,7 +208,10 @@ impl PostgresStore {
         let model_mapping_rules =
             normalize_account_model_mapping_rules(request.model_mapping_rules);
         let model_mapping_rules_value = serde_json::to_value(&model_mapping_rules)?;
-        let supported_models = normalize_supported_models(request.supported_models);
+        let supported_models = crate::models::support::normalize_supported_models_for_platform(
+            request.platform,
+            request.supported_models,
+        );
         let supported_models_value = serde_json::to_value(&supported_models)?;
         validate_account_route_rules(&request.route_rules)?;
         let route_rules = normalize_route_rules(&request.route_rules);
@@ -265,7 +274,7 @@ impl PostgresStore {
         .bind(serde_json::to_value(&request.overrides)?)
         .bind(request.raw_usage_source.as_str())
         .bind(request.model_filter_mode.as_str())
-        .bind(Platform::Claude.as_str())
+        .bind(request.platform.as_str())
         .fetch_one(&self.pool)
         .await?;
         account_from_row(row, mask_secrets)
@@ -299,6 +308,12 @@ impl PostgresStore {
         let Some(current) = self.get_account(id, false).await? else {
             return Ok(None);
         };
+        anyhow::ensure!(
+            request
+                .platform
+                .is_none_or(|platform| platform == current.platform),
+            "账号平台创建后不可修改"
+        );
         let name = request.name.unwrap_or(current.name).trim().to_string();
         let base_url = request
             .base_url
@@ -358,7 +373,12 @@ impl PostgresStore {
         let model_mapping_rules_value = serde_json::to_value(&model_mapping_rules)?;
         let supported_models = request
             .supported_models
-            .map(normalize_supported_models)
+            .map(|models| {
+                crate::models::support::normalize_supported_models_for_platform(
+                    current.platform,
+                    models,
+                )
+            })
             .unwrap_or(current.supported_models);
         let supported_models_value = serde_json::to_value(&supported_models)?;
         let route_mode = request.route_mode.unwrap_or(current.route_mode);
@@ -383,6 +403,12 @@ impl PostgresStore {
             proxy_url.as_deref(),
             cost_multiplier,
             &overrides,
+        )?;
+        crate::accounts::platform_rules::validate(
+            current.platform,
+            auth_type,
+            header_profile,
+            append_beta_query,
         )?;
         validate_account_input(&name, &base_url, max_concurrent_requests)?;
         let row = sqlx::query(
@@ -731,7 +757,14 @@ pub(super) fn account_eligibility_from_row(row: &PgRow) -> anyhow::Result<Accoun
     let header_profile: String = row.try_get("header_profile")?;
     AccountHeaderProfile::parse_known(&header_profile)
         .ok_or_else(|| anyhow::anyhow!("header_profile 值无效"))?;
-    row.try_get::<bool, _>("append_beta_query")?;
+    crate::accounts::platform_rules::validate(
+        platform,
+        AccountAuthType::parse_known(&auth_type)
+            .ok_or_else(|| anyhow::anyhow!("auth_type 值无效"))?,
+        AccountHeaderProfile::parse_known(&header_profile)
+            .ok_or_else(|| anyhow::anyhow!("header_profile 值无效"))?,
+        row.try_get::<bool, _>("append_beta_query")?,
+    )?;
     let header_overrides_value: serde_json::Value = row
         .try_get("header_overrides")
         .map_err(|_| anyhow::anyhow!("header_overrides 字段类型无效"))?;
@@ -795,10 +828,7 @@ pub(super) fn account_eligibility_from_row(row: &PgRow) -> anyhow::Result<Accoun
 }
 
 fn decode_account_platform(value: &str) -> anyhow::Result<Platform> {
-    match value {
-        "claude" => Ok(Platform::Claude),
-        _ => anyhow::bail!("platform 值无效"),
-    }
+    Platform::parse(value).ok_or_else(|| anyhow::anyhow!("platform 值无效"))
 }
 
 pub(super) fn decode_account_route_rules(
@@ -928,16 +958,19 @@ pub(super) fn account_from_row_with_policy(
         row.try_get("supported_models")
             .unwrap_or_else(|_| serde_json::Value::Array(Vec::new()))
     };
-    let supported_models = normalize_supported_models(if strict_dispatch {
-        let models = serde_json::from_value::<Vec<String>>(supported_models_value)
-            .map_err(|_| anyhow::anyhow!("supported_models 必须是字符串数组"))?;
-        if models.iter().any(|model| model.trim().is_empty()) {
-            anyhow::bail!("supported_models 不能包含空模型名");
-        }
-        models
-    } else {
-        serde_json::from_value::<Vec<String>>(supported_models_value).unwrap_or_default()
-    });
+    let supported_models = crate::models::support::normalize_supported_models_for_platform(
+        platform,
+        if strict_dispatch {
+            let models = serde_json::from_value::<Vec<String>>(supported_models_value)
+                .map_err(|_| anyhow::anyhow!("supported_models 必须是字符串数组"))?;
+            if models.iter().any(|model| model.trim().is_empty()) {
+                anyhow::bail!("supported_models 不能包含空模型名");
+            }
+            models
+        } else {
+            serde_json::from_value::<Vec<String>>(supported_models_value).unwrap_or_default()
+        },
+    );
 
     let auth_type = if strict_dispatch {
         AccountAuthType::parse_known(&auth_type)
@@ -1033,6 +1066,12 @@ pub(super) fn account_from_row_with_policy(
     let cost_multiplier: f64 = row.try_get("cost_multiplier")?;
     let overrides = serde_json::from_value(row.try_get("overrides")?)?;
     if strict_dispatch {
+        crate::accounts::platform_rules::validate(
+            platform,
+            auth_type,
+            header_profile,
+            append_beta_query,
+        )?;
         crate::accounts::validate_account_fields(
             proxy_url.as_deref(),
             cost_multiplier,
@@ -1147,7 +1186,8 @@ mod platform_tests {
     #[test]
     fn account_platform_decode_rejects_unknown_or_noncanonical_values() {
         assert_eq!(decode_account_platform("claude").unwrap(), Platform::Claude);
-        for invalid in ["", "gemini", "openai", "Claude", " claude", "claude "] {
+        assert_eq!(decode_account_platform("gemini").unwrap(), Platform::Gemini);
+        for invalid in ["", "openai", "Claude", " claude", "claude "] {
             assert!(decode_account_platform(invalid).is_err(), "{invalid:?}");
         }
     }
@@ -1179,32 +1219,43 @@ mod platform_tests {
             "claude"
         );
         let mut unknown = serde_json::to_value(account).unwrap();
-        unknown["platform"] = serde_json::json!("gemini");
+        unknown["platform"] = serde_json::json!("openai");
         assert!(serde_json::from_value::<Account>(unknown).is_err());
     }
 
     #[test]
-    fn account_requests_ignore_platform_in_the_first_phase() {
-        for ignored in [
-            serde_json::json!("gemini"),
-            serde_json::Value::Null,
-            serde_json::json!({"x": 1}),
+    fn account_requests_apply_platform_defaults_and_reject_invalid_platforms() {
+        for (platform, expected_auth) in [
+            ("claude", AccountAuthType::Bearer),
+            ("gemini", AccountAuthType::XGoogApiKey),
         ] {
-            let create: CreateAccountRequest = serde_json::from_value(serde_json::json!({
-                "name": "platform-ignored",
-                "baseUrl": "https://example.com",
-                "apiKey": "test-key",
-                "platform": ignored.clone()
-            }))
+            let value = serde_json::json!({"name":"platform-aware", "baseUrl":"https://example.com", "apiKey":"test-key", "platform":platform});
+            let create: CreateAccountRequest = serde_json::from_value(value.clone()).unwrap();
+            assert_eq!(create.name, "platform-aware");
+            assert_eq!(create.auth_type, expected_auth);
+            assert_eq!(create.platform.as_str(), platform);
+            let mut explicit = value;
+            explicit["authType"] = serde_json::json!("bearer");
+            assert_eq!(
+                serde_json::from_value::<CreateAccountRequest>(explicit)
+                    .unwrap()
+                    .auth_type,
+                AccountAuthType::Bearer
+            );
+            let update: UpdateAccountRequest = serde_json::from_value(
+                serde_json::json!({"name":"platform-update","platform":platform}),
+            )
             .unwrap();
-            assert_eq!(create.name, "platform-ignored");
-            assert_eq!(create.auth_type, AccountAuthType::Bearer);
-            let update: UpdateAccountRequest = serde_json::from_value(serde_json::json!({
-                "name": "platform-ignored-update",
-                "platform": ignored
-            }))
-            .unwrap();
-            assert_eq!(update.name.as_deref(), Some("platform-ignored-update"));
+            assert_eq!(update.name.as_deref(), Some("platform-update"));
+            assert_eq!(update.platform.unwrap().as_str(), platform);
+        }
+        assert!(serde_json::from_value::<CreateAccountRequest>(serde_json::json!({"name":"bad-auth","baseUrl":"https://example.com","apiKey":"test-key","authType":null})).is_err());
+        for invalid in [
+            serde_json::json!("openai"),
+            serde_json::Value::Null,
+            serde_json::json!({"x":1}),
+        ] {
+            assert!(serde_json::from_value::<CreateAccountRequest>(serde_json::json!({"name":"bad","baseUrl":"https://example.com","apiKey":"test-key","platform":invalid})).is_err());
         }
     }
 }

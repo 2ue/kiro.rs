@@ -654,6 +654,7 @@ fn static_model_capabilities() -> Vec<ModelCapabilityItem> {
     static_anthropic_models()
         .into_iter()
         .map(|model| ModelCapabilityItem {
+            platform: crate::common::contracts::platform::Platform::Claude,
             listed: true,
             model: model.id,
             display_name: model.display_name,

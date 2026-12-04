@@ -549,6 +549,10 @@ mod tests {
 
     fn sonnet_pricing() -> ModelPricing {
         ModelPricing {
+            tier_threshold_tokens: None,
+            input_cost_per_token_above_threshold: None,
+            output_cost_per_token_above_threshold: None,
+            cache_read_input_token_cost_above_threshold: None,
             input_cost_per_token: 0.000003,
             output_cost_per_token: 0.000015,
             cache_creation_input_token_cost: 0.00000375,
@@ -830,6 +834,10 @@ mod tests {
         // 现网 22:32 的超长上下文请求：原始输入 96.9 万，无可复用前缀，
         // 写入被最终上限（50 万减抖动）截断后计费只有原始的 0.61 倍。
         let opus = ModelPricing {
+            tier_threshold_tokens: None,
+            input_cost_per_token_above_threshold: None,
+            output_cost_per_token_above_threshold: None,
+            cache_read_input_token_cost_above_threshold: None,
             input_cost_per_token: 0.000005,
             output_cost_per_token: 0.000025,
             cache_creation_input_token_cost: 0.00000625,
@@ -867,6 +875,10 @@ mod tests {
         // 同一个超长上下文请求，关闭"计费差额补入输入"：写入照常补到上限，
         // 剩余差额不再记入 input，计费低于下限。
         let opus = ModelPricing {
+            tier_threshold_tokens: None,
+            input_cost_per_token_above_threshold: None,
+            output_cost_per_token_above_threshold: None,
+            cache_read_input_token_cost_above_threshold: None,
             input_cost_per_token: 0.000005,
             output_cost_per_token: 0.000025,
             cache_creation_input_token_cost: 0.00000625,
@@ -980,6 +992,10 @@ mod tests {
 
     fn opus_pricing() -> ModelPricing {
         ModelPricing {
+            tier_threshold_tokens: None,
+            input_cost_per_token_above_threshold: None,
+            output_cost_per_token_above_threshold: None,
+            cache_read_input_token_cost_above_threshold: None,
             input_cost_per_token: 0.000005,
             output_cost_per_token: 0.000025,
             cache_creation_input_token_cost: 0.00000625,

@@ -312,6 +312,15 @@ pub(super) async fn services(
         Ok(None) => {}
         Err(err) => tracing::warn!("从 PgSQL 加载模型价格状态失败，使用内置价格继续: {}", err),
     }
+    match postgres_store
+        .load_pricing_status_for_platform(crate::platform::Platform::Gemini)
+        .await
+    {
+        Ok(Some(status)) => pricing_catalog
+            .load_persisted_status_for_platform(crate::platform::Platform::Gemini, status),
+        Ok(None) => {}
+        Err(err) => tracing::warn!("从PgSQL加载Gemini模型价格失败: {}", err),
+    }
     let model_capabilities = Arc::new(crate::models::catalog::ModelCapabilitiesCatalog::new());
     match postgres_store.load_model_capabilities_status().await {
         Ok(Some(status)) => {
@@ -365,6 +374,15 @@ pub(super) async fn services(
             "从 PgSQL 加载模型能力状态失败，使用内置模型目录继续: {}",
             err
         ),
+    }
+    match postgres_store
+        .load_model_capabilities_status_for_platform(crate::platform::Platform::Gemini)
+        .await
+    {
+        Ok(Some(status)) => model_capabilities
+            .load_persisted_status_for_platform(crate::platform::Platform::Gemini, status),
+        Ok(None) => {}
+        Err(err) => tracing::warn!("从PgSQL加载Gemini模型目录失败: {}", err),
     }
     ServicesStage {
         request_api_key_store,

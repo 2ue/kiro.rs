@@ -1,0 +1,193 @@
+{
+  "status": "passed",
+  "dynamic_executed": false,
+  "checks": {
+    "account_base": {
+      "pass": true,
+      "actual_fields": [
+        "apiKey",
+        "appendBetaQuery",
+        "baseUrl",
+        "enabled",
+        "headerProfile",
+        "name",
+        "platform"
+      ],
+      "unknown_fields": []
+    },
+    "account_payload_0": {
+      "pass": true,
+      "actual_fields": [
+        "appendBetaQuery",
+        "authType",
+        "headerProfile",
+        "modelMappingRules",
+        "name",
+        "platform",
+        "supportedModels"
+      ],
+      "unknown_fields": []
+    },
+    "copy_payload_0": {
+      "pass": true,
+      "actual_fields": [
+        "enabled",
+        "name"
+      ],
+      "unknown_fields": []
+    },
+    "copy_payload_1": {
+      "pass": true,
+      "actual_fields": [
+        "enabled",
+        "name",
+        "targetPlatform"
+      ],
+      "unknown_fields": []
+    },
+    "account_payload_1": {
+      "pass": true,
+      "actual_fields": [
+        "name"
+      ],
+      "unknown_fields": []
+    },
+    "account_payload_2": {
+      "pass": true,
+      "actual_fields": [
+        "name"
+      ],
+      "unknown_fields": []
+    },
+    "copy_source_mapping_actual_rust_dto": {
+      "pass": true,
+      "actual_fields": [
+        "enabled",
+        "kind",
+        "note",
+        "source",
+        "target"
+      ],
+      "unknown_fields": []
+    },
+    "mapping_has_real_source_target": {
+      "pass": true
+    },
+    "manual_price": {
+      "pass": true,
+      "actual_fields": [
+        "cacheCreation1hInputTokenCost",
+        "cacheCreationInputTokenCost",
+        "cacheReadInputTokenCost",
+        "cacheReadInputTokenCostAboveThreshold",
+        "inputCostPerToken",
+        "inputCostPerTokenAboveThreshold",
+        "model",
+        "outputCostPerToken",
+        "outputCostPerTokenAboveThreshold",
+        "platform",
+        "source",
+        "sourceUrl",
+        "tierThresholdTokens"
+      ],
+      "unknown_fields": []
+    },
+    "manual_model": {
+      "pass": true,
+      "actual_fields": [
+        "description",
+        "displayName",
+        "listed",
+        "maxInputTokens",
+        "maxOutputTokens",
+        "model",
+        "platform",
+        "source",
+        "supportedInputTypes",
+        "supportsPromptCaching"
+      ],
+      "unknown_fields": []
+    },
+    "runtime_config": {
+      "pass": true,
+      "actual_fields": [
+        "accounts",
+        "adminApiKey",
+        "apiKey",
+        "auditLogRetentionDays",
+        "host",
+        "port",
+        "postgres",
+        "redis",
+        "usageRecordRetentionDays"
+      ],
+      "unknown_fields": []
+    },
+    "postgres_config": {
+      "pass": true,
+      "actual_fields": [
+        "compressUsageRollupsOnStart",
+        "maxConnections",
+        "migrateOnStart",
+        "url",
+        "usageMaxConnections"
+      ],
+      "unknown_fields": []
+    },
+    "redis_config": {
+      "pass": true,
+      "actual_fields": [
+        "keyPrefix",
+        "url"
+      ],
+      "unknown_fields": []
+    },
+    "route_scenario": {
+      "pass": true,
+      "actual_fields": [
+        "content",
+        "description",
+        "id",
+        "name"
+      ],
+      "unknown_fields": []
+    },
+    "route_scenario_content": {
+      "pass": true,
+      "actual_fields": [
+        "externalAccounts",
+        "routes"
+      ],
+      "unknown_fields": []
+    },
+    "account_test": {
+      "pass": true,
+      "actual_fields": [
+        "model"
+      ],
+      "unknown_fields": []
+    },
+    "account_test_required_model_present": {
+      "pass": true
+    },
+    "mapping_normalizer_drops_empty_source_or_target": {
+      "pass": true
+    },
+    "source_response_checked_before_copy": {
+      "pass": true
+    }
+  },
+  "count": 19,
+  "rust_source_sha256": {
+    "src/accounts/requests.rs": "79f09e0f133e0c60035a0edfff7610eebc21406e65cd9dbcdb52162a92e7503f",
+    "src/admin/types.rs": "3f829991e5a9cd6175b07d3f87d7c8c7cc8f7f2ea21a6f245d1676a613ee3ea2",
+    "src/config/model_mapping.rs": "7e5707773e4bdb9df6af5fa3649247537e0653a097da6ccf84f27a78d1515088",
+    "src/common/contracts/models.rs": "0d005a85428ac28c3080221716f306bbbc886b9bbf4c83677c08cba7c591c348",
+    "src/common/contracts/pricing.rs": "aad78bb586faba57b553eb5925f4a9b5ce74baefb00a6cbd6c47604c629a83c9",
+    "src/config/mod.rs": "3dc16552076558c4d3b2bd2fa247be49e87ef00e9f5ee1a447395ba1825ca1c8",
+    "src/config/infra.rs": "1adaecbda5b471b19a8a42ef5b0253f41f3cc3a69ed54a06278cb357b8ed7137",
+    "src/admin/route_scenarios.rs": "ea7302891ffe89d726e4ace794871cd7581485c549f513122a95fd7961db7af9"
+  },
+  "runner_sha256": "9a92d8e84ed62ab39b70a0e818047098cac19610805523a5ef1ba03f6e0c209f",
+  "additional_correction": "AccountTestRequest.model is required; runner now sends gemini-2.5-flash instead of {} so adapter refusal is actually exercised."
+}

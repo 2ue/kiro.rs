@@ -57,8 +57,13 @@ mod tests {
             last_synced_at: Some("2026-06-09T00:00:00Z".to_string()),
             last_error: None,
             models: vec![ModelPriceItem {
+                platform: crate::common::contracts::platform::Platform::Claude,
                 model: "claude-sonnet-4-5".to_string(),
                 pricing: ModelPricing {
+                    tier_threshold_tokens: None,
+                    input_cost_per_token_above_threshold: None,
+                    output_cost_per_token_above_threshold: None,
+                    cache_read_input_token_cost_above_threshold: None,
                     input_cost_per_token: 0.000003,
                     output_cost_per_token: 0.000015,
                     cache_creation_input_token_cost: 0.00000375,
@@ -91,6 +96,10 @@ mod tests {
         catalog.upsert_manual_price(
             "claude-opus-5-20270101",
             ModelPricing {
+                tier_threshold_tokens: None,
+                input_cost_per_token_above_threshold: None,
+                output_cost_per_token_above_threshold: None,
+                cache_read_input_token_cost_above_threshold: None,
                 input_cost_per_token: 0.00001,
                 output_cost_per_token: 0.00002,
                 cache_creation_input_token_cost: 0.0000125,
@@ -121,6 +130,10 @@ mod tests {
         catalog.upsert_manual_price(
             "claude-opus-4-8",
             ModelPricing {
+                tier_threshold_tokens: None,
+                input_cost_per_token_above_threshold: None,
+                output_cost_per_token_above_threshold: None,
+                cache_read_input_token_cost_above_threshold: None,
                 input_cost_per_token: 0.000005,
                 output_cost_per_token: 0.000025,
                 cache_creation_input_token_cost: 0.00000625,
@@ -151,6 +164,10 @@ mod tests {
         catalog.upsert_manual_price(
             "claude-opus-4.8",
             ModelPricing {
+                tier_threshold_tokens: None,
+                input_cost_per_token_above_threshold: None,
+                output_cost_per_token_above_threshold: None,
+                cache_read_input_token_cost_above_threshold: None,
                 input_cost_per_token: 0.000007,
                 output_cost_per_token: 0.000031,
                 cache_creation_input_token_cost: 0.000008,
@@ -181,6 +198,10 @@ mod tests {
         catalog.upsert_manual_price(
             "claude-opus-4-8",
             ModelPricing {
+                tier_threshold_tokens: None,
+                input_cost_per_token_above_threshold: None,
+                output_cost_per_token_above_threshold: None,
+                cache_read_input_token_cost_above_threshold: None,
                 input_cost_per_token: 0.000007,
                 output_cost_per_token: 0.000031,
                 cache_creation_input_token_cost: 0.000008,
@@ -247,6 +268,10 @@ mod tests {
         assert_eq!(
             prices.get("claude-opus-4-8").copied(),
             Some(ModelPricing {
+                tier_threshold_tokens: None,
+                input_cost_per_token_above_threshold: None,
+                output_cost_per_token_above_threshold: None,
+                cache_read_input_token_cost_above_threshold: None,
                 input_cost_per_token: 0.000005,
                 output_cost_per_token: 0.000025,
                 cache_creation_input_token_cost: 0.00000625,
@@ -293,6 +318,10 @@ mod tests {
     #[test]
     fn missing_one_hour_rate_bills_two_times_input() {
         let pricing = ModelPricing {
+            tier_threshold_tokens: None,
+            input_cost_per_token_above_threshold: None,
+            output_cost_per_token_above_threshold: None,
+            cache_read_input_token_cost_above_threshold: None,
             input_cost_per_token: 0.000003,
             output_cost_per_token: 0.000015,
             cache_creation_input_token_cost: 0.00000375,

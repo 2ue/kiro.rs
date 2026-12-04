@@ -315,6 +315,17 @@ impl UpstreamRequestAdapter for super::ClaudeAdapter {
                 })?;
                 out.insert(HeaderName::from_static("x-api-key"), value);
             }
+            ProtocolAuth::GoogleApiKeyHeader | ProtocolAuth::ApiKeyQuery => {
+                return Err(UpstreamFailure {
+                    status: None,
+                    message: "account authentication does not match request protocol".to_string(),
+                    retryable: false,
+                    auto_disable_reason: None,
+                    cooldown: None,
+                    protocol_error: None,
+                    raw_upstream_error: None,
+                });
+            }
         }
         Ok(out)
     }

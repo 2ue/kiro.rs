@@ -7,14 +7,29 @@ pub fn registry() -> &'static [&'static dyn PlatformAdapter] {
     &ADAPTERS
 }
 pub fn adapter(platform: Platform) -> &'static dyn PlatformAdapter {
-    match platform {
-        Platform::Claude => registry()[0],
-    }
+    registered_adapter(platform).expect("request platform must have a registered adapter")
+}
+
+pub fn registered_adapter(platform: Platform) -> Option<&'static dyn PlatformAdapter> {
+    registry()
+        .iter()
+        .copied()
+        .find(|adapter| adapter.platform() == platform)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_data_platform_requires_explicit_protocol_registration() {
+        assert!(registered_adapter(Platform::Claude).is_some());
+        assert!(registered_adapter(Platform::Gemini).is_none());
+        assert_eq!(
+            super::super::IngressProtocol::GeminiGenerateContent.platform(),
+            Platform::Gemini
+        );
+    }
 
     #[test]
     fn registered_platforms_have_unique_ids_and_stable_adapter_identity() {

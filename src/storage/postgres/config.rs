@@ -71,6 +71,7 @@ impl PostgresStore {
             .routes
             .validate_with_config(config)
             .map_err(anyhow::Error::msg)?;
+        validate_configuration_catalog_rows(pricing, capabilities)?;
         let mut tx = self.pool.begin().await?;
         sqlx::query("LOCK TABLE accounts, runtime_config, route_scenarios, model_pricing, model_capabilities IN EXCLUSIVE MODE")
             .execute(&mut *tx).await?;
@@ -103,12 +104,31 @@ impl PostgresStore {
                 &request.base_url,
                 request.max_concurrent_requests,
             )?;
+            crate::accounts::platform_rules::validate(
+                request.platform,
+                request.auth_type,
+                request.header_profile,
+                request.append_beta_query,
+            )?;
             validate_account_route_rules(&request.route_rules)?;
-            normalize_account_header_overrides(request.header_overrides)?;
-            let existing: Option<i64> = sqlx::query_scalar("SELECT id FROM accounts WHERE name = $1 ORDER BY (deleted_at IS NULL) DESC, id LIMIT 1")
+            normalize_account_header_overrides(request.header_overrides.clone())?;
+            crate::accounts::validate_account_fields(
+                request.proxy_url.as_deref(),
+                request.cost_multiplier,
+                &request.overrides,
+            )
+            .map_err(anyhow::Error::msg)?;
+            let existing: Option<(i64, String)> = sqlx::query_as("SELECT id, platform FROM accounts WHERE name = $1 ORDER BY (deleted_at IS NULL) DESC, id LIMIT 1")
                 .bind(&request.name).fetch_optional(&mut *tx).await?;
             let id = match existing {
-                Some(id) => id,
+                Some((id, platform)) => {
+                    anyhow::ensure!(
+                        platform == request.platform.as_str(),
+                        "账号 {} 的平台创建后不可修改",
+                        request.name
+                    );
+                    id
+                }
                 None => {
                     sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('accounts', 'id'))")
                         .fetch_one(&mut *tx)
@@ -118,6 +138,16 @@ impl PostgresStore {
             let mut record = value.clone();
             let fields = record.as_object_mut().unwrap();
             fields.insert("id".into(), serde_json::json!(id));
+            fields.insert("platform".into(), serde_json::to_value(request.platform)?);
+            fields.insert("auth_type".into(), serde_json::to_value(request.auth_type)?);
+            fields.insert(
+                "header_profile".into(),
+                serde_json::to_value(request.header_profile)?,
+            );
+            fields.insert(
+                "append_beta_query".into(),
+                serde_json::json!(request.append_beta_query),
+            );
             fields.insert(
                 "model_filter_mode".into(),
                 serde_json::to_value(request.model_filter_mode)?,
@@ -135,7 +165,7 @@ impl PostgresStore {
                     auto_disable_policy, pre_output_stream_retry_mode, normalize_model_version_dots,
                     model_mapping_mode, model_mapping_require_match, model_mapping_rules,
                     supported_models, route_mode, route_rules, notes
-                ) SELECT id, 'claude', name, base_url, api_key, auth_type, header_profile, append_beta_query,
+                ) SELECT id, COALESCE(platform, 'claude'), name, base_url, api_key, auth_type, header_profile, append_beta_query,
                     header_overrides, wire_profile, tls_profile, enabled, priority,
                     max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
                     auto_disable_policy, pre_output_stream_retry_mode, normalize_model_version_dots,
@@ -201,11 +231,15 @@ impl PostgresStore {
             .await?;
         for value in pricing {
             sqlx::query(r#"
-                INSERT INTO model_pricing (model,input_cost_per_token,output_cost_per_token,
+                INSERT INTO model_pricing (platform,model,input_cost_per_token,output_cost_per_token,
                     cache_creation_input_token_cost,cache_creation_1h_input_token_cost,
-                    cache_read_input_token_cost,source,source_url,last_synced_at,last_error,updated_at)
-                SELECT model,input_cost_per_token,output_cost_per_token,cache_creation_input_token_cost,
+                    cache_read_input_token_cost,tier_threshold_tokens,input_cost_per_token_above_threshold,
+                    output_cost_per_token_above_threshold,cache_read_input_token_cost_above_threshold,
+                    source,source_url,last_synced_at,last_error,updated_at)
+                SELECT COALESCE(platform,'claude'),model,input_cost_per_token,output_cost_per_token,cache_creation_input_token_cost,
                     COALESCE(cache_creation_1h_input_token_cost,0),cache_read_input_token_cost,
+                    tier_threshold_tokens,input_cost_per_token_above_threshold,
+                    output_cost_per_token_above_threshold,cache_read_input_token_cost_above_threshold,
                     source,source_url,last_synced_at,last_error,COALESCE(updated_at,now())
                 FROM jsonb_populate_record(NULL::model_pricing,$1)
             "#).bind(value).execute(&mut *tx).await?;
@@ -215,13 +249,13 @@ impl PostgresStore {
             .await?;
         for value in capabilities {
             sqlx::query(r#"
-                INSERT INTO model_capabilities (model,display_name,description,max_input_tokens,
+                INSERT INTO model_capabilities (platform,model,display_name,description,max_input_tokens,
                     max_output_tokens,supports_prompt_caching,supported_input_types,source,
                     last_synced_at,last_error,listed,updated_at)
-                SELECT model,display_name,description,max_input_tokens,max_output_tokens,
+                SELECT COALESCE(platform,'claude'),model,display_name,description,max_input_tokens,max_output_tokens,
                     supports_prompt_caching,supported_input_types,source,last_synced_at,last_error,true,COALESCE(updated_at,now())
                 FROM jsonb_populate_record(NULL::model_capabilities,$1)
-                ON CONFLICT (model) DO UPDATE SET display_name=EXCLUDED.display_name,
+                ON CONFLICT (platform,model) DO UPDATE SET display_name=EXCLUDED.display_name,
                     description=EXCLUDED.description,max_input_tokens=EXCLUDED.max_input_tokens,
                     max_output_tokens=EXCLUDED.max_output_tokens,
                     supports_prompt_caching=EXCLUDED.supports_prompt_caching,
@@ -259,6 +293,7 @@ impl PostgresStore {
         let mut config = config.clone();
         let mut scenarios = scenarios.to_vec();
         let mut id_map = std::collections::BTreeMap::new();
+        validate_configuration_catalog_rows(pricing, capabilities)?;
         let mut tx = self.pool.begin().await?;
         sqlx::query("LOCK TABLE accounts, runtime_config, route_scenarios, model_pricing, model_capabilities IN EXCLUSIVE MODE")
             .execute(&mut *tx).await?;
@@ -291,6 +326,12 @@ impl PostgresStore {
                 &request.base_url,
                 request.max_concurrent_requests,
             )?;
+            crate::accounts::platform_rules::validate(
+                request.platform,
+                request.auth_type,
+                request.header_profile,
+                request.append_beta_query,
+            )?;
             validate_account_route_rules(&request.route_rules)?;
             normalize_account_header_overrides(request.header_overrides.clone())?;
             crate::accounts::validate_account_fields(
@@ -299,10 +340,17 @@ impl PostgresStore {
                 &request.overrides,
             )
             .map_err(anyhow::Error::msg)?;
-            let existing: Option<i64> = sqlx::query_scalar("SELECT id FROM accounts WHERE name = $1 ORDER BY (deleted_at IS NULL) DESC, id LIMIT 1")
+            let existing: Option<(i64, String)> = sqlx::query_as("SELECT id, platform FROM accounts WHERE name = $1 ORDER BY (deleted_at IS NULL) DESC, id LIMIT 1")
                 .bind(&request.name).fetch_optional(&mut *tx).await?;
             let id = match existing {
-                Some(id) => id,
+                Some((id, platform)) => {
+                    anyhow::ensure!(
+                        platform == request.platform.as_str(),
+                        "账号 {} 的平台创建后不可修改",
+                        request.name
+                    );
+                    id
+                }
                 None => {
                     sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('accounts', 'id'))")
                         .fetch_one(&mut *tx)
@@ -345,6 +393,16 @@ impl PostgresStore {
             });
             let fields = record.as_object_mut().unwrap();
             fields.insert("id".into(), serde_json::json!(id));
+            fields.insert("platform".into(), serde_json::to_value(request.platform)?);
+            fields.insert("auth_type".into(), serde_json::to_value(request.auth_type)?);
+            fields.insert(
+                "header_profile".into(),
+                serde_json::to_value(request.header_profile)?,
+            );
+            fields.insert(
+                "append_beta_query".into(),
+                serde_json::json!(request.append_beta_query),
+            );
             fields.insert(
                 "model_filter_mode".into(),
                 serde_json::to_value(request.model_filter_mode)?,
@@ -362,7 +420,7 @@ impl PostgresStore {
                     auto_disable_policy, pre_output_stream_retry_mode, normalize_model_version_dots,
                     model_mapping_mode, model_mapping_require_match, model_mapping_rules,
                     supported_models, route_mode, route_rules, notes, tags, proxy_url, cost_multiplier, overrides
-                ) SELECT id, 'claude', name, base_url, api_key, auth_type, header_profile, append_beta_query,
+                ) SELECT id, COALESCE(platform, 'claude'), name, base_url, api_key, auth_type, header_profile, append_beta_query,
                     header_overrides, wire_profile, tls_profile, enabled, priority,
                     max_concurrent_requests, usage_projection_mode, stream_response_mode, raw_usage_source, model_filter_mode,
                     auto_disable_policy, pre_output_stream_retry_mode, normalize_model_version_dots,
@@ -429,11 +487,15 @@ impl PostgresStore {
             .await?;
         for value in pricing {
             sqlx::query(r#"
-                INSERT INTO model_pricing (model,input_cost_per_token,output_cost_per_token,
+                INSERT INTO model_pricing (platform,model,input_cost_per_token,output_cost_per_token,
                     cache_creation_input_token_cost,cache_creation_1h_input_token_cost,
-                    cache_read_input_token_cost,source,source_url,last_synced_at,last_error,updated_at)
-                SELECT model,input_cost_per_token,output_cost_per_token,cache_creation_input_token_cost,
+                    cache_read_input_token_cost,tier_threshold_tokens,input_cost_per_token_above_threshold,
+                    output_cost_per_token_above_threshold,cache_read_input_token_cost_above_threshold,
+                    source,source_url,last_synced_at,last_error,updated_at)
+                SELECT COALESCE(platform,'claude'),model,input_cost_per_token,output_cost_per_token,cache_creation_input_token_cost,
                     COALESCE(cache_creation_1h_input_token_cost,0),cache_read_input_token_cost,
+                    tier_threshold_tokens,input_cost_per_token_above_threshold,
+                    output_cost_per_token_above_threshold,cache_read_input_token_cost_above_threshold,
                     source,source_url,last_synced_at,last_error,COALESCE(updated_at,now())
                 FROM jsonb_populate_record(NULL::model_pricing,$1)
             "#).bind(value).execute(&mut *tx).await?;
@@ -445,13 +507,13 @@ impl PostgresStore {
         .await?;
         for value in capabilities {
             sqlx::query(r#"
-                INSERT INTO model_capabilities (model,display_name,description,max_input_tokens,
+                INSERT INTO model_capabilities (platform,model,display_name,description,max_input_tokens,
                     max_output_tokens,supports_prompt_caching,supported_input_types,source,
                     last_synced_at,last_error,listed,updated_at)
-                SELECT model,display_name,description,max_input_tokens,max_output_tokens,
+                SELECT COALESCE(platform,'claude'),model,display_name,description,max_input_tokens,max_output_tokens,
                     supports_prompt_caching,supported_input_types,source,last_synced_at,last_error,COALESCE(listed,true),COALESCE(updated_at,now())
                 FROM jsonb_populate_record(NULL::model_capabilities,$1)
-                ON CONFLICT (model) DO UPDATE SET display_name=EXCLUDED.display_name,
+                ON CONFLICT (platform,model) DO UPDATE SET display_name=EXCLUDED.display_name,
                     description=EXCLUDED.description,max_input_tokens=EXCLUDED.max_input_tokens,
                     max_output_tokens=EXCLUDED.max_output_tokens,
                     supports_prompt_caching=EXCLUDED.supports_prompt_caching,
@@ -491,11 +553,11 @@ impl PostgresStore {
             ),
             (
                 "modelPricing",
-                "SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY t.model), '[]'::jsonb) FROM model_pricing t",
+                "SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY t.platform,t.model), '[]'::jsonb) FROM model_pricing t",
             ),
             (
                 "manualModels",
-                "SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY t.model), '[]'::jsonb) FROM model_capabilities t WHERE source IN ('manual','account_discovery')",
+                "SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY t.platform,t.model), '[]'::jsonb) FROM model_capabilities t WHERE source IN ('manual','account_discovery')",
             ),
         ] {
             let value: serde_json::Value = sqlx::query_scalar(query).fetch_one(&mut *tx).await?;
@@ -591,3 +653,69 @@ impl crate::config::runtime::RuntimeConfigPersistence for PostgresStore {
         Box::pin(async move { self.save_runtime_config_returning_version(&config).await })
     }
 }
+
+fn validate_configuration_catalog_rows(
+    pricing: &[serde_json::Value],
+    capabilities: &[serde_json::Value],
+) -> anyhow::Result<()> {
+    for (kind, rows) in [("价格", pricing), ("模型", capabilities)] {
+        let mut keys = std::collections::BTreeSet::new();
+        for row in rows {
+            let platform: Platform = row
+                .get("platform")
+                .map(|value| serde_json::from_value(value.clone()))
+                .transpose()?
+                .unwrap_or_default();
+            let model = row["model"]
+                .as_str()
+                .filter(|value| !value.trim().is_empty())
+                .ok_or_else(|| anyhow::anyhow!("{kind}缺少 model"))?;
+            let normalized =
+                crate::models::catalog::normalize_model_id_for_platform(platform, model);
+            anyhow::ensure!(
+                platform != Platform::Gemini || (!normalized.is_empty() && normalized == model),
+                "{kind}必须使用规范 model 标识"
+            );
+            anyhow::ensure!(
+                keys.insert((platform, model)),
+                "重复{kind}自然键 {}:{model}",
+                platform.as_str()
+            );
+            if kind == "价格" {
+                let fields = row
+                    .as_object()
+                    .ok_or_else(|| anyhow::anyhow!("价格条目必须为对象"))?;
+                let camel = serde_json::Value::Object(
+                    fields
+                        .iter()
+                        .map(|(key, value)| {
+                            let mut parts = key.split('_');
+                            let mut name = parts.next().unwrap_or_default().to_string();
+                            for part in parts {
+                                let mut chars = part.chars();
+                                if let Some(first) = chars.next() {
+                                    name.extend(first.to_uppercase());
+                                    name.extend(chars);
+                                }
+                            }
+                            (name, value.clone())
+                        })
+                        .collect(),
+                );
+                let pricing: ModelPricing = serde_json::from_value(camel)?;
+                pricing.validate().map_err(anyhow::Error::msg)?;
+                anyhow::ensure!(
+                    platform != Platform::Gemini
+                        || (pricing.cache_creation_input_token_cost == 0.0
+                            && pricing.cache_creation_1h_input_token_cost == 0.0),
+                    "Gemini 缓存写入价格必须为 0"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "config_g1_tests.rs"]
+mod g1_tests;

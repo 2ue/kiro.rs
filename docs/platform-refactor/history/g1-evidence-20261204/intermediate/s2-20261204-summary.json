@@ -1,0 +1,93 @@
+{
+  "status": "failed",
+  "checks": [
+    {
+      "check": "owned ports initially free",
+      "passed": true
+    },
+    {
+      "check": "dedicated Redis DB13 initially empty",
+      "passed": true
+    },
+    {
+      "check": "dedicated PostgreSQL reachable",
+      "passed": true
+    },
+    {
+      "check": "official maintenance migrate 1",
+      "passed": true,
+      "output_sha256": "796d6eb0a74cac88779a0dd2071ba3b5c0992f86b0bea3176c2ac6f58a52effb",
+      "output_bytes": 37
+    },
+    {
+      "check": "17 business tables preserved including exact historical usage JSON and rollups",
+      "passed": true
+    },
+    {
+      "check": "R9 marker checksum/applied_at preserved; only G1 marker added",
+      "passed": true
+    },
+    {
+      "check": "official maintenance migrate 2",
+      "passed": true,
+      "output_sha256": "796d6eb0a74cac88779a0dd2071ba3b5c0992f86b0bea3176c2ac6f58a52effb",
+      "output_bytes": 37
+    },
+    {
+      "check": "second official maintenance completely idempotent",
+      "passed": true
+    },
+    {
+      "check": "same name cross-platform persists without conflict",
+      "passed": true
+    }
+  ],
+  "resources": {
+    "namespace": "platform-refactor-g1-20261204_015000_571b9ac1",
+    "http_port": 19392,
+    "deny_port": 19393,
+    "pg_port": 35432,
+    "redis_port": 36379,
+    "redis_db": 13
+  },
+  "frozen_binary_sha256": "acdbf5cc54437980a204bf49cd2aeb74858c4a9c3579c005cd4edb19dae10205",
+  "no_real_accounts_or_remote_upstreams": true,
+  "candidate_not_built_by_runner": true,
+  "error_class": "AssertionError",
+  "failed_check": "candidate exited during startup",
+  "network": {
+    "intercepted_proxy_requests": 1,
+    "synthetic_upstream_requests": 0,
+    "real_upstream_calls_made_by_runner": 0
+  },
+  "cleanup": {
+    "checks": [
+      {
+        "name": "owned_processes_reaped",
+        "ok": true
+      },
+      {
+        "name": "owned_ports_free",
+        "ok": false
+      },
+      {
+        "name": "owned_databases_absent",
+        "ok": true
+      },
+      {
+        "name": "owned_redis_keys_removed_db13_empty",
+        "ok": true
+      },
+      {
+        "name": "raw_directory_absent",
+        "ok": true
+      },
+      {
+        "name": "frozen_binary_unchanged",
+        "ok": true
+      }
+    ],
+    "count": 6,
+    "ok": false
+  }
+}

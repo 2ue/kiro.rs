@@ -522,6 +522,7 @@ fn external_perf_percentile_micros(sorted: &[u128], percentile: usize) -> u128 {
 
 fn create_pool_request(name: &str, priority: i32, enabled: bool) -> CreateAccountRequest {
     CreateAccountRequest {
+        platform: crate::common::contracts::platform::Platform::Claude,
         tags: Vec::new(),
         proxy_url: None,
         cost_multiplier: 1.0,

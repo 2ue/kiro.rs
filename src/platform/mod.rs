@@ -113,4 +113,4 @@ pub trait ShapingInputs: Send + Sync {
 }
 
 mod registry;
-pub use registry::{adapter, registry};
+pub use registry::{adapter, registered_adapter, registry};

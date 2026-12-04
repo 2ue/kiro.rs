@@ -1,0 +1,116 @@
+[
+  {
+    "name": "default-full",
+    "cmd": [
+      "node",
+      "scripts/ci/run-tests-with-known-failures.mjs",
+      "--",
+      "--no-fail-fast",
+      "--locked",
+      "--bin",
+      "claude-pool"
+    ],
+    "log": "/tmp/platform-refactor-g1-s2-default-full.log",
+    "status": "passed",
+    "started_epoch": 1796327951.029827,
+    "exit": 0,
+    "seconds": 926.26,
+    "sha256": "243a7ea2d47a1d8a64ad0817afb98d69a9343aeb4911e0b3d3a38a3a9156c305"
+  },
+  {
+    "name": "timing",
+    "cmd": [
+      "node",
+      "scripts/ci/run-timing-sensitive-tests.mjs"
+    ],
+    "log": "/tmp/platform-refactor-g1-s2-timing.log",
+    "status": "passed",
+    "started_epoch": 1796328877.354491,
+    "exit": 0,
+    "seconds": 64.27,
+    "sha256": "27029d812ba91e412b865dd4c38a8bbe8eeff8e59d8bc247c3ce99362e5b2102"
+  },
+  {
+    "name": "clippy",
+    "cmd": [
+      "node",
+      "scripts/ci/check-clippy-baseline.mjs",
+      "--update"
+    ],
+    "log": "/tmp/platform-refactor-g1-s2-clippy.log",
+    "status": "passed",
+    "started_epoch": 1796328941.684416,
+    "exit": 0,
+    "seconds": 65.58,
+    "sha256": "8fdb603c8e9fbe9eab438055513c99230ba48763926afbed2f115261f08f3cff",
+    "warnings": 561
+  },
+  {
+    "name": "nodefault-check",
+    "cmd": [
+      "cargo",
+      "check",
+      "--locked",
+      "--bin",
+      "claude-pool",
+      "--no-default-features"
+    ],
+    "log": "/tmp/platform-refactor-g1-s2-nodefault-check.log",
+    "status": "passed",
+    "started_epoch": 1796329007.333044,
+    "exit": 0,
+    "seconds": 19.08,
+    "sha256": "896f2fcd330e9bc43691039dd84763bbb7fc5fd5951a21162325f89ef691fdb5"
+  },
+  {
+    "name": "nodefault-full",
+    "cmd": [
+      "node",
+      "scripts/ci/run-tests-with-known-failures.mjs",
+      "--",
+      "--no-fail-fast",
+      "--locked",
+      "--bin",
+      "claude-pool",
+      "--no-default-features"
+    ],
+    "log": "/tmp/platform-refactor-g1-s2-nodefault-full.log",
+    "status": "passed",
+    "started_epoch": 1796329026.4735072,
+    "exit": 0,
+    "seconds": 933.6,
+    "sha256": "54da78627ca43c68eebb22d9128bab9a75150c3013dc5bd043f00dd132a8fe84"
+  },
+  {
+    "name": "fmt",
+    "cmd": [
+      "cargo",
+      "fmt",
+      "--all",
+      "--",
+      "--check"
+    ],
+    "log": "/tmp/platform-refactor-g1-s2-fmt.log",
+    "status": "passed",
+    "started_epoch": 1796329960.1759849,
+    "exit": 0,
+    "seconds": 1.47,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+    "name": "candidate-build",
+    "cmd": [
+      "cargo",
+      "build",
+      "--locked",
+      "--bin",
+      "claude-pool"
+    ],
+    "log": "/tmp/platform-refactor-g1-s2-candidate-build.log",
+    "status": "passed",
+    "started_epoch": 1796329961.656539,
+    "exit": 0,
+    "seconds": 85.16,
+    "sha256": "91a5234c1ca434ad09d2420a62797e85e2d38355edff5471e17588e3ba157429"
+  }
+]

@@ -2059,6 +2059,7 @@ async fn test_account_manager_for_handlers(base_url: &str) -> Option<Arc<Dispatc
     let manager = Arc::new(DispatchManager::new(postgres.clone(), redis));
     postgres
         .create_account(CreateAccountRequest {
+            platform: crate::common::contracts::platform::Platform::Claude,
             tags: Vec::new(),
             proxy_url: None,
             cost_multiplier: 1.0,

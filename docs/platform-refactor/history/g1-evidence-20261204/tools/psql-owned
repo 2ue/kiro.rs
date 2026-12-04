@@ -1,0 +1,52 @@
+#!/usr/bin/env python3
+"""Fixed dedicated-container psql fallback; passwords only via named environment."""
+import os
+import re
+import shutil
+import sys
+
+CONTAINER='platform-refactor-test-pg'
+ALLOWED_ARGS=['-X','-q','-A','-t','-w','-v','ON_ERROR_STOP=1']
+LIBPQ_VARS=['PGHOST','PGHOSTADDR','PGPORT','PGDATABASE','PGUSER','PGPASSWORD','PGPASSFILE','PGSERVICE',
+    'PGSERVICEFILE','PGSYSCONFDIR','PGOPTIONS','PGAPPNAME','PGCONNECT_TIMEOUT','PGCLIENTENCODING',
+    'PGSSLMODE','PGREQUIRESSL','PGSSLNEGOTIATION','PGSSLCOMPRESSION','PGSSLCERT','PGSSLKEY',
+    'PGSSLROOTCERT','PGSSLCRL','PGSSLCRLDIR','PGSSLSNI','PGREQUIREPEER','PGCHANNELBINDING',
+    'PGTARGETSESSIONATTRS','PGLOADBALANCEHOSTS','PGGSSENCMODE','PGKRBSRVNAME','PGGSSLIB',
+    'PGREQUIREAUTH','PGSSLCERTMODE','PGSSL_MIN_PROTOCOL_VERSION','PGSSL_MAX_PROTOCOL_VERSION']
+REQUIRED_ENV=['PGDATABASE','PGUSER','PGPASSWORD']
+WRAPPER='''
+for name in PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGPASSFILE PGSERVICE PGSERVICEFILE PGSYSCONFDIR PGOPTIONS PGAPPNAME PGCONNECT_TIMEOUT PGCLIENTENCODING PGSSLMODE PGREQUIRESSL PGSSLNEGOTIATION PGSSLCOMPRESSION PGSSLCERT PGSSLKEY PGSSLROOTCERT PGSSLCRL PGSSLCRLDIR PGSSLSNI PGREQUIREPEER PGCHANNELBINDING PGTARGETSESSIONATTRS PGLOADBALANCEHOSTS PGGSSENCMODE PGKRBSRVNAME PGGSSLIB PGREQUIREAUTH PGSSLCERTMODE PGSSL_MIN_PROTOCOL_VERSION PGSSL_MAX_PROTOCOL_VERSION; do
+  case "$name" in PGHOST|PGPORT|PGDATABASE|PGUSER|PGPASSWORD|PGPASSFILE|PGCONNECT_TIMEOUT) ;; *) unset "$name" ;; esac
+done
+export PGHOST=127.0.0.1 PGPORT=5432 PGPASSFILE=/dev/null PGCONNECT_TIMEOUT=5
+exec psql "$@"
+'''
+
+def command(arguments,environment):
+    if arguments!=ALLOWED_ARGS:raise ValueError('wrapper only accepts runner fixed psql flags')
+    database=environment.get('PGDATABASE','')
+    if database!='postgres' and not re.fullmatch(r'claude_pool_g1_(?:copy|http)_[a-z0-9_]{1,42}',database):
+        raise ValueError('database outside owned G1 allowlist')
+    if not re.fullmatch(r'[a-z_][a-z0-9_]*',environment.get('PGUSER','')):
+        raise ValueError('explicit PostgreSQL role missing/invalid')
+    if 'PGPASSWORD' not in environment:raise ValueError('explicit PostgreSQL password environment missing')
+    docker=shutil.which('docker')
+    if not docker:raise ValueError('existing docker CLI unavailable; no install attempted')
+    env={key:value for key,value in environment.items() if not key.startswith('PG')}
+    env.update({key:environment[key] for key in REQUIRED_ENV})
+    # Fixed host/port refer to this dedicated PostgreSQL container, never the host-mapped port.
+    env.update(PGHOST='127.0.0.1',PGPORT='5432',PGPASSFILE='/dev/null',PGCONNECT_TIMEOUT='5')
+    argv=[docker,'exec','-i']
+    for key in ['PGHOST','PGPORT','PGDATABASE','PGUSER','PGPASSWORD','PGPASSFILE','PGCONNECT_TIMEOUT']:
+        argv+=['--env',key]
+    argv+=[CONTAINER,'sh','-c',WRAPPER,'g1-owned-psql',*arguments]
+    return argv,env
+
+if __name__=='__main__':
+    if sys.argv[1:]==['--help']:
+        print('Fixed platform-refactor-test-pg psql wrapper. Accepts only runner flags; reads PGDATABASE/PGUSER/PGPASSWORD; container PGHOST127.0.0.1 PGPORT5432. No network on --help.')
+        raise SystemExit(0)
+    try:argv,env=command(sys.argv[1:],os.environ)
+    except ValueError as error:
+        print(str(error),file=sys.stderr);raise SystemExit(2)
+    os.execvpe(argv[0],argv,env)

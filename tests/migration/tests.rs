@@ -23,7 +23,7 @@ fn migration_account_platform_defaults_and_rejects_unsupported_explicit_values()
     package.accounts[0]["platform"] = json!("claude");
     let explicit = prepare_import(&package, &Config::default());
     assert_eq!(legacy.accounts, explicit.accounts);
-    package.accounts[0]["platform"] = json!("gemini");
+    package.accounts[0]["platform"] = json!("unsupported");
     let unsupported = prepare_import(&package, &Config::default());
     assert!(
         unsupported

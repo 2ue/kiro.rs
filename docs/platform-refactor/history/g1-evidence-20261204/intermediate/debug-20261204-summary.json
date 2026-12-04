@@ -1,0 +1,243 @@
+{
+  "status": "failed",
+  "checks": [
+    {
+      "check": "owned ports initially free",
+      "passed": true
+    },
+    {
+      "check": "dedicated Redis DB13 initially empty",
+      "passed": true
+    },
+    {
+      "check": "dedicated PostgreSQL reachable",
+      "passed": true
+    },
+    {
+      "check": "official maintenance migrate 1",
+      "passed": true,
+      "output_sha256": "796d6eb0a74cac88779a0dd2071ba3b5c0992f86b0bea3176c2ac6f58a52effb",
+      "output_bytes": 37
+    },
+    {
+      "check": "startup remote sync is intercepted by owned local deny proxy",
+      "passed": true
+    },
+    {
+      "check": "POST /accounts HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "Gemini omitted auth defaults x_goog_api_key",
+      "passed": true
+    },
+    {
+      "check": "POST /accounts HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "Gemini explicit auth preserved: x_goog_api_key",
+      "passed": true
+    },
+    {
+      "check": "POST /accounts HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "Gemini explicit auth preserved: query_key",
+      "passed": true
+    },
+    {
+      "check": "POST /accounts HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "Gemini explicit auth preserved: bearer",
+      "passed": true
+    },
+    {
+      "check": "POST /accounts HTTP 400",
+      "passed": true
+    },
+    {
+      "check": "POST /accounts HTTP 400",
+      "passed": true
+    },
+    {
+      "check": "POST /accounts HTTP 400",
+      "passed": true
+    },
+    {
+      "check": "PUT /accounts/1 HTTP 400",
+      "passed": true
+    },
+    {
+      "check": "GET /accounts HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "rejected update leaves Gemini platform intact",
+      "passed": true
+    },
+    {
+      "check": "POST /accounts HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "copy source supportedModels is nonempty and exact",
+      "passed": true
+    },
+    {
+      "check": "copy source modelMappingRules is nonempty and exact",
+      "passed": true
+    },
+    {
+      "check": "POST /accounts/5/copy HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "same-platform copy preserves platform",
+      "passed": true
+    },
+    {
+      "check": "same-platform copy preserves authType",
+      "passed": true
+    },
+    {
+      "check": "same-platform copy preserves headerProfile",
+      "passed": true
+    },
+    {
+      "check": "same-platform copy preserves appendBetaQuery",
+      "passed": true
+    },
+    {
+      "check": "same-platform copy preserves supportedModels",
+      "passed": true
+    },
+    {
+      "check": "same-platform copy preserves modelMappingRules",
+      "passed": true
+    },
+    {
+      "check": "POST /accounts/5/copy HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "cross-platform copy resets full platform tuple",
+      "passed": true
+    },
+    {
+      "check": "unregistered Gemini account probe refuses clearly /accounts/1/test",
+      "passed": true
+    },
+    {
+      "check": "unregistered Gemini account probe refuses clearly /accounts/1/supported-models/discover",
+      "passed": true
+    },
+    {
+      "check": "Gemini probe never reaches Claude upstream",
+      "passed": true
+    },
+    {
+      "check": "Gemini ingress still unmounted 404",
+      "passed": true
+    },
+    {
+      "check": "GET /config/export?include_secrets=true HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "POST /config/import?dry_run=true HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "v1 missing-platform count true",
+      "passed": true
+    },
+    {
+      "check": "POST /config/import?dry_run=false HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "v1 missing-platform count false",
+      "passed": true
+    },
+    {
+      "check": "GET /config/export?include_secrets=true HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "exports version2",
+      "passed": true
+    },
+    {
+      "check": "POST /accounts HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "GET /config/export?include_secrets=true HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "POST /config/import?dry_run=true HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "POST /config/import?dry_run=false HTTP 200",
+      "passed": true
+    },
+    {
+      "check": "GET /config/export?include_secrets=true HTTP 200",
+      "passed": true
+    }
+  ],
+  "resources": {
+    "namespace": "platform-refactor-g1-20261204_020057_fd0fad03",
+    "http_port": 19392,
+    "deny_port": 19393,
+    "pg_port": 35432,
+    "redis_port": 36379,
+    "redis_db": 13
+  },
+  "frozen_binary_sha256": "acdbf5cc54437980a204bf49cd2aeb74858c4a9c3579c005cd4edb19dae10205",
+  "no_real_accounts_or_remote_upstreams": true,
+  "candidate_not_built_by_runner": true,
+  "error_class": "AssertionError",
+  "failed_check": "v2 complete apply/export canonical package stable",
+  "network": {
+    "intercepted_proxy_requests": 1,
+    "synthetic_upstream_requests": 0,
+    "real_upstream_calls_made_by_runner": 0
+  },
+  "cleanup": {
+    "checks": [
+      {
+        "name": "owned_processes_reaped",
+        "ok": true
+      },
+      {
+        "name": "owned_ports_free",
+        "ok": false
+      },
+      {
+        "name": "owned_databases_absent",
+        "ok": true
+      },
+      {
+        "name": "owned_redis_keys_removed_db13_empty",
+        "ok": true
+      },
+      {
+        "name": "raw_directory_absent",
+        "ok": true
+      },
+      {
+        "name": "frozen_binary_unchanged",
+        "ok": true
+      }
+    ],
+    "count": 6,
+    "ok": false
+  }
+}

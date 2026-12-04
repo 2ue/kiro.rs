@@ -1,0 +1,36 @@
+{
+  "mode": "read_only_source_review",
+  "head": "693be254bcaf02e96c3c4074b774bcbefa586162",
+  "checks": {
+    "admin_gemini_noncanonical_or_empty_rejected": true,
+    "storage_gemini_noncanonical_or_empty_rejected": true,
+    "compare_only_gemini_canonicalizes_key": true,
+    "claude_storage_raw_natural_key_retained": true,
+    "admin_alias_cases_present": true,
+    "storage_alias_and_empty_cases_present": true
+  },
+  "all_static_checks": true,
+  "dynamic_tests_run_by_this_agent": false,
+  "source_files": [
+    {
+      "path": "src/admin/config_transfer.rs",
+      "sha256": "ffe24984be3f3bdea0626568014cb015cdf9ff125956b7598af7cacede2b9164"
+    },
+    {
+      "path": "src/storage/postgres/config.rs",
+      "sha256": "db87c001995347bbdd75c1c1d99e14800a507a1f8456ee2e618e409cf6f617f1"
+    },
+    {
+      "path": "src/admin/config_transfer_g1_tests.rs",
+      "sha256": "3ad35d757437ba36ab6aac25371c7a81f66744691f9864ba05f5cfc9f2a13dfa"
+    },
+    {
+      "path": "src/storage/postgres/config_g1_tests.rs",
+      "sha256": "1079f55dcbc2ed8cc2dbd0192dcd718694d5144b6152ba18a462283487f9b756"
+    },
+    {
+      "path": "src/models/catalog.rs",
+      "sha256": "094fcdafea509fa5a8f587695de2f3d8f821f94fb00da83f3875e1380acd9340"
+    }
+  ]
+}

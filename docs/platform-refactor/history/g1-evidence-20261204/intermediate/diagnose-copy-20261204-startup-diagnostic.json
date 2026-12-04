@@ -1,0 +1,4 @@
+{
+  "logs": "\nthread 'main' (380699115) panicked at src/app/stages.rs:663:10:\ncalled `Result::unwrap()` on an `Err` value: Os { code: 48, kind: AddrInUse, message: \"Address already in use\" }\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n",
+  "exit": 101
+}

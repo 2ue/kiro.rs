@@ -504,6 +504,10 @@ mod tests {
     #[test]
     fn cost_floor_tops_up_input_beyond_input_cap() {
         let pricing = ModelPricing {
+            tier_threshold_tokens: None,
+            input_cost_per_token_above_threshold: None,
+            output_cost_per_token_above_threshold: None,
+            cache_read_input_token_cost_above_threshold: None,
             input_cost_per_token: 3.0,
             output_cost_per_token: 15.0,
             cache_creation_input_token_cost: 3.75,

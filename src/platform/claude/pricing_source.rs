@@ -292,6 +292,10 @@ fn claude_family_version_candidate(model: &str) -> Option<String> {
 
 fn pricing_from_entry(value: &serde_json::Value) -> Option<ModelPricing> {
     let pricing = ModelPricing {
+        tier_threshold_tokens: None,
+        input_cost_per_token_above_threshold: None,
+        output_cost_per_token_above_threshold: None,
+        cache_read_input_token_cost_above_threshold: None,
         input_cost_per_token: number_field(value, "input_cost_per_token")?,
         output_cost_per_token: number_field(value, "output_cost_per_token")?,
         cache_creation_input_token_cost: number_field(value, "cache_creation_input_token_cost")
@@ -331,6 +335,10 @@ pub(crate) fn fallback_prices() -> HashMap<String, ModelPricing> {
         (
             "claude-haiku-4-5",
             ModelPricing {
+                tier_threshold_tokens: None,
+                input_cost_per_token_above_threshold: None,
+                output_cost_per_token_above_threshold: None,
+                cache_read_input_token_cost_above_threshold: None,
                 input_cost_per_token: 0.000001,
                 output_cost_per_token: 0.000005,
                 cache_creation_input_token_cost: 0.00000125,
@@ -341,6 +349,10 @@ pub(crate) fn fallback_prices() -> HashMap<String, ModelPricing> {
         (
             "claude-sonnet-4-5",
             ModelPricing {
+                tier_threshold_tokens: None,
+                input_cost_per_token_above_threshold: None,
+                output_cost_per_token_above_threshold: None,
+                cache_read_input_token_cost_above_threshold: None,
                 input_cost_per_token: 0.000003,
                 output_cost_per_token: 0.000015,
                 cache_creation_input_token_cost: 0.00000375,
@@ -351,6 +363,10 @@ pub(crate) fn fallback_prices() -> HashMap<String, ModelPricing> {
         (
             "claude-sonnet-4-6",
             ModelPricing {
+                tier_threshold_tokens: None,
+                input_cost_per_token_above_threshold: None,
+                output_cost_per_token_above_threshold: None,
+                cache_read_input_token_cost_above_threshold: None,
                 input_cost_per_token: 0.000003,
                 output_cost_per_token: 0.000015,
                 cache_creation_input_token_cost: 0.00000375,
@@ -361,6 +377,10 @@ pub(crate) fn fallback_prices() -> HashMap<String, ModelPricing> {
         (
             "claude-opus-4-5",
             ModelPricing {
+                tier_threshold_tokens: None,
+                input_cost_per_token_above_threshold: None,
+                output_cost_per_token_above_threshold: None,
+                cache_read_input_token_cost_above_threshold: None,
                 input_cost_per_token: 0.000005,
                 output_cost_per_token: 0.000025,
                 cache_creation_input_token_cost: 0.00000625,
@@ -371,6 +391,10 @@ pub(crate) fn fallback_prices() -> HashMap<String, ModelPricing> {
         (
             "claude-opus-4-6",
             ModelPricing {
+                tier_threshold_tokens: None,
+                input_cost_per_token_above_threshold: None,
+                output_cost_per_token_above_threshold: None,
+                cache_read_input_token_cost_above_threshold: None,
                 input_cost_per_token: 0.000005,
                 output_cost_per_token: 0.000025,
                 cache_creation_input_token_cost: 0.00000625,
@@ -381,6 +405,10 @@ pub(crate) fn fallback_prices() -> HashMap<String, ModelPricing> {
         (
             "claude-opus-4-7",
             ModelPricing {
+                tier_threshold_tokens: None,
+                input_cost_per_token_above_threshold: None,
+                output_cost_per_token_above_threshold: None,
+                cache_read_input_token_cost_above_threshold: None,
                 input_cost_per_token: 0.000005,
                 output_cost_per_token: 0.000025,
                 cache_creation_input_token_cost: 0.00000625,

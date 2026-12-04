@@ -26,6 +26,7 @@ struct TransferChange {
 struct TransferReport {
     dry_run: bool,
     unchanged: usize,
+    defaulted_claude_entries: usize,
     changes: Vec<TransferChange>,
 }
 
@@ -136,12 +137,20 @@ fn package_from_rows(
             .collect()
     };
     let mut accounts = collection("accounts");
-    for account in &mut accounts {
-        account
-            .as_object_mut()
+    let mut model_pricing = collection("modelPricing");
+    let mut manual_models = collection("manualModels");
+    for item in accounts
+        .iter_mut()
+        .chain(model_pricing.iter_mut())
+        .chain(manual_models.iter_mut())
+    {
+        item.as_object_mut()
             .unwrap()
             .entry("platform")
             .or_insert_with(|| json!(crate::common::contracts::platform::Platform::Claude));
+    }
+    for items in [&mut model_pricing, &mut manual_models] {
+        items.sort_by_key(|item| (item["platform"].to_string(), item["model"].to_string()));
     }
     if !include_secrets {
         for account in &mut accounts {
@@ -177,24 +186,36 @@ fn package_from_rows(
         }
     }
     Ok(ConfigPackage {
-        format_version: 1,
+        format_version: 2,
         exported_at: Utc::now().to_rfc3339(),
         accounts,
         runtime_config,
         route_scenarios: collection("routeScenarios"),
-        model_pricing: collection("modelPricing"),
-        manual_models: collection("manualModels"),
+        model_pricing,
+        manual_models,
         request_api_keys,
     })
 }
 fn comparable_package(package: &ConfigPackage) -> ConfigPackage {
     let mut result = package.clone();
-    for account in &mut result.accounts {
-        account
-            .as_object_mut()
-            .unwrap()
-            .entry("platform")
-            .or_insert_with(|| json!(crate::common::contracts::platform::Platform::Claude));
+    for item in result
+        .accounts
+        .iter_mut()
+        .chain(result.model_pricing.iter_mut())
+        .chain(result.manual_models.iter_mut())
+    {
+        if let Some(fields) = item.as_object_mut() {
+            fields
+                .entry("platform")
+                .or_insert_with(|| json!(crate::common::contracts::platform::Platform::Claude));
+        }
+    }
+    for value in &mut result.accounts {
+        if let Ok(account) = serde_json::from_value::<CreateAccountRequest>(value.clone()) {
+            value["authType"] = json!(account.auth_type);
+            value["headerProfile"] = json!(account.header_profile);
+            value["appendBetaQuery"] = json!(account.append_beta_query);
+        }
     }
     let names: BTreeMap<String, String> = package
         .accounts
@@ -244,9 +265,20 @@ fn compare_packages(
 ) -> Result<TransferReport, AdminServiceError> {
     let current = comparable_package(current);
     let next = comparable_package(next);
+    for account in &next.accounts {
+        if let Some(existing) = current
+            .accounts
+            .iter()
+            .find(|item| item["name"] == account["name"])
+            && existing["platform"] != account["platform"]
+        {
+            return Err(invalid("账号平台创建后不可修改"));
+        }
+    }
     let mut report = TransferReport {
         dry_run,
         unchanged: 0,
+        defaulted_claude_entries: 0,
         changes: Vec::new(),
     };
     for (kind, key, before, after) in [
@@ -290,11 +322,29 @@ fn compare_packages(
         let index = |items: Vec<Value>| -> Result<BTreeMap<String, Value>, AdminServiceError> {
             let mut map = BTreeMap::new();
             for mut value in items {
-                let name = value[key]
+                let model_or_name = value[key]
                     .as_str()
                     .filter(|s| !s.trim().is_empty())
-                    .ok_or_else(|| invalid(format!("{kind} 缺少自然键 {key}")))?
-                    .to_string();
+                    .ok_or_else(|| invalid(format!("{kind} 缺少自然键 {key}")))?;
+                let name = if key == "model" {
+                    let platform: crate::common::contracts::platform::Platform =
+                        serde_json::from_value(value["platform"].clone()).map_err(invalid)?;
+                    let normalized =
+                        if platform == crate::common::contracts::platform::Platform::Gemini {
+                            crate::models::catalog::normalize_model_id_for_platform(
+                                platform,
+                                model_or_name,
+                            )
+                        } else {
+                            model_or_name.to_string()
+                        };
+                    if normalized.is_empty() {
+                        return Err(invalid(format!("{kind} 模型自然键无效")));
+                    }
+                    format!("{}:{normalized}", platform.as_str())
+                } else {
+                    model_or_name.to_string()
+                };
                 // id 是跨机器的引用标识，比较时不参与条目本身的变化判定。
                 value.as_object_mut().unwrap().remove("id");
                 if map.insert(name.clone(), value).is_some() {
@@ -324,10 +374,59 @@ fn compare_packages(
     }
     Ok(report)
 }
-fn validate_package(package: &ConfigPackage, local: &Config) -> Result<Config, AdminServiceError> {
-    if package.format_version != 1 {
+fn normalize_package(package: &mut ConfigPackage) -> Result<usize, AdminServiceError> {
+    if !matches!(package.format_version, 1 | 2) {
         return Err(invalid("不支持的 formatVersion"));
     }
+    let legacy = package.format_version == 1;
+    let mut defaulted_claude_entries = 0;
+    for item in package
+        .accounts
+        .iter_mut()
+        .chain(package.model_pricing.iter_mut())
+        .chain(package.manual_models.iter_mut())
+    {
+        let fields = item
+            .as_object_mut()
+            .ok_or_else(|| invalid("账号、模型与价格条目必须为对象"))?;
+        if !fields.contains_key("platform") {
+            if !legacy {
+                return Err(invalid("2 版配置包的账号、模型与价格必须指定 platform"));
+            }
+            fields.insert("platform".into(), json!("claude"));
+            defaulted_claude_entries += 1;
+        }
+        serde_json::from_value::<crate::common::contracts::platform::Platform>(
+            fields["platform"].clone(),
+        )
+        .map_err(invalid)?;
+    }
+    for items in [&package.model_pricing, &package.manual_models] {
+        let mut keys = BTreeSet::new();
+        for item in items {
+            let platform: crate::common::contracts::platform::Platform =
+                serde_json::from_value(item["platform"].clone()).map_err(invalid)?;
+            let model = item["model"]
+                .as_str()
+                .ok_or_else(|| invalid("模型与价格条目缺少 model"))?;
+            let normalized =
+                crate::models::catalog::normalize_model_id_for_platform(platform, model);
+            if platform == crate::common::contracts::platform::Platform::Gemini
+                && (normalized.is_empty() || normalized != model)
+            {
+                return Err(invalid("Gemini 模型与价格必须使用规范 model 标识"));
+            }
+            if !keys.insert((platform, model)) {
+                return Err(invalid("模型与价格存在重复的规范自然键"));
+            }
+        }
+    }
+    Ok(defaulted_claude_entries)
+}
+fn validate_package(package: &ConfigPackage, local: &Config) -> Result<Config, AdminServiceError> {
+    let mut normalized = package.clone();
+    normalize_package(&mut normalized)?;
+    let package = &normalized;
     if !package.runtime_config.is_object() {
         return Err(invalid("runtimeConfig 必须为对象"));
     }
@@ -374,14 +473,15 @@ fn validate_package(package: &ConfigPackage, local: &Config) -> Result<Config, A
     }
     let mut ids = BTreeSet::new();
     for value in &package.accounts {
-        if let Some(platform) = value.get("platform") {
-            serde_json::from_value::<crate::common::contracts::platform::Platform>(
-                platform.clone(),
-            )
-            .map_err(invalid)?;
-        }
         let account: CreateAccountRequest =
             serde_json::from_value(value.clone()).map_err(invalid)?;
+        crate::accounts::platform_rules::validate(
+            account.platform,
+            account.auth_type,
+            account.header_profile,
+            account.append_beta_query,
+        )
+        .map_err(invalid)?;
         if account.name.trim().is_empty()
             || account.api_key.trim().is_empty()
             || url::Url::parse(&account.base_url).is_err()
@@ -450,6 +550,11 @@ fn validate_package(package: &ConfigPackage, local: &Config) -> Result<Config, A
         }
     }
     for value in &package.model_pricing {
+        let platform: crate::common::contracts::platform::Platform =
+            serde_json::from_value(value["platform"].clone()).map_err(invalid)?;
+        let pricing: crate::billing::pricing::ModelPricing =
+            serde_json::from_value(value.clone()).map_err(invalid)?;
+        validate_package_pricing(platform, &pricing)?;
         if value["model"]
             .as_str()
             .is_none_or(|model| model.trim().is_empty())
@@ -474,6 +579,19 @@ fn validate_package(package: &ConfigPackage, local: &Config) -> Result<Config, A
         }
     }
     Ok(config)
+}
+fn validate_package_pricing(
+    platform: crate::common::contracts::platform::Platform,
+    pricing: &crate::billing::pricing::ModelPricing,
+) -> Result<(), AdminServiceError> {
+    pricing.validate().map_err(invalid)?;
+    if platform == crate::common::contracts::platform::Platform::Gemini
+        && (pricing.cache_creation_input_token_cost != 0.0
+            || pricing.cache_creation_1h_input_token_cost != 0.0)
+    {
+        return Err(invalid("Gemini 缓存写入价格必须为 0"));
+    }
+    Ok(())
 }
 fn validate_route_references(
     route: &crate::config::routes::RouteConfig,
@@ -549,12 +667,13 @@ pub async fn export_config(
 pub async fn import_config(
     State(state): State<AdminState>,
     Query(query): Query<ImportQuery>,
-    Json(package): Json<ConfigPackage>,
+    Json(mut package): Json<ConfigPackage>,
 ) -> Response {
     let result = async {
         if !query.dry_run && contains_redacted(&json!(package)) {
             return Err(invalid("包含 <redacted> 的配置包只能预览，不能应用"));
         }
+        let defaulted_claude_entries = normalize_package(&mut package)?;
         let config = validate_package(&package, &state.service.runtime.config())?;
         let current = package_from_rows(
             state
@@ -565,10 +684,20 @@ pub async fn import_config(
                 .map_err(internal)?,
             !contains_redacted(&json!(package)),
         )?;
-        let report = compare_packages(&current, &package, query.dry_run)?;
+        let mut report = compare_packages(&current, &package, query.dry_run)?;
+        report.defaulted_claude_entries = defaulted_claude_entries;
         if !query.dry_run {
-            let previous_models = state.service.model_capabilities.status().models;
-            let previous_prices = state.service.pricing_catalog.status().models;
+            let platforms = [
+                crate::common::contracts::platform::Platform::Claude,
+                crate::common::contracts::platform::Platform::Gemini,
+            ];
+            let previous_catalogs = platforms.map(|platform| {
+                (
+                    platform,
+                    state.service.model_capabilities.status_for_platform(platform),
+                    state.service.pricing_catalog.status_for_platform(platform),
+                )
+            });
             let rows = |items: &[Value]| {
                 items
                     .iter()
@@ -598,59 +727,48 @@ pub async fn import_config(
                 .service
                 .usage_recorder
                 .set_limit(config.usage_record_limit);
-            let models = state
-                .service
-                .postgres_store
-                .load_model_capabilities_status()
-                .await
-                .map_err(internal)?;
-            let prices = state
-                .service
-                .postgres_store
-                .load_pricing_status()
-                .await
-                .map_err(internal)?;
-            if let Some(status) = models {
+            for (platform, previous_models, previous_prices) in previous_catalogs {
+                let models = state
+                    .service
+                    .postgres_store
+                    .load_model_capabilities_status_for_platform(platform)
+                    .await
+                    .map_err(internal)?;
+                let prices = state
+                    .service
+                    .postgres_store
+                    .load_pricing_status_for_platform(platform)
+                    .await
+                    .map_err(internal)?;
+                if let Some(status) = models {
+                    state
+                        .service
+                        .model_capabilities
+                        .load_persisted_status_for_platform(platform, status);
+                } else {
+                    let mut status = previous_models;
+                    status.models.retain(|model| {
+                        !matches!(model.source.as_deref(), Some("manual" | "account_discovery"))
+                    });
+                    status.model_count = status.models.len();
+                    status.available = !status.models.is_empty();
+                    state
+                        .service
+                        .model_capabilities
+                        .load_persisted_status_for_platform(platform, status);
+                }
+                let mut status = prices.unwrap_or_else(|| {
+                    let mut status = previous_prices;
+                    status.models.clear();
+                    status.model_count = 0;
+                    status.available = false;
+                    status
+                });
+                status.model_count = status.models.len();
                 state
                     .service
-                    .model_capabilities
-                    .load_persisted_status(status);
-            } else {
-                for mut model in previous_models {
-                    if matches!(
-                        model.source.as_deref(),
-                        Some("manual" | "account_discovery")
-                    ) {
-                        model.source = Some("manual".into());
-                        state
-                            .service
-                            .model_capabilities
-                            .upsert_manual_model(model.clone());
-                        state
-                            .service
-                            .model_capabilities
-                            .delete_manual_model(&model.model);
-                    }
-                }
-            }
-            if let Some(status) = prices {
-                state.service.pricing_catalog.load_persisted_status(status);
-            } else {
-                for price in previous_prices {
-                    // 空价格包需要清除旧快照；目录现有删除入口仅接受手动来源。
-                    let mut pricing = price.pricing;
-                    if pricing.input_cost_per_token == 0.0 && pricing.output_cost_per_token == 0.0 {
-                        pricing.input_cost_per_token = f64::MIN_POSITIVE;
-                    }
-                    state
-                        .service
-                        .pricing_catalog
-                        .upsert_manual_price(&price.model, pricing);
-                    state
-                        .service
-                        .pricing_catalog
-                        .delete_manual_price(&price.model);
-                }
+                    .pricing_catalog
+                    .load_persisted_status_for_platform(platform, status);
             }
             state
                 .service
@@ -661,7 +779,7 @@ pub async fn import_config(
                 None,
                 true,
                 None,
-                json!({"changes": report.changes.len()}),
+                json!({"changes": report.changes.len(), "defaultedClaudeEntries": report.defaulted_claude_entries}),
             );
             if let Err(error) = state
                 .service
@@ -723,7 +841,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_config_package_defaults_account_platform_without_changing_format_version() {
+    fn legacy_config_package_defaults_account_platform_and_exports_version_two() {
         let mut config = Config::default();
         config.set_request_api_keys(vec!["request-key-platform-compat"]);
         let mut account = serde_json::to_value(crate::dispatch::tests::test_pool(
@@ -740,13 +858,15 @@ mod tests {
             "manualModels": []
         });
         let package = package_from_rows(rows, true).unwrap();
-        assert_eq!(package.format_version, 1);
+        assert_eq!(package.format_version, 2);
         assert_eq!(package.accounts[0]["platform"], "claude");
         let mut legacy = package.clone();
+        legacy.format_version = 1;
         legacy.accounts[0]
             .as_object_mut()
             .unwrap()
             .remove("platform");
+        assert_eq!(normalize_package(&mut legacy).unwrap(), 1);
         validate_package(&legacy, &config).unwrap();
         assert!(
             compare_packages(&package, &legacy, true)
@@ -755,7 +875,7 @@ mod tests {
                 .is_empty()
         );
         let mut unknown = package;
-        unknown.accounts[0]["platform"] = json!("gemini");
+        unknown.accounts[0]["platform"] = json!("unsupported");
         assert!(validate_package(&unknown, &config).is_err());
     }
 
@@ -854,3 +974,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "config_transfer_g1_tests.rs"]
+mod g1_tests;

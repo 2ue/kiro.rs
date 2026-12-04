@@ -406,6 +406,10 @@ mod tests {
 
     fn opus55() -> ModelPricing {
         ModelPricing {
+            tier_threshold_tokens: None,
+            input_cost_per_token_above_threshold: None,
+            output_cost_per_token_above_threshold: None,
+            cache_read_input_token_cost_above_threshold: None,
             input_cost_per_token: 0.000004,
             output_cost_per_token: 0.00002,
             cache_creation_input_token_cost: 0.000005,

@@ -694,8 +694,21 @@ pub async fn preview_prompt_injection(
 
 /// GET /api/admin/model-pricing
 /// 获取模型价格目录状态
-pub async fn get_model_pricing(State(state): State<AdminState>) -> impl IntoResponse {
-    Json(state.service.get_model_pricing())
+#[derive(Debug, Default, Deserialize)]
+pub struct ModelPlatformQuery {
+    #[serde(default)]
+    platform: crate::common::contracts::platform::Platform,
+}
+
+pub async fn get_model_pricing(
+    State(state): State<AdminState>,
+    Query(params): Query<ModelPlatformQuery>,
+) -> impl IntoResponse {
+    Json(
+        state
+            .service
+            .get_model_pricing_for_platform(params.platform),
+    )
 }
 
 /// POST /api/admin/model-pricing/sync
@@ -706,8 +719,15 @@ pub async fn sync_model_pricing(State(state): State<AdminState>) -> impl IntoRes
 
 /// GET /api/admin/model-capabilities
 /// 获取模型能力目录状态
-pub async fn get_model_capabilities(State(state): State<AdminState>) -> impl IntoResponse {
-    Json(state.service.get_model_capabilities())
+pub async fn get_model_capabilities(
+    State(state): State<AdminState>,
+    Query(params): Query<ModelPlatformQuery>,
+) -> impl IntoResponse {
+    Json(
+        state
+            .service
+            .get_model_capabilities_for_platform(params.platform),
+    )
 }
 
 /// POST /api/admin/model-capabilities/manual

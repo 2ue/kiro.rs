@@ -9,6 +9,30 @@ pub(super) struct RequiredPostgresColumn {
 
 pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMNS: &[RequiredPostgresColumn] = &[
     RequiredPostgresColumn {
+        table_name: "model_capabilities",
+        column_name: "platform",
+    },
+    RequiredPostgresColumn {
+        table_name: "model_pricing",
+        column_name: "platform",
+    },
+    RequiredPostgresColumn {
+        table_name: "model_pricing",
+        column_name: "tier_threshold_tokens",
+    },
+    RequiredPostgresColumn {
+        table_name: "model_pricing",
+        column_name: "input_cost_per_token_above_threshold",
+    },
+    RequiredPostgresColumn {
+        table_name: "model_pricing",
+        column_name: "output_cost_per_token_above_threshold",
+    },
+    RequiredPostgresColumn {
+        table_name: "model_pricing",
+        column_name: "cache_read_input_token_cost_above_threshold",
+    },
+    RequiredPostgresColumn {
         table_name: "accounts",
         column_name: "platform",
     },
@@ -366,6 +390,23 @@ pub(super) const USAGE_INDEX_DEFINITIONS: &[UsageIndexDefinition] = &[
     },
 ];
 
+fn canonical_platform_check_expression(expression: &str) -> String {
+    expression
+        .replace("::text", "")
+        .chars()
+        .filter(|character| !character.is_whitespace() && !matches!(character, '(' | ')'))
+        .collect()
+}
+
+const TWO_PLATFORM_CHECK_EXPRESSION: &str =
+    "platform = ANY (ARRAY['claude'::text, 'gemini'::text])";
+const PLATFORM_ACCOUNT_AUTH_CHECK_EXPRESSION: &str = "CASE platform
+    WHEN 'claude'::text THEN auth_type = ANY (ARRAY['bearer'::text, 'x_api_key'::text])
+        AND header_profile = ANY (ARRAY['generic'::text, 'anthropic_passthrough'::text, 'claude_code_mimic'::text])
+    WHEN 'gemini'::text THEN auth_type = ANY (ARRAY['x_goog_api_key'::text, 'query_key'::text, 'bearer'::text])
+        AND header_profile = 'generic'::text AND NOT append_beta_query
+    ELSE false END";
+
 impl PostgresStore {
     pub(super) async fn verify_required_schema_compatibility(
         &self,
@@ -419,12 +460,7 @@ impl PostgresStore {
         if !raw_source_constraint_current {
             missing.push("accounts.raw_usage_source_check".to_string());
         }
-        let account_platform_constraint_current: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = 'accounts'::regclass AND conname = 'accounts_platform_check' AND convalidated AND pg_get_constraintdef(oid) = 'CHECK ((platform = ''claude''::text))')"
-        ).fetch_one(&self.pool).await?;
-        if !account_platform_constraint_current {
-            missing.push("accounts.platform_check=claude".to_string());
-        }
+        missing.extend(self.platform_catalog_schema_issues().await?);
 
         if !self
             .usage_cleanup_batch_size_constraint_is_current()
@@ -446,6 +482,172 @@ impl PostgresStore {
             missing.join(", "),
             migration_state
         );
+    }
+
+    async fn platform_catalog_schema_issues(&self) -> anyhow::Result<Vec<String>> {
+        let mut issues = Vec::new();
+        let columns = sqlx::query(
+            "SELECT table_name, column_name, data_type, is_nullable, column_default
+             FROM information_schema.columns WHERE table_schema = current_schema()
+             AND table_name = ANY($1::text[])",
+        )
+        .bind(vec![
+            "accounts",
+            "usage_records",
+            "model_capabilities",
+            "model_pricing",
+        ])
+        .fetch_all(&self.pool)
+        .await?;
+        let column_specs = [
+            ("accounts", "platform", "text", false, Some("'claude'")),
+            ("usage_records", "platform", "text", false, Some("'claude'")),
+            (
+                "model_capabilities",
+                "platform",
+                "text",
+                false,
+                Some("'claude'"),
+            ),
+            ("model_pricing", "platform", "text", false, Some("'claude'")),
+            ("accounts", "auth_type", "text", false, Some("'bearer'")),
+            (
+                "accounts",
+                "header_profile",
+                "text",
+                false,
+                Some("'generic'"),
+            ),
+            (
+                "accounts",
+                "append_beta_query",
+                "boolean",
+                false,
+                Some("false"),
+            ),
+            (
+                "model_pricing",
+                "tier_threshold_tokens",
+                "integer",
+                true,
+                None,
+            ),
+            (
+                "model_pricing",
+                "input_cost_per_token_above_threshold",
+                "double precision",
+                true,
+                None,
+            ),
+            (
+                "model_pricing",
+                "output_cost_per_token_above_threshold",
+                "double precision",
+                true,
+                None,
+            ),
+            (
+                "model_pricing",
+                "cache_read_input_token_cost_above_threshold",
+                "double precision",
+                true,
+                None,
+            ),
+        ];
+        for (table, column, data_type, nullable, default) in column_specs {
+            let row = columns.iter().find(|row| {
+                row.get::<String, _>("table_name") == table
+                    && row.get::<String, _>("column_name") == column
+            });
+            let matches = row.is_some_and(|row| {
+                row.get::<String, _>("data_type") == data_type
+                    && (row.get::<String, _>("is_nullable") == "YES") == nullable
+                    && row
+                        .get::<Option<String>, _>("column_default")
+                        .map(|value| canonical_platform_check_expression(&value))
+                        == default.map(canonical_platform_check_expression)
+            });
+            if !matches {
+                issues.push(format!("{table}.{column}.type/default/nullability"));
+            }
+        }
+        let constraints = sqlx::query(
+            "SELECT t.relname AS table_name, c.conname, c.convalidated,
+                    pg_get_expr(c.conbin, c.conrelid) AS expression
+             FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+             JOIN pg_namespace n ON n.oid = t.relnamespace
+             WHERE n.nspname = current_schema() AND c.contype = 'c'
+             AND t.relname = ANY($1::text[])",
+        )
+        .bind(vec![
+            "accounts",
+            "usage_records",
+            "model_capabilities",
+            "model_pricing",
+        ])
+        .fetch_all(&self.pool)
+        .await?;
+        let check_specs = [
+            (
+                "accounts",
+                "accounts_platform_check",
+                TWO_PLATFORM_CHECK_EXPRESSION,
+                true,
+            ),
+            (
+                "accounts",
+                "accounts_platform_auth_check",
+                PLATFORM_ACCOUNT_AUTH_CHECK_EXPRESSION,
+                true,
+            ),
+            (
+                "usage_records",
+                "usage_records_platform_check",
+                TWO_PLATFORM_CHECK_EXPRESSION,
+                false,
+            ),
+            (
+                "model_capabilities",
+                "model_capabilities_platform_check",
+                TWO_PLATFORM_CHECK_EXPRESSION,
+                true,
+            ),
+            (
+                "model_pricing",
+                "model_pricing_platform_check",
+                TWO_PLATFORM_CHECK_EXPRESSION,
+                true,
+            ),
+        ];
+        for (table, name, expression, validated) in check_specs {
+            let matches = constraints.iter().any(|row| {
+                row.get::<String, _>("table_name") == table
+                    && row.get::<String, _>("conname") == name
+                    && (!validated || row.get::<bool, _>("convalidated"))
+                    && canonical_platform_check_expression(&row.get::<String, _>("expression"))
+                        == canonical_platform_check_expression(expression)
+            });
+            if !matches {
+                issues.push(format!("{table}.{name}.definition/validation"));
+            }
+        }
+        for table in ["model_capabilities", "model_pricing"] {
+            let keys: Option<Vec<String>> = sqlx::query_scalar(
+                "SELECT array_agg(a.attname::text ORDER BY k.ordinality)
+                 FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid
+                 JOIN pg_namespace n ON n.oid = t.relnamespace
+                 CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS k(attnum, ordinality)
+                 JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
+                 WHERE n.nspname = current_schema() AND t.relname = $1 AND c.contype = 'p'",
+            )
+            .bind(table)
+            .fetch_one(&self.pool)
+            .await?;
+            if keys.as_deref() != Some(["platform".to_string(), "model".to_string()].as_slice()) {
+                issues.push(format!("{table}.primary_key=(platform,model)"));
+            }
+        }
+        Ok(issues)
     }
 
     pub(super) async fn usage_cleanup_batch_size_constraint_is_current(
@@ -500,6 +702,12 @@ impl PostgresStore {
                     &mut tx,
                     "platform-columns-v1",
                     PLATFORM_COLUMNS_V1_SQL,
+                )
+                .await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    PLATFORM_GEMINI_CATALOG_V1_VERSION,
+                    PLATFORM_GEMINI_CATALOG_V1_SQL,
                 )
                 .await?;
                 ensure_usage_indexes_if_startup_safe(&mut tx).await?;
@@ -958,6 +1166,10 @@ pub(super) async fn execute_sql_statements_in_tx(
 }
 
 pub(super) const SCHEMA_SQL: &str = include_str!("sql/schema.sql");
+
+pub(super) const PLATFORM_GEMINI_CATALOG_V1_VERSION: &str = "platform-gemini-catalog-v1";
+pub(super) const PLATFORM_GEMINI_CATALOG_V1_SQL: &str =
+    include_str!("sql/migrations/platform_gemini_catalog_v1.sql");
 
 // Explicit maintenance-only backfill. Do not call this from the default startup
 // migration path; it can scan/update historical usage tables on large installs.
@@ -1511,7 +1723,7 @@ mod platform_migration_tests {
             .execute(store.pool())
             .await
             .unwrap();
-        sqlx::query("DELETE FROM schema_migrations WHERE version = 'platform-columns-v1'")
+        sqlx::query("DELETE FROM schema_migrations WHERE version IN ('platform-columns-v1', 'platform-gemini-catalog-v1')")
             .execute(store.pool())
             .await
             .unwrap();
@@ -1627,3 +1839,7 @@ mod platform_migration_tests {
         store.drop_test_schema().await.unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "schema_platform_g1_tests.rs"]
+mod platform_g1_tests;

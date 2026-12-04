@@ -1,0 +1,59 @@
+{
+  "status": "passed",
+  "dynamic_executed": false,
+  "checks": {
+    "locked_reqwest_0_12_28": true,
+    "locked_hyper_util_0_1_19": true,
+    "reqwest_system_proxy_feature": true,
+    "price_sync_default_client": true,
+    "model_discovery_default_client": true,
+    "reqwest_new_default_builder": true,
+    "reqwest_default_auto_proxy": true,
+    "reqwest_build_adds_system_proxy": true,
+    "reqwest_system_proxy_uses_hyper": true,
+    "hyper_env_https_precedence": true,
+    "hyper_env_all_fallback": true,
+    "mac_only_fills_missing_https": true,
+    "cgi_request_method_can_disable_proxy": true,
+    "discover_registered_adapter_before_url": true,
+    "discover_registered_adapter_before_send": true,
+    "two_catalog_handlers_platform_query": true,
+    "both_catalog_service_getters_platform_partition": true
+  },
+  "count": 17,
+  "source_files": {
+    "candidate_catalog": {
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/src/billing/catalog.rs",
+      "sha256": "eadb052230ae7d983ab397952cf14dab083b2754ed45c9d5ff3932328851cb65"
+    },
+    "candidate_handlers": {
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/src/admin/handlers.rs",
+      "sha256": "099c057c94ddef45c0089e0b6c594e8aef8b23f4d18615dfd1d2e96afa87f341"
+    },
+    "candidate_service": {
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/src/admin/service.rs",
+      "sha256": "490b18d31e6828c24cf106d0290fbb40e4dec2925b817cc7b570ed9d23425474"
+    },
+    "candidate_manifest": {
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/Cargo.toml",
+      "sha256": "f69bc6789b90ce502a4875cc26d8f017705e6fe36f0198195c683e59f718f5bb"
+    },
+    "candidate_lock": {
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/Cargo.lock",
+      "sha256": "bc8fb12c88873ddcb766f3391454b968b2c75fcac16ef533a9b9ac16e2d7471f"
+    },
+    "reqwest_client": {
+      "path": "/Users/yuanfeijie/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/reqwest-0.12.28/src/async_impl/client.rs",
+      "sha256": "8c30b009838be2126b90344ef97fb6141ac8bdf695f4e7bb00a3052a707d9b5c"
+    },
+    "reqwest_proxy": {
+      "path": "/Users/yuanfeijie/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/reqwest-0.12.28/src/proxy.rs",
+      "sha256": "7d5d3ed0fe95b0c82f1081e0907f4691d53c929dbe0f2c6134dceaca304839ba"
+    },
+    "hyper_proxy_matcher": {
+      "path": "/Users/yuanfeijie/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/hyper-util-0.1.19/src/client/proxy/matcher.rs",
+      "sha256": "2d1eb569bf0437d876fd3332f80596bb86d060f51fb4f46a9e8243d75885007d"
+    }
+  },
+  "finding": "Both pricing sync/model-source fetch sites share default reqwest client; env proxy intercepts HTTPS before destination connection, no_proxy limited to loopback. Runner removes inherited REQUEST_METHOD to prevent hyper CGI path disabling proxy. Actual interception remains a runtime hard gate."
+}

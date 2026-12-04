@@ -30,6 +30,8 @@ pub struct SetSupportedModelsRequest {
 #[serde(rename_all = "camelCase")]
 pub struct DiscoverAccountSupportedModelsRequest {
     #[serde(default)]
+    pub platform: Option<crate::common::contracts::platform::Platform>,
+    #[serde(default)]
     pub base_url: Option<String>,
     #[serde(default)]
     pub api_key: Option<String>,
@@ -172,6 +174,8 @@ pub struct UsageCleanupStatusResponse {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CopyAccountRequest {
+    #[serde(default)]
+    pub target_platform: Option<crate::common::contracts::platform::Platform>,
     /// 新账号名称；留空则为“{来源名} 副本”。
     #[serde(default)]
     pub name: Option<String>,
@@ -545,6 +549,10 @@ impl ManualModelPricingRequest {
             .unwrap_or(0.0);
         Some(
             ModelPricing {
+                tier_threshold_tokens: None,
+                input_cost_per_token_above_threshold: None,
+                output_cost_per_token_above_threshold: None,
+                cache_read_input_token_cost_above_threshold: None,
                 input_cost_per_token: input,
                 output_cost_per_token: output,
                 cache_creation_input_token_cost: cache_creation,

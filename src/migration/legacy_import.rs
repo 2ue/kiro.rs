@@ -222,7 +222,7 @@ fn migrate_accounts(rows: &[Value], report: &mut MigrationReport) -> Vec<Value> 
                 report.concurrency += u64::from(account.max_concurrent_requests);
                 if let Err(error) = validate_account(&account) { report.errors.push(format!("{path}：{error}")); }
                 // 对缺列的旧 schema 填当前类型默认值，SQL 写入不依赖 nullable 默认。
-                let defaults = json!({"platform":"claude","auth_type":"bearer","header_profile":"generic","append_beta_query":false,
+                let defaults = json!({"platform":account.platform,"auth_type":account.auth_type,"header_profile":account.header_profile,"append_beta_query":account.append_beta_query,
                     "header_overrides":{},"wire_profile":"default","tls_profile":"default","enabled":true,
                     "priority":100,"max_concurrent_requests":10,"usage_projection_mode":"current_path_policy",
                     "stream_response_mode":null,"auto_disable_policy":"inherit","pre_output_stream_retry_mode":"inherit",
@@ -238,6 +238,12 @@ fn migrate_accounts(rows: &[Value], report: &mut MigrationReport) -> Vec<Value> 
 }
 
 fn validate_account(account: &CreateAccountRequest) -> anyhow::Result<()> {
+    crate::accounts::platform_rules::validate(
+        account.platform,
+        account.auth_type,
+        account.header_profile,
+        account.append_beta_query,
+    )?;
     anyhow::ensure!(!account.name.trim().is_empty(), "账号名称不能为空");
     let url = url::Url::parse(&account.base_url)?;
     anyhow::ensure!(
@@ -796,10 +802,25 @@ fn migrate_models(rows: &[Value], capabilities: bool, report: &mut MigrationRepo
     } else {
         "modelPricing"
     };
-    check_natural_keys(rows, "model", label, report);
+    let mut keys = BTreeSet::new();
+    for row in rows {
+        let platform = row
+            .get("platform")
+            .cloned()
+            .unwrap_or_else(|| json!("claude"));
+        let model = row["model"].as_str().unwrap_or_default();
+        if model.trim().is_empty() || !keys.insert((platform.to_string(), model.to_string())) {
+            report.errors.push(format!(
+                "{label} 的自然键 (platform,model) 缺失、为空或重复"
+            ));
+        }
+    }
     rows.iter()
         .map(|row| {
             let mut row = row.clone();
+            if let Some(fields) = row.as_object_mut() {
+                fields.entry("platform").or_insert_with(|| json!("claude"));
+            }
             if capabilities {
                 if row["source"] != "manual" {
                     report.errors.push(format!("{label} 仅接受 source=manual"));
@@ -825,9 +846,9 @@ fn migrate_models(rows: &[Value], capabilities: bool, report: &mut MigrationRepo
             report.moved(
                 &format!("{label}[{}]", row_name(row.get("model"))),
                 if capabilities {
-                    "model_capabilities（model 自然键，listed=true）"
+                    "model_capabilities（platform/model 自然键，listed=true）"
                 } else {
-                    "model_pricing（model 自然键）"
+                    "model_pricing（platform/model 自然键）"
                 },
             );
             row
@@ -836,6 +857,8 @@ fn migrate_models(rows: &[Value], capabilities: bool, report: &mut MigrationRepo
 }
 
 fn validate_model_row(row: &Value, capabilities: bool) -> anyhow::Result<()> {
+    let platform: crate::common::contracts::platform::Platform =
+        serde_json::from_value(row["platform"].clone())?;
     if capabilities {
         let fields = row.as_object().context("模型必须为对象")?;
         let camel = Value::Object(
@@ -846,6 +869,21 @@ fn validate_model_row(row: &Value, capabilities: bool) -> anyhow::Result<()> {
         );
         serde_json::from_value::<crate::models::catalog::ModelCapabilityItem>(camel)?;
     } else {
+        let fields = row.as_object().context("价格必须为对象")?;
+        let camel = Value::Object(
+            fields
+                .iter()
+                .map(|(key, value)| (camel_case(key), value.clone()))
+                .collect(),
+        );
+        let pricing: crate::billing::pricing::ModelPricing = serde_json::from_value(camel)?;
+        pricing.validate().map_err(anyhow::Error::msg)?;
+        anyhow::ensure!(
+            platform != crate::common::contracts::platform::Platform::Gemini
+                || (pricing.cache_creation_input_token_cost == 0.0
+                    && pricing.cache_creation_1h_input_token_cost == 0.0),
+            "Gemini 缓存写入价格必须为 0"
+        );
         for key in [
             "input_cost_per_token",
             "output_cost_per_token",
@@ -872,3 +910,7 @@ fn validate_model_row(row: &Value, capabilities: bool) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "legacy_import_g1_tests.rs"]
+mod g1_tests;

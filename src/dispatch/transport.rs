@@ -195,6 +195,8 @@ fn protocol_account_view(
         auth: match pool.auth_type {
             AccountAuthType::Bearer => ProtocolAuth::Bearer,
             AccountAuthType::XApiKey => ProtocolAuth::ApiKeyHeader,
+            AccountAuthType::XGoogApiKey => ProtocolAuth::GoogleApiKeyHeader,
+            AccountAuthType::QueryKey => ProtocolAuth::ApiKeyQuery,
         },
         header_profile: match pool.header_profile {
             AccountHeaderProfile::Generic => ProtocolHeaderProfile::Generic,

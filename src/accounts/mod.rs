@@ -20,6 +20,7 @@ use crate::config::{
 mod quality;
 pub use quality::AccountQualityState;
 
+pub(crate) mod platform_rules;
 mod requests;
 mod status;
 
@@ -31,6 +32,8 @@ pub use status::*;
 pub enum AccountAuthType {
     Bearer,
     XApiKey,
+    XGoogApiKey,
+    QueryKey,
 }
 
 impl Default for AccountAuthType {
@@ -48,6 +51,8 @@ impl AccountAuthType {
         match value.trim().to_ascii_lowercase().as_str() {
             "bearer" => Some(Self::Bearer),
             "x_api_key" | "x-api-key" | "xapikey" => Some(Self::XApiKey),
+            "x_goog_api_key" | "x-goog-api-key" => Some(Self::XGoogApiKey),
+            "query_key" | "query-key" => Some(Self::QueryKey),
             _ => None,
         }
     }
@@ -56,6 +61,8 @@ impl AccountAuthType {
         match self {
             Self::Bearer => "bearer",
             Self::XApiKey => "x_api_key",
+            Self::XGoogApiKey => "x_goog_api_key",
+            Self::QueryKey => "query_key",
         }
     }
 }

@@ -1,0 +1,9 @@
+{
+  "differences": [
+    {
+      "path": "/modelPricing/0/sourceUrl",
+      "kind": "value"
+    }
+  ],
+  "label": "restart retains modelPricing claude"
+}

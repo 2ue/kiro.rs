@@ -99,11 +99,11 @@ pub(super) async fn read_package(
     .fetch_all(&mut *tx)
     .await?;
     let model_pricing =
-        sqlx::query_scalar::<_, Value>("SELECT to_jsonb(t) FROM model_pricing t ORDER BY model")
+        sqlx::query_scalar::<_, Value>("SELECT to_jsonb(t) FROM model_pricing t ORDER BY COALESCE(to_jsonb(t)->>'platform','claude'), model")
             .fetch_all(&mut *tx)
             .await?;
     let model_capabilities = sqlx::query_scalar::<_, Value>(
-        "SELECT to_jsonb(t) FROM model_capabilities t WHERE source = 'manual' ORDER BY model",
+        "SELECT to_jsonb(t) FROM model_capabilities t WHERE source = 'manual' ORDER BY COALESCE(to_jsonb(t)->>'platform','claude'), model",
     )
     .fetch_all(&mut *tx)
     .await?;

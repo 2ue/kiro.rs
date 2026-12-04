@@ -1151,7 +1151,10 @@ impl AdminService {
             .map(|name| name.trim().to_string())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| format!("{} 副本", source.name));
+        let target_platform = request.target_platform.unwrap_or(source.platform);
+        let cross_platform = target_platform != source.platform;
         let create = CreateAccountRequest {
+            platform: target_platform,
             tags: source.tags.clone(),
             proxy_url: source.proxy_url.clone(),
             cost_multiplier: source.cost_multiplier,
@@ -1159,9 +1162,17 @@ impl AdminService {
             name,
             base_url: source.base_url.clone(),
             api_key,
-            auth_type: source.auth_type,
-            header_profile: source.header_profile,
-            append_beta_query: source.append_beta_query,
+            auth_type: if cross_platform {
+                crate::accounts::platform_rules::default_auth(target_platform)
+            } else {
+                source.auth_type
+            },
+            header_profile: if cross_platform {
+                crate::accounts::AccountHeaderProfile::Generic
+            } else {
+                source.header_profile
+            },
+            append_beta_query: !cross_platform && source.append_beta_query,
             header_overrides: source.header_overrides.clone(),
             wire_profile: source.wire_profile,
             tls_profile: source.tls_profile,
@@ -1175,8 +1186,16 @@ impl AdminService {
             pre_output_stream_retry_mode: source.pre_output_stream_retry_mode,
             model_mapping_mode: source.model_mapping_mode,
             model_mapping_require_match: source.model_mapping_require_match,
-            model_mapping_rules: source.model_mapping_rules.clone(),
-            supported_models: source.supported_models.clone(),
+            model_mapping_rules: if cross_platform {
+                Vec::new()
+            } else {
+                source.model_mapping_rules.clone()
+            },
+            supported_models: if cross_platform {
+                Vec::new()
+            } else {
+                source.supported_models.clone()
+            },
             model_filter_mode: source.model_filter_mode,
             route_mode: source.route_mode,
             route_rules: source.route_rules.clone(),
@@ -1353,16 +1372,17 @@ impl AdminService {
         }
         let promoted = self
             .postgres_store
-            .promote_account_models(&pool.supported_models)
+            .promote_account_models_for_platform(pool.platform, &pool.supported_models)
             .await
             .map_err(|err| AdminServiceError::InternalError(err.to_string()))?;
         if let Some(status) = self
             .postgres_store
-            .load_model_capabilities_status()
+            .load_model_capabilities_status_for_platform(pool.platform)
             .await
             .map_err(|err| AdminServiceError::InternalError(err.to_string()))?
         {
-            self.model_capabilities.load_persisted_status(status);
+            self.model_capabilities
+                .load_persisted_status_for_platform(pool.platform, status);
         }
         self.audit(
             "promote_account_models",
@@ -1411,6 +1431,23 @@ impl AdminService {
             None
         };
 
+        let platform = saved_pool
+            .as_ref()
+            .map(|pool| pool.platform)
+            .or(request.platform)
+            .unwrap_or_default();
+        if request
+            .platform
+            .is_some_and(|requested| requested != platform)
+        {
+            return Err(AdminServiceError::InvalidRequest(
+                "账号平台创建后不可修改".to_string(),
+            ));
+        }
+        let protocol = crate::platform::registered_adapter(platform)
+            .ok_or_else(|| AdminServiceError::InvalidRequest("账号平台适配器尚未启用".to_string()))?
+            .account_probe();
+
         let base_url = request
             .base_url
             .as_deref()
@@ -1432,17 +1469,16 @@ impl AdminService {
         let auth_type = request
             .auth_type
             .or_else(|| saved_pool.as_ref().map(|pool| pool.auth_type))
-            .unwrap_or(AccountAuthType::Bearer);
-        let url = account_probe_protocol()
-            .request_url(&base_url, None)
-            .map_err(|err| {
-                AdminServiceError::InvalidCredential(format!("账号模型列表 URL 无效: {err}"))
-            })?;
+            .unwrap_or_else(|| crate::accounts::platform_rules::default_auth(platform));
+        let url = protocol.request_url(&base_url, None).map_err(|err| {
+            AdminServiceError::InvalidCredential(format!("账号模型列表 URL 无效: {err}"))
+        })?;
         let config = self.runtime.config();
         let timeout_secs = config.accounts.request_timeout_secs.clamp(1, 60);
         // 和真实转发同一个客户端（代理、wire/TLS profile）和同一套请求头（header profile、
         // 覆盖项、认证方式）；尚未保存的账号用请求里的 base_url/api_key/auth_type 拼一个临时账号。
-        let probe = probe_account(saved_pool.as_ref(), base_url, api_key, auth_type);
+        let mut probe = probe_account(saved_pool.as_ref(), base_url, api_key, auth_type);
+        probe.platform = platform;
         let accounts_config = accounts_config_with_transport_proxy(&config);
         let client = self
             .account_manager
@@ -1473,9 +1509,8 @@ impl AdminService {
                 status, suffix
             )));
         }
-        let supported_models = Self::normalize_account_supported_models(
-            account_probe_protocol().parse_discovered(&body),
-        );
+        let supported_models =
+            Self::normalize_account_supported_models(protocol.parse_discovered(&body));
         if supported_models.is_empty() {
             return Err(AdminServiceError::InvalidCredential(
                 "账号模型列表响应中没有可识别的模型 ID".to_string(),
@@ -1627,7 +1662,10 @@ impl AdminService {
                 .as_ref()
                 .map(|req| req.model.trim().to_string())
                 .filter(|model| !model.is_empty());
-            let url = account_probe_protocol().request_url(&pool.base_url, model.as_deref())?;
+            let protocol = crate::platform::registered_adapter(pool.platform)
+                .ok_or_else(|| anyhow::anyhow!("账号平台适配器尚未启用"))?
+                .account_probe();
+            let url = protocol.request_url(&pool.base_url, model.as_deref())?;
             let request = if let Some(model) = model.as_deref() {
                 let prompt = req
                     .as_ref()
@@ -1635,7 +1673,7 @@ impl AdminService {
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
                     .unwrap_or("hi");
-                let (method, body) = account_probe_protocol().test_body(model, prompt);
+                let (method, body) = protocol.test_body(model, prompt);
                 client.request(method, url).body(body)
             } else {
                 client.get(url)
@@ -1667,7 +1705,7 @@ impl AdminService {
                         }
                     };
                     let response_text = if status.is_success() {
-                        account_probe_protocol().parse_test_response(&body)
+                        protocol.parse_test_response(&body)
                     } else {
                         None
                     };
@@ -2547,7 +2585,14 @@ impl AdminService {
 
     /// 获取模型价格同步状态。
     pub fn get_model_pricing(&self) -> PricingStatus {
-        self.pricing_catalog.status()
+        self.get_model_pricing_for_platform(crate::platform::Platform::Claude)
+    }
+
+    pub fn get_model_pricing_for_platform(
+        &self,
+        platform: crate::platform::Platform,
+    ) -> PricingStatus {
+        self.pricing_catalog.status_for_platform(platform)
     }
 
     /// 手动同步模型价格。失败不影响调度，只体现在返回状态的 last_error。
@@ -2581,7 +2626,14 @@ impl AdminService {
 
     /// 获取 上游 模型能力同步状态。
     pub fn get_model_capabilities(&self) -> ModelCapabilitiesStatus {
-        self.model_capabilities.status()
+        self.get_model_capabilities_for_platform(crate::platform::Platform::Claude)
+    }
+
+    pub fn get_model_capabilities_for_platform(
+        &self,
+        platform: crate::platform::Platform,
+    ) -> ModelCapabilitiesStatus {
+        self.model_capabilities.status_for_platform(platform)
     }
 
     /// 添加或更新手动模型补充。手动项参与模型解析和可选计价；后续上游同步同名模型会覆盖手动来源。
@@ -2723,6 +2775,7 @@ impl AdminService {
                 types.push("IMAGE".to_string());
             }
             let item = ModelCapabilityItem {
+                platform: crate::common::contracts::platform::Platform::Claude,
                 listed: request.listed,
                 model: model.clone(),
                 display_name: display_name_for_model(&model),
@@ -3563,6 +3616,7 @@ fn manual_model_item_from_request(
         ));
     }
     Ok(ModelCapabilityItem {
+        platform: crate::common::contracts::platform::Platform::Claude,
         listed: req.listed,
         model,
         display_name,
@@ -4793,6 +4847,8 @@ fn account_probe_view(
         auth: match pool.auth_type {
             AccountAuthType::Bearer => ProtocolAuth::Bearer,
             AccountAuthType::XApiKey => ProtocolAuth::ApiKeyHeader,
+            AccountAuthType::XGoogApiKey => ProtocolAuth::GoogleApiKeyHeader,
+            AccountAuthType::QueryKey => ProtocolAuth::ApiKeyQuery,
         },
         header_profile: match pool.header_profile {
             crate::accounts::AccountHeaderProfile::Generic => ProtocolHeaderProfile::Generic,
@@ -4808,7 +4864,9 @@ fn account_probe_view(
 }
 
 fn account_probe_request_headers(pool: &Account) -> anyhow::Result<axum::http::HeaderMap> {
-    let protocol = account_probe_protocol();
+    let protocol = crate::platform::registered_adapter(pool.platform)
+        .ok_or_else(|| anyhow::anyhow!("账号平台适配器尚未启用"))?
+        .account_probe();
     let mut headers = protocol
         .headers(account_probe_view(pool))
         .map_err(|err| anyhow::anyhow!("{}", err.message))?;

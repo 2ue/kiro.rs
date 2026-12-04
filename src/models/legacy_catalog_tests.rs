@@ -48,6 +48,7 @@ mod tests {
             models: vec![
                 // 旧种子派生条目：应删
                 ModelCapabilityItem {
+                    platform: crate::common::contracts::platform::Platform::Claude,
                     listed: true,
                     model: "claude-opus-4-6-thinking".into(),
                     display_name: "x".into(),
@@ -59,6 +60,7 @@ mod tests {
                     source: Some(SEED_SOURCE.into()),
                 },
                 ModelCapabilityItem {
+                    platform: crate::common::contracts::platform::Platform::Claude,
                     listed: true,
                     model: "claude-opus-4.6".into(),
                     display_name: "x".into(),
@@ -71,6 +73,7 @@ mod tests {
                 },
                 // 手动加的 thinking 变体：不动
                 ModelCapabilityItem {
+                    platform: crate::common::contracts::platform::Platform::Claude,
                     listed: true,
                     model: "claude-opus-4-6-thinking-custom".into(),
                     display_name: "x".into(),
@@ -83,6 +86,7 @@ mod tests {
                 },
                 // 用户把 listed 关掉的种子项：保留且不覆盖
                 ModelCapabilityItem {
+                    platform: crate::common::contracts::platform::Platform::Claude,
                     listed: false,
                     model: "claude-opus-4-8".into(),
                     display_name: "Claude Opus 4.8".into(),

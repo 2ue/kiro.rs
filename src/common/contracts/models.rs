@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use super::platform::Platform;
+
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct ModelListQuery {
     pub(crate) limit: Option<usize>,
@@ -25,6 +27,8 @@ fn default_listed() -> bool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCapabilityItem {
+    #[serde(default)]
+    pub platform: Platform,
     #[serde(default = "default_listed")]
     pub listed: bool,
     pub model: String,

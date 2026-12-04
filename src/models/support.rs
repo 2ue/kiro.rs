@@ -38,6 +38,23 @@ pub fn normalize_supported_models(models: impl IntoIterator<Item = String>) -> V
     out
 }
 
+pub fn normalize_supported_models_for_platform(
+    platform: crate::common::contracts::platform::Platform,
+    models: Vec<String>,
+) -> Vec<String> {
+    if platform == crate::common::contracts::platform::Platform::Claude {
+        return normalize_supported_models(models);
+    }
+    let mut normalized = Vec::new();
+    for value in models {
+        let model = crate::models::catalog::normalize_model_id_for_platform(platform, &value);
+        if !model.is_empty() && !normalized.contains(&model) {
+            normalized.push(model);
+        }
+    }
+    normalized
+}
+
 pub fn model_is_supported_by_list(models: &[String], candidates: &[Option<&str>]) -> bool {
     if models.is_empty() {
         return true;

@@ -59,6 +59,10 @@ fn account_billing_matches_dashed_opus_request_to_dotted_pricing_model() {
     route.services.pricing_catalog.upsert_manual_price(
         "claude-opus-4.8",
         crate::billing::pricing::ModelPricing {
+            tier_threshold_tokens: None,
+            input_cost_per_token_above_threshold: None,
+            output_cost_per_token_above_threshold: None,
+            cache_read_input_token_cost_above_threshold: None,
             input_cost_per_token: 0.000007,
             output_cost_per_token: 0.000031,
             cache_creation_input_token_cost: 0.000008,

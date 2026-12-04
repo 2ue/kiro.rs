@@ -4,6 +4,8 @@
 pub(crate) enum ProtocolAuth {
     Bearer,
     ApiKeyHeader,
+    GoogleApiKeyHeader,
+    ApiKeyQuery,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

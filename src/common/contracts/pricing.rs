@@ -11,6 +11,14 @@ pub struct ModelPricing {
     #[serde(default)]
     pub cache_creation_1h_input_token_cost: f64,
     pub cache_read_input_token_cost: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier_threshold_tokens: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_cost_per_token_above_threshold: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_cost_per_token_above_threshold: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cache_read_input_token_cost_above_threshold: Option<f64>,
 }
 
 #[derive(Debug, Clone)]

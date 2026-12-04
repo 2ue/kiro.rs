@@ -7,15 +7,7 @@ use crate::config::{ModelMappingConfig, ModelResolutionMode};
 use crate::models::resolution::{
     ModelResolution, ModelResolutionSource, resolve_model_with_catalog_mapping_and_mode,
 };
-use crate::platform::{Platform, adapter};
-
-fn seed_model_capabilities() -> Vec<ModelCapabilityItem> {
-    adapter(Platform::Claude).model_rules().seed_models()
-}
-
-fn seed_source() -> &'static str {
-    adapter(Platform::Claude).model_rules().seed_source()
-}
+use crate::platform::Platform;
 
 pub const MANUAL_SOURCE: &str = "manual";
 /// 从公信力来源同步并经用户确认加入的模型。
@@ -47,15 +39,26 @@ impl ModelCapabilitiesSnapshot {
     }
 }
 
-impl Default for ModelCapabilitiesSnapshot {
-    fn default() -> Self {
-        let models = seed_model_capabilities()
+impl ModelCapabilitiesSnapshot {
+    fn for_platform(platform: Platform) -> Self {
+        let registered = crate::platform::registry()
+            .iter()
+            .find(|adapter| adapter.platform() == platform);
+        let models = registered
+            .map(|adapter| adapter.model_rules().seed_models())
+            .unwrap_or_default()
             .into_iter()
-            .map(|model| (model.model.clone(), model))
-            .collect::<BTreeMap<_, _>>();
+            .map(|mut model| {
+                model.platform = platform;
+                (model.model.clone(), model)
+            })
+            .collect();
         Self {
             models,
-            source: seed_source().to_string(),
+            source: registered
+                .map(|adapter| adapter.model_rules().seed_source())
+                .unwrap_or("unavailable")
+                .to_string(),
             last_synced_at: None,
             last_error: None,
         }
@@ -64,7 +67,7 @@ impl Default for ModelCapabilitiesSnapshot {
 
 #[derive(Debug, Clone)]
 pub struct ModelCapabilitiesCatalog {
-    inner: Arc<RwLock<ModelCapabilitiesSnapshot>>,
+    inner: Arc<RwLock<BTreeMap<Platform, ModelCapabilitiesSnapshot>>>,
 }
 
 impl Default for ModelCapabilitiesCatalog {
@@ -76,7 +79,10 @@ impl Default for ModelCapabilitiesCatalog {
 impl ModelCapabilitiesCatalog {
     pub fn new() -> Self {
         Self {
-            inner: Arc::new(RwLock::new(ModelCapabilitiesSnapshot::default())),
+            inner: Arc::new(RwLock::new(BTreeMap::from([(
+                Platform::Claude,
+                ModelCapabilitiesSnapshot::for_platform(Platform::Claude),
+            )]))),
         }
     }
 
@@ -84,42 +90,74 @@ impl ModelCapabilitiesCatalog {
         if status.models.is_empty() {
             return;
         }
+        self.load_persisted_status_for_platform(Platform::Claude, status)
+    }
+
+    pub fn load_persisted_status_for_platform(
+        &self,
+        platform: Platform,
+        status: ModelCapabilitiesStatus,
+    ) {
+        if status.models.iter().any(|item| item.platform != platform) {
+            return;
+        }
         let models: BTreeMap<String, ModelCapabilityItem> = status
             .models
             .into_iter()
+            .filter(|item| item.platform == platform)
             .filter_map(|item| sanitize_capability_item(item, &status.source))
             .map(|item| (item.model.clone(), item))
             .collect();
-        if models.is_empty() {
-            return;
-        }
-        let mut inner = self.inner.write();
-        inner.models = models;
-        inner.source = status.source;
-        inner.last_synced_at = status.last_synced_at;
-        inner.last_error = status.last_error;
+        self.inner.write().insert(
+            platform,
+            ModelCapabilitiesSnapshot {
+                models,
+                source: status.source,
+                last_synced_at: status.last_synced_at,
+                last_error: status.last_error,
+            },
+        );
     }
 
     pub fn status(&self) -> ModelCapabilitiesStatus {
-        self.inner.read().status()
+        self.status_for_platform(Platform::Claude)
+    }
+
+    pub fn status_for_platform(&self, platform: Platform) -> ModelCapabilitiesStatus {
+        if let Some(snapshot) = self.inner.read().get(&platform) {
+            return snapshot.status();
+        }
+        ModelCapabilitiesSnapshot::for_platform(platform).status()
     }
 
     pub fn max_output_tokens_for(&self, model: &str) -> Option<i32> {
-        let model = normalize_model_id(model);
+        self.max_output_tokens_for_platform(Platform::Claude, model)
+    }
+
+    pub fn max_output_tokens_for_platform(&self, platform: Platform, model: &str) -> Option<i32> {
+        let model = normalize_model_id_for_platform(platform, model);
         self.inner
             .read()
-            .models
-            .get(&model)
+            .get(&platform)
+            .and_then(|snapshot| snapshot.models.get(&model))
             .and_then(|item| item.max_output_tokens)
             .filter(|tokens| *tokens > 0)
     }
 
     pub fn supports_prompt_caching_for(&self, model: &str) -> Option<bool> {
-        let model = normalize_model_id(model);
+        self.supports_prompt_caching_for_platform(Platform::Claude, model)
+    }
+
+    pub fn supports_prompt_caching_for_platform(
+        &self,
+        platform: Platform,
+        model: &str,
+    ) -> Option<bool> {
+        let model = normalize_model_id_for_platform(platform, model);
         self.inner
             .read()
-            .models
-            .get(&model)
+            .get(&platform)
+            .and_then(|snapshot| snapshot.models.get(&model))
             .and_then(|item| item.supports_prompt_caching)
     }
 
@@ -143,14 +181,35 @@ impl ModelCapabilitiesCatalog {
         mode: ModelResolutionMode,
         model_mapping: &ModelMappingConfig,
     ) -> ModelResolution {
-        let inner = self.inner.read();
+        self.resolve_model_with_mapping_for_platform(
+            Platform::Claude,
+            requested_model,
+            mode,
+            model_mapping,
+        )
+    }
+
+    pub fn resolve_model_with_mapping_for_platform(
+        &self,
+        platform: Platform,
+        requested_model: &str,
+        mode: ModelResolutionMode,
+        model_mapping: &ModelMappingConfig,
+    ) -> ModelResolution {
+        let snapshots = self.inner.read();
+        let empty = ModelCapabilitiesSnapshot::for_platform(platform);
+        let inner = snapshots.get(&platform).unwrap_or(&empty);
+        let platform_seed_source = crate::platform::registry()
+            .iter()
+            .find(|adapter| adapter.platform() == platform)
+            .map(|adapter| adapter.model_rules().seed_source());
         // The built-in seed is protocol/listing knowledge only. It must never become a
         // scheduler target before a real account catalog has been synchronized; otherwise a
         // request could silently acquire a credential for a model that no account advertised.
         let models = inner
             .models
             .values()
-            .filter(|item| item.source.as_deref() != Some(seed_source()))
+            .filter(|item| item.source.as_deref() != platform_seed_source)
             .map(|item| item.model.clone())
             .collect::<Vec<_>>();
         let manual_models = inner
@@ -159,12 +218,23 @@ impl ModelCapabilitiesCatalog {
             .filter(|item| is_manual_source(item.source.as_deref()))
             .map(|item| item.model.clone())
             .collect::<std::collections::HashSet<_>>();
-        let mut resolution = resolve_model_with_catalog_mapping_and_mode(
-            requested_model,
-            &models,
-            mode,
-            model_mapping,
-        );
+        let mut resolution = if platform == Platform::Claude {
+            resolve_model_with_catalog_mapping_and_mode(
+                requested_model,
+                &models,
+                mode,
+                model_mapping,
+            )
+        } else {
+            let requested = normalize_model_id_for_platform(platform, requested_model);
+            if models.contains(&requested) {
+                ModelResolution::exact(requested)
+            } else if matches!(mode, ModelResolutionMode::ExactOnly) {
+                ModelResolution::unsupported(requested)
+            } else {
+                ModelResolution::pass_through(requested)
+            }
+        };
         if let Some(upstream_model) = resolution.upstream_model.as_deref() {
             if manual_models.contains(upstream_model) {
                 resolution.source = ModelResolutionSource::Manual;
@@ -179,43 +249,78 @@ impl ModelCapabilitiesCatalog {
     }
 
     pub fn seed_status() -> ModelCapabilitiesStatus {
-        let models = seed_model_capabilities();
-        ModelCapabilitiesStatus {
-            available: !models.is_empty(),
-            source: seed_source().to_string(),
-            model_count: models.len(),
-            last_synced_at: None,
-            last_error: None,
-            models,
-        }
+        Self::seed_status_for_platform(Platform::Claude)
+    }
+
+    pub fn seed_status_for_platform(platform: Platform) -> ModelCapabilitiesStatus {
+        ModelCapabilitiesSnapshot::for_platform(platform).status()
     }
 
     pub fn upsert_manual_model(&self, item: ModelCapabilityItem) -> ModelCapabilitiesStatus {
-        let Some(item) = sanitize_capability_item(item, MANUAL_SOURCE) else {
-            return self.status();
-        };
-        let mut inner = self.inner.write();
-        inner.models.insert(item.model.clone(), item);
-        inner.status()
+        self.upsert_manual_model_for_platform(Platform::Claude, item)
     }
 
-    /// 写入一条带明确来源的目录项（同步确认加入用）。
+    pub fn upsert_manual_model_for_platform(
+        &self,
+        platform: Platform,
+        item: ModelCapabilityItem,
+    ) -> ModelCapabilitiesStatus {
+        if item.platform != platform {
+            return self.status_for_platform(platform);
+        }
+        self.upsert_item_for_platform(platform, item, MANUAL_SOURCE)
+    }
+
     pub fn upsert_catalog_item(&self, item: ModelCapabilityItem) -> ModelCapabilitiesStatus {
+        self.upsert_catalog_item_for_platform(Platform::Claude, item)
+    }
+
+    pub fn upsert_catalog_item_for_platform(
+        &self,
+        platform: Platform,
+        item: ModelCapabilityItem,
+    ) -> ModelCapabilitiesStatus {
+        if item.platform != platform {
+            return self.status_for_platform(platform);
+        }
         let source = item
             .source
             .clone()
             .unwrap_or_else(|| SYNCED_SOURCE.to_string());
-        let Some(item) = sanitize_capability_item(item, &source) else {
-            return self.status();
+        self.upsert_item_for_platform(platform, item, &source)
+    }
+
+    fn upsert_item_for_platform(
+        &self,
+        platform: Platform,
+        item: ModelCapabilityItem,
+        source: &str,
+    ) -> ModelCapabilitiesStatus {
+        let Some(item) = sanitize_capability_item(item, source) else {
+            return self.status_for_platform(platform);
         };
-        let mut inner = self.inner.write();
+        let mut snapshots = self.inner.write();
+        let inner = snapshots
+            .entry(platform)
+            .or_insert_with(|| ModelCapabilitiesSnapshot::for_platform(platform));
         inner.models.insert(item.model.clone(), item);
         inner.status()
     }
 
     pub fn delete_manual_model(&self, model: &str) -> ModelCapabilitiesStatus {
-        let model = normalize_model_id(model);
-        let mut inner = self.inner.write();
+        self.delete_manual_model_for_platform(Platform::Claude, model)
+    }
+
+    pub fn delete_manual_model_for_platform(
+        &self,
+        platform: Platform,
+        model: &str,
+    ) -> ModelCapabilitiesStatus {
+        let model = normalize_model_id_for_platform(platform, model);
+        let mut snapshots = self.inner.write();
+        let inner = snapshots
+            .entry(platform)
+            .or_insert_with(|| ModelCapabilitiesSnapshot::for_platform(platform));
         if inner
             .models
             .get(&model)
@@ -231,7 +336,7 @@ fn sanitize_capability_item(
     mut item: ModelCapabilityItem,
     default_source: &str,
 ) -> Option<ModelCapabilityItem> {
-    item.model = normalize_model_id(&item.model);
+    item.model = normalize_model_id_for_platform(item.platform, &item.model);
     if item.model.is_empty() {
         return None;
     }
@@ -278,3 +383,19 @@ pub fn is_manual_source(source: Option<&str>) -> bool {
 pub fn normalize_model_id(model: &str) -> String {
     crate::models::id::normalize_model_id(model).unwrap_or_default()
 }
+
+pub fn normalize_model_id_for_platform(platform: Platform, model: &str) -> String {
+    if platform == Platform::Claude {
+        normalize_model_id(model)
+    } else {
+        let normalized = model.trim().to_ascii_lowercase();
+        normalized
+            .strip_prefix("models/")
+            .unwrap_or(&normalized)
+            .to_string()
+    }
+}
+
+#[cfg(test)]
+#[path = "g1_catalog_tests.rs"]
+mod g1_catalog_tests;

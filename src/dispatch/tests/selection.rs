@@ -2784,6 +2784,11 @@ async fn malformed_account_rows_are_isolated_and_fail_closed_for_five_rounds() {
     let Some((manager, postgres)) = test_account_manager().await else {
         return;
     };
+    // This isolated schema bypasses the write guard to exercise corrupt-row decoding.
+    sqlx::query("ALTER TABLE accounts DROP CONSTRAINT accounts_platform_auth_check")
+        .execute(postgres.pool())
+        .await
+        .unwrap();
     let mut healthy_request = create_pool_request("malformed-row-healthy", 1, true);
     healthy_request.supported_models = vec!["model-healthy-only".to_string()];
     let healthy = postgres.create_account(healthy_request).await.unwrap();
@@ -3245,6 +3250,7 @@ fn route_models_are_the_intersection_of_listing_route_and_account_rules() {
     status
         .models
         .push(crate::common::contracts::models::ModelCapabilityItem {
+            platform: crate::common::contracts::platform::Platform::Claude,
             model: "custom-hidden-model".into(),
             display_name: "Hidden".into(),
             listed: false,
