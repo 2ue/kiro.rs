@@ -4,6 +4,8 @@ Last reviewed: 2026-11-28 Asia/Shanghai
 
 ## 当前追加
 
+- Implemented / focused-validated：[独立于账号库存的价格目录](topics/account-independent-pricing.md)，价格同步脱离本地能力目录，覆盖外部文本模型并保留手工覆盖；Rust15+4、check/fmt、UI构建及浏览器通过，未发布。
+
 - Implemented / release in progress：[同账号模型目录对比诊断](topics/model-access-diagnostics.md)，吸收社区来源对照、完整分页与失败保留成功目录；不自动改变账号状态或生产推理路由。
 
 ## Done

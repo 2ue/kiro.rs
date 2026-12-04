@@ -644,10 +644,8 @@ async fn async_main() {
     let startup_pricing_sync_task = {
         let postgres_store = postgres_store.clone();
         let pricing_catalog = pricing_catalog.clone();
-        let status = model_capabilities.status();
         tokio::spawn(async move {
-            let capability_models = status.models.into_iter().map(|item| item.model);
-            let pricing_status = pricing_catalog.sync_for_models(capability_models).await;
+            let pricing_status = pricing_catalog.sync().await;
             if let Err(err) = postgres_store.save_pricing_status(&pricing_status).await {
                 tracing::warn!("保存模型价格到 PgSQL 失败，不影响调度: {}", err);
             }
@@ -661,7 +659,7 @@ async fn async_main() {
                 tracing::info!(
                     source = %pricing_status.source,
                     model_count = pricing_status.model_count,
-                    "模型价格已按当前模型能力目录初始化"
+                    "独立模型价格目录已初始化"
                 );
             }
         })
