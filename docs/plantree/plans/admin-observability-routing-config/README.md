@@ -32,6 +32,7 @@ Greenfield work must preserve the compatibility and dispatch semantics above unl
 ## Reading Path
 
 0. [三分支模型目录、命名、展示与计价统一分析](topics/model-catalog-governance.md)：2026-12-04 源码审计与分阶段改造，区分分析和已落地功能。
+   - [模型统一的转换、请求与过滤验收合同](topics/model-identity-validation-contract.md)：三分支的调用点风险、正反例和发布门禁。
 1. [Usage query performance](topics/usage-query-performance.md)
 2. [Model support routing](topics/model-support-routing.md)
 3. [Prompt logic retry](topics/prompt-logic-retry.md)

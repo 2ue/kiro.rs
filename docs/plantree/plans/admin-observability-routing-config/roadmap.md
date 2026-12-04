@@ -44,6 +44,7 @@
 ## In Progress
 
 - [三分支模型目录治理分析](topics/model-catalog-governance.md)：2026-12-04 已核对 main / forced / claude 命名、等级目录、账号限制、展示与价格；公开官方表可无账号获取。分析落档，整体改造尚未实现，forced 全局映射扩展独立验证中。
+  - [转换、请求与过滤验收合同](topics/model-identity-validation-contract.md) 已加入具体调用点和正反例；现有相关 UI 回归 24/24。全量 Free 账号筛选仅 73 条取得上游结果，162 条因测试服务被终端安全禁止而待检查，不计失效。
 
 - [弹窗、抽屉与二次确认层级](topics/modal-layer-ordering.md)：共用层叠容器已实现，UI 构建、91 项前端测试与嵌套弹窗命中验证通过；准备 main、claude-main、forced-main 三条发布线。
 
