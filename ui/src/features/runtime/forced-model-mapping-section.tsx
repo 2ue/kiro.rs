@@ -28,12 +28,13 @@ import {
 import {
   canonicalForcedRoutePrefix,
   defaultForcedModelMapping,
-  DEFAULT_FORCED_HAIKU_TARGET,
-  DEFAULT_FORCED_SONNET_TARGET,
+  FORCED_TARGET_PRESETS,
   FORCED_CONTEXT_BACKOFF_LIMITS,
   FORCED_MODEL_FAMILIES,
   forcedModelMappingAnyRouteEnabled,
+  forcedTargetPresetModel,
   isForcedListedModel,
+  normalizeForcedTarget,
   parseForcedKnowledgeTopics,
   shadowedForcedFamilies,
 } from '@/lib/runtime-config-defaults'
@@ -81,9 +82,9 @@ function familyLabel(family: string): string {
   return FAMILY_LABEL[family] ?? family
 }
 
-/** 点号和横杠两种版本写法视为同一个模型。只用于界面提示，是否可用以后端保存时的校验为准。 */
+/** Claude 版本支持点号/横杠，其他 ID 保留上游原拼写。 */
 function looseModelKey(model: string): string {
-  return model.trim().toLowerCase().replace(/\./g, '-')
+  return normalizeForcedTarget(model)
 }
 
 function formatTokens(value?: number): string {
@@ -217,7 +218,7 @@ function TargetModelInput({
         <Input
           className="h-8 min-w-0 font-mono text-xs"
           value={value}
-          placeholder="claude-sonnet-4-5"
+          placeholder="qwen3-coder-next / deepseek-3.2"
           aria-label={ariaLabel}
           onChange={(event) => onChange(event.target.value)}
         />
@@ -927,6 +928,11 @@ export function ForcedModelMappingSection({
 }) {
   const catalog = useForcedModelCatalog()
   const options = useMemo(() => catalogOptions(capabilities, catalog.data), [capabilities, catalog.data])
+  const targetCatalog = useMemo(
+    () => [...(catalog.data?.kiro ?? []), ...(catalog.data?.custom ?? []),
+      ...(capabilities?.models ?? []).filter((item) => item.source !== 'kiro-upstream-seed')],
+    [catalog.data, capabilities],
+  )
   const sourceOptions = useMemo(
     () => [...mapping.listedModels.map((model) => ({ model })), ...options.filter((option) => !mapping.listedModels.includes(option.model))],
     [mapping.listedModels, options],
@@ -1009,7 +1015,7 @@ export function ForcedModelMappingSection({
 
       <SubBlock
         title="单模型覆盖"
-        desc="按客户端请求的完整模型 ID 单独指定目标，优先级高于模型族规则。模型名支持点号和横杠写法，保存时统一为小写横杠。"
+        desc="按客户端请求的完整模型 ID 单独指定目标，优先级高于模型族规则。Claude 名称支持点号和横杠写法；其他目标保留上游目录中的点号，例如 deepseek-3.2。"
       >
         <ModelOverridesTable
           overrides={mapping.modelOverrides}
@@ -1024,14 +1030,24 @@ export function ForcedModelMappingSection({
         desc="精确模型覆盖优先，然后按模型族规则匹配，最后使用默认目标。目标模型可以从 Claude 官方目录、Kiro 上游目录选择，也可以直接输入自定义模型名。"
         actions={
           <>
-            <Button size="sm" variant="outline" title="清空规则和单模型覆盖，全部映射到 Haiku 4.5" onClick={() => applyGlobalTarget(DEFAULT_FORCED_HAIKU_TARGET)}>
-              <Zap />
-              全部 → Haiku 4.5
-            </Button>
-            <Button size="sm" variant="outline" title="清空规则和单模型覆盖，全部映射到 Sonnet 4.5" onClick={() => applyGlobalTarget(DEFAULT_FORCED_SONNET_TARGET)}>
-              <Zap />
-              全部 → Sonnet 4.5
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="sm" variant="outline"><Zap />全部映射到<ChevronDown /></Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-72">
+                <DropdownMenuLabel>清空现有规则，选择统一目标</DropdownMenuLabel>
+                {FORCED_TARGET_PRESETS.map((preset) => {
+                  const target = forcedTargetPresetModel(preset.model, targetCatalog)
+                  return (
+                    <DropdownMenuItem key={preset.model} disabled={!target}
+                      onSelect={() => { if (target) applyGlobalTarget(target) }}>
+                      <span className="flex-1">{preset.label}</span>
+                      {!target && <span className="text-[11px] text-muted-foreground">目录未提供</span>}
+                    </DropdownMenuItem>
+                  )
+                })}
+              </DropdownMenuContent>
+            </DropdownMenu>
             <Button
               size="sm"
               variant="outline"

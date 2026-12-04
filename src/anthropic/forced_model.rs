@@ -3311,6 +3311,74 @@ mod tests {
     }
 
     #[test]
+    fn configured_multi_model_targets_reach_upstream_conversion_with_exact_ids() {
+        use crate::anthropic::converter::{ConverterOptions, convert_request_with_resolved_model};
+        use crate::anthropic::model_capabilities::resolve_model_with_catalog_and_mode;
+        use crate::model::config::ModelResolutionMode;
+        use crate::model::forced_model_mapping::ForcedModelRule;
+        for target in [
+            "qwen3-coder-next",
+            "claude-haiku-5-5",
+            "deepseek-3.2",
+            "minimax-m2.5",
+            "minimax-m2.1",
+            "glm-4",
+            "glm-5",
+        ] {
+            for kind in ["default", "family", "override"] {
+                let mut config = ForcedModelMappingConfig {
+                    enabled: true,
+                    ..Default::default()
+                };
+                match kind {
+                    "default" => config.default_target = target.into(),
+                    "family" => {
+                        config.rules = vec![ForcedModelRule {
+                            families: vec!["opus".into()],
+                            target: target.into(),
+                        }]
+                    }
+                    _ => {
+                        config
+                            .model_overrides
+                            .insert("claude-opus-5.5".into(), target.into());
+                    }
+                }
+                let config = config.normalized();
+                let mut payload = request("claude-opus-5-5", serde_json::json!({}));
+                let forced = apply_forced_mapping(&mut payload, &config).unwrap();
+                assert_eq!(forced.display_model, "claude-opus-5-5");
+                assert_eq!(payload.model, target, "{kind}");
+                let mut resolution = resolve_model_with_catalog_and_mode(
+                    &payload.model,
+                    &[target.into()],
+                    ModelResolutionMode::ExactOnly,
+                );
+                assert_eq!(resolution.upstream_model.as_deref(), Some(target), "{kind}");
+                resolution.forced = Some(forced.clone());
+                let converted = convert_request_with_resolved_model(
+                    &payload,
+                    ConverterOptions {
+                        forced: Some(forced),
+                        ..Default::default()
+                    },
+                    &resolution,
+                )
+                .unwrap();
+                assert_eq!(
+                    converted
+                        .conversation_state
+                        .current_message
+                        .user_input_message
+                        .model_id,
+                    target,
+                    "{kind}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn every_listed_model_and_compat_suffix_converts_to_both_targets() {
         use crate::anthropic::converter::{ConverterOptions, convert_request_with_resolved_model};
         use crate::anthropic::model_capabilities::{ModelResolution, ModelResolutionSource};

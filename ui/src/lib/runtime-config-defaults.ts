@@ -531,6 +531,28 @@ export function normalizeModelMapping(config?: Partial<ModelMappingConfig> | nul
 export const FORCED_MODEL_FAMILIES: ForcedModelFamily[] = ['opus', 'fable', 'mythos', 'sonnet', 'haiku']
 export const DEFAULT_FORCED_SONNET_TARGET = 'claude-sonnet-4-5'
 export const DEFAULT_FORCED_HAIKU_TARGET = 'claude-haiku-4-5'
+
+export function normalizeForcedTarget(model: string): string {
+  const normalized = model.trim().toLowerCase()
+  return normalized.startsWith('claude-') ? normalized.replace(/\./g, '-') : normalized
+}
+
+export const FORCED_TARGET_PRESETS = [
+  { label: 'Haiku 4.5', model: DEFAULT_FORCED_HAIKU_TARGET },
+  { label: 'Sonnet 4.5', model: DEFAULT_FORCED_SONNET_TARGET },
+  { label: 'Haiku 5.5', model: 'claude-haiku-5-5' },
+  { label: 'Qwen3-Coder-Next', model: 'qwen3-coder-next' },
+  { label: 'DeepSeek 3.2', model: 'deepseek-3.2' },
+  { label: 'MiniMax M2.5', model: 'minimax-m2.5' },
+  { label: 'MiniMax M2.1', model: 'minimax-m2.1' },
+  { label: 'GLM-4', model: 'glm-4' },
+  { label: 'GLM-5', model: 'glm-5' },
+] as const
+
+export function forcedTargetPresetModel(model: string, catalog: ReadonlyArray<{ model: string }>): string | undefined {
+  const key = normalizeForcedTarget(model)
+  return catalog.find((item) => normalizeForcedTarget(item.model) === key)?.model
+}
 export const DEFAULT_FORCED_LISTED_MODELS = [
   'claude-3-5-sonnet-20241022',
   'claude-3-5-sonnet-20240620',
@@ -664,7 +686,7 @@ export function normalizeForcedModelMapping(input?: Partial<ForcedModelMappingCo
   const rules = (input?.rules ?? base.rules)
     .map((rule) => ({
       families: uniqueLowercase(rule?.families),
-      target: String(rule?.target ?? '').trim().toLowerCase(),
+      target: normalizeForcedTarget(String(rule?.target ?? '')),
     }))
     .filter((rule) => rule.families.length > 0 && rule.target)
 
@@ -678,7 +700,7 @@ export function normalizeForcedModelMapping(input?: Partial<ForcedModelMappingCo
   const modelOverrides: Record<string, string> = {}
   for (const [model, target] of Object.entries(input?.modelOverrides ?? {})) {
     const normalizedModel = model.trim().toLowerCase().replace(/\./g, '-')
-    const normalizedTarget = String(target ?? '').trim().toLowerCase().replace(/\./g, '-')
+    const normalizedTarget = normalizeForcedTarget(String(target ?? ''))
     if (normalizedModel && normalizedTarget) modelOverrides[normalizedModel] = normalizedTarget
   }
 
@@ -720,7 +742,7 @@ export function normalizeForcedModelMapping(input?: Partial<ForcedModelMappingCo
     enabled: input?.enabled === true,
     listedModels: uniqueLowercase((input?.listedModels ?? base.listedModels).map((model) => model.replace(/\./g, '-'))),
     rules,
-    defaultTarget: String(input?.defaultTarget ?? '').trim().toLowerCase() || base.defaultTarget,
+    defaultTarget: normalizeForcedTarget(String(input?.defaultTarget ?? '')) || base.defaultTarget,
     pathOverrides,
     modelOverrides,
     contextBackoff,
