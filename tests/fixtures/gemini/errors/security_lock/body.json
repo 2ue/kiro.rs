@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 403,
+    "message": "synthetic key leaked and suspended",
+    "status": "PERMISSION_DENIED"
+  }
+}

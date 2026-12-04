@@ -1,0 +1,13 @@
+{
+  "error": {
+    "code": 429,
+    "message": "synthetic temporary limit",
+    "status": "RESOURCE_EXHAUSTED",
+    "details": [
+      {
+        "@type": "type.googleapis.com/google.rpc.RetryInfo",
+        "retryDelay": "2.500s"
+      }
+    ]
+  }
+}

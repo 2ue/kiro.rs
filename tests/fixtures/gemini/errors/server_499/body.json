@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 499,
+    "message": "synthetic transient failure",
+    "status": "UNAVAILABLE"
+  }
+}

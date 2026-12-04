@@ -1,0 +1,75 @@
+[
+  {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "",
+              "thoughtSignature": "c3ludGhldGlj"
+            }
+          ]
+        },
+        "index": 0
+      }
+    ],
+    "modelVersion": "gemini-synthetic-v1",
+    "responseId": "synthetic-response"
+  },
+  {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "合成推理",
+              "thought": true
+            }
+          ]
+        },
+        "index": 0
+      }
+    ],
+    "modelVersion": "gemini-synthetic-v1",
+    "responseId": "synthetic-response"
+  },
+  {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "合成结论"
+            }
+          ]
+        },
+        "index": 0
+      }
+    ],
+    "modelVersion": "gemini-synthetic-v1",
+    "responseId": "synthetic-response"
+  },
+  {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": []
+        },
+        "index": 0,
+        "finishReason": "STOP"
+      }
+    ],
+    "modelVersion": "gemini-synthetic-v1",
+    "responseId": "synthetic-response",
+    "usageMetadata": {
+      "promptTokenCount": 30,
+      "candidatesTokenCount": 4,
+      "totalTokenCount": 43,
+      "thoughtsTokenCount": 9
+    }
+  }
+]

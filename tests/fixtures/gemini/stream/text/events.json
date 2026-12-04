@@ -1,0 +1,60 @@
+[
+  {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": []
+        },
+        "index": 0
+      }
+    ],
+    "modelVersion": "gemini-synthetic-v1",
+    "responseId": "synthetic-response",
+    "usageMetadata": {
+      "promptTokenCount": 20,
+      "candidatesTokenCount": 0,
+      "totalTokenCount": 20
+    }
+  },
+  {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "合成你好"
+            }
+          ]
+        },
+        "index": 0
+      }
+    ],
+    "modelVersion": "gemini-synthetic-v1",
+    "responseId": "synthetic-response"
+  },
+  {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "，世界"
+            }
+          ]
+        },
+        "index": 0,
+        "finishReason": "STOP"
+      }
+    ],
+    "modelVersion": "gemini-synthetic-v1",
+    "responseId": "synthetic-response",
+    "usageMetadata": {
+      "promptTokenCount": 24,
+      "candidatesTokenCount": 7,
+      "totalTokenCount": 31
+    }
+  }
+]

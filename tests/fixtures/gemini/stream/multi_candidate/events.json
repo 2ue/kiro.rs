@@ -1,0 +1,57 @@
+[
+  {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "候选零"
+            }
+          ]
+        },
+        "index": 0
+      },
+      {
+        "index": 1,
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "候选一"
+            }
+          ]
+        }
+      }
+    ],
+    "modelVersion": "gemini-synthetic-v1",
+    "responseId": "synthetic-response"
+  },
+  {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": []
+        },
+        "index": 0,
+        "finishReason": "STOP"
+      },
+      {
+        "index": 1,
+        "finishReason": "MAX_TOKENS",
+        "content": {
+          "role": "model",
+          "parts": []
+        }
+      }
+    ],
+    "modelVersion": "gemini-synthetic-v1",
+    "responseId": "synthetic-response",
+    "usageMetadata": {
+      "promptTokenCount": 20,
+      "candidatesTokenCount": 8,
+      "totalTokenCount": 28
+    }
+  }
+]

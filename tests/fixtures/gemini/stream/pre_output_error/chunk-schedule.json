@@ -1,0 +1,170 @@
+{
+  "source": "synthetic",
+  "chunks": [
+    {
+      "offset": 0,
+      "length": 1
+    },
+    {
+      "offset": 1,
+      "length": 2
+    },
+    {
+      "offset": 3,
+      "length": 7
+    },
+    {
+      "offset": 10,
+      "length": 3
+    },
+    {
+      "offset": 13,
+      "length": 11
+    },
+    {
+      "offset": 24,
+      "length": 5
+    },
+    {
+      "offset": 29,
+      "length": 1
+    },
+    {
+      "offset": 30,
+      "length": 2
+    },
+    {
+      "offset": 32,
+      "length": 7
+    },
+    {
+      "offset": 39,
+      "length": 3
+    },
+    {
+      "offset": 42,
+      "length": 11
+    },
+    {
+      "offset": 53,
+      "length": 5
+    },
+    {
+      "offset": 58,
+      "length": 1
+    },
+    {
+      "offset": 59,
+      "length": 2
+    },
+    {
+      "offset": 61,
+      "length": 7
+    },
+    {
+      "offset": 68,
+      "length": 3
+    },
+    {
+      "offset": 71,
+      "length": 11
+    },
+    {
+      "offset": 82,
+      "length": 5
+    },
+    {
+      "offset": 87,
+      "length": 1
+    },
+    {
+      "offset": 88,
+      "length": 2
+    },
+    {
+      "offset": 90,
+      "length": 7
+    },
+    {
+      "offset": 97,
+      "length": 3
+    },
+    {
+      "offset": 100,
+      "length": 11
+    },
+    {
+      "offset": 111,
+      "length": 5
+    },
+    {
+      "offset": 116,
+      "length": 1
+    },
+    {
+      "offset": 117,
+      "length": 2
+    },
+    {
+      "offset": 119,
+      "length": 7
+    },
+    {
+      "offset": 126,
+      "length": 3
+    },
+    {
+      "offset": 129,
+      "length": 11
+    },
+    {
+      "offset": 140,
+      "length": 5
+    },
+    {
+      "offset": 145,
+      "length": 1
+    },
+    {
+      "offset": 146,
+      "length": 2
+    },
+    {
+      "offset": 148,
+      "length": 7
+    },
+    {
+      "offset": 155,
+      "length": 3
+    },
+    {
+      "offset": 158,
+      "length": 11
+    },
+    {
+      "offset": 169,
+      "length": 5
+    },
+    {
+      "offset": 174,
+      "length": 1
+    },
+    {
+      "offset": 175,
+      "length": 2
+    },
+    {
+      "offset": 177,
+      "length": 7
+    },
+    {
+      "offset": 184,
+      "length": 3
+    },
+    {
+      "offset": 187,
+      "length": 8
+    }
+  ],
+  "total_bytes": 195
+}

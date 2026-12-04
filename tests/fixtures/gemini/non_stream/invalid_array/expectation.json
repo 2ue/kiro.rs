@@ -1,0 +1,27 @@
+{
+  "provenance": {
+    "source": "synthetic",
+    "real_upstream_recording": false,
+    "generator": "build_fixtures.py",
+    "contract": [
+      "07-Gemini协议规则.md",
+      "08-平台维度.md"
+    ],
+    "purpose": "受控协议输入；不代表 Google 实际录制或真实账号验收",
+    "contains_real_credentials_or_personal_data": false
+  },
+  "id": "invalid_array",
+  "coverage": [
+    "07§7 strict success validation"
+  ],
+  "valid_non_stream_success": false,
+  "semantics": {
+    "first_output": false,
+    "terminal": false,
+    "error": false,
+    "commits_pre_output": false,
+    "stop_reason": null
+  },
+  "generic_usage": null,
+  "usage_action": null
+}

@@ -1,0 +1,10 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"executableCode":{"language":"PYTHON","code":"1+1"}}]},"index":0}],"modelVersion":"gemini-synthetic-v1","responseId":"synthetic-response"}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"codeExecutionResult":{"outcome":"OUTCOME_OK","output":"2"}}]},"index":0}],"modelVersion":"gemini-synthetic-v1","responseId":"synthetic-response"}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":"AA=="}}]},"index":0}],"modelVersion":"gemini-synthetic-v1","responseId":"synthetic-response"}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"fileData":{"mimeType":"text/plain","fileUri":"gs://synthetic-fixture/file"}}]},"index":0}],"modelVersion":"gemini-synthetic-v1","responseId":"synthetic-response"}
+
+data: {"candidates":[{"content":{"role":"model","parts":[]},"index":0,"finishReason":"STOP"}],"modelVersion":"gemini-synthetic-v1","responseId":"synthetic-response","usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":4,"totalTokenCount":24}}
+

@@ -1,0 +1,352 @@
+{
+  "provenance": {
+    "source": "synthetic",
+    "real_upstream_recording": false,
+    "generator": "build_fixtures.py",
+    "contract": [
+      "07-Gemini协议规则.md",
+      "08-平台维度.md"
+    ],
+    "purpose": "受控协议输入；不代表 Google 实际录制或真实账号验收",
+    "contains_real_credentials_or_personal_data": false
+  },
+  "status": "planned_test_cases_not_executed",
+  "cases": [
+    {
+      "strategy": "current_high_cache",
+      "wire": "stream",
+      "projection": "shaped",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "current_high_cache",
+      "wire": "stream",
+      "projection": "passthrough",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "current_high_cache",
+      "wire": "non_stream",
+      "projection": "shaped",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "current_high_cache",
+      "wire": "non_stream",
+      "projection": "passthrough",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "bounded_high_cache",
+      "wire": "stream",
+      "projection": "shaped",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "bounded_high_cache",
+      "wire": "stream",
+      "projection": "passthrough",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "bounded_high_cache",
+      "wire": "non_stream",
+      "projection": "shaped",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "bounded_high_cache",
+      "wire": "non_stream",
+      "projection": "passthrough",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "prefix_tool",
+      "wire": "stream",
+      "projection": "shaped",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "prefix_tool",
+      "wire": "stream",
+      "projection": "passthrough",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "prefix_tool",
+      "wire": "non_stream",
+      "projection": "shaped",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "prefix_tool",
+      "wire": "non_stream",
+      "projection": "passthrough",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "prefix_tool_plus",
+      "wire": "stream",
+      "projection": "shaped",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "prefix_tool_plus",
+      "wire": "stream",
+      "projection": "passthrough",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "prefix_tool_plus",
+      "wire": "non_stream",
+      "projection": "shaped",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "prefix_tool_plus",
+      "wire": "non_stream",
+      "projection": "passthrough",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "stable_segment_cache",
+      "wire": "stream",
+      "projection": "shaped",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "stable_segment_cache",
+      "wire": "stream",
+      "projection": "passthrough",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "stable_segment_cache",
+      "wire": "non_stream",
+      "projection": "shaped",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "stable_segment_cache",
+      "wire": "non_stream",
+      "projection": "passthrough",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "no_cache",
+      "wire": "stream",
+      "projection": "shaped",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "no_cache",
+      "wire": "stream",
+      "projection": "passthrough",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "no_cache",
+      "wire": "non_stream",
+      "projection": "shaped",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    },
+    {
+      "strategy": "no_cache",
+      "wire": "non_stream",
+      "projection": "passthrough",
+      "assertions": [
+        "cacheCreation=0",
+        "cacheCreation5m=0",
+        "cacheCreation1h=0",
+        "read/write roundtrip",
+        "final input/output/read bounds",
+        "cost floor only input/read",
+        "creation frequency unchanged"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+[
+  {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "完成"
+            }
+          ]
+        },
+        "index": 0,
+        "finishReason": "STOP"
+      }
+    ],
+    "modelVersion": "gemini-synthetic-v1",
+    "responseId": "synthetic-response"
+  },
+  {
+    "usageMetadata": {
+      "promptTokenCount": 22,
+      "candidatesTokenCount": 5,
+      "totalTokenCount": 27
+    }
+  },
+  {
+    "usageMetadata": {
+      "promptTokenCount": 999,
+      "candidatesTokenCount": 777,
+      "totalTokenCount": 1776
+    }
+  }
+]

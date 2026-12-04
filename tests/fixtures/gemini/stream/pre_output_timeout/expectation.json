@@ -1,0 +1,46 @@
+{
+  "provenance": {
+    "source": "synthetic",
+    "real_upstream_recording": false,
+    "generator": "build_fixtures.py",
+    "contract": [
+      "07-Gemini协议规则.md",
+      "08-平台维度.md"
+    ],
+    "purpose": "受控协议输入；不代表 Google 实际录制或真实账号验收",
+    "contains_real_credentials_or_personal_data": false
+  },
+  "id": "pre_output_timeout",
+  "coverage": [
+    "07§6.2 first output timeout"
+  ],
+  "expected": [
+    {
+      "index": 0,
+      "first_output": false,
+      "terminal": false,
+      "error": false,
+      "commits_pre_output": false,
+      "stop_reason": null,
+      "usage_action": "preview",
+      "generic_usage": {
+        "input_tokens": 10,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation_5m_input_tokens": 0,
+        "cache_creation_1h_input_tokens": 0,
+        "output_tokens": 0,
+        "total_input_tokens": 10
+      }
+    }
+  ],
+  "transport_end": "first_output_timeout",
+  "expected_commit_count": 0,
+  "estimate_output_tokens": "G4 Rust common::tokens::count_tokens；此包不伪造其计数结果",
+  "expected_failover": true,
+  "mock_schedule_ms": [
+    0,
+    2500
+  ],
+  "configured_first_output_timeout_ms": 1000
+}

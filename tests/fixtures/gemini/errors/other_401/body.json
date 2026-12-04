@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 401,
+    "message": "synthetic unexpected unauthorized",
+    "status": "UNAUTHENTICATED"
+  }
+}

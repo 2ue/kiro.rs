@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 408,
+    "message": "synthetic transient failure",
+    "status": "UNAVAILABLE"
+  }
+}

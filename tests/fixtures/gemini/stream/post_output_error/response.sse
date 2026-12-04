@@ -1,0 +1,4 @@
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"已输出"}]},"index":0}],"modelVersion":"gemini-synthetic-v1","responseId":"synthetic-response"}
+
+data: {"error":{"code":503,"message":"synthetic upstream overload detail","status":"UNAVAILABLE"}}
+

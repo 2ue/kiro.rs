@@ -1,0 +1,41 @@
+{
+  "provenance": {
+    "source": "synthetic",
+    "real_upstream_recording": false,
+    "generator": "build_fixtures.py",
+    "contract": [
+      "07-Gemini协议规则.md",
+      "08-平台维度.md"
+    ],
+    "purpose": "受控协议输入；不代表 Google 实际录制或真实账号验收",
+    "contains_real_credentials_or_personal_data": false
+  },
+  "id": "safety_block",
+  "coverage": [
+    "07§13 safety",
+    "blockReason terminal and first output"
+  ],
+  "expected": [
+    {
+      "index": 0,
+      "first_output": true,
+      "terminal": true,
+      "error": false,
+      "commits_pre_output": true,
+      "stop_reason": "SAFETY",
+      "usage_action": "commit",
+      "generic_usage": {
+        "input_tokens": 12,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
+        "cache_creation_5m_input_tokens": 0,
+        "cache_creation_1h_input_tokens": 0,
+        "output_tokens": 0,
+        "total_input_tokens": 12
+      }
+    }
+  ],
+  "transport_end": "clean_eof",
+  "expected_commit_count": 1,
+  "estimate_output_tokens": "G4 Rust common::tokens::count_tokens；此包不伪造其计数结果"
+}

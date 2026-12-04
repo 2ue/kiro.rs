@@ -1,0 +1,4 @@
+data: {"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":0,"totalTokenCount":10}}
+
+data: {"error":{"code":503,"message":"synthetic upstream overload detail","status":"UNAVAILABLE"}}
+

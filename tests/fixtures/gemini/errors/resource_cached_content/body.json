@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 403,
+    "message": "cachedContents/synthetic missing; API key not valid",
+    "status": "PERMISSION_DENIED"
+  }
+}

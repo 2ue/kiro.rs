@@ -1,0 +1,29 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          {
+            "text": "合成推理",
+            "thought": true
+          },
+          {
+            "text": "答案",
+            "thoughtSignature": "c3ludGhldGlj"
+          }
+        ]
+      },
+      "index": 0,
+      "finishReason": "STOP"
+    }
+  ],
+  "modelVersion": "gemini-synthetic-v1",
+  "responseId": "synthetic-response",
+  "usageMetadata": {
+    "promptTokenCount": 20,
+    "candidatesTokenCount": 5,
+    "totalTokenCount": 36,
+    "thoughtsTokenCount": 11
+  }
+}

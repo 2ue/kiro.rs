@@ -1,0 +1,25 @@
+[
+  {
+    "candidates": [
+      {
+        "content": {
+          "role": "model",
+          "parts": [
+            {
+              "text": "预算耗尽"
+            }
+          ]
+        },
+        "index": 0,
+        "finishReason": "MAX_TOKENS"
+      }
+    ],
+    "modelVersion": "gemini-synthetic-v1",
+    "responseId": "synthetic-response",
+    "usageMetadata": {
+      "promptTokenCount": 15,
+      "candidatesTokenCount": 8,
+      "totalTokenCount": 23
+    }
+  }
+]

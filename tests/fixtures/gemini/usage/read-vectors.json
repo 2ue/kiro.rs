@@ -1,0 +1,52 @@
+{
+  "provenance": {
+    "source": "synthetic",
+    "real_upstream_recording": false,
+    "generator": "build_fixtures.py",
+    "contract": [
+      "07-Gemini协议规则.md",
+      "08-平台维度.md"
+    ],
+    "purpose": "受控协议输入；不代表 Google 实际录制或真实账号验收",
+    "contains_real_credentials_or_personal_data": false
+  },
+  "vectors": [
+    {
+      "id": "P_less_than_C",
+      "value": {
+        "promptTokenCount": 3,
+        "cachedContentTokenCount": 10
+      },
+      "expected": {
+        "input_tokens": 0,
+        "cache_read_input_tokens": 10,
+        "output_tokens": 0
+      }
+    },
+    {
+      "id": "tool_and_thinking",
+      "value": {
+        "promptTokenCount": 100,
+        "candidatesTokenCount": 12,
+        "totalTokenCount": 126,
+        "cachedContentTokenCount": 40,
+        "toolUsePromptTokenCount": 6,
+        "thoughtsTokenCount": 8
+      },
+      "expected": {
+        "input_tokens": 66,
+        "cache_read_input_tokens": 40,
+        "output_tokens": 20
+      }
+    },
+    {
+      "id": "missing_fields",
+      "value": {},
+      "expected": {
+        "input_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 0
+      }
+    }
+  ]
+}

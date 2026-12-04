@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 429,
+    "message": "synthetic temporary limit",
+    "status": "RESOURCE_EXHAUSTED"
+  }
+}

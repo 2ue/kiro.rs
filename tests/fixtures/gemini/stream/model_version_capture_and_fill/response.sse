@@ -1,0 +1,6 @@
+data: {"candidates":[{"content":{"parts":[{"text":"先无模型"}]}}]}
+
+data: {"candidates":[{"content":{"role":"model","parts":[{"text":"首次模型"}]},"index":0}],"modelVersion":"gemini-synthetic-v1","responseId":"synthetic-response"}
+
+data: {"modelVersion":"gemini-synthetic-other","candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":20,"candidatesTokenCount":4,"totalTokenCount":24}}
+

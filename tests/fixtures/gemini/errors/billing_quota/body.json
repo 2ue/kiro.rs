@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 429,
+    "message": "synthetic billing credit exhausted",
+    "status": "RESOURCE_EXHAUSTED"
+  }
+}

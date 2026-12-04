@@ -1,0 +1,459 @@
+{
+  "provenance": {
+    "source": "synthetic",
+    "real_upstream_recording": false,
+    "generator": "build_fixtures.py",
+    "contract": [
+      "07-Gemini协议规则.md",
+      "08-平台维度.md"
+    ],
+    "purpose": "受控协议输入；不代表 Google 实际录制或真实账号验收",
+    "contains_real_credentials_or_personal_data": false
+  },
+  "cases": [
+    {
+      "id": "text",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/text",
+      "coverage": [
+        "07§13 text",
+        "07§6.4 preview then commit",
+        "UTF-8 chunk boundaries"
+      ]
+    },
+    {
+      "id": "function_call",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/function_call",
+      "coverage": [
+        "07§13 function call",
+        "functionCall first output",
+        "thoughtSignature preservation"
+      ]
+    },
+    {
+      "id": "thinking",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/thinking",
+      "coverage": [
+        "07§13 thinking",
+        "signature-only not first output",
+        "thought text first output",
+        "H included output"
+      ]
+    },
+    {
+      "id": "multi_candidate",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/multi_candidate",
+      "coverage": [
+        "07§13 multi candidate",
+        "all candidate parts",
+        "first finish reason"
+      ]
+    },
+    {
+      "id": "safety_block",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/safety_block",
+      "coverage": [
+        "07§13 safety",
+        "blockReason terminal and first output"
+      ]
+    },
+    {
+      "id": "max_tokens",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/max_tokens",
+      "coverage": [
+        "07§13 MAX_TOKENS"
+      ]
+    },
+    {
+      "id": "usage_details",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/usage_details",
+      "coverage": [
+        "08§3.2 read",
+        "08§3.3 four detail arrays",
+        "T/H/serviceTier"
+      ]
+    },
+    {
+      "id": "usage_after_terminal",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/usage_after_terminal",
+      "coverage": [
+        "07§6.4 terminal without usage then commit",
+        "after commit reuse"
+      ]
+    },
+    {
+      "id": "preview_commit_repeated",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/preview_commit_repeated",
+      "coverage": [
+        "07§6.4 multiple previews commit once",
+        "after commit no state update"
+      ]
+    },
+    {
+      "id": "pre_output_error",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/pre_output_error",
+      "coverage": [
+        "07§6.2 error before output failover"
+      ]
+    },
+    {
+      "id": "post_output_error",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/post_output_error",
+      "coverage": [
+        "07§6.2 error after output no failover",
+        "07§8.3 masked final object"
+      ]
+    },
+    {
+      "id": "pre_output_disconnect",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/pre_output_disconnect",
+      "coverage": [
+        "07§6.2 disconnect before first output"
+      ]
+    },
+    {
+      "id": "pre_output_timeout",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/pre_output_timeout",
+      "coverage": [
+        "07§6.2 first output timeout"
+      ]
+    },
+    {
+      "id": "non_text_outputs",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/non_text_outputs",
+      "coverage": [
+        "07§6.1 all non-text first output keys"
+      ]
+    },
+    {
+      "id": "keepalive_done",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/keepalive_done",
+      "coverage": [
+        "07§6.1 DONE neutral",
+        "07§6.2 SSE comment keepalive"
+      ]
+    },
+    {
+      "id": "model_version_capture_and_fill",
+      "kind": "stream",
+      "path": "fixtures/gemini/stream/model_version_capture_and_fill",
+      "coverage": [
+        "07§6.5 fill missing modelVersion",
+        "capture first declared upstream model"
+      ]
+    },
+    {
+      "id": "text",
+      "kind": "non_stream",
+      "path": "fixtures/gemini/non_stream/text",
+      "coverage": [
+        "07§13 text",
+        "07§7 non-stream"
+      ]
+    },
+    {
+      "id": "function_call",
+      "kind": "non_stream",
+      "path": "fixtures/gemini/non_stream/function_call",
+      "coverage": [
+        "07§13 function_call",
+        "07§7 non-stream"
+      ]
+    },
+    {
+      "id": "thinking",
+      "kind": "non_stream",
+      "path": "fixtures/gemini/non_stream/thinking",
+      "coverage": [
+        "07§13 thinking",
+        "07§7 non-stream"
+      ]
+    },
+    {
+      "id": "multi_candidate",
+      "kind": "non_stream",
+      "path": "fixtures/gemini/non_stream/multi_candidate",
+      "coverage": [
+        "07§13 multi_candidate",
+        "07§7 non-stream"
+      ]
+    },
+    {
+      "id": "safety_block",
+      "kind": "non_stream",
+      "path": "fixtures/gemini/non_stream/safety_block",
+      "coverage": [
+        "07§13 safety_block",
+        "07§7 non-stream"
+      ]
+    },
+    {
+      "id": "max_tokens",
+      "kind": "non_stream",
+      "path": "fixtures/gemini/non_stream/max_tokens",
+      "coverage": [
+        "07§13 max_tokens",
+        "07§7 non-stream"
+      ]
+    },
+    {
+      "id": "usage_details",
+      "kind": "non_stream",
+      "path": "fixtures/gemini/non_stream/usage_details",
+      "coverage": [
+        "07§13 usage_details",
+        "07§7 non-stream"
+      ]
+    },
+    {
+      "id": "missing_usage",
+      "kind": "non_stream",
+      "path": "fixtures/gemini/non_stream/missing_usage",
+      "coverage": [
+        "07§13 missing_usage",
+        "07§7 non-stream"
+      ]
+    },
+    {
+      "id": "zero_usage",
+      "kind": "non_stream",
+      "path": "fixtures/gemini/non_stream/zero_usage",
+      "coverage": [
+        "07§13 zero_usage",
+        "07§7 non-stream"
+      ]
+    },
+    {
+      "id": "invalid_array",
+      "kind": "non_stream",
+      "path": "fixtures/gemini/non_stream/invalid_array",
+      "coverage": [
+        "07§7 strict success validation"
+      ]
+    },
+    {
+      "id": "invalid_envelope",
+      "kind": "non_stream",
+      "path": "fixtures/gemini/non_stream/invalid_envelope",
+      "coverage": [
+        "07§7 strict success validation"
+      ]
+    },
+    {
+      "id": "invalid_mime",
+      "kind": "non_stream",
+      "path": "fixtures/gemini/non_stream/invalid_mime",
+      "coverage": [
+        "07§7 strict success validation"
+      ]
+    },
+    {
+      "id": "success_error_envelope",
+      "kind": "non_stream",
+      "path": "fixtures/gemini/non_stream/success_error_envelope",
+      "coverage": [
+        "07§8.1 success_body_is_error"
+      ]
+    },
+    {
+      "id": "resource_cached_content",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/resource_cached_content",
+      "coverage": [
+        "07§8.1 row 1"
+      ]
+    },
+    {
+      "id": "resource_file",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/resource_file",
+      "coverage": [
+        "07§8.1 row 1"
+      ]
+    },
+    {
+      "id": "parameter",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/parameter",
+      "coverage": [
+        "07§8.1 row 10"
+      ]
+    },
+    {
+      "id": "key_invalid",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/key_invalid",
+      "coverage": [
+        "07§8.1 row 2"
+      ]
+    },
+    {
+      "id": "key_invalid_text",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/key_invalid_text",
+      "coverage": [
+        "07§8.1 row 2"
+      ]
+    },
+    {
+      "id": "security_lock",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/security_lock",
+      "coverage": [
+        "07§8.1 row 3"
+      ]
+    },
+    {
+      "id": "forbidden",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/forbidden",
+      "coverage": [
+        "07§8.1 row 4"
+      ]
+    },
+    {
+      "id": "payment",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/payment",
+      "coverage": [
+        "07§8.1 row 5"
+      ]
+    },
+    {
+      "id": "billing_quota",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/billing_quota",
+      "coverage": [
+        "07§8.1 row 5"
+      ]
+    },
+    {
+      "id": "rate_limit_details",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/rate_limit_details",
+      "coverage": [
+        "07§8.1 row 6"
+      ]
+    },
+    {
+      "id": "rate_limit_header",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/rate_limit_header",
+      "coverage": [
+        "07§8.1 row 6"
+      ]
+    },
+    {
+      "id": "rate_limit_fallback",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/rate_limit_fallback",
+      "coverage": [
+        "07§8.1 row 6"
+      ]
+    },
+    {
+      "id": "channel_disabled",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/channel_disabled",
+      "coverage": [
+        "07§8.1 row 7"
+      ]
+    },
+    {
+      "id": "model_missing",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/model_missing",
+      "coverage": [
+        "07§8.1 row 8"
+      ]
+    },
+    {
+      "id": "context_full",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/context_full",
+      "coverage": [
+        "07§8.1 row 9"
+      ]
+    },
+    {
+      "id": "server_500",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/server_500",
+      "coverage": [
+        "07§8.1 row 11"
+      ]
+    },
+    {
+      "id": "server_503",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/server_503",
+      "coverage": [
+        "07§8.1 row 11"
+      ]
+    },
+    {
+      "id": "server_504",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/server_504",
+      "coverage": [
+        "07§8.1 row 11"
+      ]
+    },
+    {
+      "id": "server_499",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/server_499",
+      "coverage": [
+        "07§8.1 row 11"
+      ]
+    },
+    {
+      "id": "server_408",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/server_408",
+      "coverage": [
+        "07§8.1 row 11"
+      ]
+    },
+    {
+      "id": "bare_404_no_retry",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/bare_404_no_retry",
+      "coverage": [
+        "07§8.1 row 12"
+      ]
+    },
+    {
+      "id": "bare_404_retry",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/bare_404_retry",
+      "coverage": [
+        "07§8.1 row 12"
+      ]
+    },
+    {
+      "id": "other_401",
+      "kind": "error",
+      "path": "fixtures/gemini/errors/other_401",
+      "coverage": [
+        "07§8.1 row 12"
+      ]
+    }
+  ],
+  "real_recording_gate": "pending_at_least_two_user_provided_accounts",
+  "sdk_and_cli_gate": "not_run"
+}

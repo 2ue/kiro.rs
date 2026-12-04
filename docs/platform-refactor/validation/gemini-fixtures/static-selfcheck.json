@@ -1,0 +1,1575 @@
+{
+  "scope": "synthetic fixture structure, expected arithmetic and byte integrity only; no Rust implementation tested",
+  "production_tests_run": false,
+  "real_upstream_calls": 0,
+  "counts": {
+    "stream": 16,
+    "non_stream": 13,
+    "error": 23
+  },
+  "checks": 390,
+  "failed": 0,
+  "result": "PASS",
+  "details": [
+    {
+      "name": "index source explicitly synthetic",
+      "pass": true
+    },
+    {
+      "name": "text source synthetic",
+      "pass": true
+    },
+    {
+      "name": "text chunks exact",
+      "pass": true
+    },
+    {
+      "name": "text SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "text commit at most once",
+      "pass": true
+    },
+    {
+      "name": "text object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "function_call source synthetic",
+      "pass": true
+    },
+    {
+      "name": "function_call chunks exact",
+      "pass": true
+    },
+    {
+      "name": "function_call SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "function_call commit at most once",
+      "pass": true
+    },
+    {
+      "name": "function_call object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "thinking source synthetic",
+      "pass": true
+    },
+    {
+      "name": "thinking chunks exact",
+      "pass": true
+    },
+    {
+      "name": "thinking SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "thinking commit at most once",
+      "pass": true
+    },
+    {
+      "name": "thinking object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "multi_candidate source synthetic",
+      "pass": true
+    },
+    {
+      "name": "multi_candidate chunks exact",
+      "pass": true
+    },
+    {
+      "name": "multi_candidate SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "multi_candidate commit at most once",
+      "pass": true
+    },
+    {
+      "name": "multi_candidate object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "safety_block source synthetic",
+      "pass": true
+    },
+    {
+      "name": "safety_block chunks exact",
+      "pass": true
+    },
+    {
+      "name": "safety_block SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "safety_block commit at most once",
+      "pass": true
+    },
+    {
+      "name": "safety_block object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "max_tokens source synthetic",
+      "pass": true
+    },
+    {
+      "name": "max_tokens chunks exact",
+      "pass": true
+    },
+    {
+      "name": "max_tokens SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "max_tokens commit at most once",
+      "pass": true
+    },
+    {
+      "name": "max_tokens object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "usage_details source synthetic",
+      "pass": true
+    },
+    {
+      "name": "usage_details chunks exact",
+      "pass": true
+    },
+    {
+      "name": "usage_details SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "usage_details commit at most once",
+      "pass": true
+    },
+    {
+      "name": "usage_details object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "usage_after_terminal source synthetic",
+      "pass": true
+    },
+    {
+      "name": "usage_after_terminal chunks exact",
+      "pass": true
+    },
+    {
+      "name": "usage_after_terminal SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "usage_after_terminal commit at most once",
+      "pass": true
+    },
+    {
+      "name": "usage_after_terminal object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "preview_commit_repeated source synthetic",
+      "pass": true
+    },
+    {
+      "name": "preview_commit_repeated chunks exact",
+      "pass": true
+    },
+    {
+      "name": "preview_commit_repeated SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "preview_commit_repeated commit at most once",
+      "pass": true
+    },
+    {
+      "name": "preview_commit_repeated object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "pre_output_error source synthetic",
+      "pass": true
+    },
+    {
+      "name": "pre_output_error chunks exact",
+      "pass": true
+    },
+    {
+      "name": "pre_output_error SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "pre_output_error commit at most once",
+      "pass": true
+    },
+    {
+      "name": "pre_output_error object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "post_output_error source synthetic",
+      "pass": true
+    },
+    {
+      "name": "post_output_error chunks exact",
+      "pass": true
+    },
+    {
+      "name": "post_output_error SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "post_output_error commit at most once",
+      "pass": true
+    },
+    {
+      "name": "post_output_error object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "pre_output_disconnect source synthetic",
+      "pass": true
+    },
+    {
+      "name": "pre_output_disconnect chunks exact",
+      "pass": true
+    },
+    {
+      "name": "pre_output_disconnect SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "pre_output_disconnect commit at most once",
+      "pass": true
+    },
+    {
+      "name": "pre_output_disconnect object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "pre_output_timeout source synthetic",
+      "pass": true
+    },
+    {
+      "name": "pre_output_timeout chunks exact",
+      "pass": true
+    },
+    {
+      "name": "pre_output_timeout SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "pre_output_timeout commit at most once",
+      "pass": true
+    },
+    {
+      "name": "pre_output_timeout object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "non_text_outputs source synthetic",
+      "pass": true
+    },
+    {
+      "name": "non_text_outputs chunks exact",
+      "pass": true
+    },
+    {
+      "name": "non_text_outputs SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "non_text_outputs commit at most once",
+      "pass": true
+    },
+    {
+      "name": "non_text_outputs object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "keepalive_done source synthetic",
+      "pass": true
+    },
+    {
+      "name": "keepalive_done chunks exact",
+      "pass": true
+    },
+    {
+      "name": "keepalive_done SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "keepalive_done commit at most once",
+      "pass": true
+    },
+    {
+      "name": "keepalive_done object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "model_version_capture_and_fill source synthetic",
+      "pass": true
+    },
+    {
+      "name": "model_version_capture_and_fill chunks exact",
+      "pass": true
+    },
+    {
+      "name": "model_version_capture_and_fill SSE objects exact",
+      "pass": true
+    },
+    {
+      "name": "model_version_capture_and_fill commit at most once",
+      "pass": true
+    },
+    {
+      "name": "model_version_capture_and_fill object array equals SSE object sequence",
+      "pass": true
+    },
+    {
+      "name": "text source synthetic",
+      "pass": true
+    },
+    {
+      "name": "function_call source synthetic",
+      "pass": true
+    },
+    {
+      "name": "thinking source synthetic",
+      "pass": true
+    },
+    {
+      "name": "multi_candidate source synthetic",
+      "pass": true
+    },
+    {
+      "name": "safety_block source synthetic",
+      "pass": true
+    },
+    {
+      "name": "max_tokens source synthetic",
+      "pass": true
+    },
+    {
+      "name": "usage_details source synthetic",
+      "pass": true
+    },
+    {
+      "name": "missing_usage source synthetic",
+      "pass": true
+    },
+    {
+      "name": "zero_usage source synthetic",
+      "pass": true
+    },
+    {
+      "name": "invalid_array source synthetic",
+      "pass": true
+    },
+    {
+      "name": "invalid_envelope source synthetic",
+      "pass": true
+    },
+    {
+      "name": "invalid_mime source synthetic",
+      "pass": true
+    },
+    {
+      "name": "success_error_envelope source synthetic",
+      "pass": true
+    },
+    {
+      "name": "resource_cached_content source synthetic",
+      "pass": true
+    },
+    {
+      "name": "resource_cached_content error envelope",
+      "pass": true
+    },
+    {
+      "name": "resource_file source synthetic",
+      "pass": true
+    },
+    {
+      "name": "resource_file error envelope",
+      "pass": true
+    },
+    {
+      "name": "parameter source synthetic",
+      "pass": true
+    },
+    {
+      "name": "parameter error envelope",
+      "pass": true
+    },
+    {
+      "name": "key_invalid source synthetic",
+      "pass": true
+    },
+    {
+      "name": "key_invalid error envelope",
+      "pass": true
+    },
+    {
+      "name": "key_invalid_text source synthetic",
+      "pass": true
+    },
+    {
+      "name": "key_invalid_text error envelope",
+      "pass": true
+    },
+    {
+      "name": "security_lock source synthetic",
+      "pass": true
+    },
+    {
+      "name": "security_lock error envelope",
+      "pass": true
+    },
+    {
+      "name": "forbidden source synthetic",
+      "pass": true
+    },
+    {
+      "name": "forbidden error envelope",
+      "pass": true
+    },
+    {
+      "name": "payment source synthetic",
+      "pass": true
+    },
+    {
+      "name": "payment error envelope",
+      "pass": true
+    },
+    {
+      "name": "billing_quota source synthetic",
+      "pass": true
+    },
+    {
+      "name": "billing_quota error envelope",
+      "pass": true
+    },
+    {
+      "name": "rate_limit_details source synthetic",
+      "pass": true
+    },
+    {
+      "name": "rate_limit_details error envelope",
+      "pass": true
+    },
+    {
+      "name": "rate_limit_header source synthetic",
+      "pass": true
+    },
+    {
+      "name": "rate_limit_header error envelope",
+      "pass": true
+    },
+    {
+      "name": "rate_limit_fallback source synthetic",
+      "pass": true
+    },
+    {
+      "name": "rate_limit_fallback error envelope",
+      "pass": true
+    },
+    {
+      "name": "channel_disabled source synthetic",
+      "pass": true
+    },
+    {
+      "name": "channel_disabled error envelope",
+      "pass": true
+    },
+    {
+      "name": "model_missing source synthetic",
+      "pass": true
+    },
+    {
+      "name": "model_missing error envelope",
+      "pass": true
+    },
+    {
+      "name": "context_full source synthetic",
+      "pass": true
+    },
+    {
+      "name": "context_full error envelope",
+      "pass": true
+    },
+    {
+      "name": "server_500 source synthetic",
+      "pass": true
+    },
+    {
+      "name": "server_500 error envelope",
+      "pass": true
+    },
+    {
+      "name": "server_503 source synthetic",
+      "pass": true
+    },
+    {
+      "name": "server_503 error envelope",
+      "pass": true
+    },
+    {
+      "name": "server_504 source synthetic",
+      "pass": true
+    },
+    {
+      "name": "server_504 error envelope",
+      "pass": true
+    },
+    {
+      "name": "server_499 source synthetic",
+      "pass": true
+    },
+    {
+      "name": "server_499 error envelope",
+      "pass": true
+    },
+    {
+      "name": "server_408 source synthetic",
+      "pass": true
+    },
+    {
+      "name": "server_408 error envelope",
+      "pass": true
+    },
+    {
+      "name": "bare_404_no_retry source synthetic",
+      "pass": true
+    },
+    {
+      "name": "bare_404_no_retry error envelope",
+      "pass": true
+    },
+    {
+      "name": "bare_404_retry source synthetic",
+      "pass": true
+    },
+    {
+      "name": "bare_404_retry error envelope",
+      "pass": true
+    },
+    {
+      "name": "other_401 source synthetic",
+      "pass": true
+    },
+    {
+      "name": "other_401 error envelope",
+      "pass": true
+    },
+    {
+      "name": "stream six required kinds",
+      "pass": true
+    },
+    {
+      "name": "non_stream six required kinds",
+      "pass": true
+    },
+    {
+      "name": "all error rows 1 through 12 covered",
+      "pass": true
+    },
+    {
+      "name": "details_and_thinking promptTokenCount",
+      "pass": true
+    },
+    {
+      "name": "details_and_thinking cachedContentTokenCount",
+      "pass": true
+    },
+    {
+      "name": "details_and_thinking toolUsePromptTokenCount",
+      "pass": true
+    },
+    {
+      "name": "details_and_thinking thoughtsTokenCount",
+      "pass": true
+    },
+    {
+      "name": "details_and_thinking candidatesTokenCount",
+      "pass": true
+    },
+    {
+      "name": "details_and_thinking totalTokenCount",
+      "pass": true
+    },
+    {
+      "name": "details_and_thinking read-write-read",
+      "pass": true
+    },
+    {
+      "name": "details_and_thinking total exact",
+      "pass": true
+    },
+    {
+      "name": "tool_clamp promptTokenCount",
+      "pass": true
+    },
+    {
+      "name": "tool_clamp cachedContentTokenCount",
+      "pass": true
+    },
+    {
+      "name": "tool_clamp toolUsePromptTokenCount",
+      "pass": true
+    },
+    {
+      "name": "tool_clamp candidatesTokenCount",
+      "pass": true
+    },
+    {
+      "name": "tool_clamp totalTokenCount",
+      "pass": true
+    },
+    {
+      "name": "tool_clamp absent thoughtsTokenCount",
+      "pass": true
+    },
+    {
+      "name": "tool_clamp read-write-read",
+      "pass": true
+    },
+    {
+      "name": "tool_clamp total exact",
+      "pass": true
+    },
+    {
+      "name": "absent_optional promptTokenCount",
+      "pass": true
+    },
+    {
+      "name": "absent_optional candidatesTokenCount",
+      "pass": true
+    },
+    {
+      "name": "absent_optional totalTokenCount",
+      "pass": true
+    },
+    {
+      "name": "absent_optional absent cachedContentTokenCount",
+      "pass": true
+    },
+    {
+      "name": "absent_optional absent toolUsePromptTokenCount",
+      "pass": true
+    },
+    {
+      "name": "absent_optional absent thoughtsTokenCount",
+      "pass": true
+    },
+    {
+      "name": "absent_optional read-write-read",
+      "pass": true
+    },
+    {
+      "name": "absent_optional total exact",
+      "pass": true
+    },
+    {
+      "name": "read_added promptTokenCount",
+      "pass": true
+    },
+    {
+      "name": "read_added cachedContentTokenCount",
+      "pass": true
+    },
+    {
+      "name": "read_added candidatesTokenCount",
+      "pass": true
+    },
+    {
+      "name": "read_added totalTokenCount",
+      "pass": true
+    },
+    {
+      "name": "read_added read-write-read",
+      "pass": true
+    },
+    {
+      "name": "read_added total exact",
+      "pass": true
+    },
+    {
+      "name": "creation_defensive_merge promptTokenCount",
+      "pass": true
+    },
+    {
+      "name": "creation_defensive_merge cachedContentTokenCount",
+      "pass": true
+    },
+    {
+      "name": "creation_defensive_merge candidatesTokenCount",
+      "pass": true
+    },
+    {
+      "name": "creation_defensive_merge totalTokenCount",
+      "pass": true
+    },
+    {
+      "name": "creation_defensive_merge read-write-read",
+      "pass": true
+    },
+    {
+      "name": "creation_defensive_merge total exact",
+      "pass": true
+    },
+    {
+      "name": "details_rounding detail expected",
+      "pass": true
+    },
+    {
+      "name": "details_rounding read-write-read",
+      "pass": true
+    },
+    {
+      "name": "details_rounding total exact",
+      "pass": true
+    },
+    {
+      "name": "details_rounding_deficit detail expected",
+      "pass": true
+    },
+    {
+      "name": "details_rounding_deficit read-write-read",
+      "pass": true
+    },
+    {
+      "name": "details_rounding_deficit total exact",
+      "pass": true
+    },
+    {
+      "name": "zero_original_detail_denominator detail expected",
+      "pass": true
+    },
+    {
+      "name": "zero_original_detail_denominator read-write-read",
+      "pass": true
+    },
+    {
+      "name": "zero_original_detail_denominator total exact",
+      "pass": true
+    },
+    {
+      "name": "existing_cached_zero cachedContentTokenCount",
+      "pass": true
+    },
+    {
+      "name": "existing_cached_zero promptTokenCount",
+      "pass": true
+    },
+    {
+      "name": "existing_cached_zero candidatesTokenCount",
+      "pass": true
+    },
+    {
+      "name": "existing_cached_zero totalTokenCount",
+      "pass": true
+    },
+    {
+      "name": "existing_cached_zero read-write-read",
+      "pass": true
+    },
+    {
+      "name": "existing_cached_zero total exact",
+      "pass": true
+    },
+    {
+      "name": "P_less_than_C independent read expectation",
+      "pass": true
+    },
+    {
+      "name": "tool_and_thinking independent read expectation",
+      "pass": true
+    },
+    {
+      "name": "missing_fields independent read expectation",
+      "pass": true
+    },
+    {
+      "name": "24 strategy cases explicitly not run",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/bare_404_no_retry/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/bare_404_no_retry/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/bare_404_no_retry/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/bare_404_retry/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/bare_404_retry/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/bare_404_retry/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/billing_quota/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/billing_quota/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/billing_quota/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/channel_disabled/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/channel_disabled/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/channel_disabled/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/context_full/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/context_full/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/context_full/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/forbidden/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/forbidden/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/forbidden/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/key_invalid/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/key_invalid/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/key_invalid/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/key_invalid_text/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/key_invalid_text/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/key_invalid_text/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/model_missing/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/model_missing/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/model_missing/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/other_401/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/other_401/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/other_401/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/parameter/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/parameter/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/parameter/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/payment/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/payment/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/payment/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/rate_limit_details/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/rate_limit_details/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/rate_limit_details/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/rate_limit_fallback/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/rate_limit_fallback/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/rate_limit_fallback/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/rate_limit_header/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/rate_limit_header/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/rate_limit_header/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/resource_cached_content/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/resource_cached_content/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/resource_cached_content/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/resource_file/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/resource_file/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/resource_file/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/security_lock/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/security_lock/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/security_lock/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_408/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_408/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_408/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_499/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_499/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_499/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_500/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_500/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_500/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_503/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_503/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_503/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_504/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_504/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/errors/server_504/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/index.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/function_call/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/function_call/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/function_call/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/invalid_array/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/invalid_array/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/invalid_array/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/invalid_envelope/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/invalid_envelope/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/invalid_envelope/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/invalid_mime/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/invalid_mime/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/invalid_mime/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/max_tokens/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/max_tokens/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/max_tokens/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/missing_usage/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/missing_usage/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/missing_usage/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/multi_candidate/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/multi_candidate/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/multi_candidate/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/safety_block/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/safety_block/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/safety_block/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/success_error_envelope/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/success_error_envelope/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/success_error_envelope/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/text/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/text/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/text/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/thinking/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/thinking/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/thinking/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/usage_details/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/usage_details/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/usage_details/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/zero_usage/body.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/zero_usage/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/non_stream/zero_usage/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/function_call/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/function_call/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/function_call/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/function_call/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/function_call/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/keepalive_done/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/keepalive_done/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/keepalive_done/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/keepalive_done/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/keepalive_done/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/max_tokens/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/max_tokens/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/max_tokens/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/max_tokens/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/max_tokens/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/model_version_capture_and_fill/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/model_version_capture_and_fill/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/model_version_capture_and_fill/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/model_version_capture_and_fill/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/model_version_capture_and_fill/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/multi_candidate/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/multi_candidate/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/multi_candidate/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/multi_candidate/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/multi_candidate/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/non_text_outputs/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/non_text_outputs/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/non_text_outputs/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/non_text_outputs/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/non_text_outputs/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/post_output_error/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/post_output_error/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/post_output_error/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/post_output_error/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/post_output_error/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_disconnect/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_disconnect/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_disconnect/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_disconnect/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_disconnect/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_error/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_error/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_error/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_error/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_error/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_timeout/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_timeout/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_timeout/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_timeout/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/pre_output_timeout/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/preview_commit_repeated/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/preview_commit_repeated/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/preview_commit_repeated/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/preview_commit_repeated/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/preview_commit_repeated/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/safety_block/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/safety_block/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/safety_block/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/safety_block/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/safety_block/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/text/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/text/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/text/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/text/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/text/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/thinking/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/thinking/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/thinking/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/thinking/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/thinking/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/usage_after_terminal/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/usage_after_terminal/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/usage_after_terminal/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/usage_after_terminal/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/usage_after_terminal/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/usage_details/chunk-schedule.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/usage_details/events.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/usage_details/expectation.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/usage_details/headers.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/stream/usage_details/response.sse",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/usage/read-vectors.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/usage/roundtrip-vectors.json",
+      "pass": true
+    },
+    {
+      "name": "hash fixtures/gemini/usage/strategy-matrix.json",
+      "pass": true
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          {
+            "text": "合成预算终点"
+          }
+        ]
+      },
+      "index": 0,
+      "finishReason": "MAX_TOKENS"
+    }
+  ],
+  "modelVersion": "gemini-synthetic-v1",
+  "responseId": "synthetic-response",
+  "usageMetadata": {
+    "promptTokenCount": 20,
+    "candidatesTokenCount": 8,
+    "totalTokenCount": 28
+  }
+}

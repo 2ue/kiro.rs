@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 403,
+    "message": "synthetic permission denied",
+    "status": "PERMISSION_DENIED"
+  }
+}

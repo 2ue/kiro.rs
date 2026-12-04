@@ -1,0 +1,259 @@
+{
+  "provenance": {
+    "source": "synthetic",
+    "real_upstream_recording": false,
+    "generator": "build_fixtures.py",
+    "contract": [
+      "07-Gemini协议规则.md",
+      "08-平台维度.md"
+    ],
+    "purpose": "受控协议输入；不代表 Google 实际录制或真实账号验收",
+    "contains_real_credentials_or_personal_data": false
+  },
+  "vectors": [
+    {
+      "id": "details_and_thinking",
+      "original": {
+        "promptTokenCount": 100,
+        "candidatesTokenCount": 12,
+        "totalTokenCount": 126,
+        "cachedContentTokenCount": 40,
+        "toolUsePromptTokenCount": 6,
+        "thoughtsTokenCount": 8,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 94
+          },
+          {
+            "modality": "IMAGE",
+            "tokenCount": 6
+          }
+        ],
+        "cacheTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 40
+          }
+        ],
+        "candidatesTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 12
+          }
+        ],
+        "toolUsePromptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 6
+          }
+        ],
+        "serviceTier": "standard",
+        "syntheticOpaqueMetadata": {
+          "keep": true
+        }
+      },
+      "reported": {
+        "input_tokens": 30,
+        "cache_read_input_tokens": 70,
+        "output_tokens": 25
+      },
+      "expected": {
+        "promptTokenCount": 94,
+        "cachedContentTokenCount": 70,
+        "toolUsePromptTokenCount": 6,
+        "thoughtsTokenCount": 10,
+        "candidatesTokenCount": 15,
+        "totalTokenCount": 125
+      }
+    },
+    {
+      "id": "tool_clamp",
+      "original": {
+        "promptTokenCount": 20,
+        "candidatesTokenCount": 2,
+        "totalTokenCount": 31,
+        "toolUsePromptTokenCount": 9
+      },
+      "reported": {
+        "input_tokens": 3,
+        "cache_read_input_tokens": 4,
+        "output_tokens": 7
+      },
+      "expected": {
+        "promptTokenCount": 4,
+        "cachedContentTokenCount": 4,
+        "toolUsePromptTokenCount": 3,
+        "candidatesTokenCount": 7,
+        "totalTokenCount": 14
+      },
+      "absent": [
+        "thoughtsTokenCount"
+      ]
+    },
+    {
+      "id": "absent_optional",
+      "original": {
+        "promptTokenCount": 10,
+        "candidatesTokenCount": 5,
+        "totalTokenCount": 15
+      },
+      "reported": {
+        "input_tokens": 20,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 7
+      },
+      "expected": {
+        "promptTokenCount": 20,
+        "candidatesTokenCount": 7,
+        "totalTokenCount": 27
+      },
+      "absent": [
+        "cachedContentTokenCount",
+        "toolUsePromptTokenCount",
+        "thoughtsTokenCount"
+      ]
+    },
+    {
+      "id": "read_added",
+      "original": {
+        "promptTokenCount": 10,
+        "candidatesTokenCount": 5,
+        "totalTokenCount": 15
+      },
+      "reported": {
+        "input_tokens": 20,
+        "cache_read_input_tokens": 8,
+        "output_tokens": 7
+      },
+      "expected": {
+        "promptTokenCount": 28,
+        "cachedContentTokenCount": 8,
+        "candidatesTokenCount": 7,
+        "totalTokenCount": 35
+      }
+    },
+    {
+      "id": "creation_defensive_merge",
+      "original": {
+        "promptTokenCount": 10,
+        "candidatesTokenCount": 5,
+        "totalTokenCount": 15
+      },
+      "reported": {
+        "input_tokens": 20,
+        "cache_read_input_tokens": 8,
+        "output_tokens": 7,
+        "cache_creation_input_tokens": 4
+      },
+      "expected": {
+        "promptTokenCount": 32,
+        "cachedContentTokenCount": 8,
+        "candidatesTokenCount": 7,
+        "totalTokenCount": 39
+      }
+    },
+    {
+      "id": "details_rounding",
+      "original": {
+        "promptTokenCount": 3,
+        "candidatesTokenCount": 0,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1
+          },
+          {
+            "modality": "IMAGE",
+            "tokenCount": 1
+          },
+          {
+            "modality": "AUDIO",
+            "tokenCount": 1
+          }
+        ]
+      },
+      "reported": {
+        "input_tokens": 10,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 4
+      },
+      "expected_prompt_details": [
+        3,
+        3,
+        4
+      ]
+    },
+    {
+      "id": "details_rounding_deficit",
+      "original": {
+        "promptTokenCount": 2,
+        "candidatesTokenCount": 0,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 1
+          },
+          {
+            "modality": "IMAGE",
+            "tokenCount": 1
+          },
+          {
+            "modality": "AUDIO",
+            "tokenCount": 0
+          }
+        ]
+      },
+      "reported": {
+        "input_tokens": 1,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 1
+      },
+      "expected_prompt_details": [
+        1,
+        0,
+        0
+      ]
+    },
+    {
+      "id": "zero_original_detail_denominator",
+      "original": {
+        "promptTokenCount": 0,
+        "candidatesTokenCount": 0,
+        "promptTokensDetails": [
+          {
+            "modality": "TEXT",
+            "tokenCount": 0
+          }
+        ]
+      },
+      "reported": {
+        "input_tokens": 7,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 2
+      },
+      "expected_prompt_details": [
+        0
+      ]
+    },
+    {
+      "id": "existing_cached_zero",
+      "original": {
+        "promptTokenCount": 10,
+        "cachedContentTokenCount": 4,
+        "candidatesTokenCount": 2
+      },
+      "reported": {
+        "input_tokens": 10,
+        "cache_read_input_tokens": 0,
+        "output_tokens": 2
+      },
+      "expected": {
+        "cachedContentTokenCount": 0,
+        "promptTokenCount": 10,
+        "candidatesTokenCount": 2,
+        "totalTokenCount": 12
+      }
+    }
+  ]
+}

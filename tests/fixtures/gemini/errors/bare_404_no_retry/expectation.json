@@ -1,0 +1,24 @@
+{
+  "provenance": {
+    "source": "synthetic",
+    "real_upstream_recording": false,
+    "generator": "build_fixtures.py",
+    "contract": [
+      "07-Gemini协议规则.md",
+      "08-平台维度.md"
+    ],
+    "purpose": "受控协议输入；不代表 Google 实际录制或真实账号验收",
+    "contains_real_credentials_or_personal_data": false
+  },
+  "id": "bare_404_no_retry",
+  "coverage": [
+    "07§8.1 row 12"
+  ],
+  "classifier_config": {
+    "retryStatusCodes": []
+  },
+  "expected_class": "upstream_error",
+  "retryable": false,
+  "side_effect": "none",
+  "retry_delay_seconds": null
+}

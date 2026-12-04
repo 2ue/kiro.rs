@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 404,
+    "message": "files/synthetic not found",
+    "status": "NOT_FOUND"
+  }
+}

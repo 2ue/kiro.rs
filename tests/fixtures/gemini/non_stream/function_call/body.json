@@ -1,0 +1,29 @@
+{
+  "candidates": [
+    {
+      "content": {
+        "role": "model",
+        "parts": [
+          {
+            "functionCall": {
+              "name": "synthetic_weather",
+              "args": {
+                "city": "fixture-city"
+              }
+            }
+          }
+        ]
+      },
+      "index": 0,
+      "finishReason": "STOP"
+    }
+  ],
+  "modelVersion": "gemini-synthetic-v1",
+  "responseId": "synthetic-response",
+  "usageMetadata": {
+    "promptTokenCount": 20,
+    "candidatesTokenCount": 2,
+    "totalTokenCount": 25,
+    "toolUsePromptTokenCount": 3
+  }
+}
