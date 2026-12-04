@@ -11,3 +11,7 @@
 - 本轮 Go 缓存、未用 Rust analyzer 缓存及取得 Cargo 锁后的旧 incremental 已清理；活跃构建、源码、数据库、账号和配置保留。可用磁盘从约 16GiB 恢复到 44GiB 以上（受其它任务影响波动）。
 
 详见 [结构化验证](validation.json) 和 [模型治理](../../../docs/plantree/plans/admin-observability-routing-config/topics/model-catalog-governance.md)。
+
+## 2026-12-05 补充边界
+
+复核修复账号/库存 Admin 模型测试：返回 canonical ID，Kiro 请求体采用 resolution 的精确 wire ID。冷却与劣化键统一 canonical；读取 Redis 的旧点号/新横杠并存记录时按最长冷却保留、健康按最近错误与最长观察期合并，不因遍历顺序缩短封控。真实 PG 已覆盖目录 wire、listed 和三个 usage 字段历史查询。此补充等待本轮定向回归及发布专用工作树完整回归，不表示发布已完成。
