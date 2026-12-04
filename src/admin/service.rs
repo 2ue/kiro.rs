@@ -2561,16 +2561,7 @@ impl AdminService {
 
     /// 手动同步模型价格。失败不影响调度，只体现在返回状态的 last_error。
     pub async fn sync_model_pricing(&self) -> PricingStatus {
-        let capability_models = self
-            .model_capabilities
-            .status()
-            .models
-            .into_iter()
-            .map(|item| item.model);
-        let mut status = self
-            .pricing_catalog
-            .sync_for_models(capability_models)
-            .await;
+        let mut status = self.pricing_catalog.sync().await;
         if let Err(err) = self.postgres_store.save_pricing_status(&status).await {
             tracing::warn!("保存手动同步后的模型价格到 PgSQL 失败: {}", err);
             if status.last_error.is_none() {

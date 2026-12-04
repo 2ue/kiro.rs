@@ -275,6 +275,7 @@ export function ModelsPage() {
   const [search, setSearch] = useState('')
   const [onlyListed, setOnlyListed] = useState(false)
   const [priceSearch, setPriceSearch] = useState('')
+  const [priceLimit, setPriceLimit] = useState(100)
 
   const models = capabilities.data?.models ?? []
   const priceIndex = useMemo(() => pricingIndex(pricing.data?.models ?? []), [pricing.data?.models])
@@ -456,7 +457,7 @@ export function ModelsPage() {
 
       <SectionCard
         title="价格目录"
-        description={pricing.data?.sourceUrl || '同步后展示用于计费和成本估算的模型价格'}
+        description="独立同步文本模型价格，无需本地账号或模型能力目录；未知型号标记未定价"
         noPadding
       >
         {pricing.isLoading ? (
@@ -469,7 +470,7 @@ export function ModelsPage() {
           <>
           <div className="px-5 pt-4">
             <Toolbar>
-              <ToolbarSearch value={priceSearch} onChange={setPriceSearch} placeholder="搜索价格目录里的模型 ID" />
+              <ToolbarSearch value={priceSearch} onChange={(value) => { setPriceSearch(value); setPriceLimit(100) }} placeholder="搜索价格目录里的模型 ID" />
               <ToolbarActions>
                 <span className="text-xs text-muted-foreground">{visiblePrices.length} / {pricing.data.models.length}</span>
               </ToolbarActions>
@@ -493,7 +494,7 @@ export function ModelsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {visiblePrices.map((item, index) => (
+                {visiblePrices.slice(0, priceLimit).map((item, index) => (
                   <TableRow key={item.model}>
                     <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">{index + 1}</TableCell>
                     <TableCell className="font-mono text-xs max-w-[260px]"><div className="truncate" title={item.model}>{item.model}</div></TableCell>
@@ -507,6 +508,10 @@ export function ModelsPage() {
                 ))}
               </TableBody>
             </Table>
+            <div className="flex items-center justify-between gap-3 border-t p-3">
+              <span className="text-xs text-muted-foreground">显示 {Math.min(priceLimit, visiblePrices.length)} / {visiblePrices.length} 条价格</span>
+              {priceLimit < visiblePrices.length && <Button variant="outline" onClick={() => setPriceLimit((limit) => limit + 100)}>加载更多</Button>}
+            </div>
           </div>
           )}
           </>
