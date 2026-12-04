@@ -1,6 +1,6 @@
 # 独立于账号库存的价格目录
 
-状态：main 本地实现与定向验证完成，forced-main / claude-main 已移植，三分支发布进行中，2026-12-04。
+状态：三分支完整实现、CI与双架构镜像发布完成：v0.0.280 / forced-v0.0.291 / claude-v1.0.22；main并行后续v0.0.281保留修复且latest已接管，2026-12-04。
 
 ## 问题与决定
 
@@ -23,3 +23,5 @@
 ## 验证结果
 
 Rust 价格目录 15/15、外部池计价回归 4/4、all-targets check、fmt 和 UI 构建通过。浏览器能力目录为空时仍展示 250 条模拟价格，并通过 100/200 行加载、精准搜索与无匹配空状态检查。scoped target 和 mock 已清理。完整套件、release、真实存储和 CLI 未运行；见[验证证据](../../../../../feature/evidence/account-independent-pricing-20261204/README.md)。
+
+后续发版门已补齐：main两TLS各3296、forced各3462、claude各1263，均0失败，另含负载工具/时序测试、PgSQL/Redis、release构建和UI。真实CLI未运行，见[三分支发布证据](../../../../../feature/evidence/account-independent-pricing-20261204/release.md)。
