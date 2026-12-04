@@ -20307,7 +20307,10 @@ fn screening_upstream_independent_options_stop_retries_and_persist_conversation_
                     usize::from(disable)
                 );
                 let flush = flush_worker.shutdown(Duration::from_secs(10)).await;
-                assert!(flush.flushed && !flush.timed_out && !flush.task_failed, "runtime mutations must persist before assertions: {flush:?}");
+                assert!(
+                    flush.flushed && !flush.timed_out && !flush.task_failed,
+                    "runtime mutation persistence worker must drain: {flush:?} stream={stream} disable={disable}"
+                );
                 tokio::time::timeout(Duration::from_secs(5), async {
                     loop {
                         let persisted = store.load_credentials().await.unwrap();
