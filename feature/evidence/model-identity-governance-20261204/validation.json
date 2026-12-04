@@ -22,7 +22,7 @@
   "frontend": {
     "tests": 116,
     "failed": 0,
-    "productionBuild": "passed",
+    "productionBuild": "passed final62e4fe3f",
     "mockBrowser": {
       "officialRowsWithoutPrices": 29,
       "manualCredentialPayload": {
@@ -38,6 +38,20 @@
       ],
       "tsvMetadata": "preserved rate and context; dots retained for MiniMax",
       "viewport": "browser minimum actual width 500; no document overflow; 390 not proven"
+    },
+    "mockBrowserFollowup": {
+      "desktop": "catalog-ui-price-failure-browser.json",
+      "mobile": "catalog-ui-price-failure-mobile-browser.json",
+      "actualWidths": [
+        1440,
+        390
+      ],
+      "officialRows": 29,
+      "priceApi503": "official snapshot remains visible with error notice",
+      "manualRate": "9.9x preserved",
+      "bareModelRate": "0.25x fallback",
+      "segmentedRate": "Haiku 5.5 two bands shown",
+      "pageErrors": 0
     }
   },
   "realUpstream": "235/235 checked: 210 social upstream auth rejection, 10 IdC refresh400, 15 API Key positive balance50 but all 15 real Haiku calls403; additional DeepSeek/MiniMax/Qwen/Sonnet calls403. No successful generation.",
@@ -61,5 +75,14 @@
   },
   "officialCreditBands": "Haiku 5.5 / GPT / Grok official footnotes included; UI helper6 passed and build passed",
   "testInstance": "19023 is currently owned by a separate active thinking-defaults validation session; not replaced",
-  "freeScreeningEvidence": "full-free-screening-20261205.json"
+  "freeScreeningEvidence": "full-free-screening-20261205.json",
+  "artifactInventory": {
+    "result": "pass",
+    "targets": 0,
+    "reservations": 0,
+    "targetProcesses": 0,
+    "blockers": 0,
+    "processInspection": "complete",
+    "docker": "timed out; manual-only information"
+  }
 }
