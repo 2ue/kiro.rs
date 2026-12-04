@@ -214,6 +214,7 @@ pub(crate) struct InferenceAttemptBudget {
     /// rules on every local dispatch of this request, including stream retries and MCP calls.
     dispatch_route: OnceLock<String>,
     screening_metadata: OnceLock<serde_json::Value>,
+    thinking_policy_metadata: OnceLock<serde_json::Value>,
     external_only: AtomicBool,
     policy_stopped: AtomicBool,
     protection: OnceLock<Arc<super::session_protection::ProtectionContext>>,
@@ -256,6 +257,7 @@ impl InferenceAttemptBudget {
             local_retry_handoff: Mutex::new(None),
             dispatch_route: OnceLock::new(),
             screening_metadata: OnceLock::new(),
+            thinking_policy_metadata: OnceLock::new(),
             external_only: AtomicBool::new(false),
             policy_stopped: AtomicBool::new(false),
             protection: OnceLock::new(),
@@ -293,17 +295,31 @@ impl InferenceAttemptBudget {
         let _ = self.screening_metadata.set(metadata);
     }
 
+    pub(crate) fn has_thinking_policy_metadata(&self) -> bool {
+        self.thinking_policy_metadata.get().is_some()
+    }
+
+    pub(crate) fn set_thinking_policy_metadata(&self, metadata: serde_json::Value) {
+        let _ = self.thinking_policy_metadata.set(metadata);
+    }
+
     pub(crate) fn merge_screening_metadata(
         &self,
         metadata: Option<serde_json::Value>,
     ) -> Option<serde_json::Value> {
-        let Some(screening) = self.screening_metadata.get() else {
+        if self.screening_metadata.get().is_none() && self.thinking_policy_metadata.get().is_none()
+        {
             return metadata;
-        };
+        }
         let mut metadata = metadata
             .filter(serde_json::Value::is_object)
             .unwrap_or_else(|| serde_json::json!({}));
-        metadata["requestScreening"] = screening.clone();
+        if let Some(screening) = self.screening_metadata.get() {
+            metadata["requestScreening"] = screening.clone();
+        }
+        if let Some(thinking) = self.thinking_policy_metadata.get() {
+            metadata["thinkingPolicy"] = thinking.clone();
+        }
         Some(metadata)
     }
 

@@ -19978,3 +19978,81 @@ final answer",
     assert!(!wire.contains("private trace"));
     assert!(wire.contains("final answer"));
 }
+
+async fn run_thinking_policy_defaults_http_matrix() {
+    for stream in [false, true] {
+        for (defaults, overrides, supplied, expected) in [
+            (
+                json!({"computation":"preserve","display":"preserve","budgetTokens":"preserve"}),
+                json!({}),
+                json!({"type":"adaptive","display":"updates"}),
+                StatusCode::OK,
+            ),
+            (
+                json!({"computation":"enabled","display":"summarized","budgetTokens":2048}),
+                json!({}),
+                json!({"type":false,"display":12}),
+                StatusCode::OK,
+            ),
+            (
+                json!({"computation":"preserve","display":"preserve","budgetTokens":"preserve"}),
+                json!({}),
+                json!({"type":"unknown","display":"updates"}),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                json!({"computation":"preserve","display":"preserve","budgetTokens":"preserve"}),
+                json!({"mode":"force_off","display":"force_show"}),
+                json!({"type":"enabled","budget_tokens":2048,"display":"updates"}),
+                StatusCode::OK,
+            ),
+        ] {
+            let upstream = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::BinaryEventStreamWithJsonContentType,
+            )
+            .await;
+            let (app, _) =
+                handler_eventstream_fault_router_with_config(&upstream.base_url, 1, 1, |config| {
+                    config.thinking_policy =
+                        serde_json::from_value(json!({"defaults":defaults,"overrides":overrides}))
+                            .unwrap();
+                });
+            let body = json!({"model":"claude-sonnet-4-20250514","max_tokens":4096,"stream":stream,"thinking":supplied,"messages":[{"role":"user","content":"hello"}]});
+            let response = tokio::time::timeout(
+                Duration::from_secs(5),
+                app.oneshot(multimodal_handler_request(
+                    "/cc/v1/messages",
+                    body.to_string(),
+                )),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(
+                response.status(),
+                expected,
+                "stream={stream}, controls={supplied}"
+            );
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            if expected == StatusCode::OK {
+                assert!(
+                    String::from_utf8_lossy(&bytes).contains("recovered-ok"),
+                    "{}",
+                    String::from_utf8_lossy(&bytes)
+                );
+            } else {
+                assert_eq!(upstream.hits(), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn thinking_policy_defaults_http_matrix() {
+    run_handler_fixture_on_large_stack_thread(
+        "thinking-policy-defaults-http",
+        run_thinking_policy_defaults_http_matrix,
+    );
+}

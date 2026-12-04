@@ -246,6 +246,7 @@ pub(crate) fn preview_prompt_injection(
     let mut runtime_config = RequestRuntimeConfig::from_config(config);
     runtime_config.prompt_injection = config.prompt_injection.clone().normalized();
     runtime_config.route_features = config.route_features.clone().normalized();
+    runtime_config.thinking_policy = config.thinking_policy.clone();
     let features = runtime_config.route_features_for(&endpoint);
     let preview_features = PreviewFeatures {
         thinking_model_name: features.thinking_model_name,
@@ -275,12 +276,30 @@ pub(crate) fn preview_prompt_injection(
     }
 
     // 与真实请求相同的顺序：先做路由功能对请求参数的改写，再注入 system，最后转换。
-    if features.thinking_model_name {
-        override_thinking_from_model_name(&mut payload)?;
+    let original_intent = super::super::thinking_policy::ThinkingIntent::capture(&payload);
+    if !runtime_config
+        .thinking_policy
+        .preserves_computation(&endpoint, &payload.model)
+    {
+        if features.thinking_model_name {
+            override_thinking_from_model_name(&mut payload)?;
+        }
+        apply_thinking_trigger_mode(&mut payload, features.thinking_trigger);
     }
-    apply_thinking_trigger_mode(&mut payload, features.thinking_trigger);
+    original_intent.restore(&mut payload);
+    super::super::thinking_policy::apply_parsed(
+        &mut payload,
+        &runtime_config.thinking_policy,
+        &endpoint,
+    )?;
     let injections = runtime_config.injections_for(&endpoint, UpstreamKind::Local);
     super::super::prompt_injection::apply_to_messages_request(&injections, &mut payload);
+    original_intent.restore(&mut payload);
+    super::super::thinking_policy::apply_parsed(
+        &mut payload,
+        &runtime_config.thinking_policy,
+        &endpoint,
+    )?;
     if features.model_driven_web_search {
         // 预览请求没有原生 web_search 工具，这里只展示 WebSearch 引导会加在哪里。
         let guidance = injections.allows(InjectionId::WebSearchGuidance).then(|| {
