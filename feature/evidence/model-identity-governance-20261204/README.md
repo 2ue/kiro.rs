@@ -33,3 +33,9 @@ main 适用改动已提交；forced 保留专属模型身份/知识/摘要功能
 此结果不能算作forced映射或真实CLI成功。脱敏记录、源文件哈希、逐账号状态和补充请求见[全量复查](full-free-screening-20261205.json)。15个本轮账号暂保留禁用状态，用于最终forced候选验证；最终验证后须清理。
 
 forced `22833e43` 的最终 `cargo fmt --check` 与 `cargo check --bin kiro-rs --tests` 已成功；完整双TLS、真实存储和release检查继续由发布子代理顺序执行。
+
+## 最终UI故障与窄屏验证（2026-12-05）
+
+`62e4fe3f`完整UI生产构建成功，6项模型身份回归通过。独立mock将价格接口固定为503，并提供一个手工9.9x、一个仅ID、一个分段倍率型号；Chrome Dev真实浏览器在1440px与390px均验证：官方29行继续可见、错误提示存在、手工倍率保留、官方0.25x及Haiku5.5两档倍率显示完整、无页面错误或文档横向溢出。此检查验证UI，不证明真实上游能力。
+
+脱敏结果见[桌面](catalog-ui-price-failure-browser.json)与[390px](catalog-ui-price-failure-mobile-browser.json)。本轮mock端口39087、独立headless浏览器和测试profile均已清理。主树构建库存门通过：targets/reservations/targetProcesses/blockers均为0，进程检查完整；Docker磁盘信息超时保持只读，未作Docker清理。最终发布候选采用CI独立PG/Redis完整门，不再在本机重复三分支完整编译。
