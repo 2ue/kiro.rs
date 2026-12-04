@@ -141,6 +141,9 @@ pub(super) fn translate_request(
             .unwrap_or_else(|| json!({"effort": null, "summary": null})),
         metadata: field("metadata").cloned().unwrap_or_else(|| json!({})),
     };
+    if let Some(metadata) = crate::anthropic::session_protection::translated_metadata(&request) {
+        body.insert("metadata".to_string(), metadata);
+    }
     Ok(TranslatedResponsesRequest {
         body: Value::Object(body),
         echo,

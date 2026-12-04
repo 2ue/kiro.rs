@@ -3631,7 +3631,19 @@ export interface ScreeningRule {
   maxMessages: number | null; requireNoTools: boolean; requireEmptySystem: boolean
   minMatches: number; repeatWindowSeconds: number
 }
-export interface RequestScreeningConfig { rules: ScreeningRule[] }
+export interface SessionProtectionConfig {
+  enabled: boolean
+  blockOnLocalRule: boolean
+  blockContentFilteredSession: boolean
+  blockCyberSession: boolean
+  disableSelectedModelAccount: boolean
+  blockModelAccessRestrictedSession: boolean
+  disableModelAccessRestrictedAccount: boolean
+  upstreamErrorMarkers: string[]
+  blockMatchedErrorSession: boolean
+  handlingFee: { enabled: boolean; amountUsd: string }
+}
+export interface RequestScreeningConfig { rules: ScreeningRule[]; sessionProtection?: SessionProtectionConfig }
 
 export interface ThinkingPolicyRule {
   id: string

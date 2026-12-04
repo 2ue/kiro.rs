@@ -26,6 +26,7 @@ pub(crate) enum InferenceAttemptKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum InferenceAttemptRejection {
+    PolicyBlocked,
     Exhausted,
     ReservedForFallback,
     DownstreamCommitted,
@@ -214,6 +215,9 @@ pub(crate) struct InferenceAttemptBudget {
     dispatch_route: OnceLock<String>,
     screening_metadata: OnceLock<serde_json::Value>,
     external_only: AtomicBool,
+    policy_stopped: AtomicBool,
+    protection: OnceLock<Arc<super::session_protection::ProtectionContext>>,
+    risk_error: OnceLock<super::risk_error::RiskError>,
     /// 本请求内已经空回（只有 usage/metadata、零帧或空响应体）的本地账号。同一请求后续派发
     /// 跳过它们；是否另外冷却由全局开关 `credentialEmptyTurnCooldownEnabled` 决定。
     empty_turn_credential_ids: Mutex<HashSet<u64>>,
@@ -254,6 +258,9 @@ impl InferenceAttemptBudget {
             dispatch_route: OnceLock::new(),
             screening_metadata: OnceLock::new(),
             external_only: AtomicBool::new(false),
+            policy_stopped: AtomicBool::new(false),
+            protection: OnceLock::new(),
+            risk_error: OnceLock::new(),
             empty_turn_credential_ids: Mutex::new(HashSet::new()),
             credential_dispatch_elapsed_ms: AtomicU64::new(0),
             upstream_header_wait_ms: AtomicU64::new(0),
@@ -263,6 +270,62 @@ impl InferenceAttemptBudget {
 
     pub(crate) fn restrict_to_external(&self) {
         self.external_only.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn set_protection(
+        &self,
+        context: Arc<super::session_protection::ProtectionContext>,
+    ) {
+        let _ = self.protection.set(context);
+    }
+
+    pub(crate) fn protection(&self) -> Option<&Arc<super::session_protection::ProtectionContext>> {
+        self.protection.get()
+    }
+
+    pub(crate) fn refusal_metadata<'a>(
+        &self,
+        event: &'a crate::kiro::model::events::Event,
+    ) -> Option<std::borrow::Cow<'a, crate::kiro::model::events::MetadataEvent>> {
+        event.refusal_metadata_with_markers(
+            self.protection()
+                .map(|p| p.config.upstream_error_markers.as_slice())
+                .unwrap_or_default(),
+        )
+    }
+
+    pub(crate) fn set_risk_error(&self, error: super::risk_error::RiskError) {
+        let _ = self.risk_error.set(error);
+    }
+
+    pub(crate) fn risk_error(&self) -> Option<&super::risk_error::RiskError> {
+        self.risk_error.get()
+    }
+
+    pub(crate) fn policy_error_detail(&self) -> String {
+        self.risk_error()
+            .map(|error| error.detail())
+            .unwrap_or_else(|| "upstream_refusal_policy_blocked".into())
+    }
+
+    pub(crate) fn policy_error_response(&self, request_id: &str) -> axum::response::Response {
+        if let Some(error) = self.risk_error() {
+            return error.response(axum::http::StatusCode::FORBIDDEN, request_id);
+        }
+        super::envelope::error_response_with_id(
+            axum::http::StatusCode::FORBIDDEN,
+            "permission_error",
+            "Request stopped by the configured upstream refusal protection policy.",
+            request_id,
+        )
+    }
+
+    pub(crate) fn stop_for_policy(&self) {
+        self.policy_stopped.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn policy_stopped(&self) -> bool {
+        self.policy_stopped.load(Ordering::Acquire)
     }
 
     pub(crate) fn set_screening_metadata(&self, metadata: serde_json::Value) {
@@ -422,6 +485,9 @@ impl InferenceAttemptBudget {
         kind: InferenceAttemptKind,
         preserve_attempts: u32,
     ) -> Result<u32, InferenceAttemptRejection> {
+        if self.policy_stopped() {
+            return Err(InferenceAttemptRejection::PolicyBlocked);
+        }
         if self.external_only.load(Ordering::Acquire) && kind != InferenceAttemptKind::ExternalPool
         {
             return Err(InferenceAttemptRejection::ReservedForFallback);
@@ -470,6 +536,9 @@ impl InferenceAttemptBudget {
     }
 
     pub(crate) fn available_attempts(&self, preserve_attempts: u32) -> u32 {
+        if self.policy_stopped() {
+            return 0;
+        }
         let state = self.state.load(Ordering::Acquire);
         if state & DOWNSTREAM_COMMITTED_BIT != 0 {
             return 0;
@@ -509,6 +578,29 @@ fn nonzero_ms(target: &AtomicU64) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn refusal_policy_stops_every_route_without_consuming_synthetic_attempts() {
+        use super::*;
+        let budget = InferenceAttemptBudget::new(4);
+        assert_eq!(
+            budget.reserve(InferenceAttemptKind::LocalCredential, 0),
+            Ok(1)
+        );
+        budget.stop_for_policy();
+        for kind in [
+            InferenceAttemptKind::LocalCredential,
+            InferenceAttemptKind::ExternalPool,
+            InferenceAttemptKind::Mcp,
+        ] {
+            assert_eq!(
+                budget.reserve(kind, 0),
+                Err(InferenceAttemptRejection::PolicyBlocked)
+            );
+        }
+        budget.raise_max_attempts_for_berserk(100);
+        assert_eq!(budget.available_attempts(0), 0);
+        assert_eq!(budget.snapshot().consumed, 1);
+    }
     use super::*;
     use std::sync::Arc;
 

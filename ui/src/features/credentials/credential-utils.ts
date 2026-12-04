@@ -116,6 +116,11 @@ export function credentialStatusMeta(
   if (c.healthStatus === 'unknown') {
     return { kind: 'disabled', label: '待确认', title: c.disabledReason ? disabledReasonLabel(c.disabledReason) : '账号状况待确认' }
   }
+  if (c.healthStatus === 'normal' && c.disabledReason === 'QuotaExceeded') {
+    return c.disabled
+      ? { kind: 'disabled', label: '已禁用', title: '额度已恢复；账号保持禁用，历史禁用原因：额度用尽' }
+      : { kind: 'normal', label: '正常' }
+  }
   if (c.disabled) {
     const manual = !c.disabledReason || c.disabledReason === 'Manual'
     return { kind: manual ? 'disabled' : 'error', label: disabledReasonLabel(c.disabledReason), title: c.disabledReason || undefined }
@@ -399,6 +404,8 @@ const DISABLED_REASON_LABEL: Record<string, string> = {
   AccountSuspended: '账号封禁',
   AccountLocked: '账号锁定',
   NoClaudeModels: '无可用 Claude 模型',
+  SelectedModelRefusal: 'selected-model 拒答，按策略禁用',
+  ModelAccessRestricted: '上游模型访问受限，按策略禁用',
 }
 
 export function disabledReasonLabel(reason?: string | null): string {

@@ -2383,7 +2383,9 @@ fn scheduler_account_event_kind(action: &str, reason: DisabledReason) -> Account
         DisabledReason::QuotaExceeded => AccountEventKind::QuotaExhausted,
         DisabledReason::TemporarilySuspended
         | DisabledReason::AccountSuspended
-        | DisabledReason::AccountLocked => AccountEventKind::RiskControlled,
+        | DisabledReason::AccountLocked
+        | DisabledReason::SelectedModelRefusal
+        | DisabledReason::ModelAccessRestricted => AccountEventKind::RiskControlled,
         DisabledReason::Manual => AccountEventKind::ManualDisabled,
         DisabledReason::TooManyFailures
         | DisabledReason::TooManyRefreshFailures
@@ -2508,6 +2510,10 @@ impl Drop for CredentialRemovalGuard<'_> {
 }
 
 impl MultiTokenManager {
+    pub(crate) fn screening_store(&self) -> Option<Arc<PostgresStore>> {
+        self.postgres_store.clone()
+    }
+
     /// 创建多凭据 Token 管理器
     ///
     /// # Arguments
@@ -3957,6 +3963,15 @@ impl MultiTokenManager {
         dispatchable_now: usize,
     ) -> LocalPoolRiskCircuitSnapshot {
         let config = self.runtime_config_snapshot();
+        // An operator policy quarantine is not an upstream account suspension
+        // and must not amplify a conversation refusal into a pool-wide circuit.
+        if matches!(
+            reason,
+            CredentialRiskControlReason::SelectedModelRefusal
+                | CredentialRiskControlReason::ModelAccessRestricted
+        ) {
+            return self.local_pool_risk_circuit_snapshot(Instant::now());
+        }
         if !config.external_pools.local_pool_circuit_enabled {
             return LocalPoolRiskCircuitSnapshot::default();
         }
@@ -13897,7 +13912,15 @@ impl MultiTokenManager {
             id,
             disabled_reason,
             "upstream_risk_controlled",
-            "上游返回风控、暂停或锁定状态，已自动禁用凭据并切换调度",
+            if matches!(
+                reason,
+                CredentialRiskControlReason::SelectedModelRefusal
+                    | CredentialRiskControlReason::ModelAccessRestricted
+            ) {
+                "上游返回明确拒答或模型访问受限，按运营策略禁用号池账号；不表示上游永久封号"
+            } else {
+                "上游返回风控、暂停或锁定状态，已自动禁用凭据并切换调度"
+            },
             serde_json::json!({
                 "riskReason": reason.event_reason(),
                 "upstreamErrorSummary": detail_summary,
@@ -14035,7 +14058,15 @@ impl MultiTokenManager {
             id,
             disabled_reason,
             "upstream_risk_controlled",
-            "上游返回风控、暂停或锁定状态，已自动禁用凭据并切换调度",
+            if matches!(
+                reason,
+                CredentialRiskControlReason::SelectedModelRefusal
+                    | CredentialRiskControlReason::ModelAccessRestricted
+            ) {
+                "上游返回明确拒答或模型访问受限，按运营策略禁用号池账号；不表示上游永久封号"
+            } else {
+                "上游返回风控、暂停或锁定状态，已自动禁用凭据并切换调度"
+            },
             serde_json::json!({
                 "riskReason": reason.event_reason(),
                 "upstreamErrorSummary": detail_summary,

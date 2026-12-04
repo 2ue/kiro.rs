@@ -980,6 +980,9 @@ impl AdminService {
         Ok(())
     }
 
+    pub(super) fn screening_store(&self) -> Arc<PostgresStore> {
+        self.postgres_store.clone()
+    }
     pub fn new(dependencies: AdminServiceDependencies) -> Self {
         let AdminServiceDependencies {
             token_manager,
@@ -11947,7 +11950,42 @@ fn has_account_error_disable_reason(credential: &CredentialStatusItem) -> bool {
         .is_some_and(|reason| ACCOUNT_ERROR_DISABLE_REASONS.contains(&reason))
 }
 
-/// 额度用尽：被 QuotaExceeded 自动禁用，或最近一次账号额度快照显示已用尽。
+/// 只用于当前健康展示，不清除历史禁用原因或恢复调度。
+pub(super) fn credential_quota_recovered(credential: &CredentialStatusItem) -> bool {
+    if credential.disabled_reason.as_deref() != Some("QuotaExceeded") {
+        return false;
+    }
+    let Some(info) = credential.account_info.as_ref() else {
+        return false;
+    };
+    let Ok(checked_at) = DateTime::parse_from_rfc3339(&info.checked_at) else {
+        return false;
+    };
+    // 耗尽禁用在 last_used_at 留下发生时间，缓存中的旧余额不能覆盖新耗尽。
+    if let Some(last_used_at) = credential.last_used_at.as_deref() {
+        let Ok(disabled_at) = DateTime::parse_from_rfc3339(last_used_at) else {
+            return false;
+        };
+        if checked_at <= disabled_at {
+            return false;
+        }
+    }
+
+    let valid_limits = info.usage_limit.is_finite()
+        && info.usage_limit >= 0.0
+        && info.credit_limit.is_finite()
+        && info.credit_limit >= 0.0;
+    let usage_available = info.current_usage.is_finite()
+        && info.current_usage >= 0.0
+        && info.current_usage < info.usage_limit;
+    let credits_available = info.credit_remaining.is_finite() && info.credit_remaining > 0.0;
+    valid_limits
+        && (info.usage_limit > 0.0 || info.credit_limit > 0.0)
+        && (info.usage_limit == 0.0 || usage_available)
+        && (info.credit_limit == 0.0 || credits_available)
+}
+
+/// 额度用尽：最近额度快照显示已用尽，或尚无后续恢复证据的 QuotaExceeded。
 ///
 /// An explicit account-error disable reason wins over the quota snapshot: a free account that
 /// ran past its limit and was later suspended upstream is an account error, not quota exhausted.
@@ -11955,7 +11993,9 @@ fn is_quota_exhausted(credential: &CredentialStatusItem) -> bool {
     if has_account_error_disable_reason(credential) {
         return false;
     }
-    if credential.disabled_reason.as_deref() == Some("QuotaExceeded") {
+    if credential.disabled_reason.as_deref() == Some("QuotaExceeded")
+        && !credential_quota_recovered(credential)
+    {
         return true;
     }
 
@@ -12013,6 +12053,7 @@ fn credential_health_status(credential: &CredentialStatusItem) -> &'static str {
     } else if is_quota_exhausted(credential) {
         "quota_exhausted"
     } else if credential.disabled
+        && !credential_quota_recovered(credential)
         && credential
             .disabled_reason
             .as_deref()

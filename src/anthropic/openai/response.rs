@@ -159,6 +159,19 @@ pub(super) fn openai_error(error_type: &str, message: &str) -> Value {
     json!({"error": {"message": message, "type": error_type, "param": null, "code": null}})
 }
 
+pub(super) fn openai_error_with_details(error: &Value) -> Value {
+    let mut result = openai_error(
+        error["type"].as_str().unwrap_or("api_error"),
+        error["message"].as_str().unwrap_or("upstream error"),
+    );
+    for key in ["code", "source", "tags", "rule_ids"] {
+        if let Some(value) = error.get(key) {
+            result["error"][key] = value.clone();
+        }
+    }
+    result
+}
+
 /// Anthropic 错误信封 `{"type":"error","error":{...}}` 转成 OpenAI 的 `{"error":{...}}`；
 /// 不是 Anthropic 错误信封时返回 `None`。
 pub(super) fn openai_error_from_anthropic(value: &Value) -> Option<Value> {
@@ -166,10 +179,7 @@ pub(super) fn openai_error_from_anthropic(value: &Value) -> Option<Value> {
         return None;
     }
     let error = value.get("error")?;
-    Some(openai_error(
-        error["type"].as_str().unwrap_or("api_error"),
-        error["message"].as_str().unwrap_or("upstream error"),
-    ))
+    Some(openai_error_with_details(error))
 }
 
 fn sse_data(value: &Value) -> String {
@@ -344,10 +354,11 @@ impl StreamTranslator {
             "message_stop" => self.complete(),
             "error" => {
                 let error = &data["error"];
-                self.fail(
-                    error["type"].as_str().unwrap_or("api_error"),
-                    error["message"].as_str().unwrap_or("upstream error"),
-                )
+                if self.finished {
+                    return Vec::new();
+                }
+                self.finished = true;
+                vec![sse_data(&openai_error_with_details(error))]
             }
             _ => Vec::new(),
         }

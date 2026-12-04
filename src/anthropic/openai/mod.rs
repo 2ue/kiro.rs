@@ -25,8 +25,9 @@ use serde_json::Value;
 
 use super::envelope;
 use super::handlers::{
-    missing_max_tokens_default_value, model_uses_adaptive_thinking, post_messages_for_endpoint,
-    record_pre_usage_rejection, resolve_defined_cache_route,
+    missing_max_tokens_default_value, model_uses_adaptive_thinking,
+    post_messages_for_endpoint_with_original, record_pre_usage_rejection,
+    resolve_defined_cache_route,
 };
 use super::middleware::AppState;
 use super::request_admission::{RequestRejectionAttribution, RequestRejectionReason};
@@ -146,7 +147,7 @@ async fn chat_completions(
         }
     };
     headers.remove(header::CONTENT_LENGTH);
-    let response = post_messages_for_endpoint(
+    let response = post_messages_for_endpoint_with_original(
         state,
         headers,
         body,
@@ -154,6 +155,7 @@ async fn chat_completions(
         request_api_key_id,
         ingress_id,
         attribution,
+        Some(raw_body),
     )
     .await;
     let created = chrono::Utc::now().timestamp();
@@ -308,7 +310,7 @@ async fn responses(
         translated.namespaced_tools,
     );
     headers.remove(header::CONTENT_LENGTH);
-    let response = post_messages_for_endpoint(
+    let response = post_messages_for_endpoint_with_original(
         state,
         headers,
         body,
@@ -316,6 +318,7 @@ async fn responses(
         request_api_key_id,
         ingress_id,
         attribution,
+        Some(raw_body),
     )
     .await;
     if !response.status().is_success() {

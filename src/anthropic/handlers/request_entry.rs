@@ -6,6 +6,7 @@ static SCREENING_LOG_THROTTLE: std::sync::LazyLock<crate::common::log_throttle::
         crate::common::log_throttle::LogThrottle::new(std::time::Duration::from_secs(1))
     });
 
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn handle_messages_endpoint(
     state: AppState,
     headers: HeaderMap,
@@ -14,7 +15,9 @@ pub(super) async fn handle_messages_endpoint(
     request_api_key_id: Option<String>,
     ingress_id: Option<String>,
     attribution: Option<RequestRejectionAttribution>,
+    original_body: Option<Bytes>,
 ) -> Response {
+    let original_body = original_body.unwrap_or_else(|| raw_body.clone());
     let runtime_config = state
         .kiro_provider
         .as_ref()
@@ -86,6 +89,98 @@ pub(super) async fn handle_messages_endpoint(
         );
         return error.to_response(&request_id);
     }
+    let session_protection = if runtime_config.request_screening.session_protection.enabled
+        || runtime_config
+            .request_screening
+            .session_protection
+            .handling_fee
+            .enabled
+    {
+        let Some(pool) = state
+            .kiro_provider
+            .as_ref()
+            .and_then(|p| p.screening_pool())
+        else {
+            return envelope::error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "api_error",
+                "Session protection storage unavailable; request was not sent upstream.",
+            );
+        };
+        let key_name = state.kiro_provider.as_ref().and_then(|provider| {
+            let config = provider.runtime_config_snapshot();
+            config
+                .request_api_keys()
+                .iter()
+                .enumerate()
+                .find_map(|(index, key)| {
+                    (Some(crate::common::auth::request_api_key_id(key)) == request_api_key_id).then(
+                        || {
+                            config
+                                .request_api_key_policies
+                                .iter()
+                                .find(|p| p.api_key == *key)
+                                .map(|p| p.name.clone())
+                                .filter(|n| !n.is_empty())
+                                .unwrap_or_else(|| format!("请求 Key {}", index + 1))
+                        },
+                    )
+                })
+        });
+        let context = match super::super::session_protection::ProtectionContext::new(
+            pool,
+            runtime_config.request_screening.session_protection.clone(),
+            &headers,
+            original_body,
+            endpoint.clone(),
+            request_api_key_id.clone(),
+            key_name,
+            ingress_id.clone(),
+            &serde_json::to_value(&runtime_config.request_screening).unwrap_or_default(),
+        ) {
+            Ok(context) => context,
+            Err(message) => {
+                return envelope::error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request_error",
+                    message,
+                );
+            }
+        };
+        match context.existing_block().await {
+            Ok(Some(incident)) => {
+                let risk = super::super::risk_error::RiskError::blocked_session();
+                let response = risk.response(StatusCode::FORBIDDEN, &envelope::request_id());
+                let mut usage_context =
+                    request_rejection_usage_context_from_probe(&raw_probe).unwrap_or_default();
+                usage_context.conversation_id = context.session_id.clone();
+                record_pre_usage_rejection_with_metadata_and_context(
+                    attribution.as_ref(),
+                    RequestRejectionReason::RequestScreeningBlocked,
+                    &endpoint,
+                    &response,
+                    Some(
+                        json!({"riskError":risk,"requestScreening":{"action":"block","sessionBlocked":true,"incidentId":incident}}),
+                    ),
+                    Some(usage_context),
+                );
+                return response;
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::error!(%error,"session protection lookup failed; no upstream dispatch");
+                return envelope::error_response(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "api_error",
+                    "Session protection storage unavailable; request was not sent upstream.",
+                );
+            }
+        }
+        inference_attempt_budget.set_protection(context.clone());
+        Some(context)
+    } else {
+        None
+    };
     let mut screening_hits = match super::super::request_screening::inspect(
         &raw_body,
         &runtime_config.request_screening,
@@ -150,11 +245,43 @@ pub(super) async fn handle_messages_endpoint(
             tracing::info!(endpoint, ingress_id = ?ingress_id, matched_rules = screening_hits.len(), blocked, external_only = screening_external_only, suppressed_since_last = suppressed, "request screening matched");
         }
         if blocked {
-            let response = envelope::error_response(
-                StatusCode::FORBIDDEN,
-                "permission_error",
-                "Request rejected by the configured request screening policy.",
+            let risk = super::super::risk_error::RiskError::local_rules(
+                &screening_hits,
+                reasoning_guard_blocked,
             );
+            let response = risk.response(StatusCode::FORBIDDEN, &envelope::request_id());
+            let mut protection_metadata = json!({});
+            if let Some(protection) = &session_protection {
+                let request = response
+                    .headers()
+                    .get("request-id")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("missing-request-id");
+                match protection
+                    .record(
+                        request,
+                        None,
+                        "local_rule",
+                        json!({"riskError":risk,"requestScreening":screening_metadata}),
+                        protection.config.enabled && protection.config.block_on_local_rule,
+                    )
+                    .await
+                {
+                    Ok(id) => {
+                        protection_metadata =
+                            json!({"incidentId":id,"sessionId":protection.session_id})
+                    }
+                    Err(error) => {
+                        tracing::error!(%error,"local block persisted ledger write failed; request remains blocked");
+                        protection_metadata = json!({"persistenceFailed":true});
+                    }
+                }
+            }
+            let mut usage_context =
+                request_rejection_usage_context_from_probe(&raw_probe).unwrap_or_default();
+            usage_context.conversation_id = session_protection
+                .as_ref()
+                .and_then(|p| p.session_id.clone());
             record_pre_usage_rejection_with_metadata_and_context(
                 attribution.as_ref(),
                 if reasoning_guard_blocked {
@@ -165,9 +292,9 @@ pub(super) async fn handle_messages_endpoint(
                 &endpoint,
                 &response,
                 Some(
-                    json!({"requestScreening":screening_metadata,"reasoningExtractionGuard":reasoning_guard_blocked.then_some(json!({"mode":runtime_config.reasoning_extraction_guard.mode}))}),
+                    json!({"riskError":risk,"requestScreening":screening_metadata,"sessionProtection":protection_metadata,"reasoningExtractionGuard":reasoning_guard_blocked.then_some(json!({"mode":runtime_config.reasoning_extraction_guard.mode}))}),
                 ),
-                request_rejection_usage_context_from_probe(&raw_probe),
+                Some(usage_context),
             );
             return response;
         }
@@ -1331,6 +1458,7 @@ fn request_rejection_usage_context_from_probe(
     probe: &RawMessagesBodyProbe,
 ) -> Option<super::super::usage::RequestRejectionUsageContext> {
     let context = super::super::usage::RequestRejectionUsageContext {
+        conversation_id: None,
         model: probe
             .model
             .as_deref()
@@ -1990,6 +2118,7 @@ mod tests {
                         HeaderMap::new(),
                         Bytes::copy_from_slice(body),
                         endpoint.to_string(),
+                        None,
                         None,
                         None,
                         None,

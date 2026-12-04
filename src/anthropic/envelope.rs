@@ -368,6 +368,41 @@ pub(crate) fn error_response_with_id_and_headers(
     response
 }
 
+pub(crate) fn tagged_error_response_with_id(
+    status: StatusCode,
+    error_type: &str,
+    message: &str,
+    request_id: &str,
+    risk: &super::risk_error::RiskError,
+) -> Response {
+    let mut body =
+        serde_json::to_value(ErrorResponse::new(error_type, message).with_request_id(request_id))
+            .expect("error body serializes");
+    body["error"]["code"] = serde_json::json!(risk.code);
+    body["error"]["source"] = serde_json::json!(risk.source);
+    body["error"]["tags"] = serde_json::json!(risk.tags);
+    if !risk.rule_ids.is_empty() {
+        body["error"]["rule_ids"] = serde_json::json!(risk.rule_ids);
+    }
+    crate::diagnostics::capture::record(
+        "client_response",
+        Some(request_id),
+        || serde_json::json!({"kind":"error","status":status.as_u16(),"body":body}),
+    );
+    let mut response = (status, Json(body)).into_response();
+    insert_request_id_headers(response.headers_mut(), request_id);
+    insert_should_retry_header(response.headers_mut(), status);
+    for (name, value) in [
+        ("x-error-source", risk.source.as_str()),
+        ("x-error-code", risk.code.as_str()),
+    ] {
+        if let Ok(value) = HeaderValue::from_str(value) {
+            response.headers_mut().insert(name, value);
+        }
+    }
+    response
+}
+
 pub(crate) fn error_response(
     status: StatusCode,
     error_type: impl Into<String>,
