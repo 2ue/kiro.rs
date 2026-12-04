@@ -115,9 +115,6 @@ async fn summarize_once(
         context.runtime_config.inference_upstream_max_attempts,
         context.runtime_config.auxiliary_upstream_max_attempts,
     ));
-    if let Some(protection) = &context.protection {
-        budget.set_protection(protection.clone());
-    }
     budget.set_dispatch_route(&context.endpoint);
     if context.request_budget.policy_stopped() {
         return None;
