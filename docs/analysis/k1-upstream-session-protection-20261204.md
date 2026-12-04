@@ -46,6 +46,8 @@ OpenAI Chat Completions/Responses 翻译保留明确 session metadata，证据�
 
 已在途的其他请求无法被回溯撤销。账号隔离即时影响本进程调度，持久禁用沿用现有 FIFO 工作线程；标签通过原子 JSON 更新追加并保留原标签，受现有最多 32 个标签限制。数据库异常、写入失败和未应用处置必须保留状态，不能伪造成功。
 
+`v0.0.282` 补齐旧数据兼容：标签字段缺失或为 JSON `null` 时按空列表追加标记；已有标签和其他账号字段保持原值。同一标记重复写入不产生重复标签，单条 UPDATE 使用被更新账号的当前数据，避免使用预先读取的旧标签覆盖并发修改。隔离 PostgreSQL 回归覆盖缺失、`null` 和已有中文标签三种账号数据。
+
 ## 取证、审核与解除
 
 新增四张表：screening_evidence（按正文 SHA256 去重）、screening_incidents、screening_session_blocks、screening_reviews。证据包含原始 body、原始上游字段、实际账号、请求及会话 ID、Key 名称、端点、UA、转发地址及其来源、规则哈希和当次开关。转发地址明确标注为未经信任的 header，不冒充真实客户端 IP。

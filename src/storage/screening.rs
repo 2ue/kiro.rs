@@ -126,7 +126,8 @@ pub(crate) async fn release(pool: &PgPool, id: &str, note: &str) -> anyhow::Resu
 }
 
 pub(crate) async fn tag_selected_model(pool: &PgPool, id: u64) -> anyhow::Result<bool> {
-    let result=sqlx::query("UPDATE credentials SET data=jsonb_set(data::jsonb,'{tags}',COALESCE(data::jsonb->'tags','[]'::jsonb)||to_jsonb('上游selected-model拒答'::text)),revision=revision+1,updated_at=now() WHERE id=$1 AND deleted_at IS NULL AND NOT COALESCE(data::jsonb->'tags','[]'::jsonb)?'上游selected-model拒答' AND jsonb_array_length(COALESCE(data::jsonb->'tags','[]'::jsonb))<32")
+    // Older rows can contain JSON null, which SQL COALESCE does not replace.
+    let result=sqlx::query("UPDATE credentials SET data=jsonb_set(data::jsonb,'{tags}',(CASE WHEN jsonb_typeof(data::jsonb->'tags')='array' THEN data::jsonb->'tags' ELSE '[]'::jsonb END)||to_jsonb('上游selected-model拒答'::text)),revision=revision+1,updated_at=now() WHERE id=$1 AND deleted_at IS NULL AND NOT (CASE WHEN jsonb_typeof(data::jsonb->'tags')='array' THEN data::jsonb->'tags' ELSE '[]'::jsonb END)?'上游selected-model拒答' AND jsonb_array_length(CASE WHEN jsonb_typeof(data::jsonb->'tags')='array' THEN data::jsonb->'tags' ELSE '[]'::jsonb END)<32")
         .bind(id as i64).execute(pool).await?;
     Ok(result.rows_affected() > 0)
 }
@@ -134,6 +135,55 @@ pub(crate) async fn tag_selected_model(pool: &PgPool, id: u64) -> anyhow::Result
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn screening_account_tag_preserves_legacy_null_and_existing_tags() {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = crate::model::config::Config::default();
+        config.postgres.url = Some(url);
+        let store = crate::storage::postgres::PostgresStore::connect_test(&config)
+            .await
+            .unwrap();
+        for (id, data) in [
+            (41, json!({"tags":null,"name":"旧账号"})),
+            (42, json!({"tags":["原有标签"],"name":"旧账号"})),
+            (43, json!({"name":"旧账号"})),
+        ] {
+            sqlx::query("INSERT INTO credentials(id,data)VALUES($1,$2)")
+                .bind(id as i64)
+                .bind(&data)
+                .execute(store.pool())
+                .await
+                .unwrap();
+            assert!(tag_selected_model(store.pool(), id).await.unwrap());
+            assert!(!tag_selected_model(store.pool(), id).await.unwrap());
+            let actual: Value =
+                sqlx::query_scalar("SELECT data->'tags' FROM credentials WHERE id=$1")
+                    .bind(id as i64)
+                    .fetch_one(store.pool())
+                    .await
+                    .unwrap();
+            assert_eq!(
+                actual,
+                if id == 42 {
+                    json!(["原有标签", "上游selected-model拒答"])
+                } else {
+                    json!(["上游selected-model拒答"])
+                }
+            );
+            let name: String =
+                sqlx::query_scalar("SELECT data->>'name' FROM credentials WHERE id=$1")
+                    .bind(id as i64)
+                    .fetch_one(store.pool())
+                    .await
+                    .unwrap();
+            assert_eq!(name, data["name"].as_str().unwrap());
+        }
+        store.drop_test_schema().await.unwrap();
+    }
+
     #[tokio::test]
     async fn screening_postgres_holds_survive_contexts_preserve_evidence_and_require_manual_release()
      {
