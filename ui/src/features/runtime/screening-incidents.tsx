@@ -58,6 +58,7 @@ export function ScreeningIncidents() {
     {more && <Button variant="outline" disabled={busy} onClick={() => load(true)}>加载更早的封控记录</Button>}
     {detail && <div className="space-y-3 rounded bg-muted p-3">
       <p className="break-all text-sm">当前：{detail.id} · {detail.sessionBlocked ? '会话已封禁' : '会话未封禁'}</p>
+      {detail.data.riskKind === 'model_access_restricted' && <p className="text-sm">上游模型访问受限：这是账号权限风险记录，不能单独据此判定用户内容违规或账号被永久封禁。</p>}
       <p className="break-all text-xs">号池账号：{detail.credentialId ? `#${detail.credentialId} ${detail.credentialName || String(detail.data.credentialLabel || '名称未记录')} · ${detail.accountDisabled ? '当前已禁用' : '当前未禁用'}` : '本地拒绝，未调用账号'} · 标签：{detail.accountTags?.join('、') || '无'}</p>
       {!detail.conversationId && <p className="text-sm text-amber-600">缺少稳定会话标识。已记录本次处置；后续会话封禁需要客户端传递会话 UUID。</p>}
       <details><summary className="cursor-pointer text-sm">处置依据与历次审核</summary><pre className="max-h-96 overflow-auto whitespace-pre-wrap break-all text-xs">{JSON.stringify({ data: detail.data, reviews: detail.reviews }, null, 2)}</pre></details>

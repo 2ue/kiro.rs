@@ -404,6 +404,8 @@ const DISABLED_REASON_LABEL: Record<string, string> = {
   AccountSuspended: '账号封禁',
   AccountLocked: '账号锁定',
   NoClaudeModels: '无可用 Claude 模型',
+  SelectedModelRefusal: 'selected-model 拒答，按策略禁用',
+  ModelAccessRestricted: '上游模型访问受限，按策略禁用',
 }
 
 export function disabledReasonLabel(reason?: string | null): string {

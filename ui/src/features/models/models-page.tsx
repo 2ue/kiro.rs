@@ -479,7 +479,7 @@ export function ModelsPage() {
     <PageContainer>
       <PageHeader
         title="模型能力"
-        subtitle="维护模型能力与独立价格目录；价格用于本地和外部池的成本统计，无需导入本地账号"
+        subtitle="查看同步来的模型列表、手动维护能力参数；价格会用于用量页的成本估算和明细分析"
         actions={
           <div className="flex items-center gap-2">
             <Button

@@ -89,7 +89,13 @@ pub(super) async fn handle_messages_endpoint(
         );
         return error.to_response(&request_id);
     }
-    let session_protection = if runtime_config.request_screening.session_protection.enabled {
+    let session_protection = if runtime_config.request_screening.session_protection.enabled
+        || runtime_config
+            .request_screening
+            .session_protection
+            .handling_fee
+            .enabled
+    {
         let Some(pool) = state
             .kiro_provider
             .as_ref()
@@ -143,11 +149,8 @@ pub(super) async fn handle_messages_endpoint(
         };
         match context.existing_block().await {
             Ok(Some(incident)) => {
-                let response = envelope::error_response(
-                    StatusCode::FORBIDDEN,
-                    "permission_error",
-                    "This conversation is blocked by request screening policy; contact the service operator for review.",
-                );
+                let risk = super::super::risk_error::RiskError::blocked_session();
+                let response = risk.response(StatusCode::FORBIDDEN, &envelope::request_id());
                 let mut usage_context =
                     request_rejection_usage_context_from_probe(&raw_probe).unwrap_or_default();
                 usage_context.conversation_id = context.session_id.clone();
@@ -157,7 +160,7 @@ pub(super) async fn handle_messages_endpoint(
                     &endpoint,
                     &response,
                     Some(
-                        json!({"requestScreening":{"action":"block","sessionBlocked":true,"incidentId":incident}}),
+                        json!({"riskError":risk,"requestScreening":{"action":"block","sessionBlocked":true,"incidentId":incident}}),
                     ),
                     Some(usage_context),
                 );
@@ -242,11 +245,11 @@ pub(super) async fn handle_messages_endpoint(
             tracing::info!(endpoint, ingress_id = ?ingress_id, matched_rules = screening_hits.len(), blocked, external_only = screening_external_only, suppressed_since_last = suppressed, "request screening matched");
         }
         if blocked {
-            let response = envelope::error_response(
-                StatusCode::FORBIDDEN,
-                "permission_error",
-                "Request rejected by the configured request screening policy.",
+            let risk = super::super::risk_error::RiskError::local_rules(
+                &screening_hits,
+                reasoning_guard_blocked,
             );
+            let response = risk.response(StatusCode::FORBIDDEN, &envelope::request_id());
             let mut protection_metadata = json!({});
             if let Some(protection) = &session_protection {
                 let request = response
@@ -259,8 +262,8 @@ pub(super) async fn handle_messages_endpoint(
                         request,
                         None,
                         "local_rule",
-                        json!({"requestScreening":screening_metadata}),
-                        protection.config.block_on_local_rule,
+                        json!({"riskError":risk,"requestScreening":screening_metadata}),
+                        protection.config.enabled && protection.config.block_on_local_rule,
                     )
                     .await
                 {
@@ -289,7 +292,7 @@ pub(super) async fn handle_messages_endpoint(
                 &endpoint,
                 &response,
                 Some(
-                    json!({"requestScreening":screening_metadata,"sessionProtection":protection_metadata,"reasoningExtractionGuard":reasoning_guard_blocked.then_some(json!({"mode":runtime_config.reasoning_extraction_guard.mode}))}),
+                    json!({"riskError":risk,"requestScreening":screening_metadata,"sessionProtection":protection_metadata,"reasoningExtractionGuard":reasoning_guard_blocked.then_some(json!({"mode":runtime_config.reasoning_extraction_guard.mode}))}),
                 ),
                 Some(usage_context),
             );

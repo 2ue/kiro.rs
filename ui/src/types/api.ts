@@ -3648,6 +3648,11 @@ export interface SessionProtectionConfig {
   blockContentFilteredSession: boolean
   blockCyberSession: boolean
   disableSelectedModelAccount: boolean
+  blockModelAccessRestrictedSession: boolean
+  disableModelAccessRestrictedAccount: boolean
+  upstreamErrorMarkers: string[]
+  blockMatchedErrorSession: boolean
+  handlingFee: { enabled: boolean; amountUsd: string }
 }
 export interface RequestScreeningConfig { rules: ScreeningRule[]; sessionProtection?: SessionProtectionConfig }
 

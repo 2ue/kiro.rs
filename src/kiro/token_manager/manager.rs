@@ -2384,7 +2384,8 @@ fn scheduler_account_event_kind(action: &str, reason: DisabledReason) -> Account
         DisabledReason::TemporarilySuspended
         | DisabledReason::AccountSuspended
         | DisabledReason::AccountLocked
-        | DisabledReason::SelectedModelRefusal => AccountEventKind::RiskControlled,
+        | DisabledReason::SelectedModelRefusal
+        | DisabledReason::ModelAccessRestricted => AccountEventKind::RiskControlled,
         DisabledReason::Manual => AccountEventKind::ManualDisabled,
         DisabledReason::TooManyFailures
         | DisabledReason::TooManyRefreshFailures
@@ -3964,7 +3965,11 @@ impl MultiTokenManager {
         let config = self.runtime_config_snapshot();
         // An operator policy quarantine is not an upstream account suspension
         // and must not amplify a conversation refusal into a pool-wide circuit.
-        if reason == CredentialRiskControlReason::SelectedModelRefusal {
+        if matches!(
+            reason,
+            CredentialRiskControlReason::SelectedModelRefusal
+                | CredentialRiskControlReason::ModelAccessRestricted
+        ) {
             return self.local_pool_risk_circuit_snapshot(Instant::now());
         }
         if !config.external_pools.local_pool_circuit_enabled {
@@ -13907,8 +13912,12 @@ impl MultiTokenManager {
             id,
             disabled_reason,
             "upstream_risk_controlled",
-            if reason == CredentialRiskControlReason::SelectedModelRefusal {
-                "上游返回 selected-model 拒答，按运营策略禁用号池账号；不表示上游永久封号"
+            if matches!(
+                reason,
+                CredentialRiskControlReason::SelectedModelRefusal
+                    | CredentialRiskControlReason::ModelAccessRestricted
+            ) {
+                "上游返回明确拒答或模型访问受限，按运营策略禁用号池账号；不表示上游永久封号"
             } else {
                 "上游返回风控、暂停或锁定状态，已自动禁用凭据并切换调度"
             },
@@ -14049,8 +14058,12 @@ impl MultiTokenManager {
             id,
             disabled_reason,
             "upstream_risk_controlled",
-            if reason == CredentialRiskControlReason::SelectedModelRefusal {
-                "上游返回 selected-model 拒答，按运营策略禁用号池账号；不表示上游永久封号"
+            if matches!(
+                reason,
+                CredentialRiskControlReason::SelectedModelRefusal
+                    | CredentialRiskControlReason::ModelAccessRestricted
+            ) {
+                "上游返回明确拒答或模型访问受限，按运营策略禁用号池账号；不表示上游永久封号"
             } else {
                 "上游返回风控、暂停或锁定状态，已自动禁用凭据并切换调度"
             },
