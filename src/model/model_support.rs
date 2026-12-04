@@ -32,7 +32,7 @@ pub fn normalize_model_id(value: &str) -> Option<String> {
     if value.is_empty() {
         return None;
     }
-    Some(value.to_ascii_lowercase())
+    Some(crate::model::model_identity::canonical_model_id(value))
 }
 
 pub fn normalize_supported_models(models: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -443,17 +443,17 @@ mod tests {
     }
 
     #[test]
-    fn dotted_models_are_exact_only_and_never_generate_dash_variants() {
+    fn dotted_models_match_the_same_canonical_identity() {
         for (dotted, dashed) in [
             ("claude-sonnet-4.5", "claude-sonnet-4-5"),
             ("claude-opus-5.5", "claude-opus-5-5"),
             ("claude-3.5-haiku", "claude-3-5-haiku"),
         ] {
-            assert!(!model_is_supported_by_list(
+            assert!(model_is_supported_by_list(
                 &[dotted.to_string()],
                 &[Some(dashed)]
             ));
-            assert!(!model_is_supported_by_list(
+            assert!(model_is_supported_by_list(
                 &[dashed.to_string()],
                 &[Some(dotted)]
             ));
@@ -463,7 +463,7 @@ mod tests {
             ));
             assert_eq!(
                 expand_claude_supported_model_variants([dotted.to_string()]),
-                vec![dotted]
+                vec![dashed]
             );
             assert!(
                 expand_claude_supported_model_variants([dashed.to_string()])

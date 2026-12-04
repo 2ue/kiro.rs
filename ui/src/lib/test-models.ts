@@ -1,3 +1,4 @@
+import { canonicalModelId } from './model-identity.ts'
 export interface TestModelOption {
   id: string
   label: string
@@ -17,7 +18,7 @@ export const DEFAULT_TEST_MODEL = TEST_MODELS[0].id
 export const DEFAULT_TEST_PROMPT = 'hi'
 
 export function testModelLabel(model: string) {
-  return TEST_MODELS.find((option) => option.id === model)?.label || model
+  return canonicalModelId(model)
 }
 
 function isAutoModel(model: string) {
@@ -35,20 +36,20 @@ export function buildTestModelOptions(
 ): TestModelOption[] {
   const seen = new Set<string>()
   const options: TestModelOption[] = []
-  const push = (id: string, label?: string) => {
-    const model = id.trim()
+  const push = (id: string) => {
+    const model = canonicalModelId(id)
     if (!model) return
     const key = model.toLowerCase()
     if (seen.has(key)) return
     seen.add(key)
-    options.push({ id: model, label: label?.trim() || testModelLabel(model) })
+    options.push({ id: model, label: canonicalModelId(id) })
   }
 
   ;(supportedModels || []).forEach((model) => push(model))
   ;[...(catalogModels || [])]
     .sort((left, right) => left.model.localeCompare(right.model))
-    .forEach((item) => push(item.model, item.displayName || testModelLabel(item.model)))
-  TEST_MODELS.forEach((item) => push(item.id, item.label))
+    .forEach((item) => push(item.model))
+  TEST_MODELS.forEach((item) => push(item.id))
 
   return options.sort((left, right) => Number(isAutoModel(left.id)) - Number(isAutoModel(right.id)))
 }

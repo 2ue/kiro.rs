@@ -44,8 +44,8 @@ pub(crate) fn normalize_mapping_rules(rules: Vec<ModelMappingRule>) -> Vec<Model
     rules
         .into_iter()
         .filter_map(|mut rule| {
-            rule.source = rule.source.trim().to_ascii_lowercase();
-            rule.target = rule.target.trim().to_string();
+            rule.source = crate::model::model_identity::canonical_model_id(&rule.source);
+            rule.target = crate::model::model_identity::canonical_model_id(&rule.target);
             rule.note = rule.note.and_then(|value| {
                 let value = value.trim().to_string();
                 (!value.is_empty()).then_some(value)

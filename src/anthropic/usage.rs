@@ -4429,9 +4429,14 @@ fn record_matches(record: &UsageRecord, query: &UsageRecordQuery) -> bool {
         }
     }
     if let Some(model) = &query.model {
-        if &record.model != model
-            && record.upstream_model.as_ref() != Some(model)
-            && record.external_outbound_model.as_ref() != Some(model)
+        if ![
+            Some(record.model.as_str()),
+            record.upstream_model.as_deref(),
+            record.external_outbound_model.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|value| crate::model::model_identity::exact_model_identity_matches(value, model))
         {
             return false;
         }

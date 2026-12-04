@@ -1,3 +1,4 @@
+import { canonicalModelId } from '../../lib/model-identity.ts'
 // 账号列表的筛选、排序、分类计数和选择：账号列表与 /accounts/status 都在前端，纯函数便于单测。
 import type { Account, AccountStatus } from '@/types/api'
 
@@ -137,7 +138,7 @@ export function accountFacetCounts(
 
 /** 模型名仅忽略首尾空白和大小写。 */
 export function normalizeModelName(model: string): string {
-  return model.trim().toLowerCase()
+  return canonicalModelId(model)
 }
 
 /** 账号能否承接这个模型：支持模型列表为空表示不限制。 */
@@ -153,7 +154,7 @@ export function accountSupportsModel(account: Pick<Account, 'supportedModels' | 
 export function modelFilterOptions(accounts: readonly Account[], catalog: readonly string[] = []): string[] {
   const seen = new Map<string, string>()
   for (const model of [...accounts.flatMap((account) => account.supportedModels ?? []), ...catalog]) {
-    const trimmed = model.trim()
+    const trimmed = canonicalModelId(model)
     if (!trimmed || trimmed.toLowerCase() === 'auto') continue
     const key = normalizeModelName(trimmed)
     if (!seen.has(key)) seen.set(key, trimmed)

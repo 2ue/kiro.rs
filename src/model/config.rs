@@ -3536,8 +3536,8 @@ pub struct ModelMappingRule {
 
 impl ModelMappingRule {
     pub fn normalized(mut self) -> Option<Self> {
-        self.source = self.source.trim().to_ascii_lowercase();
-        self.target = self.target.trim().to_ascii_lowercase();
+        self.source = crate::model::model_identity::canonical_model_id(&self.source);
+        self.target = crate::model::model_identity::canonical_model_id(&self.target);
         self.note = self
             .note
             .and_then(|value| (!value.trim().is_empty()).then(|| value.trim().to_string()));

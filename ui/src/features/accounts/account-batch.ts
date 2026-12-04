@@ -1,3 +1,4 @@
+import { canonicalModelId } from '../../lib/model-identity.ts'
 // 批量操作的纯逻辑：限并发执行器、批量修改的逐账号补丁计算、overrides 合并。
 // 后端没有批量接口，批量操作都在前端逐个调用单账号接口。
 import type {
@@ -151,13 +152,13 @@ function overridesEqual(left: AccountOverrides | null | undefined, right: Accoun
   return OVERRIDE_KEYS.every((key) => (left?.[key] ?? null) === (right[key] ?? null))
 }
 
-const modelKey = (model: string) => model.trim().toLowerCase()
+const modelKey = (model: string) => canonicalModelId(model)
 
 function dedupeModels(models: readonly string[]): string[] {
   const seen = new Set<string>()
   const result: string[] = []
   for (const model of models) {
-    const trimmed = model.trim()
+    const trimmed = canonicalModelId(model)
     if (!trimmed || seen.has(modelKey(trimmed))) continue
     seen.add(modelKey(trimmed))
     result.push(trimmed)

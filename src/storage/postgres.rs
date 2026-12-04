@@ -6972,11 +6972,14 @@ fn push_account_usage_risk_scored_cte<'a>(
               AND (
                   records.model = "#,
         );
-        builder.push_bind(model);
-        builder.push(" OR records.data->>'externalOutboundModel' = ");
-        builder.push_bind(model);
-        builder.push(" OR records.data #>> '{accountBilling,pricingModel}' = ");
-        builder.push_bind(model);
+        let spellings = crate::model::model_identity::model_query_spellings(model);
+        builder.push("ANY(");
+        builder.push_bind(spellings.clone());
+        builder.push(") OR records.data->>'externalOutboundModel' = ANY(");
+        builder.push_bind(spellings.clone());
+        builder.push(") OR records.data #>> '{accountBilling,pricingModel}' = ANY(");
+        builder.push_bind(spellings);
+        builder.push(")");
         builder.push(")");
     }
     if let Some(stream) = query.stream {
@@ -9037,12 +9040,14 @@ fn push_usage_filters(builder: &mut QueryBuilder<'_, Postgres>, query: &UsageRec
         builder.push_bind(usage_route_kind_value(route_kind));
     }
     if let Some(model) = &query.model {
-        builder.push(" AND (model = ");
-        builder.push_bind(model.clone());
-        builder.push(" OR data->>'upstreamModel' = ");
-        builder.push_bind(model.clone());
-        builder.push(" OR data->>'externalOutboundModel' = ");
-        builder.push_bind(model.clone());
+        let spellings = crate::model::model_identity::model_query_spellings(model);
+        builder.push(" AND (model = ANY(");
+        builder.push_bind(spellings.clone());
+        builder.push(") OR data->>'upstreamModel' = ANY(");
+        builder.push_bind(spellings.clone());
+        builder.push(") OR data->>'externalOutboundModel' = ANY(");
+        builder.push_bind(spellings);
+        builder.push(")");
         builder.push(")");
     }
     if let Some(status) = query.status {

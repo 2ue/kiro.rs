@@ -1,3 +1,4 @@
+import { canonicalModelId, modelQuerySpellings } from '@/lib/model-identity'
 import {
 EmptyState,
 ErrorState,
@@ -87,27 +88,7 @@ function sourceTone(source?: string): 'neutral' | 'primary' | 'secondary' | 'suc
   return 'neutral'
 }
 
-function addModelKeyAliases(model: string, target: Set<string>) {
-  const normalized = model.trim().toLowerCase()
-  if (!normalized) return
-  target.add(normalized)
-  for (const value of Array.from(target)) {
-    const dotVersion = value.match(/^(claude-(?:opus|sonnet|haiku)-\d+)-(\d+)(-.+)?$/)
-    if (dotVersion) {
-      target.add(`${dotVersion[1]}.${dotVersion[2]}${dotVersion[3] ?? ''}`)
-    }
-    const dashVersion = value.match(/^(claude-(?:opus|sonnet|haiku)-\d+)\.(\d+)(-.+)?$/)
-    if (dashVersion) {
-      target.add(`${dashVersion[1]}-${dashVersion[2]}${dashVersion[3] ?? ''}`)
-    }
-  }
-}
-
-function modelKeyAliases(model: string): string[] {
-  const aliases = new Set<string>()
-  addModelKeyAliases(model, aliases)
-  return Array.from(aliases)
-}
+function modelKeyAliases(model: string): string[] { return modelQuerySpellings(model) }
 
 function pricingIndex(items: ModelPriceItem[]): Map<string, ModelPriceItem> {
   const map = new Map<string, ModelPriceItem>(items.map((item) => [item.model.trim().toLowerCase(), item]))
@@ -215,7 +196,7 @@ function buildManualPayload(form: ManualModelForm): UpsertManualModelRequest {
     throw new Error('输入上限和输出上限必须是大于 0 的整数，或留空')
   }
   const payload: UpsertManualModelRequest = {
-    model: form.model.trim().toLowerCase(),
+    model: canonicalModelId(form.model),
     displayName: form.displayName.trim() || undefined,
     description: form.description.trim() || undefined,
     maxInputTokens,

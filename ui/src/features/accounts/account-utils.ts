@@ -1,3 +1,4 @@
+import { canonicalModelId } from '../../lib/model-identity.ts'
 import type { Account,AccountModelMappingRule,AccountOverrides,AccountsConfig,CreateAccountRequest,StreamResponseMode,StreamRetryMode,UpdateAccountRequest } from '@/types/api'
 import { cleanTags } from '../../components/patterns/tag-utils.ts'
 
@@ -47,7 +48,7 @@ export const parseSupportedModelsText = (value: string): string[] => {
   const seen = new Set<string>()
   const models: string[] = []
   for (const item of value.split(/[\s,，;；]+/)) {
-    const model = item.trim()
+    const model = canonicalModelId(item)
     if (!model) continue
     const key = model.toLowerCase()
     if (seen.has(key)) continue
@@ -68,8 +69,8 @@ export const parseModelMappingRules = (value: string): AccountModelMappingRule[]
   .map((line) => line.split(/\s*(?:->|=>|→|=)\s*/, 2))
   .map(([source, target]) => ({
     enabled: true,
-    source: source?.trim() || '',
-    target: target?.trim() || '',
+    source: canonicalModelId(source || ''),
+    target: canonicalModelId(target || ''),
     kind: 'alias' as const,
   }))
   .filter((rule) => rule.source && rule.target)

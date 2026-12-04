@@ -535,7 +535,7 @@ pub fn is_manual_source(source: Option<&str>) -> bool {
 }
 
 pub fn normalize_model_id(model: &str) -> String {
-    model.trim().to_ascii_lowercase()
+    crate::model::model_identity::canonical_model_id(model)
 }
 
 pub fn strip_model_compat_suffixes(model: &str) -> (String, bool) {
@@ -1446,10 +1446,10 @@ mod tests {
     }
 
     #[test]
-    fn resolver_does_not_bridge_dotted_and_hyphenated_models() {
+    fn resolver_matches_same_identity_across_dotted_and_hyphenated_models() {
         let models = vec!["claude-opus-4.8".to_string()];
         let result = resolve_model_with_catalog("claude-opus-4-8", &models);
-        assert_eq!(result.source, ModelResolutionSource::PassThrough);
+        assert_eq!(result.source, ModelResolutionSource::ExactUpstream);
         assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4-8"));
         let result = resolve_model_with_catalog("claude-opus-4.8", &models);
         assert_eq!(result.source, ModelResolutionSource::ExactUpstream);
@@ -1457,12 +1457,12 @@ mod tests {
             resolve_model_with_catalog("opus", &models)
                 .upstream_model
                 .as_deref(),
-            Some("opus")
+            Some("claude-opus-4-8")
         );
         let models = vec!["claude-opus-4-8".to_string()];
         let result = resolve_model_with_catalog("claude-opus-4.8", &models);
-        assert_eq!(result.source, ModelResolutionSource::PassThrough);
-        assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4.8"));
+        assert_eq!(result.source, ModelResolutionSource::ExactUpstream);
+        assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4-8"));
     }
 
     #[test]
@@ -1930,7 +1930,7 @@ mod tests {
     }
 
     #[test]
-    fn exact_only_still_requires_literal_upstream_model_ids() {
+    fn exact_only_accepts_same_identity_without_cross_version_mapping() {
         let models = vec!["claude-opus-4.8".to_string()];
 
         let result = resolve_model_with_catalog_and_mode(
@@ -1939,8 +1939,14 @@ mod tests {
             ModelResolutionMode::ExactOnly,
         );
 
-        assert_eq!(result.source, ModelResolutionSource::Unsupported);
-        assert!(result.upstream_model.is_none());
+        assert_eq!(result.source, ModelResolutionSource::ExactUpstream);
+        assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4-8"));
+        let different = resolve_model_with_catalog_and_mode(
+            "claude-opus-4-9",
+            &models,
+            ModelResolutionMode::ExactOnly,
+        );
+        assert_eq!(different.source, ModelResolutionSource::Unsupported);
     }
 
     #[test]
@@ -1961,7 +1967,7 @@ mod tests {
             &mapping,
         );
 
-        assert_eq!(result.source, ModelResolutionSource::PassThrough);
+        assert_eq!(result.source, ModelResolutionSource::ExactUpstream);
         assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4-8"));
     }
 
@@ -1983,7 +1989,7 @@ mod tests {
             &mapping,
         );
         assert_eq!(exact.source, ModelResolutionSource::ExactUpstream);
-        assert_eq!(exact.upstream_model.as_deref(), Some("claude-opus-4.8"));
+        assert_eq!(exact.upstream_model.as_deref(), Some("claude-opus-4-8"));
 
         let dashed = resolve_model_with_catalog_mapping_and_mode(
             "claude-opus-4-8",
@@ -1991,7 +1997,7 @@ mod tests {
             ModelResolutionMode::Compatible,
             &mapping,
         );
-        assert_eq!(dashed.source, ModelResolutionSource::PassThrough);
+        assert_eq!(dashed.source, ModelResolutionSource::ExactUpstream);
         assert_eq!(dashed.upstream_model.as_deref(), Some("claude-opus-4-8"));
 
         let suffixed = resolve_model_with_catalog_mapping_and_mode(
@@ -2216,7 +2222,10 @@ mod tests {
             lookup("claude-opus-4-6").as_deref(),
             Some("claude-opus-4-6")
         );
-        assert!(lookup("claude-opus-4.6").is_none());
+        assert_eq!(
+            lookup("claude-opus-4.6").as_deref(),
+            Some("claude-opus-4-6")
+        );
         assert_eq!(
             lookup("claude-opus-4-6-thinking").as_deref(),
             Some("claude-opus-4-6")
