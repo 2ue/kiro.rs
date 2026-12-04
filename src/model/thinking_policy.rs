@@ -226,6 +226,7 @@ mod tests {
                 rule("exact", "", "claude-opus-4.5", ThinkingMode::ForceOn),
                 rule("non-claude", "", "minimax-m2.5", ThinkingMode::ForceOff),
             ],
+            ..Default::default()
         };
         for model in [
             "claude-opus-4-5",
