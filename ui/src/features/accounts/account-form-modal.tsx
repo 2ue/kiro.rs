@@ -419,7 +419,7 @@ export function AccountFormModal({
           </FieldGrid>
           {draft.modelMappingMode !== "passthrough" && (
             <>
-              <Field label="映射规则" htmlFor="account-modelMappingRules" description="每行一条：claude-sonnet-4-5-20250929 -> claude-sonnet-4.5">
+              <Field label="映射规则" htmlFor="account-modelMappingRules" description="每行一条：claude-sonnet-4-5-20250929 -> claude-sonnet-4-5">
                 <div className="space-y-2">
                   <div className="flex flex-wrap justify-end gap-2">
                     <Button type="button" size="xs" variant="ghost" disabled={saving || !mappingPresets.length} onClick={addAllMappingPresets}>
@@ -446,7 +446,7 @@ export function AccountFormModal({
                     id="account-modelMappingQuickImport"
                     rows={3}
                     value={quickImportText}
-                    placeholder={"claude-sonnet-4-5 -> claude-sonnet-4.5\nclaude-opus-4-6 -> claude-opus-4.6"}
+                    placeholder={"claude-sonnet-4-5 -> claude-sonnet-4-5\nclaude-opus-4-6 -> claude-opus-4-6"}
                     onChange={(e) => setQuickImportText(e.target.value)}
                   />
                   <div className="flex justify-end">

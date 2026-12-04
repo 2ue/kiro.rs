@@ -2984,7 +2984,7 @@ export function ModelMappingSection({
                 </label>
                 <Input className="font-mono text-xs" value={rule.source} placeholder="sonnet"
                   onChange={(e) => updateRule(index, { source: e.target.value })} />
-                <Input className="font-mono text-xs" value={rule.target} placeholder="claude-sonnet-4.5"
+                <Input className="font-mono text-xs" value={rule.target} placeholder="claude-sonnet-4-5"
                   onChange={(e) => updateRule(index, { target: e.target.value })} />
                 <Select value={rule.kind || 'alias'} onValueChange={(kind) => updateRule(index, { kind: kind as ModelMappingRule['kind'] })}>
                   <SelectTrigger size="sm"><SelectValue /></SelectTrigger>

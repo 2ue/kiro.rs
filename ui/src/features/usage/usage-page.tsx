@@ -697,7 +697,7 @@ function RecordsView({
               </FilterField>
               <FilterField label="模型">
                 <Input
-                  placeholder="claude-opus-4.8"
+                  placeholder="claude-opus-4-8"
                   value={model}
                   onChange={(e) => { setModel(e.target.value); setPage(1) }}
                   className="h-9 text-xs"
