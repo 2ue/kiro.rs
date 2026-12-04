@@ -2859,7 +2859,7 @@ export interface RuntimeConfig {
   forceHideThinking: boolean
   reasoningExtractionGuard: { enabled: boolean; mode: 'explicit' | 'extended' }
   requestScreening: RequestScreeningConfig
-  thinkingPolicy: { rules: ThinkingPolicyRule[] }
+  thinkingPolicy: ThinkingPolicyConfig
   exposeProxyWarnings: boolean
   auditLogRetentionEnabled: boolean
   auditLogRetentionDays: number
@@ -3633,7 +3633,22 @@ export interface ScreeningRule {
 }
 export interface RequestScreeningConfig { rules: ScreeningRule[] }
 
+export interface ThinkingDefaults {
+  computation: 'preserve' | 'official' | 'enabled' | 'disabled'
+  display: 'preserve' | 'official' | 'summarized' | 'omitted' | 'updates'
+  budgetTokens: 'preserve' | 'official' | number
+}
+export interface ThinkingOverrides {
+  mode: 'follow_user' | 'force_on' | 'force_off'
+  display: 'follow_user' | 'force_show' | 'force_hide'
+}
+export interface ThinkingPolicyConfig {
+  defaults?: ThinkingDefaults | null
+  overrides?: ThinkingOverrides
+  rules: ThinkingPolicyRule[]
+}
 export interface ThinkingPolicyRule {
+  defaults?: Partial<ThinkingDefaults> | null
   id: string
   route: string
   model: string
