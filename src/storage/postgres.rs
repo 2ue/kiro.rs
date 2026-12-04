@@ -13632,6 +13632,46 @@ fn route_scenario_from_row(row: sqlx::postgres::PgRow) -> anyhow::Result<RouteSc
 }
 
 const SCHEMA_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS screening_evidence (
+    body_sha256 TEXT PRIMARY KEY,
+    raw_body TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS screening_incidents (
+    id TEXT PRIMARY KEY,
+    request_id TEXT NOT NULL,
+    request_key_id TEXT,
+    conversation_id TEXT,
+    credential_id BIGINT,
+    source TEXT NOT NULL,
+    data JSONB NOT NULL,
+    body_sha256 TEXT NOT NULL REFERENCES screening_evidence(body_sha256),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE(request_id, source, credential_id)
+);
+CREATE INDEX IF NOT EXISTS screening_incidents_created_idx ON screening_incidents(created_at DESC, id);
+CREATE TABLE IF NOT EXISTS screening_session_blocks (
+    request_key_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    incident_id TEXT NOT NULL REFERENCES screening_incidents(id),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    released_at TIMESTAMPTZ,
+    release_reason TEXT,
+    PRIMARY KEY(request_key_id, conversation_id)
+);
+CREATE TABLE IF NOT EXISTS screening_reviews (
+    id BIGSERIAL PRIMARY KEY,
+    incident_id TEXT NOT NULL REFERENCES screening_incidents(id),
+    actor TEXT NOT NULL,
+    verdict TEXT NOT NULL,
+    note TEXT NOT NULL,
+    reference TEXT UNIQUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE screening_reviews ADD COLUMN IF NOT EXISTS reference TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS screening_reviews_reference_idx ON screening_reviews(reference);
+
 CREATE TABLE IF NOT EXISTS runtime_config (
     id TEXT PRIMARY KEY,
     config JSONB NOT NULL,

@@ -11259,6 +11259,12 @@ impl KiroProvider {
         self.token_manager.credential_display_label(id)
     }
 
+    pub(crate) fn screening_pool(&self) -> Option<sqlx::PgPool> {
+        self.token_manager
+            .screening_store()
+            .map(|s| s.pool().clone())
+    }
+
     /// 获取当前运行时配置的独立副本。热路径用 [`Self::runtime_config_snapshot`]。
     #[cfg(test)]
     pub fn runtime_config(&self) -> Config {
@@ -11546,6 +11552,10 @@ impl KiroProvider {
         attempts: &[KiroCredentialAttempt],
     ) -> anyhow::Error {
         let (message, failure_kind) = match rejection {
+            InferenceAttemptRejection::PolicyBlocked => (
+                "upstream refusal protection stopped further dispatch",
+                KiroCallFailureKind::RequestScreeningBlocked,
+            ),
             InferenceAttemptRejection::Exhausted => (
                 "local inference routing limit reached",
                 KiroCallFailureKind::InferenceAttemptsExhausted,
@@ -11881,6 +11891,7 @@ impl KiroProvider {
             CredentialRiskControlReason::TemporarilySuspended => "temporarily_suspended",
             CredentialRiskControlReason::AccountSuspended => "account_suspended",
             CredentialRiskControlReason::AccountLocked => "account_locked",
+            CredentialRiskControlReason::SelectedModelRefusal => "selected_model_refusal",
         }
     }
 
@@ -14708,7 +14719,9 @@ impl KiroProvider {
             .min(inference_attempt_budget.available_attempts(0) as usize);
         if max_retries == 0 {
             let snapshot = inference_attempt_budget.snapshot();
-            let rejection = if snapshot.downstream_committed {
+            let rejection = if inference_attempt_budget.policy_stopped() {
+                InferenceAttemptRejection::PolicyBlocked
+            } else if snapshot.downstream_committed {
                 InferenceAttemptRejection::DownstreamCommitted
             } else {
                 InferenceAttemptRejection::Exhausted
@@ -15731,7 +15744,9 @@ impl KiroProvider {
             }
             if max_retries == 0 {
                 let snapshot = budget.snapshot();
-                let rejection = if snapshot.downstream_committed {
+                let rejection = if budget.policy_stopped() {
+                    InferenceAttemptRejection::PolicyBlocked
+                } else if snapshot.downstream_committed {
                     InferenceAttemptRejection::DownstreamCommitted
                 } else if snapshot.consumed < snapshot.max_attempts {
                     InferenceAttemptRejection::ReservedForFallback
@@ -17053,7 +17068,9 @@ impl KiroProvider {
                 if let Some(budget) = inference_attempt_budget {
                     if budget.available_attempts(0) == 0 {
                         let snapshot = budget.snapshot();
-                        let rejection = if snapshot.downstream_committed {
+                        let rejection = if budget.policy_stopped() {
+                            InferenceAttemptRejection::PolicyBlocked
+                        } else if snapshot.downstream_committed {
                             InferenceAttemptRejection::DownstreamCommitted
                         } else if snapshot.consumed < snapshot.max_attempts {
                             InferenceAttemptRejection::ReservedForFallback
@@ -17065,6 +17082,9 @@ impl KiroProvider {
                         }
                         let message = Self::thinking_signature_retry_failure_diagnostic(
                             match rejection {
+                                InferenceAttemptRejection::PolicyBlocked => {
+                                    "request_screening_blocked"
+                                }
                                 InferenceAttemptRejection::Exhausted => {
                                     "thinking_signature_retry_budget_exhausted"
                                 }
@@ -17140,6 +17160,9 @@ impl KiroProvider {
                         }
                         let message = Self::thinking_signature_retry_failure_diagnostic(
                             match rejection {
+                                InferenceAttemptRejection::PolicyBlocked => {
+                                    "request_screening_blocked"
+                                }
                                 InferenceAttemptRejection::Exhausted => {
                                     "thinking_signature_retry_budget_exhausted"
                                 }

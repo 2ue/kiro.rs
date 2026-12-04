@@ -870,6 +870,9 @@ impl Default for UsageCleanupRuntime {
 }
 
 impl AdminService {
+    pub(super) fn screening_store(&self) -> Arc<PostgresStore> {
+        self.postgres_store.clone()
+    }
     pub fn new(dependencies: AdminServiceDependencies) -> Self {
         let AdminServiceDependencies {
             token_manager,

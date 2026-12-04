@@ -86,6 +86,29 @@ impl Default for ScreeningRule {
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct RequestScreeningConfig {
     pub rules: Vec<ScreeningRule>,
+    pub session_protection: SessionProtectionConfig,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct SessionProtectionConfig {
+    pub enabled: bool,
+    pub block_on_local_rule: bool,
+    pub block_content_filtered_session: bool,
+    pub block_cyber_session: bool,
+    pub disable_selected_model_account: bool,
+}
+
+impl Default for SessionProtectionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            block_on_local_rule: true,
+            block_content_filtered_session: true,
+            block_cyber_session: true,
+            disable_selected_model_account: true,
+        }
+    }
 }
 impl Default for RequestScreeningConfig {
     fn default() -> Self {
@@ -98,6 +121,7 @@ impl Default for RequestScreeningConfig {
                 .expect("checked-in screening templates");
         Self {
             rules: templates.rules,
+            session_protection: SessionProtectionConfig::default(),
         }
     }
 }

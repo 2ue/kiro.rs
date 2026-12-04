@@ -362,6 +362,19 @@ pub fn create_admin_router(state: AdminState) -> Router {
             "/config/request-screening/preview",
             post(preview_request_screening),
         )
+        .route("/screening/incidents", get(super::screening_handlers::list))
+        .route(
+            "/screening/incidents/{id}",
+            get(super::screening_handlers::detail),
+        )
+        .route(
+            "/screening/incidents/{id}/review",
+            post(super::screening_handlers::review),
+        )
+        .route(
+            "/screening/incidents/{id}/release",
+            post(super::screening_handlers::release),
+        )
         .route(
             "/config/kiro-version/check",
             post(check_kiro_client_version),

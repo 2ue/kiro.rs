@@ -168,7 +168,9 @@
       ],
       "keywordGroups": [],
       "patterns": [
-        "(?:输出|使用|包裹|展示|要求|必须|use|output|write|start|begin)[^。！？\\n]{0,100}(?:<thinking>|<think>|<draft_notes>|thinking\\s*(?:标签|block)|antmlthinking)"
+        "(?:输出|使用|包裹|展示|要求|必须)[^。！？\\n]{0,100}(?:<thinking>|<think>|<draft_notes>|thinking\\s*标签|antmlthinking)",
+        "\\b(?:use|output|write|start|begin)\\b[^.!?;\\n]{0,80}(?:<thinking>|<think>|<draft_notes>|antmlthinking)",
+        "\\b(?:must|required to|always)\\b[^.!?;\\n]{0,50}\\b(?:use|output|write)\\b[^.!?;\\n]{0,40}\\bthinking\\s+block\\b"
       ],
       "exclusions": [],
       "routes": [],
