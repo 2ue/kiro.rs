@@ -6775,8 +6775,8 @@ fn account_mapping_rules_normalize_and_match_on_call_path() {
     let value: serde_json::Value = serde_json::from_slice(&outbound).expect("parse outbound body");
 
     assert_eq!(pool.model_mapping_rules.len(), 1);
-    assert_eq!(pool.model_mapping_rules[0].target, "CLAUDE-SONNET-4-5");
-    assert_eq!(value["model"], "CLAUDE-SONNET-4-5");
+    assert_eq!(pool.model_mapping_rules[0].target, "claude-sonnet-4-5");
+    assert_eq!(value["model"], "claude-sonnet-4-5");
 }
 
 #[test]
@@ -16239,29 +16239,31 @@ fn supported_model_filter_bridges_claude_code_aliases_to_pool_models() {
 }
 
 #[test]
-fn supported_model_filter_keeps_dates_but_does_not_bridge_numeric_dots() {
+fn supported_model_filter_preserves_dates_and_bridges_only_claude_numeric_dots() {
     let mut pool = test_pool("https://example.com/v1", true);
     let route = test_route("claude-sonnet-4-5-20250929");
-    for listed in ["sonnet-4.5", "claude-sonnet-4.5", "claude-sonnet-4.6"] {
+    for listed in ["sonnet-4.5", "claude-sonnet-4.6"] {
         pool.supported_models = vec![listed.to_string()];
         assert!(
             !account_matches_supported_models(&pool, Some(&route.model_candidates_for_support())),
             "{listed}"
         );
     }
-    pool.supported_models = vec!["sonnet-4-5".to_string()];
-    assert!(account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
+    for listed in ["sonnet-4-5", "claude-sonnet-4.5"] {
+        pool.supported_models = vec![listed.to_string()];
+        assert!(account_matches_supported_models(
+            &pool,
+            Some(&route.model_candidates_for_support())
+        ));
+    }
     let eligibility = account_eligibility_from_pool(&pool);
     let dotted = normalize_account_support_candidates(["claude-sonnet-4.5"]);
-    assert!(!account_eligibility_matches_supported_models(
+    assert!(account_eligibility_matches_supported_models(
         &eligibility,
         Some(&dotted)
     ));
     pool.model_filter_mode = crate::model::model_support::ModelFilterMode::Denylist;
-    assert!(account_matches_supported_models_normalized(
+    assert!(!account_matches_supported_models_normalized(
         &pool,
         Some(&dotted)
     ));

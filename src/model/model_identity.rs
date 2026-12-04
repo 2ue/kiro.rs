@@ -42,12 +42,6 @@ pub fn model_query_spellings(value: &str) -> Vec<String> {
     values
 }
 
-/// Used only when no exact Kiro catalog spelling is available (manual/legacy config).
-pub fn legacy_kiro_wire_model_id(value: &str) -> String {
-    let canonical = canonical_model_id(value);
-    dotted_claude_version(&canonical).unwrap_or_else(|| value.trim().to_string())
-}
-
 fn dotted_claude_version(value: &str) -> Option<String> {
     let rest = value.strip_prefix("claude-")?;
     let parts = rest.split('-').collect::<Vec<_>>();
@@ -119,7 +113,7 @@ mod tests {
     }
 
     #[test]
-    fn wire_fallback_and_history_aliases_only_change_version_separator() {
+    fn history_aliases_only_change_version_separator() {
         for (input, wire) in [
             (
                 "claude-opus-4-5-thinking[1m]",
@@ -129,7 +123,6 @@ mod tests {
             ("claude-sonnet-4-20250514", "claude-sonnet-4-20250514"),
             ("minimax-m2.5", "minimax-m2.5"),
         ] {
-            assert_eq!(legacy_kiro_wire_model_id(input), wire);
             assert!(model_query_spellings(input).contains(&wire.to_string()));
         }
     }
