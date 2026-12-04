@@ -20155,7 +20155,8 @@ fn screening_model_access_restriction_stops_at_first_signal_and_preserves_indepe
                         if !session { assert_eq!(incident["data"]["sessionIdentityStatus"],"missing_explicit_session"); }
                         let credential = incident["credentialId"].as_u64().unwrap();
                         assert_eq!(manager.export_credentials().iter().filter(|c|c.disabled).count(),usize::from(disable));
-                        tokio::time::timeout(Duration::from_secs(5),async {
+                        // The deferred worker flushes every five seconds; wait beyond one full tick.
+                        tokio::time::timeout(Duration::from_secs(15),async {
                             loop {
                                 let credentials = store.load_credentials().await.unwrap();
                                 let account = credentials.iter().find(|c|c.id==Some(credential)).unwrap();
