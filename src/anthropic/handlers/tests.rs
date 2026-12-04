@@ -945,6 +945,69 @@ async fn run_strict_request_protocol_contamination_fails_closed_before_upstream_
 }
 
 #[test]
+fn forced_image_routing_does_not_validate_local_target_for_direct_external() {
+    run_handler_fixture_on_large_stack_thread("forced-image-direct-external", || async {
+        use crate::kiro::model::available_models::KiroAvailableModel;
+        let local = MultimodalHandlerUpstream::start().await;
+        let external = ExternalMessagesUpstream::start().await;
+        let Some(manager) = test_external_pool_manager_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::Normalized,
+        )
+        .await
+        else {
+            return;
+        };
+        let mut config = Config::default();
+        config.kiro_upstream_base_url = Some(local.base_url.clone());
+        config.forced_model_mapping.enabled = true;
+        config.forced_model_mapping.default_target = "deepseek-3.2".into();
+        config.forced_model_mapping.image_routing.enabled = true;
+        config.forced_model_mapping.image_routing.target = "deepseek-3.2".into();
+        config.external_pools.external_pools_enabled = true;
+        config.external_pools.external_direct_policy_enabled = true;
+        config.external_pools.direct_external_path_rules = vec!["/cc".into()];
+        let catalog = Arc::new(ModelCapabilitiesCatalog::new());
+        catalog.sync_from_kiro_models(vec![serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"deepseek-3.2","modelName":"DeepSeek","supportedInputTypes":["TEXT"]})).unwrap()]);
+        let router = create_router_with_provider(
+            AnthropicRouterDependencies {
+                request_api_keys: Arc::new(RequestApiKeyStore::new(["b07-handler-key"])),
+                request_admission: Arc::new(RequestAdmissionController::new(
+                    RequestAdmissionConfig::disabled(),
+                )),
+                kiro_provider: Some(multimodal_handler_test_provider(config.clone())),
+                usage_recorder: Arc::new(UsageRecorder::new(100)),
+                prompt_cache: Arc::new(PromptCacheTracker::default()),
+                prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
+                pricing_catalog: Arc::new(PricingCatalog::new()),
+                model_capabilities: catalog,
+                external_pool_manager: Some(manager),
+            },
+            AnthropicRouterConfig::from_runtime_config(&config),
+        );
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        for stream in [false, true] {
+            let response = router.clone().oneshot(multimodal_handler_request("/cc/v1/messages", json!({
+                "model":"claude-opus-4-5","max_tokens":4096,"stream":stream,
+                "messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":PNG}}]}]
+            }).to_string())).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            assert!(String::from_utf8_lossy(&bytes).contains("fake-normalized-external-ok"));
+        }
+        assert_eq!(local.hits(), 0);
+        assert_eq!(external.state.hits(), 2);
+        for body in external.state.bodies() {
+            let value: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(value["model"], "claude-opus-4-5");
+            assert!(body.contains(PNG));
+        }
+    });
+}
+
+#[test]
 fn strict_request_protocol_contamination_fails_closed_before_upstream_for_five_rounds() {
     run_handler_fixture_on_large_stack_thread("strict-contamination-matrix", || async {
         run_strict_request_protocol_contamination_fails_closed_before_upstream_for_five_rounds()

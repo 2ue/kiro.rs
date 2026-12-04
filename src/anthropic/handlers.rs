@@ -9222,30 +9222,14 @@ async fn post_messages_inner(
     // 强制模型收敛只作用于本地 Kiro 请求：外部池兜底拿到的是改写前的客户端请求。
     let pre_forced_payload = external_fallback.as_ref().map(|_| payload.clone());
     let forced_target =
-        match forced_target_routing::resolve(&state, &runtime_config, &endpoint, &payload) {
-            Ok(Some(forced)) => {
+        forced_target_routing::resolve(&state, &runtime_config, &endpoint, &payload).map(
+            |forced| {
                 let config = runtime_config
                     .forced_model_mapping_for(&endpoint)
                     .expect("resolved forced config");
-                Some(super::forced_model::apply_resolved_forced_mapping(
-                    &mut payload,
-                    config,
-                    forced,
-                ))
-            }
-            Ok(None) => None,
-            Err(response) => {
-                record_pre_usage_rejection_for_request(
-                    attribution.as_ref(),
-                    RequestRejectionReason::ModelUnsupported,
-                    &endpoint,
-                    &response,
-                    &payload,
-                    None,
-                );
-                return response;
-            }
-        };
+                super::forced_model::apply_resolved_forced_mapping(&mut payload, config, forced)
+            },
+        );
 
     if let Some(external) = external_fallback.as_mut() {
         let mut external_payload = pre_forced_payload.unwrap_or_else(|| payload.clone());
@@ -9330,6 +9314,18 @@ async fn post_messages_inner(
                 return response;
             }
         };
+    if let Some(response) = forced_target_routing::validate_local_target(&state, &model_resolution)
+    {
+        record_pre_usage_rejection_for_request(
+            attribution.as_ref(),
+            RequestRejectionReason::ModelUnsupported,
+            &endpoint,
+            &response,
+            &payload,
+            Some(&model_resolution),
+        );
+        return response;
+    }
     if let Some(external) = external_fallback.as_mut() {
         external.local_upstream_model = model_resolution.upstream_model.clone();
         external.model_resolution = Some(external_route_model_resolution(model_resolution.clone()));

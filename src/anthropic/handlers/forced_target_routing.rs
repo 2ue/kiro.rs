@@ -25,17 +25,11 @@ pub(super) fn resolve(
     runtime_config: &RequestRuntimeConfig,
     endpoint: &str,
     payload: &MessagesRequest,
-) -> Result<Option<super::super::forced_model::ForcedTarget>, Response> {
-    let Some(config) = runtime_config.forced_model_mapping_for(endpoint) else {
-        return Ok(None);
-    };
-    let Some(mut forced) =
-        super::super::forced_model::resolve_forced_target(&payload.model, config)
-    else {
-        return Ok(None);
-    };
+) -> Option<super::super::forced_model::ForcedTarget> {
+    let config = runtime_config.forced_model_mapping_for(endpoint)?;
+    let mut forced = super::super::forced_model::resolve_forced_target(&payload.model, config)?;
     if !config.image_routing.enabled || !request_contains_image(payload) {
-        return Ok(Some(forced));
+        return Some(forced);
     }
     let capability = |model: &str| {
         state
@@ -54,21 +48,36 @@ pub(super) fn resolve(
     };
     if config.image_routing.only_when_unsupported && capability(&forced.target_model) == Some(true)
     {
-        return Ok(Some(forced));
-    }
-    if capability(&config.image_routing.target) == Some(false) {
-        return Err(envelope::error_response(
-            StatusCode::BAD_REQUEST,
-            "invalid_request_error",
-            "The configured image model does not support image input.",
-        ));
+        return Some(forced);
     }
     tracing::info!(endpoint, primary_model = %forced.target_model,
         target_model = %config.image_routing.target, reason = "image_input",
         "forced mapping selected the image model");
     forced.target_model = config.image_routing.target.clone();
     forced.routing_note = Some("image_input: selected configured image model".to_string());
-    Ok(Some(forced))
+    Some(forced)
+}
+
+pub(super) fn validate_local_target(
+    state: &AppState,
+    resolution: &ModelResolution,
+) -> Option<Response> {
+    let image_route = resolution.forced.as_ref()?.routing_note.as_deref()?;
+    if image_route != "image_input: selected configured image model" {
+        return None;
+    }
+    let target = resolution.upstream_model.as_deref()?;
+    (state
+        .model_capabilities
+        .supports_input_type_for(target, "IMAGE")
+        == Some(false))
+    .then(|| {
+        envelope::error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            "The configured image model does not support image input.",
+        )
+    })
 }
 
 #[cfg(test)]
