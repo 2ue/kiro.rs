@@ -1,0 +1,284 @@
+use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
+
+use crate::common::contracts::ingress::{IngressAction, IngressError};
+use crate::common::public_error::{
+    PUBLIC_INVALID_REQUEST_MESSAGE, PUBLIC_MODEL_UNAVAILABLE_MESSAGE,
+};
+
+use super::GeminiIngress;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GeminiVersion {
+    V1,
+    V1Beta,
+}
+
+impl GeminiVersion {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::V1 => "v1",
+            Self::V1Beta => "v1beta",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct GeminiEndpoint {
+    pub(crate) action: IngressAction,
+    pub(crate) requested_model: Option<String>,
+    pub(crate) stream: bool,
+    pub(crate) endpoint_label: String,
+    pub(crate) route_prefix: String,
+    pub(crate) version: GeminiVersion,
+    pub(crate) downstream_sse: bool,
+}
+
+pub(crate) struct GeminiIngressRoute {
+    pub(crate) method: Method,
+    pub(crate) path: &'static str,
+    // POST 的同一 model_action 路径可能为 Generate 或 CountTokens，必须动态解析。
+    pub(crate) action: Option<IngressAction>,
+}
+
+static ROUTES: [GeminiIngressRoute; 6] = [
+    GeminiIngressRoute {
+        method: Method::POST,
+        path: "/v1beta/models/{model_action}",
+        action: None,
+    },
+    GeminiIngressRoute {
+        method: Method::POST,
+        path: "/v1/models/{model_action}",
+        action: None,
+    },
+    GeminiIngressRoute {
+        method: Method::GET,
+        path: "/v1beta/models",
+        action: Some(IngressAction::ListModels),
+    },
+    GeminiIngressRoute {
+        method: Method::GET,
+        path: "/v1beta/models/{model_action}",
+        action: Some(IngressAction::GetModel),
+    },
+    GeminiIngressRoute {
+        method: Method::GET,
+        path: "/v1/models",
+        action: Some(IngressAction::ListModels),
+    },
+    GeminiIngressRoute {
+        method: Method::GET,
+        path: "/v1/models/{model_action}",
+        action: Some(IngressAction::GetModel),
+    },
+];
+
+impl GeminiIngress {
+    pub(crate) fn routes(&self) -> &'static [GeminiIngressRoute] {
+        &ROUTES
+    }
+
+    pub(crate) fn resolve_endpoint(
+        &self,
+        method: &Method,
+        uri: &Uri,
+    ) -> Result<GeminiEndpoint, IngressError> {
+        resolve_endpoint(method, uri)
+    }
+
+    pub(crate) fn claims_shared_models(&self, headers: &HeaderMap, uri: &Uri) -> bool {
+        claims_shared_models(headers, uri)
+    }
+
+    pub(crate) fn extract_downstream_key(&self, headers: &HeaderMap, uri: &Uri) -> Option<String> {
+        extract_downstream_key(headers, uri)
+    }
+}
+
+pub(crate) fn resolve_endpoint(
+    method: &Method,
+    original_uri: &Uri,
+) -> Result<GeminiEndpoint, IngressError> {
+    let (prefix, path) = split_route_prefix(original_uri.path()).ok_or_else(not_found)?;
+    let (version, rest) = path
+        .strip_prefix("/v1beta/")
+        .map(|rest| (GeminiVersion::V1Beta, rest))
+        .or_else(|| {
+            path.strip_prefix("/v1/")
+                .map(|rest| (GeminiVersion::V1, rest))
+        })
+        .ok_or_else(not_found)?;
+    let base = format!("{prefix}/{}/models", version.as_str());
+    let mut endpoint = GeminiEndpoint {
+        action: IngressAction::ListModels,
+        requested_model: None,
+        stream: false,
+        endpoint_label: base.clone(),
+        route_prefix: prefix.to_string(),
+        version,
+        downstream_sse: false,
+    };
+    if method == Method::GET && rest == "models" {
+        return Ok(endpoint);
+    }
+    let segment = rest.strip_prefix("models/").ok_or_else(not_found)?;
+    if segment.contains('/') {
+        return Err(not_found());
+    }
+    if method == Method::GET {
+        endpoint.action = IngressAction::GetModel;
+        endpoint.requested_model = Some(decode_model(segment)?);
+        endpoint.endpoint_label = format!("{base}/{{model}}");
+        return Ok(endpoint);
+    }
+    if method != Method::POST {
+        return Err(not_found());
+    }
+    let (raw_model, action) = segment.rsplit_once(':').ok_or_else(not_found)?;
+    let (action_kind, stream) = match action {
+        "generateContent" => (IngressAction::Generate, false),
+        "streamGenerateContent" => (IngressAction::Generate, true),
+        "countTokens" => (IngressAction::CountTokens, false),
+        _ => return Err(not_found()),
+    };
+    endpoint.action = action_kind;
+    endpoint.requested_model = Some(decode_model(raw_model)?);
+    endpoint.stream = stream;
+    endpoint.endpoint_label = format!("{base}/{{model}}:{action}");
+    endpoint.downstream_sse = stream && query_value(original_uri, "alt").as_deref() == Some("sse");
+    Ok(endpoint)
+}
+
+fn split_route_prefix(path: &str) -> Option<(&str, &str)> {
+    if path.starts_with("/v1/") || path.starts_with("/v1beta/") {
+        return Some(("", path));
+    }
+    for prefix in ["/cc", "/ha", "/na"] {
+        if let Some(rest) = path.strip_prefix(prefix)
+            && rest.starts_with('/')
+        {
+            return Some((prefix, rest));
+        }
+    }
+    let route = path.strip_prefix("/dfcache/")?;
+    let (name, rest) = route.split_once('/')?;
+    if name.is_empty() || matches!(name, "." | "..") {
+        return None;
+    }
+    let prefix_len = "/dfcache/".len() + name.len();
+    Some((&path[..prefix_len], &path[prefix_len..])).filter(|_| !rest.is_empty())
+}
+
+fn decode_model(raw: &str) -> Result<String, IngressError> {
+    let decoded = decode_component(raw, false).ok_or_else(invalid_model)?;
+    let model = decoded.strip_prefix("models/").unwrap_or(&decoded);
+    if model.trim().is_empty() || model.chars().any(char::is_control) {
+        return Err(invalid_model());
+    }
+    if model.starts_with("tunedModels/") || model.contains('/') {
+        return Err(not_found());
+    }
+    Ok(model.to_string())
+}
+
+pub(crate) fn claims_shared_models(headers: &HeaderMap, uri: &Uri) -> bool {
+    headers.contains_key("x-goog-api-key") || query_value(uri, "key").is_some()
+}
+
+pub(crate) fn owns_request(method: &Method, uri: &Uri, headers: &HeaderMap) -> bool {
+    let Some((_, relative)) = split_route_prefix(uri.path()) else {
+        return false;
+    };
+    relative.starts_with("/v1beta/")
+        || (method == Method::POST && relative.starts_with("/v1/models/"))
+        || (method == Method::GET
+            && (relative == "/v1/models" || relative.starts_with("/v1/models/"))
+            && claims_shared_models(headers, uri))
+}
+
+pub(crate) fn extract_downstream_key(headers: &HeaderMap, uri: &Uri) -> Option<String> {
+    if let Some(value) = headers.get("x-goog-api-key") {
+        return Some(value.to_str().unwrap_or_default().to_string());
+    }
+    if let Some(value) = headers.get(header::AUTHORIZATION) {
+        let Ok(value) = value.to_str() else {
+            return Some(String::new());
+        };
+        let (scheme, key) = value
+            .split_once(' ')
+            .map_or((value, ""), |(scheme, key)| (scheme, key.trim()));
+        if scheme.eq_ignore_ascii_case("bearer") {
+            return Some(if key.bytes().any(|byte| byte.is_ascii_whitespace()) {
+                String::new()
+            } else {
+                key.to_string()
+            });
+        }
+    }
+    query_value(uri, "key")
+}
+
+fn query_value(uri: &Uri, wanted: &str) -> Option<String> {
+    for pair in uri.query()?.split('&') {
+        let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+        if decode_component(name, true).as_deref() == Some(wanted) {
+            // 存在但无法解码的首值同样阻止回退，留给统一鉴权拒绝。
+            return Some(decode_component(value, true).unwrap_or_default());
+        }
+    }
+    None
+}
+
+fn decode_component(value: &str, form: bool) -> Option<String> {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' => {
+                let hi = hex(*bytes.get(index + 1)?)?;
+                let lo = hex(*bytes.get(index + 2)?)?;
+                decoded.push(hi << 4 | lo);
+                index += 3;
+            }
+            b'+' if form => {
+                decoded.push(b' ');
+                index += 1;
+            }
+            byte => {
+                decoded.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn hex(value: u8) -> Option<u8> {
+    match value {
+        b'0'..=b'9' => Some(value - b'0'),
+        b'a'..=b'f' => Some(value - b'a' + 10),
+        b'A'..=b'F' => Some(value - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn not_found() -> IngressError {
+    IngressError {
+        status: StatusCode::NOT_FOUND,
+        error_type: "not_found_error",
+        message: PUBLIC_MODEL_UNAVAILABLE_MESSAGE.into(),
+        reason: "gemini_endpoint_not_found",
+        original_effort: None,
+    }
+}
+
+fn invalid_model() -> IngressError {
+    IngressError {
+        status: StatusCode::BAD_REQUEST,
+        error_type: "invalid_request_error",
+        message: PUBLIC_INVALID_REQUEST_MESSAGE.into(),
+        reason: "gemini_invalid_model",
+        original_effort: None,
+    }
+}

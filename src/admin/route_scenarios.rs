@@ -180,6 +180,7 @@ pub struct RouteScenarioPreview {
     pub unknown_routes: Vec<String>,
     /// Routes no local / external account would accept under the scenario.
     pub uncovered_external_routes: Vec<String>,
+    pub uncovered_external_routes_by_platform: BTreeMap<Platform, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -215,6 +216,7 @@ pub struct RouteScenarioApplyResponse {
 /// Current state of every item a scenario covers.
 struct RouteState {
     account_platforms: BTreeMap<u64, Platform>,
+    available_account_platforms: BTreeMap<u64, Platform>,
     routes: crate::config::routes::RoutesConfig,
     external_accounts: BTreeMap<u64, (String, RoutePolicy)>,
 }
@@ -362,11 +364,45 @@ fn plan_items(
     (items, missing)
 }
 
+fn uncovered_routes_by_platform(
+    routes: &crate::config::routes::RoutesConfig,
+    items: &[PlannedItem],
+    platforms: &BTreeMap<u64, Platform>,
+    generate_path: &str,
+) -> BTreeMap<Platform, Vec<String>> {
+    Platform::ALL
+        .into_iter()
+        .map(|platform| {
+            let uncovered = routes
+                .routes
+                .iter()
+                .filter(|route| route.enabled_for_platform(platform))
+                .filter(|route| {
+                    let endpoint = format!("{}{generate_path}", route.prefix);
+                    !items.iter().any(|item| {
+                        item.key.kind == RouteScenarioItemKind::ExternalAccount
+                            && platforms.get(&item.key.id) == Some(&platform)
+                            && route.account_rule.allows_account(item.key.id)
+                            && policy_accepts(&item.after, &endpoint)
+                    })
+                })
+                .map(|route| route.prefix.clone())
+                .collect();
+            (platform, uncovered)
+        })
+        .collect()
+}
+
 impl AdminService {
     fn route_state(&self) -> Result<RouteState, AdminServiceError> {
         let config = self.route_scenario_runtime_config();
         let pools = self.list_accounts()?;
         let account_platforms = pools.iter().map(|pool| (pool.id, pool.platform)).collect();
+        let available_account_platforms = pools
+            .iter()
+            .filter(|pool| pool.enabled && !pool.is_auto_disabled_now())
+            .map(|pool| (pool.id, pool.platform))
+            .collect();
         let external_accounts = pools
             .into_iter()
             .map(|pool| {
@@ -381,6 +417,7 @@ impl AdminService {
             .collect();
         Ok(RouteState {
             account_platforms,
+            available_account_platforms,
             routes: config.routes,
             external_accounts,
         })
@@ -547,23 +584,21 @@ impl AdminService {
             .ok_or_else(|| {
                 AdminServiceError::InternalError("当前平台未声明生成入口".to_string())
             })?;
-        let uncovered_external_routes = scenario
-            .content
-            .routes
-            .routes
-            .iter()
-            .filter(|route| route.enabled)
-            .filter(|route| {
-                let endpoint = format!("{}{generate_path}", route.prefix);
-                !items.iter().any(|item| {
-                    item.key.kind == RouteScenarioItemKind::ExternalAccount
-                        && state.account_platforms.get(&item.key.id) == Some(&Platform::Claude)
-                        && route.account_rule.allows_account(item.key.id)
-                        && policy_accepts(&item.after, &endpoint)
-                })
-            })
-            .map(|route| route.prefix.clone())
-            .collect();
+        let uncovered_external_routes_by_platform = uncovered_routes_by_platform(
+            &scenario.content.routes,
+            &items,
+            &state.available_account_platforms,
+            generate_path,
+        );
+        let uncovered_external_routes = uncovered_routes_by_platform(
+            &scenario.content.routes,
+            &items,
+            &state.account_platforms,
+            generate_path,
+        )
+        .get(&Platform::Claude)
+        .cloned()
+        .unwrap_or_default();
 
         let mut changes = Vec::new();
         let mut unchanged = 0;
@@ -593,6 +628,7 @@ impl AdminService {
             missing_accounts,
             unknown_routes: unknown_routes.into_iter().collect(),
             uncovered_external_routes,
+            uncovered_external_routes_by_platform,
         })
     }
 
@@ -775,5 +811,67 @@ pub(super) mod http {
     ) -> Response {
         let request = payload.map(|Json(request)| request).unwrap_or_default();
         respond(state.service.apply_route_scenario(id, request))
+    }
+}
+
+#[cfg(test)]
+mod g2_tests {
+    use super::*;
+
+    #[test]
+    fn g2_scenario_roundtrip_and_preview_coverage_use_platform_switches_and_accounts() {
+        let mut content = RouteScenarioContent::default();
+        let route = content.routes.route_mut("/cc");
+        route.platforms.gemini.enabled = true;
+        route.platforms.gemini.model_rule = Some(crate::config::routes::RouteRule {
+            mode: RouteRuleMode::AllowList,
+            rules: vec!["foo".into()],
+        });
+        let encoded = serde_json::to_value(&content).unwrap();
+        let decoded: RouteScenarioContent = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, content);
+        let state = RouteState {
+            account_platforms: BTreeMap::from([(1, Platform::Claude), (2, Platform::Gemini)]),
+            available_account_platforms: BTreeMap::from([
+                (1, Platform::Claude),
+                (2, Platform::Gemini),
+            ]),
+            routes: content.routes.clone(),
+            external_accounts: BTreeMap::from([
+                (1, ("claude".into(), RoutePolicy::unrestricted())),
+                (2, ("gemini".into(), RoutePolicy::unrestricted())),
+            ]),
+        };
+        let (items, missing) = plan_items(&content, &state);
+        assert!(missing.is_empty());
+        let uncovered = uncovered_routes_by_platform(
+            &content.routes,
+            &items,
+            &state.account_platforms,
+            "/v1/messages",
+        );
+        assert!(uncovered[&Platform::Claude].is_empty());
+        assert!(uncovered[&Platform::Gemini].is_empty());
+        let unavailable = BTreeMap::new();
+        let available_coverage =
+            uncovered_routes_by_platform(&content.routes, &items, &unavailable, "/v1/messages");
+        let legacy_coverage = uncovered_routes_by_platform(
+            &content.routes,
+            &items,
+            &state.account_platforms,
+            "/v1/messages",
+        );
+        assert!(legacy_coverage[&Platform::Claude].is_empty());
+        assert!(available_coverage[&Platform::Claude].contains(&"/cc".to_string()));
+        assert!(available_coverage[&Platform::Gemini].contains(&"/cc".to_string()));
+        let claude_only = BTreeMap::from([(1, Platform::Claude)]);
+        let uncovered =
+            uncovered_routes_by_platform(&content.routes, &items, &claude_only, "/v1/messages");
+        assert!(uncovered[&Platform::Claude].is_empty());
+        assert_eq!(uncovered[&Platform::Gemini], vec!["/cc"]);
+        content.routes.route_mut("/cc").enabled = false;
+        let uncovered =
+            uncovered_routes_by_platform(&content.routes, &items, &claude_only, "/v1/messages");
+        assert!(uncovered[&Platform::Gemini].is_empty());
     }
 }

@@ -45,6 +45,15 @@ pub(crate) struct IngressRoute {
     pub(crate) action: IngressAction,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct ProtocolEndpoint {
+    pub(crate) action: IngressAction,
+    pub(crate) requested_model: Option<String>,
+    pub(crate) stream: bool,
+    pub(crate) endpoint_label: String,
+    pub(crate) route_prefix: String,
+}
+
 pub(crate) struct IngressProbe {
     pub(crate) facts: super::facts::RequestFacts,
     pub(crate) rejection: Option<IngressError>,

@@ -10,12 +10,12 @@ pub use route_request::{DispatchFeatureFlags, DispatchRequest, DispatchServices,
 use crate::common::contracts::errors::{
     ErrorClassifierConfig, PublicError, UpstreamFailure as AccountError,
 };
+use crate::models::support::normalize_account_support_candidates_for_platform;
 #[cfg(test)]
 use crate::models::support::{
     SUPPORTED_MODELS_CACHE_MAX_LISTS, SupportedModelsCache, normalize_account_allowlist_models,
-    supported_models_match,
+    normalize_account_support_candidates, supported_models_match,
 };
-use crate::models::support::{account_model_filter_allows, normalize_account_support_candidates};
 
 use crate::common::contracts::platform::Platform;
 use crate::common::contracts::upstream_usage::ObservedUpstreamUsage as UpstreamUsage;
@@ -273,9 +273,9 @@ type DegradedAccountLeases = HashMap<(u64, u32), Arc<Semaphore>>;
 impl DispatchManager {
     pub fn new(postgres: Arc<PostgresStore>, redis: Arc<RedisStore>) -> Self {
         let capacity_signals = Arc::new(
-            crate::platform::registry()
-                .iter()
-                .map(|adapter| (adapter.platform(), Arc::new(CapacitySignal::default())))
+            Platform::ALL
+                .into_iter()
+                .map(|platform| (platform, Arc::new(CapacitySignal::default())))
                 .collect::<HashMap<_, _>>(),
         );
         let selection_runtime_snapshot = Arc::new(SyncMutex::new(None));
@@ -548,7 +548,7 @@ impl DispatchManager {
         config: &AccountsConfig,
         model: &str,
     ) -> bool {
-        let model_candidates = normalize_account_support_candidates([model]);
+        let model_candidates = normalize_account_support_candidates_for_platform(platform, [model]);
         self.has_eligible_pool_matching(platform, config, Some(&model_candidates), None)
             .await
     }
@@ -560,7 +560,7 @@ impl DispatchManager {
         endpoint: &str,
         model: &str,
     ) -> bool {
-        let model_candidates = normalize_account_support_candidates([model]);
+        let model_candidates = normalize_account_support_candidates_for_platform(platform, [model]);
         self.has_eligible_pool_matching(platform, config, Some(&model_candidates), Some(endpoint))
             .await
     }
@@ -572,7 +572,7 @@ impl DispatchManager {
         endpoint: &str,
         model: &str,
     ) -> bool {
-        let model_candidates = normalize_account_support_candidates([model]);
+        let model_candidates = normalize_account_support_candidates_for_platform(platform, [model]);
         self.has_cached_eligible_pool_matching(
             platform,
             config,
@@ -589,7 +589,7 @@ impl DispatchManager {
         model: &str,
         max_wait: Duration,
     ) -> bool {
-        let model_candidates = normalize_account_support_candidates([model]);
+        let model_candidates = normalize_account_support_candidates_for_platform(platform, [model]);
         self.has_immediately_available_pool_matching(
             platform,
             config,
@@ -608,7 +608,7 @@ impl DispatchManager {
         model: &str,
         max_wait: Duration,
     ) -> bool {
-        let model_candidates = normalize_account_support_candidates([model]);
+        let model_candidates = normalize_account_support_candidates_for_platform(platform, [model]);
         self.has_immediately_available_pool_matching(
             platform,
             config,
@@ -626,7 +626,7 @@ impl DispatchManager {
         config: &AccountsConfig,
         model: &str,
     ) -> bool {
-        let model_candidates = normalize_account_support_candidates([model]);
+        let model_candidates = normalize_account_support_candidates_for_platform(platform, [model]);
         self.has_cached_immediately_available_pool_matching(
             platform,
             config,
@@ -642,7 +642,7 @@ impl DispatchManager {
         endpoint: &str,
         model: &str,
     ) -> bool {
-        let model_candidates = normalize_account_support_candidates([model]);
+        let model_candidates = normalize_account_support_candidates_for_platform(platform, [model]);
         self.has_cached_immediately_available_pool_matching(
             platform,
             config,
@@ -880,18 +880,26 @@ fn filter_models_for_route(
         .into_iter()
         .filter(|model| {
             model.listed
-                && route.enabled
-                && route.model_rule.allows_model(&model.id)
-                && pools.iter().any(|pool| {
-                    pool.platform == platform
-                        && pool.enabled
-                        && route.account_rule.allows_account(pool.id)
-                        && account_eligibility_route_allowed(pool, Some(endpoint))
-                        && account_eligibility_matches_supported_models(
-                            pool,
-                            Some(&normalize_account_support_candidates([model.id.as_str()])),
-                        )
-                })
+                && route.enabled_for_platform(platform)
+                && crate::models::support::route_model_rule_allows_for_platform(
+                    platform,
+                    route.effective_model_rule(platform),
+                    &model.id,
+                )
+                && {
+                    let candidates =
+                        crate::models::support::normalize_account_support_candidates_for_platform(
+                            platform,
+                            [model.id.as_str()],
+                        );
+                    pools.iter().any(|pool| {
+                        pool.platform == platform
+                            && pool.enabled
+                            && route.account_rule.allows_account(pool.id)
+                            && account_eligibility_route_allowed(pool, Some(endpoint))
+                            && account_eligibility_matches_supported_models(pool, Some(&candidates))
+                    })
+                }
         })
         .collect()
 }

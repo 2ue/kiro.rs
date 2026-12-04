@@ -1,0 +1,272 @@
+{
+  "baseline": "b2f57c80",
+  "protected": [
+    {
+      "path": "docs/platform-refactor/history/r9-evidence-20261203/load-early-ready-snapshot.json",
+      "same": true
+    },
+    {
+      "path": "docs/platform-refactor/history/r9-evidence-20261203/migration-219-rows.json",
+      "same": true
+    },
+    {
+      "path": "docs/platform-refactor/history/r9-evidence-20261203/migration-evidence-index.json",
+      "same": true
+    },
+    {
+      "path": "docs/platform-refactor/history/r9-evidence-20261203/migration-final-local-closure.json",
+      "same": true
+    },
+    {
+      "path": "docs/platform-refactor/history/r9-evidence-20261203/migration-table-quality.json",
+      "same": true
+    },
+    {
+      "path": "src/storage/postgres/sql/migrations/platform_gemini_catalog_v1.sql",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/bounded_high_cache__nonstream__evidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/bounded_high_cache__nonstream__evidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/bounded_high_cache__nonstream__noevidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/bounded_high_cache__nonstream__noevidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/bounded_high_cache__stream__evidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/bounded_high_cache__stream__evidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/bounded_high_cache__stream__noevidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/bounded_high_cache__stream__noevidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/current_high_cache__nonstream__evidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/current_high_cache__nonstream__evidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/current_high_cache__nonstream__noevidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/current_high_cache__nonstream__noevidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/current_high_cache__stream__evidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/current_high_cache__stream__evidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/current_high_cache__stream__noevidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/current_high_cache__stream__noevidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/no_cache__nonstream__evidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/no_cache__nonstream__evidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/no_cache__nonstream__noevidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/no_cache__nonstream__noevidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/no_cache__stream__evidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/no_cache__stream__evidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/no_cache__stream__noevidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/no_cache__stream__noevidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool__nonstream__evidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool__nonstream__evidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool__nonstream__noevidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool__nonstream__noevidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool__stream__evidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool__stream__evidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool__stream__noevidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool__stream__noevidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool_plus__nonstream__evidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool_plus__nonstream__evidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool_plus__nonstream__noevidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool_plus__nonstream__noevidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool_plus__stream__evidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool_plus__stream__evidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool_plus__stream__noevidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/prefix_tool_plus__stream__noevidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/stable_segment_cache__nonstream__evidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/stable_segment_cache__nonstream__evidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/stable_segment_cache__nonstream__noevidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/stable_segment_cache__nonstream__noevidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/stable_segment_cache__stream__evidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/stable_segment_cache__stream__evidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/stable_segment_cache__stream__noevidence__1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/golden/usage/stable_segment_cache__stream__noevidence__no1h.json",
+      "same": true
+    },
+    {
+      "path": "tests/migration/fixtures/legacy-sample.json",
+      "same": true
+    },
+    {
+      "path": "tests/refactor_snapshots/config_default.json",
+      "same": true
+    },
+    {
+      "path": "tests/refactor_snapshots/route_behavior.json",
+      "same": true
+    },
+    {
+      "path": "tests/refactor_snapshots/shaping_parameters.json",
+      "same": true
+    },
+    {
+      "path": "tests/refactor_snapshots/sse_chain.json",
+      "same": true
+    }
+  ],
+  "old_sql": 11,
+  "changed_files": [
+    "Cargo.toml",
+    "docs/platform-refactor/PROGRESS.md",
+    "src/admin/config_transfer.rs",
+    "src/admin/config_transfer_g1_tests.rs",
+    "src/admin/management.rs",
+    "src/admin/route_scenarios.rs",
+    "src/common/contracts/ingress.rs",
+    "src/common/contracts/platform.rs",
+    "src/config/accounts.rs",
+    "src/config/routes.rs",
+    "src/diagnostics/capture.rs",
+    "src/dispatch/failover.rs",
+    "src/dispatch/mod.rs",
+    "src/dispatch/selection.rs",
+    "src/dispatch/tests/capacity.rs",
+    "src/gateway/ingress_capture.rs",
+    "src/gateway/mod.rs",
+    "src/gateway/route_context.rs",
+    "src/gateway/router.rs",
+    "src/models/support.rs",
+    "src/platform/ingress.rs",
+    "src/platform/mod.rs",
+    "src/platform/registry.rs",
+    "src/storage/redis/coordination.rs",
+    "src/storage/redis/mod.rs",
+    "ui/src/features/cache-policies/route-policy-transfer.ts",
+    "ui/src/types/routes.ts"
+  ],
+  "no_existing_golden_or_sql_modified": true
+}

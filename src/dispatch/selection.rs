@@ -1,6 +1,10 @@
 //! 调度职责：selection。
 
 use super::*;
+use crate::models::support::{
+    account_model_filter_allows_for_platform, normalize_account_support_candidates_for_platform,
+    route_model_rule_allows_for_platform,
+};
 
 fn load_score(in_flight: u32, max: u32) -> u64 {
     let max = max.max(1) as u64;
@@ -532,8 +536,10 @@ pub(super) fn account_resolved_model_allowed(pool: &Account, route: &DispatchReq
     if pool.model_filter_mode != crate::common::contracts::models::ModelFilterMode::Denylist {
         return true;
     }
-    let candidates =
-        normalize_account_support_candidates(route.resolution.upstream_model.as_deref());
+    let candidates = normalize_account_support_candidates_for_platform(
+        pool.platform,
+        route.resolution.upstream_model.as_deref(),
+    );
     account_matches_supported_models_normalized(pool, Some(&candidates))
 }
 
@@ -541,7 +547,8 @@ pub(super) fn account_matches_supported_models_normalized(
     pool: &Account,
     model_candidates: Option<&[String]>,
 ) -> bool {
-    account_model_filter_allows(
+    account_model_filter_allows_for_platform(
+        pool.platform,
         pool.model_filter_mode,
         &pool.supported_models,
         model_candidates,
@@ -580,7 +587,8 @@ pub(super) fn account_eligibility_matches_supported_models(
     pool: &AccountEligibility,
     model_candidates: Option<&[String]>,
 ) -> bool {
-    account_model_filter_allows(
+    account_model_filter_allows_for_platform(
+        pool.platform,
         pool.model_filter_mode,
         &pool.supported_models,
         model_candidates,
@@ -600,12 +608,15 @@ pub(super) fn account_matches_supported_models(
     let Some(model_candidates) = model_candidates else {
         return account_matches_supported_models_normalized(pool, None);
     };
-    let normalized =
-        normalize_account_support_candidates(model_candidates.iter().flatten().copied());
+    let normalized = normalize_account_support_candidates_for_platform(
+        pool.platform,
+        model_candidates.iter().flatten().copied(),
+    );
     account_matches_supported_models_normalized(pool, Some(&normalized))
 }
 
 pub(super) fn route_account_allowed(
+    platform: Platform,
     config: &AccountsConfig,
     id: u64,
     endpoint: Option<&str>,
@@ -617,12 +628,16 @@ pub(super) fn route_account_allowed(
     let Some(route) = config.routes.match_endpoint(endpoint) else {
         return false;
     };
-    route.enabled
+    route.enabled_for_platform(platform)
         && route.account_rule.allows_account(id)
         && models.is_none_or(|models| {
-            models
-                .iter()
-                .any(|model| route.model_rule.allows_model(model))
+            models.iter().any(|model| {
+                route_model_rule_allows_for_platform(
+                    platform,
+                    route.effective_model_rule(platform),
+                    model,
+                )
+            })
         })
 }
 
@@ -645,7 +660,7 @@ impl DispatchManager {
             pool.platform == platform
                 && pool.enabled
                 && !pool.is_auto_disabled_at(now)
-                && route_account_allowed(config, pool.id, endpoint, model_candidates)
+                && route_account_allowed(platform, config, pool.id, endpoint, model_candidates)
                 && account_eligibility_route_allowed(pool, endpoint)
                 && account_eligibility_matches_supported_models(pool, model_candidates)
         })
@@ -667,7 +682,7 @@ impl DispatchManager {
             pool.platform == platform
                 && pool.enabled
                 && !pool.is_auto_disabled_at(now)
-                && route_account_allowed(config, pool.id, endpoint, model_candidates)
+                && route_account_allowed(platform, config, pool.id, endpoint, model_candidates)
                 && account_eligibility_route_allowed(pool, endpoint)
                 && account_eligibility_matches_supported_models(pool, model_candidates)
         })
@@ -694,7 +709,7 @@ impl DispatchManager {
                 pool.platform == platform
                     && pool.enabled
                     && !pool.is_auto_disabled_now()
-                    && route_account_allowed(config, pool.id, endpoint, model_candidates)
+                    && route_account_allowed(platform, config, pool.id, endpoint, model_candidates)
                     && account_route_allowed(pool, endpoint)
                     && account_matches_supported_models_normalized(pool, model_candidates)
             })
@@ -803,7 +818,8 @@ impl DispatchManager {
         config: &AccountsConfig,
         route: &DispatchRequest,
     ) -> PoolSelectionSnapshot {
-        let support_candidates = normalize_account_support_candidates(
+        let support_candidates = normalize_account_support_candidates_for_platform(
+            route.ctx.facts.platform,
             route.model_candidates_for_support().into_iter().flatten(),
         );
         let cooldown_candidates = route.model_cooldown_candidates();
@@ -840,7 +856,8 @@ impl DispatchManager {
         route: &DispatchRequest,
         config: &AccountsConfig,
     ) -> Option<PoolSelectionSnapshot> {
-        let support_candidates = normalize_account_support_candidates(
+        let support_candidates = normalize_account_support_candidates_for_platform(
+            route.ctx.facts.platform,
             route.model_candidates_for_support().into_iter().flatten(),
         );
         let candidates = authoritative_pools
@@ -851,6 +868,7 @@ impl DispatchManager {
                     && pool.enabled
                     && !pool.is_auto_disabled_now()
                     && route_account_allowed(
+                        route.ctx.facts.platform,
                         config,
                         pool.id,
                         Some(&route.ctx.endpoint),
@@ -929,7 +947,10 @@ impl DispatchManager {
             Err(unavailable) => return selection_unavailable_snapshot(unavailable),
         };
         let normalized_candidates = model_candidates.map(|candidates| {
-            normalize_account_support_candidates(candidates.iter().flatten().copied())
+            normalize_account_support_candidates_for_platform(
+                platform,
+                candidates.iter().flatten().copied(),
+            )
         });
         self.scan_pool_availability_from_snapshot(
             platform,
@@ -965,7 +986,7 @@ impl DispatchManager {
                     && !excluded.contains(&pool.id)
                     && pool.enabled
                     && !pool.is_auto_disabled_now()
-                    && route_account_allowed(config, pool.id, endpoint, model_candidates)
+                    && route_account_allowed(platform, config, pool.id, endpoint, model_candidates)
                     && account_route_allowed(pool, endpoint)
                     && account_matches_supported_models_normalized(pool, model_candidates)
             })
@@ -1234,3 +1255,7 @@ impl DispatchManager {
         None
     }
 }
+
+#[cfg(test)]
+#[path = "selection_g2_tests.rs"]
+mod g2_tests;

@@ -421,6 +421,16 @@ fn normalize_package(package: &mut ConfigPackage) -> Result<usize, AdminServiceE
             }
         }
     }
+    for value in &mut package.route_scenarios {
+        let route_config: Config =
+            serde_json::from_value(package.runtime_config.clone()).map_err(invalid)?;
+        let mut scenario: crate::admin::route_scenarios::SaveRouteScenarioRequest =
+            serde_json::from_value(value.clone()).map_err(invalid)?;
+        crate::admin::route_scenarios::validate_request(&scenario)?;
+        scenario.content.routes = normalize_routes(scenario.content.routes, &route_config)?;
+        value["content"]["routes"] =
+            serde_json::to_value(scenario.content.routes).map_err(invalid)?;
+    }
     Ok(defaulted_claude_entries)
 }
 fn validate_package(package: &ConfigPackage, local: &Config) -> Result<Config, AdminServiceError> {

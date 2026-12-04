@@ -4,6 +4,7 @@ pub(crate) mod debug;
 pub(crate) mod errors;
 pub(crate) mod facts;
 pub(crate) mod features;
+pub(crate) mod gemini;
 pub(crate) mod ingress;
 pub(crate) mod local;
 pub(crate) mod pricing;
@@ -113,4 +114,5 @@ pub trait ShapingInputs: Send + Sync {
 }
 
 mod registry;
+pub(crate) use registry::downstream_protocol;
 pub use registry::{adapter, registered_adapter, registry};

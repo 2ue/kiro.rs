@@ -55,6 +55,98 @@ pub fn normalize_supported_models_for_platform(
     normalized
 }
 
+pub(crate) fn normalize_account_support_candidates_for_platform<'a>(
+    platform: Platform,
+    candidates: impl IntoIterator<Item = &'a str>,
+) -> Vec<String> {
+    if platform == Platform::Claude {
+        normalize_account_support_candidates(candidates)
+    } else {
+        normalize_supported_models_for_platform(
+            platform,
+            candidates.into_iter().map(str::to_string).collect(),
+        )
+    }
+}
+
+pub(crate) fn route_model_rule_allows_for_platform(
+    platform: Platform,
+    rule: &crate::config::routes::RouteRule,
+    model: &str,
+) -> bool {
+    if platform == Platform::Claude {
+        return route_model_rule_allows(rule, model);
+    }
+    let model = crate::models::catalog::normalize_model_id_for_platform(platform, model);
+    let matched = !model.is_empty()
+        && rule.rules.iter().any(|value| {
+            let value = value.trim();
+            if value == "*" {
+                return true;
+            }
+            if let Some(prefix) = value.strip_suffix('*') {
+                let prefix =
+                    crate::models::catalog::normalize_model_id_for_platform(platform, prefix);
+                return !prefix.is_empty() && model.starts_with(&prefix);
+            }
+            model == crate::models::catalog::normalize_model_id_for_platform(platform, value)
+        });
+    rule.allows_match(matched)
+}
+
+pub(crate) fn account_model_filter_allows_for_platform(
+    platform: Platform,
+    mode: ModelFilterMode,
+    models: &[String],
+    candidates: Option<&[String]>,
+    mapping_mode: ModelMappingMode,
+    mapping_rules: &[ModelMappingRule],
+) -> bool {
+    if platform == Platform::Claude {
+        return account_model_filter_allows(mode, models, candidates, mapping_mode, mapping_rules);
+    }
+    if models.is_empty() {
+        return true;
+    }
+    let Some(candidates) = candidates else {
+        return mode == ModelFilterMode::Denylist;
+    };
+    let listed: HashSet<String> =
+        normalize_supported_models_for_platform(platform, models.to_vec())
+            .into_iter()
+            .collect();
+    let candidates = normalize_account_support_candidates_for_platform(
+        platform,
+        candidates.iter().map(String::as_str),
+    );
+    let matches = |model: &str| {
+        listed.contains(&crate::models::catalog::normalize_model_id_for_platform(
+            platform, model,
+        ))
+    };
+    let matched = candidates.iter().any(|candidate| matches(candidate));
+    if mode == ModelFilterMode::Allowlist {
+        return matched;
+    }
+    if matched {
+        return false;
+    }
+    !candidates.iter().any(|candidate| {
+        process_model(
+            ModelProcessingInput {
+                original_model: Some(candidate),
+                processed_model: Some(candidate),
+            },
+            ModelProcessingConfig {
+                mode: mapping_mode.processing_mode(),
+                rules: mapping_rules,
+                require_mapping_match: false,
+            },
+        )
+        .is_ok_and(|result| matches(&result.model))
+    })
+}
+
 pub fn model_is_supported_by_list(models: &[String], candidates: &[Option<&str>]) -> bool {
     if models.is_empty() {
         return true;
@@ -464,3 +556,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "support_g2_tests.rs"]
+mod g2_tests;

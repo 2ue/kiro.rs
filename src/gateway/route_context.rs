@@ -297,7 +297,9 @@ pub async fn route_middleware(
         .snapshot()
         .compiled_routes
         .as_ref()
-        .is_some_and(|routes| routes.endpoint_enabled(endpoint))
+        .is_some_and(|routes| {
+            routes.endpoint_enabled_for_platform(state.adapter.platform(), endpoint)
+        })
     {
         return envelope::error_response(
             StatusCode::NOT_FOUND,

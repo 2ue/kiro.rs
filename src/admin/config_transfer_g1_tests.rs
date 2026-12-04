@@ -46,6 +46,50 @@ fn model(platform: &str) -> Value {
 }
 
 #[test]
+fn g2_package_scenarios_share_route_model_rule_validation_and_store_normalized_values() {
+    let (mut package, config) = package();
+    let mut routes = config.routes.clone();
+    routes.route_mut("/cc").platforms.gemini.model_rule = Some(crate::config::routes::RouteRule {
+        mode: crate::config::RouteRuleMode::AllowList,
+        rules: vec![" models/Foo* ".into(), "foo*".into()],
+    });
+    package.route_scenarios =
+        vec![json!({"name":"G2 scenario","content":{"routes":routes,"externalAccounts":[]}})];
+    normalize_package(&mut package).unwrap();
+    let routes: crate::config::routes::RoutesConfig =
+        serde_json::from_value(package.route_scenarios[0]["content"]["routes"].clone()).unwrap();
+    assert_eq!(
+        routes
+            .match_endpoint("/cc/v1/models")
+            .unwrap()
+            .platforms
+            .gemini
+            .model_rule
+            .as_ref()
+            .unwrap()
+            .rules,
+        vec!["foo*"]
+    );
+    validate_package(&package, &config).unwrap();
+    for invalid_rule in ["foo*bar", "tunedModels/foo", "bad model"] {
+        let mut changed = package.clone();
+        let routes = changed.route_scenarios[0]["content"]["routes"]
+            .as_array_mut()
+            .unwrap();
+        let route = routes
+            .iter_mut()
+            .find(|route| route["prefix"] == "/cc")
+            .unwrap();
+        route["platforms"]["gemini"]["modelRule"]["rules"] = json!([invalid_rule]);
+        assert!(normalize_package(&mut changed).is_err(), "{invalid_rule}");
+        assert!(
+            validate_package(&changed, &config).is_err(),
+            "{invalid_rule}"
+        );
+    }
+}
+
+#[test]
 fn v1_default_count_tracks_only_missing_platform_entries() {
     let (mut package, _) = package();
     package.format_version = 1;

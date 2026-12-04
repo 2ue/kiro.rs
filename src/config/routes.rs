@@ -1,4 +1,5 @@
 //! 路由定义、预编译匹配与旧配置迁移。
+use crate::common::contracts::platform::Platform;
 use crate::common::serde_defaults::default_true;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -39,6 +40,101 @@ impl RouteRule {
     }
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoutePlatformConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "deserialize_platform_model_rule"
+    )]
+    pub model_rule: Option<RouteRule>,
+}
+
+fn deserialize_platform_model_rule<'de, D>(deserializer: D) -> Result<Option<RouteRule>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Input {
+        #[serde(default)]
+        mode: RouteRuleMode,
+        #[serde(default)]
+        rules: Vec<String>,
+    }
+    Option::<Input>::deserialize(deserializer).map(|input| {
+        input.map(|input| RouteRule {
+            mode: input.mode,
+            rules: input.rules,
+        })
+    })
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RoutePlatformsConfig {
+    #[serde(
+        default = "default_claude_route_platform",
+        deserialize_with = "deserialize_claude_route_platform"
+    )]
+    pub claude: RoutePlatformConfig,
+    #[serde(default)]
+    pub gemini: RoutePlatformConfig,
+}
+
+impl Default for RoutePlatformsConfig {
+    fn default() -> Self {
+        Self {
+            claude: default_claude_route_platform(),
+            gemini: RoutePlatformConfig::default(),
+        }
+    }
+}
+
+impl RoutePlatformsConfig {
+    pub fn for_platform(&self, platform: Platform) -> &RoutePlatformConfig {
+        match platform {
+            Platform::Claude => &self.claude,
+            Platform::Gemini => &self.gemini,
+        }
+    }
+
+    fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+fn default_claude_route_platform() -> RoutePlatformConfig {
+    RoutePlatformConfig {
+        enabled: true,
+        model_rule: None,
+    }
+}
+
+fn deserialize_claude_route_platform<'de, D>(
+    deserializer: D,
+) -> Result<RoutePlatformConfig, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Input {
+        #[serde(default = "default_true")]
+        enabled: bool,
+        #[serde(default, deserialize_with = "deserialize_platform_model_rule")]
+        model_rule: Option<RouteRule>,
+    }
+    let input = Input::deserialize(deserializer)?;
+    Ok(RoutePlatformConfig {
+        enabled: input.enabled,
+        model_rule: input.model_rule,
+    })
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RouteConfig {
@@ -51,6 +147,8 @@ pub struct RouteConfig {
     pub name: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "RoutePlatformsConfig::is_default")]
+    pub platforms: RoutePlatformsConfig,
     #[serde(default)]
     pub cache_policy: CacheRoutePolicyPatch,
     #[serde(default)]
@@ -65,6 +163,21 @@ pub struct RouteConfig {
     pub model_rule: RouteRule,
 }
 impl RouteConfig {
+    pub fn platform_config(&self, platform: Platform) -> &RoutePlatformConfig {
+        self.platforms.for_platform(platform)
+    }
+
+    pub fn enabled_for_platform(&self, platform: Platform) -> bool {
+        self.enabled && self.platform_config(platform).enabled
+    }
+
+    pub fn effective_model_rule(&self, platform: Platform) -> &RouteRule {
+        self.platform_config(platform)
+            .model_rule
+            .as_ref()
+            .unwrap_or(&self.model_rule)
+    }
+
     pub fn new(prefix: impl Into<String>) -> Self {
         let prefix = prefix.into();
         Self {
@@ -72,6 +185,7 @@ impl RouteConfig {
             name: prefix.clone(),
             prefix,
             enabled: true,
+            platforms: Default::default(),
             cache_policy: Default::default(),
             reported_usage: None,
             features: Default::default(),
@@ -264,8 +378,13 @@ impl RoutesConfig {
                     &route.prefix,
                     &route.prompt_injection,
                 );
+                let platforms = CompiledRoutePlatforms {
+                    claude: CompiledRoutePlatform::from_route(&route, Platform::Claude),
+                    gemini: CompiledRoutePlatform::from_route(&route, Platform::Gemini),
+                };
                 CompiledRoute {
                     config: route,
+                    platforms,
                     cache_policy,
                     features,
                     injections,
@@ -295,13 +414,58 @@ impl RoutesConfig {
             .max_by_key(|route| normalize_route_prefix(&route.prefix).len())
     }
 }
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompiledRoutePlatform {
+    pub enabled: bool,
+    pub model_rule: RouteRule,
+}
+
+impl CompiledRoutePlatform {
+    fn from_route(route: &RouteConfig, platform: Platform) -> Self {
+        Self {
+            enabled: route.enabled_for_platform(platform),
+            model_rule: route.effective_model_rule(platform).clone(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CompiledRoutePlatforms {
+    pub claude: CompiledRoutePlatform,
+    pub gemini: CompiledRoutePlatform,
+}
+
+impl CompiledRoutePlatforms {
+    pub fn for_platform(&self, platform: Platform) -> &CompiledRoutePlatform {
+        match platform {
+            Platform::Claude => &self.claude,
+            Platform::Gemini => &self.gemini,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct CompiledRoute {
     pub config: RouteConfig,
+    pub platforms: CompiledRoutePlatforms,
     pub cache_policy: ResolvedCacheRoutePolicy,
     pub features: RouteFeatureSet,
     pub injections: ResolvedInjections,
 }
+impl CompiledRoute {
+    pub fn for_platform(&self, platform: Platform) -> &CompiledRoutePlatform {
+        self.platforms.for_platform(platform)
+    }
+
+    pub fn enabled_for_platform(&self, platform: Platform) -> bool {
+        self.for_platform(platform).enabled
+    }
+
+    pub fn effective_model_rule(&self, platform: Platform) -> &RouteRule {
+        &self.for_platform(platform).model_rule
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct CompiledRoutes {
     pub routes: Vec<CompiledRoute>,
@@ -313,14 +477,21 @@ impl CompiledRoutes {
             .find(|route| prefix_matches(&route.config.prefix, endpoint))
     }
     pub fn endpoint_enabled(&self, endpoint: &str) -> bool {
-        let Some((prefix, _)) = endpoint
-            .rsplit_once("/v1/")
-            .or_else(|| endpoint.strip_suffix("/v1").map(|prefix| (prefix, "")))
-        else {
+        self.endpoint_enabled_for_platform(Platform::Claude, endpoint)
+    }
+
+    pub fn endpoint_enabled_for_platform(&self, platform: Platform, endpoint: &str) -> bool {
+        let Some(route) = self.match_endpoint(endpoint) else {
             return false;
         };
-        self.match_endpoint(endpoint)
-            .is_some_and(|route| route.config.enabled && route.config.prefix == prefix)
+        let Some(relative) = endpoint.strip_prefix(&route.config.prefix) else {
+            return false;
+        };
+        let supported_version = relative == "/v1"
+            || relative.starts_with("/v1/")
+            || (platform == Platform::Gemini
+                && (relative == "/v1beta" || relative.starts_with("/v1beta/")));
+        supported_version && route.for_platform(platform).enabled
     }
 }
 
@@ -1015,3 +1186,7 @@ mod legacy_fixture_tests {
         assert!(route.features.history_sanitize);
     }
 }
+
+#[cfg(test)]
+#[path = "routes_g2_tests.rs"]
+mod g2_tests;

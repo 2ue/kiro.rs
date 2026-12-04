@@ -75,6 +75,50 @@ pub(super) fn normalize_routes(
         {
             return Err(invalid("模型通配符只允许出现在末尾"));
         }
+        for platform in crate::common::contracts::platform::Platform::ALL {
+            let rule = match platform {
+                crate::common::contracts::platform::Platform::Claude => {
+                    &mut route.platforms.claude.model_rule
+                }
+                crate::common::contracts::platform::Platform::Gemini => {
+                    &mut route.platforms.gemini.model_rule
+                }
+            };
+            let Some(rule) = rule else { continue };
+            if rule.rules.iter().any(|value| {
+                value
+                    .trim()
+                    .strip_suffix('*')
+                    .unwrap_or(value.trim())
+                    .contains('*')
+            }) {
+                return Err(invalid("模型通配符只允许出现在末尾"));
+            }
+            rule.rules = rule
+                .rules
+                .iter()
+                .map(|value| {
+                    if platform == crate::common::contracts::platform::Platform::Claude {
+                        value.trim().to_string()
+                    } else {
+                        crate::models::catalog::normalize_model_id_for_platform(platform, value)
+                    }
+                })
+                .filter(|value| !value.is_empty())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            if platform == crate::common::contracts::platform::Platform::Gemini
+                && rule.rules.iter().any(|value| {
+                    value
+                        .chars()
+                        .any(|ch| ch.is_whitespace() || ch.is_control())
+                        || value.contains('/')
+                })
+            {
+                return Err(invalid("平台模型规则必须使用有效模型名称"));
+            }
+        }
     }
     let routes = routes.assign_route_ids();
     routes
@@ -350,7 +394,11 @@ fn effective_route(config: &Config, prefix: &str) -> Result<Value, AdminServiceE
     Ok(
         json!({"prefix": prefix, "cachePolicy": cache, "features": features,
         "injections": {"items":injection_items,"texts":injection_texts}, "accountRule": route.config.account_rule,
-        "modelRule": route.config.model_rule, "sources": sources}),
+        "modelRule": route.config.model_rule,
+        "platforms": crate::common::contracts::platform::Platform::ALL.into_iter().map(|platform| {
+            let effective = route.for_platform(platform);
+            (platform.as_str(), json!({"enabled":effective.enabled,"modelRule":effective.model_rule}))
+        }).collect::<BTreeMap<_,_>>(), "sources": sources}),
     )
 }
 
@@ -604,6 +652,68 @@ pub async fn usage_overview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn g2_platform_model_rules_normalize_independently_and_keep_inheritance() {
+        let config = Config::default();
+        let mut routes = config.routes.clone();
+        let route = routes.route_mut("/cc");
+        route.model_rule.rules = vec![" Shared ".into()];
+        route.platforms.gemini.model_rule = Some(crate::config::routes::RouteRule {
+            mode: crate::config::RouteRuleMode::AllowList,
+            rules: vec![" models/Foo* ".into(), "foo*".into()],
+        });
+        let routes = normalize_routes(routes, &config).unwrap();
+        let route = routes.match_endpoint("/cc/v1/models").unwrap();
+        assert_eq!(route.model_rule.rules, vec!["Shared"]);
+        assert_eq!(
+            route.platforms.gemini.model_rule.as_ref().unwrap().rules,
+            vec!["foo*"]
+        );
+        assert!(route.platforms.claude.model_rule.is_none());
+        assert_eq!(
+            route.effective_model_rule(crate::platform::Platform::Claude),
+            &route.model_rule
+        );
+    }
+
+    #[test]
+    fn g2_platform_model_rules_reject_invalid_wildcards_and_resource_paths() {
+        let config = Config::default();
+        for value in ["foo*bar", "foo**", "tunedModels/foo", "bad model"] {
+            let mut routes = config.routes.clone();
+            routes.route_mut("/cc").platforms.gemini.model_rule =
+                Some(crate::config::routes::RouteRule {
+                    mode: crate::config::RouteRuleMode::AllowList,
+                    rules: vec![value.into()],
+                });
+            assert!(normalize_routes(routes, &config).is_err(), "{value}");
+        }
+    }
+
+    #[test]
+    fn g2_effective_route_exposes_platform_switches_and_whole_rule_override() {
+        let mut config = Config::default();
+        let route = config.routes.route_mut("/cc");
+        route.platforms.gemini.enabled = true;
+        route.platforms.gemini.model_rule = Some(crate::config::routes::RouteRule {
+            mode: crate::config::RouteRuleMode::AllowList,
+            rules: vec!["foo".into()],
+        });
+        let value = effective_route(&config, "/cc").unwrap();
+        assert_eq!(
+            value["platforms"]["claude"]["modelRule"],
+            value["modelRule"]
+        );
+        assert_eq!(value["platforms"]["gemini"]["enabled"], true);
+        assert_eq!(
+            value["platforms"]["gemini"]["modelRule"]["rules"],
+            json!(["foo"])
+        );
+        config.routes.route_mut("/cc").enabled = false;
+        let value = effective_route(&config, "/cc").unwrap();
+        assert_eq!(value["platforms"]["claude"]["enabled"], false);
+        assert_eq!(value["platforms"]["gemini"]["enabled"], false);
+    }
     #[test]
     fn admin_proxy_masks_both_global_and_account_credentials() {
         assert_eq!(

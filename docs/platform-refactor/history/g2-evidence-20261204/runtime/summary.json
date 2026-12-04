@@ -1,0 +1,1704 @@
+{
+  "status": "passed",
+  "hash": "7540d4a24f0a11c8654c9aead72375c7fa606a72c174a21eb9da4475708347c7",
+  "count": 378,
+  "checks": [
+    {
+      "label": "owned ports initially free",
+      "status": "passed"
+    },
+    {
+      "label": "dedicated Redis DB13 initially empty",
+      "status": "passed"
+    },
+    {
+      "label": "dedicated PostgreSQL reachable",
+      "status": "passed"
+    },
+    {
+      "label": "official maintenance migrate 1",
+      "status": "passed"
+    },
+    {
+      "label": "startup sync reached local deny proxy",
+      "status": "passed"
+    },
+    {
+      "label": "initial routes status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "builtin routes initially present",
+      "status": "passed"
+    },
+    {
+      "label": "save default custom route without platform fields status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "default custom route exists",
+      "status": "passed"
+    },
+    {
+      "label": "Gemini initially disabled",
+      "status": "passed"
+    },
+    {
+      "label": "Gemini initially disabled",
+      "status": "passed"
+    },
+    {
+      "label": "Gemini initially disabled",
+      "status": "passed"
+    },
+    {
+      "label": "Gemini initially disabled",
+      "status": "passed"
+    },
+    {
+      "label": "Gemini initially disabled",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed generation Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed model list Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed generation Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed model list Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed generation Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed model list Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed generation Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed model list Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed generation Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed model list Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed generation Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed model list Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed generation Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed model list Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed generation Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed model list Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed generation Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed model list Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed generation Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed generation no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "default closed model list Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "default closed model list no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "Bearer only shared model list remains Claude status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "Claude empty model directory exact shape",
+      "status": "passed"
+    },
+    {
+      "label": "save platform routes status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "Gemini model rule canonical normalization",
+      "status": "passed"
+    },
+    {
+      "label": "default Claude rule untouched",
+      "status": "passed"
+    },
+    {
+      "label": "effective route status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "effective platform enablement root",
+      "status": "passed"
+    },
+    {
+      "label": "effective platform inherited rule root",
+      "status": "passed"
+    },
+    {
+      "label": "effective platform override rule root",
+      "status": "passed"
+    },
+    {
+      "label": "effective route status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "effective platform enablement /cc",
+      "status": "passed"
+    },
+    {
+      "label": "effective platform inherited rule /cc",
+      "status": "passed"
+    },
+    {
+      "label": "effective platform override rule /cc",
+      "status": "passed"
+    },
+    {
+      "label": "effective route status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "effective platform enablement /dfcache/g2",
+      "status": "passed"
+    },
+    {
+      "label": "effective platform inherited rule /dfcache/g2",
+      "status": "passed"
+    },
+    {
+      "label": "effective platform override rule /dfcache/g2",
+      "status": "passed"
+    },
+    {
+      "label": "effective route status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "effective platform enablement /ha",
+      "status": "passed"
+    },
+    {
+      "label": "effective platform inherited rule /ha",
+      "status": "passed"
+    },
+    {
+      "label": "effective platform override rule /ha",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled model query marker Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled model query marker Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled model query marker Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled model query marker Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled model query marker Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled model query marker Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled model query marker Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled model query marker Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled model query marker Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled model query marker Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled valid action unavailable Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled valid action unavailable request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled model query marker Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled model query marker Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model query marker request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model header marker status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "enabled model header marker Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled model header marker request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled bad key status",
+      "status": "passed",
+      "count": 401
+    },
+    {
+      "label": "enabled bad key Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "enabled bad key request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "enabled bad key no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "empty higher priority header status",
+      "status": "passed",
+      "count": 401
+    },
+    {
+      "label": "empty higher priority header Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "empty higher priority header request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "empty higher priority header no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "empty higher priority bearer status",
+      "status": "passed",
+      "count": 401
+    },
+    {
+      "label": "empty higher priority bearer Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "empty higher priority bearer request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "empty higher priority bearer no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "invalid first duplicate query status",
+      "status": "passed",
+      "count": 401
+    },
+    {
+      "label": "invalid first duplicate query Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "invalid first duplicate query request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "invalid first duplicate query no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "empty first duplicate query status",
+      "status": "passed",
+      "count": 401
+    },
+    {
+      "label": "empty first duplicate query Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "empty first duplicate query request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "empty first duplicate query no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "allowed route accepts cc status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "allowed route accepts cc Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "allowed route accepts cc request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "allowed route denies root status",
+      "status": "passed",
+      "count": 403
+    },
+    {
+      "label": "allowed route denies root Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "allowed route denies root request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "allowed route denies root no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "allowed route denies custom status",
+      "status": "passed",
+      "count": 403
+    },
+    {
+      "label": "allowed route denies custom Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "allowed route denies custom request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "allowed route denies custom no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "disabled or missing route status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "disabled or missing route Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "disabled or missing route request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "disabled or missing route no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "disabled or missing route status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "disabled or missing route Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "disabled or missing route request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "disabled or missing route no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "disabled or missing route status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "disabled or missing route Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "disabled or missing route request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "disabled or missing route no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "unsupported action or resource status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "unsupported action or resource Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "unsupported action or resource request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "unsupported action or resource no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "unsupported action or resource status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "unsupported action or resource Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "unsupported action or resource request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "unsupported action or resource no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "invalid decoded model status",
+      "status": "passed",
+      "count": 400
+    },
+    {
+      "label": "invalid decoded model Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "invalid decoded model request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "invalid decoded model no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "invalid decoded model status",
+      "status": "passed",
+      "count": 400
+    },
+    {
+      "label": "invalid decoded model Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "invalid decoded model request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "invalid decoded model no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "invalid decoded model status",
+      "status": "passed",
+      "count": 400
+    },
+    {
+      "label": "invalid decoded model Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "invalid decoded model request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "invalid decoded model no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "invalid decoded model status",
+      "status": "passed",
+      "count": 400
+    },
+    {
+      "label": "invalid decoded model Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "invalid decoded model request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "invalid decoded model no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "routes baseline before rejection status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "invalid platform rule rejected status",
+      "status": "passed",
+      "count": 400
+    },
+    {
+      "label": "routes after invalid write status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "invalid platform rule rejection is atomic",
+      "status": "passed"
+    },
+    {
+      "label": "invalid platform rule rejected status",
+      "status": "passed",
+      "count": 400
+    },
+    {
+      "label": "routes after invalid write status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "invalid platform rule rejection is atomic",
+      "status": "passed"
+    },
+    {
+      "label": "invalid platform rule rejected status",
+      "status": "passed",
+      "count": 400
+    },
+    {
+      "label": "routes after invalid write status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "invalid platform rule rejection is atomic",
+      "status": "passed"
+    },
+    {
+      "label": "invalid platform rule rejected status",
+      "status": "passed",
+      "count": 400
+    },
+    {
+      "label": "routes after invalid write status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "invalid platform rule rejection is atomic",
+      "status": "passed"
+    },
+    {
+      "label": "disable shared route status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "shared total off overrides Gemini on status",
+      "status": "passed",
+      "count": 404
+    },
+    {
+      "label": "shared total off overrides Gemini on Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "shared total off overrides Gemini on request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "shared total off overrides Gemini on no retry header",
+      "status": "passed"
+    },
+    {
+      "label": "disabled effective route status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "shared total off overrides both effective platforms",
+      "status": "passed"
+    },
+    {
+      "label": "restore shared route status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "create synthetic Claude account status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "synthetic Claude account enabled",
+      "status": "passed"
+    },
+    {
+      "label": "create platform scenario status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "scenario create preserves platform rules",
+      "status": "passed"
+    },
+    {
+      "label": "list platform scenarios status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "scenario list roundtrip",
+      "status": "passed"
+    },
+    {
+      "label": "scenario preview status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "Claude account cannot cover Gemini routes",
+      "status": "passed"
+    },
+    {
+      "label": "temporarily disable only Claude account status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "only Claude account temporarily disabled",
+      "status": "passed"
+    },
+    {
+      "label": "scenario preview status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "disabled Claude preserves legacy rule coverage",
+      "status": "passed"
+    },
+    {
+      "label": "disabled Claude is uncovered by available platform map",
+      "status": "passed"
+    },
+    {
+      "label": "restore Claude account enabled state status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "Claude account enabled state restored",
+      "status": "passed"
+    },
+    {
+      "label": "scenario preview status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "restored Claude coverage matches original",
+      "status": "passed"
+    },
+    {
+      "label": "create synthetic Gemini account status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "synthetic Gemini account enabled",
+      "status": "passed"
+    },
+    {
+      "label": "scenario preview status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "same platform Gemini account covers Gemini routes",
+      "status": "passed"
+    },
+    {
+      "label": "scenario total route switch off status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "scenario preview status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "scenario total switch removes both platform coverage requirements",
+      "status": "passed"
+    },
+    {
+      "label": "restore scenario total route switch status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "update platform scenario status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "scenario preview status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "Gemini scenario account rule independent",
+      "status": "passed"
+    },
+    {
+      "label": "config export status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "export runtime platforms persist",
+      "status": "passed"
+    },
+    {
+      "label": "export scenario platforms persist",
+      "status": "passed"
+    },
+    {
+      "label": "invalid scenario import wildcard dry true status",
+      "status": "passed",
+      "count": 400
+    },
+    {
+      "label": "config export status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "invalid scenario import atomic wildcard dry true",
+      "status": "passed",
+      "hash": "d9a9c6ccec44d9e3dd4808e8fe95260cc3bb5032d1655bdc538c4013a6a1f646"
+    },
+    {
+      "label": "invalid scenario import wildcard dry false status",
+      "status": "passed",
+      "count": 400
+    },
+    {
+      "label": "config export status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "invalid scenario import atomic wildcard dry false",
+      "status": "passed",
+      "hash": "d9a9c6ccec44d9e3dd4808e8fe95260cc3bb5032d1655bdc538c4013a6a1f646"
+    },
+    {
+      "label": "invalid scenario import resource path dry true status",
+      "status": "passed",
+      "count": 400
+    },
+    {
+      "label": "config export status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "invalid scenario import atomic resource path dry true",
+      "status": "passed",
+      "hash": "d9a9c6ccec44d9e3dd4808e8fe95260cc3bb5032d1655bdc538c4013a6a1f646"
+    },
+    {
+      "label": "invalid scenario import resource path dry false status",
+      "status": "passed",
+      "count": 400
+    },
+    {
+      "label": "config export status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "invalid scenario import atomic resource path dry false",
+      "status": "passed",
+      "hash": "d9a9c6ccec44d9e3dd4808e8fe95260cc3bb5032d1655bdc538c4013a6a1f646"
+    },
+    {
+      "label": "invalid scenario import model whitespace dry true status",
+      "status": "passed",
+      "count": 400
+    },
+    {
+      "label": "config export status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "invalid scenario import atomic model whitespace dry true",
+      "status": "passed",
+      "hash": "d9a9c6ccec44d9e3dd4808e8fe95260cc3bb5032d1655bdc538c4013a6a1f646"
+    },
+    {
+      "label": "invalid scenario import model whitespace dry false status",
+      "status": "passed",
+      "count": 400
+    },
+    {
+      "label": "config export status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "invalid scenario import atomic model whitespace dry false",
+      "status": "passed",
+      "hash": "d9a9c6ccec44d9e3dd4808e8fe95260cc3bb5032d1655bdc538c4013a6a1f646"
+    },
+    {
+      "label": "noncanonical scenario import preview status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "noncanonical scenario preview observes scenario difference",
+      "status": "passed"
+    },
+    {
+      "label": "config export status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "noncanonical scenario preview does not mutate",
+      "status": "passed"
+    },
+    {
+      "label": "noncanonical scenario import apply status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "config export status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "noncanonical scenario import canonical persistence",
+      "status": "passed"
+    },
+    {
+      "label": "normalized scenario import preserves other business content",
+      "status": "passed"
+    },
+    {
+      "label": "restore original scenario package status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "config export status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "original package business fully restored",
+      "status": "passed",
+      "hash": "d9a9c6ccec44d9e3dd4808e8fe95260cc3bb5032d1655bdc538c4013a6a1f646"
+    },
+    {
+      "label": "mutate routes before import status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "mutate scenario before import status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "preview platform configuration import status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "preview observes runtime and scenario differences",
+      "status": "passed"
+    },
+    {
+      "label": "apply platform configuration import status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "config export status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "configuration import restores runtime route platforms",
+      "status": "passed"
+    },
+    {
+      "label": "configuration import restores scenario route platforms",
+      "status": "passed"
+    },
+    {
+      "label": "idempotent platform configuration preview status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "configuration import is idempotent",
+      "status": "passed"
+    },
+    {
+      "label": "routes before restart status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "scenarios before restart status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "routes after restart status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "scenarios after restart status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "restart persists platform routes",
+      "status": "passed",
+      "hash": "c64136d09a417d7ba6b6fe48ced0931e44f7d54b684756eeabb98fbf5593554c"
+    },
+    {
+      "label": "restart persists platform scenarios",
+      "status": "passed",
+      "count": 1
+    },
+    {
+      "label": "restarted Gemini enabled route status",
+      "status": "passed",
+      "count": 503
+    },
+    {
+      "label": "restarted Gemini enabled route Google error envelope",
+      "status": "passed"
+    },
+    {
+      "label": "restarted Gemini enabled route request identity headers",
+      "status": "passed"
+    },
+    {
+      "label": "scenario preview status",
+      "status": "passed",
+      "count": 200
+    },
+    {
+      "label": "restart preserves per-platform preview",
+      "status": "passed"
+    },
+    {
+      "label": "synthetic upstream requests remain zero",
+      "status": "passed",
+      "count": 0
+    }
+  ],
+  "network": {
+    "count": 2,
+    "checks": [
+      {
+        "label": "synthetic upstream requests",
+        "count": 0,
+        "status": "passed"
+      }
+    ]
+  },
+  "cleanup": {
+    "count": 6,
+    "status": "passed",
+    "checks": [
+      {
+        "label": "owned_processes_reaped",
+        "status": "passed"
+      },
+      {
+        "label": "owned_ports_free",
+        "status": "passed"
+      },
+      {
+        "label": "owned_databases_absent",
+        "status": "passed"
+      },
+      {
+        "label": "owned_redis_keys_removed_db13_empty",
+        "status": "passed"
+      },
+      {
+        "label": "raw_directory_absent",
+        "status": "passed"
+      },
+      {
+        "label": "frozen_binary_unchanged",
+        "status": "passed"
+      }
+    ]
+  }
+}

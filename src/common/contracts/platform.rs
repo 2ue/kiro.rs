@@ -11,6 +11,8 @@ pub enum Platform {
 }
 
 impl Platform {
+    pub const ALL: [Self; 2] = [Self::Claude, Self::Gemini];
+
     pub fn parse(value: &str) -> Option<Self> {
         match value {
             "claude" => Some(Self::Claude),

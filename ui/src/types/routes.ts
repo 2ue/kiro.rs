@@ -63,6 +63,7 @@ export interface RouteScenarioPreview {
   missingAccounts: RouteScenarioItemKey[];
   unknownRoutes: string[];
   uncoveredExternalRoutes: string[];
+  uncoveredExternalRoutesByPlatform?: Record<Platform, string[]>;
 }
 
 export interface RouteScenarioApplyItem extends RouteScenarioItemKey {
@@ -87,6 +88,14 @@ export interface RouteRule {
   mode: RouteRuleMode;
   rules: string[];
 }
+export type Platform = "claude" | "gemini";
+export interface RoutePlatformConfig {
+  enabled?: boolean;
+  /** null 与省略均继承路由 modelRule；空对象规则表示显式替换为全部允许。 */
+  modelRule?: RouteRule | null;
+}
+export type RoutePlatforms = Partial<Record<Platform, RoutePlatformConfig>>;
+
 export interface RouteConfig {
   /** 稳定标识；新建时为 0，由后端分配。 */
   id: number;
@@ -99,6 +108,7 @@ export interface RouteConfig {
   promptInjection: Partial<Record<string, InjectionItemOverride>>;
   accountRule: RouteRule;
   modelRule: RouteRule;
+  platforms?: RoutePlatforms;
 }
 export interface RouteEffective {
   prefix: string;
@@ -107,6 +117,7 @@ export interface RouteEffective {
   injections: Record<string, unknown>;
   accountRule: RouteRule;
   modelRule: RouteRule;
+  platforms?: Record<Platform, { enabled: boolean; modelRule: RouteRule }>;
   sources: Record<string, string>;
 }
 export interface AccountEffective {

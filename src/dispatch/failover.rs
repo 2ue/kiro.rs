@@ -23,7 +23,8 @@ pub(super) fn route_prefers_early_commit(
     route: &DispatchRequest,
     config: &AccountsConfig,
 ) -> bool {
-    let support_candidates = normalize_account_support_candidates(
+    let support_candidates = normalize_account_support_candidates_for_platform(
+        route.ctx.facts.platform,
         route.model_candidates_for_support().into_iter().flatten(),
     );
     let eligible = pools
@@ -33,6 +34,7 @@ pub(super) fn route_prefers_early_commit(
                 && pool.enabled
                 && !pool.is_auto_disabled_now()
                 && route_account_allowed(
+                    route.ctx.facts.platform,
                     config,
                     pool.id,
                     Some(&route.ctx.endpoint),
@@ -304,7 +306,8 @@ impl DispatchManager {
             }
         };
 
-        let models = normalize_account_support_candidates(
+        let models = normalize_account_support_candidates_for_platform(
+            route.ctx.facts.platform,
             route.model_candidates_for_support().into_iter().flatten(),
         );
         let enabled = authoritative_pools
@@ -313,8 +316,13 @@ impl DispatchManager {
             .collect::<Vec<_>>();
         if !enabled.is_empty()
             && !enabled.iter().any(|pool| {
-                route_account_allowed(&config, pool.id, Some(&route.ctx.endpoint), Some(&models))
-                    && account_route_allowed(pool, Some(&route.ctx.endpoint))
+                route_account_allowed(
+                    route.ctx.facts.platform,
+                    &config,
+                    pool.id,
+                    Some(&route.ctx.endpoint),
+                    Some(&models),
+                ) && account_route_allowed(pool, Some(&route.ctx.endpoint))
                     && account_resolved_model_allowed(pool, &route)
                     && account_matches_supported_models_normalized(pool, Some(&models))
             })

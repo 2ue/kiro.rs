@@ -733,3 +733,7 @@ mod platform_capacity_tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "accounts_platform_g2_tests.rs"]
+mod accounts_platform_g2_tests;

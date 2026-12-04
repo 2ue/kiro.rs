@@ -5,6 +5,7 @@ pub(crate) mod entry;
 pub(crate) mod envelope;
 pub(crate) mod ingress_capture;
 pub(crate) mod local_endpoints;
+mod protocol_router;
 pub(crate) mod rejection;
 pub(crate) mod route_context;
 pub(crate) mod router;

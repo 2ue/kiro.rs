@@ -46,12 +46,14 @@ const SECRET_HEADERS: &[&str] = &[
     "authorization",
     "proxy-authorization",
     "x-api-key",
+    "x-goog-api-key",
     "api-key",
     "cookie",
     "set-cookie",
     "x-amz-security-token",
 ];
 const SECRET_QUERY_PARAMETERS: &[&str] = &[
+    "key",
     "access_token",
     "accesskey",
     "apikey",
@@ -665,6 +667,40 @@ pub fn http_headers_json(headers: &http::HeaderMap) -> Value {
 }
 
 /// Redact URL userinfo and credential-like query values before writing a capture event.
+pub fn redacted_query(query: &str) -> String {
+    url::form_urlencoded::parse(query.as_bytes())
+        .map(|(name, value)| {
+            let normalized = name
+                .chars()
+                .filter(|character| !matches!(character, '-' | '_'))
+                .flat_map(char::to_lowercase)
+                .collect::<String>();
+            let secret = SECRET_QUERY_PARAMETERS.iter().any(|secret| {
+                secret
+                    .chars()
+                    .filter(|character| !matches!(character, '-' | '_'))
+                    .flat_map(char::to_lowercase)
+                    .eq(normalized.chars())
+            });
+            (
+                name.into_owned(),
+                if secret {
+                    "***".to_string()
+                } else {
+                    value.into_owned()
+                },
+            )
+        })
+        .fold(
+            url::form_urlencoded::Serializer::new(String::new()),
+            |mut encoded, (name, value)| {
+                encoded.append_pair(&name, &value);
+                encoded
+            },
+        )
+        .finish()
+}
+
 pub fn redacted_url(url: &reqwest::Url) -> String {
     let mut redacted = url.clone();
     if !url.username().is_empty() {
@@ -929,6 +965,35 @@ mod tests {
         assert!(!redacted.contains("=sig"));
         assert!(!redacted.contains("user"));
         assert!(!redacted.contains("pass"));
+    }
+
+    #[test]
+    fn g2_query_credentials_are_redacted_after_decoding_each_key() {
+        let query = redacted_query(
+            "alt=sse&key=first-private&%6Bey=second-private&key=&pageToken=public%2Bvalue&api_key=third-private",
+        );
+        let pairs: Vec<_> = url::form_urlencoded::parse(query.as_bytes()).collect();
+        assert_eq!(pairs.len(), 6);
+        assert_eq!(pairs[0], ("alt".into(), "sse".into()));
+        for pair in &pairs[1..4] {
+            assert_eq!(pair.0, "key");
+            assert_eq!(pair.1, "***");
+        }
+        assert_eq!(pairs[4], ("pageToken".into(), "public+value".into()));
+        assert_eq!(pairs[5], ("api_key".into(), "***".into()));
+        for secret in ["first-private", "second-private", "third-private"] {
+            assert!(!query.contains(secret));
+        }
+        let mut headers = http::HeaderMap::new();
+        headers.insert("x-goog-api-key", "private-header".parse().unwrap());
+        assert_eq!(
+            http_headers_json(&headers)["x-goog-api-key"],
+            "[redacted] (len=14)"
+        );
+        assert!(
+            !redacted_url(&reqwest::Url::parse("https://example.test/?key=private-url").unwrap())
+                .contains("private-url")
+        );
     }
 
     #[test]

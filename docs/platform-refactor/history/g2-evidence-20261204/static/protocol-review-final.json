@@ -1,0 +1,33 @@
+{
+  "mode": "read_only_static_two_pass_review",
+  "head": "b2f57c8033c704b3541b4f2a685fb2adda26c413",
+  "dynamic_executed": false,
+  "cargo_executed": false,
+  "source_edited": false,
+  "review_passes": [
+    "逐条件独立读取入口解析和渲染器",
+    "沿真实调用链与Lua逐分支反查"
+  ],
+  "blocking_current_g2_findings": 0,
+  "future_integration_findings": 2,
+  "files": {
+    "src/platform/gemini/ingress.rs": "db860b39456d0a9cb7c3b4d87fc93f15cf86b0a606d2704658ac3c6fcfc23570",
+    "src/platform/gemini/errors.rs": "671e3fffa6407d51bfa937a49872ddb246370a9efa987460ab965dc2663cb8a0",
+    "src/platform/gemini/mod.rs": "5eee792c1240401ec90e8d8ce1358e1834ff62248a4c3cd07e5e6ee81f955bf9",
+    "src/platform/gemini/tests.rs": "2cf7d269a096297b9073fc4a0a9c76db266bd806f42870e68a6e4c3cfd2a5ede",
+    "src/config/accounts.rs": "633b804c4d7566efff094b756e35a8633a57049614563557206f4b7fbd7f6dac",
+    "src/config/accounts_platform_g2_tests.rs": "e32a3a416d58635c606101f588e7287063f46d0c47e42acfbd7f07e1e95a3beb",
+    "src/config/routes.rs": "4dc043adeadf37b3f5e0927ed3a435bda67a235ac423993f39be4debd07bd452",
+    "src/config/routes_g2_tests.rs": "964bf0f2552010912c7bd53c53bb5578851070e56c4efc4094f72bbfc770a64d",
+    "src/storage/redis/coordination.rs": "156263072ea049236cb9dd6404afbb2b9bbbae8fcdb849109c29f3a6631b7bf5",
+    "src/storage/redis/capacity_platform_g2_tests.rs": "5f333390e8fbfe238f55b036492485bcacd98c5a4926bb7afe46f4624921569e",
+    "src/gateway/protocol_router.rs": "a2dfc932c5283a9bc18016be226b97d2dc4032b0752533e8e1e59c87e42fdc69",
+    "src/gateway/ingress_capture.rs": "4115b316b4a7cdcd10f34b8f228a6eb14baf3f2560f8d2664c25b4903f9057e5",
+    "src/diagnostics/capture.rs": "cf43022955d70b047885fcf91620db8e24c096afcfffeb8249c624826972cf35",
+    "src/dispatch/errors.rs": "f6189e29617c04884a9b1b37f1422039be098aac4913e6a23e1fccbd2179d47b",
+    "src/dispatch/stream_runtime.rs": "5408e429ee215ce4a8ed89665c43cb9458ff473011add56ae1358ec02b8cd711",
+    "src/dispatch/mod.rs": "abec985fdf9e5d3affcd7ae1901981517b88ab240d0f51fca35db2fa3fcea510",
+    "src/dispatch/lease.rs": "599a4b218e6b1c2ad54f70c0cbce5840b6a04c3b2f313cd62b0a608a7b7aee31"
+  },
+  "report_sha256": "847ce7b73a0dfe060324fa98eac92706589d2ffe39dcc09bca85c566728eadc0"
+}

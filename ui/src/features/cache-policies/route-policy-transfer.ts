@@ -1,6 +1,9 @@
 // 路由策略 JSON 的导出与导入解析。只有类型导入，`node --test` 可以直接加载（见 ui/tests/）。
 import type {
   CacheRoutePolicyPatch,
+  Platform,
+  RoutePlatformConfig,
+  RoutePlatforms,
   CacheTtlMode,
   InjectionId,
   InjectionItemOverride,
@@ -36,6 +39,7 @@ export interface RoutePolicy {
   features: RouteFeatureOverride
   accountRule: RouteRule
   modelRule: RouteRule
+  platforms?: RoutePlatforms
 }
 
 export interface RoutePolicyFile extends RoutePolicy {
@@ -141,6 +145,7 @@ const FILE_KEYS = [
   'features',
   'accountRule',
   'modelRule',
+  'platforms',
 ]
 /** 路由自身的字段：不随策略导入，出现时忽略并列出。 */
 const ROUTE_IDENTITY_KEYS = ['id', 'prefix', 'enabled']
@@ -194,6 +199,7 @@ export function buildRoutePolicyFile(route: RouteConfig, now: Date = new Date())
     features: clone(route.features ?? {}),
     accountRule: clone(route.accountRule ?? { mode: 'allow_all', rules: [] }),
     modelRule: clone(route.modelRule ?? { mode: 'allow_all', rules: [] }),
+    ...(route.platforms === undefined ? {} : { platforms: clone(route.platforms) }),
   }
 }
 
@@ -357,6 +363,50 @@ function parseRule(input: unknown, label: 'accountRule' | 'modelRule'): RouteRul
   return { mode, rules }
 }
 
+function parsePlatforms(input: unknown): RoutePlatforms | undefined | string {
+  if (input === undefined) return undefined
+  if (!isPlainObject(input)) return 'platforms 必须是对象'
+  const result: RoutePlatforms = {}
+  for (const [platform, value] of Object.entries(input)) {
+    if (platform !== 'claude' && platform !== 'gemini') return `platforms 中有不认识的平台：${platform}`
+    if (!isPlainObject(value)) return `platforms.${platform} 必须是对象`
+    const parsed: RoutePlatformConfig = {}
+    for (const [key, setting] of Object.entries(value)) {
+      if (key === 'enabled') {
+        if (typeof setting !== 'boolean') return `platforms.${platform}.enabled 必须是 true 或 false`
+        parsed.enabled = setting
+      } else if (key === 'modelRule') {
+        if (setting === null) {
+          parsed.modelRule = null
+          continue
+        }
+        if (!isPlainObject(setting)) return `platforms.${platform}.modelRule 必须是对象或 null`
+        if ('mode' in setting && !RULE_MODES.includes(setting.mode as RouteRuleMode)) {
+          return `platforms.${platform}.modelRule.mode 取值无效：${describe(setting.mode)}`
+        }
+        if ('rules' in setting && (!Array.isArray(setting.rules) || setting.rules.some((rule) => typeof rule !== 'string'))) {
+          return `platforms.${platform}.modelRule.rules 必须是字符串数组`
+        }
+        const rule = parseRule(setting, 'modelRule')
+        if (typeof rule === 'string') return `platforms.${platform}.${rule}`
+        parsed.modelRule = rule
+      } else {
+        return `platforms.${platform} 中有不认识的字段：${key}`
+      }
+    }
+    result[platform] = parsed
+  }
+  return result
+}
+
+export function resolveRoutePlatform(policy: Pick<RoutePolicy, 'platforms' | 'modelRule'>, platform: Platform): { enabled: boolean; modelRule: RouteRule } {
+  const settings = policy.platforms?.[platform]
+  return {
+    enabled: settings?.enabled ?? platform === 'claude',
+    modelRule: clone(settings?.modelRule ?? policy.modelRule),
+  }
+}
+
 function parseOptionalString(value: unknown, label: string): string | null | { error: string } {
   if (value === undefined || value === null) return null
   if (typeof value !== 'string') return { error: `${label} 必须是字符串` }
@@ -396,6 +446,8 @@ function parseClaudePoolFile(data: Record<string, unknown>): RoutePolicyImport {
   if (typeof accountRule === 'string') return { ok: false, error: accountRule }
   const modelRule = parseRule(data.modelRule, 'modelRule')
   if (typeof modelRule === 'string') return { ok: false, error: modelRule }
+  const platforms = parsePlatforms(data.platforms)
+  if (typeof platforms === 'string') return { ok: false, error: platforms }
 
   return {
     ok: true,
@@ -403,7 +455,8 @@ function parseClaudePoolFile(data: Record<string, unknown>): RoutePolicyImport {
     version,
     sourceRoute,
     name,
-    policy: { cachePolicy, reportedUsage, promptInjection, features, accountRule, modelRule },
+    policy: { cachePolicy, reportedUsage, promptInjection, features, accountRule, modelRule,
+      ...(platforms === undefined ? {} : { platforms }) },
     ignored,
     highlights: [],
   }
@@ -552,6 +605,7 @@ export function routeFromImportedPolicy(policy: RoutePolicy): RouteConfig {
     promptInjection: clone(policy.promptInjection),
     accountRule: clone(policy.accountRule),
     modelRule: clone(policy.modelRule),
+    ...(policy.platforms === undefined ? {} : { platforms: clone(policy.platforms) }),
   }
 }
 

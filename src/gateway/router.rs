@@ -90,6 +90,7 @@ pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
         base_state = base_state.with_account_manager(manager);
     }
 
+    let protocol_state = base_state.clone();
     let (v1_state, na_v1_state, cc_v1_state, ha_v1_state) = route_prompt_cache_states(base_state);
     let mut router = Router::new();
     for adapter in crate::platform::registry() {
@@ -161,8 +162,8 @@ pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
             .with_state(custom_state);
         router = router.nest("/dfcache", custom);
     }
-    router
-        .fallback(route_not_found)
+    let claude = router.fallback(route_not_found);
+    super::protocol_router::compose(claude, protocol_state)
         .layer(middleware::map_response(mark_non_retryable_client_errors))
         .layer(cors_layer())
         .layer(DefaultBodyLimit::max(MAX_MESSAGES_BODY_SIZE))

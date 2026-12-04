@@ -17,6 +17,15 @@ pub fn registered_adapter(platform: Platform) -> Option<&'static dyn PlatformAda
         .find(|adapter| adapter.platform() == platform)
 }
 
+pub(crate) fn downstream_protocol(
+    platform: Platform,
+) -> Option<&'static dyn super::ingress::DownstreamProtocol> {
+    match platform {
+        Platform::Gemini => Some(&super::gemini::GeminiIngress),
+        Platform::Claude => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

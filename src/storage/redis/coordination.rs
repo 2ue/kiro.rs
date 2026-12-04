@@ -1284,6 +1284,8 @@ fn account_capacity_key(platform: Platform, suffix: impl std::fmt::Display) -> S
     if platform == Platform::Claude {
         format!("account:{suffix}")
     } else {
+        let suffix = suffix.to_string();
+        let suffix = suffix.strip_prefix("global:").unwrap_or(&suffix);
         format!("account:platform:{}:{suffix}", platform.as_str())
     }
 }

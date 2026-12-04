@@ -1,0 +1,431 @@
+use super::{GeminiIngress, errors, ingress};
+use crate::common::contracts::ingress::IngressAction;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
+use serde_json::json;
+
+fn uri(value: &str) -> Uri {
+    value.parse().unwrap()
+}
+
+fn headers(items: &[(&'static str, &str)]) -> HeaderMap {
+    let mut result = HeaderMap::new();
+    for (name, value) in items {
+        result.insert(*name, HeaderValue::from_str(value).unwrap());
+    }
+    result
+}
+
+#[test]
+fn routes_keep_post_model_action_dynamic_and_cover_all_prefix_shapes() {
+    let ingress = GeminiIngress;
+    let routes = ingress.routes();
+    assert_eq!(routes.len(), 6);
+    assert!(
+        routes
+            .iter()
+            .filter(|route| route.method == Method::POST)
+            .all(|route| route.action.is_none())
+    );
+    for prefix in ["", "/cc", "/ha", "/na", "/dfcache/r1"] {
+        let path = format!("{prefix}/v1beta/models/gemini-2.5-flash:generateContent");
+        let endpoint = ingress
+            .resolve_endpoint(&Method::POST, &uri(&path))
+            .unwrap();
+        assert_eq!(endpoint.route_prefix, prefix);
+        assert_eq!(endpoint.version, ingress::GeminiVersion::V1Beta);
+        assert_eq!(endpoint.action, IngressAction::Generate);
+        assert_eq!(
+            endpoint.requested_model.as_deref(),
+            Some("gemini-2.5-flash")
+        );
+    }
+}
+
+#[test]
+fn dynamic_actions_and_stream_query_are_exact() {
+    let ingress = GeminiIngress;
+    let cases = [
+        ("generateContent", IngressAction::Generate, false),
+        ("streamGenerateContent", IngressAction::Generate, true),
+        ("countTokens", IngressAction::CountTokens, false),
+    ];
+    for (action, expected, stream) in cases {
+        let endpoint = ingress
+            .resolve_endpoint(
+                &Method::POST,
+                &uri(&format!("/v1/models/models%2Ffoo:{action}?alt=sse")),
+            )
+            .unwrap();
+        assert_eq!(endpoint.action, expected);
+        assert_eq!(endpoint.requested_model.as_deref(), Some("foo"));
+        assert_eq!(endpoint.stream, stream);
+        assert_eq!(endpoint.downstream_sse, stream);
+    }
+    let json_mode = ingress
+        .resolve_endpoint(
+            &Method::POST,
+            &uri("/v1/models/foo:streamGenerateContent?alt=json"),
+        )
+        .unwrap();
+    assert!(!json_mode.downstream_sse);
+}
+
+#[test]
+fn get_models_and_model_use_distinct_actions() {
+    let ingress = GeminiIngress;
+    let list = ingress
+        .resolve_endpoint(&Method::GET, &uri("/cc/v1beta/models?pageSize=10"))
+        .unwrap();
+    assert_eq!(list.action, IngressAction::ListModels);
+    assert!(list.requested_model.is_none());
+    let model = ingress
+        .resolve_endpoint(&Method::GET, &uri("/cc/v1beta/models/gemini-2.5-flash"))
+        .unwrap();
+    assert_eq!(model.action, IngressAction::GetModel);
+    assert_eq!(model.requested_model.as_deref(), Some("gemini-2.5-flash"));
+    for path in ["/v1beta/models", "/v1/models"] {
+        assert_eq!(
+            ingress
+                .resolve_endpoint(&Method::GET, &uri(path))
+                .unwrap()
+                .version
+                .as_str(),
+            path.trim_start_matches('/').split('/').next().unwrap()
+        );
+    }
+}
+
+#[test]
+fn path_errors_are_fixed_and_single_decode() {
+    let ingress = GeminiIngress;
+    for path in [
+        "/v1/models/foo:embedContent",
+        "/v1/models/foo",
+        "/v1/models/foo:GenerateContent",
+    ] {
+        assert_eq!(
+            ingress
+                .resolve_endpoint(&Method::POST, &uri(path))
+                .unwrap_err()
+                .status,
+            StatusCode::NOT_FOUND
+        );
+    }
+    for path in [
+        "/v1/models/:generateContent",
+        "/v1/models/models%2F:generateContent",
+        "/v1/models/%FF:generateContent",
+    ] {
+        assert_eq!(
+            ingress
+                .resolve_endpoint(&Method::POST, &uri(path))
+                .unwrap_err()
+                .status,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert_eq!(
+        ingress
+            .resolve_endpoint(
+                &Method::POST,
+                &uri("/v1/models/tunedModels%2Ffoo:generateContent")
+            )
+            .unwrap_err()
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    // The first decode yields a literal %2F; no second decode turns it into a slash.
+    let endpoint = ingress
+        .resolve_endpoint(
+            &Method::POST,
+            &uri("/v1/models/models%252Ffoo:generateContent"),
+        )
+        .unwrap();
+    assert_eq!(endpoint.requested_model.as_deref(), Some("models%2Ffoo"));
+}
+
+#[test]
+fn shared_model_claims_look_only_at_marker_presence() {
+    let ingress = GeminiIngress;
+    let mut marked = HeaderMap::new();
+    marked.insert("x-goog-api-key", HeaderValue::from_static(""));
+    assert!(ingress.claims_shared_models(&marked, &uri("/v1/models")));
+    assert!(ingress.claims_shared_models(&HeaderMap::new(), &uri("/v1/models?key=")));
+    assert!(!ingress.claims_shared_models(&HeaderMap::new(), &uri("/v1/models?Key=value")));
+    assert!(!ingress.claims_shared_models(
+        &headers(&[("authorization", "Bearer k")]),
+        &uri("/v1/models")
+    ));
+}
+
+#[test]
+fn key_priority_preserves_empty_high_priority_and_duplicate_query_first() {
+    let ingress = GeminiIngress;
+    let mut marked = HeaderMap::new();
+    marked.insert("x-goog-api-key", HeaderValue::from_static(""));
+    marked.insert("authorization", HeaderValue::from_static("Bearer bearer"));
+    assert_eq!(
+        ingress
+            .extract_downstream_key(&marked, &uri("/v1/models?key=query"))
+            .as_deref(),
+        Some("")
+    );
+    let mut bearer = HeaderMap::new();
+    bearer.insert("authorization", HeaderValue::from_static("Bearer bearer"));
+    assert_eq!(
+        ingress
+            .extract_downstream_key(&bearer, &uri("/v1/models?key=query"))
+            .as_deref(),
+        Some("bearer")
+    );
+    let empty = headers(&[("x-goog-api-key", "")]);
+    assert_eq!(
+        ingress
+            .extract_downstream_key(&empty, &uri("/v1/models?key=first&key=second"))
+            .as_deref(),
+        Some("")
+    );
+    assert_eq!(
+        ingress
+            .extract_downstream_key(&HeaderMap::new(), &uri("/v1/models?key=first&key=second"))
+            .as_deref(),
+        Some("first")
+    );
+    let non_bearer = headers(&[("authorization", "Basic abc")]);
+    assert_eq!(
+        ingress
+            .extract_downstream_key(&non_bearer, &uri("/v1/models?key=query"))
+            .as_deref(),
+        Some("query")
+    );
+}
+
+#[test]
+fn errors_have_google_shape_fixed_headers_and_no_internal_words() {
+    let error = crate::common::contracts::errors::PublicError {
+        status: StatusCode::TOO_MANY_REQUESTS,
+        error_type: "rate_limit".into(),
+        message: "Too many requests right now. Please try again shortly.".into(),
+        headers: vec![("retry-after", "3".into())],
+    };
+    let response = errors::render_error(&error, "req-g2");
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(response.headers()["x-error-id"], "req-g2");
+    assert_eq!(response.headers()["x-request-id"], "req-g2");
+    assert_eq!(response.headers()["x-should-retry"], "false");
+    assert_eq!(response.headers()["retry-after"], "3");
+    let body = errors::render_error_value(
+        StatusCode::NOT_FOUND,
+        "The requested model is not available on this endpoint.",
+        "r1",
+    );
+    assert_eq!(body["error"]["code"], 404);
+    assert_eq!(body["error"]["status"], "NOT_FOUND");
+    assert!(body.to_string().find("scheduler").is_none());
+    assert!(body.to_string().find("pool").is_none());
+    assert_eq!(
+        errors::render_stream_array_tail(&error, Some("r1"), true).as_ref()[0],
+        b','
+    );
+}
+
+#[test]
+fn renderer_uses_public_error_not_upstream_text() {
+    let value = errors::render_error_value(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "The request could not be completed. Please try again.",
+        "rid",
+    );
+    assert_eq!(
+        value["error"]["message"],
+        "The request could not be completed. Please try again. (error id: rid)"
+    );
+    assert_eq!(json!(value)["error"]["code"], 503);
+}
+
+#[test]
+fn malformed_percent_utf8_and_tuned_prefix_cannot_pass_as_valid_models() {
+    for path in [
+        "/v1/models/%:generateContent",
+        "/v1/models/%2:generateContent",
+        "/v1/models/%GG:generateContent",
+        "/v1/models/%C3%28:generateContent",
+        "/v1/models/%00:generateContent",
+        "/v1/models/%20:generateContent",
+    ] {
+        assert_eq!(
+            ingress::resolve_endpoint(&Method::POST, &uri(path))
+                .unwrap_err()
+                .status,
+            StatusCode::BAD_REQUEST,
+            "{path}"
+        );
+    }
+    for path in [
+        "/v1/models/tunedModels%2Fsecret:generateContent",
+        "/v1/models/models%2FtunedModels%2Fsecret:generateContent",
+        "/v1beta/tunedModels/secret:generateContent",
+    ] {
+        assert_eq!(
+            ingress::resolve_endpoint(&Method::POST, &uri(path))
+                .unwrap_err()
+                .status,
+            StatusCode::NOT_FOUND
+        );
+    }
+    let endpoint = ingress::resolve_endpoint(
+        &Method::POST,
+        &uri("/cc/v1beta/models/vendor%3Amodel:streamGenerateContent?key=secret&alt=sse"),
+    )
+    .unwrap();
+    assert_eq!(endpoint.requested_model.as_deref(), Some("vendor:model"));
+    assert_eq!(
+        endpoint.endpoint_label,
+        "/cc/v1beta/models/{model}:streamGenerateContent"
+    );
+    assert!(!endpoint.endpoint_label.contains("secret"));
+    assert!(!endpoint.endpoint_label.contains("vendor"));
+}
+
+#[test]
+fn exact_versions_prefixes_and_no_unrequested_endpoint_mounts() {
+    for path in [
+        "/v1beta2/models/foo:generateContent",
+        "/V1/models/foo:generateContent",
+        "/cc-extra/v1/models/foo:generateContent",
+        "/other/v1/models/foo:generateContent",
+        "/dfcache//v1/models/foo:generateContent",
+        "/dfcache/a/b/v1/models/foo:generateContent",
+        "/api/hello",
+        "/v1beta/files",
+        "/v1beta/cachedContents",
+    ] {
+        assert_eq!(
+            ingress::resolve_endpoint(&Method::POST, &uri(path))
+                .unwrap_err()
+                .status,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        ingress::resolve_endpoint(&Method::PUT, &uri("/v1beta/models/foo"))
+            .unwrap_err()
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    let endpoint = ingress::resolve_endpoint(
+        &Method::POST,
+        &uri("/v1/models/claude-sonnet:generateContent"),
+    )
+    .unwrap();
+    assert_eq!(endpoint.requested_model.as_deref(), Some("claude-sonnet"));
+    assert_eq!(endpoint.action, IngressAction::Generate);
+}
+
+#[test]
+fn invalid_and_empty_first_auth_value_never_fall_through() {
+    let mut invalid = HeaderMap::new();
+    invalid.insert("x-goog-api-key", HeaderValue::from_bytes(&[0xff]).unwrap());
+    invalid.insert(
+        "authorization",
+        HeaderValue::from_static("Bearer lower-key"),
+    );
+    assert!(ingress::claims_shared_models(&invalid, &uri("/v1/models")));
+    assert_eq!(
+        ingress::extract_downstream_key(&invalid, &uri("/v1/models?key=query")).as_deref(),
+        Some("")
+    );
+    for authorization in ["Bearer", "bearer ", "Bearer bad key"] {
+        let headers = headers(&[("authorization", authorization)]);
+        assert_eq!(
+            ingress::extract_downstream_key(&headers, &uri("/v1/models?key=query")).as_deref(),
+            Some("")
+        );
+    }
+    for query in [
+        "key=&key=lower",
+        "key=%FF&key=lower",
+        "key=%GG&key=lower",
+        "%6Bey=%FF&key=lower",
+    ] {
+        let uri = uri(&format!("/v1/models?{query}"));
+        assert!(ingress::claims_shared_models(&HeaderMap::new(), &uri));
+        assert_eq!(
+            ingress::extract_downstream_key(&HeaderMap::new(), &uri).as_deref(),
+            Some("")
+        );
+    }
+    assert_eq!(
+        ingress::extract_downstream_key(
+            &HeaderMap::new(),
+            &uri("/v1/models?%6Bey=one%2Btwo+three")
+        )
+        .as_deref(),
+        Some("one+two three")
+    );
+}
+
+#[tokio::test]
+async fn error_status_table_and_protocol_headers_are_authoritative() {
+    use crate::platform::errors::DownstreamErrorRenderer;
+    let renderer = errors::GeminiDownstreamErrorRenderer;
+    for (status, word) in [
+        (400, "INVALID_ARGUMENT"),
+        (401, "UNAUTHENTICATED"),
+        (403, "PERMISSION_DENIED"),
+        (404, "NOT_FOUND"),
+        (429, "RESOURCE_EXHAUSTED"),
+        (503, "UNAVAILABLE"),
+        (500, "INTERNAL"),
+    ] {
+        let error = crate::common::contracts::errors::PublicError {
+            status: StatusCode::from_u16(status).unwrap(),
+            error_type: "internal_tag_not_for_clients".into(),
+            message: "Public fixed text".into(),
+            headers: vec![
+                ("x-error-id", "wrong-id".into()),
+                ("x-should-retry", "true".into()),
+                ("x-internal-tag", "secret".into()),
+            ],
+        };
+        let response = renderer.render(&error, "request-fixed");
+        assert_eq!(response.status().as_u16(), status);
+        assert_eq!(response.headers()["request-id"], "request-fixed");
+        assert_eq!(response.headers()["x-request-id"], "request-fixed");
+        assert_eq!(response.headers()["x-error-id"], "request-fixed");
+        assert!(!response.headers().contains_key("x-internal-tag"));
+        assert_eq!(
+            response
+                .headers()
+                .get("x-should-retry")
+                .map(|v| v.to_str().unwrap()),
+            (status < 500).then_some("false")
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            body,
+            json!({"error":{"code":status,"message":"Public fixed text (error id: request-fixed)","status":word}})
+        );
+        let stream = renderer.render_stream_event(&error, Some("request-fixed"));
+        assert!(stream.starts_with(b"data: {"));
+        assert!(stream.ends_with(b"\n\n"));
+        assert!(
+            !stream
+                .windows(b"event:".len())
+                .any(|window| window == b"event:")
+        );
+    }
+    let builder = renderer
+        .sse_builder_with_id("request-fixed")
+        .body(())
+        .unwrap();
+    assert_eq!(builder.headers()["x-accel-buffering"], "no");
+    assert_eq!(builder.headers()["x-request-id"], "request-fixed");
+    assert_eq!(
+        errors::downstream_status(StatusCode::BAD_GATEWAY),
+        (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL")
+    );
+}

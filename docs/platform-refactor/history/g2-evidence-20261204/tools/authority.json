@@ -1,0 +1,16 @@
+{
+  "authority_commit": "b2f57c8033c704b3541b4f2a685fb2adda26c413",
+  "source_path": "docs/platform-refactor/history/g1-evidence-20261204/tools/g1_runtime.py",
+  "source_sha256": "9a92d8e84ed62ab39b70a0e818047098cac19610805523a5ef1ba03f6e0c209f",
+  "copied_sha256": "d787490ff7cc804383033e14ee6202f365a57bef152a5730c9fa8135ffe7df21",
+  "exact_prefix_replacements": {
+    "/tmp/platform-refactor-g1-": 1,
+    "claude_pool_g1_": 1,
+    "self.namespace = 'platform-refactor-g1-'": 1,
+    "self.admin = 'g1-admin-'": 1,
+    "self.key = 'g1-request-'": 1
+  },
+  "wrapper_source_path": "docs/platform-refactor/history/g1-evidence-20261204/tools/psql-owned",
+  "wrapper_source_sha256": "a2a91120116e02db6e99639d638835a7d92779101be453958e7463b007b650c4",
+  "wrapper_copied_sha256": "a9b5fb815a6ddbf836f8a00b14cbb5bc1a9b0fc69abb7b126f36b8206d3b2f02"
+}

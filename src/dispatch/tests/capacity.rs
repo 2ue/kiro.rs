@@ -817,6 +817,49 @@ fn deleting_an_account_drops_its_dispatch_counter_and_degraded_semaphores() {
 }
 
 #[tokio::test]
+async fn g2_capacity_signals_and_degraded_global_permits_are_partitioned() {
+    let Some((manager, postgres)) = test_account_manager().await else {
+        return;
+    };
+    let claude_signal = manager.capacity_signal(Platform::Claude);
+    let gemini_signal = manager.capacity_signal(Platform::Gemini);
+    assert!(!Arc::ptr_eq(&claude_signal, &gemini_signal));
+    let mut claude_pool = test_pool("http://127.0.0.1:9", false);
+    claude_pool.id = 92001;
+    claude_pool.max_concurrent_requests = 1;
+    let mut gemini_pool = claude_pool.clone();
+    gemini_pool.id += 1;
+    gemini_pool.platform = Platform::Gemini;
+    let config = AccountsConfig {
+        global_max_concurrent_requests: 1,
+        ..AccountsConfig::default()
+    };
+    let acquire = |pool: &Account| match manager.acquire_degraded_fallback_local_pool(pool, &config)
+    {
+        PoolAcquireResult::Acquired(lease) => lease,
+        PoolAcquireResult::Unavailable(error) => panic!("{error:?}"),
+    };
+    let claude_lease = acquire(&claude_pool);
+    let gemini_lease = acquire(&gemini_pool);
+    let claude_epoch = claude_signal.capacity_epoch();
+    let gemini_epoch = gemini_signal.capacity_epoch();
+    drop(gemini_lease);
+    assert!(gemini_signal.capacity_epoch() > gemini_epoch);
+    assert_eq!(claude_signal.capacity_epoch(), claude_epoch);
+    let gemini_lease = acquire(&gemini_pool);
+    let gemini_epoch = gemini_signal.capacity_epoch();
+    drop(claude_lease);
+    assert!(claude_signal.capacity_epoch() > claude_epoch);
+    assert_eq!(gemini_signal.capacity_epoch(), gemini_epoch);
+    let claude_epoch = claude_signal.capacity_epoch();
+    manager.notify_capacity_state_changed();
+    assert!(claude_signal.capacity_epoch() > claude_epoch);
+    assert!(gemini_signal.capacity_epoch() > gemini_epoch);
+    drop(gemini_lease);
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test]
 async fn platform_degraded_capacity_override_releases_permits_and_wakes_waiters() {
     let Some((manager, _postgres)) = test_account_manager().await else {
         return;

@@ -962,3 +962,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "capacity_platform_g2_tests.rs"]
+mod capacity_platform_g2_tests;

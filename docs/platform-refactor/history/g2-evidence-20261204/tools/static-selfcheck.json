@@ -1,0 +1,425 @@
+{
+  "status": "passed",
+  "count": 104,
+  "checks": [
+    {
+      "label": "required callable validate_run",
+      "status": "passed"
+    },
+    {
+      "label": "required callable Owned",
+      "status": "passed"
+    },
+    {
+      "label": "required callable gate",
+      "status": "passed"
+    },
+    {
+      "label": "required callable gemini",
+      "status": "passed"
+    },
+    {
+      "label": "required callable assert_preview",
+      "status": "passed"
+    },
+    {
+      "label": "required callable compact_summary",
+      "status": "passed"
+    },
+    {
+      "label": "required callable run",
+      "status": "passed"
+    },
+    {
+      "label": "required callable package_business_hash",
+      "status": "passed"
+    },
+    {
+      "label": "required callable scenario_import_gate",
+      "status": "passed"
+    },
+    {
+      "label": "required callable record_failure",
+      "status": "passed"
+    },
+    {
+      "label": "required assertion empty higher priority header",
+      "status": "passed"
+    },
+    {
+      "label": "required assertion invalid platform rule rejection is atomic",
+      "status": "passed"
+    },
+    {
+      "label": "required assertion Claude account cannot cover Gemini routes",
+      "status": "passed"
+    },
+    {
+      "label": "required assertion same platform Gemini account covers Gemini routes",
+      "status": "passed"
+    },
+    {
+      "label": "required assertion restart persists platform routes",
+      "status": "passed"
+    },
+    {
+      "label": "required assertion restart persists platform scenarios",
+      "status": "passed"
+    },
+    {
+      "label": "required assertion synthetic upstream requests remain zero",
+      "status": "passed"
+    },
+    {
+      "label": "required assertion default closed generation",
+      "status": "passed"
+    },
+    {
+      "label": "required assertion configuration import restores scenario route platforms",
+      "status": "passed"
+    },
+    {
+      "label": "required assertion allowed route denies custom",
+      "status": "passed"
+    },
+    {
+      "label": "required assertion invalid scenario import atomic ",
+      "status": "passed"
+    },
+    {
+      "label": "required assertion noncanonical scenario import canonical persistence",
+      "status": "passed"
+    },
+    {
+      "label": "required assertion disabled Claude preserves legacy rule coverage",
+      "status": "passed"
+    },
+    {
+      "label": "required assertion disabled Claude is uncovered by available platform map",
+      "status": "passed"
+    },
+    {
+      "label": "no build command in runner",
+      "status": "passed"
+    },
+    {
+      "label": "no inherited proxy in HTTP client",
+      "status": "passed"
+    },
+    {
+      "label": "loopback host fixed",
+      "status": "passed"
+    },
+    {
+      "label": "service proxy fixed local",
+      "status": "passed"
+    },
+    {
+      "label": "CGI proxy bypass removed",
+      "status": "passed"
+    },
+    {
+      "label": "committed lifecycle exact fixed substitutions",
+      "status": "passed"
+    },
+    {
+      "label": "valid inert frozen arguments pass validation only",
+      "status": "passed"
+    },
+    {
+      "label": "reject tampered sha25631",
+      "status": "passed"
+    },
+    {
+      "label": "reject tampered binary32",
+      "status": "passed"
+    },
+    {
+      "label": "reject tampered output33",
+      "status": "passed"
+    },
+    {
+      "label": "reject tampered output34",
+      "status": "passed"
+    },
+    {
+      "label": "reject tampered pg_user35",
+      "status": "passed"
+    },
+    {
+      "label": "reject changed frozen executable bytes",
+      "status": "passed"
+    },
+    {
+      "label": "reject lifecycle tampering",
+      "status": "passed"
+    },
+    {
+      "label": "reject psql wrapper tampering",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid scenario mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid scenario mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid scenario mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid scenario mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid scenario mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid scenario mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "valid import mock expected HTTP200",
+      "status": "passed"
+    },
+    {
+      "label": "valid import mock expected HTTP200",
+      "status": "passed"
+    },
+    {
+      "label": "valid import mock expected HTTP200",
+      "status": "passed"
+    },
+    {
+      "label": "valid import mock expected HTTP200",
+      "status": "passed"
+    },
+    {
+      "label": "valid import mock expected HTTP200",
+      "status": "passed"
+    },
+    {
+      "label": "valid import mock expected HTTP200",
+      "status": "passed"
+    },
+    {
+      "label": "whole gate pure mock completes",
+      "status": "passed"
+    },
+    {
+      "label": "all default prefixes covered",
+      "status": "passed"
+    },
+    {
+      "label": "Gemini auth matrix covered",
+      "status": "passed"
+    },
+    {
+      "label": "restart actually invoked in mock",
+      "status": "passed"
+    },
+    {
+      "label": "gate does not probe synthetic account",
+      "status": "passed"
+    },
+    {
+      "label": "invalid scenario dry and apply matrix covered",
+      "status": "passed"
+    },
+    {
+      "label": "disabled Claude account restored in mock",
+      "status": "passed"
+    },
+    {
+      "label": "fixed assertion failure label retained",
+      "status": "passed"
+    },
+    {
+      "label": "raw runtime exception detail absent",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "mutation cannot accept invalid scenario business writes",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid scenario mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid scenario mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid scenario mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid scenario mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid scenario mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid scenario mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "valid import mock expected HTTP200",
+      "status": "passed"
+    },
+    {
+      "label": "valid import mock expected HTTP200",
+      "status": "passed"
+    },
+    {
+      "label": "mutation cannot omit scenario canonical persistence",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "invalid rule mock expected HTTP400",
+      "status": "passed"
+    },
+    {
+      "label": "mutation cannot change legacy disabled Claude semantics",
+      "status": "passed"
+    },
+    {
+      "label": "summary excludes private literal 87",
+      "status": "passed"
+    },
+    {
+      "label": "summary excludes private literal 88",
+      "status": "passed"
+    },
+    {
+      "label": "summary excludes private literal 89",
+      "status": "passed"
+    },
+    {
+      "label": "summary excludes private literal 90",
+      "status": "passed"
+    },
+    {
+      "label": "summary excludes private literal 91",
+      "status": "passed"
+    },
+    {
+      "label": "summary excludes private literal 92",
+      "status": "passed"
+    },
+    {
+      "label": "cleanup count six",
+      "status": "passed"
+    },
+    {
+      "label": "cleanup emits all six checks False",
+      "status": "passed"
+    },
+    {
+      "label": "cleanup removes raw even after storage failure False",
+      "status": "passed"
+    },
+    {
+      "label": "cleanup owns database list False",
+      "status": "passed"
+    },
+    {
+      "label": "cleanup owns Redis namespace False",
+      "status": "passed"
+    },
+    {
+      "label": "cleanup reflects storage result False",
+      "status": "passed"
+    },
+    {
+      "label": "cleanup emits all six checks True",
+      "status": "passed"
+    },
+    {
+      "label": "cleanup removes raw even after storage failure True",
+      "status": "passed"
+    },
+    {
+      "label": "cleanup owns database list True",
+      "status": "passed"
+    },
+    {
+      "label": "cleanup owns Redis namespace True",
+      "status": "passed"
+    },
+    {
+      "label": "cleanup reflects storage result True",
+      "status": "passed"
+    }
+  ],
+  "mock_gate_count": 62,
+  "mock_gemini_count": 70,
+  "dynamic_executed": false
+}

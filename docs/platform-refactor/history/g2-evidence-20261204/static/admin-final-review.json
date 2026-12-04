@@ -1,0 +1,45 @@
+{
+  "mode": "read_only_admin_final_review",
+  "head": "b2f57c8033c704b3541b4f2a685fb2adda26c413",
+  "dynamic_executed": false,
+  "worktree_source_edits_by_this_agent": false,
+  "findings": [
+    "F1 config package scenario model rule validation bypass",
+    "F2 disabled Claude account preview compatibility change"
+  ],
+  "sources": [
+    {
+      "path": "src/admin/management.rs",
+      "sha256": "bb226efa8ec3283ce31d13752dc05791ff934d927d7594a8dc434e9109f7adaf"
+    },
+    {
+      "path": "src/admin/route_scenarios.rs",
+      "sha256": "4447aa1b621a7428aa6cf72a7073b09d540aad4f819e5c82d432710593acd7dd"
+    },
+    {
+      "path": "src/admin/config_transfer.rs",
+      "sha256": "ffe24984be3f3bdea0626568014cb015cdf9ff125956b7598af7cacede2b9164"
+    },
+    {
+      "path": "src/config/routes.rs",
+      "sha256": "4dc043adeadf37b3f5e0927ed3a435bda67a235ac423993f39be4debd07bd452"
+    },
+    {
+      "path": "src/config/legacy.rs",
+      "sha256": "654b88016bd1ba067def4844d824a3a50ef9288f02d71fe2e706637f4c12fc77"
+    },
+    {
+      "path": "src/models/catalog.rs",
+      "sha256": "094fcdafea509fa5a8f587695de2f3d8f821f94fb00da83f3875e1380acd9340"
+    },
+    {
+      "path": "src/storage/postgres/config.rs",
+      "sha256": "db87c001995347bbdd75c1c1d99e14800a507a1f8456ee2e618e409cf6f617f1"
+    },
+    {
+      "path": "src/admin/service.rs",
+      "sha256": "490b18d31e6828c24cf106d0290fbb40e4dec2925b817cc7b570ed9d23425474"
+    }
+  ],
+  "report_sha256": "c81d0e166995b4ab57bf931f12a717946f313a20b9bd19f70ebefa2cde7a35e3"
+}
