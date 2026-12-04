@@ -2,6 +2,8 @@
 
 ## Done
 
+- [额度恢复展示修正](topics/credential-classification.md#额度恢复展示修正2026-12-04)：2026-12-04 main 完成有效新额度快照清除当前耗尽标识，保留原禁用与调度；Rust 管理模块 170 项、前端 110 项及生产构建通过，子代理已发布 main `v0.0.283`；完整 CI 与双架构镜像发布成功，GHCR latest 一致，未部署生产。
+
 - [库存快捷推送与推送进度](topics/inventory-quick-push.md)：2026-12-02 main、forced-main 完成默认 200、数量与参数记忆、快捷入口先加载并确认、弹窗可改数量、逐账号进度、默认串行与可选按代理并发。前端构建、107 项测试、mock 浏览器和定向 Rust 调度测试通过；完整 Cargo 验证受磁盘门槛阻塞，未提交/推送。
 
 - [外部池账号展示与独立配置](topics/external-pool-account-browser.md)：2026-12-02 在 main、forced-main 完成本地实现；独立策略页、卡片/列表、组合筛选、九种排序和批量操作，两分支构建、103 项前端测试、mock 浏览器验证通过，未提交/推送。
@@ -40,6 +42,9 @@
 - [账号批量操作与库存进度](topics/credential-bulk-actions.md)：批量启用/禁用、启用账号可直接删除和移库、库存导入与移库逐项进度，随 main `v0.0.272`、forced-main `forced-v0.0.279` 发布。[验证证据](../../../../feature/evidence/credential-bulk-actions-20261130/README.md)。
 
 ## In Progress
+
+- [三分支模型目录治理](topics/model-catalog-governance.md)：2026-12-04 main 基线已实施 canonical/wire 分离、精确历史查询、订阅元数据与指定账号、TSV/JSON、listed 与官方独立价格视图；定向 Rust、真实 PG、UI 和 mock 浏览器已通过。三分支同步及真实号池成功调用尚未完成；[验证证据](../../../../feature/evidence/model-identity-governance-20261204/README.md)。
+  - [转换、请求与过滤验收合同](topics/model-identity-validation-contract.md) 已加入具体调用点和正反例；现有相关 UI 回归 24/24。全量 Free 账号筛选仅 73 条取得上游结果，162 条因测试服务被终端安全禁止而待检查，不计失效。
 
 - [弹窗、抽屉与二次确认层级](topics/modal-layer-ordering.md)：共用层叠容器已实现，UI 构建、91 项前端测试与嵌套弹窗命中验证通过；准备 main、claude-main、forced-main 三条发布线。
 

@@ -4000,6 +4000,7 @@ enum HandlerEventStreamFault {
     /// Every attempt: an empty assistantResponseEvent with messageStatus=COMPLETED plus usage.
     CompletedWithoutContentEveryAttempt,
     ZeroOutputRefusal,
+    SelectedModelRefusalThenPending,
     ModelAccessRestrictedThenNormal,
     PartialOutputRefusal,
     /// Several blank assistant frames, then real text and COMPLETED. Must not count as empty.
@@ -4500,6 +4501,28 @@ async fn handler_eventstream_fault_upstream(
                 ))
             }
         }
+        HandlerEventStreamFault::SelectedModelRefusalThenPending => {
+            let mut body = eventstream_test_frame(
+                "metadataEvent",
+                json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER","explanation":"The selected model cannot continue this conversation. Please select a different model."}}}),
+            );
+            body.extend(eventstream_test_frame("assistantResponseEvent", json!({"content":"must-not-appear-after-policy-block", "messageStatus":"COMPLETED"})));
+            if matches!(
+                state.fault,
+                HandlerEventStreamFault::SelectedModelRefusalThenPending
+            ) {
+                Response::builder()
+                    .status(StatusCode::OK)
+                    .header("content-type", "application/vnd.amazon.eventstream")
+                    .body(Body::from_stream(
+                        stream::iter(vec![Ok::<_, std::io::Error>(Bytes::from(body))])
+                            .chain(stream::pending()),
+                    ))
+                    .unwrap()
+            } else {
+                handler_eventstream_bytes_response(body)
+            }
+        }
         HandlerEventStreamFault::ZeroOutputRefusal
         | HandlerEventStreamFault::PartialOutputRefusal => {
             let mut body = Vec::new();
@@ -4917,6 +4940,24 @@ fn handler_eventstream_fault_router_with_manager(
     configure: impl FnOnce(&mut Config),
     external_pool_manager: Option<Arc<ExternalPoolManager>>,
 ) -> (Router, Arc<UsageRecorder>, Arc<MultiTokenManager>) {
+    handler_eventstream_fault_router_with_store(
+        base_url,
+        credential_count,
+        credential_retry_max_attempts,
+        configure,
+        external_pool_manager,
+        None,
+    )
+}
+
+fn handler_eventstream_fault_router_with_store(
+    base_url: &str,
+    credential_count: u64,
+    credential_retry_max_attempts: u32,
+    configure: impl FnOnce(&mut Config),
+    external_pool_manager: Option<Arc<ExternalPoolManager>>,
+    store: Option<Arc<PostgresStore>>,
+) -> (Router, Arc<UsageRecorder>, Arc<MultiTokenManager>) {
     assert!(credential_count > 0);
     let mut config = Config::default();
     config.empty_response_policy = crate::model::empty_response::legacy_empty_response_policy();
@@ -4951,8 +4992,15 @@ fn handler_eventstream_fault_router_with_manager(
         })
         .collect();
     let manager = Arc::new(
-        MultiTokenManager::new(config.clone(), credentials, None, None, false)
-            .expect("build EventStream fault token manager"),
+        MultiTokenManager::new_with_postgres_store(
+            config.clone(),
+            credentials,
+            None,
+            None,
+            false,
+            store,
+        )
+        .expect("build EventStream fault token manager"),
     );
     let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
     endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
@@ -9101,6 +9149,7 @@ fn runtime_config_for_payload_guard(
     max_bytes: usize,
 ) -> RequestRuntimeConfig {
     RequestRuntimeConfig {
+        subscription_model_lists: Default::default(),
         empty_response_policy: Default::default(),
         extract_thinking: true,
         force_hide_thinking: false,
@@ -19911,6 +19960,177 @@ fn refusal_delivery_billing_end_to_end_stream_and_non_stream() {
             }
         }
     });
+}
+
+#[test]
+fn screening_upstream_independent_options_stop_retries_and_persist_conversation_holds() {
+    // Persistence bridges wait on pool I/O. Match production's multithread
+    // runtime so the caller cannot starve that same pool's reactor.
+    std::thread::Builder::new().name("screening-independent-actions".into()).stack_size(8*1024*1024).spawn(|| {
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_stack_size(8*1024*1024).enable_all().build().unwrap();
+    runtime.block_on(async {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        for stream in [false, true] {
+            for (disable, filter, cyber) in [
+                (true, true, true),
+                (true, false, false),
+                (false, true, false),
+                (false, false, true),
+            ] {
+                let mut cfg = Config::default();
+                cfg.postgres.url = Some(url.clone());
+                cfg.postgres.max_connections = 4;
+                let store = Arc::new(PostgresStore::connect_test(&cfg).await.unwrap());
+                let fault = HandlerEventStreamFault::SelectedModelRefusalThenPending;
+                let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                    &upstream.base_url,
+                    3,
+                    3,
+                    |config| {
+                        config.request_screening.session_protection =
+                            crate::model::request_screening::SessionProtectionConfig {
+                                enabled: true,
+                                disable_selected_model_account: disable,
+                                block_content_filtered_session: filter,
+                                block_cyber_session: cyber,
+                                ..Default::default()
+                            };
+                        // Even a return-empty fallback must not hide policy refusal.
+                        let mut empty = EmptyResponseRule::retry(0);
+                        empty.action = EmptyResponseAction::ReturnEmpty;
+                        config
+                            .empty_response_policy
+                            .scenarios
+                            .insert(EmptyResponseScenario::NoFrames, empty);
+                    },
+                    None,
+                    Some(store.clone()),
+                );
+                store
+                    .save_credentials(&manager.export_credentials())
+                    .await
+                    .unwrap();
+                let flush_worker = manager.spawn_stats_flush_worker();
+                let session = "0b4445e1-f5be-49e1-87ce-62bbc28ad705";
+                let mut request =
+                    handler_eventstream_fault_request_for_path("/cc/v1/messages", stream);
+                request
+                    .headers_mut()
+                    .insert("x-kiro-session-id", session.parse().unwrap());
+                let started = Instant::now();
+                let response =
+                    tokio::time::timeout(Duration::from_secs(5), app.clone().oneshot(request))
+                        .await
+                        .unwrap()
+                        .unwrap();
+                assert_eq!(
+                    response.status(),
+                    StatusCode::FORBIDDEN,
+                    "stream={stream} disable={disable} filter={filter} cyber={cyber}"
+                );
+                let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap();
+                assert!(
+                    !String::from_utf8_lossy(&body).contains("must-not-appear-after-policy-block")
+                );
+                assert!(
+                    started.elapsed() < Duration::from_secs(1),
+                    "stream={stream}: refusal must terminate before idle timeout/EOF"
+                );
+                assert_eq!(upstream.hits(), 1, "must not rotate to other credentials");
+                let incidents = crate::storage::screening::list(store.pool(), 50, None)
+                    .await
+                    .unwrap();
+                assert_eq!(incidents.len(), 1);
+                let incident = &incidents[0];
+                assert_eq!(incident["sessionBlocked"], filter || cyber);
+                assert_eq!(incident["data"]["accountDisableRequested"], disable);
+                assert_eq!(
+                    incident["data"]["upstreamRefusal"]["stopDetails"]["refusal"]["category"],
+                    "CYBER"
+                );
+                let credential = incident["credentialId"].as_u64().unwrap();
+                let credentials = manager.export_credentials();
+                assert_eq!(
+                    credentials
+                        .iter()
+                        .find(|c| c.id == Some(credential))
+                        .unwrap()
+                        .disabled,
+                    disable
+                );
+                assert_eq!(
+                    credentials
+                        .iter()
+                        .find(|c| c.id == Some(credential))
+                        .unwrap()
+                        .tags
+                        .iter()
+                        .any(|t| t == "上游selected-model拒答"),
+                    disable
+                );
+                assert_eq!(
+                    credentials.iter().filter(|c| c.disabled).count(),
+                    usize::from(disable)
+                );
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let persisted = store.load_credentials().await.unwrap();
+                        let account = persisted.iter().find(|c| c.id == Some(credential)).unwrap();
+                        if account.disabled == disable
+                            && account.tags.iter().any(|t| t == "上游selected-model拒答") == disable
+                        {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .expect("account disable and tag must persist in the isolated database");
+                let detail = crate::storage::screening::detail(
+                    store.pool(),
+                    incident["id"].as_str().unwrap(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                assert!(
+                    detail["rawBody"]
+                        .as_str()
+                        .unwrap()
+                        .contains("exercise the EventStream fixture")
+                );
+                if filter || cyber {
+                    // Follow-up has a harmless body but the same explicit session identity.
+                    let mut followup = multimodal_handler_request("/cc/v1/messages", json!({"model":"claude-sonnet-4-20250514","max_tokens":64,"messages":[{"role":"user","content":"hello"}]}).to_string());
+                    followup
+                        .headers_mut()
+                        .insert("x-kiro-session-id", session.parse().unwrap());
+                    let response = app.oneshot(followup).await.unwrap();
+                    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+                    assert_eq!(
+                        upstream.hits(),
+                        1,
+                        "held conversation must not reach upstream again"
+                    );
+                }
+                let _ = recorder;
+                let flush = flush_worker.shutdown(Duration::from_secs(5)).await;
+                assert!(
+                    flush.flushed && !flush.timed_out,
+                    "runtime mutation persistence worker must drain: {flush:?} stream={stream} disable={disable}"
+                );
+                drop(manager);
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                store.drop_test_schema().await.unwrap();
+            }
+        }
+    });
+    }).unwrap().join().unwrap();
 }
 
 #[test]

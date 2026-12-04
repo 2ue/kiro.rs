@@ -739,6 +739,7 @@ impl UsageRecord {
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RequestRejectionUsageContext {
+    pub conversation_id: Option<String>,
     pub model: Option<String>,
     pub stream: Option<bool>,
     pub requested_max_tokens: Option<i32>,
@@ -757,6 +758,12 @@ impl RequestRejectionUsageContext {
             .map(|forced| forced.display_model.as_str())
             .unwrap_or(&payload.model);
         Self {
+            conversation_id: super::session_protection::explicit_session_id(
+                &http::HeaderMap::new(),
+                &serde_json::to_vec(payload).unwrap_or_default(),
+            )
+            .ok()
+            .flatten(),
             model: non_empty_string(model),
             stream: Some(payload.stream),
             requested_max_tokens: (payload.max_tokens > 0).then_some(payload.max_tokens),
@@ -774,7 +781,8 @@ impl RequestRejectionUsageContext {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.model.is_none()
+        self.conversation_id.is_none()
+            && self.model.is_none()
             && self.stream.is_none()
             && self.requested_max_tokens.is_none()
             && self.upstream_model.is_none()
@@ -855,7 +863,7 @@ pub(crate) fn sampled_request_rejection_usage_record_with_metadata_and_context(
         upstream_response_model: None,
         model_resolution_source: request_context.model_resolution_source,
         model_resolution_note: request_context.model_resolution_note,
-        conversation_id: None,
+        conversation_id: request_context.conversation_id,
         request_api_key_id,
         credential_id: None,
         credential_label: None,
@@ -2976,6 +2984,13 @@ impl UsageRecorder {
             return UsageRecordOutcome::RejectedShuttingDown;
         }
         let mut record = normalize_error_diagnostics(record);
+        record.model = crate::model::model_identity::canonical_model_id(&record.model);
+        record.upstream_model = record
+            .upstream_model
+            .map(|model| crate::model::model_identity::canonical_model_id(&model));
+        record.external_outbound_model = record
+            .external_outbound_model
+            .map(|model| crate::model::model_identity::canonical_model_id(&model));
         record.settle_key_credits();
         crate::diagnostics::capture::record("request_summary", Some(&record.id), || {
             serde_json::to_value(&record).unwrap_or(Value::Null)
@@ -4689,9 +4704,14 @@ fn record_matches(record: &UsageRecord, query: &UsageRecordQuery) -> bool {
         }
     }
     if let Some(model) = &query.model {
-        if &record.model != model
-            && record.upstream_model.as_ref() != Some(model)
-            && record.external_outbound_model.as_ref() != Some(model)
+        if ![
+            Some(record.model.as_str()),
+            record.upstream_model.as_deref(),
+            record.external_outbound_model.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|value| crate::model::model_identity::exact_model_identity_matches(value, model))
         {
             return false;
         }

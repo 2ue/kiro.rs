@@ -980,6 +980,9 @@ impl AdminService {
         Ok(())
     }
 
+    pub(super) fn screening_store(&self) -> Arc<PostgresStore> {
+        self.postgres_store.clone()
+    }
     pub fn new(dependencies: AdminServiceDependencies) -> Self {
         let AdminServiceDependencies {
             token_manager,
@@ -6185,27 +6188,13 @@ impl AdminService {
 
     /// 获取模型价格同步状态。
     pub fn get_model_pricing(&self) -> PricingStatus {
-        let capability_models = self
-            .model_capabilities
-            .status()
-            .models
-            .into_iter()
-            .map(|item| item.model);
-        self.pricing_catalog.status_for_models(capability_models)
+        self.pricing_catalog.status()
     }
 
     /// 手动同步模型价格。失败不影响调度，只体现在返回状态的 last_error。
     pub async fn sync_model_pricing(&self) -> PricingStatus {
         let _pricing_guard = self.pricing_catalog.mutation_guard().await;
-        let capability_models = self
-            .model_capabilities
-            .status()
-            .models
-            .into_iter()
-            .map(|item| item.model)
-            .collect::<Vec<_>>();
-        self.pricing_catalog.sync().await;
-        let mut status = self.pricing_catalog.status_for_models(capability_models);
+        let mut status = self.pricing_catalog.sync().await;
         if let Err(err) = self.postgres_store.save_pricing_status(&status).await {
             tracing::warn!("保存手动同步后的模型价格到 PgSQL 失败: {}", err);
             if status.last_error.is_none() {
@@ -6223,7 +6212,36 @@ impl AdminService {
         status
     }
 
-    /// 获取 Kiro 模型能力同步状态。
+    /// 仅调整目录的可发现性，保留调度与计价权限。
+    pub async fn set_model_listed(
+        &self,
+        model: &str,
+        listed: bool,
+    ) -> Result<ModelCapabilitiesStatus, AdminServiceError> {
+        let model = normalize_model_id(model);
+        let status = self.model_capabilities.status();
+        let item = status
+            .models
+            .iter()
+            .find(|item| item.model == model)
+            .ok_or_else(|| AdminServiceError::InvalidCredential("型号不在目录中".to_string()))?;
+        self.postgres_store
+            .set_model_listed(item, listed)
+            .await
+            .map_err(|error| {
+                AdminServiceError::InternalError(format!("保存展示开关失败: {error}"))
+            })?;
+        self.audit(
+            "set_model_listed",
+            "model_capability",
+            Some(model.clone()),
+            true,
+            None,
+            json!({"listed":listed}),
+        );
+        Ok(self.model_capabilities.set_listed(&model, listed))
+    }
+
     pub fn get_model_capabilities(&self) -> ModelCapabilitiesStatus {
         self.model_capabilities.status()
     }
@@ -6552,6 +6570,20 @@ impl AdminService {
                 let (credential_count, tier_limited_count) =
                     counts.get(tier.as_str()).copied().unwrap_or_default();
                 SubscriptionModelListItem {
+                    metadata: list.map(|list| list.metadata.clone()).unwrap_or_default(),
+                    credentials: snapshot
+                        .entries
+                        .iter()
+                        .filter(|entry| {
+                            crate::model::model_support::subscription_tier_key(
+                                entry.subscription_title.as_deref(),
+                            ) == tier
+                        })
+                        .map(|entry| crate::admin::types::SubscriptionModelCredential {
+                            id: entry.id,
+                            disabled: entry.disabled,
+                        })
+                        .collect(),
                     label: subscription_label(&tier).to_string(),
                     models: list.map(|list| list.models.clone()).unwrap_or_default(),
                     source: list.map(|list| list.source.clone()),
@@ -6590,8 +6622,50 @@ impl AdminService {
         let models = normalize_supported_models(req.models);
         let removed = models.is_empty();
         let count = models.len();
+        let mut metadata: std::collections::BTreeMap<
+            String,
+            crate::model::config::SubscriptionModelMetadata,
+        > = self
+            .token_manager
+            .runtime_config()
+            .subscription_model_lists
+            .get(&tier)
+            .map(|list| {
+                list.metadata
+                    .iter()
+                    .filter(|(model, _)| models.contains(model))
+                    .map(|(model, data)| (model.clone(), data.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (model, update) in req.metadata {
+            let model = normalize_model_id(&model);
+            if !models.contains(&model) {
+                continue;
+            }
+            if update.rate_multiplier.as_ref().is_some_and(|rate| {
+                rate.parse::<f64>()
+                    .map_or(true, |rate| !rate.is_finite() || rate < 0.0)
+            }) || update.max_input_tokens.is_some_and(|tokens| tokens <= 0)
+            {
+                return Err(AdminServiceError::InvalidCredential(format!(
+                    "{model} 的倍率或窗口无效"
+                )));
+            }
+            let existing = metadata.entry(model).or_default();
+            if update.rate_multiplier.is_some() {
+                existing.rate_multiplier = update.rate_multiplier;
+            }
+            if update.max_input_tokens.is_some() {
+                existing.max_input_tokens = update.max_input_tokens;
+            }
+            if update.rate_unit.is_some() {
+                existing.rate_unit = update.rate_unit;
+            }
+        }
         let list = crate::model::config::SubscriptionModelList {
             models,
+            metadata,
             source: "manual".to_string(),
             updated_at: Some(Utc::now().to_rfc3339()),
             source_credential_id: None,
@@ -6661,9 +6735,25 @@ impl AdminService {
                     ))
                 })?,
         };
-        let models = self
-            .discover_credential_supported_model_variants(credential_id)
-            .await?;
+        let discovered = self
+            .kiro_provider
+            .list_available_models_for_credential(credential_id)
+            .await
+            .map_err(|error| {
+                AdminServiceError::InvalidCredential(format!(
+                    "同步账号 #{credential_id} 支持模型失败: {error}"
+                ))
+            })?;
+        let metadata = discovered
+            .iter()
+            .map(|model| {
+                (
+                    normalize_model_id(&model.model_id),
+                    crate::model::config::SubscriptionModelMetadata::from_kiro(model),
+                )
+            })
+            .collect();
+        let models = normalize_supported_models(discovered.into_iter().map(|model| model.model_id));
         if models.is_empty() {
             return Err(AdminServiceError::InvalidCredential(format!(
                 "账号 #{credential_id} 返回空模型列表，未保存"
@@ -6675,6 +6765,7 @@ impl AdminService {
             source: "manual".to_string(),
             updated_at: Some(Utc::now().to_rfc3339()),
             source_credential_id: Some(credential_id),
+            metadata,
         };
         let key = tier.clone();
         self.token_manager
@@ -8792,6 +8883,8 @@ fn manual_model_item_from_request(
         ));
     }
     Ok(ModelCapabilityItem {
+        listed: true,
+        wire_model_id: None,
         model,
         display_name,
         description: req
@@ -11947,7 +12040,42 @@ fn has_account_error_disable_reason(credential: &CredentialStatusItem) -> bool {
         .is_some_and(|reason| ACCOUNT_ERROR_DISABLE_REASONS.contains(&reason))
 }
 
-/// 额度用尽：被 QuotaExceeded 自动禁用，或最近一次账号额度快照显示已用尽。
+/// 只用于当前健康展示，不清除历史禁用原因或恢复调度。
+pub(super) fn credential_quota_recovered(credential: &CredentialStatusItem) -> bool {
+    if credential.disabled_reason.as_deref() != Some("QuotaExceeded") {
+        return false;
+    }
+    let Some(info) = credential.account_info.as_ref() else {
+        return false;
+    };
+    let Ok(checked_at) = DateTime::parse_from_rfc3339(&info.checked_at) else {
+        return false;
+    };
+    // 耗尽禁用在 last_used_at 留下发生时间，缓存中的旧余额不能覆盖新耗尽。
+    if let Some(last_used_at) = credential.last_used_at.as_deref() {
+        let Ok(disabled_at) = DateTime::parse_from_rfc3339(last_used_at) else {
+            return false;
+        };
+        if checked_at <= disabled_at {
+            return false;
+        }
+    }
+
+    let valid_limits = info.usage_limit.is_finite()
+        && info.usage_limit >= 0.0
+        && info.credit_limit.is_finite()
+        && info.credit_limit >= 0.0;
+    let usage_available = info.current_usage.is_finite()
+        && info.current_usage >= 0.0
+        && info.current_usage < info.usage_limit;
+    let credits_available = info.credit_remaining.is_finite() && info.credit_remaining > 0.0;
+    valid_limits
+        && (info.usage_limit > 0.0 || info.credit_limit > 0.0)
+        && (info.usage_limit == 0.0 || usage_available)
+        && (info.credit_limit == 0.0 || credits_available)
+}
+
+/// 额度用尽：最近额度快照显示已用尽，或尚无后续恢复证据的 QuotaExceeded。
 ///
 /// An explicit account-error disable reason wins over the quota snapshot: a free account that
 /// ran past its limit and was later suspended upstream is an account error, not quota exhausted.
@@ -11955,7 +12083,9 @@ fn is_quota_exhausted(credential: &CredentialStatusItem) -> bool {
     if has_account_error_disable_reason(credential) {
         return false;
     }
-    if credential.disabled_reason.as_deref() == Some("QuotaExceeded") {
+    if credential.disabled_reason.as_deref() == Some("QuotaExceeded")
+        && !credential_quota_recovered(credential)
+    {
         return true;
     }
 
@@ -12013,6 +12143,7 @@ fn credential_health_status(credential: &CredentialStatusItem) -> &'static str {
     } else if is_quota_exhausted(credential) {
         "quota_exhausted"
     } else if credential.disabled
+        && !credential_quota_recovered(credential)
         && credential
             .disabled_reason
             .as_deref()

@@ -170,6 +170,8 @@ pub(super) enum DisabledReason {
     AccountLocked,
     /// 完整成功目录确认账号已无 Claude 模型。
     NoClaudeModels,
+    /// Operator policy: a selected-model conversation refusal quarantines this account.
+    SelectedModelRefusal,
 }
 
 impl DisabledReason {
@@ -185,6 +187,7 @@ impl DisabledReason {
             DisabledReason::AccountSuspended => "AccountSuspended",
             DisabledReason::AccountLocked => "AccountLocked",
             DisabledReason::NoClaudeModels => "NoClaudeModels",
+            DisabledReason::SelectedModelRefusal => "SelectedModelRefusal",
         }
     }
 
@@ -200,6 +203,7 @@ impl DisabledReason {
             "AccountSuspended" => Some(DisabledReason::AccountSuspended),
             "AccountLocked" => Some(DisabledReason::AccountLocked),
             "NoClaudeModels" => Some(DisabledReason::NoClaudeModels),
+            "SelectedModelRefusal" => Some(DisabledReason::SelectedModelRefusal),
             _ => None,
         }
     }
@@ -216,16 +220,18 @@ impl DisabledReason {
             DisabledReason::AccountSuspended => "账号暂停/封禁",
             DisabledReason::AccountLocked => "账号锁定",
             DisabledReason::NoClaudeModels => "无可用 Claude 模型",
+            DisabledReason::SelectedModelRefusal => "selected-model拒答，按策略禁用",
         }
     }
 }
 
-/// 上游明确返回的账号风控/暂停状态。
+/// 上游账号状态，以及由明确拒答信号触发的运营隔离策略。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CredentialRiskControlReason {
     TemporarilySuspended,
     AccountSuspended,
     AccountLocked,
+    SelectedModelRefusal,
 }
 
 impl CredentialRiskControlReason {
@@ -236,6 +242,9 @@ impl CredentialRiskControlReason {
             }
             CredentialRiskControlReason::AccountSuspended => DisabledReason::AccountSuspended,
             CredentialRiskControlReason::AccountLocked => DisabledReason::AccountLocked,
+            CredentialRiskControlReason::SelectedModelRefusal => {
+                DisabledReason::SelectedModelRefusal
+            }
         }
     }
 
@@ -248,6 +257,9 @@ impl CredentialRiskControlReason {
             CredentialRiskControlReason::TemporarilySuspended => "临时风控/暂停",
             CredentialRiskControlReason::AccountSuspended => "账号暂停/封禁",
             CredentialRiskControlReason::AccountLocked => "账号锁定",
+            CredentialRiskControlReason::SelectedModelRefusal => {
+                "selected-model拒答（运营策略禁用）"
+            }
         }
     }
 }

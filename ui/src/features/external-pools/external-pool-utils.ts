@@ -1,3 +1,4 @@
+import { canonicalModelId, parseModelIds } from '../../lib/model-identity.ts'
 import type { ExternalPool, ExternalPoolModelMappingRule, ExternalPoolsConfig, CreateExternalPoolRequest, ExternalPoolStreamResponseMode, ExternalPoolStreamRetryMode } from '@/types/api'
 
 export const splitRules = (value: string) => value.split('\n').map((item) => item.trim()).filter(Boolean)
@@ -43,17 +44,7 @@ export const joinStatusCodeList = (value: number[] = []) => value
   .join(', ')
 
 export const parseSupportedModelsText = (value: string): string[] => {
-  const seen = new Set<string>()
-  const models: string[] = []
-  for (const item of value.split(/[\s,，;；]+/)) {
-    const model = item.trim()
-    if (!model) continue
-    const key = model.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    models.push(model)
-  }
-  return models
+  return parseModelIds(value)
 }
 
 export const DEFAULT_POOL_MODEL_MAPPING_MODE: NonNullable<CreateExternalPoolRequest['modelMappingMode']> = 'processed_mapping'
@@ -67,8 +58,8 @@ export const parseModelMappingRules = (value: string): ExternalPoolModelMappingR
   .map((line) => line.split(/\s*(?:->|=>|→|=)\s*/, 2))
   .map(([source, target]) => ({
     enabled: true,
-    source: source?.trim() || '',
-    target: target?.trim() || '',
+    source: canonicalModelId(source || ''),
+    target: canonicalModelId(target || ''),
     kind: 'alias' as const,
   }))
   .filter((rule) => rule.source && rule.target)
@@ -88,41 +79,37 @@ export type ExternalPoolModelMappingPreset = {
 export const DIRECT_MODEL_MAPPING_PRESETS: ExternalPoolModelMappingPreset[] = [
   { label: 'Sonnet 4 完整ID→4', source: 'claude-sonnet-4-20250514', target: 'claude-sonnet-4', tone: 'blue' },
   { label: 'Sonnet 4 原样', source: 'claude-sonnet-4', target: 'claude-sonnet-4', tone: 'blue' },
-  { label: 'Sonnet 4.5 完整ID→4.5', source: 'claude-sonnet-4-5-20250929', target: 'claude-sonnet-4.5', tone: 'blue' },
-  { label: 'Sonnet 4.5→4.5', source: 'claude-sonnet-4-5', target: 'claude-sonnet-4.5', tone: 'blue' },
-  { label: 'Sonnet 4.6→4.6', source: 'claude-sonnet-4-6', target: 'claude-sonnet-4.6', tone: 'cyan' },
-  { label: 'Sonnet 4.6 点号', source: 'claude-sonnet-4.6', target: 'claude-sonnet-4.6', tone: 'cyan' },
-  { label: 'Sonnet 4.7→4.7', source: 'claude-sonnet-4-7', target: 'claude-sonnet-4.7', tone: 'cyan' },
-  { label: 'Sonnet 4.8→4.8', source: 'claude-sonnet-4-8', target: 'claude-sonnet-4.8', tone: 'cyan' },
-  { label: 'Opus 4.5 完整ID→4.5', source: 'claude-opus-4-5-20251101', target: 'claude-opus-4.5', tone: 'purple' },
-  { label: 'Opus 4.5→4.5', source: 'claude-opus-4-5', target: 'claude-opus-4.5', tone: 'purple' },
-  { label: 'Opus 4.6→4.6', source: 'claude-opus-4-6', target: 'claude-opus-4.6', tone: 'purple' },
-  { label: 'Opus 4.7→4.7', source: 'claude-opus-4-7', target: 'claude-opus-4.7', tone: 'purple' },
-  { label: 'Opus 4.8→4.8', source: 'claude-opus-4-8', target: 'claude-opus-4.8', tone: 'purple' },
-  { label: 'Haiku 4.5 完整ID→4.5', source: 'claude-haiku-4-5-20251001', target: 'claude-haiku-4.5', tone: 'emerald' },
-  { label: 'Haiku 4.5→4.5', source: 'claude-haiku-4-5', target: 'claude-haiku-4.5', tone: 'emerald' },
-  { label: '3.5 Sonnet 完整ID', source: 'claude-3-5-sonnet-20241022', target: 'claude-3.5-sonnet', tone: 'amber' },
-  { label: '3.5 Haiku 完整ID', source: 'claude-3-5-haiku-20241022', target: 'claude-3.5-haiku', tone: 'emerald' },
+  { label: 'Sonnet 4-5 完整ID→4-5', source: 'claude-sonnet-4-5-20250929', target: 'claude-sonnet-4-5', tone: 'blue' },
+  { label: 'Sonnet 4-5→4-5', source: 'claude-sonnet-4-5', target: 'claude-sonnet-4-5', tone: 'blue' },
+  { label: 'Sonnet 4-6→4-6', source: 'claude-sonnet-4-6', target: 'claude-sonnet-4-6', tone: 'cyan' },
+  { label: 'Sonnet 4-7→4-7', source: 'claude-sonnet-4-7', target: 'claude-sonnet-4-7', tone: 'cyan' },
+  { label: 'Sonnet 4-8→4-8', source: 'claude-sonnet-4-8', target: 'claude-sonnet-4-8', tone: 'cyan' },
+  { label: 'Opus 4-5 完整ID→4-5', source: 'claude-opus-4-5-20251101', target: 'claude-opus-4-5', tone: 'purple' },
+  { label: 'Opus 4-5→4-5', source: 'claude-opus-4-5', target: 'claude-opus-4-5', tone: 'purple' },
+  { label: 'Opus 4-6→4-6', source: 'claude-opus-4-6', target: 'claude-opus-4-6', tone: 'purple' },
+  { label: 'Opus 4-7→4-7', source: 'claude-opus-4-7', target: 'claude-opus-4-7', tone: 'purple' },
+  { label: 'Opus 4-8→4-8', source: 'claude-opus-4-8', target: 'claude-opus-4-8', tone: 'purple' },
+  { label: 'Haiku 4-5 完整ID→4-5', source: 'claude-haiku-4-5-20251001', target: 'claude-haiku-4-5', tone: 'emerald' },
+  { label: 'Haiku 4-5→4-5', source: 'claude-haiku-4-5', target: 'claude-haiku-4-5', tone: 'emerald' },
+  { label: '3-5 Sonnet 完整ID', source: 'claude-3-5-sonnet-20241022', target: 'claude-3-5-sonnet', tone: 'amber' },
+  { label: '3-5 Haiku 完整ID', source: 'claude-3-5-haiku-20241022', target: 'claude-3-5-haiku', tone: 'emerald' },
 ]
 
 export const PROCESSED_MODEL_MAPPING_PRESETS: ExternalPoolModelMappingPreset[] = [
   { label: 'Sonnet 4 原样', source: 'claude-sonnet-4', target: 'claude-sonnet-4', tone: 'blue' },
-  { label: 'Sonnet 4.5→4-5', source: 'claude-sonnet-4.5', target: 'claude-sonnet-4-5', tone: 'cyan' },
-  { label: 'Sonnet 4-5 原样', source: 'claude-sonnet-4-5', target: 'claude-sonnet-4-5', tone: 'cyan' },
-  { label: 'Sonnet 4.6→4-6', source: 'claude-sonnet-4.6', target: 'claude-sonnet-4-6', tone: 'cyan' },
-  { label: 'Sonnet 4-6 原样', source: 'claude-sonnet-4-6', target: 'claude-sonnet-4-6', tone: 'cyan' },
-  { label: 'Sonnet 4.7→4-7', source: 'claude-sonnet-4.7', target: 'claude-sonnet-4-7', tone: 'cyan' },
-  { label: 'Sonnet 4.8→4-8', source: 'claude-sonnet-4.8', target: 'claude-sonnet-4-8', tone: 'cyan' },
-  { label: 'Opus 4.5→4-5', source: 'claude-opus-4.5', target: 'claude-opus-4-5', tone: 'purple' },
-  { label: 'Opus 4-5 原样', source: 'claude-opus-4-5', target: 'claude-opus-4-5', tone: 'purple' },
-  { label: 'Opus 4.6→4-6', source: 'claude-opus-4.6', target: 'claude-opus-4-6', tone: 'purple' },
-  { label: 'Opus 4.7→4-7', source: 'claude-opus-4.7', target: 'claude-opus-4-7', tone: 'purple' },
-  { label: 'Opus 4.8→4-8', source: 'claude-opus-4.8', target: 'claude-opus-4-8', tone: 'purple' },
-  { label: 'Haiku 4.5→4-5', source: 'claude-haiku-4.5', target: 'claude-haiku-4-5', tone: 'emerald' },
-  { label: 'Haiku 4-5 原样', source: 'claude-haiku-4-5', target: 'claude-haiku-4-5', tone: 'emerald' },
-  { label: '3.5 Sonnet→3-5', source: 'claude-3.5-sonnet', target: 'claude-3-5-sonnet', tone: 'amber' },
-  { label: '3.5 Haiku→3-5', source: 'claude-3.5-haiku', target: 'claude-3-5-haiku', tone: 'emerald' },
+  { label: 'Sonnet 4-5→4-5', source: 'claude-sonnet-4-5', target: 'claude-sonnet-4-5', tone: 'cyan' },
+  { label: 'Sonnet 4-6→4-6', source: 'claude-sonnet-4-6', target: 'claude-sonnet-4-6', tone: 'cyan' },
+  { label: 'Sonnet 4-7→4-7', source: 'claude-sonnet-4-7', target: 'claude-sonnet-4-7', tone: 'cyan' },
+  { label: 'Sonnet 4-8→4-8', source: 'claude-sonnet-4-8', target: 'claude-sonnet-4-8', tone: 'cyan' },
+  { label: 'Opus 4-5→4-5', source: 'claude-opus-4-5', target: 'claude-opus-4-5', tone: 'purple' },
+  { label: 'Opus 4-6→4-6', source: 'claude-opus-4-6', target: 'claude-opus-4-6', tone: 'purple' },
+  { label: 'Opus 4-7→4-7', source: 'claude-opus-4-7', target: 'claude-opus-4-7', tone: 'purple' },
+  { label: 'Opus 4-8→4-8', source: 'claude-opus-4-8', target: 'claude-opus-4-8', tone: 'purple' },
+  { label: 'Haiku 4-5→4-5', source: 'claude-haiku-4-5', target: 'claude-haiku-4-5', tone: 'emerald' },
+  { label: '3-5 Sonnet→3-5', source: 'claude-3-5-sonnet', target: 'claude-3-5-sonnet', tone: 'amber' },
+  { label: '3-5 Haiku→3-5', source: 'claude-3-5-haiku', target: 'claude-3-5-haiku', tone: 'emerald' },
 ]
+
 
 export type ExternalPoolFormDraft = {
   name: string

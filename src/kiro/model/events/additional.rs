@@ -108,6 +108,37 @@ pub struct MetadataEvent {
 }
 
 impl MetadataEvent {
+    /// Account and session actions are independent operator options.
+    /// Match only the authoritative refusal explanation, never request text.
+    pub fn selected_model_cannot_continue(&self) -> bool {
+        self.stop_details
+            .as_ref()
+            .and_then(|d| d.refusal.as_ref())
+            .and_then(|r| r.explanation.as_deref())
+            .is_some_and(|e| {
+                e.trim()
+                    .to_ascii_lowercase()
+                    .starts_with("the selected model cannot continue this conversation")
+            })
+    }
+
+    pub fn cyber_refusal(&self) -> bool {
+        self.stop_details
+            .as_ref()
+            .and_then(|d| d.refusal.as_ref())
+            .and_then(|r| r.category.as_deref())
+            .is_some_and(|c| c.trim().eq_ignore_ascii_case("CYBER"))
+    }
+
+    pub fn session_block_signal(&self, content_filtered: bool, cyber: bool) -> bool {
+        (cyber && self.cyber_refusal())
+            || (content_filtered
+                && self
+                    .stop_reason
+                    .as_deref()
+                    .is_some_and(|r| r.eq_ignore_ascii_case(CONTENT_FILTERED_STOP_REASON)))
+    }
+
     pub fn model_access_restricted(&self) -> bool {
         self.content_filter_refusal().is_some()
             && self.stop_details.as_ref().and_then(|d| d.refusal.as_ref()).is_some_and(|r| {
@@ -132,10 +163,12 @@ impl MetadataEvent {
     /// stopped the turn. A filtered turn carries at most a little reasoning and no answer text,
     /// so without this signal it looks like an empty success and gets retried.
     pub fn content_filter_refusal(&self) -> Option<String> {
-        if !self
-            .stop_reason
-            .as_deref()
-            .is_some_and(|reason| reason.eq_ignore_ascii_case(CONTENT_FILTERED_STOP_REASON))
+        if !self.cyber_refusal()
+            && !self.selected_model_cannot_continue()
+            && !self
+                .stop_reason
+                .as_deref()
+                .is_some_and(|reason| reason.eq_ignore_ascii_case(CONTENT_FILTERED_STOP_REASON))
         {
             return None;
         }

@@ -364,6 +364,19 @@ pub fn create_admin_router(state: AdminState) -> Router {
             "/config/request-screening/preview",
             post(preview_request_screening),
         )
+        .route("/screening/incidents", get(super::screening_handlers::list))
+        .route(
+            "/screening/incidents/{id}",
+            get(super::screening_handlers::detail),
+        )
+        .route(
+            "/screening/incidents/{id}/review",
+            post(super::screening_handlers::review),
+        )
+        .route(
+            "/screening/incidents/{id}/release",
+            post(super::screening_handlers::release),
+        )
         .route(
             "/config/kiro-version/check",
             post(check_kiro_client_version),
@@ -437,6 +450,10 @@ pub fn create_admin_router(state: AdminState) -> Router {
         .route(
             "/forced-model-mapping/knowledge",
             get(super::handlers::get_forced_model_knowledge),
+        )
+        .route(
+            "/model-capabilities/{model}/listed",
+            patch(super::handlers::set_model_listed),
         )
         .route("/model-capabilities/sync", post(sync_model_capabilities))
         .route("/model-capabilities/manual", post(upsert_manual_model))

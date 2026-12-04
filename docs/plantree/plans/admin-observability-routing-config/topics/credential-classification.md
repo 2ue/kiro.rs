@@ -34,3 +34,35 @@ Status: Implemented And Locally Verified / 2026-11-17
 ## 发布跟进
 
 2026-11-17：按后续指令准备主线 `v0.0.253` 和 forced 分支 `forced-v0.0.259`；保留各分支版本和发布流程，forced 合并包含完整 main 历史。两条流水线的最终结果以 GitHub Actions 和镜像 manifest 为准。
+
+## 额度恢复展示修正（2026-12-04）
+
+Status: Implemented And Locally Verified
+
+- 后续有效额度快照确认有余额时，历史 `QuotaExceeded` 不再决定当前“额度用尽”标识；健康分类、筛选、计数及卡片同步恢复。
+- **只恢复展示标识**：保留 `disabled`、持久禁用原因、失败计数与所有调度状态；不调用启用、重置或调度恢复接口。
+- 耗尽处理将发生时间写入 `last_used_at`；恢复快照必须晚于该时间。缺失快照、无效时间、额度数据不足或仍耗尽时保留标识；旧健康快照不能覆盖较新的耗尽事件。缺失历史发生时间的旧账号允许有效额度快照确认恢复。
+- 明确账号异常（失效、暂停、锁定等）继续优先。公开池继续将恢复额度但仍禁用的账号排除在“正常可用”列表之外。
+- 验收覆盖耗尽到恢复、快照新旧顺序、缺失/无效数据、账号异常优先、筛选/统计/导出一致，以及展示变化不修改原始禁用状态。
+
+实现位于 `src/admin/service.rs` 的只读健康分类与 `src/admin/public_pool.rs` 的公开展示映射；管理卡片由 `healthStatus` 确认恢复后显示“已禁用”，提示中明确余额恢复和历史原因。单个及批量查询已有的刷新链路会重新获取分类和计数。本次未修改 TokenManager、调度器、存储实现或账号运行态。
+
+验证：`pnpm -C ui build` 通过（TypeScript + Vite）；`node --test ui/tests/*.test.ts` 为 **110 passed / 0 failed**。新增卡片回归确认恢复后的标识、禁用状态不变，以及缺失健康分类时仍保留耗尽提示。
+
+Rust `1.92.0` 通过 `feature/tests/run-cargo-scoped.sh quota-label-recovery -- bash -c 'rustup run 1.92.0 cargo fmt && rustup run 1.92.0 cargo test --no-default-features admin:: -- --test-threads=2 && rustup run 1.92.0 cargo fmt --check'`，管理模块 **170 passed / 0 failed**；新增 3 项后端回归覆盖恢复前后分类和计数、旧/无效/缺失快照、零额度/不一致额度、账号异常优先、公开池禁用状态和展示。测试数据均为构造的本地账号，未调用生产接口或真实上游，未执行真实 PgSQL/Redis 集成验证。2026-12-04 已由子代理发布 main `v0.0.283`；本轮发布不包含生产部署。
+
+`git diff --check` 与构建产物检查通过，scoped target 和 reservation 均已清理：`targets=0 reservations=0 target_processes=0 blockers=0`。
+
+
+### main 发布结果（2026-12-04）
+
+- 发布方式：`rust-crate`，版本权威为根 `Cargo.toml [package].version`。发布前最新远端 tag 和最后实际发布版本均为 `v0.0.282`，旧 GHCR manifest 为 `sha256:920171ffcb8775d50c4d4d8308619136a4cde61ac9f7fa3c3d571abcf7bf1d65`。
+- 功能提交：`d77fbce8`（`fix(admin): clear recovered quota markers without enabling accounts`）；版本提交和 tag 指向：`4c7c166cdbabb503ed84cbb20336d61bade08a02`。仅更新根 Cargo 包版本及 lock 中当前项目条目至 `0.0.283`，未修改依赖要求版本。
+- annotated tag：`v0.0.283`，tag object `35fbf83cdca7a369f8f932d0846a503fe5cb46d5`；main 先推送，再推 tag，两者成功，远端 peel 已核验。
+- [完整 Quality Gate 47279292977](https://github.com/2ue/kiro.rs/actions/runs/47279292977) 全部成功：两 TLS 主套件各 **3310 passed / 0 failed / 20 ignored**，负载工具各 **31/31**，时序 **10/10**；UI 构建、Rust 格式、release 编译及真实 PgSQL/Redis 测试通过，Clippy **740/849**。
+- [Publish Docker Images 47279310756](https://github.com/2ue/kiro.rs/actions/runs/47279310756) 全部成功：release 质量门含真实 PostgreSQL 冒烟 **1/1**，amd64、arm64 构建及 manifest 均成功。工作流同时发布 GHCR 与 Docker Hub，本轮独立核验 GHCR，未单独从 Docker Hub 拉取。
+- `ghcr.io/2ue/kiro-rs:0.0.283` manifest：`sha256:a544ae18f99fb879856f0380469f34703a1e7b3dc15fc776792f38d617407652`，`latest` 摘要一致。
+- 两架构 OCI `version=0.0.283`、`revision=4c7c166cdbabb503ed84cbb20336d61bade08a02` 均核验一致；amd64 manifest `sha256:c35cf8c29b3a2ed46f083a360048771968164074e63a0ef3155fa6211549d8fb`，arm64 manifest `sha256:dfaa83edb686121d082922a1c56f46bff981fde75add21e576dc78fc44fde6e5`。
+- 本轮只发布 main，未移植其他分支、未部署生产。原有 refusal 分析文档和 k1 证据目录未纳入提交，保留在工作区。
+
+发布后记录使用独立文档提交保存，不移动已发布 tag。

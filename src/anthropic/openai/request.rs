@@ -94,6 +94,9 @@ pub(super) fn translate_request(
     body.insert("max_tokens".to_string(), json!(max_tokens));
     body.insert("stream".to_string(), json!(stream));
     body.insert("messages".to_string(), Value::Array(messages));
+    if let Some(metadata) = crate::anthropic::session_protection::translated_metadata(&request) {
+        body.insert("metadata".to_string(), metadata);
+    }
     if !system.is_empty() {
         body.insert("system".to_string(), Value::Array(system));
     }

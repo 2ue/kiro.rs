@@ -3,6 +3,7 @@ pub mod credential_inventory;
 pub mod kiro_api_keys;
 pub mod postgres;
 pub mod redis_cache;
+pub(crate) mod screening;
 pub mod usage_demo_seed;
 
 #[cfg(test)]

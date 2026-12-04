@@ -53,9 +53,7 @@ impl ThinkingPolicyConfig {
         Ok(())
     }
     pub fn resolve(&self, route: &str, model: &str) -> Option<&ThinkingPolicyRule> {
-        let model = model.trim().to_ascii_lowercase();
-        let model = model.strip_suffix("[1m]").unwrap_or(&model);
-        let model = model.strip_suffix("-thinking").unwrap_or(model);
+        let (model, _) = crate::anthropic::model_capabilities::strip_model_compat_suffixes(model);
         self.rules
             .iter()
             .enumerate()
@@ -66,7 +64,7 @@ impl ThinkingPolicyConfig {
                     || route
                         .strip_prefix(route_prefix)
                         .is_some_and(|tail| tail.starts_with('/'));
-                let pattern = rule.model.to_ascii_lowercase();
+                let pattern = crate::model::model_identity::canonical_model_id(&rule.model);
                 route_match
                     && (pattern.is_empty()
                         || pattern == "*"
@@ -105,6 +103,25 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn model_identity_thinking_rules_accept_legacy_spelling_and_both_suffix_orders() {
+        let config = ThinkingPolicyConfig {
+            rules: vec![
+                rule("exact", "", "claude-opus-4.5", ThinkingMode::ForceOn),
+                rule("non-claude", "", "minimax-m2.5", ThinkingMode::ForceOff),
+            ],
+        };
+        for model in [
+            "claude-opus-4-5",
+            "claude-opus-4.5-thinking[1m]",
+            "claude-opus-4-5[1m]-thinking",
+        ] {
+            assert_eq!(config.resolve("/v1/messages", model).unwrap().id, "exact");
+        }
+        assert!(config.resolve("/v1/messages", "claude-opus-4-6").is_none());
+        assert!(config.resolve("/v1/messages", "minimax-m2-5").is_none());
+    }
+
     #[test]
     fn thinking_policy_specificity_boundaries_and_validation() {
         let config = ThinkingPolicyConfig {

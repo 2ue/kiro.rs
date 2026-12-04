@@ -3371,7 +3371,7 @@ mod tests {
                         .current_message
                         .user_input_message
                         .model_id,
-                    target,
+                    crate::model::model_identity::legacy_kiro_wire_model_id(target),
                     "{kind}"
                 );
             }

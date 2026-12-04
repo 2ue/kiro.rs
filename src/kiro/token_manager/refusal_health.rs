@@ -129,6 +129,45 @@ impl MultiTokenManager {
             .clone()
             .normalized();
         let now = Instant::now();
+        let protection = self
+            .runtime_config_snapshot()
+            .request_screening
+            .session_protection
+            .clone();
+        let metadata =
+            serde_json::from_value::<crate::kiro::model::events::MetadataEvent>(raw.clone()).ok();
+        if protection.enabled
+            && protection.disable_selected_model_account
+            && metadata
+                .as_ref()
+                .is_some_and(|m| m.selected_model_cannot_continue())
+        {
+            if let Some(entry) = self.entries.lock().iter_mut().find(|e| e.id == id) {
+                let tag = "上游selected-model拒答";
+                if !entry.credentials.tags.iter().any(|t| t == tag)
+                    && entry.credentials.tags.len()
+                        < crate::kiro::model::credentials::MAX_CREDENTIAL_TAGS
+                {
+                    entry.credentials.tags.push(tag.into());
+                }
+            }
+            self.report_risk_controlled_outcome_deferred(id,CredentialRiskControlReason::SelectedModelRefusal,
+                serde_json::json!({"requestId":request_id,"rawDetail":raw,"policyAction":"disable_account","upstreamPermanentBanClaimed":false}).to_string());
+            if let Some(store) = self.postgres_store.clone() {
+                spawn_best_effort_storage_task("标记selected-model拒答账号", async move {
+                    let tagged =
+                        crate::storage::screening::tag_selected_model(store.pool(), id).await?;
+                    store
+                        .record_credential_event(
+                            Some(id),
+                            "selected_model_account_tag",
+                            Some("SelectedModelRefusal"),
+                            serde_json::json!({"tag":"上游selected-model拒答","tagWritten":tagged}),
+                        )
+                        .await
+                });
+            }
+        }
         let (unique, raw_count, unique_count) =
             self.record_refusal_window(id, request_id, model_access_restricted, &config, now);
         let detail = bounded_detail(&raw.to_string(), config.raw_detail_max_bytes);
@@ -330,6 +369,67 @@ mod tests {
             false,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn selected_model_policy_is_independent_and_never_auto_heals_the_account() {
+        for enabled in [false, true] {
+            for disable in [false, true] {
+                for selected in [false, true] {
+                    let manager = manager();
+                    manager
+                        .update_runtime_config(|config| {
+                            config.request_screening.session_protection.enabled = enabled;
+                            config
+                                .request_screening
+                                .session_protection
+                                .disable_selected_model_account = disable;
+                            // The account action is independent of both session switches.
+                            config
+                                .request_screening
+                                .session_protection
+                                .block_content_filtered_session = false;
+                            config
+                                .request_screening
+                                .session_protection
+                                .block_cyber_session = false;
+                        })
+                        .unwrap();
+                    let raw = serde_json::json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER","explanation":if selected {"The selected model cannot continue this conversation. Please select a different model."} else {"fixture refusal"}}}});
+                    manager.report_refusal(1, "selected-fixture", raw.clone(), false);
+                    manager.report_refusal(1, "selected-fixture", raw, false);
+                    let expected = enabled && disable && selected;
+                    let entries = manager.entries.lock();
+                    let entry = &entries[0];
+                    assert_eq!(entry.disabled, expected);
+                    assert_eq!(
+                        entry
+                            .credentials
+                            .tags
+                            .iter()
+                            .filter(|t| t.as_str() == "上游selected-model拒答")
+                            .count(),
+                        usize::from(expected)
+                    );
+                    if expected {
+                        assert_eq!(
+                            entry.disabled_reason,
+                            Some(DisabledReason::SelectedModelRefusal)
+                        );
+                        assert!(!MultiTokenManager::is_auto_heal_candidate(
+                            entry,
+                            manager.auto_heal_limits(),
+                            Instant::now()
+                        ));
+                    }
+                    assert!(
+                        !manager
+                            .local_pool_risk_circuit_snapshot(Instant::now())
+                            .open
+                    );
+                }
+            }
+        }
     }
 
     #[test]

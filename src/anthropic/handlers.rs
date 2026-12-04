@@ -1090,6 +1090,7 @@ struct RequestRuntimeConfig {
     model_resolution_mode: ModelResolutionMode,
     model_mapping: ModelMappingConfig,
     forced_model_mapping: crate::model::forced_model_mapping::ForcedModelMappingConfig,
+    subscription_model_lists: crate::model::config::SubscriptionModelLists,
     expose_proxy_warnings: bool,
     payload_guard_enabled: bool,
     payload_guard_mode: PayloadGuardMode,
@@ -1187,6 +1188,7 @@ impl RequestRuntimeConfig {
             model_resolution_mode: state.model_resolution_mode,
             model_mapping: ModelMappingConfig::clone(&state.model_mapping).normalized(),
             forced_model_mapping: Default::default(),
+            subscription_model_lists: Default::default(),
             expose_proxy_warnings: state.expose_proxy_warnings,
             payload_guard_enabled: state.payload_guard_enabled,
             payload_guard_mode: state.payload_guard_mode,
@@ -1291,6 +1293,7 @@ impl RequestRuntimeConfig {
             model_resolution_mode: config.model_resolution_mode,
             model_mapping: config.model_mapping.clone().normalized(),
             forced_model_mapping: config.forced_model_mapping.clone().normalized(),
+            subscription_model_lists: config.subscription_model_lists.clone(),
             expose_proxy_warnings: config.expose_proxy_warnings || config.compat_profile.is_debug(),
             payload_guard_enabled: config.payload_guard_enabled,
             payload_guard_mode: config.payload_guard_mode,
@@ -3258,6 +3261,7 @@ fn classify_local_error_for_external_fallback_with_scheduler_kind(
     scheduler_error_kind: Option<LocalSchedulerErrorKind>,
 ) -> Option<String> {
     match call_failure_kind {
+        Some(KiroCallFailureKind::RequestScreeningBlocked) => return None,
         Some(
             KiroCallFailureKind::ThinkingSignatureInvalid
             | KiroCallFailureKind::ThinkingSignatureRetryFailed,
@@ -3611,6 +3615,35 @@ impl RequestUsageContext {
         usage
     }
 
+    async fn record_upstream_screening_incident(
+        &self,
+        credential_id: u64,
+        credential_label: Option<String>,
+        metadata: &crate::kiro::model::events::MetadataEvent,
+    ) {
+        let budget = &self.latency.inference_attempt_budget;
+        let Some(protection) = budget.protection() else {
+            return;
+        };
+        let session_block = metadata.session_block_signal(
+            protection.config.block_content_filtered_session,
+            protection.config.block_cyber_session,
+        );
+        let account_disable = protection.config.disable_selected_model_account
+            && metadata.selected_model_cannot_continue();
+        if session_block || account_disable {
+            // This stops every local/external retry sharing the request budget,
+            // even when the client supplied no stable conversation identity.
+            budget.stop_for_policy();
+        }
+        match protection.upstream(&self.request_id,credential_id,credential_label,metadata).await {
+            Ok(incident)=>self.merge_error_metadata(Some(json!({"screeningIncident":{"id":incident,"sessionBlockRequested":session_block,"accountDisableRequested":account_disable}}))),
+            Err(error)=>{
+                tracing::error!(%error,request_id=%self.request_id,"upstream screening incident persistence failed; current request retries remain stopped");
+                self.merge_error_metadata(Some(json!({"screeningIncident":{"persistenceFailed":true,"sessionBlockRequested":session_block,"accountDisableRequested":account_disable}})));
+            },
+        }
+    }
     fn elapsed_ms(&self) -> u64 {
         self.started_at.elapsed().as_millis().max(1) as u64
     }
@@ -6788,7 +6821,10 @@ fn prepare_usage_context_with_inference_attempt_budget(
             })
             .map(|_| request_wants_progress_updates(payload)),
         downstream_stop_reason: Arc::new(Mutex::new(None)),
-        conversation_id,
+        conversation_id: inference_attempt_budget
+            .protection()
+            .and_then(|p| p.session_id.clone())
+            .or(conversation_id),
         request_api_key_id,
         prompt_cache_scope_conversation_id: stable_conversation_id,
         input_tokens,
@@ -7405,6 +7441,7 @@ fn map_provider_error_inner(
 ) -> Response {
     if let Some(failure_kind) = KiroProvider::call_failure_kind_from_error(&err) {
         let status = match failure_kind {
+            KiroCallFailureKind::RequestScreeningBlocked => StatusCode::FORBIDDEN,
             KiroCallFailureKind::InferenceAttemptsExhausted
             | KiroCallFailureKind::InferenceAttemptReservedForFallback
             | KiroCallFailureKind::AuxiliaryAttemptsExhausted
@@ -7420,6 +7457,10 @@ fn map_provider_error_inner(
             error_id,
         );
         let (error_type, public_message) = match failure_kind {
+            KiroCallFailureKind::RequestScreeningBlocked => (
+                "permission_error",
+                "Request stopped by the configured upstream refusal protection policy.",
+            ),
             KiroCallFailureKind::ThinkingSignatureInvalid => {
                 ("invalid_request_error", UPSTREAM_INVALID_REQUEST_MESSAGE)
             }
@@ -8067,11 +8108,34 @@ fn resolve_request_model(
     endpoint: &str,
     payload: &MessagesRequest,
 ) -> Result<ModelResolution, Response> {
-    let resolution = state.model_capabilities.resolve_model_with_mapping(
-        &payload.model,
-        runtime_config.model_resolution_mode,
-        &runtime_config.model_mapping,
+    let tier_models = crate::model::model_support::normalize_supported_models(
+        runtime_config
+            .subscription_model_lists
+            .values()
+            .flat_map(|list| list.models.iter().cloned()),
     );
+    let mut resolution = state
+        .model_capabilities
+        .resolve_model_with_additional_catalog(
+            &payload.model,
+            runtime_config.model_resolution_mode,
+            &runtime_config.model_mapping,
+            &tier_models,
+        );
+    if let Some(model) = resolution.upstream_model.as_ref() {
+        let wire_ids = runtime_config
+            .subscription_model_lists
+            .values()
+            .filter_map(|list| {
+                list.metadata
+                    .get(model)
+                    .and_then(|item| item.wire_model_id.as_ref())
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        if wire_ids.len() == 1 && state.model_capabilities.wire_model_id_for(model).is_none() {
+            resolution.wire_model_id = wire_ids.into_iter().next().cloned();
+        }
+    }
     if resolution.source == ModelResolutionSource::Unsupported {
         return Err(envelope::error_response(
             StatusCode::BAD_REQUEST,
@@ -8170,6 +8234,9 @@ fn remap_model_for_usable_catalog(
             resolution.requested_model, remapped_model, upstream_model
         )),
         requested_model: resolution.requested_model,
+        wire_model_id: Some(crate::model::model_identity::legacy_kiro_wire_model_id(
+            &remapped_model,
+        )),
         upstream_model: Some(remapped_model),
         source: ModelResolutionSource::FamilyNormalized,
         forced: resolution.forced,
@@ -8454,6 +8521,7 @@ async fn forced_request_pipeline(
     payload: &mut MessagesRequest,
     on_demand_compaction: Option<String>,
     request_body_bytes: usize,
+    inference_attempt_budget: &InferenceAttemptBudget,
 ) -> Option<Response> {
     let forced = model_resolution.forced.as_ref()?;
     let target_window_tokens = forced.target_window_tokens;
@@ -8475,6 +8543,7 @@ async fn forced_request_pipeline(
         },
         display_name: forced.display_name.clone(),
         display_id: forced.display_id.clone(),
+        protection: inference_attempt_budget.protection().cloned(),
     };
     // On-demand compaction (top-level `compaction`): the response is the summary itself.
     if let Some(instructions) = on_demand_compaction {
@@ -8625,6 +8694,17 @@ fn models_list_response(state: &AppState, query: &ModelsQuery) -> Response {
         models =
             super::forced_model::configured_display_model_listing(&runtime.forced_model_mapping);
     }
+    let hidden = state
+        .model_capabilities
+        .status()
+        .models
+        .into_iter()
+        .filter(|item| !item.listed)
+        .map(|item| item.model)
+        .collect::<std::collections::HashSet<_>>();
+    models.retain(|model| {
+        !hidden.contains(&crate::model::model_identity::canonical_model_id(&model.id))
+    });
     Json(ModelsResponse::paginate(models, query)).into_response()
 }
 
@@ -8674,7 +8754,15 @@ fn model_retrieve_response(state: &AppState, model_id: &str) -> Response {
     let listed = if runtime.forced_model_mapping.any_route_enabled() {
         super::forced_model::configured_display_model_listing(&runtime.forced_model_mapping)
             .into_iter()
-            .find(|model| model.id == model_id)
+            .find(|model| model.id == crate::model::model_identity::canonical_model_id(model_id))
+            .filter(|model| {
+                !state
+                    .model_capabilities
+                    .status()
+                    .models
+                    .iter()
+                    .any(|item| item.model == model.id && !item.listed)
+            })
     } else {
         state
             .model_capabilities
@@ -8943,6 +9031,32 @@ pub(crate) async fn post_messages_for_endpoint(
     ingress_id: Option<String>,
     attribution: Option<RequestRejectionAttribution>,
 ) -> Response {
+    post_messages_for_endpoint_with_original(
+        state,
+        headers,
+        raw_body,
+        endpoint,
+        request_api_key_id,
+        ingress_id,
+        attribution,
+        None,
+    )
+    .await
+}
+
+/// Adapters retain the original wire body as evidence while screening the
+/// translated Messages body. An adapter's discarded fields are not raw evidence.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn post_messages_for_endpoint_with_original(
+    state: AppState,
+    headers: HeaderMap,
+    raw_body: Bytes,
+    endpoint: String,
+    request_api_key_id: Option<String>,
+    ingress_id: Option<String>,
+    attribution: Option<RequestRejectionAttribution>,
+    original_body: Option<Bytes>,
+) -> Response {
     request_entry::handle_messages_endpoint(
         state,
         headers,
@@ -8951,6 +9065,7 @@ pub(crate) async fn post_messages_for_endpoint(
         request_api_key_id,
         ingress_id,
         attribution,
+        original_body,
     )
     .await
 }
@@ -9235,6 +9350,7 @@ async fn post_messages_inner(
             &mut payload,
             on_demand_compaction,
             request_body_bytes,
+            &inference_attempt_budget,
         ))
         .await
         {
@@ -11463,6 +11579,11 @@ fn precommit_stream_error_response(
         return empty_turn_error_response(config, request_id);
     }
     let (status, error_type, message) = match failure.error_type.as_str() {
+        "permission_error" if failure.detail == "upstream_refusal_policy_blocked" => (
+            StatusCode::FORBIDDEN,
+            "permission_error",
+            "Request stopped by the configured upstream refusal protection policy.".to_string(),
+        ),
         "invalid_request_error" => (
             StatusCode::BAD_REQUEST,
             "invalid_request_error",
@@ -11516,6 +11637,7 @@ fn normalize_stream_keepalive_interval_secs(secs: u64) -> u64 {
 enum NonStreamBodyError {
     FirstOutputTimeout { timeout_secs: u64 },
     Http(crate::http_client::HttpSendError),
+    PolicyBlocked,
 }
 
 impl std::fmt::Display for NonStreamBodyError {
@@ -11528,7 +11650,67 @@ impl std::fmt::Display for NonStreamBodyError {
                 )
             }
             Self::Http(error) => error.fmt(f),
+            Self::PolicyBlocked => f.write_str("upstream_refusal_policy_blocked"),
         }
+    }
+}
+
+struct NonStreamProtection<'a> {
+    budget: &'a InferenceAttemptBudget,
+    request_id: &'a str,
+    completion: &'a crate::kiro::provider::KiroApiCompletion,
+    credential_label: Option<String>,
+    usage: Option<&'a RequestUsageContext>,
+}
+
+impl NonStreamProtection<'_> {
+    async fn inspect(&self, metadata: &crate::kiro::model::events::MetadataEvent) -> bool {
+        let Some(protection) = self.budget.protection() else {
+            return false;
+        };
+        if metadata.content_filter_refusal().is_none() {
+            return false;
+        }
+        let session_block = metadata.session_block_signal(
+            protection.config.block_content_filtered_session,
+            protection.config.block_cyber_session,
+        );
+        let account_disable = protection.config.disable_selected_model_account
+            && metadata.selected_model_cannot_continue();
+        if !(session_block || account_disable) {
+            return false;
+        }
+        self.completion.report_refusal(
+            self.request_id,
+            json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
+            metadata.model_access_restricted(),
+        );
+        if let Some(usage) = self.usage {
+            usage.merge_error_metadata(Some(json!({"upstreamRefusal":metadata})));
+            usage
+                .record_upstream_screening_incident(
+                    self.completion.credential_id(),
+                    self.credential_label.clone(),
+                    metadata,
+                )
+                .await;
+        } else {
+            if session_block || account_disable {
+                self.budget.stop_for_policy();
+            }
+            if let Err(error) = protection
+                .upstream(
+                    self.request_id,
+                    self.completion.credential_id(),
+                    self.credential_label.clone(),
+                    metadata,
+                )
+                .await
+            {
+                tracing::error!(%error,request_id=self.request_id,"WebSearch refusal evidence persistence failed; policy stop remains enforced");
+            }
+        }
+        self.budget.policy_stopped()
     }
 }
 
@@ -11562,6 +11744,7 @@ async fn read_non_stream_body_with_first_output_deadline(
     first_output_timeout_secs: u64,
     max_duration_secs: u64,
     touch: impl Fn(),
+    protection: Option<NonStreamProtection<'_>>,
 ) -> Result<Bytes, NonStreamBodyError> {
     if response
         .content_length()
@@ -11582,6 +11765,10 @@ async fn read_non_stream_body_with_first_output_deadline(
     let mut stream = response.bytes_stream();
     let mut body = bytes::BytesMut::with_capacity(max_bytes.min(16 * 1024));
     let mut saw_content = false;
+    let mut policy_decoder = protection
+        .as_ref()
+        .filter(|p| p.budget.protection().is_some())
+        .map(|_| EventStreamDecoder::new());
     loop {
         let first_output_pending = first_output_deadline.filter(|_| !saw_content);
         let deadline = first_output_pending
@@ -11629,6 +11816,34 @@ async fn read_non_stream_body_with_first_output_deadline(
         // Scan the new bytes plus a small overlap so a marker split across chunks is found.
         let overlap = body.len().min(32);
         body.extend_from_slice(&chunk);
+        if let (Some(decoder), Some(protection)) = (&mut policy_decoder, &protection) {
+            let mut malformed = decoder.feed(&chunk).is_err();
+            if !malformed {
+                for decoded in decoder.decode_iter() {
+                    let Ok(frame) = decoded else {
+                        malformed = true;
+                        break;
+                    };
+                    if let Ok(Event::Metadata(metadata)) = Event::from_frame(frame)
+                        && protection.inspect(&metadata).await
+                    {
+                        if crate::diagnostics::capture::is_active() {
+                            capture_complete_upstream_body(
+                                protection.request_id,
+                                Some(protection.completion.credential_id()),
+                                &body,
+                            );
+                        }
+                        return Err(NonStreamBodyError::PolicyBlocked);
+                    }
+                }
+            }
+            // Preserve the existing complete-body parser's error handling. A
+            // broken frame/JSON body must never be treated as authoritative metadata.
+            if malformed {
+                policy_decoder = None;
+            }
+        }
         if !saw_content {
             let recent = &body[body.len() - chunk.len() - overlap..];
             saw_content = NON_STREAM_CONTENT_EVENT_MARKERS
@@ -12569,7 +12784,14 @@ fn finish_stream_error(
         StreamTerminalReason::ProtocolContamination => StreamRetryReason::ProtocolContamination,
         _ => StreamRetryReason::ProtocolError,
     };
-    let return_empty = !state.ctx.has_delivered_answer()
+    let return_empty = !state
+        .usage_guard
+        .context()
+        .request
+        .latency
+        .inference_attempt_budget
+        .policy_stopped()
+        && !state.ctx.has_delivered_answer()
         && !state.ctx.has_emitted_content()
         && detail.as_ref().is_some_and(|(_, detail)| {
             state.empty_response_config.as_ref().is_some_and(|config| {
@@ -12972,6 +13194,16 @@ async fn retry_stream_before_downstream_commit_inner(
     reason: StreamRetryReason,
     detail: String,
 ) -> StreamRetryOutcome {
+    if state
+        .usage_guard
+        .context()
+        .request
+        .latency
+        .inference_attempt_budget
+        .policy_stopped()
+    {
+        return StreamRetryOutcome::NotRetried(state);
+    }
     if state.downstream_committed {
         return StreamRetryOutcome::NotRetried(state);
     }
@@ -13557,7 +13789,14 @@ fn create_sse_stream(
                                                         json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
                                                         metadata.model_access_restricted(),
                                                     );
+                                                    state.usage_guard.context().request.record_upstream_screening_incident(
+                                                        state.completion.credential_id(),state.usage_guard.context().credential_label.clone(),metadata).await;
                                                     state.usage_guard.context().request.merge_error_metadata(Some(json!({ "upstreamRefusal": metadata })));
+                                                    if state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
+                                                        // Do not process later content/tool frames from this chunk,
+                                                        // or wait for EOF before enforcing the configured hold.
+                                                        break;
+                                                    }
                                                 }
                                                 let mut sse_events =
                                                     state.ctx.process_kiro_event(&event);
@@ -13670,6 +13909,11 @@ fn create_sse_stream(
                                         break;
                                     }
                                 }
+                            }
+                            if state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
+                                state.ctx.record_stream_error("permission_error", "upstream_refusal_policy_blocked");
+                                let bytes = finish_stream_error(&mut state, UsageRecordStatus::StreamError, StreamTerminalReason::UpstreamJsonException);
+                                return Some((stream::iter(bytes), state));
                             }
                             if let Some((retry_reason, detail)) = protocol_failure {
                                 let protocol_contamination = matches!(
@@ -13801,6 +14045,11 @@ fn create_sse_stream(
                                 return Some((stream::iter(bytes), state));
                             }
 
+                            if state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
+                                state.ctx.record_stream_error("permission_error","upstream_refusal_policy_blocked");
+                                let bytes=finish_stream_error(&mut state,UsageRecordStatus::StreamError,StreamTerminalReason::UpstreamJsonException);
+                                return Some((stream::iter(bytes),state));
+                            }
                             if state.ctx.upstream_model_access_restricted() && !state.downstream_committed {
                                 let detail = state.ctx.upstream_content_filter_refusal().unwrap_or("model access restricted").to_string();
                                 match retry_stream_before_downstream_commit(state, StreamRetryReason::ModelAccessRestricted, detail).await {
@@ -15055,6 +15304,13 @@ async fn handle_non_stream_request(
                 .kiro_upstream_stream_max_duration_secs
                 .min(crate::model::config::KIRO_UPSTREAM_STREAM_MAX_DURATION_MAX_SECS),
             || completion.touch(),
+            Some(NonStreamProtection {
+                budget: &credential_usage.request.latency.inference_attempt_budget,
+                request_id: &credential_usage.request.request_id,
+                completion: &completion,
+                credential_label: credential_usage.credential_label.clone(),
+                usage: Some(&credential_usage.request),
+            }),
         )
         .await;
         let first_output_timeout = match &body_read {
@@ -15065,6 +15321,20 @@ async fn handle_non_stream_request(
         };
         let body_bytes = match body_read {
             Ok(bytes) => bytes,
+            Err(NonStreamBodyError::PolicyBlocked) => {
+                completion.release();
+                credential_usage.record_failure(
+                    UsageRecordStatus::Error,
+                    "permission_error",
+                    "upstream_refusal_policy_blocked",
+                );
+                return envelope::error_response_with_id(
+                    StatusCode::FORBIDDEN,
+                    "permission_error",
+                    "Request stopped by the configured upstream refusal protection policy.",
+                    &credential_usage.request.request_id,
+                );
+            }
             Err(NonStreamBodyError::FirstOutputTimeout { .. }) => Bytes::new(),
             Err(NonStreamBodyError::Http(e)) => {
                 tracing::error!("读取响应体失败: {}", e);
@@ -15323,7 +15593,34 @@ async fn handle_non_stream_request(
                     json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
                     metadata.model_access_restricted(),
                 );
+                credential_usage
+                    .request
+                    .record_upstream_screening_incident(
+                        completion.credential_id(),
+                        credential_usage.credential_label.clone(),
+                        metadata,
+                    )
+                    .await;
             }
+        }
+        if credential_usage
+            .request
+            .latency
+            .inference_attempt_budget
+            .policy_stopped()
+        {
+            completion.release();
+            credential_usage.record_failure(
+                UsageRecordStatus::Error,
+                "permission_error",
+                "upstream_refusal_policy_blocked",
+            );
+            return envelope::error_response_with_id(
+                StatusCode::FORBIDDEN,
+                "permission_error",
+                "Request stopped by the configured upstream refusal protection policy.",
+                &credential_usage.request.request_id,
+            );
         }
         let (attempt_raw_usage, attempt_metering) = non_stream_raw_failure_usage(&upstream_events);
         if !non_stream_has_output(&upstream_events) || upstream_events.iter().any(|event| matches!(event, Event::Metadata(metadata) if metadata.content_filter_refusal().is_some())) {
@@ -15999,6 +16296,14 @@ async fn handle_non_stream_request(
                         json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
                         metadata.model_access_restricted(),
                     );
+                    credential_usage
+                        .request
+                        .record_upstream_screening_incident(
+                            completion.credential_id(),
+                            credential_usage.credential_label.clone(),
+                            &metadata,
+                        )
+                        .await;
                     tracing::warn!(refusal = %refusal, "非流式响应上游内容过滤拒答，按 stop_reason=refusal 结束");
                     stop_reason = super::stream::REFUSAL_STOP_REASON.to_string();
                     saw_meaningful_upstream_response = true;

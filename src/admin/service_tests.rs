@@ -694,7 +694,7 @@ fn external_pool_supported_models_preserve_upstream_identifiers() {
         ]),
         vec![
             "claude-sonnet-4-5-20250929",
-            "claude-haiku-4.5",
+            "claude-haiku-4-5",
             "claude-opus-4-6-thinking",
             "claude-fable-5-1",
             "claude-3-5-sonnet-20241022",
@@ -1381,6 +1381,111 @@ fn credential_status_filters_keep_quota_and_account_errors_separate() {
     manual.disabled_reason = Some("Manual".to_string());
     assert!(!is_account_error(&manual));
     assert!(!is_quota_exhausted(&manual));
+}
+
+#[test]
+fn credential_quota_recovery_updates_health_facets_but_keeps_disabled_state() {
+    let mut credential = credential_item(1, true, None, 0, 0.0, Some(100.0));
+    credential.disabled_reason = Some("QuotaExceeded".into());
+    credential.last_used_at = Some("2025-12-31T23:59:59Z".into());
+    credential.failure_count = 10;
+    let before = credential_filter_facets(&[credential.clone()], &Default::default());
+    assert_eq!((before.quota_exhausted, before.disabled), (1, 1));
+
+    let info = credential.account_info.as_mut().unwrap();
+    info.current_usage = 25.0;
+    info.remaining = 75.0;
+    info.usage_percentage = 25.0;
+    info.credit_remaining = 75.0;
+    let original = serde_json::to_value(&credential).unwrap();
+    assert!(credential_quota_recovered(&credential));
+    assert_eq!(credential_health_status(&credential), "normal");
+    assert!(!is_quota_exhausted(&credential));
+    assert!(is_unavailable_account(&credential));
+    for (status, expected) in [
+        ("normal", true),
+        ("disabled", true),
+        ("quota_exhausted", false),
+    ] {
+        assert_eq!(
+            credential_matches_query(
+                &credential,
+                &CredentialListQuery {
+                    enabled: Some(false),
+                    status: Some(status.into()),
+                    ..Default::default()
+                },
+            ),
+            expected,
+            "{status}"
+        );
+    }
+    let after = credential_filter_facets(&[credential.clone()], &Default::default());
+    assert_eq!(
+        (after.normal, after.quota_exhausted, after.unknown),
+        (1, 0, 0)
+    );
+    assert_eq!((after.enabled, after.disabled), (0, 1));
+    assert_eq!(after.health_by_id.get(&1), Some(&"normal"));
+    assert_eq!(serde_json::to_value(&credential).unwrap(), original);
+    assert!(credential.disabled);
+    assert_eq!(credential.disabled_reason.as_deref(), Some("QuotaExceeded"));
+    assert_eq!(credential.failure_count, 10);
+    assert!(route_scenario_disabled_reason_is_unusable("QuotaExceeded"));
+}
+
+#[test]
+fn credential_quota_recovery_requires_a_newer_valid_balance_snapshot() {
+    let mut credential = credential_item(1, true, None, 0, 0.0, Some(25.0));
+    credential.disabled_reason = Some("QuotaExceeded".into());
+    let healthy_info = credential.account_info.clone().unwrap();
+    for last_used_at in ["2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z", "bad-date"] {
+        credential.last_used_at = Some(last_used_at.into());
+        assert!(is_quota_exhausted(&credential), "{last_used_at}");
+    }
+    credential.last_used_at = Some("2025-12-31T23:59:59Z".into());
+    assert!(credential_quota_recovered(&credential));
+    credential.last_used_at = None;
+    assert!(credential_quota_recovered(&credential));
+
+    credential.account_info = None;
+    assert!(is_quota_exhausted(&credential));
+    credential.account_info = Some(healthy_info.clone());
+    credential.account_info.as_mut().unwrap().checked_at = "bad-date".into();
+    assert!(is_quota_exhausted(&credential));
+
+    for (usage_limit, current_usage, credit_limit, credit_remaining) in [
+        (100.0, 100.0, 100.0, 50.0),
+        (100.0, 25.0, 100.0, 0.0),
+        (0.0, 0.0, 0.0, 0.0),
+        (100.0, f64::NAN, 100.0, 50.0),
+        (100.0, 25.0, 100.0, f64::INFINITY),
+        (-1.0, 0.0, 100.0, 50.0),
+    ] {
+        let mut info = healthy_info.clone();
+        info.usage_limit = usage_limit;
+        info.current_usage = current_usage;
+        info.credit_limit = credit_limit;
+        info.credit_remaining = credit_remaining;
+        credential.account_info = Some(info);
+        assert!(is_quota_exhausted(&credential));
+    }
+    for (usage_limit, credit_limit) in [(100.0, 0.0), (0.0, 100.0)] {
+        let mut info = healthy_info.clone();
+        info.usage_limit = usage_limit;
+        info.credit_limit = credit_limit;
+        credential.account_info = Some(info);
+        assert!(credential_quota_recovered(&credential));
+    }
+    credential.account_info = Some(healthy_info);
+    for reason in ACCOUNT_ERROR_DISABLE_REASONS {
+        credential.disabled_reason = Some((*reason).into());
+        assert_eq!(
+            credential_health_status(&credential),
+            "account_error",
+            "{reason}"
+        );
+    }
 }
 
 #[test]

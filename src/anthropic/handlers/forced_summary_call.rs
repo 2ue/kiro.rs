@@ -22,6 +22,7 @@ pub(super) struct SummaryContext {
     /// 外显模型的显示名与标准 ID，用于改写摘要里的自述。
     pub(super) display_name: String,
     pub(super) display_id: String,
+    pub(super) protection: Option<Arc<crate::anthropic::session_protection::ProtectionContext>>,
 }
 
 /// 按顺序滚动摘要各段文字记录：每一段都在上一份记录的基础上更新。
@@ -103,6 +104,9 @@ async fn summarize_once(
         context.runtime_config.inference_upstream_max_attempts,
         context.runtime_config.auxiliary_upstream_max_attempts,
     ));
+    if let Some(protection) = &context.protection {
+        budget.set_protection(protection.clone());
+    }
     budget.set_dispatch_route(&context.endpoint);
     budget.set_dispatch_deadline_after(std::time::Duration::from_secs(30));
     let request_id = envelope::request_id();
@@ -114,7 +118,7 @@ async fn summarize_once(
         None,
         capacity_weight_units_for_local_request(context.provider.as_ref(), prepared.input_tokens),
         Some(model.as_str()),
-        budget,
+        budget.clone(),
     )
     .await
     {
@@ -142,6 +146,15 @@ async fn summarize_once(
             .kiro_upstream_stream_max_duration_secs
             .min(crate::model::config::KIRO_UPSTREAM_STREAM_MAX_DURATION_MAX_SECS),
         || completion.touch(),
+        Some(NonStreamProtection {
+            budget: &budget,
+            request_id: &request_id,
+            completion: &completion,
+            credential_label: context
+                .provider
+                .credential_label(completion.credential_id()),
+            usage: None,
+        }),
     )
     .await
     {

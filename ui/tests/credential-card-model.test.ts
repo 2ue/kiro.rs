@@ -244,3 +244,15 @@ test('a later success removes the stale error marker without changing scheduler 
   assert.equal(residual.transientFailureStreak, 10)
   assert.equal(credentialFlags({ ...residual, lastUsedAt: '1970-01-01T00:00:00Z' }).find((flag) => flag.key === 'errors')?.label, '错误记录 10')
 })
+
+test('quota recovery clears the exhausted badge while keeping the account disabled', () => {
+  const recovered = { ...healthy, disabled: true, disabledReason: 'QuotaExceeded', healthStatus: 'normal' as const }
+  const original = structuredClone(recovered)
+  assert.deepEqual(credentialStatusMeta(recovered), {
+    kind: 'disabled', label: '已禁用', title: '额度已恢复；账号保持禁用，历史禁用原因：额度用尽',
+  })
+  assert.deepEqual(recovered, original)
+  assert.equal(credentialStatusMeta({ ...recovered, healthStatus: 'quota_exhausted' }).label, '额度用尽')
+  assert.equal(credentialStatusMeta({ ...recovered, healthStatus: undefined }).label, '额度用尽')
+  assert.equal(credentialStatusMeta({ ...recovered, disabled: false }).label, '正常')
+})

@@ -1,3 +1,4 @@
+import { canonicalModelId, parseModelIds } from '@/lib/model-identity'
 import { Plus, RotateCcw, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { Badge, Button, Input } from '@/components/ui'
@@ -5,24 +6,14 @@ import { useModelCapabilities } from '@/hooks/use-usage'
 import type { ModelFilterMode } from '@/types/api'
 
 export function parseSupportedModelItems(value: string): string[] {
-  const seen = new Set<string>()
-  const models: string[] = []
-  for (const item of value.split(/[\s,，;；]+/)) {
-    const model = item.trim()
-    if (!model) continue
-    const key = model.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    models.push(model)
-  }
-  return models
+  return parseModelIds(value)
 }
 
 export function mergeSupportedModels(current: string[], incoming: string[]): string[] {
   const seen = new Set<string>()
   const next: string[] = []
   for (const model of [...current, ...incoming]) {
-    const trimmed = model.trim()
+    const trimmed = canonicalModelId(model)
     if (!trimmed) continue
     const key = trimmed.toLowerCase()
     if (seen.has(key)) continue

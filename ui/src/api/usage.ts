@@ -310,6 +310,11 @@ export async function getForcedModelCatalog(): Promise<ForcedModelCatalog> {
   return data
 }
 
+export async function setModelListed(model: string, listed: boolean): Promise<ModelCapabilitiesStatus> {
+  const { data } = await api.patch<ModelCapabilitiesStatus>(`/model-capabilities/${encodeURIComponent(model)}/listed`, { listed })
+  return data
+}
+
 export async function syncModelCapabilities(
   payload: SyncModelCapabilitiesRequest = {},
 ): Promise<ModelCapabilitiesStatus> {
@@ -334,8 +339,8 @@ export async function getSubscriptionModelLists(): Promise<SubscriptionModelList
   return data
 }
 
-export async function setSubscriptionModelList(tier: string, models: string[]): Promise<SubscriptionModelListsResponse> {
-  const { data } = await api.put<SubscriptionModelListsResponse>(`/subscription-model-lists/${encodeURIComponent(tier)}`, { models })
+export async function setSubscriptionModelList(tier: string, models: string[], metadata?: Record<string, import('../types/api').SubscriptionModelMetadata>): Promise<SubscriptionModelListsResponse> {
+  const { data } = await api.put<SubscriptionModelListsResponse>(`/subscription-model-lists/${encodeURIComponent(tier)}`, { models, metadata })
   return data
 }
 

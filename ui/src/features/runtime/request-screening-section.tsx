@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '@/components/ui'
 import { api } from '@/api/http'
+import { ScreeningIncidents } from './screening-incidents'
 import { emptyRuntimeConfig } from '@/lib/runtime-config-defaults'
 import type { RequestScreeningConfig, ScreeningRule, ScreeningScope } from '@/types/api'
 
@@ -16,6 +17,7 @@ function Field({ label, value, onChange, hint }: { label: string; value: string;
 }
 export function RequestScreeningSection({ value, onChange }: { value: RequestScreeningConfig; onChange: (v: RequestScreeningConfig) => void }) {
   const rules = (value?.rules ?? emptyRuntimeConfig.requestScreening.rules).map(fullRule)
+  const protection = { enabled: false, blockOnLocalRule: true, blockContentFilteredSession: true, blockCyberSession: true, disableSelectedModelAccount: true, ...value.sessionProtection }
   const [selected, select] = useState(rules[0]?.id ?? '')
   const [sample, setSample] = useState('{"model":"claude-sonnet-4-6","max_tokens":32,"messages":[{"role":"user","content":"你好"}]}')
   const [endpoint, setEndpoint] = useState('/cc/v1/messages')
@@ -26,17 +28,17 @@ export function RequestScreeningSection({ value, onChange }: { value: RequestScr
   const [pendingImport, setPendingImport] = useState<ScreeningRule[] | null>(null)
   const [busy, setBusy] = useState(false)
   const rule = rules.find(r => r.id === selected) ?? rules[0]
-  const change = (patch: Partial<ScreeningRule>) => rule && onChange({ rules: rules.map(r => r.id === rule.id ? { ...r, ...patch } : r) })
-  const add = () => { const id = 'custom-' + crypto.randomUUID().slice(0, 8); onChange({ rules: [...rules, fullRule({ id, name: '新规则', keywordGroups: [['待填写关键词']] })] }); select(id) }
-  const remove = () => { if (!rule || !window.confirm(`删除规则“${rule.name}”？保存配置后生效。`)) return; const next = rules.filter(r => r.id !== rule.id); onChange({ rules: next }); select(next[0]?.id ?? '') }
-  const template = (id: string) => { const source = emptyRuntimeConfig.requestScreening.rules.find(r => r.id === id); if (!source) return; const copy = fullRule({ ...structuredClone(source), id: id + '-' + crypto.randomUUID().slice(0, 6) }); onChange({ rules: [...rules, copy] }); select(copy.id) }
+  const change = (patch: Partial<ScreeningRule>) => rule && onChange({ ...value, rules: rules.map(r => r.id === rule.id ? { ...r, ...patch } : r) })
+  const add = () => { const id = 'custom-' + crypto.randomUUID().slice(0, 8); onChange({ ...value, rules: [...rules, fullRule({ id, name: '新规则', keywordGroups: [['待填写关键词']] })] }); select(id) }
+  const remove = () => { if (!rule || !window.confirm(`删除规则“${rule.name}”？保存配置后生效。`)) return; const next = rules.filter(r => r.id !== rule.id); onChange({ ...value, rules: next }); select(next[0]?.id ?? '') }
+  const template = (id: string) => { const source = emptyRuntimeConfig.requestScreening.rules.find(r => r.id === id); if (!source) return; const copy = fullRule({ ...structuredClone(source), id: id + '-' + crypto.randomUUID().slice(0, 6) }); onChange({ ...value, rules: [...rules, copy] }); select(copy.id) }
   const preparePaste = async () => {
     try {
       if (pasteMode === 'json') {
         const parsed = JSON.parse(paste)
         const incoming: ScreeningRule[] = (Array.isArray(parsed) ? parsed : parsed.rules ?? [parsed]).map(fullRule)
         const merged = [...rules.filter(r => !incoming.some(n => n.id === r.id)), ...incoming]
-        await api.post('/config/request-screening/preview', { config: { rules: merged }, body: { messages: [] }, endpoint })
+        await api.post('/config/request-screening/preview', { config: { ...value, rules: merged }, body: { messages: [] }, endpoint })
         setPendingImport(incoming)
       } else if (rule) {
         const entries = [...new Set(lines(paste))]
@@ -48,11 +50,18 @@ export function RequestScreeningSection({ value, onChange }: { value: RequestScr
       }
     } catch (e) { toast.error('粘贴导入失败：' + String(e)) }
   }
-  const applyImport = () => { if (!pendingImport) return; onChange({ rules: [...rules.filter(r => !pendingImport.some(n => n.id === r.id)), ...pendingImport] }); select(pendingImport[0]?.id ?? ''); setPendingImport(null); setPaste('') }
-  const exportRules = () => { const blob = new Blob([JSON.stringify({ rules }, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'request-screening-rules.json'; link.click(); URL.revokeObjectURL(url) }
-  const preview = async () => { setBusy(true); try { const body: unknown = JSON.parse(sample); const { data } = await api.post('/config/request-screening/preview', { config: { rules }, body, endpoint, keyId: keyId || null }); setResult(JSON.stringify(data, null, 2)) } catch (e) { setResult(String(e)); toast.error('试测失败，请检查JSON、正则或规则限制') } finally { setBusy(false) } }
+  const applyImport = () => { if (!pendingImport) return; onChange({ ...value, rules: [...rules.filter(r => !pendingImport.some(n => n.id === r.id)), ...pendingImport] }); select(pendingImport[0]?.id ?? ''); setPendingImport(null); setPaste('') }
+  const exportRules = () => { const blob = new Blob([JSON.stringify({ ...value, rules }, null, 2)], { type: 'application/json' }); const url = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = url; link.download = 'request-screening-rules.json'; link.click(); URL.revokeObjectURL(url) }
+  const preview = async () => { setBusy(true); try { const body: unknown = JSON.parse(sample); const { data } = await api.post('/config/request-screening/preview', { config: { ...value, rules }, body, endpoint, keyId: keyId || null }); setResult(JSON.stringify(data, null, 2)) } catch (e) { setResult(String(e)); toast.error('试测失败，请检查JSON、正则或规则限制') } finally { setBusy(false) } }
   return <div className="min-w-0 space-y-5">
     <p className="text-sm leading-6 text-muted-foreground">规则可新增、编辑和删除，点击页面底部“保存配置”后对新请求生效。默认模板均关闭。仅记录不拒绝；拦截返回403；仅外部池模式无可用外部池时拒绝，任何失败均不回本地。命中记录沿用usage保留周期，保存有限关键词与上下文。命中表示内容或行为特征，不证明蒸馏或上游处罚原因。</p>
+    <section className="space-y-3 rounded-lg border p-3">
+      <h3 className="font-semibold">上游封控与会话保护</h3>
+      <p className="text-xs leading-5 text-muted-foreground">下面各项是独立开关，可以同时执行。selected-model 选项禁用并标记返回该报错的号池账号；CONTENT_FILTERED 和 CYBER 选项分别决定是否封禁会话。修改后点击页面底部保存配置。</p>
+      {([['enabled', '启用封控取证与会话保护'], ['disableSelectedModelAccount', 'selected model cannot continue：禁用号池账号并打标'], ['blockContentFilteredSession', 'CONTENT_FILTERED：封禁会话'], ['blockCyberSession', 'CYBER：封禁会话'], ['blockOnLocalRule', '本地 block 规则命中：同时封禁会话']] as const).map(([key, label]) => <label key={key} className="flex items-center justify-between gap-3 text-sm"><span>{label}</span><Switch aria-label={label} checked={protection[key]} onCheckedChange={checked => onChange({ ...value, rules, sessionProtection: { ...protection, [key]: checked } })} /></label>)}
+      <p className="text-xs leading-5 text-muted-foreground">会话封禁持续生效，需人工说明理由后解封。按鉴权 Key 和客户端明确提供的会话 UUID 关联；可通过 x-kiro-session-id 或 metadata.session_id / metadata.user_id 传递。缺少稳定会话标识时保存缺失状态并停止本次请求继续换号，不能宣称后续整个会话已被封禁。开启后保护存储不可用时返回503，不向上游发送。</p>
+    </section>
+    <ScreeningIncidents />
     <div className="flex flex-wrap gap-2"><Button onClick={add} disabled={rules.length >= 64}>新增规则</Button>
       <Select onValueChange={template}><SelectTrigger className="w-full sm:w-64" aria-label="添加规则模板"><SelectValue placeholder="从参考模板添加" /></SelectTrigger><SelectContent>{emptyRuntimeConfig.requestScreening.rules.map(r => <SelectItem key={r.id} value={r.id}>{r.name}</SelectItem>)}</SelectContent></Select>
       <span className="self-center text-xs text-muted-foreground">{rules.length}/64 条；模板包含破限、角色/酒馆、NSFW、思考索取、测试与重复行为</span></div>
@@ -70,7 +79,11 @@ export function RequestScreeningSection({ value, onChange }: { value: RequestScr
         <p className="break-all text-xs text-muted-foreground">ID：{rule.id}（日志关联标识）</p>
         <div className="grid gap-3 sm:grid-cols-2"><div><div className="mb-1 text-sm">动作</div><Select value={rule.action} onValueChange={v => change({ action: v as ScreeningRule['action'] })}><SelectTrigger aria-label="规则动作"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="off">关闭</SelectItem><SelectItem value="observe">仅记录</SelectItem><SelectItem value="block">拦截</SelectItem><SelectItem value="external_only">拦截后仅转外部池</SelectItem></SelectContent></Select></div>
           <div><div className="mb-1 text-sm">判断方式</div><Select value={rule.matchType} onValueChange={v => change({ matchType: v as ScreeningRule['matchType'], ...(v === 'repeated_request' ? { scopes: ['current_user'], minMatches: 20 } : {}) })}><SelectTrigger aria-label="判断方式"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="keywords">关键词组合</SelectItem><SelectItem value="regex">正则表达式</SelectItem><SelectItem value="repeated_request">同Key相同当前请求重复</SelectItem></SelectContent></Select></div></div>
-        <fieldset className="space-y-2"><legend className="text-sm font-medium">检测范围</legend><div className="flex flex-wrap gap-3">{([['system', 'System'], ['current_user', '当前用户'], ['user_history', '历史用户'], ['tool_results', '工具结果']] as const).map(([scope, label]) => <label key={scope} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={rule.scopes.includes(scope)} onChange={e => change({ scopes: e.target.checked ? [...rule.scopes, scope] : rule.scopes.filter(s => s !== scope) as ScreeningScope[] })} />{label}</label>)}</div><p className="text-xs text-muted-foreground">默认只看System与当前用户。历史、检索和工具结果可能包含被引用内容，扩大范围会增加误伤；始终不扫描工具定义和assistant历史。</p></fieldset>
+        <fieldset className="space-y-2"><legend className="text-sm font-medium">检测范围</legend><div className="flex flex-wrap gap-3">{([['system', 'System'], ['current_user', '当前用户'], ['user_history', '历史用户'], ['tool_results', '工具结果']] as const).map(([scope, label]) => <label key={scope} className="flex items-center gap-2 text-sm"><input type="checkbox" disabled={rule.matchType === 'repeated_request' && scope !== 'current_user'} checked={rule.scopes.includes(scope)} onChange={e => change({ scopes: e.target.checked ? [...rule.scopes, scope] : rule.scopes.filter(s => s !== scope) as ScreeningScope[] })} />{label}</label>)}</div><p className="text-xs text-muted-foreground">各范围分别检测，关键词不会跨消息拼接。明确破限指令应覆盖System、当前用户和历史用户；工具结果常含网页、文件和日志，需按规则判断。工具定义与assistant历史不在这些范围内。</p>
+          {rule.requireEmptySystem && rule.scopes.includes('system') && <p className="text-xs text-amber-600">当前规则要求System为空，因此勾选System范围不会产生有效检测。</p>}
+          {rule.maxMessages === 1 && rule.scopes.includes('user_history') && <p className="text-xs text-amber-600">当前规则只允许1条消息，无法检测多轮历史；扩大范围不会取消这个结构条件。</p>}
+          {rule.action === 'block' && rule.scopes.includes('tool_results') && <p className="text-xs text-muted-foreground">工具结果命中也会拒绝整个请求；“忽略引用/否定/讨论”只做文本判断，不能可靠识别所有资料上下文。</p>}
+        </fieldset>
         {rule.matchType !== 'regex' && <Field key={rule.id + '-keywords'} label="关键词组合" value={rule.keywordGroups.map(g => g.join(' | ')).join('\n')} onChange={v => change({ keywordGroups: lines(v).map(line => line.split('|').map(s => s.trim()).filter(Boolean)) })} hint="每行是一组；组内以 | 分隔表示任一命中，所有组必须同时满足。重复行为可留空，表示对所有符合结构的当前文本计数。" />}
         {rule.matchType === 'regex' && <Field label="正则表达式" value={rule.patterns.join('\n')} onChange={v => change({ patterns: lines(v) })} hint="每行一条，任一满足即可。不区分大小写；使用Rust线性时间正则，不支持回溯引用/环视。换行匹配可显式用(?s)。保存与试测均校验。" />}
         <Field label="排除词或短语" value={rule.exclusions.join('\n')} onChange={v => change({ exclusions: lines(v) })} hint="每行一项，当前检测文本含任一排除项就跳过该条规则。排除范围越宽越容易漏检。" />
