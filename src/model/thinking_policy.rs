@@ -320,11 +320,13 @@ mod tests {
     }
     #[test]
     fn explicit_new_preserve_defaults_override_legacy_forced_defaults() {
-        let mut forced = crate::model::forced_model_mapping::ForcedModelMappingConfig::default();
-        forced.enabled = true;
-        forced.default_thinking_enabled = true;
-        forced.default_thinking_display =
-            crate::model::forced_model_mapping::ForcedThinkingDisplay::Summarized;
+        let forced = crate::model::forced_model_mapping::ForcedModelMappingConfig {
+            enabled: true,
+            default_thinking_enabled: true,
+            default_thinking_display:
+                crate::model::forced_model_mapping::ForcedThinkingDisplay::Summarized,
+            ..Default::default()
+        };
         let migrated = ThinkingPolicyConfig::default().with_legacy_forced_defaults(&forced);
         assert_eq!(
             migrated

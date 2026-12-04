@@ -606,10 +606,12 @@ mod tests {
     }
     #[test]
     fn forced_mapping_cannot_reopen_disabled_or_preserved_request() {
-        let mut mapping = crate::model::forced_model_mapping::ForcedModelMappingConfig::default();
-        mapping.enabled = true;
-        mapping.default_target = "claude-haiku-4-5".into();
-        mapping.default_thinking_enabled = true;
+        let mapping = crate::model::forced_model_mapping::ForcedModelMappingConfig {
+            enabled: true,
+            default_target: "claude-haiku-4-5".into(),
+            default_thinking_enabled: true,
+            ..Default::default()
+        };
         for mode in ["follow_user", "force_off"] {
             let policy: ThinkingPolicyConfig=serde_json::from_value(json!({"defaults":{"computation":"preserve","display":"preserve","budgetTokens":"preserve"},"overrides":{"mode":mode,"display":"follow_user"}})).unwrap();
             let mut request: MessagesRequest=serde_json::from_value(json!({"model":"claude-opus-5-5","max_tokens":4096,"messages":[{"role":"user","content":"hello"}]})).unwrap();
