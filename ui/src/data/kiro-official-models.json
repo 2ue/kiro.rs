@@ -16,7 +16,17 @@
         "pro_plus": true,
         "pro_max": true,
         "power": true
-      }
+      },
+      "creditRateBands": [
+        {
+          "throughInputTokens": 272000,
+          "multiplier": "4.4"
+        },
+        {
+          "throughInputTokens": null,
+          "multiplier": "8.8"
+        }
+      ]
     },
     {
       "model": null,
@@ -30,7 +40,17 @@
         "pro_plus": true,
         "pro_max": true,
         "power": true
-      }
+      },
+      "creditRateBands": [
+        {
+          "throughInputTokens": 272000,
+          "multiplier": "2.2"
+        },
+        {
+          "throughInputTokens": null,
+          "multiplier": "4.4"
+        }
+      ]
     },
     {
       "model": null,
@@ -44,7 +64,17 @@
         "pro_plus": true,
         "pro_max": true,
         "power": true
-      }
+      },
+      "creditRateBands": [
+        {
+          "throughInputTokens": 272000,
+          "multiplier": "0.6"
+        },
+        {
+          "throughInputTokens": null,
+          "multiplier": "1.2"
+        }
+      ]
     },
     {
       "model": null,
@@ -58,7 +88,17 @@
         "pro_plus": false,
         "pro_max": false,
         "power": false
-      }
+      },
+      "creditRateBands": [
+        {
+          "throughInputTokens": 272000,
+          "multiplier": "0.2"
+        },
+        {
+          "throughInputTokens": null,
+          "multiplier": "0.4"
+        }
+      ]
     },
     {
       "model": null,
@@ -72,7 +112,17 @@
         "pro_plus": false,
         "pro_max": false,
         "power": false
-      }
+      },
+      "creditRateBands": [
+        {
+          "throughInputTokens": 272000,
+          "multiplier": "7.2"
+        },
+        {
+          "throughInputTokens": null,
+          "multiplier": "14.4"
+        }
+      ]
     },
     {
       "model": "claude-fable-5-2",
@@ -142,7 +192,17 @@
         "pro_plus": true,
         "pro_max": true,
         "power": true
-      }
+      },
+      "creditRateBands": [
+        {
+          "throughInputTokens": 100000,
+          "multiplier": "0.06"
+        },
+        {
+          "throughInputTokens": null,
+          "multiplier": "0.3"
+        }
+      ]
     },
     {
       "model": "claude-opus-5",
@@ -310,7 +370,17 @@
         "pro_plus": true,
         "pro_max": true,
         "power": true
-      }
+      },
+      "creditRateBands": [
+        {
+          "throughInputTokens": 200000,
+          "multiplier": "2.7"
+        },
+        {
+          "throughInputTokens": 500000,
+          "multiplier": "5.4"
+        }
+      ]
     },
     {
       "model": null,
@@ -410,5 +480,6 @@
         "power": true
       }
     }
-  ]
+  ],
+  "creditRateNotice": "积分倍率以 Auto=1x 为基准；同倍率不代表同一任务消耗相同积分，实际还受输出、推理深度与 tokenizer 影响。分段边界含下限档的上界；超过上界使用下一档。"
 }
