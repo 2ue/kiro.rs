@@ -367,7 +367,7 @@ pub(super) async fn handle_messages_endpoint(
                 .and_then(|resolved| state.model_capabilities.max_output_tokens_for(resolved))
                 .or_else(|| state.model_capabilities.max_output_tokens_for(model))
         });
-    let (_, thinking_overrides) = runtime_config
+    let (thinking_defaults, thinking_overrides) = runtime_config
         .thinking_policy
         .effective(&endpoint, &policy_model);
     if thinking_overrides.mode != crate::model::thinking_policy::ThinkingMode::FollowUser {
@@ -397,7 +397,11 @@ pub(super) async fn handle_messages_endpoint(
             }
         }
     }
-    let budget_repair = if compat.repair_thinking_budget {
+    let configured_budget = matches!(
+        thinking_defaults.budget_tokens,
+        crate::model::thinking_policy::ThinkingBudgetDefault::Tokens(_)
+    );
+    let budget_repair = if compat.repair_thinking_budget && !configured_budget {
         normalize_raw_reasoning_protocol_with_probe_and_limit(
             &raw_body,
             &raw_probe,

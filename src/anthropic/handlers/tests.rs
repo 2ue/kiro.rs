@@ -20131,6 +20131,18 @@ async fn run_thinking_policy_defaults_http_matrix() {
                 StatusCode::OK,
             ),
             (
+                json!({"computation":"enabled","display":"summarized","budgetTokens":2048}),
+                json!({}),
+                json!({"type":"enabled"}),
+                StatusCode::OK,
+            ),
+            (
+                json!({"computation":"enabled","display":"summarized","budgetTokens":2048}),
+                json!({}),
+                json!({"type":"enabled","budget_tokens":1}),
+                StatusCode::OK,
+            ),
+            (
                 json!({"computation":"preserve","display":"preserve","budgetTokens":"preserve"}),
                 json!({}),
                 json!({"type":"unknown","display":"updates"}),
@@ -20147,7 +20159,7 @@ async fn run_thinking_policy_defaults_http_matrix() {
                 HandlerEventStreamFault::BinaryEventStreamWithJsonContentType,
             )
             .await;
-            let (app, _) =
+            let (app, recorder) =
                 handler_eventstream_fault_router_with_config(&upstream.base_url, 1, 1, |config| {
                     config.thinking_policy =
                         serde_json::from_value(json!({"defaults":defaults,"overrides":overrides}))
@@ -20169,6 +20181,13 @@ async fn run_thinking_policy_defaults_http_matrix() {
                 expected,
                 "stream={stream}, controls={supplied}"
             );
+            let request_id = response
+                .headers()
+                .get("x-request-id")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned();
             let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
                 .await
                 .unwrap();
@@ -20178,6 +20197,13 @@ async fn run_thinking_policy_defaults_http_matrix() {
                     "{}",
                     String::from_utf8_lossy(&bytes)
                 );
+                if let Some(budget) = defaults["budgetTokens"].as_i64() {
+                    let record = usage_record_for_request(&recorder, &request_id);
+                    assert_eq!(
+                        record.error_metadata.as_ref().unwrap()["thinkingPolicy"]["budgetTokens"],
+                        budget
+                    );
+                }
             } else {
                 assert_eq!(upstream.hits(), 0);
             }
