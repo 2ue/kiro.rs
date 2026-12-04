@@ -87,7 +87,7 @@ fn controls(
             }
         }
         ThinkingMode::ForceOn => {
-            if !valid_type(thinking).is_some_and(|kind| kind != "disabled") {
+            if valid_type(thinking).is_none_or(|kind| kind == "disabled") {
                 replace_computation(thinking, model, true);
             }
         }
@@ -204,16 +204,15 @@ pub(crate) fn apply_raw(
         &mut thinking,
         &mut output,
     )?;
-    if defaults.display == Display::Preserve && overrides.display == ThinkingVisibility::FollowUser
+    if defaults.display == Display::Preserve
+        && overrides.display == ThinkingVisibility::FollowUser
+        && let Some(display) = thinking.as_ref().and_then(|v| v.get("display"))
+        && !display.is_null()
+        && !display
+            .as_str()
+            .is_some_and(|s| matches!(s, "summarized" | "omitted" | "updates"))
     {
-        if let Some(display) = thinking.as_ref().and_then(|v| v.get("display"))
-            && !display.is_null()
-            && !display
-                .as_str()
-                .is_some_and(|s| matches!(s, "summarized" | "omitted" | "updates"))
-        {
-            return Err("thinking.display is invalid and its default policy is preserve".into());
-        }
+        return Err("thinking.display is invalid and its default policy is preserve".into());
     }
     if thinking == original_thinking && output == original_output {
         return Ok(None);

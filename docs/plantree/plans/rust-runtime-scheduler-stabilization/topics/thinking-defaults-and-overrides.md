@@ -2,11 +2,11 @@
 
 Role: 针对客户端thinking协议、可配置缺省值、计算与展示强制策略的目标合同
 
-Status: Planning，2026-12-04；仅分析和文档，未实现或修改运行配置
+Status: Implemented，2026-12-05；实现已完成，发布验证中；未修改生产运行配置
 
 Authority: 当前明确需求优先于旧的零散默认值与兼容处理；不将现有实现描述成已满足目标
 
-Related: [已发布统一策略](screening-routing-and-thinking-policy.md)、[f5插件与终端对照](../../../../analysis/f5-vscode-thinking-expansion-20261204.md)
+Related: [已发布统一策略](screening-routing-and-thinking-policy.md)；f5 插件与终端对照证据保留在独立诊断工作树，不复制原始会话与凭据
 
 ## 目标与优先级
 
@@ -16,9 +16,9 @@ Related: [已发布统一策略](screening-routing-and-thinking-policy.md)、[f5
 
 计算与展示独立解析：display非法不能清掉合法的type/budget；type缺失或非法不能顺手清掉合法display。输入本身不是有效JSON、messages结构损坏等仍按正常协议报错，只对启用默认回退的thinking控制字段实施明确的兼容回退。preserve保留未传、null、未知枚举与错误字段类型的区别；必要的协议/能力校验仍执行，可能明确报错，不以“兼容”为理由悄悄换值。它承诺保留控制语义与原始字段状态，不承诺跨协议转换后JSON字节顺序不变。
 
-## 配置模型提案
+## 配置结构
 
-沿用现有thinkingPolicy入口与规则，新增默认值和全局双三态；下面是**待实现结构示意，不是当前版本可直接使用的API请求**：
+沿用现有thinkingPolicy入口与规则，新增默认值和全局双三态；以下结构已实现：
 
 ```json
 {
@@ -98,7 +98,7 @@ force_show只要求上游提供其可公开输出的思考摘要；没有正文�
 
 不新增与thinkingPolicy平行的控制入口。forcedModelMapping.defaultThinkingEnabled/defaultThinkingDisplay迁入默认层或作为可见的旧值映射，不再独立裁决，preserve时不能用旧forced默认再次补写；已有forceHideThinking保留最高优先语义，并在UI说明冲突。旧配置迁移保留显式意图，不能把现网summarized默认变为强制显示。
 
-## 当前源码差距
+## 实施前源码差距（历史记录）
 
 - 已有：计算/显示双三态规则、display宽容解析、隐藏过滤与forced映射后再次apply；它们应复用。
 - 未完整具备：全局统一可配置默认、preserve不介入模式、官方默认来源表和逐字段来源可观测性。main ThinkingDisplay::default_for_model与forced默认配置分散；Thinking序列化会丢弃非法display，不能直接当作preserve实现。
@@ -112,4 +112,4 @@ force_show只要求上游提供其可公开输出的思考摘要；没有正文�
 
 核心断言：preserve不补缺失字段、不将非法值改成合法默认，且不会被forced旧默认或重试阶段再次改写；合法updates不被普通默认覆盖；默认summarized只补缺失/非法；force_show覆盖updates；force_off不被映射重开；force_show不启用已关闭计算；force_hide不漏文字且不误删工具。配置界面与usage显示最终来源（含preserved）和不支持原因，无需保存完整提示词。
 
-客户端showThinkingSummaries=true仅是前一轮的局部验证/临时偏好，不作为系统实施前提。当前仅冻结需求与设计；后续先按本合同细化官方能力来源与迁移，再实施，保留资源克制及独立发布要求。
+客户端showThinkingSummaries=true仅是前一轮的局部验证/临时偏好，不作为系统实施前提。本轮已实现逐字段默认、preserve、独立强制、入口意图恢复与 usage 来源元数据。官方值复用仓库现有模型能力合同；固定预算 1024 明确作为协议兼容下限，不称为官方固定默认。未知模型不猜测计算默认。验证与发布证据另记于本工作树分析报告，生产配置保持不变。

@@ -20766,7 +20766,14 @@ async fn run_thinking_policy_defaults_http_matrix() {
                 expected,
                 "stream={stream}, controls={supplied}"
             );
-            let request_id = response.headers().get("x-request-id").unwrap().to_str().unwrap().to_owned();
+            let request_id = response
+                .headers()
+                .get("x-request-id")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned();
+
             let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
                 .await
                 .unwrap();
@@ -20778,7 +20785,11 @@ async fn run_thinking_policy_defaults_http_matrix() {
                 );
                 if let Some(budget) = defaults["budgetTokens"].as_i64() {
                     let record = usage_record_for_request(&recorder, &request_id);
-                    assert_eq!(record.error_metadata.as_ref().unwrap()["thinkingPolicy"]["budgetTokens"], budget);
+                    assert_eq!(
+                        record.error_metadata.as_ref().unwrap()["thinkingPolicy"]["budgetTokens"],
+                        budget
+                    );
+
                 }
             } else {
                 assert_eq!(upstream.hits(), 0);
