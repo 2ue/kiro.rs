@@ -1,3 +1,4 @@
+import { officialCreditRateLabel } from '@/lib/official-model-rates'
 import officialCatalog from '@/data/kiro-official-models.json'
 import { canonicalModelId, modelQuerySpellings } from '@/lib/model-identity'
 import { useEffect, useMemo, useState } from 'react'
@@ -423,7 +424,7 @@ export function ModelsPage() {
         officialName: item.name,
         pricing: item.model ? findPricing(priceIndex, item.model)?.pricing : undefined,
         source: item.model ? findPricing(priceIndex, item.model)?.source : undefined,
-        creditRate: item.creditRate, context: item.context,
+        creditRate: officialCreditRateLabel(item.creditRate, 'creditRateBands' in item ? item.creditRateBands : undefined), context: item.context,
       }))
       : pricing.data?.models ?? []
     return rows.filter((item) => `${item.model} ${item.officialName || ''}`.toLowerCase().includes(query))
@@ -534,7 +535,7 @@ export function ModelsPage() {
       >
         <div className="space-y-2 border-b p-4">
           <div className="flex gap-2"><Button size="xs" variant={priceView === 'official' ? 'default' : 'outline'} onClick={() => { setPriceView('official'); setPriceLimit(100) }}>Kiro 官方支持</Button><Button size="xs" variant={priceView === 'all' ? 'default' : 'outline'} onClick={() => { setPriceView('all'); setPriceLimit(100) }}>完整价格库</Button></div>
-          {priceView === 'official' && <p className="text-xs text-muted-foreground">官方目录快照：{officialCatalog.fetchedOn} · <a href={officialCatalog.sourceUrl} target="_blank" rel="noreferrer" className="underline">来源</a>。积分倍率与美元 Token 单价独立；缺少单价显示未定价。</p>}
+          {priceView === 'official' && <p className="text-xs text-muted-foreground">官方目录快照：{officialCatalog.fetchedOn} · <a href={officialCatalog.sourceUrl} target="_blank" rel="noreferrer" className="underline">来源</a>。积分倍率与美元 Token 单价独立；缺少单价显示未定价。{officialCatalog.creditRateNotice}</p>}
           <div className="relative">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
@@ -574,7 +575,7 @@ export function ModelsPage() {
                 {filteredPrices.slice(0, priceLimit).map((item) => (
                   <TableRow key={item.model}>
                     <TableCell className="font-mono text-xs max-w-[260px]">
-                      <div className="truncate" title={item.model}>{canonicalModelId(item.model)}</div>
+                      <div className="truncate" title={item.model}>{item.officialName && !officialCatalog.models.some((model) => model.model === item.model) ? item.officialName : canonicalModelId(item.model)}</div>
                     </TableCell>
                     <TableCell>
                       <Badge tone={item.pricing ? sourceTone(item.source) : 'warning'}>{item.pricing ? sourceLabel(item.source) : '未定价'}</Badge>
