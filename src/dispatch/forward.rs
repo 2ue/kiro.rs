@@ -587,6 +587,11 @@ impl DispatchManager {
             let mut buffer = Vec::<u8>::new();
             let mut last_chunk_at = Instant::now();
             let stream_keepalive_interval = account_stream_keepalive_interval(stream_idle_timeout);
+            let allows_keepalive = route
+                .ctx
+                .adapter
+                .stream_semantics()
+                .allows_keepalive(&route.ctx.facts);
             let capture_request_id = upstream_chunk_index
                 .as_ref()
                 .map(|_| route.ctx.request_id.clone());
@@ -657,7 +662,7 @@ impl DispatchManager {
             }
             let stream = futures::stream::unfold(
                 (
-                    body_stream,
+                    Some(body_stream),
                     (!prefix.is_empty()).then_some(prefix),
                     buffer,
                     Some(lease),
@@ -669,7 +674,7 @@ impl DispatchManager {
                     mut body_stream,
                     mut prefix,
                     mut buffer,
-                    lease,
+                    mut lease,
                     mut last_chunk_at,
                     mut last_keepalive_at,
                     finished,
@@ -716,6 +721,15 @@ impl DispatchManager {
                                 client_model.as_deref(),
                             );
                             if !projected.bytes.is_empty() {
+                                let finished = super::stream_runtime::stream_batch_ends_after_error(
+                                    stream_plan.adapter(),
+                                    &projected,
+                                );
+                                if finished {
+                                    body_stream.take();
+                                    lease.take();
+                                    buffer.clear();
+                                }
                                 last_keepalive_at = Instant::now();
                                 usage_capture.lock().downstream_chunks.publish(
                                     summarize_stream_batch_with_adapter(
@@ -732,13 +746,13 @@ impl DispatchManager {
                                         lease,
                                         last_chunk_at,
                                         last_keepalive_at,
-                                        false,
+                                        finished,
                                     ),
                                 ));
                             }
                             tokio::select! {
                                 biased;
-                                chunk = body_stream.next() => {
+                                chunk = body_stream.as_mut().expect("active upstream stream").next() => {
                                     match chunk {
                                         Some(Ok(chunk)) => {
                                             record_external_upstream_chunk(
@@ -762,6 +776,14 @@ impl DispatchManager {
                                                 client_model.as_deref(),
                                             );
                                             if !projected.bytes.is_empty() {
+                                                let finished = super::stream_runtime::stream_batch_ends_after_error(
+                                                    stream_plan.adapter(), &projected,
+                                                );
+                                                if finished {
+                                                    body_stream.take();
+                                                    lease.take();
+                                                    buffer.clear();
+                                                }
                                                 last_keepalive_at = Instant::now();
                                                 usage_capture.lock().downstream_chunks.publish(summarize_stream_batch_with_adapter(stream_plan.adapter(), &projected));
                                                 return Some((
@@ -773,7 +795,7 @@ impl DispatchManager {
                                                         lease,
                                                         last_chunk_at,
                                                         last_keepalive_at,
-                                                        false,
+                                                        finished,
                                                     ),
                                                 ));
                                             }
@@ -868,6 +890,19 @@ impl DispatchManager {
                                                 tail.bytes.extend(finished.bytes);
                                                 tail.events.extend(finished.events);
                                             }
+                                            let missing_terminal = super::stream_runtime::stream_eof_requires_error(
+                                                stream_plan.adapter(), &usage_capture.lock(),
+                                            );
+                                            if missing_terminal {
+                                                let event = external_post_output_terminal_error_event_with_adapter(
+                                                    stream_plan.adapter(), stream_error_mask.as_ref(),
+                                                    "overloaded_error", Some(&usage_capture),
+                                                    "external stream ended before a terminal event",
+                                                );
+                                                tail.events.push(crate::dispatch::sse::parse(Bytes::from(event.clone())));
+                                                tail.bytes.extend(event);
+                                            }
+                                            body_stream.take();
                                             if !tail.bytes.is_empty() {
                                                 usage_capture.lock().downstream_chunks.publish(summarize_stream_batch_with_adapter(stream_plan.adapter(), &tail));
                                             }
@@ -961,7 +996,7 @@ impl DispatchManager {
                                 _ = account_stream_keepalive_deadline(
                                     last_keepalive_at,
                                     stream_keepalive_interval,
-                                ) => {
+                                ), if allows_keepalive => {
                                     last_keepalive_at = Instant::now();
                                     let ping = Bytes::from_static(
                                         stream_plan.adapter().early_commit_protocol().keepalive_event(),
@@ -1008,6 +1043,14 @@ impl DispatchManager {
                     outbound_model.clone(),
                 )
             })?;
+            let response = super::stream_output::encode_response(
+                response,
+                route.ctx.adapter,
+                &route.ctx.facts,
+                stream_usage_capture.clone(),
+                &route.ctx.request_id,
+                &route.ctx.error_id,
+            );
             Ok(ExternalForwardResponse {
                 response,
                 outbound_model,
@@ -1062,7 +1105,30 @@ impl DispatchManager {
                 &bytes,
             ) {
                 return Err(ExternalForwardError::new(
-                    success_error_body_protocol_error(&bytes, config),
+                    errors::classify_success_error_with_classifier(
+                        route.ctx.adapter.error_classifier(),
+                        status,
+                        &bytes,
+                        &response_headers,
+                        config,
+                    )
+                    .unwrap_or_else(|| success_error_body_protocol_error(&bytes, config)),
+                    outbound_model.clone(),
+                ));
+            }
+            if !route
+                .ctx
+                .adapter
+                .upstream_request()
+                .non_stream_success_is_valid(&response_headers, &bytes)
+            {
+                return Err(ExternalForwardError::new(
+                    success_protocol_error(
+                        &response_headers,
+                        Some(&bytes),
+                        config,
+                        "model endpoint returned an invalid success response",
+                    ),
                     outbound_model.clone(),
                 ));
             }

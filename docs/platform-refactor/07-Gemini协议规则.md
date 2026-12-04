@@ -134,7 +134,7 @@ Gemini 适配器的 `ingress_routes()` 声明以下路径（相对路由前缀 `
 | `stop_reason` | 第一个非空 `candidates[i].finishReason` 或 `promptFeedback.blockReason` |
 | `post_output_transform` | `None` |
 
-只含 `thoughtSignature`、`text` 为空的 part 不算首输出。`data: [DONE]` 若出现，作为普通事件原样转发，不参与判定。
+只含 `thoughtSignature`、`text` 为空的 part 不算首输出。`data: [DONE]` 若出现，SSE模式原样转发且不参与语义判定；JSON数组模式忽略该sentinel及注释，其余非JSON/非对象payload按协议错误收口，追加固定公开错误对象并闭合数组。
 
 ### 6.2 首输出前缓冲、换号、保活
 
@@ -152,13 +152,13 @@ Gemini 适配器的 `ingress_routes()` 声明以下路径（相对路由前缀 `
 ### 6.4 usage 改写时机（`UsageCodec`）
 
 - 事件顶层 `usageMetadata` 是 usage 槽。
-- 不含终止语义的事件中的 `usageMetadata`：用整形结果改写，**不提交**整形状态（`CommitKind::Preview`）。
+- 不含终止语义的事件中的 `usageMetadata`：用整形结果改写，**不提交**整形状态（现有中立枚举 `CommitKind::Observe`，语义为preview）。
 - 第一个"带终止语义且含 `usageMetadata`"的事件，或终止事件之后第一个含 `usageMetadata` 的事件：改写并**提交**（`CommitKind::Commit`）。
 - 提交之后再出现的 `usageMetadata`：写入与提交时相同的 reported 值，不再提交。
 
 ### 6.5 模型回写
 
-`returnRequestModel` 生效时，每个含顶层对象的事件把 `modelVersion` 改为 URL 中的请求模型；事件没有 `modelVersion` 时补上。上游实际模型取本次尝试第一个带 `modelVersion` 的事件，写入用量记录 `upstreamResponseModel`。
+`returnRequestModel` 生效时，每个含顶层对象的正常事件把 `modelVersion` 改为 URL 中的请求模型；事件没有 `modelVersion` 时补上。错误对象遵循第 8 节固定公开格式，不补模型字段。上游实际模型取本次尝试第一个带 `modelVersion` 的事件，写入用量记录 `upstreamResponseModel`。
 
 ## 7. 非流式响应
 
@@ -203,6 +203,8 @@ Gemini 适配器的 `ingress_routes()` 声明以下路径（相对路由前缀 `
 | 下游鉴权失败 | 401 | `UNAUTHENTICATED` |
 | `allowedRoutes` 拒绝 | 403 | `PERMISSION_DENIED` |
 | 准入拒绝、密钥额度耗尽 | 429（带 `retry-after`） | `RESOURCE_EXHAUSTED` |
+| 入站请求体超过大小限制 | 413 | `RESOURCE_EXHAUSTED` |
+| 本地端点请求媒体类型不支持 | 415 | `INVALID_ARGUMENT` |
 | 路由不存在、路由未启用 Gemini、动作不支持 | 404 | `NOT_FOUND` |
 | 请求模型不被任何同平台可用账号接受 | 404 | `NOT_FOUND` |
 | 最终为上游限流 | 429 | `RESOURCE_EXHAUSTED` |

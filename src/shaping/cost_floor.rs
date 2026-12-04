@@ -46,12 +46,14 @@ fn apply_account_usage_final_path_guards(
     usage: CacheUsage,
     projection: &ExternalUsageProjectionContext,
 ) -> CacheUsage {
-    let Some(policy) = projection.reported_policy.clone() else {
+    let Some(policy) = projection.reported_policy.clone().map(|policy| {
+        policy.with_cache_read_evidence(projection.capabilities, usage.cache_read_input_tokens > 0)
+    }) else {
         return usage;
     };
     let usage = policy.apply_final_input_guard(usage);
     let usage = policy.apply_final_standard_cache_guards(usage);
-    policy.apply_final_output_guard_to_usage(usage)
+    projection.normalize_cache_creation(policy.apply_final_output_guard_to_usage(usage))
 }
 
 /// `bounded_high_cache`：计费补偿之后按上下限收口（input 上限、最终读写上限、
@@ -84,13 +86,15 @@ pub(crate) fn apply_account_bounded_final_caps(
         .unwrap_or((0, 0));
     let creation_control = projection.prompt_cache_creation_control.normalized();
     // 与投影里 creation control 的调用条件一致：只有实际经过频次控制时才可能拦下写入。
-    let controls_creation = creation_control.enabled
+    let controls_creation = projection.capabilities.has_cache_creation
+        && creation_control.enabled
         && projection.cache_state_enabled
         && projection.reported_policy.is_some();
     let input = crate::shaping::bounded::BoundedShapingInput {
         policy: projection.cache_hit_shaping_policy,
         has_reusable_prefix: usage.cache_read_input_tokens > 0,
-        creation_allowed: !controls_creation || controlled.cache_creation_input_tokens > 0,
+        creation_allowed: projection.capabilities.has_cache_creation
+            && (!controls_creation || controlled.cache_creation_input_tokens > 0),
         raw,
         pricing: None,
         input_max_tokens: reported_policy
@@ -106,7 +110,9 @@ pub(crate) fn apply_account_bounded_final_caps(
         carried_cost_deficit_usd: 0.0,
         seed: projection.bounded_seed,
     };
-    crate::shaping::bounded::enforce_bounded_usage(usage, &input)
+    projection.normalize_cache_creation(crate::shaping::bounded::enforce_bounded_usage(
+        usage, &input,
+    ))
 }
 
 pub(crate) fn apply_account_usage_cost_floor(
@@ -114,14 +120,22 @@ pub(crate) fn apply_account_usage_cost_floor(
     raw: CacheUsage,
     projection: &ExternalUsageProjectionContext,
 ) -> CacheUsage {
+    let reported = projection.normalize_cache_creation(reported);
+    let raw = projection.normalize_cache_creation(raw);
     if !projection.cost_floor_enabled {
         return reported;
     }
 
-    let raw_estimate = projection.pricing_catalog.estimate(&projection.model, raw);
-    let reported_estimate = projection
-        .pricing_catalog
-        .estimate(&projection.model, reported);
+    let raw_estimate = projection.pricing_catalog.estimate_for_platform(
+        projection.platform,
+        &projection.model,
+        raw,
+    );
+    let reported_estimate = projection.pricing_catalog.estimate_for_platform(
+        projection.platform,
+        &projection.model,
+        reported,
+    );
     if !raw_estimate.available || !reported_estimate.available {
         return reported;
     }
@@ -136,7 +150,8 @@ pub(crate) fn apply_account_usage_cost_floor(
     }
 
     let mut candidate = reported;
-    let raw_has_cache_creation = raw.cache_creation_input_tokens > 0;
+    let raw_has_cache_creation =
+        projection.capabilities.has_cache_creation && raw.cache_creation_input_tokens > 0;
     let raw_has_cache_read = raw.cache_read_input_tokens > 0;
     if external_usage_cache_repair_allowed(projection)
         && (raw_has_cache_creation || raw_has_cache_read)
@@ -160,6 +175,15 @@ pub(crate) fn apply_account_usage_cost_floor(
             target_cost,
             ExternalUsageRepairField::CacheRead,
         );
+        if !projection.capabilities.has_cache_creation {
+            candidate = repair_external_usage_cost_floor_field(
+                candidate,
+                raw,
+                projection,
+                target_cost,
+                ExternalUsageRepairField::Input,
+            );
+        }
         return external_usage_best_improved_candidate(
             reported,
             candidate,
@@ -168,7 +192,8 @@ pub(crate) fn apply_account_usage_cost_floor(
         );
     }
 
-    if raw_has_cache_creation || raw_has_cache_read {
+    if projection.capabilities.has_cache_creation && (raw_has_cache_creation || raw_has_cache_read)
+    {
         return reported;
     }
 
@@ -228,7 +253,12 @@ fn repair_external_usage_cost_floor_field(
         .ceil()
         .clamp(1.0, i32::MAX as f64) as i32;
     let candidate = apply_account_usage_final_path_guards(
-        add_external_usage_repair_tokens(usage, raw, repair_tokens, field),
+        projection.normalize_cache_creation(add_external_usage_repair_tokens(
+            usage,
+            raw,
+            repair_tokens,
+            field,
+        )),
         projection,
     );
     external_usage_best_improved_candidate(usage, candidate, projection, current_cost)
@@ -263,9 +293,11 @@ fn external_usage_cost_usd(
     usage: CacheUsage,
     projection: &ExternalUsageProjectionContext,
 ) -> Option<f64> {
-    let estimate = projection
-        .pricing_catalog
-        .estimate(&projection.model, usage);
+    let estimate = projection.pricing_catalog.estimate_for_platform(
+        projection.platform,
+        &projection.model,
+        usage,
+    );
     estimate.available.then_some(estimate.cost_usd.max(0.0))
 }
 
@@ -359,18 +391,24 @@ fn external_usage_effective_repair_unit_cost(
     projection: &ExternalUsageProjectionContext,
     field: ExternalUsageRepairField,
 ) -> Option<f64> {
-    let base = projection
-        .pricing_catalog
-        .estimate(&projection.model, usage);
+    let base = projection.pricing_catalog.estimate_for_platform(
+        projection.platform,
+        &projection.model,
+        usage,
+    );
     if !base.available {
         return None;
     }
 
     let next = apply_account_usage_final_path_guards(
-        add_external_usage_repair_tokens(usage, raw, 1, field),
+        projection.normalize_cache_creation(add_external_usage_repair_tokens(usage, raw, 1, field)),
         projection,
     );
-    let estimate = projection.pricing_catalog.estimate(&projection.model, next);
+    let estimate = projection.pricing_catalog.estimate_for_platform(
+        projection.platform,
+        &projection.model,
+        next,
+    );
     if !estimate.available {
         return None;
     }
@@ -384,15 +422,21 @@ fn external_usage_repair_unit_cost(
     projection: &ExternalUsageProjectionContext,
     field: ExternalUsageRepairField,
 ) -> Option<f64> {
-    let base = projection
-        .pricing_catalog
-        .estimate(&projection.model, usage);
+    let base = projection.pricing_catalog.estimate_for_platform(
+        projection.platform,
+        &projection.model,
+        usage,
+    );
     if !base.available {
         return None;
     }
 
     let next = add_external_usage_repair_tokens(usage, raw, 1, field);
-    let estimate = projection.pricing_catalog.estimate(&projection.model, next);
+    let estimate = projection.pricing_catalog.estimate_for_platform(
+        projection.platform,
+        &projection.model,
+        next,
+    );
     if !estimate.available {
         return None;
     }

@@ -40,7 +40,43 @@ pub(super) async fn handle_messages_endpoint(
             .max(1),
     ));
     let adapter = state.adapter;
-    let raw_probe = adapter.ingress().probe(&raw_body, &endpoint);
+    if state.request_context.is_some()
+        && headers.get(header::CONTENT_TYPE).is_some_and(|value| {
+            value.to_str().ok().is_none_or(|value| {
+                let mime = value
+                    .split(';')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase();
+                mime != "application/json"
+                    && !(mime.starts_with("application/") && mime.ends_with("+json"))
+            })
+        })
+    {
+        let error = EntryRequestError {
+            status: StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            error_type: "invalid_request_error",
+            message: crate::common::public_error::PUBLIC_INVALID_REQUEST_MESSAGE.into(),
+            reason: "unsupported_content_type",
+            original_effort: None,
+        };
+        let request_id = envelope::request_id();
+        record_entry_request_error_facts(
+            adapter,
+            attribution.as_ref(),
+            &endpoint,
+            &request_id,
+            &error,
+            None,
+        );
+        return error.to_response_with_adapter(&request_id, adapter);
+    }
+    let raw_probe = adapter.ingress().probe_with_context(
+        &raw_body,
+        &endpoint,
+        state.request_context.as_deref(),
+    );
     if let Some(error) = raw_probe.rejection.as_ref() {
         let request_id = envelope::request_id();
         record_entry_request_error_facts(
@@ -51,7 +87,7 @@ pub(super) async fn handle_messages_endpoint(
             error,
             Some(&raw_probe.facts),
         );
-        return error.to_response(&request_id);
+        return error.to_response_with_adapter(&request_id, adapter);
     }
     let effective = match route_feature_body(
         &state,
@@ -74,13 +110,14 @@ pub(super) async fn handle_messages_endpoint(
                 &error,
                 Some(&raw_probe.facts),
             );
-            return error.to_response(&request_id);
+            return error.to_response_with_adapter(&request_id, adapter);
         }
     };
     let crate::platform::features::FeatureOutcome {
         body: effective_raw_body,
         facts: effective_facts,
     } = effective;
+    let endpoint = effective_facts.endpoint_label.clone();
     post_messages_inner(
         state,
         headers,
@@ -194,6 +231,46 @@ impl EntryRequestError {
         response
     }
 
+    pub(super) fn to_response_with_adapter(
+        &self,
+        request_id: &str,
+        adapter: &'static dyn crate::platform::PlatformAdapter,
+    ) -> Response {
+        if adapter.platform() == crate::common::contracts::platform::Platform::Claude {
+            return self.to_response(request_id);
+        }
+        self.to_response_with_renderer(request_id, adapter.error_renderer())
+    }
+
+    fn to_response_with_renderer(
+        &self,
+        request_id: &str,
+        renderer: &dyn crate::platform::errors::DownstreamErrorRenderer,
+    ) -> Response {
+        let status = renderer.public_status(self.status, self.error_type);
+        let message = if status == StatusCode::TOO_MANY_REQUESTS {
+            crate::common::public_error::PUBLIC_RATE_LIMIT_MESSAGE
+        } else if status.is_server_error() {
+            crate::common::public_error::PUBLIC_ACCOUNT_UNAVAILABLE_MESSAGE
+        } else {
+            crate::common::public_error::PUBLIC_INVALID_REQUEST_MESSAGE
+        };
+        let error = renderer.prepare_public_error(
+            crate::common::contracts::errors::PublicError {
+                status: self.status,
+                error_type: self.error_type.to_string(),
+                message: message.to_string(),
+                headers: (self.status.as_u16() == 529)
+                    .then(|| ("retry-after", "1".to_string()))
+                    .into_iter()
+                    .collect(),
+            },
+            request_id,
+            request_id,
+        );
+        renderer.render(&error, request_id)
+    }
+
     fn rejection_reason(&self) -> RequestRejectionReason {
         match self.reason {
             "strict_request_protocol_contamination" => {
@@ -253,7 +330,7 @@ fn record_entry_request_error_facts(
 ) {
     if let Some(attribution) = attribution {
         attribution.record_with_metadata_and_context(
-            error.rejection_reason(), "request_entry", error.status, request_id, endpoint,
+            error.rejection_reason(), "request_entry", adapter.error_renderer().public_status(error.status, error.error_type), request_id, endpoint,
             Some(match error.original_effort.as_deref() {
                 Some(original_effort) => serde_json::json!({
                     "entryReason": error.reason, "entryMessage": bounded_entry_error_message(&error.message), "originalEffort": original_effort,
@@ -958,5 +1035,68 @@ mod tests {
                 assert_eq!(error.status, StatusCode::BAD_REQUEST, "round {round}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod g4_platform_error_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn gemini_entry_error_uses_fixed_message_once_and_original529_retry_hint() {
+        let renderer = crate::platform::gemini::errors::GeminiDownstreamErrorRenderer;
+        for (status, expected, error_type) in [
+            (StatusCode::BAD_REQUEST, 400, "invalid_request_error"),
+            (StatusCode::from_u16(529).unwrap(), 503, "overloaded_error"),
+        ] {
+            let error = EntryRequestError {
+                status,
+                error_type,
+                message: "private input (request-id: old-id)".to_string(),
+                reason: "request_invalid",
+                original_effort: None,
+            };
+            let response = error.to_response_with_renderer("req-entry", &renderer);
+            assert_eq!(response.status().as_u16(), expected);
+            assert_eq!(response.headers()["x-error-id"], "req-entry");
+            assert_eq!(
+                response.headers().contains_key("retry-after"),
+                expected == 503
+            );
+            let body = axum::body::to_bytes(response.into_body(), 4096)
+                .await
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let message = value["error"]["message"].as_str().unwrap();
+            assert_eq!(message.matches("error id:").count(), 1);
+            assert!(!message.contains("private input"));
+            assert!(!message.contains("old-id"));
+        }
+    }
+
+    #[tokio::test]
+    async fn claude_entry_error_adapter_wrapper_preserves_legacy_response_bytes() {
+        let error = EntryRequestError {
+            status: StatusCode::BAD_REQUEST,
+            error_type: "invalid_request_error",
+            message: "detailed legacy message".into(),
+            reason: "request_invalid",
+            original_effort: None,
+        };
+        let legacy = error.to_response("req-claude");
+        let wrapped = error.to_response_with_adapter(
+            "req-claude",
+            crate::platform::adapter(crate::platform::Platform::Claude),
+        );
+        assert_eq!(legacy.status(), wrapped.status());
+        assert_eq!(legacy.headers(), wrapped.headers());
+        assert_eq!(
+            axum::body::to_bytes(legacy.into_body(), 4096)
+                .await
+                .unwrap(),
+            axum::body::to_bytes(wrapped.into_body(), 4096)
+                .await
+                .unwrap()
+        );
     }
 }

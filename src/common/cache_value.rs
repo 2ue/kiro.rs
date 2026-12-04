@@ -1,5 +1,57 @@
 use serde_json::Value;
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CacheCanonicalizationMode {
+    #[default]
+    LegacyVolatile,
+    Exact,
+}
+
+pub(crate) fn canonicalize_cache_value_with_mode(
+    value: &Value,
+    ignored_keys: &[&str],
+    mode: CacheCanonicalizationMode,
+) -> String {
+    match mode {
+        CacheCanonicalizationMode::LegacyVolatile => canonicalize_cache_value(value, ignored_keys),
+        CacheCanonicalizationMode::Exact => {
+            let mut out = String::new();
+            write_exact_canonical_json(value, &mut out);
+            out
+        }
+    }
+}
+
+fn write_exact_canonical_json(value: &Value, out: &mut String) {
+    match value {
+        Value::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_exact_canonical_json(item, out);
+            }
+            out.push(']');
+        }
+        Value::Object(object) => {
+            out.push('{');
+            let mut keys = object.keys().collect::<Vec<_>>();
+            keys.sort();
+            for (index, key) in keys.into_iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::to_string(key).unwrap_or_default());
+                out.push(':');
+                write_exact_canonical_json(&object[key], out);
+            }
+            out.push('}');
+        }
+        _ => out.push_str(&serde_json::to_string(value).unwrap_or_default()),
+    }
+}
+
 pub(crate) fn canonicalize_cache_value(value: &Value, ignored_keys: &[&str]) -> String {
     let mut out = String::new();
     write_canonical_json(value, &mut out, ignored_keys);
@@ -143,3 +195,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "cache_value_g4_tests.rs"]
+mod g4_tests;

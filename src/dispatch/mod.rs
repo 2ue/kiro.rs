@@ -64,7 +64,6 @@ use crate::{
         usage::CacheUsage,
     },
     common::inference_attempt_budget::{InferenceAttemptKind, InferenceAttemptRejection},
-    common::model_id::normalize_model_id,
     common::storage_task::{spawn_best_effort_storage_task, spawn_critical_storage_task},
     common::{
         capacity_signal::{CapacitySignal, CapacityWaiter},
@@ -713,8 +712,9 @@ fn account_billing(
         .or(routing.model_hint)
         .or(routing.provided_model)
         .unwrap_or("unknown");
-    crate::billing::account_billing::account_billing(
+    crate::billing::account_billing::account_billing_for_platform(
         &route.services.pricing_catalog,
+        route.ctx.facts.platform,
         crate::billing::account_billing::BillingInput {
             pricing_model,
             request_input_tokens,
@@ -1015,10 +1015,8 @@ use errors::external_error_record_message;
 use errors::external_final_error_from_error;
 use errors::external_pre_output_stream_network_error;
 use errors::external_pre_output_stream_protocol_error;
-use errors::external_public_error_from_parts;
 #[cfg(test)]
-use errors::external_stream_payload_is_error;
-use errors::external_stream_public_error;
+use errors::external_public_error_from_parts;
 use errors::inference_attempt_rejection_reason;
 use errors::should_defer_synthetic_capacity_error_to_last_pool_error;
 use errors::synthetic_external_capacity_error_diagnostics;
@@ -1183,6 +1181,7 @@ use transport::external_request_send_timeout;
 use transport::external_response_body_read_error;
 #[cfg(test)]
 use transport::forward_headers;
+#[cfg(test)]
 pub use transport::normalize_account_model_mapping_rules;
 #[cfg(test)]
 pub(crate) use transport::passthrough_test_prepare;
@@ -1203,6 +1202,7 @@ use crate::{
     shaping::{creation_control::PromptCacheCreationController, tracker::PromptCacheTracker},
 };
 
+mod stream_output;
 mod stream_runtime;
 
 use stream_runtime::ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES;
@@ -1257,3 +1257,7 @@ use stream_runtime::rewrite_sse_event_usage;
 use stream_runtime::summarize_stream_batch_with_adapter;
 #[cfg(test)]
 use stream_runtime::usage_codec;
+
+#[cfg(test)]
+#[path = "gemini_fixture_replay_tests.rs"]
+mod gemini_fixture_replay_tests;

@@ -1131,6 +1131,21 @@ async fn usage_limit_rejection(
         }
     };
     let request_id = envelope::request_id();
+    let public_message = if state.platform == crate::common::contracts::platform::Platform::Claude {
+        message.as_str()
+    } else if status == StatusCode::TOO_MANY_REQUESTS {
+        crate::common::public_error::PUBLIC_RATE_LIMIT_MESSAGE
+    } else {
+        crate::common::public_error::PUBLIC_TEMPORARY_FAILURE_MESSAGE
+    };
+    let response = platform_error_response(
+        state.platform,
+        status,
+        error_type,
+        public_message,
+        &request_id,
+        retry_after.map(|secs| ("retry-after", secs.to_string())),
+    );
     RequestRejectionAttribution::new(
         state.controller.clone(),
         state.recorder.clone(),
@@ -1138,17 +1153,50 @@ async fn usage_limit_rejection(
         None,
         state.platform,
     )
-    .record(reason, "admission", status, &request_id, endpoint);
-    Some(match retry_after {
-        Some(secs) => envelope::error_response_with_id_and_headers(
+    .record(
+        reason,
+        "admission",
+        response.status(),
+        &request_id,
+        endpoint,
+    );
+    Some(response)
+}
+
+pub(crate) fn platform_error_renderer(
+    platform: crate::common::contracts::platform::Platform,
+) -> &'static dyn crate::platform::errors::DownstreamErrorRenderer {
+    match crate::platform::downstream_protocol(platform) {
+        Some(protocol) => protocol.error_renderer(),
+        None => crate::platform::adapter(platform).error_renderer(),
+    }
+}
+
+pub(crate) fn platform_error_response(
+    platform: crate::common::contracts::platform::Platform,
+    status: StatusCode,
+    error_type: &str,
+    message: &str,
+    request_id: &str,
+    headers: impl IntoIterator<Item = (&'static str, String)>,
+) -> Response {
+    if platform == crate::common::contracts::platform::Platform::Claude {
+        return envelope::error_response_with_id_and_headers(
+            status, error_type, message, request_id, headers,
+        );
+    }
+    let renderer = platform_error_renderer(platform);
+    let error = renderer.prepare_public_error(
+        crate::common::contracts::errors::PublicError {
             status,
-            error_type,
-            &message,
-            &request_id,
-            [("retry-after", secs.to_string())],
-        ),
-        None => envelope::error_response_with_id(status, error_type, &message, &request_id),
-    })
+            error_type: error_type.to_string(),
+            message: message.to_string(),
+            headers: headers.into_iter().collect(),
+        },
+        request_id,
+        request_id,
+    );
+    renderer.render(&error, request_id)
 }
 
 fn format_limit_value(value: f64) -> String {
@@ -1184,11 +1232,13 @@ pub(crate) async fn request_admission_middleware(
             path = %endpoint,
             "准入中间件未拿到认证身份，按认证失败拒绝"
         );
-        return envelope::error_response_with_id(
+        return platform_error_response(
+            state.platform,
             StatusCode::UNAUTHORIZED,
             "authentication_error",
             "Invalid API key",
             &request_id,
+            [],
         );
     };
 
@@ -1216,6 +1266,20 @@ pub(crate) async fn request_admission_middleware(
                 .kind
                 .reason()
                 .unwrap_or(RequestRejectionReason::AdmissionStateCapacity);
+            let public_message =
+                if state.platform == crate::common::contracts::platform::Platform::Claude {
+                    "Request rate limit exceeded. Please try again shortly."
+                } else {
+                    crate::common::public_error::PUBLIC_RATE_LIMIT_MESSAGE
+                };
+            let response = platform_error_response(
+                state.platform,
+                StatusCode::TOO_MANY_REQUESTS,
+                "rate_limit_error",
+                public_message,
+                &request_id,
+                [("retry-after", rejection.retry_after_secs.to_string())],
+            );
             RequestRejectionAttribution::new(
                 state.controller,
                 state.recorder,
@@ -1226,17 +1290,11 @@ pub(crate) async fn request_admission_middleware(
             .record(
                 reason,
                 "admission",
-                StatusCode::TOO_MANY_REQUESTS,
+                response.status(),
                 &request_id,
                 &endpoint,
             );
-            envelope::error_response_with_id_and_headers(
-                StatusCode::TOO_MANY_REQUESTS,
-                "rate_limit_error",
-                "Request rate limit exceeded. Please try again shortly.",
-                &request_id,
-                [("retry-after", rejection.retry_after_secs.to_string())],
-            )
+            response
         }
     }
 }
@@ -2604,5 +2662,161 @@ mod tests {
             }
             assert_eq!(hits.load(Ordering::SeqCst), 10);
         }
+    }
+}
+
+#[cfg(test)]
+mod g4_platform_error_tests {
+    use super::*;
+    use crate::common::contracts::platform::Platform;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn renderer_helper_preserves_claude_bytes_and_gemini_status_ids_and_retry_after() {
+        let old = envelope::error_response_with_id_and_headers(
+            StatusCode::from_u16(529).unwrap(),
+            "overloaded_error",
+            "old text",
+            "req-old",
+            [("retry-after", "5".to_string())],
+        );
+        let new = platform_error_response(
+            Platform::Claude,
+            StatusCode::from_u16(529).unwrap(),
+            "overloaded_error",
+            "old text",
+            "req-old",
+            [("retry-after", "5".to_string())],
+        );
+        assert_eq!(old.status(), new.status());
+        assert_eq!(old.headers(), new.headers());
+        assert_eq!(
+            axum::body::to_bytes(old.into_body(), 4096).await.unwrap(),
+            axum::body::to_bytes(new.into_body(), 4096).await.unwrap()
+        );
+        let response = platform_error_response(
+            Platform::Gemini,
+            StatusCode::from_u16(529).unwrap(),
+            "overloaded_error",
+            crate::common::public_error::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
+            "req-gemini",
+            [("retry-after", "5".to_string())],
+        );
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()["retry-after"], "5");
+        assert_eq!(response.headers()["x-error-id"], "req-gemini");
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["error"]["status"], "UNAVAILABLE");
+        let message = value["error"]["message"].as_str().unwrap();
+        assert_eq!(message.matches("error id:").count(), 1);
+        assert!(!message.contains("request-id:"));
+    }
+
+    #[tokio::test]
+    async fn unavailable_key_usage_records_actual_gemini503_and_preserves_quota_gate() {
+        use crate::usage::key_limits::{KeyLimitMetric, KeyLimitPeriod, KeyUsageLimit};
+        let store = crate::common::auth::RequestApiKeyStore::new(["limited"]);
+        let identity = store.authenticate("limited").unwrap();
+        let controller = Arc::new(RequestAdmissionController::new(
+            RequestAdmissionConfig::disabled(),
+        ));
+        controller.usage_limits().update_limits([(
+            identity.stable_id(),
+            vec![KeyUsageLimit {
+                metric: KeyLimitMetric::CostUsd,
+                period: KeyLimitPeriod::Daily,
+                limit: 1.0,
+            }],
+        )]);
+        let recorder = Arc::new(UsageRecorder::new(8));
+        let response = usage_limit_rejection(
+            &RequestAdmissionMiddlewareState::new(
+                controller.clone(),
+                recorder.clone(),
+                Platform::Gemini,
+            ),
+            identity,
+            "/v1beta/models/gemini-test:generateContent",
+        )
+        .await
+        .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()["retry-after"], "5");
+        let rows = recorder
+            .query(crate::usage::UsageRecordQuery::default())
+            .records;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].platform, Platform::Gemini);
+        assert_eq!(rows[0].error_status_code, Some(503));
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let text = std::str::from_utf8(&body).unwrap();
+        assert!(!text.contains("could not be checked"));
+        assert!(!text.contains("Redis"));
+        assert_eq!(controller.tracked_key_count(), 1);
+    }
+
+    #[tokio::test]
+    async fn gemini_missing_identity_and_rpm_rejections_use_platform_envelope() {
+        let recorder = Arc::new(UsageRecorder::new(8));
+        let controller = Arc::new(RequestAdmissionController::new(RequestAdmissionConfig {
+            rpm: 1,
+            max_concurrent_requests: 0,
+            max_queued_requests: 0,
+            queue_timeout_ms: 0,
+        }));
+        let app = axum::Router::new()
+            .route("/generate", axum::routing::post(|| async { "ok" }))
+            .layer(axum::middleware::from_fn_with_state(
+                RequestAdmissionMiddlewareState::new(
+                    controller,
+                    recorder.clone(),
+                    Platform::Gemini,
+                ),
+                request_admission_middleware,
+            ));
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/generate")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        assert_eq!(response.headers()["x-should-retry"], "false");
+        let store = crate::common::auth::RequestApiKeyStore::new(["rpm"]);
+        let identity = store.authenticate("rpm").unwrap();
+        for expected in [StatusCode::OK, StatusCode::TOO_MANY_REQUESTS] {
+            let mut request = Request::builder()
+                .method("POST")
+                .uri("/generate")
+                .body(Body::empty())
+                .unwrap();
+            request.extensions_mut().insert(identity);
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), expected);
+            if expected == StatusCode::TOO_MANY_REQUESTS {
+                assert!(response.headers().contains_key("retry-after"));
+                let body = axum::body::to_bytes(response.into_body(), 4096)
+                    .await
+                    .unwrap();
+                let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(value["error"]["status"], "RESOURCE_EXHAUSTED");
+                assert!(value.get("request_id").is_none());
+            }
+        }
+        let rows = recorder
+            .query(crate::usage::UsageRecordQuery::default())
+            .records;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].error_status_code, Some(429));
     }
 }

@@ -5,7 +5,16 @@ use crate::common::contracts::upstream_usage::{
 };
 use crate::common::contracts::usage::CacheUsage;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamUsageCommitPolicy {
+    Stateless,
+    OnceAfterTerminal,
+}
+
 pub trait UsageCodec: Send + Sync {
+    fn stream_usage_commit_policy(&self) -> StreamUsageCommitPolicy {
+        StreamUsageCommitPolicy::Stateless
+    }
     fn event_may_have_usage(&self, event: &[u8]) -> bool;
     fn read_usage_value(&self, value: &Value) -> Option<CacheUsage>;
     fn read_reported_usage(&self, value: &Value) -> Option<CacheUsage>;

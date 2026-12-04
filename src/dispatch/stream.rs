@@ -38,6 +38,29 @@ pub(crate) fn inspect_parsed(
         value: None,
         done: false,
     });
+    if semantics.uses_joined_data() {
+        debug_assert!(!matches!(
+            &event.joined,
+            crate::common::contracts::sse::SseJoinedValue::Pending
+        ));
+        let done = event.lines.iter().filter(|line| !line.dropped).any(|line| {
+            line.data.as_ref().is_some_and(|data| {
+                data.rewrite_style.is_none()
+                    && std::str::from_utf8(&event.original[data.data_range.clone()])
+                        .is_ok_and(|text| semantics.is_done_data(text.trim()))
+            })
+        });
+        merge_semantics(
+            &mut output,
+            semantics.inspect(ParsedStreamEvent {
+                explicit_event_name: None,
+                explicit_error_event: false,
+                value: event.joined_value(),
+                done,
+            }),
+        );
+        return output;
+    }
     for line in event.lines.iter().filter(|line| !line.dropped) {
         let Some(data) = line.data.as_ref() else {
             continue;
@@ -54,6 +77,12 @@ pub(crate) fn inspect_parsed(
         merge_semantics(&mut output, next);
     }
     output
+}
+
+pub(crate) fn prepare_joined(event: &mut ParsedSseEvent, adapter: &dyn PlatformAdapter) {
+    if adapter.stream_semantics().uses_joined_data() {
+        sse::ensure_joined(event);
+    }
 }
 
 fn merge_semantics(
@@ -113,6 +142,16 @@ pub(crate) fn summarize_yielded_chunk(
     if complete_parts && offset == final_bytes.len() {
         for part in parts {
             record(&mut facts, inspect_parsed(part, adapter));
+        }
+        return facts;
+    }
+    if adapter.stream_semantics().uses_joined_data() {
+        let mut start = 0;
+        while let Some((index, length)) = sse::find_sse_event_delimiter(&final_bytes[start..]) {
+            let end = start + index + length;
+            let event = sse::parse(bytes::Bytes::copy_from_slice(&final_bytes[start..end]));
+            record(&mut facts, inspect_parsed(&event, adapter));
+            start = end;
         }
         return facts;
     }
@@ -229,10 +268,20 @@ pub(crate) fn process(
     transform: Option<&mut dyn StreamTransform>,
     client_model: Option<&str>,
 ) -> StreamBatch {
+    let joined = adapter.stream_semantics().uses_joined_data();
+    prepare_joined(&mut event, adapter);
     observer.observe_raw(&event);
     observer.repair_zero_usage(&mut event);
+    prepare_joined(&mut event, adapter);
     if let Some(masked) = observer.mask_error(&mut event) {
         event = masked;
+    } else if joined {
+        if let Some(value) = event
+            .joined_value()
+            .and_then(|value| observer.process_usage(value))
+        {
+            sse::write_joined_json_deferred(&mut event, value);
+        }
     } else {
         for index in 0..event.lines.len() {
             let Some(value) = event.line_value(index) else {
@@ -270,6 +319,32 @@ pub(crate) fn process(
     let mut estimate = 0i32;
     let mut output = Vec::new();
     for event in &mut events {
+        if joined {
+            prepare_joined(event, adapter);
+            if rewrite_models
+                && let Some(mut value) = event.joined_value().cloned()
+                && let Some((model, changed)) =
+                    model_rewriter.rewrite_value(&mut value, client_model)
+            {
+                if upstream_model.is_none() {
+                    upstream_model = model;
+                }
+                if changed {
+                    sse::write_joined_json_deferred(event, value);
+                }
+            }
+            prepare_joined(event, adapter);
+            let rendered = sse::render(event);
+            if sse::find_sse_event_delimiter(&rendered)
+                .is_some_and(|(index, length)| index + length == rendered.len())
+                && let Some(value) = event.joined_value()
+            {
+                estimate = estimate
+                    .saturating_add(adapter.stream_semantics().estimate_output_tokens(value));
+            }
+            output.extend_from_slice(&rendered);
+            continue;
+        }
         if rewrite_models {
             for index in 0..event.lines.len() {
                 if event.lines[index].dropped {
@@ -636,6 +711,32 @@ mod yielded_chunk_summary_tests {
         assert_eq!(facts.complete_events, 4);
         assert_eq!(facts.first_output_event, None);
         assert!(facts.estimated_output_tokens > 0);
+        assert!(facts.has_terminal_event);
+    }
+}
+
+#[cfg(test)]
+mod gemini_joined_tests {
+    use super::*;
+    use crate::platform::{Platform, adapter};
+    #[test]
+    fn joined_rewrite_keeps_one_cached_value_without_json_reparse() {
+        let mut event = sse::parse(bytes::Bytes::from_static(
+            b"data: {\r\ndata: \"candidates\":[{\"finishReason\":\"STOP\"}]\r\ndata: }\r\n\r\n",
+        ));
+        let count = event.json_parse_count;
+        assert!(inspect_parsed(&event, adapter(Platform::Gemini)).is_terminal);
+        assert!(sse::write_joined_json_deferred(
+            &mut event,
+            serde_json::json!({"candidates":[{"finishReason":"MAX_TOKENS"}]})
+        ));
+        prepare_joined(&mut event, adapter(Platform::Gemini));
+        assert_eq!(event.json_parse_count, count);
+        assert_eq!(event.data_values().count(), 1);
+        assert!(inspect_parsed(&event, adapter(Platform::Gemini)).is_terminal);
+        let output = sse::render(&mut event);
+        let facts = summarize_yielded_chunk(&[event], &output, adapter(Platform::Gemini));
+        assert_eq!(facts.complete_events, 1);
         assert!(facts.has_terminal_event);
     }
 }

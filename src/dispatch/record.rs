@@ -129,7 +129,8 @@ impl ExternalStreamUsageGuard {
         let mut offset = 0;
         while let Some((index, delimiter_len)) = find_sse_event_delimiter(&chunk[offset..]) {
             let end = offset + index + delimiter_len;
-            let parsed = crate::dispatch::sse::parse(chunk.slice(offset..end));
+            let mut parsed = crate::dispatch::sse::parse(chunk.slice(offset..end));
+            crate::dispatch::stream::prepare_joined(&mut parsed, adapter);
             let semantics = crate::dispatch::stream::inspect_parsed(&parsed, adapter);
             if facts.first_output_event.is_none() && semantics.has_first_output {
                 facts.first_output_event = Some(facts.complete_events);
@@ -258,7 +259,9 @@ impl ExternalStreamUsageGuard {
                     source: Some("external_account_stream".to_string()),
                     error_id: Some(self.route.ctx.error_id.clone()),
                     metadata: Some(json!({ "streamErrorEvent": true })),
-                    public_error: Some(external_stream_public_error(
+                    public_error: Some(errors::external_stream_public_error_with_adapter(
+                        self.route.ctx.adapter,
+                        &self.route.ctx.request_id,
                         "api_error",
                         &self.route.ctx.error_id,
                     )),
@@ -402,7 +405,9 @@ impl ExternalStreamUsageGuard {
                 source: Some("external_stream".to_string()),
                 error_id: Some(self.route.ctx.error_id.clone()),
                 metadata: Some(json!({ "streamTransportError": true })),
-                public_error: Some(external_stream_public_error(
+                public_error: Some(errors::external_stream_public_error_with_adapter(
+                    self.route.ctx.adapter,
+                    &self.route.ctx.request_id,
                     "api_error",
                     &self.route.ctx.error_id,
                 )),
@@ -678,7 +683,9 @@ impl DispatchManager {
                 .status_code
                 .and_then(|status| StatusCode::from_u16(status).ok())
                 .unwrap_or(StatusCode::BAD_GATEWAY);
-            diagnostics.public_error = Some(external_public_error_from_parts(
+            diagnostics.public_error = Some(errors::external_public_error_from_parts_with_adapter(
+                route.ctx.adapter,
+                &route.ctx.request_id,
                 status,
                 error_type,
                 false,

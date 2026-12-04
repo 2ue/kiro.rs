@@ -179,13 +179,39 @@ pub(super) fn repair_parsed_event_with_adapter(
     if !codec.event_may_have_usage(&event.original) {
         return;
     }
+    let once = codec.stream_usage_commit_policy()
+        == crate::platform::usage::StreamUsageCommitPolicy::OnceAfterTerminal;
     let (ctx, prior, output_estimate) = {
         let capture = capture.lock();
+        if once && !capture.stream_usage.should_commit() {
+            return;
+        }
         let Some(ctx) = capture.zero_usage_repair.clone() else {
             return;
         };
-        (ctx, capture.raw, capture.estimated_output_tokens)
+        (
+            ctx,
+            if once { None } else { capture.raw },
+            capture.estimated_output_tokens,
+        )
     };
+    if adapter.stream_semantics().uses_joined_data() {
+        crate::dispatch::sse::ensure_joined(event);
+        let Some(mut value) = event.joined_value().cloned() else {
+            return;
+        };
+        let output_estimate = output_estimate
+            .saturating_add(adapter.stream_semantics().estimate_output_tokens(&value));
+        let Some(usage) = codec.repair_slot_mut(&mut value) else {
+            return;
+        };
+        let outcome = repair_usage_value(usage, prior, output_estimate, &ctx);
+        if outcome.any() {
+            crate::dispatch::sse::write_joined_json_deferred(event, value);
+            mark_estimated(&mut capture.lock(), outcome);
+        }
+        return;
+    }
     let mut outcome = ZeroUsageRepairOutcome::default();
     let indexes = event
         .data_values()
@@ -513,5 +539,108 @@ mod tests {
         let mut bad = valid;
         bad.output.ratio_percent = 0.0;
         assert!(bad.validate("p").unwrap_err().contains("ratioPercent"));
+    }
+}
+
+#[cfg(test)]
+mod gemini_commit_repair_tests {
+    use super::*;
+    use crate::platform::{Platform, adapter};
+    use serde_json::json;
+
+    fn process(
+        value: serde_json::Value,
+        capture: &Arc<SyncMutex<ExternalUsageCapture>>,
+    ) -> serde_json::Value {
+        let mut plan =
+            ExternalStreamProcessingPlan::from_mode(StreamResponseMode::EventPassthrough);
+        plan.platform = Platform::Gemini;
+        let mut result = process_parsed_sse_event_with_plan_and_transcript(
+            crate::dispatch::sse::parse(Bytes::from(format!("data: {value}\n\n"))),
+            None,
+            Some(capture),
+            None,
+            plan,
+            None,
+            None,
+        );
+        crate::dispatch::sse::ensure_joined(&mut result.events[0]);
+        result.events[0].joined_value().unwrap().clone()
+    }
+
+    #[test]
+    fn gemini_commit_repair_counts_text_in_the_same_terminal_event() {
+        let capture = Arc::new(SyncMutex::new(ExternalUsageCapture {
+            platform: Platform::Gemini,
+            zero_usage_repair: Some(ZeroUsageRepairContext {
+                policy: ZeroUsageRepairPolicy::default(),
+                known_request_input_tokens: Some(42),
+                request_body: Bytes::new(),
+                platform: Platform::Gemini,
+                output_cap: None,
+            }),
+            ..Default::default()
+        }));
+        let terminal = json!({"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"this text belongs to the final event"}]}}],"usageMetadata":{"promptTokenCount":0,"candidatesTokenCount":0}});
+        let expected = adapter(Platform::Gemini)
+            .stream_semantics()
+            .estimate_output_tokens(&terminal);
+        assert!(expected > 0);
+        let result = process(terminal, &capture);
+        assert_eq!(result["usageMetadata"]["candidatesTokenCount"], expected);
+        assert_eq!(capture.lock().estimated_output_tokens, expected);
+    }
+
+    #[test]
+    fn gemini_zero_repair_only_runs_at_first_commit_after_raw_snapshot() {
+        let mut policy = ZeroUsageRepairPolicy::default();
+        policy.input.min_tokens = 7;
+        policy.input.max_tokens = 7;
+        policy.output.fallback = crate::config::ZeroUsageFallback::Range;
+        policy.output.min_tokens = 7;
+        policy.output.max_tokens = 7;
+        let capture = Arc::new(SyncMutex::new(ExternalUsageCapture {
+            platform: Platform::Gemini,
+            zero_usage_repair: Some(ZeroUsageRepairContext {
+                policy,
+                known_request_input_tokens: Some(42),
+                request_body: Bytes::new(),
+                platform: Platform::Gemini,
+                output_cap: None,
+            }),
+            ..Default::default()
+        }));
+        let zero = json!({"usageMetadata":{"promptTokenCount":0,"candidatesTokenCount":0}});
+        let preview = process(zero.clone(), &capture);
+        assert_eq!(preview["usageMetadata"]["promptTokenCount"], 0);
+        assert!(!capture.lock().usage_estimated);
+        process(json!({"candidates":[{"finishReason":"STOP"}]}), &capture);
+        let final_value = process(zero.clone(), &capture);
+        assert_eq!(final_value["usageMetadata"]["promptTokenCount"], 42);
+        assert_eq!(final_value["usageMetadata"]["candidatesTokenCount"], 7);
+        assert!(capture.lock().usage_estimated);
+        assert_eq!(
+            capture
+                .lock()
+                .upstream_usage
+                .snapshot()
+                .unwrap()
+                .input_tokens,
+            0
+        );
+        let committed = capture.lock().stream_usage.committed.unwrap();
+        capture.lock().usage_estimated = false;
+        let duplicate = process(zero, &capture);
+        assert_eq!(duplicate, final_value);
+        assert!(!capture.lock().usage_estimated);
+        assert_eq!(capture.lock().reported, Some(committed.reported));
+        assert_eq!(
+            adapter(Platform::Gemini)
+                .usage_codec()
+                .read_usage_value(&final_value["usageMetadata"])
+                .unwrap()
+                .cache_creation_input_tokens,
+            0
+        );
     }
 }

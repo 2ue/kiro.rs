@@ -121,18 +121,22 @@ pub(super) fn external_error_affects_pool_quality_with_adapter(
     adapter: &'static dyn crate::platform::PlatformAdapter,
     err: &AccountError,
 ) -> bool {
+    external_error_affects_pool_quality_with_classifier(adapter.error_classifier(), err)
+}
+
+fn external_error_affects_pool_quality_with_classifier(
+    classifier: &dyn crate::platform::errors::UpstreamErrorClassifier,
+    err: &AccountError,
+) -> bool {
+    if classifier.is_client_request_error(err) {
+        return false;
+    }
     let lower_message = err.message.to_ascii_lowercase();
     // 模型不可用是路由/模型支持问题，不是账号质量问题。这个判定不能只
     // 依赖 cooldown reason：管理员可以关闭模型级 cooldown，此时错误仍然
     // 必须保持质量中性。
-    if errors::external_error_message_indicates_model_unavailable_with_adapter(
-        adapter,
-        &lower_message,
-    ) || (err.status == Some(StatusCode::NOT_FOUND)
-        && errors::external_error_message_indicates_invalid_model_with_adapter(
-            adapter,
-            &lower_message,
-        ))
+    if classifier.model_unavailable(&lower_message)
+        || (err.status == Some(StatusCode::NOT_FOUND) && classifier.invalid_model(&lower_message))
     {
         return false;
     }
@@ -809,3 +813,7 @@ impl DispatchManager {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "health_g4_effects_tests.rs"]
+mod g4_effects_tests;

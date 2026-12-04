@@ -13,13 +13,33 @@ use super::{envelope, state::AppState};
 #[derive(Clone)]
 struct ProtocolRouters {
     claude: Router,
+    gemini: Option<Router>,
     state: AppState,
 }
 
+#[cfg(test)]
 pub(super) fn compose(claude: Router, state: AppState) -> Router {
+    compose_with_admission(
+        claude,
+        state,
+        std::sync::Arc::new(super::admission::RequestAdmissionController::new(
+            crate::config::RequestAdmissionConfig::default(),
+        )),
+    )
+}
+pub(super) fn compose_with_admission(
+    claude: Router,
+    state: AppState,
+    controller: std::sync::Arc<super::admission::RequestAdmissionController>,
+) -> Router {
+    let gemini = platform_router(state.clone(), controller);
     Router::new()
         .fallback(dispatch)
-        .with_state(ProtocolRouters { claude, state })
+        .with_state(ProtocolRouters {
+            claude,
+            gemini,
+            state,
+        })
 }
 
 async fn dispatch(State(routers): State<ProtocolRouters>, request: Request) -> Response {
@@ -68,25 +88,119 @@ async fn dispatch(State(routers): State<ProtocolRouters>, request: Request) -> R
             "API key is not allowed to access this route",
         );
     }
-    public_error(
-        StatusCode::SERVICE_UNAVAILABLE,
-        crate::common::public_error::PUBLIC_PROVIDER_NOT_READY_MESSAGE,
-    )
+    dispatch_ready(routers, request, endpoint, identity).await
 }
 
 fn public_error(status: StatusCode, message: &str) -> Response {
-    crate::platform::downstream_protocol(Platform::Gemini)
+    let renderer = crate::platform::downstream_protocol(Platform::Gemini)
         .unwrap()
-        .error_renderer()
-        .render(
-            &PublicError {
-                status,
-                error_type: String::new(),
-                message: message.to_string(),
-                headers: Vec::new(),
-            },
-            &envelope::request_id(),
-        )
+        .error_renderer();
+    let request_id = envelope::request_id();
+    let error = renderer.prepare_public_error(
+        PublicError {
+            status,
+            error_type: String::new(),
+            message: message.to_string(),
+            headers: Vec::new(),
+        },
+        &request_id,
+        &request_id,
+    );
+    renderer.render(&error, &request_id)
+}
+
+fn platform_router(
+    state: AppState,
+    controller: std::sync::Arc<super::admission::RequestAdmissionController>,
+) -> Option<Router> {
+    use axum::{
+        middleware,
+        routing::{get, post},
+    };
+    let adapter = crate::platform::registered_adapter(Platform::Gemini)?;
+    let state = state.with_adapter(adapter);
+    let admission = super::admission::RequestAdmissionMiddlewareState::new(
+        controller,
+        state.usage_recorder.clone(),
+        adapter.platform(),
+    );
+    Some(
+        Router::new()
+            .route(
+                "/generate",
+                post(generate).layer(middleware::from_fn_with_state(
+                    admission,
+                    super::admission::request_admission_middleware,
+                )),
+            )
+            .route("/count", post(super::local_endpoints::count_tokens))
+            .route("/models", get(super::local_endpoints::get_models))
+            .route("/model/{model_id}", get(super::local_endpoints::get_model))
+            .layer(middleware::from_fn_with_state(
+                state.clone(),
+                super::route_context::route_middleware,
+            ))
+            .with_state(state),
+    )
+}
+
+async fn generate(
+    State(mut state): State<AppState>,
+    axum::extract::Extension(endpoint): axum::extract::Extension<
+        crate::common::contracts::ingress::ProtocolEndpoint,
+    >,
+    OriginalUri(uri): OriginalUri,
+    headers: axum::http::HeaderMap,
+    attribution: Option<axum::extract::Extension<super::admission::RequestRejectionAttribution>>,
+    body: super::body::IngressBody,
+) -> Response {
+    state.request_context = Some(endpoint.context);
+    super::entry::post_messages(State(state), OriginalUri(uri), headers, attribution, body).await
+}
+
+// dispatch现auth+allowedRoutes通过后，替换固定503：
+async fn dispatch_ready(
+    routers: ProtocolRouters,
+    mut request: Request,
+    endpoint: crate::common::contracts::ingress::ProtocolEndpoint,
+    identity: crate::common::auth::RequestApiKeyIdentity,
+) -> Response {
+    use crate::common::contracts::ingress::IngressAction;
+    let Some(router) = routers.gemini else {
+        return public_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            crate::common::public_error::PUBLIC_PROVIDER_NOT_READY_MESSAGE,
+        );
+    };
+    let action = endpoint.action;
+    // get_model实际取Extension模型，不把decode后值再拼URI，内部id只是路由占位。
+    let internal = match action {
+        IngressAction::Generate => "/generate",
+        IngressAction::CountTokens => "/count",
+        IngressAction::ListModels => "/models",
+        IngressAction::GetModel => "/model/selected",
+        IngressAction::Hello => return public_error(StatusCode::NOT_FOUND, "Not Found"),
+    };
+    let original = request
+        .extensions()
+        .get::<OriginalUri>()
+        .map(|value| value.0.clone())
+        .unwrap_or_else(|| request.uri().clone());
+    let query = original
+        .query()
+        .map(|q| format!("?{q}"))
+        .unwrap_or_default();
+    *request.uri_mut() = format!("{internal}{query}").parse().unwrap();
+    request.extensions_mut().insert(OriginalUri(original));
+    request.extensions_mut().insert(identity);
+    request.extensions_mut().insert(endpoint);
+    let mut response = router.oneshot(request).await.unwrap();
+    if !response.headers().contains_key("request-id") {
+        crate::platform::adapter(Platform::Gemini)
+            .error_renderer()
+            .insert_request_id_headers(response.headers_mut(), &envelope::request_id());
+    }
+    response
 }
 
 #[cfg(test)]
@@ -138,7 +252,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn gemini_disabled_and_unregistered_entries_use_protocol_errors() {
+    async fn gemini_disabled_and_registered_entries_use_protocol_errors() {
         for prefix in ["", "/cc", "/ha", "/na"] {
             let (code, body) = send(state(false), &format!("{prefix}/v1beta/models"), None).await;
             assert_eq!(code, StatusCode::NOT_FOUND);
@@ -150,8 +264,8 @@ mod tests {
             Some(("x-goog-api-key", "g2-key")),
         )
         .await;
-        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(body["error"]["status"], "UNAVAILABLE");
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body["models"], serde_json::json!([]));
         let (code, body) = send(state(true), "/v1beta/models", None).await;
         assert_eq!(code, StatusCode::UNAUTHORIZED);
         assert_eq!(body["error"]["status"], "UNAUTHENTICATED");
@@ -168,8 +282,8 @@ mod tests {
         assert_eq!(code, StatusCode::OK);
         assert_eq!(body["claude"], true);
         let (code, body) = send(state(true), "/v1/models?key=g2-key", None).await;
-        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
-        assert_eq!(body["error"]["status"], "UNAVAILABLE");
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(body["models"], serde_json::json!([]));
         let (code, body) = send(
             state(true),
             "/v1/models?key=g2-key",
@@ -215,7 +329,7 @@ mod tests {
                 .enabled = true;
         });
         let (status, _) = send(enabled, "/dfcache/team/v1beta/models?key=g2-key", None).await;
-        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(status, StatusCode::OK);
     }
 
     #[tokio::test]
@@ -232,10 +346,7 @@ mod tests {
             }];
         });
         for (path, expected) in [
-            (
-                "/cc/v1beta/models?key=g2-key",
-                StatusCode::SERVICE_UNAVAILABLE,
-            ),
+            ("/cc/v1beta/models?key=g2-key", StatusCode::OK),
             ("/ha/v1beta/models?key=g2-key", StatusCode::FORBIDDEN),
             ("/v1beta/models?key=g2-key", StatusCode::FORBIDDEN),
             ("/ha/v1beta/models?key=wrong", StatusCode::UNAUTHORIZED),

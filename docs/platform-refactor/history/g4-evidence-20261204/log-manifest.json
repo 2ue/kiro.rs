@@ -1,0 +1,284 @@
+[
+  {
+    "source": "target/platform-refactor-validation/g4-logs/platform-refactor-g4-full-nodefault.log",
+    "archive": "logs/platform-refactor-g4-full-nodefault.log.gz",
+    "sha256": "9948fe92be344c9a4cd0e7cc8dc19f4d29bf2b81339ee0cc7128aff326fe3ca8",
+    "bytes": 213376
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/clippy-after-fixes.log",
+    "archive": "logs/clippy-after-fixes.log.gz",
+    "sha256": "c5732996a6b4acab64b1e617d39f2fca4d1123600f1b1965832125a7b94f1abe",
+    "bytes": 4727
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/platform-refactor-g4-full-nodefault-rerun.log",
+    "archive": "logs/platform-refactor-g4-full-nodefault-rerun.log.gz",
+    "sha256": "ebf31790846a29d5009f6ed18be1d9dae1e507be742ae6a6c97cea60a81c91a7",
+    "bytes": 186788
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/panic-summary.log",
+    "archive": "logs/panic-summary.log.gz",
+    "sha256": "ce5e4e1a011aef0b2cf626045e56d034c8bdc55dea8db854ccb696d5902cac65",
+    "bytes": 5817
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/fmt-final-confirmed.log",
+    "archive": "logs/fmt-final-confirmed.log.gz",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/test-build-final.log",
+    "archive": "logs/test-build-final.log.gz",
+    "sha256": "a3914fca50563f13916d2e61701a11a59e92f7b082f89f0a6b843dfc620eca9b",
+    "bytes": 173
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/gemini-after-lint.log",
+    "archive": "logs/gemini-after-lint.log.gz",
+    "sha256": "2fc25c8298a6658fc0e1483235fd307777fd31906a241477f6cf9b77d149c26e",
+    "bytes": 19470
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/clippy-final.log",
+    "archive": "logs/clippy-final.log.gz",
+    "sha256": "2ae70ff0c2fcc767348bb983a2ac5d90cea1aeefb6b289637ed9f7d081e9be4d",
+    "bytes": 2394
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/clippy-final-confirmed.log",
+    "archive": "logs/clippy-final-confirmed.log.gz",
+    "sha256": "2cc326c3cebe84d595ba53473087b50828f9f61e752ee2c1696d48eac2d1c42c",
+    "bytes": 359
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/account_retry_send_timeout_uses_remaining_dispatch_deadline.log",
+    "archive": "logs/account_retry_send_timeout_uses_remaining_dispatch_deadline.log.gz",
+    "sha256": "c12f266ec9867938db80fa787ec4f72eba9c0d26fbff7d753be2bad08d93eda1",
+    "bytes": 214
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/timing-final-stable.log",
+    "archive": "logs/timing-final-stable.log.gz",
+    "sha256": "56d67b8d2a1fe5d53083c0293a963c5f77103636aada06417ff8369ff0524264",
+    "bytes": 23240
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/module-deps.log",
+    "archive": "logs/module-deps.log.gz",
+    "sha256": "c57513c11c5bf0289a2ecb985e81c7c6e02583a7545e51544b6244fd09a0620e",
+    "bytes": 39
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/protocol-literals.log",
+    "archive": "logs/protocol-literals.log.gz",
+    "sha256": "e2c9a45b99454c76aee4dc303c11d7aa83b557c5dc1584884f77c6f18faa002b",
+    "bytes": 38
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/timing-l2-quality-shifts-gated-warmup.log",
+    "archive": "logs/timing-l2-quality-shifts-gated-warmup.log.gz",
+    "sha256": "b854e4d30d0099b919c326ef8b874a4ee17cfdf49cda225acc3ed633a4bfc686",
+    "bytes": 21065
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/gemini_router_postoutput_error_is_fixed_google_and_closes_array_once.log",
+    "archive": "logs/gemini_router_postoutput_error_is_fixed_google_and_closes_array_once.log.gz",
+    "sha256": "8a60da03c0581dc01b6a2ac20b05d8344d1cec9f71b1efbd5d05e819b3793d71",
+    "bytes": 224
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/platform-refactor-g4-full-default.log",
+    "archive": "logs/platform-refactor-g4-full-default.log.gz",
+    "sha256": "c57fd336f5b0d614f5b8154922f155e307126c090753fcfef9cfeea83803eca6",
+    "bytes": 207528
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/timing-final-confirmed.log",
+    "archive": "logs/timing-final-confirmed.log.gz",
+    "sha256": "44f37c1b6e02d90940948cb2199295e70c461e67a133983e50ccd8a7846ff725",
+    "bytes": 22231
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/timing-l2-diagnostic.log",
+    "archive": "logs/timing-l2-diagnostic.log.gz",
+    "sha256": "0ae3f351f4b68375183ead56d5e6fdbfc2e02dd9e9816f5fcda9edc1a21dabf0",
+    "bytes": 21061
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/diff-check.log",
+    "archive": "logs/diff-check.log.gz",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/timing-final-rerun.log",
+    "archive": "logs/timing-final-rerun.log.gz",
+    "sha256": "3834337bdd97bf6bde16bfadf62e0965d88070008ee59a98e38356cc0aea77b7",
+    "bytes": 22850
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/lint-fmt.log",
+    "archive": "logs/lint-fmt.log.gz",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/build-final.log",
+    "archive": "logs/build-final.log.gz",
+    "sha256": "b06d4a323f4d8dc1d11e52342ad843012923e75b18b048f2e791eea794294463",
+    "bytes": 44190
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/fmt-final.log",
+    "archive": "logs/fmt-final.log.gz",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/timing-l2-recovery-diagnostic.log",
+    "archive": "logs/timing-l2-recovery-diagnostic.log.gz",
+    "sha256": "b4d25c7ae9d6e495abe3ddae14ef962f270f79887d26b7ab52ce0abfead4da4b",
+    "bytes": 21061
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/gemini_router_account_model_mapping_rewrites_only_top_model_span_and_upstream_url.log",
+    "archive": "logs/gemini_router_account_model_mapping_rewrites_only_top_model_span_and_upstream_url.log.gz",
+    "sha256": "79c5bab6714c9f6172aefcca5e1a772cf90c3363b6c56d5ebf46b131702c4e80",
+    "bytes": 237
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/golden_usage-after-lint.log",
+    "archive": "logs/golden_usage-after-lint.log.gz",
+    "sha256": "0b30aecf4d1eac6cddd4e5a6942399c54516e3f8fd47b5ff8bdcc4e9285fc970",
+    "bytes": 235
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/timing-l2-quality-shifts.log",
+    "archive": "logs/timing-l2-quality-shifts.log.gz",
+    "sha256": "d91e5e7d18419729452d59e471a2aa991df80e9ff18021c81b56ba40aae6143c",
+    "bytes": 21470
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/early_commit_streams_thinking_and_tool_use_after_message_start.log",
+    "archive": "logs/early_commit_streams_thinking_and_tool_use_after_message_start.log.gz",
+    "sha256": "4c5817316e4c5322c9043a2a0c2e88f4997da97caee11cadc3e44146193d8e48",
+    "bytes": 215
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/account_high_concurrency_network_turbulence_transfers_to_healthy_pools.log",
+    "archive": "logs/account_high_concurrency_network_turbulence_transfers_to_healthy_pools.log.gz",
+    "sha256": "721079dbf02576ad27d5d522929287788c001c3cecdf6252e6f4058a2dd82117",
+    "bytes": 223
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/account_bad_request_model_unavailable_fails_over_without_same_pool_replay.log",
+    "archive": "logs/account_bad_request_model_unavailable_fails_over_without_same_pool_replay.log.gz",
+    "sha256": "18bef1d25987954e456c7cd5b99055854a3126931641401ea294991ac7aba4dc",
+    "bytes": 228
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/production-check-final.log",
+    "archive": "logs/production-check-final.log.gz",
+    "sha256": "dea933c8264b3a8fd61ae6359f9f78a18337f6620f924a497a01a3899b99f9e9",
+    "bytes": 44190
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/g4-after-lint.log",
+    "archive": "logs/g4-after-lint.log.gz",
+    "sha256": "7c85dbaa036177d8afddac2084b5ff1dc4937016432ecd56cac1dd00123fea79",
+    "bytes": 8040
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/platform-refactor-g4-timing-final.log",
+    "archive": "logs/platform-refactor-g4-timing-final.log.gz",
+    "sha256": "a2a36e30c01f214a93e87af331ae1e97d884d66eff25ea9006b8730b82b582ab",
+    "bytes": 22835
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/account_dispatch_fence_pg_timeout_c128_is_one_query_and_recovers_for_three_rounds.log",
+    "archive": "logs/account_dispatch_fence_pg_timeout_c128_is_one_query_and_recovers_for_three_rounds.log.gz",
+    "sha256": "34a057eb292977adfb3691a1f8bbeba110d3bff6fe2432b9cc4040bc420ccfc1",
+    "bytes": 237
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/account_pre_output_failure_fails_over_past_the_shared_dispatch_deadline.log",
+    "archive": "logs/account_pre_output_failure_fails_over_past_the_shared_dispatch_deadline.log.gz",
+    "sha256": "fda1da5f9ed25d3b076645e25f0d7ee0d11c6a70ca70fce848c06575bbe78568",
+    "bytes": 226
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/lint-fmt-check.log",
+    "archive": "logs/lint-fmt-check.log.gz",
+    "sha256": "9b350c75defe8a24686afed565f748d339d758a1f9669bfa2e7864510043db7f",
+    "bytes": 9649
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/timing-l2-recovery-window-fix.log",
+    "archive": "logs/timing-l2-recovery-window-fix.log.gz",
+    "sha256": "3238d22d13a0a8140640508b5473a64250d9dbc5f9a59caf22f820e7d78a0a72",
+    "bytes": 21592
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/platform-refactor-g4-source-freeze.json",
+    "archive": "logs/platform-refactor-g4-source-freeze.json.gz",
+    "sha256": "a7220b1b7b2fc959fcf9442653df3ec1c247bbfdcff8d4f22ef69fddb21ab68f",
+    "bytes": 32127
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/lint-source-freeze.json",
+    "archive": "logs/lint-source-freeze.json.gz",
+    "sha256": "a71990e374de1f91dd4f1ff9f3ce847d25c1912f9d2f6155a627217725a9ec5e",
+    "bytes": 32128
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/test-binary.json",
+    "archive": "logs/test-binary.json.gz",
+    "sha256": "9f81dfd6914ff4d829fa5c360c0420a9e09806d433fd05ecfab4db2a99f953c9",
+    "bytes": 388
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/clippy-machine-fixes.json",
+    "archive": "logs/clippy-machine-fixes.json.gz",
+    "sha256": "7b426e96642dd3dbd4a4d455f431e6d5e4f8fe0e391deb2c0edc44361598a2cb",
+    "bytes": 292
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/results.tsv",
+    "archive": "logs/results.tsv.gz",
+    "sha256": "00d015f18dbda35ce16bcdf0982018a4781bd4524a483a86f9dd706ab03cf98a",
+    "bytes": 804
+  },
+  {
+    "source": "/tmp/platform-refactor-g4-lifecycle-third-tests.log",
+    "archive": "logs/platform-refactor-g4-lifecycle-third-tests.log.gz",
+    "sha256": "5efa5eaef06b81894a0d02fee2d56fa435dd6b96e0b42d97c8f8fc5b784018d9",
+    "bytes": 40310
+  },
+  {
+    "source": "/tmp/platform-refactor-g4-plus-floor-tests-second.log",
+    "archive": "logs/platform-refactor-g4-plus-floor-tests-second.log.gz",
+    "sha256": "4f01fcf62aaed79a468e1ac70a321d5f749dc4a1e79b161c9a9623f9c78d26f0",
+    "bytes": 21944
+  },
+  {
+    "source": "/tmp/platform-refactor-g4-core-final-tests.log",
+    "archive": "logs/platform-refactor-g4-core-final-tests.log.gz",
+    "sha256": "16c07ed767e8e97d3e23fa47767b00f81119b1565c4e64b0e10bc0fa887529ad",
+    "bytes": 28088
+  },
+  {
+    "source": "/tmp/platform-refactor-g4-golden-tests.log",
+    "archive": "logs/platform-refactor-g4-golden-tests.log.gz",
+    "sha256": "c4d4d0ccda69f481bdffb87101d7c10eb5620a7735bd013e27a64f56c9b5c24d",
+    "bytes": 20970
+  },
+  {
+    "source": "target/platform-refactor-validation/g4-logs/fmt-final-confirmed.log",
+    "archive": "logs/fmt-final-confirmed.log.gz",
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "bytes": 0
+  }
+]

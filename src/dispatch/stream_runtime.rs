@@ -198,8 +198,9 @@ where
     loop {
         while let Some((idx, delimiter_len)) = find_sse_event_delimiter(buffer) {
             let end = idx + delimiter_len;
-            let event =
+            let mut event =
                 crate::dispatch::sse::parse(Bytes::from(buffer.drain(..end).collect::<Vec<_>>()));
+            crate::dispatch::stream::prepare_joined(&mut event, route.ctx.adapter);
             let semantics = crate::dispatch::stream::inspect_parsed(&event, route.ctx.adapter);
             if semantics.is_error {
                 tracing::warn!(
@@ -491,19 +492,83 @@ fn process_usage_slots_in_sse_value_with_adapter(
         adapter.stream_semantics().stop_reason(value),
     );
     let codec = adapter.usage_codec();
+    let once = codec.stream_usage_commit_policy()
+        == crate::platform::usage::StreamUsageCommitPolicy::OnceAfterTerminal;
+    if once && let Some(capture) = capture {
+        let terminal = adapter.stream_semantics().stop_reason(value).is_some();
+        capture.lock().stream_usage.seen_terminal |= terminal;
+    }
     for slot in codec.read_slots(value).values {
         if let Some(usage) = codec.slot_value_mut(value, slot.slot) {
-            result.changed |= process_single_usage_value(
-                adapter,
-                usage,
-                projection,
-                capture,
-                rewrite,
-                slot.commit == crate::common::contracts::upstream_usage::CommitKind::Commit,
-            );
+            result.changed |= if let Some(capture) = capture.filter(|_| once) {
+                process_attempt_usage_value(adapter, usage, projection, capture, rewrite)
+            } else {
+                process_single_usage_value(
+                    adapter,
+                    usage,
+                    projection,
+                    capture,
+                    rewrite,
+                    slot.commit == crate::common::contracts::upstream_usage::CommitKind::Commit,
+                )
+            };
         }
     }
     result
+}
+
+fn process_attempt_usage_value(
+    adapter: &'static dyn crate::platform::PlatformAdapter,
+    usage: &mut serde_json::Value,
+    projection: Option<&ExternalUsageProjectionContext>,
+    capture: &Arc<SyncMutex<ExternalUsageCapture>>,
+    rewrite: bool,
+) -> bool {
+    let codec = adapter.usage_codec();
+    let state = capture.lock().stream_usage;
+    let normalized = codec.normalize(usage);
+    let raw = normalized.usage;
+    if let Some(committed) = state.committed {
+        update_external_usage_capture(Some(capture), raw, None, None, false);
+        return codec.write_usage_value(usage, committed.reported).is_some();
+    }
+    let response_output_estimate = external_usage_capture_output_estimate(Some(capture));
+    let projected = project_usage_value_with_adapter(
+        adapter,
+        usage,
+        projection,
+        state.should_commit(),
+        response_output_estimate,
+    );
+    update_external_usage_capture(Some(capture), raw, None, None, false);
+    let (shaped, reported, projected_flag, changed) = if let Some(projected) = projected {
+        update_external_usage_capture_request_input(
+            Some(capture),
+            Some(projected.request_input_tokens),
+        );
+        (
+            Some(projected.shaped),
+            Some(projected.reported),
+            true,
+            rewrite,
+        )
+    } else {
+        (raw, raw, false, normalized.changed && rewrite)
+    };
+    if state.should_commit()
+        && let (Some(shaped), Some(reported)) = (shaped, reported)
+    {
+        let mut capture = capture.lock();
+        capture.shaped = Some(shaped);
+        capture.reported = Some(reported);
+        capture.projected = projected_flag;
+        capture.stream_usage.committed = Some(super::capture::CommittedStreamUsage {
+            shaped,
+            reported,
+            projected: projected_flag,
+        });
+    }
+    changed
 }
 
 fn process_single_usage_value(
@@ -576,21 +641,19 @@ pub(super) fn external_post_output_terminal_error_event_with_adapter(
             capture.stream_error_message = Some(detail.to_string());
         }
     }
-    let message = envelope::public_message_with_error_id(
-        envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
+    let renderer = adapter.error_renderer();
+    let public = renderer.prepare_public_error(
+        PublicError {
+            status: renderer.stream_public_status(),
+            error_type: error_type.to_string(),
+            message: envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE.to_string(),
+            headers: Vec::new(),
+        },
         &mask.error_id,
+        &mask.request_id,
     );
-    adapter
-        .error_renderer()
-        .render_stream_event(
-            &PublicError {
-                status: StatusCode::OK,
-                error_type: error_type.to_string(),
-                message,
-                headers: Vec::new(),
-            },
-            Some(&mask.request_id),
-        )
+    renderer
+        .render_stream_event(&public, Some(&mask.request_id))
         .to_vec()
 }
 
@@ -678,6 +741,23 @@ struct ExternalStreamObserver<'a> {
 impl crate::dispatch::stream::StreamObserver for ExternalStreamObserver<'_> {
     fn observe_raw(&mut self, event: &crate::common::contracts::sse::ParsedSseEvent) {
         if let Some(capture) = self.capture
+            && (self
+                .plan
+                .adapter()
+                .usage_codec()
+                .stream_usage_commit_policy()
+                == crate::platform::usage::StreamUsageCommitPolicy::OnceAfterTerminal
+                || self
+                    .plan
+                    .adapter()
+                    .stream_semantics()
+                    .requires_terminal_before_eof())
+        {
+            let terminal =
+                crate::dispatch::stream::inspect_parsed(event, self.plan.adapter()).is_terminal;
+            capture.lock().stream_usage.seen_terminal |= terminal;
+        }
+        if let Some(capture) = self.capture
             && self
                 .plan
                 .adapter()
@@ -740,12 +820,18 @@ impl crate::dispatch::stream::StreamObserver for ExternalStreamObserver<'_> {
                             .is_error
                     })
             });
-        if !explicit_error
-            && !event.data_values().any(|(_, value)| {
+        if !(explicit_error
+            || event.data_values().any(|(_, value)| {
                 adapter
                     .error_classifier()
                     .stream_payload_is_error(explicit_error, value)
             })
+            || (adapter.stream_semantics().uses_joined_data()
+                && event.joined_value().is_some_and(|value| {
+                    adapter
+                        .error_classifier()
+                        .stream_payload_is_error(explicit_error, value)
+                })))
         {
             return None;
         }
@@ -766,15 +852,17 @@ impl crate::dispatch::stream::StreamObserver for ExternalStreamObserver<'_> {
         tracing::warn!(request_id = %mask.request_id, error_id = %mask.error_id,
             pool_id = mask.pool_id, pool_name = %mask.pool_name,
             error_class = "external_stream_error_event", "account stream error event masked");
-        let public = PublicError {
-            status: StatusCode::OK,
-            error_type: "api_error".to_string(),
-            message: envelope::public_message_with_error_id(
-                envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
-                &mask.error_id,
-            ),
-            headers: Vec::new(),
-        };
+        let renderer = adapter.error_renderer();
+        let public = renderer.prepare_public_error(
+            PublicError {
+                status: renderer.stream_public_status(),
+                error_type: "api_error".to_string(),
+                message: envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE.to_string(),
+                headers: Vec::new(),
+            },
+            &mask.error_id,
+            &mask.request_id,
+        );
         let value = adapter
             .error_renderer()
             .stream_error_value(&public, Some(&mask.request_id));
@@ -784,7 +872,15 @@ impl crate::dispatch::stream::StreamObserver for ExternalStreamObserver<'_> {
         Some(crate::dispatch::sse::from_rendered_json(bytes, value))
     }
     fn process_usage(&mut self, value: &serde_json::Value) -> Option<serde_json::Value> {
-        if self.projection.is_none() && !self.plan.capture_usage {
+        if self.projection.is_none()
+            && !self.plan.capture_usage
+            && self
+                .plan
+                .adapter()
+                .usage_codec()
+                .stream_usage_commit_policy()
+                == crate::platform::usage::StreamUsageCommitPolicy::Stateless
+        {
             return None;
         }
         if self
@@ -959,10 +1055,35 @@ pub(super) fn drain_sse_batch_for_downstream(
                 &start,
             );
         }
+        let stop = stream_batch_ends_after_error(plan.adapter(), &processed);
         out.extend(processed.bytes);
         events.extend(processed.events);
+        if stop {
+            buffer.clear();
+            break;
+        }
     }
     crate::dispatch::stream::StreamBatch { events, bytes: out }
+}
+
+pub(super) fn stream_batch_ends_after_error(
+    adapter: &'static dyn crate::platform::PlatformAdapter,
+    batch: &crate::dispatch::stream::StreamBatch,
+) -> bool {
+    adapter.stream_semantics().stop_after_error_event()
+        && batch
+            .events
+            .iter()
+            .any(|event| crate::dispatch::stream::inspect_parsed(event, adapter).is_error)
+}
+
+pub(super) fn stream_eof_requires_error(
+    adapter: &'static dyn crate::platform::PlatformAdapter,
+    capture: &ExternalUsageCapture,
+) -> bool {
+    adapter.stream_semantics().requires_terminal_before_eof()
+        && !capture.stream_usage.seen_terminal
+        && capture.stream_error_message.is_none()
 }
 
 #[cfg(test)]
@@ -1181,4 +1302,319 @@ pub(super) fn publish_known_stream_event(
             complete_events: 1,
             ..Default::default()
         });
+}
+
+#[cfg(test)]
+mod gemini_stream_lifecycle_tests {
+    use super::*;
+    use crate::platform::{Platform, adapter};
+    use serde_json::{Value, json};
+
+    fn capture() -> Arc<SyncMutex<ExternalUsageCapture>> {
+        Arc::new(SyncMutex::new(ExternalUsageCapture {
+            platform: Platform::Gemini,
+            ..Default::default()
+        }))
+    }
+
+    fn projection() -> ExternalUsageProjectionContext {
+        use crate::shaping::{
+            creation_control::PromptCacheCreationController,
+            projection::ExternalUsageProjectionState,
+            tracker::{PromptCacheBounds, PromptCacheTracker},
+        };
+        ExternalUsageProjectionContext {
+            platform: Platform::Gemini,
+            mode: UsageProjectionMode::CurrentPathPolicy,
+            capabilities: adapter(Platform::Gemini).usage_capabilities(),
+            raw_input_tokens: 100,
+            cache_state_enabled: false,
+            credential_key: None,
+            model: "gemini-synthetic".into(),
+            simulated_usage: None,
+            reported_policy: None,
+            scope: None,
+            prompt_cache: Arc::new(PromptCacheTracker::default()),
+            prompt_cache_profile: None,
+            prefix_tool_prompt_cache_plan: None,
+            stable_segment_prompt_cache_plan: None,
+            stable_segment_cache_policy: None,
+            prompt_cache_target_read_ratio: 0.0,
+            prompt_cache_bounds: PromptCacheBounds::default(),
+            prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
+            prompt_cache_creation_control: Default::default(),
+            pricing_catalog: Arc::new(crate::billing::catalog::PricingCatalog::default()),
+            uplift_percent: 0,
+            cost_floor_enabled: false,
+            cost_floor_margin_percent: 0,
+            output_uplift_min_tokens: 0,
+            output_uplift_percent: 0,
+            prefix_tool_plus: None,
+            bounded_final_caps: false,
+            bounded_seed: 0,
+            cache_hit_shaping_policy: Default::default(),
+            cache_ttl_mode: Default::default(),
+            request_cache_ttl: crate::common::contracts::usage::RequestCacheTtl(None),
+            state: Arc::new(SyncMutex::new(ExternalUsageProjectionState::default())),
+        }
+    }
+
+    #[test]
+    fn gemini_projection_previews_do_not_commit_and_duplicate_usage_reuses_final_result() {
+        let capture = capture();
+        let projection = projection();
+        let mut preview =
+            json!({"usageMetadata":{"promptTokenCount":900,"candidatesTokenCount":50}});
+        process_usage_slots_in_sse_value_with_adapter(
+            adapter(Platform::Gemini),
+            &mut preview,
+            Some(&projection),
+            Some(&capture),
+            true,
+        );
+        assert!(capture.lock().reported.is_none());
+        assert!(capture.lock().stream_usage.committed.is_none());
+        let mut final_value = json!({"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":2}});
+        process_usage_slots_in_sse_value_with_adapter(
+            adapter(Platform::Gemini),
+            &mut final_value,
+            Some(&projection),
+            Some(&capture),
+            true,
+        );
+        let committed = capture.lock().stream_usage.committed.unwrap();
+        assert!(committed.projected);
+        assert_eq!(committed.reported.input_tokens, 100);
+        assert_eq!(committed.reported.output_tokens, 2);
+        let mut duplicate =
+            json!({"usageMetadata":{"promptTokenCount":3000,"candidatesTokenCount":4000}});
+        process_usage_slots_in_sse_value_with_adapter(
+            adapter(Platform::Gemini),
+            &mut duplicate,
+            Some(&projection),
+            Some(&capture),
+            true,
+        );
+        assert_eq!(duplicate["usageMetadata"]["promptTokenCount"], 100);
+        assert_eq!(duplicate["usageMetadata"]["candidatesTokenCount"], 2);
+        assert_eq!(capture.lock().reported, Some(committed.reported));
+        assert_eq!(capture.lock().shaped, Some(committed.shaped));
+    }
+
+    fn event(value: Value, capture: &Arc<SyncMutex<ExternalUsageCapture>>) -> Value {
+        let wire = format!("data: {value}\n\n");
+        let plan = ExternalStreamProcessingPlan::from_mode_for_platform(
+            StreamResponseMode::EventPassthrough,
+            Platform::Gemini,
+        );
+        let mut batch = process_parsed_sse_event_with_plan_and_transcript(
+            crate::dispatch::sse::parse(Bytes::from(wire)),
+            None,
+            Some(capture),
+            None,
+            plan,
+            None,
+            None,
+        );
+        crate::dispatch::sse::ensure_joined(&mut batch.events[0]);
+        batch.events[0].joined_value().unwrap().clone()
+    }
+
+    #[test]
+    fn gemini_terminal_without_usage_commits_next_usage_and_freezes_passthrough_ledger() {
+        let capture = capture();
+        event(
+            json!({"usageMetadata":{"promptTokenCount":900,"candidatesTokenCount":900}}),
+            &capture,
+        );
+        assert!(capture.lock().reported.is_none());
+        assert!(capture.lock().stream_usage.committed.is_none());
+        event(json!({"candidates":[{"finishReason":"STOP"}]}), &capture);
+        assert!(capture.lock().stream_usage.seen_terminal);
+        event(
+            json!({"usageMetadata":{"promptTokenCount":10,"cachedContentTokenCount":2,"candidatesTokenCount":3}}),
+            &capture,
+        );
+        let first = capture.lock().stream_usage.committed.unwrap();
+        assert_eq!(first.reported.input_tokens, 8);
+        assert_eq!(first.reported.output_tokens, 3);
+        assert_eq!(first.reported.cache_creation_input_tokens, 0);
+        let duplicate = event(
+            json!({"usageMetadata":{"promptTokenCount":700,"candidatesTokenCount":800}}),
+            &capture,
+        );
+        assert_eq!(duplicate["usageMetadata"]["promptTokenCount"], 10);
+        assert_eq!(duplicate["usageMetadata"]["candidatesTokenCount"], 3);
+        let capture = capture.lock();
+        assert_eq!(capture.shaped, Some(first.shaped));
+        assert_eq!(capture.reported, Some(first.reported));
+        assert_eq!(capture.upstream_usage.snapshot().unwrap().input_tokens, 700);
+    }
+
+    #[test]
+    fn gemini_attempt_lifecycle_does_not_cross_capture_boundary() {
+        let first = capture();
+        event(
+            json!({"candidates":[{"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":9,"candidatesTokenCount":2}}),
+            &first,
+        );
+        assert!(first.lock().stream_usage.committed.is_some());
+        let second = capture();
+        event(
+            json!({"usageMetadata":{"promptTokenCount":4,"candidatesTokenCount":1}}),
+            &second,
+        );
+        assert!(!second.lock().stream_usage.seen_terminal);
+        assert!(second.lock().stream_usage.committed.is_none());
+        assert!(second.lock().reported.is_none());
+        assert_eq!(first.lock().reported.unwrap().input_tokens, 9);
+    }
+
+    #[test]
+    fn gemini_multidata_uses_joined_model_usage_and_output_once() {
+        let capture = capture();
+        let raw=Bytes::from_static(b"data: {\r\ndata: \"modelVersion\":\"upstream-model\",\r\ndata: \"candidates\":[{\"content\":{\"parts\":[{\"text\":\"hello world\"}]},\"finishReason\":\"STOP\"}],\r\ndata: \"usageMetadata\":{\"promptTokenCount\":7,\"candidatesTokenCount\":2}\r\ndata: }\r\n\r\n");
+        let parsed = crate::dispatch::sse::parse(raw);
+        let semantics = crate::dispatch::stream::inspect_parsed(&parsed, adapter(Platform::Gemini));
+        assert!(semantics.has_first_output && semantics.is_terminal);
+        let expected = adapter(Platform::Gemini)
+            .stream_semantics()
+            .estimate_output_tokens(parsed.joined_value().unwrap());
+        let plan = ExternalStreamProcessingPlan::from_mode_for_platform(
+            StreamResponseMode::EventPassthrough,
+            Platform::Gemini,
+        );
+        let mut batch = process_parsed_sse_event_with_plan_and_transcript(
+            parsed,
+            None,
+            Some(&capture),
+            None,
+            plan,
+            None,
+            Some("client-model"),
+        );
+        crate::dispatch::sse::ensure_joined(&mut batch.events[0]);
+        let result = batch.events[0].joined_value().unwrap();
+        assert_eq!(result["modelVersion"], "client-model");
+        assert_eq!(result["usageMetadata"]["promptTokenCount"], 7);
+        assert_eq!(
+            capture.lock().upstream_response_model.as_deref(),
+            Some("upstream-model")
+        );
+        assert_eq!(capture.lock().estimated_output_tokens, expected);
+        assert!(capture.lock().stream_usage.committed.is_some());
+        assert_eq!(batch.events[0].data_values().count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod stream_error_termination_tests {
+    use super::*;
+    use crate::platform::{Platform, adapter};
+    use serde_json::json;
+
+    fn capture() -> Arc<SyncMutex<ExternalUsageCapture>> {
+        Arc::new(SyncMutex::new(ExternalUsageCapture {
+            platform: Platform::Gemini,
+            ..Default::default()
+        }))
+    }
+
+    fn drain(
+        buffer: &mut Vec<u8>,
+        capture: &Arc<SyncMutex<ExternalUsageCapture>>,
+    ) -> crate::dispatch::stream::StreamBatch {
+        drain_sse_batch_for_downstream(
+            None,
+            buffer,
+            None,
+            Some(capture),
+            Some(&ExternalStreamErrorMask {
+                request_id: "p1-request".into(),
+                error_id: "p1-error".into(),
+                pool_id: 1,
+                pool_name: "p1-pool".into(),
+            }),
+            ExternalStreamProcessingPlan::from_mode_for_platform(
+                StreamResponseMode::EventPassthrough,
+                Platform::Gemini,
+            ),
+            None,
+            Some("client-model"),
+        )
+    }
+
+    #[test]
+    fn gemini_error_truncates_batch_before_model_usage_and_output_capture() {
+        let capture = capture();
+        let mut buffer = b"data: {\"error\":{\"code\":403,\"message\":\"private\"}}\n\ndata: {\"modelVersion\":\"private-model\",\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"secret tail\"}]},\"finishReason\":\"STOP\"}],\"usageMetadata\":{\"promptTokenCount\":999,\"candidatesTokenCount\":888}}\n\n".to_vec();
+        let batch = drain(&mut buffer, &capture);
+        assert_eq!(batch.events.len(), 1);
+        assert!(buffer.is_empty());
+        assert!(stream_batch_ends_after_error(
+            adapter(Platform::Gemini),
+            &batch
+        ));
+        let expected = json!({"error":{"code":503,"message":"The model service did not respond in time. Please try again. (error id: p1-request)","status":"UNAVAILABLE"}});
+        assert_eq!(batch.events[0].joined_value(), Some(&expected));
+        let capture = capture.lock();
+        assert!(capture.stream_error_message.is_some());
+        assert!(!capture.stream_usage.seen_terminal);
+        assert!(capture.stream_usage.committed.is_none());
+        assert!(capture.upstream_usage.snapshot().is_none());
+        assert!(capture.upstream_response_model.is_none());
+        assert_eq!(capture.estimated_output_tokens, 0);
+        assert!(!stream_eof_requires_error(
+            adapter(Platform::Gemini),
+            &capture
+        ));
+    }
+
+    #[test]
+    fn gemini_terminal_keeps_following_usage_and_commits_it_before_eof() {
+        let capture = capture();
+        let mut buffer = b"data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\ndata: {\"usageMetadata\":{\"promptTokenCount\":20,\"cachedContentTokenCount\":4,\"candidatesTokenCount\":3}}\n\n".to_vec();
+        let batch = drain(&mut buffer, &capture);
+        assert_eq!(batch.events.len(), 2);
+        assert!(!stream_batch_ends_after_error(
+            adapter(Platform::Gemini),
+            &batch
+        ));
+        let capture = capture.lock();
+        assert!(capture.stream_usage.seen_terminal);
+        let committed = capture.stream_usage.committed.unwrap();
+        assert_eq!(committed.reported.input_tokens, 16);
+        assert_eq!(committed.reported.cache_read_input_tokens, 4);
+        assert_eq!(committed.reported.cache_creation_input_tokens, 0);
+        assert_eq!(committed.reported.output_tokens, 3);
+        assert!(!stream_eof_requires_error(
+            adapter(Platform::Gemini),
+            &capture
+        ));
+    }
+
+    #[test]
+    fn gemini_eof_requires_real_terminal_but_not_usage_and_claude_defaults_stay_off() {
+        let capture = capture();
+        let mut buffer = b"data: {\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"partial\"}]}}]}\n\ndata: [DONE]\n\n".to_vec();
+        drain(&mut buffer, &capture);
+        assert!(stream_eof_requires_error(
+            adapter(Platform::Gemini),
+            &capture.lock()
+        ));
+        let mut terminal = b"data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n".to_vec();
+        drain(&mut terminal, &capture);
+        assert!(capture.lock().stream_usage.committed.is_none());
+        assert!(!stream_eof_requires_error(
+            adapter(Platform::Gemini),
+            &capture.lock()
+        ));
+        let claude = adapter(Platform::Claude);
+        assert!(!claude.stream_semantics().stop_after_error_event());
+        assert!(!claude.stream_semantics().requires_terminal_before_eof());
+        assert!(!stream_eof_requires_error(
+            claude,
+            &ExternalUsageCapture::default()
+        ));
+    }
 }

@@ -93,7 +93,7 @@ pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
     let protocol_state = base_state.clone();
     let (v1_state, na_v1_state, cc_v1_state, ha_v1_state) = route_prompt_cache_states(base_state);
     let mut router = Router::new();
-    for adapter in crate::platform::registry() {
+    for adapter in [crate::platform::adapter(crate::platform::Platform::Claude)] {
         let request_admission_state = RequestAdmissionMiddlewareState::new(
             request_admission.clone(),
             usage_recorder.clone(),
@@ -105,7 +105,7 @@ pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
             ("/cc", cc_v1_state.clone()),
             ("/ha", ha_v1_state.clone()),
         ] {
-            let state = state.with_adapter(*adapter);
+            let state = state.with_adapter(adapter);
             let mut protected = Router::new();
             for ingress in adapter.ingress().ingress_routes() {
                 if ingress.action == crate::platform::ingress::IngressAction::Hello {
@@ -132,7 +132,7 @@ pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
                 .with_state(state);
             router = router.nest(&format!("{prefix}/v1"), protected);
         }
-        let custom_state = v1_state.clone().with_adapter(*adapter);
+        let custom_state = v1_state.clone().with_adapter(adapter);
         let mut custom = Router::new();
         for ingress in adapter.ingress().ingress_routes() {
             if ingress.action == crate::platform::ingress::IngressAction::Hello {
@@ -163,7 +163,7 @@ pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
         router = router.nest("/dfcache", custom);
     }
     let claude = router.fallback(route_not_found);
-    super::protocol_router::compose(claude, protocol_state)
+    super::protocol_router::compose_with_admission(claude, protocol_state, request_admission)
         .layer(middleware::map_response(mark_non_retryable_client_errors))
         .layer(cors_layer())
         .layer(DefaultBodyLimit::max(MAX_MESSAGES_BODY_SIZE))

@@ -14,6 +14,7 @@ pub(super) struct ExternalUsageCapture {
     pub(super) upstream_usage: UpstreamUsage,
     pub(super) shaped: Option<CacheUsage>,
     pub(super) reported: Option<CacheUsage>,
+    pub(super) stream_usage: StreamUsageLifecycle,
     pub(super) projected: bool,
     pub(super) usage_estimated: bool,
     pub(super) usage_estimate_reason: Option<String>,
@@ -28,6 +29,25 @@ pub(super) struct ExternalUsageCapture {
     pub(super) upstream_response_model: Option<String>,
     pub(super) debug_stream: ExternalUsageDebugStreamCapture,
     pub(super) wire_debug: ExternalWireDebugCapture,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct StreamUsageLifecycle {
+    pub(super) seen_terminal: bool,
+    pub(super) committed: Option<CommittedStreamUsage>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct CommittedStreamUsage {
+    pub(super) shaped: CacheUsage,
+    pub(super) reported: CacheUsage,
+    pub(super) projected: bool,
+}
+
+impl StreamUsageLifecycle {
+    pub(super) fn should_commit(self) -> bool {
+        self.seen_terminal && self.committed.is_none()
+    }
 }
 
 fn merge_external_usage(
@@ -69,6 +89,12 @@ pub(super) fn update_external_usage_capture(
     let platform = capture.platform;
     if let Some(raw) = raw {
         capture.raw = Some(merge_external_usage(platform, capture.raw, raw));
+    }
+    if let Some(committed) = capture.stream_usage.committed {
+        capture.shaped = Some(committed.shaped);
+        capture.reported = Some(committed.reported);
+        capture.projected = committed.projected;
+        return;
     }
     if let Some(shaped) = shaped {
         capture.shaped = Some(merge_external_usage(platform, capture.shaped, shaped));

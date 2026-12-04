@@ -1,0 +1,774 @@
+[
+  {
+    "path": "tests/fixtures/gemini/README.md",
+    "sha256": "918a6eb63e45c4242ba41b2b7dd9c0e2a2acd43c1db1ffd0b5bd96fc76a55536"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/bare_404_no_retry/body.json",
+    "sha256": "d8879c9d2586ddb0fddba2d1d508f17dc30e7d36f3ed55dbbea6cd25974eebb0"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/bare_404_no_retry/expectation.json",
+    "sha256": "a1bb591ffeee1a3512e65e1a62cba6b8a19c213c7b020ea6c3bafeeb0321ce1c"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/bare_404_no_retry/headers.json",
+    "sha256": "179bfde0b55ae2e1009be723768c7db534ca213e275d7abd4c039c39b0719391"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/bare_404_retry/body.json",
+    "sha256": "d8879c9d2586ddb0fddba2d1d508f17dc30e7d36f3ed55dbbea6cd25974eebb0"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/bare_404_retry/expectation.json",
+    "sha256": "969bbe987669b569716fdca0b902d170ab75e8205c9cb186c148bb6dca1a030f"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/bare_404_retry/headers.json",
+    "sha256": "179bfde0b55ae2e1009be723768c7db534ca213e275d7abd4c039c39b0719391"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/billing_quota/body.json",
+    "sha256": "f153bd4a7acd11d833ad00ddaeebb65ff143b1f5d19c779464f9ed608cdc1460"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/billing_quota/expectation.json",
+    "sha256": "7adbfde32e8fc50b4178ca2ef7e50d20006fcec843599002498207ec06c62b9b"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/billing_quota/headers.json",
+    "sha256": "98cd7ad0e50f9ca29821d4d1dde3bcf1ced5c08a881d06b1513ecff367a83be9"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/channel_disabled/body.json",
+    "sha256": "21dc7d22da3f901630804240fc0460229341284cde639e64a14de4c3f6a6ec53"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/channel_disabled/expectation.json",
+    "sha256": "38a4ac65a20b46c33307117ff8b2fab604444eeb4be577950e3241db8d771683"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/channel_disabled/headers.json",
+    "sha256": "ad0ecbd0a2e3549fd7eb18ba5110e40508323342b3806b5e9a0c717640d8c707"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/context_full/body.json",
+    "sha256": "6c3e57df4946b87e85413657f14ab1e139e4182212767d63a1dd3f5f7d578ddc"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/context_full/expectation.json",
+    "sha256": "50c37eb9faff33b8b4d5c8f9e7708243076eba1e496178844f42db0cfcab1c82"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/context_full/headers.json",
+    "sha256": "ad0ecbd0a2e3549fd7eb18ba5110e40508323342b3806b5e9a0c717640d8c707"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/forbidden/body.json",
+    "sha256": "77d3387432c51baa2331d51906c963953114ad77ff33af8b89837afda1780c4e"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/forbidden/expectation.json",
+    "sha256": "7c86aa8cd95b65ca754bc163764c7aac46e05ecf7056f410aa1d348639a5b4c2"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/forbidden/headers.json",
+    "sha256": "168e1e0a024e05b4e34dd95dbb24d1458d61a17d545704489ac4cd8d6530ca0b"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/key_invalid/body.json",
+    "sha256": "84ee223a16afa46ff733b24ace462fe728ec1763e47a694df0aa29589f9ed83c"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/key_invalid/expectation.json",
+    "sha256": "cfd15cab62057343f006edbf49e7c50870d5264ce41bff9649c7627606bc4aeb"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/key_invalid/headers.json",
+    "sha256": "ad0ecbd0a2e3549fd7eb18ba5110e40508323342b3806b5e9a0c717640d8c707"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/key_invalid_text/body.json",
+    "sha256": "56541ba6a79ed7c0ee3c262019e2f3a4e201197b31fa03db87945f7a64e3c722"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/key_invalid_text/expectation.json",
+    "sha256": "ed75331d5344f818712de7de27ef94947dd73ec27ccce8dd300bfc48796124ac"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/key_invalid_text/headers.json",
+    "sha256": "ad0ecbd0a2e3549fd7eb18ba5110e40508323342b3806b5e9a0c717640d8c707"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/model_missing/body.json",
+    "sha256": "300171da4b0dbd643f22784bfd29c565df8ca403fc911b248e0947498fe5065a"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/model_missing/expectation.json",
+    "sha256": "64f5f296e32f687a37897447e89e48116ce0af6d761a7da36b3b1b645308539b"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/model_missing/headers.json",
+    "sha256": "179bfde0b55ae2e1009be723768c7db534ca213e275d7abd4c039c39b0719391"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/other_401/body.json",
+    "sha256": "3d383aa896a3c476f78e2fdf82ca3ce315d36bfaca5024eda4ad62c15be13a22"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/other_401/expectation.json",
+    "sha256": "881f72f39ecf292cfa5f28c30dc315904b5ef3d4c728056a309fe583a4c949c3"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/other_401/headers.json",
+    "sha256": "8943fcb94908a9daa71bfca17c562b650d9fa859fbcd2453c7aa0c446e68ca62"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/parameter/body.json",
+    "sha256": "c6d92fdb643ef9d976d095eec004265a8d64d14c893665a30d9260451d37533f"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/parameter/expectation.json",
+    "sha256": "488ba7c081597357d4738818a8a65fc75b1197dfd0d047017c2be80ea2376bcc"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/parameter/headers.json",
+    "sha256": "ad0ecbd0a2e3549fd7eb18ba5110e40508323342b3806b5e9a0c717640d8c707"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/payment/body.json",
+    "sha256": "37bcb31fe93c141e5e95814ab24b94813fe56f30ef6faab6dceb70c480a59c44"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/payment/expectation.json",
+    "sha256": "b47ef192ff656ce8eaf0295cdae6a3038fd4f44ee14b29a8d49fbfad69898dcc"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/payment/headers.json",
+    "sha256": "6a2732a42d29f07232e5522960e7ea25b42d6880ac93d92a4524fc7d37e4e973"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/rate_limit_details/body.json",
+    "sha256": "a42ade788b50566a246890d248db1bb150f4a5d15d0fa05403586c427e83b1a6"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/rate_limit_details/expectation.json",
+    "sha256": "627ff88065623b2e82d582df550de57f709a85220f1525417ec4ecfdfc481cd5"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/rate_limit_details/headers.json",
+    "sha256": "26e8b0e88ad24ee6e4abfa40dd2d02e44131954e0b9227b57483e64b3ae8e42f"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/rate_limit_fallback/body.json",
+    "sha256": "288129a4617fa182180ebf0482ebde8e3d0b36732b3e9fe092aa0763264392c1"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/rate_limit_fallback/expectation.json",
+    "sha256": "c21bbb7ecca42bf0e26c0a772fd89f7f3770734629e5ff3f62ab8701d7cbc564"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/rate_limit_fallback/headers.json",
+    "sha256": "98cd7ad0e50f9ca29821d4d1dde3bcf1ced5c08a881d06b1513ecff367a83be9"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/rate_limit_header/body.json",
+    "sha256": "288129a4617fa182180ebf0482ebde8e3d0b36732b3e9fe092aa0763264392c1"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/rate_limit_header/expectation.json",
+    "sha256": "cded40639d0300e384174b643a0d067b28755fc97eb757618c8528a8332d559e"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/rate_limit_header/headers.json",
+    "sha256": "87c13f9ad69494e85cde119dce21df8b934a2663c38fa9af70d9baf49d9183ad"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/resource_cached_content/body.json",
+    "sha256": "43cc60f58c1644b27010925911ebb55717776d8a6dd6bd181a22186f72550dbd"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/resource_cached_content/expectation.json",
+    "sha256": "b06f2c8f7f743bd18a1988e64c831924f57115a51f1cb58d2ab718439c5927e7"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/resource_cached_content/headers.json",
+    "sha256": "168e1e0a024e05b4e34dd95dbb24d1458d61a17d545704489ac4cd8d6530ca0b"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/resource_file/body.json",
+    "sha256": "58d1aeea70c0c5955185e4a896e7c9ca16b964726cae7a5249086cf4b1618637"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/resource_file/expectation.json",
+    "sha256": "5a44cba8ad345d28fb34cbd70cc734e9bc94182750d465ec7d905f6b982216f1"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/resource_file/headers.json",
+    "sha256": "179bfde0b55ae2e1009be723768c7db534ca213e275d7abd4c039c39b0719391"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/security_lock/body.json",
+    "sha256": "71df3ad4352e7a3e69f3a088261e1864998c4671ff8780d31e1c513de74853dd"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/security_lock/expectation.json",
+    "sha256": "818e02c4d9a5cd37f0c6943b75a9fa897c25d46ed72621dff574e26ab3afcf9f"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/security_lock/headers.json",
+    "sha256": "168e1e0a024e05b4e34dd95dbb24d1458d61a17d545704489ac4cd8d6530ca0b"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_408/body.json",
+    "sha256": "a88c8362214d4f2940c2b6cde683104f4c945d091b471d4457cd418b07cf6dba"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_408/expectation.json",
+    "sha256": "be5b7081c943ceeed656f30f686d7fda162979464ef165f33e35389f26b9ecd0"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_408/headers.json",
+    "sha256": "fe68e241a48cd5d0cb47cd2c44ec0d70c5ee163e866a82d142709a6d74bcb0ce"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_499/body.json",
+    "sha256": "9f868d7541669596e900044ed1b66eb91b4104608e1c2c452f83d9c4afe6e7ca"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_499/expectation.json",
+    "sha256": "b654dd1d022ba21159f8a1a8497661322367754e92788d8d754374e9f2e6b2b0"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_499/headers.json",
+    "sha256": "1929256a4564a1a8b68064a8c474b75d8ba09f00cf56f00ba82ee59375d9f07a"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_500/body.json",
+    "sha256": "64db6d2f09233b7d95479716599c5e414cbbd70594f89d9abe6fe18233e32665"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_500/expectation.json",
+    "sha256": "113f08406001f79b29f5aa6e7c154cc9904f514f4f9ffd5532e26049267c5832"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_500/headers.json",
+    "sha256": "f257ea36495db4c6931eb9d9d9583974669949ae310cb5f4641d9ea1f7753b34"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_503/body.json",
+    "sha256": "5f2232855d6a87281f7c0a0c4184d656928ee8a9ea3c3d785dab9e94e1b6c31e"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_503/expectation.json",
+    "sha256": "f8f9be50f5359626522bd1d2a4ba0237bb5a3462ccfc64d86c8b1b76854fbb70"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_503/headers.json",
+    "sha256": "ac86fb424d950aefd1a74f3e2a0cee921d354bf4641af4a738a2adbf0f1a0990"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_504/body.json",
+    "sha256": "3b9c4c747f44b525843b17d67eb9dbb99a23d1d602550583f539e1fc44f52e72"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_504/expectation.json",
+    "sha256": "32fe47b11c007c74f2ab58fbe2db9cb59d9b6e161c2edd31b8ddd06502348e61"
+  },
+  {
+    "path": "tests/fixtures/gemini/errors/server_504/headers.json",
+    "sha256": "28e793e17de29ea240b96e62547bc464e59aa7e7daacac75e46d2981dc4ca4ab"
+  },
+  {
+    "path": "tests/fixtures/gemini/index.json",
+    "sha256": "e960e2fc58952bd38b6e1ab697d86187cf1613db31690bf1c6435cb52935f707"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/function_call/body.json",
+    "sha256": "1c8436dd62026b84deebff8570db8bbeb1a5e749d0fe731c81107da83b680623"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/function_call/expectation.json",
+    "sha256": "8e7822be58f590f23e7f91397c751ad6b5f331b1f7e94bfac8d7694911d98272"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/function_call/headers.json",
+    "sha256": "c34280e4ed7ba8abbcc9b778ed531037f3a7af2dfd7dc1810f4a49a3e6f05b1b"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/invalid_array/body.json",
+    "sha256": "37517e5f3dc66819f61f5a7bb8ace1921282415f10551d2defa5c3eb0985b570"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/invalid_array/expectation.json",
+    "sha256": "ac72c04696fc9b067fd2a433dd0662c994650377aa8da793fc4ee37a8f9d4e70"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/invalid_array/headers.json",
+    "sha256": "c34280e4ed7ba8abbcc9b778ed531037f3a7af2dfd7dc1810f4a49a3e6f05b1b"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/invalid_envelope/body.json",
+    "sha256": "f4550a98170b14a224fb6e552e2841d6a9196b213ed4ba5af8b4b008a5202d4f"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/invalid_envelope/expectation.json",
+    "sha256": "adba3b80e417d140800f2882e49e03b459acdf739f7df636fff315a37cf5afe0"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/invalid_envelope/headers.json",
+    "sha256": "c34280e4ed7ba8abbcc9b778ed531037f3a7af2dfd7dc1810f4a49a3e6f05b1b"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/invalid_mime/body.json",
+    "sha256": "14078d54be598eb25f3216393df2490c76db13b4a55c5ccc5e12ee0c43585a36"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/invalid_mime/expectation.json",
+    "sha256": "27f30cabf69ed88295fca60938f085679f99fee6c45d05e178de7604c86d980d"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/invalid_mime/headers.json",
+    "sha256": "e4af95f74b4ea50a8f9a91ad4f3504c3c905ded1c8132f552e6d974d4bdba43a"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/max_tokens/body.json",
+    "sha256": "0c6fc5b701b3a70643b021e0b6ceb358a7565de06cc2f5733d7e311284a956f4"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/max_tokens/expectation.json",
+    "sha256": "7d7631bb59f8eaf98edd8798d4f609c83bc9e9d859b6c2a4b03a0089952e9451"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/max_tokens/headers.json",
+    "sha256": "c34280e4ed7ba8abbcc9b778ed531037f3a7af2dfd7dc1810f4a49a3e6f05b1b"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/missing_usage/body.json",
+    "sha256": "aa937c3d54d8cce14eb1a8183fc843fc748ffea9adea6bd88c8dd0a059c0fc34"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/missing_usage/expectation.json",
+    "sha256": "0c62b24a398e23070e5adcdaedc250749946e0cd4b999fcd37504b0e0bad956d"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/missing_usage/headers.json",
+    "sha256": "c34280e4ed7ba8abbcc9b778ed531037f3a7af2dfd7dc1810f4a49a3e6f05b1b"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/multi_candidate/body.json",
+    "sha256": "22d2ac4b838770e38b4577509d46f4c54fa33fb757eb476e0ce9720658409ad5"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/multi_candidate/expectation.json",
+    "sha256": "2311dc36f4ed3941b94fe02b7f451c1fb1e42bf13946a3e5013d73710de54fef"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/multi_candidate/headers.json",
+    "sha256": "c34280e4ed7ba8abbcc9b778ed531037f3a7af2dfd7dc1810f4a49a3e6f05b1b"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/safety_block/body.json",
+    "sha256": "d886c23111bf3898257e710b8051657a93452b795d5bfda5f3f73a5cb712840b"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/safety_block/expectation.json",
+    "sha256": "330ff624891e2b2dd7c9736987ba7a3e30a04e8225266a3be124b8030157406a"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/safety_block/headers.json",
+    "sha256": "c34280e4ed7ba8abbcc9b778ed531037f3a7af2dfd7dc1810f4a49a3e6f05b1b"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/success_error_envelope/body.json",
+    "sha256": "1f87e6c6e42d101f01688dc93f99d71c45b89e25555d99a73a02ae01fa7645b0"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/success_error_envelope/expectation.json",
+    "sha256": "d9d45bd13f3345b3b22fc29f7d91d814df7a6931a3f76904ab9239979b4577aa"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/success_error_envelope/headers.json",
+    "sha256": "c34280e4ed7ba8abbcc9b778ed531037f3a7af2dfd7dc1810f4a49a3e6f05b1b"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/text/body.json",
+    "sha256": "ac140e893b471ab3f325ba8b1aacb021125d941f50840873c1b4f58d5d60888c"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/text/expectation.json",
+    "sha256": "005c3b91d80a678f5c001d89fe300a691ebd2b6107daf7a4075c229009725525"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/text/headers.json",
+    "sha256": "c34280e4ed7ba8abbcc9b778ed531037f3a7af2dfd7dc1810f4a49a3e6f05b1b"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/thinking/body.json",
+    "sha256": "b48d59a2862839b30fb59cfd2237548075aebdf687cdd289c4d2cd4ed93f944c"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/thinking/expectation.json",
+    "sha256": "bfd28ff2ce20b491007fcb0099a1d33b6f451845adf66a23ffef54455129a5d0"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/thinking/headers.json",
+    "sha256": "c34280e4ed7ba8abbcc9b778ed531037f3a7af2dfd7dc1810f4a49a3e6f05b1b"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/usage_details/body.json",
+    "sha256": "de4f264a55f0e5e0ec11c62b2ff79d4bec48ef4b2e6b2fbc273e26bbda1ee6a9"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/usage_details/expectation.json",
+    "sha256": "48f9fa7460d8c3a3dd4cd4652da8699a33e544c6b18fbbc5d16c9d099f85e897"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/usage_details/headers.json",
+    "sha256": "c34280e4ed7ba8abbcc9b778ed531037f3a7af2dfd7dc1810f4a49a3e6f05b1b"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/zero_usage/body.json",
+    "sha256": "22e68228a8bd6e85f57a03e24e1d50b5285e6c038cb2afc7a62400e2076378f8"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/zero_usage/expectation.json",
+    "sha256": "cdf0ed45b5298354f454a909135e994817216491cce56b24da9531a99249249e"
+  },
+  {
+    "path": "tests/fixtures/gemini/non_stream/zero_usage/headers.json",
+    "sha256": "c34280e4ed7ba8abbcc9b778ed531037f3a7af2dfd7dc1810f4a49a3e6f05b1b"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/function_call/chunk-schedule.json",
+    "sha256": "53900724f7e6fe986328bb021c0cc024d6dd14d17d5fcb3721f03da1bffac49b"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/function_call/events.json",
+    "sha256": "eba453870d8170ed3236628444718ede712ddf7375a0993c4c2139829b593799"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/function_call/expectation.json",
+    "sha256": "0eb5a84e8e64f3603c27030f1ba073fb9cff762264323169f17a8569184a3294"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/function_call/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/function_call/response.sse",
+    "sha256": "7342c10a7a4e682c9f0c4d93e174deef9eac925e51897524c0aca65f6676f4eb"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/keepalive_done/chunk-schedule.json",
+    "sha256": "9a7a2f700fe961c296a7b3120d69e80151aa40ef80726224ede7b74ac96db829"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/keepalive_done/events.json",
+    "sha256": "2554d058323bd6a934faf2049cf5c56d24db050ea07b588e5f4beaca18f89b90"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/keepalive_done/expectation.json",
+    "sha256": "33fba53fe23f21ffa47e12036c21f8317efbab16bd934dc96027c473cf3a9c6c"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/keepalive_done/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/keepalive_done/response.sse",
+    "sha256": "0056b9a22e13f5236a0b734b59942497c8bf26bedcb6018f5501b2fca3c38f78"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/max_tokens/chunk-schedule.json",
+    "sha256": "e21cc03586f24cc41255f74af4b4e31c65084f7d0aa8c0f35409e1567aca192e"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/max_tokens/events.json",
+    "sha256": "3fbbac38edf58a0a9364899a7e454ff73fb95ef75413dec5809b2a646e220ab7"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/max_tokens/expectation.json",
+    "sha256": "8fdaddf242b404da03f5055a9f41fcecf08754f1a7069f7ba2935f34c3e23725"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/max_tokens/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/max_tokens/response.sse",
+    "sha256": "b2e7d2380d07967a1da40ae0785cd641d3fd1e81dd4821a2b508176a44411319"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/model_version_capture_and_fill/chunk-schedule.json",
+    "sha256": "6b5f221074a53b1b9b4acd08645fa50a17df115b5e69953ab8e7194570091021"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/model_version_capture_and_fill/events.json",
+    "sha256": "5d81c659dcdc3e5f8dfc4ca9233e70661019c5362afea2c6b14efc0f04ecc7b5"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/model_version_capture_and_fill/expectation.json",
+    "sha256": "b24e64cecb6e565ff6b307e52a3a07e50ec162620fdd1817f5cc16f475a5206f"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/model_version_capture_and_fill/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/model_version_capture_and_fill/response.sse",
+    "sha256": "d487437408c28ae1566ef737944eaf41bbf2c3e75c0c0eaba77f2eb833f663d9"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/multi_candidate/chunk-schedule.json",
+    "sha256": "74444843ae22b529869e2261af3e7094688e18a2518bf8916a4bb367554fe37d"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/multi_candidate/events.json",
+    "sha256": "08d832add3a3ff4819e76d0174cc8ea015238e8aec26e9e4a6597f7142f92af1"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/multi_candidate/expectation.json",
+    "sha256": "3f54fb11c27fcb40b08de6f94817d2ed07dd1f7af611421603fb339390497c2a"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/multi_candidate/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/multi_candidate/response.sse",
+    "sha256": "53e7816170971e714c0d7925702b3c17633ce1cab594301d7e07b9d09996007a"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/non_text_outputs/chunk-schedule.json",
+    "sha256": "ff6eafa14ac7266175e7b39aacde82e636f76fdcf907d97d62c67530d8caed55"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/non_text_outputs/events.json",
+    "sha256": "786b244eaa7d31a01feee3a7da0807355d1081c06699a2e745ffed7719e17f29"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/non_text_outputs/expectation.json",
+    "sha256": "8f7bfbcbe6ad4d348ee0eebcc2c2ebbedfd349e972ab47cfe25f778f748a1142"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/non_text_outputs/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/non_text_outputs/response.sse",
+    "sha256": "e10e02417b20983f29deaf88e7baf8e4aae4df366cfdc36937874d70a2399e65"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/post_output_error/chunk-schedule.json",
+    "sha256": "d7296a88e553832e88c38cf76338da5993ef56fec0b05c3203249a7e81b47e62"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/post_output_error/events.json",
+    "sha256": "d9fbaac55ca9b3af89a6cc82803504a9d1bb452aae260ec6cd1139208493583b"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/post_output_error/expectation.json",
+    "sha256": "f77bf9a365e5a4a99634ff33dd22da6bed6b856532beab235e6acac39daf9538"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/post_output_error/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/post_output_error/response.sse",
+    "sha256": "275b923a3a30f0bf7576e504e79cfb340624f225b052d56f24ebee67dfef8b1b"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_disconnect/chunk-schedule.json",
+    "sha256": "13d572ee47ef1026e9b7d65277b4617aa5c38a6d172c7575d31f4b1ae1f9fc07"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_disconnect/events.json",
+    "sha256": "f33655dbfc38029bbaba9a4a64eb61bf2e89cb4788d1a7451f2c7c3bec41bf9c"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_disconnect/expectation.json",
+    "sha256": "795f08c8b65f8a6ca8dc9460833108f9ddc7cdd665925e4968f1580d49839ce1"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_disconnect/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_disconnect/response.sse",
+    "sha256": "786fabe3f8f6c081bc68395c0242320ef402919465206c1a526018af2282b5e2"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_error/chunk-schedule.json",
+    "sha256": "561aca16f2666c92f6fbfbbecec53265070b6742216dfc9151bd48c24153b407"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_error/events.json",
+    "sha256": "8025f97dfe8fb809acf82506a74f659120ff48c2038cc9d5bafb99e500de21a1"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_error/expectation.json",
+    "sha256": "aca7632b5527a78d6c421de50997c0c4db0db40be2697384cbc58a2117c7e424"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_error/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_error/response.sse",
+    "sha256": "2d582c0161143de0b7c9520775478bdb13d90ad7679127e26802d31961290322"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_timeout/chunk-schedule.json",
+    "sha256": "13d572ee47ef1026e9b7d65277b4617aa5c38a6d172c7575d31f4b1ae1f9fc07"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_timeout/events.json",
+    "sha256": "f33655dbfc38029bbaba9a4a64eb61bf2e89cb4788d1a7451f2c7c3bec41bf9c"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_timeout/expectation.json",
+    "sha256": "ec8cfe8d4dcc80aaba1b1ba7c90df9c4053f5af40f6f0933054bcd5f9ea92be3"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_timeout/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/pre_output_timeout/response.sse",
+    "sha256": "786fabe3f8f6c081bc68395c0242320ef402919465206c1a526018af2282b5e2"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/preview_commit_repeated/chunk-schedule.json",
+    "sha256": "d3599838d578c54ca9f88b8040581d4eb02f31047043f78d50803a84a0975a1e"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/preview_commit_repeated/events.json",
+    "sha256": "1443e16a517f68db086e788b4509010ae0b083debc3bc51573a51eb8092cb96a"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/preview_commit_repeated/expectation.json",
+    "sha256": "c234f30230b14d31da8f58ff7f6e4d3f5c4445885f95d307b38048190c7eecf5"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/preview_commit_repeated/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/preview_commit_repeated/response.sse",
+    "sha256": "82e6105488d820df406d20da4dc06ed60cdddc60351c890b38bafddcd6e01660"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/safety_block/chunk-schedule.json",
+    "sha256": "af33394f0bfdd74567325aeb21624d537fe24bfc8c89543cb18929e033ebef36"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/safety_block/events.json",
+    "sha256": "e45a402211717d23d89dec6d03c41a0aeb32ce8ad79541441cbaa3bd41385961"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/safety_block/expectation.json",
+    "sha256": "4780f4d0fa3b8468c34da8e08db7dd8804d7b6827b464990ab748138410910cf"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/safety_block/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/safety_block/response.sse",
+    "sha256": "c9589b66e21c78180ba071a421be0603cf141da07cebc6ac1be530bb44b37403"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/text/chunk-schedule.json",
+    "sha256": "3a8eb2e3796301fe2a8868fb321b25c01041875dcee5f1644b07e0947c696d0d"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/text/events.json",
+    "sha256": "28e7a7d366ab8c7ae9b84a75fbb8ac5496d05a5b0893fc54398f9d2a7ce87d6c"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/text/expectation.json",
+    "sha256": "85d50615fb796edfa3337968f3b32da900a14383ecb46949fede37cbe3f2eee8"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/text/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/text/response.sse",
+    "sha256": "fe54674743ce3b8475b80d90e8a7e511976a9c6938e1c42c00017c5401647b2c"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/thinking/chunk-schedule.json",
+    "sha256": "09a0873d39a6116f4b2364cd2a1ecd98aa51e5bb950b3b722a033b116afc8932"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/thinking/events.json",
+    "sha256": "385acbaac3f0aa6863b66e0448c50f70de2de280c9c48a7c5bbbbabddd7aeff3"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/thinking/expectation.json",
+    "sha256": "5e8e55b5dba40c9db596afac3442b4a5a2ce3edfb87df85f4debf8c13327e945"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/thinking/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/thinking/response.sse",
+    "sha256": "37c7d7f857d194a20d2c730676d573995d2f22a6e1e9bbd2741a06c367a1151c"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/usage_after_terminal/chunk-schedule.json",
+    "sha256": "0bffcdf377a1bfca9189ec262eb994614680895c319f49f0a880ba4252dd0e37"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/usage_after_terminal/events.json",
+    "sha256": "2cdacb7ce00922dadc08bea0bb4c2455a2ff3d31b9ad46371c29ecc0d516114e"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/usage_after_terminal/expectation.json",
+    "sha256": "350c28686d9012c28cd9716d10f7f63a1b9edfc8548dcfcddd4f3fb8bfab8703"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/usage_after_terminal/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/usage_after_terminal/response.sse",
+    "sha256": "d1a283000f06965367dadf3ffd4fb0016493bafdda1bf85f0006f7ca1e770281"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/usage_details/chunk-schedule.json",
+    "sha256": "ec4aa78ed8c2ed1fdaa3c1d59a8864cb2c3718154e9c573e007b2708cbd18b39"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/usage_details/events.json",
+    "sha256": "0e23f3f315dfc90520337a5ed76a8aafc72f713186962b1349aa5a19528ddf83"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/usage_details/expectation.json",
+    "sha256": "53faf0f8e0724a6f8ebb40a5adde388ea38e70126eef03afccd8f2f801d7163f"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/usage_details/headers.json",
+    "sha256": "7a145654ca61ea302376c1700580493e5ce3b1111f0241d19012e7f71c05ecbe"
+  },
+  {
+    "path": "tests/fixtures/gemini/stream/usage_details/response.sse",
+    "sha256": "1d3d2b8e24cf979129ccb58f63443e9ba3dde6323d13808611131729ff92a831"
+  },
+  {
+    "path": "tests/fixtures/gemini/usage/read-vectors.json",
+    "sha256": "b6c5a54823b7481b0e062e453acae004ba6d4f947901783acea00776256ac75d"
+  },
+  {
+    "path": "tests/fixtures/gemini/usage/roundtrip-vectors.json",
+    "sha256": "48b167af0200815400fb6f2fcf0ad87588706948d23d6eaf2ae2ab0834a3a862"
+  },
+  {
+    "path": "tests/fixtures/gemini/usage/strategy-matrix.json",
+    "sha256": "5fb074ee83b834753188b5239d0bac886433ca8678877a45f88be1ab82570dee"
+  }
+]

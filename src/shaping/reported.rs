@@ -233,6 +233,33 @@ impl ReportedCacheUsagePolicy {
         })
     }
 
+    pub(crate) fn with_usage_capabilities(
+        mut self,
+        capabilities: super::UsageCapabilities,
+    ) -> Self {
+        if !capabilities.has_cache_creation {
+            self.policy.cache_creation = ReportedUsageFieldPolicy::preserve();
+            self.policy.final_cache_creation_max_tokens = 0;
+            self.policy.final_cache_creation_jitter_min_tokens = 0;
+            self.policy.final_cache_creation_jitter_max_tokens = 0;
+        }
+        self
+    }
+
+    pub(crate) fn with_cache_read_evidence(
+        mut self,
+        capabilities: super::UsageCapabilities,
+        has_read: bool,
+    ) -> Self {
+        if !capabilities.has_cache_creation
+            && !has_read
+            && self.policy.input.move_delta_to_cache_read
+        {
+            self.policy.input = ReportedUsageFieldPolicy::preserve();
+        }
+        self
+    }
+
     pub fn should_rewrite_local_prompt_cache_usage(&self, usage: CacheUsage) -> bool {
         if !self.reports_local_prompt_cache() {
             return false;

@@ -144,10 +144,6 @@ impl ModelCapabilitiesCatalog {
             .filter(|tokens| *tokens > 0)
     }
 
-    pub fn supports_prompt_caching_for(&self, model: &str) -> Option<bool> {
-        self.supports_prompt_caching_for_platform(Platform::Claude, model)
-    }
-
     pub fn supports_prompt_caching_for_platform(
         &self,
         platform: Platform,
@@ -225,6 +221,10 @@ impl ModelCapabilitiesCatalog {
                 mode,
                 model_mapping,
             )
+        } else if let Some(adapter) = crate::platform::registered_adapter(platform) {
+            adapter
+                .model_rules()
+                .resolve(requested_model, &models, mode, model_mapping)
         } else {
             let requested = normalize_model_id_for_platform(platform, requested_model);
             if models.contains(&requested) {

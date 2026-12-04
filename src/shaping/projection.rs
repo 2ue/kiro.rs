@@ -13,6 +13,7 @@ use super::tracker::{
 };
 use super::{CacheSimulation, CacheUsage, RawUsage, ReportedCacheUsagePolicy};
 use crate::billing::catalog::PricingCatalog;
+use crate::common::contracts::platform::Platform;
 use crate::common::contracts::projection::UsageProjectionMode;
 use crate::config::{PromptCacheCreationControlConfig, StableSegmentCachePolicy};
 
@@ -47,6 +48,7 @@ impl ExternalPrefixToolPlusProjection {
 #[derive(Debug, Clone)]
 pub(crate) struct ExternalUsageProjectionContext {
     pub(crate) mode: UsageProjectionMode,
+    pub(crate) platform: Platform,
     pub(crate) capabilities: super::UsageCapabilities,
     pub(crate) raw_input_tokens: i32,
     pub(crate) cache_state_enabled: bool,
@@ -123,9 +125,11 @@ pub(crate) fn project_usage(
             cache_creation_1h_input_tokens: 0,
         });
     let plus_shaper = projection.prefix_tool_plus.map(|plus| plus.shaper());
+    let computed = projection.normalize_cache_creation(computed);
     let computed = plus_shaper
         .map(|shaper| shaper.amplify(computed))
         .unwrap_or(computed);
+    let computed = projection.normalize_cache_creation(computed);
     if commit_cache_state {
         projection.mark_committed(computed);
     }
@@ -163,9 +167,14 @@ pub(crate) fn project_usage(
     } else {
         computed
     };
+    let reported_policy = projection.reported_policy.clone().map(|policy| {
+        policy.with_cache_read_evidence(
+            projection.capabilities,
+            upstream_cache_read_evidence || controlled.cache_read_input_tokens > 0,
+        )
+    });
     let raw_usage = RawUsage::uncached(projection.raw_input_tokens, output_tokens);
-    let shaped = projection
-        .reported_policy
+    let shaped = reported_policy
         .clone()
         .map(|policy| {
             controlled.with_reported_cache_usage_policy_and_raw_evidence(
@@ -175,8 +184,7 @@ pub(crate) fn project_usage(
             )
         })
         .unwrap_or(controlled);
-    let shaped = projection
-        .reported_policy
+    let shaped = reported_policy
         .clone()
         .map(|policy| {
             let shaped = policy.apply_final_input_guard(shaped);
@@ -185,29 +193,32 @@ pub(crate) fn project_usage(
         .unwrap_or(shaped);
     let shaped = plus_shaper
         .map(|shaper| {
-            shaper.finalize(
-                computed,
-                controlled,
-                projection
-                    .pricing_catalog
-                    .model_pricing(projection.model.as_str()),
-                raw_usage.to_cache_usage(),
-            )
+            let pricing = projection.shaping_pricing();
+            if projection.platform == Platform::Claude {
+                shaper.finalize(computed, controlled, pricing, raw_usage.to_cache_usage())
+            } else {
+                shaper.finalize_for_platform(
+                    computed,
+                    controlled,
+                    pricing,
+                    raw_usage.to_cache_usage(),
+                    projection.platform,
+                )
+            }
         })
         .unwrap_or(shaped);
+    let shaped = projection.normalize_cache_creation(shaped);
     let projected = shaped
         .with_account_usage_uplift(projection.uplift_percent)
         .with_account_output_uplift(
             projection.output_uplift_min_tokens,
             projection.output_uplift_percent,
         );
-    let projected = projection
-        .reported_policy
+    let projected = reported_policy
         .clone()
         .map(|policy| policy.apply_final_standard_cache_guards(projected))
         .unwrap_or(projected);
-    let projected = projection
-        .reported_policy
+    let projected = reported_policy
         .clone()
         .map(|policy| policy.apply_final_output_guard_to_usage(projected))
         .unwrap_or(projected);
@@ -225,6 +236,7 @@ pub(crate) fn project_usage(
         projection.raw_input_tokens,
         response_output_estimate,
     );
+    let projected = projection.normalize_cache_creation(projected);
     let projected = apply_account_usage_cost_floor(projected, raw_for_floor, projection);
     let projected = apply_account_bounded_final_caps(projected, controlled, projection);
     // The route's cache TTL mode decides the final 5m/1h split, after every shaping step.
@@ -234,6 +246,7 @@ pub(crate) fn project_usage(
     } else {
         projected
     };
+    let projected = projection.normalize_cache_creation(projected);
     Some(ProjectedExternalUsage {
         request_input_tokens: projection.raw_input_tokens,
         shaped,
@@ -242,6 +255,28 @@ pub(crate) fn project_usage(
 }
 
 impl ExternalUsageProjectionContext {
+    pub(crate) fn normalize_cache_creation(&self, mut usage: CacheUsage) -> CacheUsage {
+        if self.capabilities.has_cache_creation {
+            return usage;
+        }
+        usage.input_tokens = usage
+            .input_tokens
+            .max(0)
+            .saturating_add(usage.cache_creation_input_tokens.max(0));
+        usage.cache_creation_input_tokens = 0;
+        usage.cache_creation_5m_input_tokens = 0;
+        usage.cache_creation_1h_input_tokens = 0;
+        usage.total_input_tokens = usage
+            .input_tokens
+            .saturating_add(usage.cache_read_input_tokens.max(0));
+        usage
+    }
+
+    pub(crate) fn shaping_pricing(&self) -> Option<crate::billing::pricing::ModelPricing> {
+        self.pricing_catalog
+            .model_pricing_for_platform(self.platform, &self.model)
+    }
+
     pub(crate) fn observe_cache_read_evidence(&self, observed: bool) -> bool {
         let mut state = self.state.lock();
         state.observed_cache_read_evidence |= observed;
@@ -329,3 +364,7 @@ impl ExternalUsageProjectionContext {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "projection_g4_tests.rs"]
+mod g4_tests;

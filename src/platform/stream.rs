@@ -16,6 +16,24 @@ pub trait StreamTransform: Send {
 }
 
 pub trait StreamSemantics: Send + Sync {
+    fn downstream_encoder(
+        &self,
+        _facts: &crate::common::contracts::facts::RequestFacts,
+    ) -> Option<Box<dyn crate::common::contracts::stream::DownstreamStreamEncoder>> {
+        None
+    }
+    fn allows_keepalive(&self, _facts: &crate::common::contracts::facts::RequestFacts) -> bool {
+        true
+    }
+    fn stop_after_error_event(&self) -> bool {
+        false
+    }
+    fn requires_terminal_before_eof(&self) -> bool {
+        false
+    }
+    fn uses_joined_data(&self) -> bool {
+        false
+    }
     fn inspect(&self, event: ParsedStreamEvent<'_>) -> StreamEventSemantics;
     fn is_done_data(&self, data: &str) -> bool;
     fn estimate_output_tokens(&self, value: &Value) -> i32;

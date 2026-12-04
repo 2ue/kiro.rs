@@ -312,6 +312,26 @@ pub(crate) fn write_joined_json(
     true
 }
 
+pub(crate) fn write_joined_json_deferred(event: &mut ParsedSseEvent, value: Value) -> bool {
+    let Some(index) = event
+        .lines
+        .iter()
+        .position(|line| !line.dropped && line.data.is_some())
+    else {
+        return false;
+    };
+    if !replace_line_value(event, index, value, SseRewriteStyle::PreserveWhitespace) {
+        return false;
+    }
+    for line in &mut event.lines[index + 1..] {
+        if line.data.is_some() {
+            line.dropped = true;
+        }
+    }
+    event.joined = SseJoinedValue::Line(index);
+    true
+}
+
 fn replace_line_value(
     event: &mut ParsedSseEvent,
     index: usize,

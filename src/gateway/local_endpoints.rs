@@ -24,11 +24,13 @@ pub async fn get_models(
 pub async fn get_model(
     State(state): State<AppState>,
     OriginalUri(uri): OriginalUri,
+    endpoint: Option<axum::extract::Extension<crate::common::contracts::ingress::ProtocolEndpoint>>,
     Path(params): Path<std::collections::HashMap<String, String>>,
 ) -> Response {
-    let model_id = params
-        .get("model_id")
-        .map(String::as_str)
+    let model_id = endpoint
+        .as_ref()
+        .and_then(|axum::extract::Extension(endpoint)| endpoint.requested_model.as_deref())
+        .or_else(|| params.get("model_id").map(String::as_str))
         .unwrap_or_default();
     model_retrieve_response(&state, model_id, uri.path()).await
 }
@@ -46,10 +48,12 @@ async fn route_models(state: &AppState, endpoint: &str) -> Vec<CatalogModel> {
             state.adapter.platform(),
             route,
             endpoint,
-            state
-                .adapter
-                .local_endpoints()
-                .listed_models(&state.model_capabilities.status().models),
+            state.adapter.local_endpoints().listed_models(
+                &state
+                    .model_capabilities
+                    .status_for_platform(state.adapter.platform())
+                    .models,
+            ),
         )
         .await
 }
@@ -67,9 +71,13 @@ async fn models_list_response(
 
 async fn model_retrieve_response(state: &AppState, model_id: &str, endpoint: &str) -> Response {
     let adapter = state.adapter;
-    let listed = adapter
-        .local_endpoints()
-        .listed_model(&state.model_capabilities.status().models, model_id);
+    let listed = adapter.local_endpoints().listed_model(
+        &state
+            .model_capabilities
+            .status_for_platform(state.adapter.platform())
+            .models,
+        model_id,
+    );
     if let Some(model) = listed {
         if route_models(state, endpoint)
             .await
@@ -79,11 +87,26 @@ async fn model_retrieve_response(state: &AppState, model_id: &str, endpoint: &st
             return adapter.local_endpoints().model_get(model);
         }
     }
-    envelope::error_response(
-        StatusCode::NOT_FOUND,
-        "not_found_error",
-        format!("model: {model_id}"),
-    )
+    let renderer = adapter.error_renderer();
+    let id = envelope::request_id();
+    let error = renderer.prepare_public_error(
+        crate::common::contracts::errors::PublicError {
+            status: StatusCode::NOT_FOUND,
+            error_type: "not_found_error".into(),
+            message: crate::common::public_error::PUBLIC_MODEL_UNAVAILABLE_MESSAGE.into(),
+            headers: Vec::new(),
+        },
+        &id,
+        &id,
+    );
+    if adapter.platform() == crate::platform::Platform::Claude {
+        return envelope::error_response(
+            StatusCode::NOT_FOUND,
+            "not_found_error",
+            format!("model: {model_id}"),
+        );
+    }
+    renderer.render(&error, &id)
 }
 
 pub(crate) struct CountTokensBody(LocalRequest);
@@ -170,7 +193,25 @@ async fn count_tokens_input_for_endpoint(
         .await
     {
         Ok(response) => response,
-        Err(error) => count_tokens_error_response(error),
+        Err(error) => {
+            if state.adapter.platform() == crate::platform::Platform::Claude {
+                count_tokens_error_response(error)
+            } else {
+                let renderer = state.adapter.error_renderer();
+                let id = envelope::request_id();
+                let error = renderer.prepare_public_error(
+                    crate::common::contracts::errors::PublicError {
+                        status: error.status,
+                        error_type: error.error_type.into(),
+                        message: error.message,
+                        headers: Vec::new(),
+                    },
+                    &id,
+                    &id,
+                );
+                renderer.render(&error, &id)
+            }
+        }
     }
 }
 

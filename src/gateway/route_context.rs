@@ -301,10 +301,20 @@ pub async fn route_middleware(
             routes.endpoint_enabled_for_platform(state.adapter.platform(), endpoint)
         })
     {
-        return envelope::error_response(
+        if state.adapter.platform() == crate::common::contracts::platform::Platform::Claude {
+            return envelope::error_response(
+                StatusCode::NOT_FOUND,
+                "not_found_error",
+                format!("route is not configured or disabled: {endpoint}"),
+            );
+        }
+        return super::admission::platform_error_response(
+            state.adapter.platform(),
             StatusCode::NOT_FOUND,
             "not_found_error",
-            format!("route is not configured or disabled: {endpoint}"),
+            crate::common::public_error::PUBLIC_MODEL_UNAVAILABLE_MESSAGE,
+            &envelope::request_id(),
+            [],
         );
     }
     next.run(request).await

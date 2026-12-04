@@ -1,0 +1,28 @@
+{
+  "originalFrozenFiles": 313,
+  "changedSinceFullSuite": [
+    "src/dispatch/failover.rs",
+    "src/dispatch/stream.rs",
+    "src/dispatch/gemini_fixture_replay_tests.rs",
+    "src/dispatch/transport.rs",
+    "src/dispatch/errors_g4_success_error_tests.rs",
+    "src/dispatch/mod.rs",
+    "src/dispatch/stream_runtime.rs",
+    "src/dispatch/errors.rs",
+    "src/dispatch/errors_g4_public_tests.rs",
+    "src/dispatch/tests/health.rs",
+    "src/platform/request.rs",
+    "src/platform/probe_account.rs",
+    "src/platform/gemini/probe_account.rs",
+    "src/platform/gemini/shaping_inputs.rs",
+    "src/platform/gemini/array_encoder.rs",
+    "src/platform/gemini/pricing_source.rs",
+    "src/platform/gemini/upstream.rs",
+    "src/models/catalog.rs",
+    "src/common/contracts/stream.rs",
+    "src/billing/account_billing.rs",
+    "src/shaping/projection_g4_tests.rs",
+    "src/gateway/protocol_router.rs"
+  ],
+  "reason": "health test fixture/readiness and diagnostics plus documented lint cleanup; final targeted regressions rerun; full matrix will run on final G5/G7 combination"
+}

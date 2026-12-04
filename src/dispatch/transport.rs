@@ -229,6 +229,7 @@ pub(super) fn account_url(
     )
 }
 
+#[cfg(test)]
 #[allow(clippy::result_large_err)]
 pub(super) fn account_url_with_adapter(
     adapter: &'static dyn crate::platform::PlatformAdapter,
@@ -572,7 +573,14 @@ impl DispatchManager {
         let effective = pool.overrides.merge(config);
         let config = &effective;
         let mut prepared = account_prepare_request(route, pool)?;
-        let url = account_url_with_adapter(route.ctx.adapter, pool, &route.ctx.endpoint, config)?;
+        let url = route.ctx.adapter.upstream_request().url_for_request(
+            protocol_account_view(pool),
+            crate::common::contracts::protocol_account::ProtocolPreparePolicy {
+                protocol_error_cooldown_secs: config.protocol_error_cooldown_secs,
+            },
+            &route.ctx.facts,
+            prepared.outbound_model.as_deref(),
+        )?;
         let mut headers = forward_headers_with_adapter(
             route.ctx.adapter,
             &route.headers,

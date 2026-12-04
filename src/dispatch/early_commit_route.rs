@@ -39,15 +39,17 @@ pub(super) async fn send_terminal_error_with_adapter(
     error_id: &str,
     request_id: &str,
 ) {
-    let error = crate::common::contracts::errors::PublicError {
-        status: StatusCode::OK,
-        error_type: "api_error".to_string(),
-        message: envelope::public_message_with_error_id(
-            envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
-            error_id,
-        ),
-        headers: Vec::new(),
-    };
+    let renderer = adapter.error_renderer();
+    let error = renderer.prepare_public_error(
+        crate::common::contracts::errors::PublicError {
+            status: renderer.stream_public_status(),
+            error_type: "api_error".to_string(),
+            message: envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE.to_string(),
+            headers: Vec::new(),
+        },
+        error_id,
+        request_id,
+    );
     let event = adapter
         .error_renderer()
         .render_stream_event(&error, Some(request_id));
@@ -99,9 +101,10 @@ where
     loop {
         while let Some((idx, delimiter_len)) = find_sse_event_delimiter(buffer) {
             let end = idx + delimiter_len;
-            let event =
+            let mut event =
                 crate::dispatch::sse::parse(Bytes::from(buffer.drain(..end).collect::<Vec<_>>()));
             let adapter = route.ctx.adapter;
+            crate::dispatch::stream::prepare_joined(&mut event, adapter);
             let semantics = crate::dispatch::stream::inspect_parsed(&event, adapter);
             if semantics.is_error {
                 tracing::warn!(

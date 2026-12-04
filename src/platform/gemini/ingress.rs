@@ -282,3 +282,97 @@ fn invalid_model() -> IngressError {
         original_effort: None,
     }
 }
+
+impl crate::platform::ingress::RequestIngress for super::GeminiIngress {
+    fn ingress_routes(&self) -> &'static [crate::platform::ingress::IngressRoute] {
+        &[]
+    }
+    fn extract_downstream_key(&self, headers: &HeaderMap) -> Option<String> {
+        extract_downstream_key(headers, &Uri::from_static("/"))
+    }
+    fn probe(&self, body: &bytes::Bytes, endpoint: &str) -> crate::platform::ingress::IngressProbe {
+        self.probe_with_context(body, endpoint, None)
+    }
+    fn probe_with_context(
+        &self,
+        body: &bytes::Bytes,
+        endpoint: &str,
+        context: Option<&(dyn std::any::Any + Send + Sync)>,
+    ) -> crate::platform::ingress::IngressProbe {
+        use crate::common::contracts::facts::{RequestAction, RequestFacts};
+        use crate::common::contracts::platform::{IngressProtocol, Platform};
+        let context = context.and_then(|value| value.downcast_ref::<super::GeminiRequestContext>());
+        let parsed = context
+            .map(|context| {
+                super::request_cache::from_body_and_endpoint(body, context.endpoint.clone())
+                    .map(|cache| cache.with_query(context.query.clone()))
+                    .map_err(|_| invalid_body())
+            })
+            .unwrap_or_else(|| {
+                let uri = endpoint.parse::<Uri>().map_err(|_| invalid_body())?;
+                super::request_cache::from_body_and_uri(body, &Method::POST, &uri)
+            });
+        match parsed {
+            Ok(cache) => crate::platform::ingress::IngressProbe {
+                facts: std::sync::Arc::new(cache).facts(),
+                rejection: None,
+                complete_top_level_object: true,
+                max_tokens_present: false,
+            },
+            Err(error) => crate::platform::ingress::IngressProbe {
+                facts: RequestFacts {
+                    ingress: IngressProtocol::GeminiGenerateContent,
+                    platform: Platform::Gemini,
+                    action: RequestAction::Generate,
+                    requested_model: context
+                        .and_then(|context| context.endpoint.requested_model.clone()),
+                    stream: context.is_some_and(|context| context.endpoint.stream),
+                    max_output_tokens: None,
+                    top_level_cache_marker: false,
+                    metadata_conversation_id: None,
+                    endpoint_label: context.map_or_else(
+                        || endpoint.to_string(),
+                        |context| context.endpoint.endpoint_label.clone(),
+                    ),
+                    platform_cache: std::sync::Arc::new(()),
+                },
+                rejection: Some(error),
+                complete_top_level_object: false,
+                max_tokens_present: false,
+            },
+        }
+    }
+    fn prepare_dispatch(
+        &self,
+        facts: &crate::common::contracts::facts::RequestFacts,
+        _body: &bytes::Bytes,
+    ) -> crate::common::contracts::facts::RequestFacts {
+        let mut prepared = facts.clone();
+        prepared.requested_model = prepared
+            .requested_model
+            .as_deref()
+            .map(super::models::normalize);
+        prepared
+    }
+    fn hello(&self, request_id: &str) -> axum::response::Response {
+        super::errors::render_error(
+            &crate::common::contracts::errors::PublicError {
+                status: StatusCode::NOT_FOUND,
+                error_type: "not_found_error".into(),
+                message: "Not Found".into(),
+                headers: Vec::new(),
+            },
+            request_id,
+        )
+    }
+}
+
+fn invalid_body() -> IngressError {
+    IngressError {
+        status: StatusCode::BAD_REQUEST,
+        error_type: "invalid_request_error",
+        message: crate::common::public_error::PUBLIC_INVALID_REQUEST_MESSAGE.into(),
+        reason: "invalid_json_body",
+        original_effort: None,
+    }
+}

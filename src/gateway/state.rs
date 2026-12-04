@@ -14,6 +14,7 @@ use crate::usage::UsageRecorder;
 /// 应用共享状态
 #[derive(Clone)]
 pub struct AppState {
+    pub(crate) request_context: Option<crate::common::contracts::facts::PlatformRequestCache>,
     pub adapter: &'static dyn crate::platform::PlatformAdapter,
     pub runtime: Arc<RuntimeConfigStore>,
     /// 客户端请求 API Key 内存索引。
@@ -41,6 +42,7 @@ impl AppState {
         prompt_cache_creation_controller: Arc<PromptCacheCreationController>,
     ) -> Self {
         Self {
+            request_context: None,
             adapter: crate::platform::adapter(crate::platform::Platform::Claude),
             runtime: RuntimeConfigStore::new(crate::config::Config::default(), None),
             request_api_keys,

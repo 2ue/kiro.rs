@@ -111,6 +111,12 @@ pub trait ShapingInputs: Send + Sync {
     fn suppress_first_turn_fallback_read_from_cache(&self, cache: &(dyn Any + Send + Sync))
     -> bool;
     fn canonical_ignored_keys(&self) -> &'static [&'static str];
+    fn canonicalization_mode(&self) -> crate::common::cache_value::CacheCanonicalizationMode {
+        crate::common::cache_value::CacheCanonicalizationMode::LegacyVolatile
+    }
+    fn implicit_cache_profile(&self) -> bool {
+        false
+    }
 }
 
 mod registry;

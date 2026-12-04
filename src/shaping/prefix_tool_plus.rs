@@ -106,6 +106,23 @@ impl PrefixToolPlusShaper {
         pricing: Option<ModelPricing>,
         raw: CacheUsage,
     ) -> CacheUsage {
+        self.finalize_for_platform(
+            amplified,
+            controlled,
+            pricing,
+            raw,
+            crate::common::contracts::platform::Platform::Claude,
+        )
+    }
+
+    pub(crate) fn finalize_for_platform(
+        &self,
+        amplified: CacheUsage,
+        controlled: CacheUsage,
+        pricing: Option<ModelPricing>,
+        raw: CacheUsage,
+        platform: crate::common::contracts::platform::Platform,
+    ) -> CacheUsage {
         let SelectedUsageShaping::Profile(profile) = self.selected else {
             return normalize_shaped_cache_usage(controlled);
         };
@@ -164,7 +181,7 @@ impl PrefixToolPlusShaper {
             profile.output,
             self.seed ^ SALT_OUTPUT ^ SALT_CAP,
         );
-        apply_cost_floor(&mut usage, profile, pricing, raw);
+        apply_cost_floor(&mut usage, profile, pricing, raw, platform);
         normalize_shaped_cache_usage(usage)
     }
 
@@ -291,6 +308,7 @@ fn apply_cost_floor(
     profile: UsageShapingProfile,
     pricing: Option<ModelPricing>,
     raw: CacheUsage,
+    platform: crate::common::contracts::platform::Platform,
 ) {
     if profile.min_cost_ratio <= 0.0 {
         return;
@@ -301,8 +319,8 @@ fn apply_cost_floor(
     if pricing.input_cost_per_token <= 0.0 {
         return;
     }
-    let floor = pricing.estimate(raw) * profile.min_cost_ratio;
-    let current = pricing.estimate(*usage);
+    let floor = pricing.estimate_for_platform(platform, raw) * profile.min_cost_ratio;
+    let current = pricing.estimate_for_platform(platform, *usage);
     if current >= floor * (1.0 - 1e-9) {
         return;
     }

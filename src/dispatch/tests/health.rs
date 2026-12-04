@@ -1471,6 +1471,7 @@ async fn l2_failing_pool_is_probationed_then_recovers_and_regains_traffic() {
     config.degrade_probation_secs = 2;
     config.max_probation_secs = 2;
     config.recovery_ramp_secs = 1;
+    config.degrade_window_secs = 2;
     config.probe_share_percent = 20;
     config.degrade_error_rate_threshold = 0.5;
 
@@ -1612,9 +1613,13 @@ async fn l2_failing_pool_is_probationed_then_recovers_and_regains_traffic() {
     // 实测会在 47/51 这种边界上随机翻面。
     let last = recovery_deltas[recovery_deltas.len() - 1];
     let healthy_last_wave = L2_WAVE_SIZE as u64 - last;
+    let recovery_runtime = manager
+        .load_pool_runtime_snapshot(flaky_pool.id, &[])
+        .await
+        .expect("读取最终恢复态");
     assert!(
         last > 0 && healthy_last_wave > 0,
-        "恢复末轮两个池都应在承接流量：恢复池 {last} 次，健康池 {healthy_last_wave} 次"
+        "恢复末轮两个池都应在承接流量：恢复池 {last} 次，健康池 {healthy_last_wave} 次；全部恢复轮次 {recovery_deltas:?}；最终运行态 {recovery_runtime:?}"
     );
     // 平价区间放宽到 [25%, 75%]：Top-K 加权随机用未播种 fastrand，
     // 只能断言统计区间，不能断言精确份额（矩阵 §2 防 flaky 纪律第 2 条）。
@@ -1855,10 +1860,10 @@ async fn l2_quality_shifts_traffic_to_the_faster_pool_within_one_priority_tier()
         wait_for_quality_samples(
             &manager,
             &[slow_pool.id, fast_pool.id],
-            config.quality_min_samples
+            (L2_WAVE_SIZE / 4) as u64
         )
         .await,
-        "质量样本必须在轮询窗口内落到 Redis"
+        "每个池都需要至少四分之一波次的质量样本，避免 detached warmup 尚未落盘就开始热流量"
     );
 
     let (slow_before, _) = slow.snapshot();
@@ -1874,9 +1879,11 @@ async fn l2_quality_shifts_traffic_to_the_faster_pool_within_one_priority_tier()
 
     let slow_delta = slow.snapshot().0 - slow_before;
     let fast_delta = fast.snapshot().0 - fast_before;
+    let slow_quality = pool_quality(&manager, slow_pool.id).await;
+    let fast_quality = pool_quality(&manager, fast_pool.id).await;
     assert!(
         fast_delta > slow_delta,
-        "同优先级下流量应偏向更快的池：快池 {fast_delta} 次 vs 慢池 {slow_delta} 次"
+        "同优先级下流量应偏向更快的池：快池 {fast_delta} 次 vs 慢池 {slow_delta} 次；快池质量 {fast_quality:?}；慢池质量 {slow_quality:?}"
     );
     // 只断言"显著偏向"而非精确比例：Top-K 加权随机用未播种 fastrand。
     assert!(

@@ -134,12 +134,51 @@ pub struct AccountFinalError {
 }
 
 impl AccountFinalError {
+    #[cfg(test)]
     pub fn public_error(&self) -> UsagePublicError {
         UsagePublicError {
             status_code: self.public_status().as_u16(),
             error_type: self.public_error_type().to_string(),
             message: self.public_message(&self.error_id),
         }
+    }
+
+    pub fn public_error_for_adapter(
+        &self,
+        adapter: &'static dyn crate::platform::PlatformAdapter,
+        request_id: &str,
+    ) -> UsagePublicError {
+        self.public_error_for_renderer(adapter.error_renderer(), request_id)
+    }
+
+    fn public_error_for_renderer(
+        &self,
+        renderer: &dyn crate::platform::errors::DownstreamErrorRenderer,
+        request_id: &str,
+    ) -> UsagePublicError {
+        let error = self.prepared_public_error(renderer, request_id);
+        UsagePublicError {
+            status_code: error.status.as_u16(),
+            error_type: error.error_type,
+            message: error.message,
+        }
+    }
+
+    fn prepared_public_error(
+        &self,
+        renderer: &dyn crate::platform::errors::DownstreamErrorRenderer,
+        request_id: &str,
+    ) -> PublicError {
+        renderer.prepare_public_error(
+            PublicError {
+                status: self.public_status(),
+                error_type: self.public_error_type().to_string(),
+                message: self.public_message_base().to_string(),
+                headers: Vec::new(),
+            },
+            &self.error_id,
+            request_id,
+        )
     }
 
     #[cfg(test)]
@@ -155,9 +194,10 @@ impl AccountFinalError {
         request_id: &str,
         adapter: &'static dyn crate::platform::PlatformAdapter,
     ) -> Response {
-        let public_status = self.public_status();
-        let public_error_type = self.public_error_type();
-        let message = self.public_message(&self.error_id);
+        let renderer = adapter.error_renderer();
+        let public_error = self.prepared_public_error(renderer, request_id);
+        let public_status = public_error.status;
+        let public_error_type = public_error.error_type.as_str();
         tracing::warn!(
             request_id,
             error_id = %self.error_id,
@@ -173,13 +213,6 @@ impl AccountFinalError {
             external_message = %self.message,
             "account final error"
         );
-        let public_error = PublicError {
-            status: public_status,
-            error_type: public_error_type.to_string(),
-            message,
-            headers: vec![("x-error-id", self.error_id)],
-        };
-        let renderer = adapter.error_renderer();
         crate::diagnostics::capture::record("client_response", Some(request_id), || {
             json!({
                 "kind": "error",
@@ -229,11 +262,16 @@ impl AccountFinalError {
         "api_error"
     }
 
+    #[cfg(test)]
     pub(super) fn public_message(&self, external_error_id: &str) -> String {
+        envelope::public_message_with_error_id(self.public_message_base(), external_error_id)
+    }
+
+    fn public_message_base(&self) -> &str {
         if self.route_error_type == "model_not_found" {
-            return envelope::public_message_with_error_id(&self.message, external_error_id);
+            return &self.message;
         }
-        let message = if self.is_rate_limit() {
+        if self.is_rate_limit() {
             envelope::PUBLIC_RATE_LIMIT_MESSAGE
         } else if self.is_external_image_too_large() {
             envelope::PUBLIC_IMAGE_TOO_LARGE_MESSAGE
@@ -247,8 +285,7 @@ impl AccountFinalError {
             envelope::PUBLIC_ACCOUNT_UNAVAILABLE_MESSAGE
         } else {
             envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE
-        };
-        envelope::public_message_with_error_id(message, external_error_id)
+        }
     }
 
     pub fn is_public_invalid_request(&self) -> bool {
@@ -399,6 +436,17 @@ pub(super) fn external_final_error_from_error(
     )
 }
 
+fn normalized_final_error_status(
+    classifier: &dyn crate::platform::errors::UpstreamErrorClassifier,
+    err: &AccountError,
+) -> StatusCode {
+    if classifier.is_client_request_error(err) {
+        StatusCode::BAD_REQUEST
+    } else {
+        err.status.unwrap_or(StatusCode::BAD_GATEWAY)
+    }
+}
+
 pub(super) fn external_final_error_from_error_with_adapter(
     adapter: &'static dyn crate::platform::PlatformAdapter,
     pool: Option<&Account>,
@@ -407,7 +455,7 @@ pub(super) fn external_final_error_from_error_with_adapter(
     error_id: &str,
 ) -> AccountFinalError {
     AccountFinalError {
-        status: err.status.unwrap_or(StatusCode::BAD_GATEWAY),
+        status: normalized_final_error_status(adapter.error_classifier(), err),
         response_error_type: anthropic_error_type_for_external_error_with_adapter(adapter, err)
             .to_string(),
         route_error_type: error_type_for_external_error_with_adapter(adapter, err),
@@ -420,6 +468,7 @@ pub(super) fn external_final_error_from_error_with_adapter(
     }
 }
 
+#[cfg(test)]
 pub(super) fn external_public_error_from_parts(
     status: StatusCode,
     route_error_type: &str,
@@ -441,16 +490,71 @@ pub(super) fn external_public_error_from_parts(
     final_error.public_error()
 }
 
-pub(super) fn external_stream_public_error(error_type: &str, error_id: &str) -> UsagePublicError {
+pub(super) fn external_public_error_from_parts_with_adapter(
+    adapter: &'static dyn crate::platform::PlatformAdapter,
+    request_id: &str,
+    status: StatusCode,
+    route_error_type: &str,
+    retryable: bool,
+    message: &str,
+    error_id: &str,
+) -> UsagePublicError {
+    let status = if route_error_type == "bad_request" {
+        normalized_final_error_status(
+            adapter.error_classifier(),
+            &AccountError {
+                status: Some(status),
+                message: message.to_string(),
+                retryable,
+                auto_disable_reason: None,
+                cooldown: None,
+                protocol_error: None,
+                raw_upstream_error: None,
+            },
+        )
+    } else {
+        status
+    };
+    AccountFinalError {
+        status,
+        response_error_type: "api_error".to_string(),
+        route_error_type: route_error_type.to_string(),
+        message: message.to_string(),
+        error_id: error_id.to_string(),
+        retryable,
+        attempts: Vec::new(),
+        pool_id: None,
+        pool_name: None,
+    }
+    .public_error_for_adapter(adapter, request_id)
+}
+
+pub(super) fn external_stream_public_error_with_adapter(
+    adapter: &'static dyn crate::platform::PlatformAdapter,
+    request_id: &str,
+    error_type: &str,
+    error_id: &str,
+) -> UsagePublicError {
+    let renderer = adapter.error_renderer();
     let message = match error_type {
         "invalid_request_error" => envelope::PUBLIC_INVALID_REQUEST_MESSAGE,
         "rate_limit_error" => envelope::PUBLIC_RATE_LIMIT_MESSAGE,
         _ => envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
     };
+    let public = renderer.prepare_public_error(
+        PublicError {
+            status: renderer.stream_public_status(),
+            error_type: error_type.to_string(),
+            message: message.to_string(),
+            headers: Vec::new(),
+        },
+        error_id,
+        request_id,
+    );
     UsagePublicError {
-        status_code: StatusCode::OK.as_u16(),
-        error_type: error_type.to_string(),
-        message: envelope::public_message_with_error_id(message, error_id),
+        status_code: public.status.as_u16(),
+        error_type: public.error_type,
+        message: public.message,
     }
 }
 
@@ -575,8 +679,10 @@ pub(super) fn external_error_diagnostics(
     }
 
     let route_error_type = error_type_for_external_error_with_adapter(route.ctx.adapter, err);
-    let public_error = Some(external_public_error_from_parts(
-        err.status.unwrap_or(StatusCode::BAD_GATEWAY),
+    let public_error = Some(external_public_error_from_parts_with_adapter(
+        route.ctx.adapter,
+        &route.ctx.request_id,
+        normalized_final_error_status(route.ctx.adapter.error_classifier(), err),
         &route_error_type,
         err.retryable,
         &err.message,
@@ -699,20 +805,6 @@ fn external_retry_after_duration(headers: &HeaderMap) -> Option<Duration> {
     )
 }
 
-pub(super) fn external_error_message_indicates_model_unavailable_with_adapter(
-    adapter: &'static dyn crate::platform::PlatformAdapter,
-    lower_message: &str,
-) -> bool {
-    adapter.error_classifier().model_unavailable(lower_message)
-}
-
-pub(super) fn external_error_message_indicates_invalid_model_with_adapter(
-    adapter: &'static dyn crate::platform::PlatformAdapter,
-    lower_message: &str,
-) -> bool {
-    adapter.error_classifier().invalid_model(lower_message)
-}
-
 #[cfg(test)]
 pub(super) fn error_type_for_external_error(error: &AccountError) -> String {
     error_type_for_external_error_with_adapter(
@@ -744,16 +836,6 @@ pub(super) fn anthropic_error_type_for_external_error_with_adapter(
 }
 
 #[cfg(test)]
-pub(super) fn external_stream_payload_is_error(
-    explicit_error_event: bool,
-    value: &serde_json::Value,
-) -> bool {
-    crate::platform::adapter(crate::platform::Platform::Claude)
-        .error_classifier()
-        .stream_payload_is_error(explicit_error_event, value)
-}
-
-#[cfg(test)]
 pub(super) fn classify_external_error(
     status: StatusCode,
     body: Bytes,
@@ -777,18 +859,69 @@ pub(super) fn classify_external_error_with_adapter(
     config: &AccountsConfig,
 ) -> AccountError {
     let retry_after = external_retry_after_duration(&headers);
-    adapter.error_classifier().classify(
+    let mut failure = adapter.error_classifier().classify(
         status,
         body,
         headers,
-        &ErrorClassifierConfig {
-            rate_limit_cooldown_secs: config.rate_limit_cooldown_secs,
-            server_error_cooldown_secs: config.server_error_cooldown_secs,
-            protocol_error_cooldown_secs: config.protocol_error_cooldown_secs,
-            model_unavailable_cooldown_secs: config.model_unavailable_cooldown_secs,
-            model_unavailable_cooldown_enabled: config.model_unavailable_cooldown_mode
-                != crate::config::ModelUnavailableCooldownMode::Disabled,
-        },
+        &error_classifier_config(config),
         retry_after,
-    )
+    );
+    apply_retry_status_policy(adapter.error_classifier(), config, &mut failure);
+    failure
 }
+
+fn error_classifier_config(config: &AccountsConfig) -> ErrorClassifierConfig {
+    ErrorClassifierConfig {
+        rate_limit_cooldown_secs: config.rate_limit_cooldown_secs,
+        server_error_cooldown_secs: config.server_error_cooldown_secs,
+        protocol_error_cooldown_secs: config.protocol_error_cooldown_secs,
+        model_unavailable_cooldown_secs: config.model_unavailable_cooldown_secs,
+        model_unavailable_cooldown_enabled: config.model_unavailable_cooldown_mode
+            != crate::config::ModelUnavailableCooldownMode::Disabled,
+    }
+}
+
+pub(super) fn classify_success_error_with_classifier(
+    classifier: &dyn crate::platform::errors::UpstreamErrorClassifier,
+    status: StatusCode,
+    body: &Bytes,
+    headers: &HeaderMap,
+    config: &AccountsConfig,
+) -> Option<AccountError> {
+    let mut failure = classifier.success_error_failure(
+        status,
+        body,
+        headers,
+        &error_classifier_config(config),
+        external_retry_after_duration(headers),
+    )?;
+    apply_retry_status_policy(classifier, config, &mut failure);
+    Some(failure)
+}
+
+fn apply_retry_status_policy(
+    classifier: &dyn crate::platform::errors::UpstreamErrorClassifier,
+    config: &AccountsConfig,
+    failure: &mut AccountError,
+) {
+    if classifier.retry_status_policy_applies(failure) {
+        failure.retryable = failure.status.is_some_and(|status| {
+            config.retry_status_codes().contains(&status.as_u16())
+                || config
+                    .same_pool_retry_status_codes()
+                    .contains(&status.as_u16())
+        });
+    }
+}
+
+#[cfg(test)]
+#[path = "errors_g4_public_tests.rs"]
+mod g4_public_tests;
+
+#[cfg(test)]
+#[path = "errors_g4_effects_tests.rs"]
+mod g4_effects_tests;
+
+#[cfg(test)]
+#[path = "errors_g4_success_error_tests.rs"]
+mod g4_success_error_tests;

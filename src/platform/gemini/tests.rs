@@ -375,6 +375,8 @@ async fn error_status_table_and_protocol_headers_are_authoritative() {
         (403, "PERMISSION_DENIED"),
         (404, "NOT_FOUND"),
         (429, "RESOURCE_EXHAUSTED"),
+        (413, "RESOURCE_EXHAUSTED"),
+        (415, "INVALID_ARGUMENT"),
         (503, "UNAVAILABLE"),
         (500, "INTERNAL"),
     ] {
@@ -388,6 +390,7 @@ async fn error_status_table_and_protocol_headers_are_authoritative() {
                 ("x-internal-tag", "secret".into()),
             ],
         };
+        let error = renderer.prepare_public_error(error, "wrong-id", "request-fixed");
         let response = renderer.render(&error, "request-fixed");
         assert_eq!(response.status().as_u16(), status);
         assert_eq!(response.headers()["request-id"], "request-fixed");
@@ -429,3 +432,6 @@ async fn error_status_table_and_protocol_headers_are_authoritative() {
         (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL")
     );
 }
+
+#[path = "tests/classifier.rs"]
+mod classifier;

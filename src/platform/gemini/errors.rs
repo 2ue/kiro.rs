@@ -19,6 +19,8 @@ pub(crate) fn downstream_status(status: StatusCode) -> (StatusCode, &'static str
         403 => (StatusCode::FORBIDDEN, "PERMISSION_DENIED"),
         404 => (StatusCode::NOT_FOUND, "NOT_FOUND"),
         429 => (StatusCode::TOO_MANY_REQUESTS, "RESOURCE_EXHAUSTED"),
+        413 => (StatusCode::PAYLOAD_TOO_LARGE, "RESOURCE_EXHAUSTED"),
+        415 => (StatusCode::UNSUPPORTED_MEDIA_TYPE, "INVALID_ARGUMENT"),
         503 => (StatusCode::SERVICE_UNAVAILABLE, "UNAVAILABLE"),
         _ => (StatusCode::INTERNAL_SERVER_ERROR, "INTERNAL"),
     }
@@ -40,7 +42,9 @@ pub(crate) fn render_error_value(
 }
 
 pub(crate) fn render_error(error: &PublicError, request_id: &str) -> Response {
-    GeminiDownstreamErrorRenderer.render(error, request_id)
+    let renderer = GeminiDownstreamErrorRenderer;
+    let error = renderer.prepare_public_error(error.clone(), request_id, request_id);
+    renderer.render(&error, request_id)
 }
 
 pub(crate) fn render_stream_array_tail(
@@ -54,6 +58,22 @@ pub(crate) fn render_stream_array_tail(
 }
 
 impl DownstreamErrorRenderer for GeminiDownstreamErrorRenderer {
+    fn public_status(&self, status: StatusCode, error_type: &str) -> StatusCode {
+        if status.as_u16() == 529 || error_type == "overloaded_error" {
+            StatusCode::SERVICE_UNAVAILABLE
+        } else {
+            downstream_status(status).0
+        }
+    }
+    fn format_public_message(&self, message: &str, error_id: &str) -> String {
+        format!("{message} (error id: {error_id})")
+    }
+    fn public_error_id<'a>(&self, _error_id: &'a str, request_id: &'a str) -> &'a str {
+        request_id
+    }
+    fn stream_public_status(&self) -> StatusCode {
+        StatusCode::SERVICE_UNAVAILABLE
+    }
     fn new_id(&self, kind: ProtocolIdKind) -> String {
         let prefix = match kind {
             ProtocolIdKind::Request => "req",
@@ -90,20 +110,13 @@ impl DownstreamErrorRenderer for GeminiDownstreamErrorRenderer {
         }
     }
 
-    fn response_value(&self, error: &PublicError, request_id: &str) -> Value {
-        render_error_value(error.status, &error.message, request_id)
+    fn response_value(&self, error: &PublicError, _request_id: &str) -> Value {
+        let (_, google_status) = downstream_status(error.status);
+        json!({"error":{"code":error.status.as_u16(),"message":error.message,"status":google_status}})
     }
 
-    fn stream_error_value(&self, error: &PublicError, request_id: Option<&str>) -> Value {
-        let generated;
-        let request_id = match request_id {
-            Some(request_id) => request_id,
-            None => {
-                generated = self.new_id(ProtocolIdKind::Request);
-                &generated
-            }
-        };
-        render_error_value(StatusCode::SERVICE_UNAVAILABLE, &error.message, request_id)
+    fn stream_error_value(&self, error: &PublicError, _request_id: Option<&str>) -> Value {
+        json!({"error":{"code":503,"message":error.message,"status":"UNAVAILABLE"}})
     }
 
     fn render(&self, error: &PublicError, request_id: &str) -> Response {

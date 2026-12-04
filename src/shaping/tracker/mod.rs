@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 
-use crate::common::cache_value::canonicalize_cache_value;
+use crate::common::cache_value::{CacheCanonicalizationMode, canonicalize_cache_value_with_mode};
 use crate::common::contracts::cache::CacheBlock;
 use crate::config::{PrefixToolCachePolicy, StableSegmentCachePolicy};
 
@@ -291,6 +291,8 @@ pub(crate) struct CacheProfileInput<'a> {
     pub(crate) total_input_tokens: i32,
     pub(crate) min_cacheable_tokens: i32,
     pub(crate) ignored_keys: &'a [&'a str],
+    pub(crate) canonicalization_mode: CacheCanonicalizationMode,
+    pub(crate) implicit_cache_profile: bool,
 }
 
 impl PromptCacheTracker {
@@ -306,6 +308,8 @@ impl PromptCacheTracker {
             total_input_tokens,
             min_cacheable_tokens,
             ignored_keys,
+            canonicalization_mode,
+            implicit_cache_profile,
         } = input;
         let policy = policy.normalized();
         let profile = self.build_profile_from_blocks(
@@ -314,6 +318,8 @@ impl PromptCacheTracker {
                 total_input_tokens,
                 min_cacheable_tokens,
                 ignored_keys,
+                canonicalization_mode,
+                implicit_cache_profile,
             },
             false,
             false,
@@ -397,11 +403,17 @@ impl PromptCacheTracker {
             total_input_tokens,
             min_cacheable_tokens,
             ignored_keys,
+            canonicalization_mode,
+            implicit_cache_profile,
         } = input;
         if blocks.is_empty() {
             return None;
         }
 
+        let implicit_profile =
+            implicit_cache_profile && blocks.iter().all(|block| block.ttl.is_none());
+        let synthesize_stable_prefix = synthesize_stable_prefix || implicit_profile;
+        let lookup_every_block = lookup_every_block || implicit_profile;
         let mut hasher = Sha256::new();
         let mut breakpoints = Vec::new();
         let mut lookup_points = Vec::new();
@@ -409,7 +421,11 @@ impl PromptCacheTracker {
         let mut active_ttl: Option<Duration> = None;
 
         for block in blocks {
-            let canonical = canonicalize_cache_value(&block.value, ignored_keys);
+            let canonical = canonicalize_cache_value_with_mode(
+                &block.value,
+                ignored_keys,
+                canonicalization_mode,
+            );
             write_hash_chunk(&mut hasher, &canonical);
             cumulative_tokens += block.tokens;
             let breakpoint_ttl = if let Some(ttl) = block.ttl {
@@ -2517,3 +2533,11 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "g4_canonicalization_tests.rs"]
+mod g4_canonicalization_tests;
+
+#[cfg(test)]
+#[path = "g4_implicit_profile_tests.rs"]
+mod g4_implicit_profile_tests;

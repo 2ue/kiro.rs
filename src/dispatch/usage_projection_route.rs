@@ -101,7 +101,7 @@ fn build_template(
     let prompt_cache_supported = route
         .services
         .model_capabilities
-        .supports_prompt_caching_for(&model)
+        .supports_prompt_caching_for_platform(route.ctx.facts.platform, &model)
         .unwrap_or(true);
 
     let raw_input_tokens = if route.request_input_tokens > 0 {
@@ -114,6 +114,7 @@ fn build_template(
         .or_else(|| shaping_inputs.conversation_id_from_cache(payload));
     let input = ProjectionTemplateInput {
         policy: &route.shaping,
+        platform: route.ctx.facts.platform,
         capabilities,
         stream,
         model: model.clone(),
@@ -122,6 +123,8 @@ fn build_template(
         stable_conversation_id,
         min_cacheable_tokens: shaping_inputs.min_cacheable_tokens(&model),
         ignored_keys: shaping_inputs.canonical_ignored_keys(),
+        canonicalization_mode: shaping_inputs.canonicalization_mode(),
+        implicit_cache_profile: shaping_inputs.implicit_cache_profile(),
         request_cache_ttl: shaping_inputs.request_cache_ttl_from_cache(
             payload,
             route.request_cache().top_level_cache_ttl(&route.ctx.facts),

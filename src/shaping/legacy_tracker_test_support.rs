@@ -69,6 +69,9 @@ mod request_compat {
                     total_input_tokens,
                     min_cacheable_tokens: min_cacheable_tokens_for_model(cache_model),
                     ignored_keys: &["cache_control"],
+                    canonicalization_mode:
+                        crate::common::cache_value::CacheCanonicalizationMode::LegacyVolatile,
+                    implicit_cache_profile: false,
                 },
                 bounds,
                 policy,
@@ -89,6 +92,9 @@ mod request_compat {
                     total_input_tokens,
                     min_cacheable_tokens: min_cacheable_tokens_for_model(cache_model),
                     ignored_keys: &["cache_control"],
+                    canonicalization_mode:
+                        crate::common::cache_value::CacheCanonicalizationMode::LegacyVolatile,
+                    implicit_cache_profile: false,
                 },
                 false,
                 false,
@@ -131,6 +137,9 @@ mod request_compat {
                     total_input_tokens,
                     min_cacheable_tokens: min_cacheable_tokens_for_model(cache_model),
                     ignored_keys: &["cache_control"],
+                    canonicalization_mode:
+                        crate::common::cache_value::CacheCanonicalizationMode::LegacyVolatile,
+                    implicit_cache_profile: false,
                 },
                 synthesize_stable_prefix,
                 true,

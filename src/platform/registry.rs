@@ -1,7 +1,8 @@
-use super::{Platform, PlatformAdapter, claude};
+use super::{Platform, PlatformAdapter, claude, gemini};
 
 static CLAUDE_ADAPTER: claude::ClaudeAdapter = claude::ClaudeAdapter;
-static ADAPTERS: [&'static dyn PlatformAdapter; 1] = [&CLAUDE_ADAPTER];
+static GEMINI_ADAPTER: gemini::GeminiAdapter = gemini::GeminiAdapter;
+static ADAPTERS: [&'static dyn PlatformAdapter; 2] = [&CLAUDE_ADAPTER, &GEMINI_ADAPTER];
 
 pub fn registry() -> &'static [&'static dyn PlatformAdapter] {
     &ADAPTERS
@@ -31,9 +32,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn known_data_platform_requires_explicit_protocol_registration() {
+    fn known_data_platform_has_its_own_protocol_registration() {
         assert!(registered_adapter(Platform::Claude).is_some());
-        assert!(registered_adapter(Platform::Gemini).is_none());
+        assert!(registered_adapter(Platform::Gemini).is_some());
         assert_eq!(
             super::super::IngressProtocol::GeminiGenerateContent.platform(),
             Platform::Gemini

@@ -16,7 +16,9 @@ use super::{
     UsageCapabilities,
 };
 use crate::billing::catalog::PricingCatalog;
+use crate::common::cache_value::CacheCanonicalizationMode;
 use crate::common::contracts::cache::CacheBlock;
+use crate::common::contracts::platform::Platform;
 use crate::common::contracts::projection::UsageProjectionMode;
 use crate::config::{
     PromptCacheCreationControlConfig, PromptCacheSimulationMode, PromptCacheStrategyType,
@@ -26,6 +28,7 @@ use crate::platform::CacheBlockStrategy;
 
 pub(crate) struct ProjectionTemplateInput<'a> {
     pub(crate) policy: &'a ResolvedShapingPolicy,
+    pub(crate) platform: Platform,
     pub(crate) capabilities: UsageCapabilities,
     pub(crate) stream: bool,
     pub(crate) model: String,
@@ -34,6 +37,8 @@ pub(crate) struct ProjectionTemplateInput<'a> {
     pub(crate) stable_conversation_id: Option<String>,
     pub(crate) min_cacheable_tokens: i32,
     pub(crate) ignored_keys: &'static [&'static str],
+    pub(crate) canonicalization_mode: CacheCanonicalizationMode,
+    pub(crate) implicit_cache_profile: bool,
     pub(crate) request_cache_ttl: RequestCacheTtl,
     pub(crate) prompt_cache: Arc<PromptCacheTracker>,
     pub(crate) prompt_cache_creation_controller: Arc<PromptCacheCreationController>,
@@ -67,6 +72,7 @@ pub(crate) struct ExternalUsageProjectionTemplate {
     cost_floor_margin_percent: u32,
     output_uplift_min_tokens: i32,
     output_uplift_percent: u32,
+    platform: Platform,
     capabilities: UsageCapabilities,
     raw_input_tokens: i32,
     cache_state_enabled: bool,
@@ -142,6 +148,7 @@ impl ExternalUsageProjectionTemplate {
 
         ExternalUsageProjectionContext {
             mode,
+            platform: self.platform,
             capabilities: self.capabilities,
             raw_input_tokens: self.raw_input_tokens,
             cache_state_enabled: self.cache_state_enabled,
@@ -183,6 +190,7 @@ pub(crate) fn build_template(
 ) -> Option<ExternalUsageProjectionTemplate> {
     let ProjectionTemplateInput {
         policy,
+        platform,
         capabilities,
         stream,
         model,
@@ -191,6 +199,8 @@ pub(crate) fn build_template(
         stable_conversation_id,
         min_cacheable_tokens,
         ignored_keys,
+        canonicalization_mode,
+        implicit_cache_profile,
         request_cache_ttl,
         prompt_cache,
         prompt_cache_creation_controller,
@@ -229,6 +239,8 @@ pub(crate) fn build_template(
                         total_input_tokens: raw_input_tokens,
                         min_cacheable_tokens,
                         ignored_keys,
+                        canonicalization_mode,
+                        implicit_cache_profile,
                     },
                     true,
                     true,
@@ -259,6 +271,8 @@ pub(crate) fn build_template(
                         total_input_tokens: raw_input_tokens,
                         min_cacheable_tokens,
                         ignored_keys,
+                        canonicalization_mode,
+                        implicit_cache_profile,
                     },
                     prompt_cache_bounds,
                     policy.prefix_tool_cache_policy,
@@ -283,6 +297,8 @@ pub(crate) fn build_template(
                         total_input_tokens: raw_input_tokens,
                         min_cacheable_tokens,
                         ignored_keys,
+                        canonicalization_mode,
+                        implicit_cache_profile,
                     },
                     prompt_cache_bounds,
                     policy.prefix_tool_plus_cache_policy.tracker_policy(),
@@ -299,6 +315,8 @@ pub(crate) fn build_template(
                         total_input_tokens: raw_input_tokens,
                         min_cacheable_tokens,
                         ignored_keys,
+                        canonicalization_mode,
+                        implicit_cache_profile,
                     },
                     false,
                     false,
@@ -341,6 +359,8 @@ pub(crate) fn build_template(
         | PromptCacheStrategyType::PrefixToolPlus
         | PromptCacheStrategyType::StableSegmentCache => None,
     };
+    let reported_policy =
+        reported_policy.map(|policy| policy.with_usage_capabilities(capabilities));
     let prefix_tool_plus = (policy.prompt_cache_strategy_type
         == PromptCacheStrategyType::PrefixToolPlus)
         .then(|| ExternalPrefixToolPlusProjection {
@@ -359,6 +379,7 @@ pub(crate) fn build_template(
         cost_floor_margin_percent: cost_floor_margin_percent.min(200),
         output_uplift_min_tokens: output_uplift_min_tokens.max(0),
         output_uplift_percent: output_uplift_percent.min(200),
+        platform,
         capabilities,
         raw_input_tokens,
         cache_state_enabled,

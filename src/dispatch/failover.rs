@@ -23,6 +23,9 @@ pub(super) fn route_prefers_early_commit(
     route: &DispatchRequest,
     config: &AccountsConfig,
 ) -> bool {
+    if !route.ctx.adapter.early_commit_protocol().supported() {
+        return false;
+    }
     let support_candidates = normalize_account_support_candidates_for_platform(
         route.ctx.facts.platform,
         route.model_candidates_for_support().into_iter().flatten(),
@@ -75,6 +78,51 @@ fn should_retry_external_cross_pool(config: &AccountsConfig, err: &AccountError)
 
 fn external_same_pool_retry_delay(config: &AccountsConfig) -> Option<Duration> {
     retry_pipeline::same_pool_retry_delay(config)
+}
+
+fn model_precheck_facts(
+    authoritative_pools: &[Account],
+    route: &DispatchRequest,
+    config: &AccountsConfig,
+) -> (usize, bool) {
+    let models = normalize_account_support_candidates_for_platform(
+        route.ctx.facts.platform,
+        route.model_candidates_for_support().into_iter().flatten(),
+    );
+    let enabled = authoritative_pools
+        .iter()
+        .filter(|pool| pool.platform == route.ctx.facts.platform && pool.enabled)
+        .collect::<Vec<_>>();
+    let accepts_model = enabled.iter().any(|pool| {
+        route_account_allowed(
+            route.ctx.facts.platform,
+            config,
+            pool.id,
+            Some(&route.ctx.endpoint),
+            Some(&models),
+        ) && account_route_allowed(pool, Some(&route.ctx.endpoint))
+            && account_resolved_model_allowed(pool, route)
+            && account_matches_supported_models_normalized(pool, Some(&models))
+    });
+    (enabled.len(), accepts_model)
+}
+
+fn external_model_precheck_final_error(
+    classifier: &dyn crate::platform::errors::UpstreamErrorClassifier,
+    requested_model: &str,
+    error_id: &str,
+) -> AccountFinalError {
+    AccountFinalError {
+        status: StatusCode::NOT_FOUND,
+        response_error_type: "not_found_error".into(),
+        route_error_type: "model_not_found".into(),
+        message: classifier.model_precheck_public_message(requested_model),
+        error_id: error_id.to_string(),
+        retryable: false,
+        attempts: Vec::new(),
+        pool_id: None,
+        pool_name: None,
+    }
 }
 
 impl DispatchManager {
@@ -306,50 +354,34 @@ impl DispatchManager {
             }
         };
 
-        let models = normalize_account_support_candidates_for_platform(
-            route.ctx.facts.platform,
-            route.model_candidates_for_support().into_iter().flatten(),
-        );
-        let enabled = authoritative_pools
-            .iter()
-            .filter(|pool| pool.platform == route.ctx.facts.platform && pool.enabled)
-            .collect::<Vec<_>>();
-        if !enabled.is_empty()
-            && !enabled.iter().any(|pool| {
-                route_account_allowed(
-                    route.ctx.facts.platform,
-                    &config,
-                    pool.id,
-                    Some(&route.ctx.endpoint),
-                    Some(&models),
-                ) && account_route_allowed(pool, Some(&route.ctx.endpoint))
-                    && account_resolved_model_allowed(pool, &route)
-                    && account_matches_supported_models_normalized(pool, Some(&models))
-            })
-        {
+        let (enabled_accounts, accepts_model) =
+            model_precheck_facts(&authoritative_pools, &route, &config);
+        let classifier = route.ctx.adapter.error_classifier();
+        if classifier.model_precheck_rejects(enabled_accounts, accepts_model) {
+            let final_error = external_model_precheck_final_error(
+                classifier,
+                &route.requested_model(),
+                &route.ctx.error_id,
+            );
+            let mut diagnostics = synthetic_external_error_diagnostics(
+                &route,
+                StatusCode::NOT_FOUND,
+                "external_dispatch",
+            );
+            if classifier.model_precheck_uses_public_diagnostics() {
+                diagnostics.public_error = Some(
+                    final_error.public_error_for_adapter(route.ctx.adapter, &route.ctx.request_id),
+                );
+            }
             self.record_external_failure(
                 &route,
                 None,
                 Vec::new(),
                 "model_not_found",
                 "model rejected by route or account rules",
-                synthetic_external_error_diagnostics(
-                    &route,
-                    StatusCode::NOT_FOUND,
-                    "external_dispatch",
-                ),
+                diagnostics,
             );
-            return AccountForwardOutcome::FinalError(AccountFinalError {
-                status: StatusCode::NOT_FOUND,
-                response_error_type: "not_found_error".into(),
-                route_error_type: "model_not_found".into(),
-                message: format!("model: {}", route.requested_model()),
-                error_id: route.ctx.error_id.clone(),
-                retryable: false,
-                attempts: Vec::new(),
-                pool_id: None,
-                pool_name: None,
-            });
+            return AccountForwardOutcome::FinalError(final_error);
         }
 
         // The shared dispatch deadline bounds queueing and capacity waits (it is ~15 seconds from
@@ -816,7 +848,14 @@ impl DispatchManager {
                         last_error = None;
                         continue;
                     }
-                    let cooldown_hint = err.cooldown.clone();
+                    let affects_account_health = !route
+                        .ctx
+                        .adapter
+                        .error_classifier()
+                        .is_client_request_error(&err);
+                    let cooldown_hint = affects_account_health
+                        .then(|| err.cooldown.clone())
+                        .flatten();
                     // 被动质量采样：只有"上游质量相关"的错误才计入健康度。
                     // 下游请求自身非法（请求体/schema/超长）与客户端断开不污染账号。
                     if health::external_error_affects_pool_quality_with_adapter(
@@ -825,13 +864,13 @@ impl DispatchManager {
                     ) {
                         self.record_pool_quality_sample(&config, pool_id, false, None, None);
                     }
-                    if let Some((_, reason)) = &cooldown_hint {
-                        if should_record_account_soft_failure(reason) {
-                            // Keep the short-lived failure streak as a ranking
-                            // signal, but never turn an ordinary transient
-                            // failure into a pool-level cooldown.
-                            let _ = self.record_account_soft_failure(pool_id, reason).await;
-                        }
+                    if let Some((_, reason)) = &cooldown_hint
+                        && should_record_account_soft_failure(reason)
+                    {
+                        // Keep the short-lived failure streak as a ranking
+                        // signal, but never turn an ordinary transient
+                        // failure into a pool-level cooldown.
+                        let _ = self.record_account_soft_failure(pool_id, reason).await;
                     }
                     let same_pool_retry_count = same_pool_retry_counts.entry(pool_id).or_insert(0);
                     let same_pool_retry_limit =
@@ -903,7 +942,7 @@ impl DispatchManager {
                                 .await;
                         }
                     }
-                    if let Some(reason) = &err.auto_disable_reason {
+                    if affects_account_health && let Some(reason) = &err.auto_disable_reason {
                         self.auto_disable_pool_if_configured(&pool, &config, reason, &err.message)
                             .await;
                     }
@@ -1057,3 +1096,7 @@ impl DispatchManager {
         ))
     }
 }
+
+#[cfg(test)]
+#[path = "failover_g4_effects_tests.rs"]
+mod g4_effects_tests;

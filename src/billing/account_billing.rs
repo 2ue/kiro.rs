@@ -181,8 +181,9 @@ pub struct BillingInput<'a> {
     pub usage_projection_mode: &'a str,
 }
 
-pub fn account_billing(
+pub fn account_billing_for_platform(
     pricing_catalog: &PricingCatalog,
+    platform: crate::common::contracts::platform::Platform,
     input: BillingInput<'_>,
 ) -> AccountBilling {
     let BillingInput {
@@ -196,9 +197,12 @@ pub fn account_billing(
         raw_usage_source,
         usage_projection_mode,
     } = input;
-    let raw_estimate = pricing_catalog.estimate(pricing_model, raw_cost_usage);
-    let shaped_estimate = pricing_catalog.estimate(pricing_model, shaped_usage);
-    let reported_estimate = pricing_catalog.estimate(pricing_model, reported_usage);
+    let raw_estimate =
+        pricing_catalog.estimate_for_platform(platform, pricing_model, raw_cost_usage);
+    let shaped_estimate =
+        pricing_catalog.estimate_for_platform(platform, pricing_model, shaped_usage);
+    let reported_estimate =
+        pricing_catalog.estimate_for_platform(platform, pricing_model, reported_usage);
     let pricing_available =
         raw_estimate.available && shaped_estimate.available && reported_estimate.available;
     let raw_cost_usd = if pricing_available {

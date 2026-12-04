@@ -35,6 +35,11 @@ where
     type Rejection = Response;
 
     async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let platform = request
+            .extensions()
+            .get::<crate::common::contracts::ingress::ProtocolEndpoint>()
+            .map(|endpoint| endpoint.platform)
+            .unwrap_or_default();
         let attribution = request
             .extensions()
             .get::<RequestRejectionAttribution>()
@@ -57,27 +62,47 @@ where
             Ok(body) => Ok(Self(body, request_api_key_id, ingress_id)),
             Err(rejection) if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE => {
                 let request_id = envelope::request_id();
+                let message = if platform == crate::common::contracts::platform::Platform::Claude {
+                    BODY_LIMIT_MESSAGE
+                } else {
+                    crate::common::public_error::PUBLIC_INVALID_REQUEST_MESSAGE
+                };
+                let response = super::admission::platform_error_response(
+                    platform,
+                    StatusCode::PAYLOAD_TOO_LARGE,
+                    "request_too_large",
+                    message,
+                    &request_id,
+                    [],
+                );
                 if let Some(attribution) = attribution.as_ref() {
                     attribution.record(
                         RequestRejectionReason::BodyTooLarge,
                         "body_extractor",
-                        StatusCode::PAYLOAD_TOO_LARGE,
+                        response.status(),
                         &request_id,
                         &endpoint,
                     );
                 }
-                Err(envelope::error_response_with_id(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "request_too_large",
-                    BODY_LIMIT_MESSAGE,
-                    &request_id,
-                ))
+                Err(response)
             }
             Err(rejection) => {
                 let request_id = envelope::request_id();
-                let status = rejection.status();
-                let mut response = bytes_rejection_response(rejection);
-                envelope::insert_request_id_headers(response.headers_mut(), &request_id);
+                let response = if platform == crate::common::contracts::platform::Platform::Claude {
+                    let mut response = bytes_rejection_response(rejection);
+                    envelope::insert_request_id_headers(response.headers_mut(), &request_id);
+                    response
+                } else {
+                    super::admission::platform_error_response(
+                        platform,
+                        rejection.status(),
+                        "invalid_request_error",
+                        crate::common::public_error::PUBLIC_INVALID_REQUEST_MESSAGE,
+                        &request_id,
+                        [],
+                    )
+                };
+                let status = response.status();
                 if let Some(attribution) = attribution.as_ref() {
                     attribution.record(
                         RequestRejectionReason::BodyReadFailed,
@@ -332,5 +357,152 @@ mod tests {
                     && record.request_api_key_id.as_deref() == Some(identity.stable_id().as_str())
             }));
         }
+    }
+}
+
+#[cfg(test)]
+mod g4_platform_error_tests {
+    use super::*;
+    use axum::{Router, extract::DefaultBodyLimit, routing::post};
+    use tower::ServiceExt;
+
+    async fn accepted(IngressBody(body, _, _): IngressBody) -> String {
+        body.len().to_string()
+    }
+
+    fn gemini_request(body: axum::body::Body) -> Request {
+        let uri: axum::http::Uri = "/v1beta/models/gemini-test:generateContent"
+            .parse()
+            .unwrap();
+        let protocol =
+            crate::platform::downstream_protocol(crate::platform::Platform::Gemini).unwrap();
+        let endpoint = protocol
+            .resolve_endpoint(&axum::http::Method::POST, &uri)
+            .unwrap();
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .body(body)
+            .unwrap();
+        request.extensions_mut().insert(endpoint);
+        request
+    }
+
+    #[tokio::test]
+    async fn gemini_body_limit_keeps_exact_boundary_and_public413() {
+        let app = Router::new()
+            .route("/v1beta/models/{*model}", post(accepted))
+            .layer(DefaultBodyLimit::max(4));
+        let exact = app
+            .clone()
+            .oneshot(gemini_request(axum::body::Body::from("1234")))
+            .await
+            .unwrap();
+        assert_eq!(exact.status(), StatusCode::OK);
+        let rejected = app
+            .oneshot(gemini_request(axum::body::Body::from("12345")))
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert!(rejected.headers().contains_key("x-error-id"));
+        let body = axum::body::to_bytes(rejected.into_body(), 4096)
+            .await
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["error"]["code"], 413);
+        assert_eq!(value["error"]["status"], "RESOURCE_EXHAUSTED");
+        assert!(
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with(crate::common::public_error::PUBLIC_INVALID_REQUEST_MESSAGE)
+        );
+        assert!(
+            !std::str::from_utf8(&body)
+                .unwrap()
+                .contains(BODY_LIMIT_MESSAGE)
+        );
+    }
+
+    #[tokio::test]
+    async fn gemini_body_read_failure_hides_framework_error_text() {
+        let app = Router::new().route("/v1beta/models/{*model}", post(accepted));
+        let body = axum::body::Body::from_stream(futures::stream::once(async {
+            Err::<Bytes, _>(std::io::Error::other("framework synthetic private detail"))
+        }));
+        let response = app.oneshot(gemini_request(body)).await.unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.headers()["x-should-retry"], "false");
+        let body = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        assert!(
+            !std::str::from_utf8(&body)
+                .unwrap()
+                .contains("framework synthetic private detail")
+        );
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["error"]["status"], "INVALID_ARGUMENT");
+    }
+}
+
+#[cfg(test)]
+mod g4_body_rejection_usage_tests {
+    use super::*;
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn gemini_body_limit_records_the_rendered_status_once() {
+        use crate::common::{auth::RequestApiKeyStore, contracts::platform::Platform};
+        use crate::gateway::admission::{
+            RequestAdmissionController, RequestAdmissionMiddlewareState,
+            request_admission_middleware,
+        };
+        let store = RequestApiKeyStore::new(["body-key"]);
+        let identity = store.authenticate("body-key").unwrap();
+        let recorder = std::sync::Arc::new(crate::usage::UsageRecorder::new(8));
+        let controller = std::sync::Arc::new(RequestAdmissionController::new(
+            crate::config::RequestAdmissionConfig::disabled(),
+        ));
+        let app = axum::Router::new()
+            .route(
+                "/v1beta/models/{*model}",
+                axum::routing::post(|IngressBody(_, _, _): IngressBody| async { "unreachable" }),
+            )
+            .layer(axum::extract::DefaultBodyLimit::max(4))
+            .layer(axum::middleware::from_fn_with_state(
+                RequestAdmissionMiddlewareState::new(
+                    controller,
+                    recorder.clone(),
+                    Platform::Gemini,
+                ),
+                request_admission_middleware,
+            ));
+        let uri: axum::http::Uri = "/v1beta/models/gemini-test:generateContent"
+            .parse()
+            .unwrap();
+        let endpoint = crate::platform::downstream_protocol(Platform::Gemini)
+            .unwrap()
+            .resolve_endpoint(&axum::http::Method::POST, &uri)
+            .unwrap();
+        let mut request = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .body(axum::body::Body::from("12345"))
+            .unwrap();
+        request.extensions_mut().insert(identity);
+        request.extensions_mut().insert(endpoint);
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let rows = recorder
+            .query(crate::usage::UsageRecordQuery::default())
+            .records;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].platform, Platform::Gemini);
+        assert_eq!(rows[0].error_status_code, Some(413));
+        assert_eq!(
+            rows[0].error_metadata.as_ref().unwrap()["reason"],
+            "body_too_large"
+        );
     }
 }

@@ -1045,3 +1045,8 @@ mod claude_upstream;
 mod claude_usage;
 #[path = "../../shaping/tests/projection.rs"]
 mod shaping_projection;
+
+// Add once to src/dispatch/tests/mod.rs, next to shaping_projection.
+mod gemini_shaping_g4;
+
+mod gemini_g4;

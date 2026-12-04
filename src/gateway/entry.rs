@@ -269,16 +269,32 @@ async fn post_messages_inner(
         .filter(|_| runtime.accounts.enabled)
     else {
         let request_id = envelope::request_id();
-        let response = envelope::error_response_with_id_and_headers(
-            StatusCode::from_u16(529).unwrap(),
-            "overloaded_error",
-            envelope::public_message_with_error_id(
-                envelope::PUBLIC_PROVIDER_NOT_READY_MESSAGE,
-                &request_id,
-            ),
-            &request_id,
-            [("x-error-id", request_id.clone())],
-        );
+        let response =
+            if state.adapter.platform() == crate::common::contracts::platform::Platform::Claude {
+                envelope::error_response_with_id_and_headers(
+                    StatusCode::from_u16(529).unwrap(),
+                    "overloaded_error",
+                    envelope::public_message_with_error_id(
+                        envelope::PUBLIC_PROVIDER_NOT_READY_MESSAGE,
+                        &request_id,
+                    ),
+                    &request_id,
+                    [("x-error-id", request_id.clone())],
+                )
+            } else {
+                let renderer = state.adapter.error_renderer();
+                let error = renderer.prepare_public_error(
+                    crate::common::contracts::errors::PublicError {
+                        status: StatusCode::SERVICE_UNAVAILABLE,
+                        error_type: "overloaded_error".to_string(),
+                        message: envelope::PUBLIC_PROVIDER_NOT_READY_MESSAGE.to_string(),
+                        headers: Vec::new(),
+                    },
+                    &request_id,
+                    &request_id,
+                );
+                renderer.render(&error, &request_id)
+            };
         record_pre_usage_rejection_with_metadata_and_context(
             attribution.as_ref(),
             RequestRejectionReason::ProviderNotReady,
@@ -320,7 +336,7 @@ async fn post_messages_inner(
             .ctx
             .adapter
             .ingress()
-            .probe(&raw_body, &endpoint)
+            .probe_with_context(&raw_body, &endpoint, state.request_context.as_deref())
             .facts
             .requested_model;
     }

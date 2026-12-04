@@ -45,8 +45,10 @@ pub(crate) struct IngressRoute {
     pub(crate) action: IngressAction,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub(crate) struct ProtocolEndpoint {
+    pub(crate) platform: super::platform::Platform,
+    pub(crate) context: super::facts::PlatformRequestCache,
     pub(crate) action: IngressAction,
     pub(crate) requested_model: Option<String>,
     pub(crate) stream: bool,
@@ -59,4 +61,17 @@ pub(crate) struct IngressProbe {
     pub(crate) rejection: Option<IngressError>,
     pub(crate) complete_top_level_object: bool,
     pub(crate) max_tokens_present: bool,
+}
+
+impl std::fmt::Debug for ProtocolEndpoint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProtocolEndpoint")
+            .field("platform", &self.platform)
+            .field("action", &self.action)
+            .field("requested_model", &self.requested_model)
+            .field("stream", &self.stream)
+            .field("endpoint_label", &self.endpoint_label)
+            .field("route_prefix", &self.route_prefix)
+            .finish()
+    }
 }

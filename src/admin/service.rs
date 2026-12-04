@@ -1470,20 +1470,34 @@ impl AdminService {
             .auth_type
             .or_else(|| saved_pool.as_ref().map(|pool| pool.auth_type))
             .unwrap_or_else(|| crate::accounts::platform_rules::default_auth(platform));
-        let url = protocol.request_url(&base_url, None).map_err(|err| {
-            AdminServiceError::InvalidCredential(format!("账号模型列表 URL 无效: {err}"))
-        })?;
         let config = self.runtime.config();
         let timeout_secs = config.accounts.request_timeout_secs.clamp(1, 60);
         // 和真实转发同一个客户端（代理、wire/TLS profile）和同一套请求头（header profile、
         // 覆盖项、认证方式）；尚未保存的账号用请求里的 base_url/api_key/auth_type 拼一个临时账号。
         let mut probe = probe_account(saved_pool.as_ref(), base_url, api_key, auth_type);
         probe.platform = platform;
+        let url = if platform == crate::platform::Platform::Claude {
+            protocol.request_url(&probe.base_url, None).map_err(|err| {
+                AdminServiceError::InvalidCredential(format!("账号模型列表 URL 无效: {err}"))
+            })?
+        } else {
+            protocol
+                .request_url_for_account(account_probe_view(&probe), None)
+                .map_err(|_| {
+                    AdminServiceError::InvalidCredential("账号模型列表 URL 无效".to_string())
+                })?
+        };
         let accounts_config = accounts_config_with_transport_proxy(&config);
         let client = self
             .account_manager
             .client_for_pool(&probe, &accounts_config)
-            .map_err(|err| AdminServiceError::InternalError(err.to_string()))?;
+            .map_err(|err| {
+                AdminServiceError::InternalError(if platform == crate::platform::Platform::Claude {
+                    err.to_string()
+                } else {
+                    "创建账号探测客户端失败".to_string()
+                })
+            })?;
         let headers = account_probe_request_headers(&probe)
             .map_err(|err| AdminServiceError::InvalidCredential(err.to_string()))?;
         let request_builder = client
@@ -1493,24 +1507,39 @@ impl AdminService {
         let response = send_with_response_header_timeout(request_builder, timeout_secs)
             .await
             .map_err(|err| {
-                AdminServiceError::InvalidCredential(format!("账号模型列表请求失败: {err}"))
+                AdminServiceError::InvalidCredential(account_probe_error_text(
+                    platform,
+                    "账号模型列表请求失败",
+                    &err,
+                ))
             })?;
         let status = response.status();
         let body =
             response_text_with_limit_and_body_timeout(response, timeout_secs, 4 * 1024 * 1024)
                 .await
                 .map_err(|err| {
-                    AdminServiceError::InvalidCredential(format!("读取账号模型列表失败: {err}"))
+                    AdminServiceError::InvalidCredential(account_probe_error_text(
+                        platform,
+                        "读取账号模型列表失败",
+                        &err,
+                    ))
                 })?;
         if !status.is_success() {
+            if platform != crate::platform::Platform::Claude {
+                return Err(AdminServiceError::InvalidCredential(format!(
+                    "账号模型列表请求失败: {status}"
+                )));
+            }
             let suffix = body.chars().take(500).collect::<String>();
             return Err(AdminServiceError::InvalidCredential(format!(
                 "账号模型列表请求失败: {} {}",
                 status, suffix
             )));
         }
-        let supported_models =
-            Self::normalize_account_supported_models(protocol.parse_discovered(&body));
+        let supported_models = crate::models::support::normalize_supported_models_for_platform(
+            platform,
+            protocol.parse_discovered(&body),
+        );
         if supported_models.is_empty() {
             return Err(AdminServiceError::InvalidCredential(
                 "账号模型列表响应中没有可识别的模型 ID".to_string(),
@@ -1649,30 +1678,52 @@ impl AdminService {
         let pool = block_on_admin_store(async move { store.get_account(id, false).await })
             .map_err(|err| AdminServiceError::InternalError(err.to_string()))?
             .ok_or(AdminServiceError::NotFound { id })?;
+        let adapter = crate::platform::registered_adapter(pool.platform).ok_or_else(|| {
+            AdminServiceError::InvalidRequest("账号平台适配器尚未启用".to_string())
+        })?;
+        let protocol = adapter.account_probe();
+        let model = protocol
+            .test_model(
+                req.as_ref().map(|request| request.model.as_str()),
+                &pool.supported_models,
+                &adapter.model_rules().seed_models(),
+            )
+            .map_err(|message| AdminServiceError::InvalidRequest(message.to_string()))?;
         // 测试结果要和真实转发一致：同一个客户端（代理、wire/TLS profile）、同一套请求头。
         let accounts_config = accounts_config_with_transport_proxy(&self.runtime.config());
         let client = self
             .account_manager
             .client_for_pool(&pool, &accounts_config)
-            .map_err(|err| AdminServiceError::InternalError(err.to_string()))?;
+            .map_err(|err| {
+                AdminServiceError::InternalError(
+                    if pool.platform == crate::platform::Platform::Claude {
+                        err.to_string()
+                    } else {
+                        "创建账号探测客户端失败".to_string()
+                    },
+                )
+            })?;
         let headers = account_probe_request_headers(&pool)
             .map_err(|err| AdminServiceError::InvalidCredential(err.to_string()))?;
         block_on_admin_store(async move {
-            let model = req
-                .as_ref()
-                .map(|req| req.model.trim().to_string())
-                .filter(|model| !model.is_empty());
-            let protocol = crate::platform::registered_adapter(pool.platform)
-                .ok_or_else(|| anyhow::anyhow!("账号平台适配器尚未启用"))?
-                .account_probe();
-            let url = protocol.request_url(&pool.base_url, model.as_deref())?;
+            let url = if pool.platform == crate::platform::Platform::Claude {
+                protocol.request_url(&pool.base_url, model.as_deref())?
+            } else {
+                protocol
+                    .request_url_for_account(account_probe_view(&pool), model.as_deref())
+                    .map_err(|_| anyhow::anyhow!("账号测试 URL 无效"))?
+            };
             let request = if let Some(model) = model.as_deref() {
                 let prompt = req
                     .as_ref()
                     .and_then(|req| req.prompt.as_deref())
                     .map(str::trim)
                     .filter(|value| !value.is_empty())
-                    .unwrap_or("hi");
+                    .unwrap_or(if pool.platform == crate::platform::Platform::Claude {
+                        "hi"
+                    } else {
+                        "ping"
+                    });
                 let (method, body) = protocol.test_body(model, prompt);
                 client.request(method, url).body(body)
             } else {
@@ -1698,7 +1749,11 @@ impl AdminService {
                             return Ok(AccountTestResponse {
                                 ok: false,
                                 status: Some(status.as_u16()),
-                                message: format!("读取账号测试响应失败: {error}"),
+                                message: account_probe_error_text(
+                                    pool.platform,
+                                    "读取账号测试响应失败",
+                                    &error,
+                                ),
                                 model,
                                 response: None,
                             });
@@ -1718,6 +1773,8 @@ impl AdminService {
                             } else {
                                 "账号模型列表测试通过".to_string()
                             }
+                        } else if pool.platform != crate::platform::Platform::Claude {
+                            format!("账号测试失败: {status}")
                         } else {
                             let suffix = body.chars().take(300).collect::<String>();
                             if suffix.is_empty() {
@@ -1733,7 +1790,11 @@ impl AdminService {
                 Err(err) => AccountTestResponse {
                     ok: false,
                     status: None,
-                    message: err.to_string(),
+                    message: if pool.platform == crate::platform::Platform::Claude {
+                        err.to_string()
+                    } else {
+                        "账号测试请求失败".to_string()
+                    },
                     model,
                     response: None,
                 },
@@ -4835,6 +4896,18 @@ fn account_probe_protocol() -> &'static dyn crate::platform::probe_account::Acco
     crate::platform::adapter(crate::platform::Platform::Claude).account_probe()
 }
 
+fn account_probe_error_text(
+    platform: crate::platform::Platform,
+    action: &str,
+    error: &dyn std::fmt::Display,
+) -> String {
+    if platform == crate::platform::Platform::Claude {
+        format!("{action}: {error}")
+    } else {
+        action.to_string()
+    }
+}
+
 fn account_probe_view(
     pool: &Account,
 ) -> crate::common::contracts::protocol_account::ProtocolAccountView<'_> {
@@ -5012,4 +5085,118 @@ pub(crate) fn display_name_for_model(model: &str) -> String {
         name.push_str(&format!(" ({date})"));
     }
     name
+}
+
+#[cfg(test)]
+mod g4_account_probe_tests {
+    use super::*;
+    use crate::platform::{Platform, adapter};
+    use axum::http::Method;
+
+    fn seed(id: &str) -> ModelCapabilityItem {
+        ModelCapabilityItem {
+            platform: Platform::Gemini,
+            listed: true,
+            model: id.into(),
+            display_name: id.into(),
+            description: None,
+            max_input_tokens: None,
+            max_output_tokens: None,
+            supports_prompt_caching: None,
+            supported_input_types: Vec::new(),
+            source: Some("synthetic-test-only".into()),
+        }
+    }
+
+    #[test]
+    fn gemini_test_model_prefers_explicit_then_account_then_true_seed_input() {
+        let protocol = adapter(Platform::Gemini).account_probe();
+        let supported = vec!["models/Account-Model".into()];
+        let seeds = vec![seed("seed-model")];
+        assert_eq!(
+            protocol.test_model(Some("models/EXPLICIT"), &supported, &seeds),
+            Ok(Some("explicit".into()))
+        );
+        assert_eq!(
+            protocol.test_model(None, &supported, &seeds),
+            Ok(Some("account-model".into()))
+        );
+        assert_eq!(
+            protocol.test_model(None, &[], &seeds),
+            Ok(Some("seed-model".into()))
+        );
+        assert!(protocol.test_model(None, &[], &[]).is_err());
+        assert!(protocol.test_model(None, &["foo*".into()], &seeds).is_err());
+        assert_eq!(
+            adapter(Platform::Claude)
+                .account_probe()
+                .test_model(None, &supported, &seeds),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn account_aware_probe_urls_use_selected_query_auth_and_gemini_post_body() {
+        let protocol = adapter(Platform::Gemini).account_probe();
+        let mut probe = probe_account(
+            None,
+            "https://example.invalid/g/v1beta?key=stale-secret".into(),
+            "selected-secret".into(),
+            AccountAuthType::QueryKey,
+        );
+        probe.platform = Platform::Gemini;
+        let models = protocol
+            .request_url_for_account(account_probe_view(&probe), None)
+            .unwrap();
+        assert_eq!(models.path(), "/g/v1beta/models");
+        let keys = models
+            .query_pairs()
+            .filter(|(key, _)| key == "key")
+            .map(|(_, value)| value.into_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(keys, vec!["selected-secret"]);
+        let model = protocol
+            .test_model(None, &["models/test-model".into()], &[])
+            .unwrap()
+            .unwrap();
+        let url = protocol
+            .request_url_for_account(account_probe_view(&probe), Some(&model))
+            .unwrap();
+        assert_eq!(url.path(), "/g/v1beta/models/test-model:generateContent");
+        let (method, body) = protocol.test_body(&model, "ping");
+        assert_eq!(method, Method::POST);
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["contents"][0]["parts"][0]["text"], "ping");
+        assert_eq!(body["generationConfig"]["maxOutputTokens"], 8);
+    }
+
+    #[test]
+    fn probe_error_text_never_formats_gemini_transport_detail() {
+        struct Explodes;
+        impl std::fmt::Display for Explodes {
+            fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                panic!("Gemini error must not be formatted")
+            }
+        }
+        assert_eq!(
+            account_probe_error_text(Platform::Gemini, "账号测试请求失败", &Explodes),
+            "账号测试请求失败"
+        );
+        let detail = "request failed https://example.invalid?key=synthetic-secret";
+        assert_eq!(
+            account_probe_error_text(Platform::Claude, "读取账号测试响应失败", &detail),
+            format!("读取账号测试响应失败: {detail}")
+        );
+    }
+
+    #[test]
+    fn discovered_models_are_normalized_by_platform_before_saving_suggestions() {
+        let protocol = adapter(Platform::Gemini).account_probe();
+        let body = r#"{"models":[{"name":"models/Foo","supportedGenerationMethods":["generateContent"]},{"name":"models/foo","supportedGenerationMethods":["generateContent"]},{"name":"models/embed","supportedGenerationMethods":["embedContent"]}]}"#;
+        let models = crate::models::support::normalize_supported_models_for_platform(
+            Platform::Gemini,
+            protocol.parse_discovered(body),
+        );
+        assert_eq!(models, vec!["foo"]);
+    }
 }
