@@ -19577,6 +19577,9 @@ fn screening_model_access_restriction_stops_at_first_signal_and_preserves_indepe
                         if !session { assert_eq!(incident["data"]["sessionIdentityStatus"],"missing_explicit_session"); }
                         let credential = incident["credentialId"].as_u64().unwrap();
                         assert_eq!(manager.export_credentials().iter().filter(|c|c.disabled).count(),usize::from(disable));
+                        // Drain queued account changes before asserting durable state.
+                        let flushed = worker.shutdown(Duration::from_secs(10)).await;
+                        assert!(flushed.flushed && !flushed.timed_out && !flushed.task_failed, "risk mutation flush: {flushed:?}");
                         tokio::time::timeout(Duration::from_secs(5),async {
                             loop {
                                 let credentials = store.load_credentials().await.unwrap();
@@ -19593,7 +19596,6 @@ fn screening_model_access_restriction_stops_at_first_signal_and_preserves_indepe
                             assert_eq!(app.oneshot(next).await.unwrap().status(),StatusCode::FORBIDDEN);
                             assert_eq!(upstream.hits(),1,"persisted hold must stop follow-up requests");
                         }
-                        assert!(!worker.shutdown(Duration::from_secs(5)).await.timed_out);
                     }
                 }
             }
