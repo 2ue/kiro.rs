@@ -4,7 +4,7 @@ Last reviewed: 2026-11-28 Asia/Shanghai
 
 ## 当前追加
 
-- Implemented / focused-validated：[独立于账号库存的价格目录](topics/account-independent-pricing.md)，价格同步脱离本地能力目录，覆盖外部文本模型并保留手工覆盖；Rust15+4、check/fmt、UI构建及浏览器通过，未发布。
+- Released：[独立于账号库存的价格目录](topics/account-independent-pricing.md)，v0.0.280 / forced-v0.0.291 / claude-v1.0.22完整CI及双架构镜像发布通过；main并行v0.0.281保留修复并接管latest，见[发布证据](../../../../feature/evidence/account-independent-pricing-20261204/release.md)。
 
 - Implemented / release in progress：[同账号模型目录对比诊断](topics/model-access-diagnostics.md)，吸收社区来源对照、完整分页与失败保留成功目录；不自动改变账号状态或生产推理路由。
 
