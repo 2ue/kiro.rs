@@ -90,10 +90,6 @@ function addModelKeyAliases(model: string, target: Set<string>) {
   const normalized = model.trim().toLowerCase()
   if (!normalized) return
   target.add(normalized)
-  const slashIndex = normalized.lastIndexOf('/')
-  if (slashIndex >= 0 && slashIndex + 1 < normalized.length) {
-    target.add(normalized.slice(slashIndex + 1))
-  }
   for (const value of Array.from(target)) {
     const dotVersion = value.match(/^(claude-(?:opus|sonnet|haiku)-\d+)-(\d+)(-.+)?$/)
     if (dotVersion) {
@@ -113,7 +109,7 @@ function modelKeyAliases(model: string): string[] {
 }
 
 function pricingIndex(items: ModelPriceItem[]): Map<string, ModelPriceItem> {
-  const map = new Map<string, ModelPriceItem>()
+  const map = new Map<string, ModelPriceItem>(items.map((item) => [item.model.trim().toLowerCase(), item]))
   for (const item of items) {
     for (const alias of modelKeyAliases(item.model)) {
       if (!map.has(alias)) map.set(alias, item)
@@ -429,9 +425,15 @@ export function ModelsPage() {
   const [editTarget, setEditTarget] = useState<ModelCapabilityItem | null>(null)
   const [addOpen, setAddOpen] = useState(false)
   const [syncOpen, setSyncOpen] = useState(false)
+  const [priceSearch, setPriceSearch] = useState('')
+  const [priceLimit, setPriceLimit] = useState(100)
 
   const models = capabilities.data?.models ?? []
   const priceIndex = useMemo(() => pricingIndex(pricing.data?.models ?? []), [pricing.data?.models])
+  const filteredPrices = useMemo(() => {
+    const query = priceSearch.trim().toLowerCase()
+    return (pricing.data?.models ?? []).filter((item) => item.model.toLowerCase().includes(query))
+  }, [pricing.data?.models, priceSearch])
 
   const handleDelete = async (item: ModelCapabilityItem) => {
     const ok = await confirm({
@@ -458,7 +460,7 @@ export function ModelsPage() {
     <PageContainer>
       <PageHeader
         title="模型能力"
-        subtitle="查看同步来的模型列表、手动维护能力参数；价格会用于用量页的成本估算和明细分析"
+        subtitle="维护模型能力与独立价格目录；价格用于本地和外部池的成本统计，无需导入本地账号"
         actions={
           <div className="flex items-center gap-2">
             <Button
@@ -533,15 +535,30 @@ export function ModelsPage() {
       {/* 模型能力清单 */}
       <SectionCard
         title="模型价格目录"
-        description={pricing.data?.sourceUrl || '同步后展示当前可用于计费和成本估算的模型价格'}
+        description="独立同步文本模型价格，不受本地账号及能力目录限制；按实际计费型号匹配，未知型号标记为未定价"
         noPadding
       >
+        <div className="space-y-2 border-b p-4">
+          <div className="relative">
+            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Input
+              className="pl-9"
+              aria-label="搜索模型价格"
+              placeholder="搜索模型 ID 或供应商前缀"
+              value={priceSearch}
+              onChange={(event) => { setPriceSearch(event.target.value); setPriceLimit(100) }}
+            />
+          </div>
+          {pricing.data?.sourceUrl && <p className="break-all text-xs text-muted-foreground">来源：{pricing.data.sourceUrl}</p>}
+        </div>
         {pricing.isLoading ? (
           <LoadingState text="加载价格目录..." className="py-8" />
         ) : pricing.error ? (
           <ErrorState message={extractErrorMessage(pricing.error)} />
         ) : !pricing.data?.models.length ? (
           <EmptyState title="暂无价格数据" description="点击「同步价格」获取模型价格目录" />
+        ) : !filteredPrices.length ? (
+          <EmptyState title="没有匹配的价格" description="尝试其它型号或供应商前缀" />
         ) : (
           <div className="scrollbar-thin overflow-x-auto">
             <Table className="min-w-[960px]">
@@ -557,7 +574,7 @@ export function ModelsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {pricing.data.models.map((item) => (
+                {filteredPrices.slice(0, priceLimit).map((item) => (
                   <TableRow key={item.model}>
                     <TableCell className="font-mono text-xs max-w-[260px]">
                       <div className="truncate" title={item.model}>{item.model}</div>
@@ -574,6 +591,10 @@ export function ModelsPage() {
                 ))}
               </TableBody>
             </Table>
+            <div className="flex items-center justify-between gap-3 border-t p-3">
+              <span className="text-xs text-muted-foreground">显示 {formatNumber(Math.min(priceLimit, filteredPrices.length))} / {formatNumber(filteredPrices.length)} 条价格</span>
+              {priceLimit < filteredPrices.length && <Button variant="outline" size="sm" onClick={() => setPriceLimit((limit) => limit + 100)}>加载更多</Button>}
+            </div>
           </div>
         )}
       </SectionCard>
