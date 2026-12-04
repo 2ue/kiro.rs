@@ -20971,7 +20971,6 @@ async fn run_thinking_policy_defaults_http_matrix() {
                         record.error_metadata.as_ref().unwrap()["thinkingPolicy"]["budgetTokens"],
                         budget
                     );
-
                 }
             } else {
                 assert_eq!(upstream.hits(), 0);
