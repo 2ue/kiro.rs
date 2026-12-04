@@ -43,6 +43,8 @@
 
 ## In Progress
 
+- [三分支模型目录治理分析](topics/model-catalog-governance.md)：2026-12-04 已核对 main / forced / claude 命名、等级目录、账号限制、展示与价格；公开官方表可无账号获取。分析落档，整体改造尚未实现，forced 全局映射扩展独立验证中。
+
 - [弹窗、抽屉与二次确认层级](topics/modal-layer-ordering.md)：共用层叠容器已实现，UI 构建、91 项前端测试与嵌套弹窗命中验证通过；准备 main、claude-main、forced-main 三条发布线。
 
 - [上游缓存 TTL 与下游 usage 展示分离](topics/upstream-cache-ttl-and-downstream-usage.md)：外部池请求显式固定5m，展示仍按路由选择；main实施后合并forced-main，claude-main独立移植。
