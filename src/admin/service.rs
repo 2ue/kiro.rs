@@ -6191,7 +6191,13 @@ impl AdminService {
 
     /// 获取模型价格同步状态。
     pub fn get_model_pricing(&self) -> PricingStatus {
-        self.pricing_catalog.status()
+        self.pricing_catalog.status_for_models(
+            self.model_capabilities
+                .status()
+                .models
+                .into_iter()
+                .map(|item| item.model),
+        )
     }
 
     /// 手动同步模型价格。失败不影响调度，只体现在返回状态的 last_error。
