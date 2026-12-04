@@ -2891,6 +2891,13 @@ impl StreamContext {
 
     fn process_kiro_event_unfiltered(&mut self, event: &Event) -> Vec<SseEvent> {
         self.record_upstream_event(event);
+        if let Some(metadata) = event.refusal_metadata() {
+            self.upstream_model_access_restricted |= metadata.model_access_restricted();
+            if let Some(refusal) = metadata.content_filter_refusal() {
+                self.state_manager.set_stop_reason(REFUSAL_STOP_REASON);
+                self.upstream_content_filter_refusal.get_or_insert(refusal);
+            }
+        }
         match event {
             Event::AssistantResponse(resp) => {
                 self.record_upstream_message_status(resp.message_status.as_deref());
@@ -3120,6 +3127,9 @@ impl StreamContext {
     }
 
     fn public_stream_error_message(&self, error_type: &str, raw_message: String) -> String {
+        if let Some(risk) = super::risk_error::RiskError::from_detail(&raw_message) {
+            return risk.message;
+        }
         if let Some(message) = envelope::kiro_official_upstream_message(&raw_message) {
             return if let Some(error_id) = self.stream_error_id.as_deref() {
                 envelope::public_message_with_error_id(&message, error_id)
@@ -4638,6 +4648,10 @@ impl StreamContext {
             // 都是 input 不完整的调用。发送 content_block_stop 会让 Claude Code 以残缺/空 input
             // 执行工具；保持打开时 CLI 丢弃该块并把本轮视为失败。
             events.extend(self.state_manager.close_open_non_tool_use_blocks());
+            if let Some(risk) = super::risk_error::RiskError::from_detail(&raw_message) {
+                events.push(SseEvent::new("error",serde_json::json!({"type":"error","error":{"type":"permission_error","message":risk.message,"code":risk.code,"source":risk.source,"tags":risk.tags},"request_id":self.stream_error_id})));
+                return events;
+            }
             let message = self.public_stream_error_message(&error_type, raw_message);
             // Claude Code 只会自动重发流里 `type` 为 overloaded_error 的错误（流内的 api_error
             // 会直接停下这一轮，见 claude-code 的 shouldRetry）。上游瞬态失败（读流、解码、

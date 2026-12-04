@@ -246,6 +246,28 @@ function usageRecordAccountContext(record: UsageRecord): string {
   return identity !== '-' ? ` · 账号 ${identity}` : ''
 }
 
+function UsageMetadataDetails({ record }: { record: UsageRecord }) {
+  if (record.errorMetadata == null) return null
+  const metadata = record.errorMetadata
+  const billing: Record<string, unknown> = {}
+  const diagnostic: Record<string, unknown> = {}
+  if (typeof metadata === 'object' && !Array.isArray(metadata)) {
+    for (const [key, value] of Object.entries(metadata)) {
+      (['deliveryBilling', 'reportedUsage', 'usageProjection', 'riskFee', 'handlingFeeAssessment'].includes(key) ? billing : diagnostic)[key] = value
+    }
+  } else {
+    diagnostic.metadata = metadata
+  }
+  const hasFailure = Boolean(record.errorType || record.errorMessage || record.errorDetail || record.rawUpstreamError)
+  const risk = diagnostic.riskError as { tags?: unknown; source?: string } | undefined
+  const tags = Array.isArray(risk?.tags) ? risk.tags.filter((tag): tag is string => typeof tag === 'string') : []
+  return <>
+    {tags.length > 0 && <div><SectionTitle>错误与拦截标签</SectionTitle><div className="flex flex-wrap gap-2">{tags.map(tag => <Badge key={tag} tone={risk?.source === 'local' ? 'warning' : 'error'}>{tag}</Badge>)}</div></div>}
+    {Object.keys(billing).length > 0 && <div><SectionTitle>计量与计费详情</SectionTitle><pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/30 p-3 text-xs">{formatJsonBlock(billing)}</pre></div>}
+    {Object.keys(diagnostic).length > 0 && <div><SectionTitle>{hasFailure ? '错误与拦截详情' : '请求诊断元数据'}</SectionTitle><pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted/30 p-3 text-xs">{formatJsonBlock(diagnostic)}</pre></div>}
+  </>
+}
+
 function buildErrorDiagnostics(record: UsageRecord): ErrorDiagnosticItem[] {
   const items: ErrorDiagnosticItem[] = []
   const seen = new Set<string>()
@@ -416,24 +438,17 @@ export function UsageDetailModal({
           </div>
         </div>
 
-        {(errorDiagnostics.length > 0 || record.errorMetadata != null) && (
+        {errorDiagnostics.length > 0 && (
           <div>
-            <SectionTitle>上游 / 处理错误</SectionTitle>
+            <SectionTitle>上游 / 处理错误与拦截</SectionTitle>
             <div className="space-y-2">
               {errorDiagnostics.map((item, index) => (
                 <ErrorDiagnosticBlock key={`${item.label}-${index}`} item={item} />
               ))}
-              {record.errorMetadata != null && (
-                <div className="rounded-lg border border-border bg-muted/30 px-3 py-2">
-                  <div className="text-xs font-medium text-muted-foreground">错误元数据</div>
-                  <pre className="mt-1 max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-5">
-                    {formatJsonBlock(record.errorMetadata)}
-                  </pre>
-                </div>
-              )}
             </div>
           </div>
         )}
+        <UsageMetadataDetails record={record} />
 
         {/* 用量口径 */}
         <div>
@@ -717,14 +732,7 @@ export function UsageDetailModal({
           </pre>
         </div>
 
-        {record.errorMetadata != null && (
-          <div>
-            <SectionTitle>错误元数据{accountContext}</SectionTitle>
-            <pre className="max-h-72 overflow-auto rounded-lg bg-muted/30 p-3 text-xs whitespace-pre-wrap break-words">
-              {formatJsonBlock(record.errorMetadata)}
-            </pre>
-          </div>
-        )}
+
 
         {/* 请求内容诊断 */}
         {Boolean(record.payloadBreakdown || record.payloadGuardReport) && (

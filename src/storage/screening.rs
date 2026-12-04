@@ -126,9 +126,17 @@ pub(crate) async fn release(pool: &PgPool, id: &str, note: &str) -> anyhow::Resu
 }
 
 pub(crate) async fn tag_selected_model(pool: &PgPool, id: u64) -> anyhow::Result<bool> {
+    tag_upstream_risk(pool, id, "上游selected-model拒答").await
+}
+
+pub(crate) async fn tag_upstream_risk(pool: &PgPool, id: u64, tag: &str) -> anyhow::Result<bool> {
+    anyhow::ensure!(
+        matches!(tag, "上游selected-model拒答" | "上游模型访问受限"),
+        "未知风控标签"
+    );
     // Older rows can contain JSON null, which SQL COALESCE does not replace.
-    let result=sqlx::query("UPDATE credentials SET data=jsonb_set(data::jsonb,'{tags}',(CASE WHEN jsonb_typeof(data::jsonb->'tags')='array' THEN data::jsonb->'tags' ELSE '[]'::jsonb END)||to_jsonb('上游selected-model拒答'::text)),revision=revision+1,updated_at=now() WHERE id=$1 AND deleted_at IS NULL AND NOT (CASE WHEN jsonb_typeof(data::jsonb->'tags')='array' THEN data::jsonb->'tags' ELSE '[]'::jsonb END)?'上游selected-model拒答' AND jsonb_array_length(CASE WHEN jsonb_typeof(data::jsonb->'tags')='array' THEN data::jsonb->'tags' ELSE '[]'::jsonb END)<32")
-        .bind(id as i64).execute(pool).await?;
+    let result=sqlx::query("UPDATE credentials SET data=jsonb_set(data::jsonb,'{tags}',(CASE WHEN jsonb_typeof(data::jsonb->'tags')='array' THEN data::jsonb->'tags' ELSE '[]'::jsonb END)||to_jsonb($2::text)),revision=revision+1,updated_at=now() WHERE id=$1 AND deleted_at IS NULL AND NOT (CASE WHEN jsonb_typeof(data::jsonb->'tags')='array' THEN data::jsonb->'tags' ELSE '[]'::jsonb END)?$2 AND jsonb_array_length(CASE WHEN jsonb_typeof(data::jsonb->'tags')='array' THEN data::jsonb->'tags' ELSE '[]'::jsonb END)<32")
+        .bind(id as i64).bind(tag).execute(pool).await?;
     Ok(result.rows_affected() > 0)
 }
 

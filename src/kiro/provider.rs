@@ -11892,6 +11892,7 @@ impl KiroProvider {
             CredentialRiskControlReason::AccountSuspended => "account_suspended",
             CredentialRiskControlReason::AccountLocked => "account_locked",
             CredentialRiskControlReason::SelectedModelRefusal => "selected_model_refusal",
+            CredentialRiskControlReason::ModelAccessRestricted => "model_access_restricted",
         }
     }
 
