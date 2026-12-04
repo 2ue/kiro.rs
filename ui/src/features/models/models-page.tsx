@@ -578,6 +578,7 @@ export function ModelsPage() {
         <div className="space-y-2 border-b p-4">
           <div className="flex gap-2"><Button size="xs" variant={priceView === 'official' ? 'default' : 'outline'} onClick={() => { setPriceView('official'); setPriceLimit(100) }}>Kiro 官方支持</Button><Button size="xs" variant={priceView === 'all' ? 'default' : 'outline'} onClick={() => { setPriceView('all'); setPriceLimit(100) }}>完整价格库</Button></div>
           {priceView === 'official' && <p className="text-xs text-muted-foreground">官方目录快照：{officialCatalog.fetchedOn} · <a href={officialCatalog.sourceUrl} target="_blank" rel="noreferrer" className="underline">来源</a>。积分倍率与美元 Token 单价独立；缺少单价显示未定价。{officialCatalog.creditRateNotice}</p>}
+          {priceView === 'official' && pricing.error && <p role="status" className="text-xs text-amber-600">价格加载失败：{extractErrorMessage(pricing.error)}。官方目录仍可查看，单价以最近成功数据为准。</p>}
           <div className="relative">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
@@ -590,9 +591,9 @@ export function ModelsPage() {
           </div>
           {pricing.data?.sourceUrl && <p className="break-all text-xs text-muted-foreground">来源：{pricing.data.sourceUrl}</p>}
         </div>
-        {pricing.isLoading ? (
+        {priceView === 'all' && pricing.isLoading ? (
           <LoadingState text="加载价格目录..." className="py-8" />
-        ) : pricing.error ? (
+        ) : priceView === 'all' && pricing.error ? (
           <ErrorState message={extractErrorMessage(pricing.error)} />
         ) : priceView === 'all' && !pricing.data?.models.length ? (
           <EmptyState title="暂无价格数据" description="点击「同步价格」获取模型价格目录" />

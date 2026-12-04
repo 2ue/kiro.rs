@@ -1,3 +1,5 @@
+import officialCatalog from '@/data/kiro-official-models.json'
+import { officialCreditRateLabel } from '@/lib/official-model-rates'
 import { parseSubscriptionModelImport } from '@/lib/subscription-model-import'
 import { canonicalModelId } from '@/lib/model-identity'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -98,9 +100,15 @@ export function SubscriptionModelListsSection() {
                         {item.models.map((model) => {
                           const id = canonicalModelId(model)
                           const metadata = item.metadata?.[id] || item.metadata?.[model]
-                          return <div key={id} className="grid grid-cols-[minmax(12rem,1fr)_5rem_5rem] gap-3 font-mono text-[11px]">
+                          const official = officialCatalog.models.find((entry) => entry.model === id)
+                          const configuredRate = metadata?.rateMultiplier
+                          const useOfficialRate = official && (configuredRate == null || Number(configuredRate) === Number.parseFloat(official.creditRate))
+                          const rate = useOfficialRate
+                            ? officialCreditRateLabel(official.creditRate, 'creditRateBands' in official ? official.creditRateBands : undefined)
+                            : configuredRate != null ? `${configuredRate}x` : '—'
+                          return <div key={id} className="grid grid-cols-[minmax(12rem,1fr)_minmax(5rem,12rem)_5rem] gap-3 font-mono text-[11px]">
                             <span>{id}</span>
-                            <span className="text-right tabular-nums" title="官方积分消耗倍率">{metadata?.rateMultiplier != null ? `${metadata.rateMultiplier}x` : '—'}</span>
+                            <span className="text-right tabular-nums" title="官方积分消耗倍率">{rate}</span>
                             <span className="text-right tabular-nums" title="上下文窗口">{metadata?.maxInputTokens ? `${Math.round(metadata.maxInputTokens / 1000)}K` : '—'}</span>
                           </div>
                         })}

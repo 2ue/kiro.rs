@@ -74,3 +74,5 @@ claude-main 独立源码对应 `src/account/model_pipeline.rs`、`src/account/re
 2026-12-04 本机终端安全明确禁止 `/private/tmp/kiro-empty-billing-final-candidate` 启动，真实号池筛选在 73 条有上游结果后中断。其后 162 条连接错误已改记“未检查/服务受阻”。后续正常产物归入项目 `tmp/validation/`，不移动、改名或重启被拦截程序来规避禁止；恢复执行需终端安全允许。源码审计与不依赖该程序的验证继续进行。
 
 本轮已运行现有前端模型筛选、账号卡片和外部池列表相关回归 `24 passed / 0 failed`。这只证明当前 UI 基线，不能替代上方尚未实施的模型统一矩阵。完整账号覆盖进度与源文件哈希见[筛选进度](../../../../../feature/evidence/model-catalog-audit-20261204/full-free-screening-progress.json)。
+
+2026-12-05更新：后续正常源码构建与既有19023实例已完成根文件235/235账号检查，不再有162条待检查。210条social鉴权拒绝、10条IdC刷新400、15条API Key有50积分；15条正余额账号生成测试全部上游403。新证据取代旧筛选进度中的待检查状态，见[全量复查](../../../../../feature/evidence/model-identity-governance-20261204/full-free-screening-20261205.json)。这未满足KI02/KI03的真实成功断言，完整发布门与最终forced候选验证仍继续。

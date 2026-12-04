@@ -1,5 +1,9 @@
 # Roadmap
 
+## In Progress
+
+- [三分支模型目录治理与身份统一](topics/model-catalog-governance.md)：main及forced实现接入，claude独立移植；官方分段倍率已补，指定账号测试wire与旧冷却键兼容已修。根目录235条账号全量检查完成，15条正余额API Key生成仍全部上游403，不能记为成功映射。发布子代理正在独立数据库执行完整门，最终forced候选验证和三分支发布待完成。验证见[实施证据](../../../../feature/evidence/model-identity-governance-20261204/README.md)。
+
 ## Done
 
 - [额度恢复展示修正](topics/credential-classification.md#额度恢复展示修正2026-12-04)：2026-12-04 main 完成有效新额度快照清除当前耗尽标识，保留原禁用与调度；Rust 管理模块 170 项、前端 110 项及生产构建通过，子代理已发布 main `v0.0.283`；完整 CI 与双架构镜像发布成功，GHCR latest 一致，未部署生产。
