@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-04",
+  "date": "2026-12-05",
   "base": "e2a6f898",
   "branch": "feat/model-identity-governance",
   "rustDirectedRuns": [
@@ -20,7 +20,7 @@
     "redis": "query matcher regression; live service integration still pending"
   },
   "frontend": {
-    "tests": 115,
+    "tests": 116,
     "failed": 0,
     "productionBuild": "passed",
     "mockBrowser": {
@@ -40,18 +40,16 @@
       "viewport": "browser minimum actual width 500; no document overflow; 390 not proven"
     }
   },
-  "realUpstream": "not passed; prior forced requests all upstream 403; 162 source credentials remain unchecked",
+  "realUpstream": "235/235 checked: 210 social upstream auth rejection, 10 IdC refresh400, 15 API Key positive balance50 but all 15 real Haiku calls403; additional DeepSeek/MiniMax/Qwen/Sonnet calls403. No successful generation.",
   "release": "not published",
   "remaining": [
     "complete release gates and independent DB retry",
-    "final forced compile after remote sync",
     "real successful upstream calls for mapping",
-    "162 credentials still require checks",
     "full claude storage and release gates"
   ],
   "branches": {
     "main": "cb3a6880",
-    "forced": "main canonical and wire changes plus remote upstream risk changes merged; final compile pending",
+    "forced": "22833e43 fmt/check bin+tests passed after main and remote risk integration; complete release gate pending",
     "claude": "26631343 independently ported; directed 2+36+12+6 and UI179 passed"
   },
   "wireAndCooldownFollowup": {
@@ -62,5 +60,6 @@
     "failures": 0
   },
   "officialCreditBands": "Haiku 5.5 / GPT / Grok official footnotes included; UI helper6 passed and build passed",
-  "testInstance": "19023 is currently owned by a separate active thinking-defaults validation session; not replaced"
+  "testInstance": "19023 is currently owned by a separate active thinking-defaults validation session; not replaced",
+  "freeScreeningEvidence": "full-free-screening-20261205.json"
 }
