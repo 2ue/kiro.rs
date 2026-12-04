@@ -1,3 +1,4 @@
+import { officialCreditRateLabel } from '../src/lib/official-model-rates.ts'
 import { parseSubscriptionModelImport } from '../src/lib/subscription-model-import.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
@@ -57,4 +58,10 @@ test('订阅批量粘贴解析 TSV 和 JSON，倍率及窗口不混入型号', (
   assert.deepEqual(json.models, ['claude-opus-4-5', 'deepseek-3.2'])
   assert.equal(parseSubscriptionModelImport('minimax-m2.5\tbroken\t0').errors.length, 2)
   assert.equal(parseSubscriptionModelImport('[invalid]').errors.length, 1)
+})
+
+test('官方分段倍率保留边界和最大窗口，与美元 Token 价格分离', () => {
+  assert.equal(officialCreditRateLabel('0.06x*', [{ throughInputTokens: 100000, multiplier: '0.06' }, { throughInputTokens: null, multiplier: '0.3' }]), '≤100K: 0.06x / >100K: 0.3x')
+  assert.equal(officialCreditRateLabel('2.7x*', [{ throughInputTokens: 200000, multiplier: '2.7' }, { throughInputTokens: 500000, multiplier: '5.4' }]), '≤200K: 2.7x / >200K–500K: 5.4x')
+  assert.equal(officialCreditRateLabel('0.25x'), '0.25x')
 })
