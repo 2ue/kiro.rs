@@ -22,6 +22,18 @@ pub(super) struct SummaryContext {
     /// 外显模型的显示名与标准 ID，用于改写摘要里的自述。
     pub(super) display_name: String,
     pub(super) display_id: String,
+    pub(super) request_budget: Arc<InferenceAttemptBudget>,
+}
+
+impl SummaryContext {
+    fn propagate_policy_stop(&self, budget: &InferenceAttemptBudget) {
+        if budget.policy_stopped() {
+            if let Some(risk) = budget.risk_error() {
+                self.request_budget.set_risk_error(risk.clone());
+            }
+            self.request_budget.stop_for_policy();
+        }
+    }
 }
 
 /// 按顺序滚动摘要各段文字记录：每一段都在上一份记录的基础上更新。
@@ -104,6 +116,12 @@ async fn summarize_once(
         context.runtime_config.auxiliary_upstream_max_attempts,
     ));
     budget.set_dispatch_route(&context.endpoint);
+    if context.request_budget.policy_stopped() {
+        return None;
+    }
+    if let Some(protection) = context.request_budget.protection() {
+        budget.set_protection(protection.clone());
+    }
     budget.set_dispatch_deadline_after(std::time::Duration::from_secs(30));
     let request_id = envelope::request_id();
     let api_response = match call_api_maybe_fail_fast(
@@ -114,12 +132,13 @@ async fn summarize_once(
         None,
         capacity_weight_units_for_local_request(context.provider.as_ref(), prepared.input_tokens),
         Some(model.as_str()),
-        budget,
+        budget.clone(),
     )
     .await
     {
         Ok(response) => response,
         Err(error) => {
+            context.propagate_policy_stop(&budget);
             tracing::warn!(%error, "forced model mapping summary call failed");
             return None;
         }
@@ -142,11 +161,19 @@ async fn summarize_once(
             .kiro_upstream_stream_max_duration_secs
             .min(crate::model::config::KIRO_UPSTREAM_STREAM_MAX_DURATION_MAX_SECS),
         || completion.touch(),
+        Some(NonStreamProtection {
+            budget: &budget,
+            request_id: &request_id,
+            completion: &completion,
+            credential_label: None,
+            usage: None,
+        }),
     )
     .await
     {
         Ok(body) => body,
         Err(error) => {
+            context.propagate_policy_stop(&budget);
             completion.release();
             tracing::warn!(%error, "forced model mapping summary response could not be read");
             return None;
@@ -155,10 +182,32 @@ async fn summarize_once(
     if crate::diagnostics::capture::is_active() {
         capture_complete_upstream_body(&request_id, None, &body);
     }
-    let events = match inspect_complete_upstream_body(content_type.as_deref(), body)
-        .map_err(|error| error.internal_detail)
-        .and_then(|body| decode_complete_eventstream(&body))
-    {
+    let body = match inspect_complete_upstream_body(content_type.as_deref(), body) {
+        Ok(body) => body,
+        Err(error) => {
+            if let Some(raw) = &error.raw_error_body {
+                let event = Event::Exception {
+                    exception_type: "json_error".into(),
+                    message: raw.clone(),
+                };
+                if let Some(metadata) = budget.refusal_metadata(&event) {
+                    let protection = NonStreamProtection {
+                        budget: &budget,
+                        request_id: &request_id,
+                        completion: &completion,
+                        credential_label: None,
+                        usage: None,
+                    };
+                    protection.inspect(&metadata).await;
+                    context.propagate_policy_stop(&budget);
+                }
+            }
+            completion.release();
+            tracing::warn!(detail = %error.internal_detail, "forced model mapping summary returned a JSON error");
+            return None;
+        }
+    };
+    let events = match decode_complete_eventstream(&body) {
         Ok(events) => events,
         Err(detail) => {
             completion.release();
@@ -172,6 +221,25 @@ async fn summarize_once(
     let mut text = String::new();
     let mut refusal = None;
     for event in events {
+        if let Some(metadata) = budget.refusal_metadata(&event) {
+            let protection = NonStreamProtection {
+                budget: &budget,
+                request_id: &request_id,
+                completion: &completion,
+                credential_label: None,
+                usage: None,
+            };
+            if protection.inspect(&metadata).await {
+                context.propagate_policy_stop(&budget);
+                completion.release();
+                return None;
+            }
+            completion.report_refusal(
+                &request_id,
+                serde_json::json!(metadata),
+                metadata.model_access_restricted(),
+            );
+        }
         match event {
             Event::AssistantResponse(response) => text.push_str(&response.content),
             Event::Metadata(metadata) => {
@@ -330,12 +398,16 @@ pub(super) async fn on_demand_compaction_response(
     instructions: Option<String>,
 ) -> Response {
     let tokens = forced_summary::message_tokens(&payload.messages);
+    let request_budget = context.request_budget.clone();
     let chunks = forced_summary::transcript_chunks(&payload.messages, &tokens);
     let summary = if chunks.is_empty() {
         None
     } else {
         summarize_with(context, None, chunks, instructions).await
     };
+    if request_budget.policy_stopped() {
+        return request_budget.policy_error_response(&envelope::request_id());
+    }
     let (content, stop_reason) = match summary {
         Some(summary) => {
             let signature = super::super::signature::synthetic_thinking_signature(&summary);

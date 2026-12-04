@@ -853,10 +853,31 @@ async fn call_model(
             .kiro_upstream_stream_max_duration_secs
             .min(crate::model::config::KIRO_UPSTREAM_STREAM_MAX_DURATION_MAX_SECS),
         || completion.touch(),
+        Some(NonStreamProtection {
+            budget: &ctx.inference_attempt_budget,
+            request_id: &ctx.request_id,
+            completion: &completion,
+            credential_label: None,
+            usage: None,
+        }),
     )
     .await
     {
         Ok(body) => body,
+        Err(NonStreamBodyError::PolicyBlocked) => {
+            completion.release();
+            return Err(CallFailure {
+                response: envelope::error_response_with_id(
+                    StatusCode::FORBIDDEN,
+                    "permission_error",
+                    "Request stopped by the configured upstream refusal protection policy.",
+                    &ctx.request_id,
+                ),
+                error_type: "permission_error",
+                internal_reason: "upstream_refusal_policy_blocked",
+                attribution: accounting.attribution(&ctx.provider),
+            });
+        }
         Err(error) => {
             completion.release();
             return Err(processing_failure(error.to_string()));

@@ -1,0 +1,331 @@
+//! Session holds use an authenticated key and an explicit UUID only. A cache
+//! fingerprint, IP, user agent or random upstream conversation ID is not a chat.
+use bytes::Bytes;
+use http::HeaderMap;
+use serde::Deserialize;
+use serde_json::{Value, json, value::RawValue};
+use sha2::{Digest, Sha256};
+use sqlx::PgPool;
+use std::sync::Arc;
+
+use crate::kiro::model::events::MetadataEvent;
+use crate::model::request_screening::SessionProtectionConfig;
+use crate::storage::screening::{self, NewIncident};
+
+pub(crate) const SESSION_HEADER: &str = "x-kiro-session-id";
+const STORE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+fn canonical_uuid(value: &str) -> Option<String> {
+    let uuid = uuid::Uuid::parse_str(value.trim()).ok()?;
+    (!uuid.is_nil()).then(|| uuid.hyphenated().to_string())
+}
+
+pub(crate) fn metadata_session_id(metadata: &Value) -> Option<String> {
+    if let Some(session) = metadata
+        .get("session_id")
+        .and_then(Value::as_str)
+        .and_then(canonical_uuid)
+    {
+        return Some(session);
+    }
+    let user = metadata.get("user_id").and_then(Value::as_str)?;
+    if let Ok(value) = serde_json::from_str::<Value>(user)
+        && let Some(id) = value
+            .get("session_id")
+            .and_then(Value::as_str)
+            .and_then(canonical_uuid)
+    {
+        return Some(id);
+    }
+    let (_, suffix) = user.split_once("session_")?;
+    suffix.get(..36).and_then(canonical_uuid)
+}
+
+pub(crate) fn explicit_session_id(
+    headers: &HeaderMap,
+    body: &[u8],
+) -> Result<Option<String>, &'static str> {
+    #[derive(Deserialize)]
+    struct Identity<'a> {
+        #[serde(borrow)]
+        metadata: Option<&'a RawValue>,
+    }
+    let metadata = serde_json::from_slice::<Identity<'_>>(body)
+        .ok()
+        .and_then(|v| v.metadata)
+        .and_then(|v| serde_json::from_str::<Value>(v.get()).ok())
+        .and_then(|v| metadata_session_id(&v));
+    let mut values = headers.get_all(SESSION_HEADER).iter();
+    let header = values
+        .next()
+        .map(|v| v.to_str().ok().and_then(canonical_uuid));
+    if values.next().is_some() || matches!(header, Some(None)) {
+        return Err("Invalid or repeated x-kiro-session-id; supply one nonzero UUID.");
+    }
+    let header = header.flatten();
+    if header.is_some() && metadata.is_some() && header != metadata {
+        return Err("Session header and metadata disagree.");
+    }
+    Ok(header.or(metadata))
+}
+
+/// Preserve only explicit session identity when translating OpenAI protocols.
+pub(crate) fn translated_metadata(request: &serde_json::Map<String, Value>) -> Option<Value> {
+    let session = request.get("metadata").and_then(metadata_session_id)?;
+    Some(json!({"user_id":json!({"session_id":session}).to_string()}))
+}
+
+pub(crate) struct ProtectionContext {
+    pub config: SessionProtectionConfig,
+    pool: PgPool,
+    pub session_id: Option<String>,
+    key_id: Option<String>,
+    raw_body: Bytes,
+    body_hash: String,
+    rules_hash: String,
+    endpoint: String,
+    ingress_id: Option<String>,
+    user_agent: Option<String>,
+    forwarded_address: Option<String>,
+    created_ms: i64,
+    key_name: Option<String>,
+    reports: tokio::sync::Mutex<std::collections::HashSet<String>>,
+}
+
+impl std::fmt::Debug for ProtectionContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProtectionContext")
+            .field("session_id", &self.session_id)
+            .field("key_id", &self.key_id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl ProtectionContext {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        pool: PgPool,
+        config: SessionProtectionConfig,
+        headers: &HeaderMap,
+        body: Bytes,
+        endpoint: String,
+        key_id: Option<String>,
+        key_name: Option<String>,
+        ingress_id: Option<String>,
+        rules: &Value,
+    ) -> Result<Arc<Self>, &'static str> {
+        let bounded_header = |name| {
+            headers
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.chars().take(1024).collect::<String>())
+        };
+        Ok(Arc::new(Self {
+            session_id: explicit_session_id(headers, &body)?,
+            config,
+            pool,
+            key_id,
+            key_name,
+            body_hash: hex::encode(Sha256::digest(&body)),
+            rules_hash: hex::encode(Sha256::digest(rules.to_string().as_bytes())),
+            raw_body: body,
+            endpoint,
+            ingress_id,
+            user_agent: bounded_header("user-agent"),
+            forwarded_address: bounded_header("x-forwarded-for")
+                .or_else(|| bounded_header("x-real-ip")),
+            created_ms: chrono::Utc::now().timestamp_millis(),
+            reports: tokio::sync::Mutex::new(Default::default()),
+        }))
+    }
+
+    pub(crate) async fn existing_block(&self) -> anyhow::Result<Option<String>> {
+        if !self.config.enabled {
+            return Ok(None);
+        }
+        let (Some(key), Some(session)) = (&self.key_id, &self.session_id) else {
+            return Ok(None);
+        };
+        tokio::time::timeout(STORE_TIMEOUT, screening::blocked(&self.pool, key, session)).await?
+    }
+
+    pub(crate) async fn record(
+        &self,
+        request: &str,
+        credential: Option<u64>,
+        source: &str,
+        mut data: Value,
+        hold: bool,
+    ) -> anyhow::Result<String> {
+        let fingerprint = hex::encode(Sha256::digest(
+            format!("{request}/{credential:?}/{source}").as_bytes(),
+        ));
+        let id = format!("inc_{:013}_{}", self.created_ms, &fingerprint[..32]);
+        let mut reports = self.reports.lock().await;
+        if reports.contains(&id) {
+            return Ok(id);
+        }
+        data["bodySha256"] = json!(self.body_hash);
+        data["rulesSha256"] = json!(self.rules_hash);
+        data["endpoint"] = json!(self.endpoint);
+        data["ingressId"] = json!(self.ingress_id);
+        data["requestKeyName"] = json!(self.key_name);
+        data["userAgent"] = json!(self.user_agent);
+        data["forwardedAddress"] = json!(self.forwarded_address);
+        data["addressSource"] = json!("untrusted_forwarded_header_not_peer_ip");
+        data["sessionIdentityStatus"] = json!(if self.session_id.is_none() {
+            "missing_explicit_session"
+        } else if self.key_id.is_none() {
+            "missing_authenticated_key"
+        } else {
+            "explicit_scoped_uuid"
+        });
+        data["sessionBlockRequested"] = json!(hold);
+        data["sessionBlockApplied"] =
+            json!(hold && self.session_id.is_some() && self.key_id.is_some());
+        data["reviewStatus"] = json!("pending_human_and_ai");
+        let item = NewIncident {
+            id: id.clone(),
+            request_id: request.to_string(),
+            request_key_id: self.key_id.clone(),
+            conversation_id: self.session_id.clone(),
+            credential_id: credential,
+            source: source.to_string(),
+            data,
+            raw_body: String::from_utf8_lossy(&self.raw_body).into_owned(),
+        };
+        tokio::time::timeout(STORE_TIMEOUT, screening::record(&self.pool, item, hold)).await??;
+        reports.insert(id.clone());
+        Ok(id)
+    }
+
+    pub(crate) fn handling_fee_assessment(&self, metadata: &MetadataEvent) -> Option<Value> {
+        if !self.config.handling_fee.enabled {
+            return None;
+        }
+        let amount = self
+            .config
+            .handling_fee
+            .amount_units()
+            .ok()
+            .filter(|amount| *amount > 0)?;
+        let markers = metadata.matching_error_markers(&self.config.upstream_error_markers);
+        if markers.is_empty() {
+            return None;
+        }
+        Some(
+            json!({"version":1,"amountUnits":amount,"scale":8,"currency":"USD","matchedMarkers":markers,"reasonCode":super::risk_error::RiskError::from_metadata(metadata).code,"settlement":"receiving_gateway_required","rawTokenUsageUnchanged":true}),
+        )
+    }
+
+    pub(crate) async fn upstream(
+        &self,
+        request: &str,
+        credential: u64,
+        label: Option<String>,
+        metadata: &MetadataEvent,
+    ) -> anyhow::Result<String> {
+        let hold = self.config.enabled
+            && (metadata.session_block_signal(
+                self.config.block_content_filtered_session,
+                self.config.block_cyber_session,
+                self.config.block_model_access_restricted_session,
+            ) || (self.config.block_matched_error_session
+                && !metadata.matched_error_markers.is_empty()));
+        let account_tag = metadata.account_protection_tag(
+            self.config.enabled && self.config.disable_selected_model_account,
+            self.config.enabled && self.config.disable_model_access_restricted_account,
+        );
+        self.record(request,Some(credential),"upstream_refusal",json!({"upstreamRefusal":metadata,
+            "riskError":super::risk_error::RiskError::from_metadata(metadata).with_policy_stop(hold || account_tag.is_some()),
+            "matchedErrorMarkers":metadata.matched_error_markers,
+            "handlingFee":self.handling_fee_assessment(metadata),
+            "credentialLabel":label,
+            "riskKind":if metadata.model_access_restricted() {"model_access_restricted"} else if metadata.upstream_error.is_some() {"upstream_error_marker"} else {"content_refusal"},
+            "localScreeningMiss":hold && !metadata.model_access_restricted() && metadata.upstream_error.is_none(),
+            "inputViolationProven":false,
+            "origin":if metadata.upstream_error.is_some() {"authoritative_upstream_error"} else {"authoritative_upstream_metadata"},
+            "accountDisableRequested":account_tag.is_some(),
+            "accountTag":account_tag,"policyOptions":self.config}),hold).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn identity_is_explicit_canonical_and_does_not_use_prompt_hashes() {
+        let id = "0B4445E1-F5BE-49E1-87CE-62BBC28AD705";
+        let body =
+            json!({"metadata":{"user_id":json!({"session_id":id}).to_string()},"messages":[]});
+        assert_eq!(
+            explicit_session_id(&HeaderMap::new(), body.to_string().as_bytes()).unwrap(),
+            Some(id.to_ascii_lowercase())
+        );
+        assert_eq!(
+            explicit_session_id(
+                &HeaderMap::new(),
+                br#"{"messages":[{"role":"user","content":"hello"}]}"#
+            )
+            .unwrap(),
+            None
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            SESSION_HEADER,
+            "00000000-0000-0000-0000-000000000000".parse().unwrap(),
+        );
+        assert!(explicit_session_id(&headers, b"{}").is_err());
+        headers.insert(
+            SESSION_HEADER,
+            "11111111-1111-4111-8111-111111111111".parse().unwrap(),
+        );
+        assert!(explicit_session_id(&headers, body.to_string().as_bytes()).is_err());
+        headers.append(
+            SESSION_HEADER,
+            "22222222-2222-4222-8222-222222222222".parse().unwrap(),
+        );
+        assert!(explicit_session_id(&headers, b"{}").is_err());
+    }
+    #[test]
+    fn openai_identity_is_preserved_without_copying_unrelated_metadata() {
+        let r = json!({"metadata":{"session_id":"0b4445e1-f5be-49e1-87ce-62bbc28ad705","private":"not forwarded"}});
+        let m = translated_metadata(r.as_object().unwrap()).unwrap();
+        assert_eq!(
+            metadata_session_id(&m),
+            Some("0b4445e1-f5be-49e1-87ce-62bbc28ad705".into())
+        );
+        assert!(!m.to_string().contains("private"));
+    }
+
+    #[test]
+    fn independent_options_apply_both_actions_to_the_same_refusal() {
+        for bits in 0u8..8 {
+            let selected = bits & 1 != 0;
+            let filtered = bits & 2 != 0;
+            let cyber = bits & 4 != 0;
+            let metadata:MetadataEvent=serde_json::from_value(json!({
+                "stopReason":if filtered{"CONTENT_FILTERED"}else{"END_TURN"},
+                "stopDetails":{"refusal":{"category":if cyber{"CYBER"}else{"OTHER"},
+                    "explanation":if selected{"The selected model cannot continue this conversation. Please select a different model."}else{"Fixture refusal"}}}})).unwrap();
+            for options in 0u8..8 {
+                let disable = options & 1 != 0;
+                let on_filter = options & 2 != 0;
+                let on_cyber = options & 4 != 0;
+                assert_eq!(
+                    disable && metadata.selected_model_cannot_continue(),
+                    disable && selected
+                );
+                assert_eq!(
+                    metadata.session_block_signal(on_filter, on_cyber, false),
+                    (on_filter && filtered) || (on_cyber && cyber)
+                );
+            }
+        }
+        let permission:MetadataEvent=serde_json::from_value(json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"explanation":"Your access to this model is restricted."}}})).unwrap();
+        assert!(permission.model_access_restricted());
+        assert!(permission.session_block_signal(true, false, false));
+        assert!(!permission.session_block_signal(false, true, false));
+        assert!(!permission.selected_model_cannot_continue());
+    }
+}

@@ -25,6 +25,7 @@ mod middleware;
 mod public_pool;
 mod route_scenarios;
 mod router;
+mod screening_handlers;
 mod service;
 pub mod types;
 

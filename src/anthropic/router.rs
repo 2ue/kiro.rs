@@ -302,6 +302,10 @@ pub fn create_router_with_provider(
 
     // 需要认证的内置 /v1 路由。运行策略由运行配置按入口路径解析。
     let v1_routes = Router::new()
+        .route(
+            "/request-billing/{request_id}",
+            get(super::handling_fee::lookup_receipt),
+        )
         .route("/models", get(get_models))
         .route("/models/{model_id}", get(get_model))
         .route(
@@ -338,12 +342,20 @@ pub fn create_router_with_provider(
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn_with_state(
             v1_state.clone(),
+            super::handling_fee::receipt_hint,
+        ))
+        .layer(middleware::from_fn_with_state(
+            v1_state.clone(),
             auth_middleware,
         ))
         .with_state(v1_state);
 
     // 需要认证的内置 /na/v1 路由。运行策略由运行配置按入口路径解析。
     let na_v1_routes = Router::new()
+        .route(
+            "/request-billing/{request_id}",
+            get(super::handling_fee::lookup_receipt),
+        )
         .route("/models", get(get_models))
         .route("/models/{model_id}", get(get_model))
         .route(
@@ -380,12 +392,20 @@ pub fn create_router_with_provider(
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn_with_state(
             na_v1_state.clone(),
+            super::handling_fee::receipt_hint,
+        ))
+        .layer(middleware::from_fn_with_state(
+            na_v1_state.clone(),
             auth_middleware,
         ))
         .with_state(na_v1_state);
 
     // 需要认证的内置 /cc/v1 路由。运行策略由运行配置按入口路径解析。
     let cc_v1_routes = Router::new()
+        .route(
+            "/request-billing/{request_id}",
+            get(super::handling_fee::lookup_receipt),
+        )
         .route("/models", get(get_models))
         .route("/models/{model_id}", get(get_model))
         .route(
@@ -422,12 +442,20 @@ pub fn create_router_with_provider(
         .method_not_allowed_fallback(method_not_allowed)
         .layer(middleware::from_fn_with_state(
             cc_v1_state.clone(),
+            super::handling_fee::receipt_hint,
+        ))
+        .layer(middleware::from_fn_with_state(
+            cc_v1_state.clone(),
             auth_middleware,
         ))
         .with_state(cc_v1_state);
 
     // 需要认证的内置 /ha/v1 路由。运行策略由运行配置按入口路径解析。
     let ha_v1_routes = Router::new()
+        .route(
+            "/request-billing/{request_id}",
+            get(super::handling_fee::lookup_receipt),
+        )
         .route("/models", get(get_models))
         .route("/models/{model_id}", get(get_model))
         .route(
@@ -462,6 +490,10 @@ pub fn create_router_with_provider(
         )
         // Set before the auth layer so method probing still requires a key.
         .method_not_allowed_fallback(method_not_allowed)
+        .layer(middleware::from_fn_with_state(
+            ha_v1_state.clone(),
+            super::handling_fee::receipt_hint,
+        ))
         .layer(middleware::from_fn_with_state(
             ha_v1_state.clone(),
             auth_middleware,

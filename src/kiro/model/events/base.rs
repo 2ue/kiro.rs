@@ -136,6 +136,66 @@ pub enum Event {
 }
 
 impl Event {
+    pub fn refusal_metadata_with_markers(
+        &self,
+        markers: &[String],
+    ) -> Option<std::borrow::Cow<'_, super::MetadataEvent>> {
+        let metadata = match self {
+            Self::Metadata(metadata) => std::borrow::Cow::Borrowed(metadata),
+            Self::Error {
+                error_code,
+                error_message,
+            } => std::borrow::Cow::Owned(super::MetadataEvent {
+                upstream_error: Some(super::additional::MetadataUpstreamError {
+                    event_type: "error".into(),
+                    code: error_code.clone(),
+                    message: error_message.clone(),
+                }),
+                ..Default::default()
+            }),
+            Self::Exception {
+                exception_type,
+                message,
+            } => std::borrow::Cow::Owned(super::MetadataEvent {
+                upstream_error: Some(super::additional::MetadataUpstreamError {
+                    event_type: "exception".into(),
+                    code: exception_type.clone(),
+                    message: message.clone(),
+                }),
+                ..Default::default()
+            }),
+            _ => return None,
+        };
+        let matches = metadata.matching_error_markers(markers);
+        if matches.is_empty() {
+            return self.refusal_metadata();
+        }
+        let mut metadata = metadata.into_owned();
+        metadata.matched_error_markers = matches;
+        Some(std::borrow::Cow::Owned(metadata))
+    }
+
+    /// Only authoritative upstream metadata/error events can create a protection signal.
+    pub fn refusal_metadata(&self) -> Option<std::borrow::Cow<'_, super::MetadataEvent>> {
+        use std::borrow::Cow;
+        match self {
+            Self::Metadata(metadata) if metadata.content_filter_refusal().is_some() => {
+                Some(Cow::Borrowed(metadata))
+            }
+            Self::Error {
+                error_code,
+                error_message,
+            } => super::MetadataEvent::from_upstream_error("error", error_code, error_message)
+                .map(Cow::Owned),
+            Self::Exception {
+                exception_type,
+                message,
+            } => super::MetadataEvent::from_upstream_error("exception", exception_type, message)
+                .map(Cow::Owned),
+            _ => None,
+        }
+    }
+
     /// 从帧解析事件
     pub fn from_frame(frame: Frame) -> ParseResult<Self> {
         let message_type = frame.message_type().unwrap_or("event");

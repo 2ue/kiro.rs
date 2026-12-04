@@ -1721,6 +1721,7 @@ fn external_response_body_read_error(
 
 fn inference_attempt_rejection_reason(rejection: InferenceAttemptRejection) -> &'static str {
     match rejection {
+        InferenceAttemptRejection::PolicyBlocked => "request_screening_blocked",
         InferenceAttemptRejection::Exhausted => "inference_attempt_limit",
         InferenceAttemptRejection::ReservedForFallback => "inference_attempt_reserved_for_fallback",
         InferenceAttemptRejection::DownstreamCommitted => "downstream_committed",
@@ -6770,7 +6771,9 @@ impl ExternalPoolManager {
             }
             if route.inference_attempt_budget.available_attempts(0) == 0 {
                 let snapshot = route.inference_attempt_budget.snapshot();
-                attempt_rejection = Some(if snapshot.downstream_committed {
+                attempt_rejection = Some(if route.inference_attempt_budget.policy_stopped() {
+                    InferenceAttemptRejection::PolicyBlocked
+                } else if snapshot.downstream_committed {
                     InferenceAttemptRejection::DownstreamCommitted
                 } else {
                     InferenceAttemptRejection::Exhausted
