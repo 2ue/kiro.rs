@@ -91,10 +91,6 @@ function addModelKeyAliases(model: string, target: Set<string>) {
   const normalized = model.trim().toLowerCase()
   if (!normalized) return
   target.add(normalized)
-  const slashIndex = normalized.lastIndexOf('/')
-  if (slashIndex >= 0 && slashIndex + 1 < normalized.length) {
-    target.add(normalized.slice(slashIndex + 1))
-  }
   for (const value of Array.from(target)) {
     const dotVersion = value.match(/^(claude-(?:opus|sonnet|haiku)-\d+)-(\d+)(-.+)?$/)
     if (dotVersion) {
@@ -114,7 +110,7 @@ function modelKeyAliases(model: string): string[] {
 }
 
 function pricingIndex(items: ModelPriceItem[]): Map<string, ModelPriceItem> {
-  const map = new Map<string, ModelPriceItem>()
+  const map = new Map<string, ModelPriceItem>(items.map((item) => [item.model.trim().toLowerCase(), item]))
   for (const item of items) {
     for (const alias of modelKeyAliases(item.model)) {
       if (!map.has(alias)) map.set(alias, item)
