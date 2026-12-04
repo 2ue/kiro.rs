@@ -1,3 +1,4 @@
+import type { Platform } from "@/types/routes"
 import { api } from '@/api/http'
 import type {
 AccountEventSummaryResponse,
@@ -39,8 +40,8 @@ export async function getUsageRecordsPage(query: UsageRecordsPageQuery): Promise
   return data
 }
 
-export async function getUsageSummary(): Promise<UsageSummary> {
-  const { data } = await api.get<UsageSummary>('/usage-summary')
+export async function getUsageSummary(platform?: Platform): Promise<UsageSummary> {
+  const { data } = await api.get<UsageSummary>('/usage-summary', { params: { platform } })
   return data
 }
 
@@ -49,14 +50,15 @@ export async function getUsageWriterStats(): Promise<UsageRecorderStats> {
   return data
 }
 
-export async function getUsageDashboard(timezone = 'Asia/Shanghai'): Promise<UsageDashboardResponse> {
+export async function getUsageDashboard(timezone = 'Asia/Shanghai', platform?: Platform): Promise<UsageDashboardResponse> {
   const { data } = await api.get<UsageDashboardResponse>('/usage-dashboard', {
-    params: { timezone },
+    params: { timezone, platform },
   })
   return data
 }
 
 export async function getUsageOverview(params: {
+  platform?: Platform
   timezone?: string
   range?: string
   from?: string
@@ -75,6 +77,7 @@ export async function getUsageOverview(params: {
 }
 
 type UsageOverviewQuery = {
+  platform?: Platform
   timezone?: string
   range?: string
   from?: string
@@ -112,51 +115,55 @@ export async function getUsageOverviewRankings(params: UsageOverviewQuery = {}):
   return data
 }
 
-export async function getUsageDashboardWindows(timezone = 'Asia/Shanghai'): Promise<UsageDashboardWindowsResponse> {
+export async function getUsageDashboardWindows(timezone = 'Asia/Shanghai', platform?: Platform): Promise<UsageDashboardWindowsResponse> {
   const { data } = await api.get<UsageDashboardWindowsResponse>('/usage-dashboard/windows', {
-    params: { timezone },
+    params: { timezone, platform },
   })
   return data
 }
 
-export async function getUsageDashboardSeries(timezone = 'Asia/Shanghai'): Promise<UsageDashboardSeriesResponse> {
+export async function getUsageDashboardSeries(timezone = 'Asia/Shanghai', platform?: Platform): Promise<UsageDashboardSeriesResponse> {
   const { data } = await api.get<UsageDashboardSeriesResponse>('/usage-dashboard/series', {
-    params: { timezone },
+    params: { timezone, platform },
   })
   return data
 }
 
 export async function getUsageDashboardTop(
   timezone = 'Asia/Shanghai',
-  windowKey = 'lifetime'
+  windowKey = 'lifetime',
+  platform?: Platform
 ): Promise<UsageDashboardTopResponse> {
   const { data } = await api.get<UsageDashboardTopResponse>('/usage-dashboard/top', {
-    params: { timezone, windowKey },
+    params: { timezone, windowKey, platform },
   })
   return data
 }
 
 export async function getUsageDashboardBreakdown(
   timezone = 'Asia/Shanghai',
-  windowKey = 'today'
+  windowKey = 'today',
+  platform?: Platform
 ): Promise<UsageDashboardBreakdownResponse> {
   const { data } = await api.get<UsageDashboardBreakdownResponse>('/usage-dashboard/breakdown', {
-    params: { timezone, windowKey },
+    params: { timezone, windowKey, platform },
   })
   return data
 }
 
 export async function getUsageDashboardAccountBilling(
   timezone = 'Asia/Shanghai',
-  windowKey = 'today'
+  windowKey = 'today',
+  platform?: Platform
 ): Promise<UsageDashboardAccountBillingResponse> {
   const { data } = await api.get<UsageDashboardAccountBillingResponse>('/usage-dashboard/account-billing', {
-    params: { timezone, windowKey },
+    params: { timezone, windowKey, platform },
   })
   return data
 }
 
 export type UsageAccountLatencyQuery = {
+  platform?: Platform
   timezone?: string
   range?: string
   from?: string
@@ -173,6 +180,7 @@ export async function getUsageAccountLatency(params: UsageAccountLatencyQuery = 
 }
 
 export type UsageRouteLatencyQuery = {
+  platform?: Platform
   timezone?: string
   range?: string
   from?: string
@@ -231,9 +239,9 @@ export async function getAuditLogsPage(query: AdminAuditLogPageQuery): Promise<A
   return data
 }
 
-export async function getAccountEventSummary(hours: number, accountSource?: string): Promise<AccountEventSummaryResponse> {
+export async function getAccountEventSummary(hours: number, accountSource?: string, platform?: Platform): Promise<AccountEventSummaryResponse> {
   const { data } = await api.get<AccountEventSummaryResponse>('/audit-logs/account-summary', {
-    params: { hours, accountSource: accountSource || undefined },
+    params: { hours, accountSource: accountSource || undefined, platform },
   })
   return data
 }
@@ -241,7 +249,7 @@ export async function getAccountEventSummary(hours: number, accountSource?: stri
 /** 按 `[since, until)` 窗口统计账号异动；给了 since 时后端忽略 hours。 */
 export async function getAccountEventWindowSummary(query: AccountEventWindowSummaryQuery): Promise<AccountEventSummaryResponse> {
   const { data } = await api.get<AccountEventSummaryResponse>('/audit-logs/account-summary', {
-    params: { since: query.since, until: query.until, accountId: query.accountId || undefined },
+    params: { since: query.since, until: query.until, accountId: query.accountId || undefined, platform: query.platform },
   })
   return data
 }

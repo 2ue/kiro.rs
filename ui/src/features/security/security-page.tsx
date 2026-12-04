@@ -1,3 +1,4 @@
+import { clientAccessExamples } from "./client-access"
 import { useAccessKeys, useRequestKeyUsageLimits } from '@/hooks/use-security'
 import { createRequestApiKey,deleteRequestApiKey,resetRequestKeyUsage,updateAdminApiKey,updateRequestApiKey } from '@/api/security'
 import {
@@ -658,6 +659,7 @@ export function SecurityPage() {
       />
     )
 
+  const accessExamples = clientAccessExamples(window.location.origin)
   const adminKeyValue = showAdminKey ? keys?.adminApiKey : keys?.maskedAdminApiKey
 
   return (
@@ -769,11 +771,20 @@ export function SecurityPage() {
       <SectionCard title="客户端接入说明" description="如何配置客户端使用本代理">
         <div className="space-y-3 text-sm text-muted-foreground">
           <p>将客户端的 API Base URL 设置为本代理地址，API Key 设置为上方任意一个「请求调用 Key」。</p>
-          <p>例如在 Claude Code 中：</p>
-          <pre className="rounded-lg bg-muted px-3 py-2 text-xs font-mono overflow-x-auto">
-{`ANTHROPIC_API_KEY=<请求 Key>
-ANTHROPIC_BASE_URL=http://<代理地址>/`}
-          </pre>
+          <div className="grid gap-4 lg:grid-cols-2">
+            <section className="space-y-2 rounded-lg border p-3">
+              <div className="font-semibold text-foreground">Claude</div>
+              <p className="break-words text-xs">{accessExamples.claude.auth}</p>
+              <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs">{accessExamples.claude.env}</pre>
+              <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs">{accessExamples.claude.curl}</pre>
+            </section>
+            <section className="space-y-2 rounded-lg border p-3">
+              <div className="font-semibold text-foreground">Gemini</div>
+              <p className="break-words text-xs">{accessExamples.gemini.auth}</p>
+              <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs">{accessExamples.gemini.curl}</pre>
+              <p className="text-xs">生成内容使用 /cc/v1beta/models/&lt;真实模型 ID&gt;:generateContent；流式使用 :streamGenerateContent?alt=sse。其他路由前缀以路由页启用的平台入口为准。</p>
+            </section>
+          </div>
           <p>每个请求 Key 可独立分发给不同客户端，删除后对应客户端立即无法访问。</p>
         </div>
       </SectionCard>

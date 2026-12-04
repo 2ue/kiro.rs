@@ -1,4 +1,5 @@
-import { Link } from 'react-router-dom'
+import { withNavigationPlatform } from '@/lib/platform-navigation'
+import { Link, useLocation } from 'react-router-dom'
 import { Badge, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui'
 import { routeEditorPath, sortRoutes } from '@/features/routes/route-utils'
 import type { InjectionCatalogEntry, PromptInjectionConfig } from '@/types/api'
@@ -23,6 +24,7 @@ export function InjectionRouteMatrix({
   config: Pick<PromptInjectionConfig, 'defaults' | 'texts'>
   strict: boolean
 }) {
+  const { search } = useLocation()
   const rows = routeInjectionMatrix(sortRoutes(routes), catalog, config, strict)
   return (
     <div className="overflow-hidden rounded-xl border bg-card">
@@ -45,7 +47,7 @@ export function InjectionRouteMatrix({
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Link
                     className="font-mono font-medium text-primary underline-offset-2 hover:underline"
-                    to={routeEditorPath(row.id, 'injection')}
+                    to={withNavigationPlatform(routeEditorPath(row.id, 'injection'), search)}
                     title={`编辑 ${row.prefix} 的提示词注入`}
                   >
                     {row.prefix}

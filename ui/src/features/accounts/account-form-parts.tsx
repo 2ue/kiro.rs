@@ -26,31 +26,32 @@ export function FormSection({ title, description, actions, children, className }
 }
 
 /** 批量修改里的一个字段：勾上左侧框才修改。 */
-export function BatchField({ id, label, description, enabled, onEnabledChange, children }: {
+export function BatchField({ id, label, description, enabled, onEnabledChange, disabled = false, children }: {
   id: string
   label: string
   description?: ReactNode
   enabled: boolean
+  disabled?: boolean
   onEnabledChange: (enabled: boolean) => void
   children: ReactNode
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <label htmlFor={id} className="flex cursor-pointer items-center gap-2 text-sm font-medium">
-        <Checkbox id={id} checked={enabled} onCheckedChange={(v) => onEnabledChange(v === true)} aria-label={`修改${label}`} />
+        <Checkbox id={id} disabled={disabled} checked={enabled} onCheckedChange={(v) => onEnabledChange(v === true)} aria-label={`修改${label}`} />
         {label}
       </label>
-      <div className={cn(!enabled && 'pointer-events-none opacity-50')}>{children}</div>
+      <div className={cn((!enabled || disabled) && 'pointer-events-none opacity-50')}>{children}</div>
       {description && <p className="text-[0.7rem] leading-4 text-muted-foreground">{description}</p>}
     </div>
   )
 }
 
 /** 分区标题上的勾选框：勾上整个分区才生效。 */
-export function SectionToggle({ id, checked, onChange, children }: { id: string; checked: boolean; onChange: (checked: boolean) => void; children: ReactNode }) {
+export function SectionToggle({ id, checked, onChange, disabled = false, children }: { id: string; checked: boolean; onChange: (checked: boolean) => void; disabled?: boolean; children: ReactNode }) {
   return (
     <label htmlFor={id} className="flex cursor-pointer items-center gap-2">
-      <Checkbox id={id} checked={checked} onCheckedChange={(v) => onChange(v === true)} />
+      <Checkbox id={id} disabled={disabled} checked={checked} onCheckedChange={(v) => onChange(v === true)} />
       {children}
     </label>
   )

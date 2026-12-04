@@ -1,8 +1,9 @@
+import { navigationSearch } from '@/lib/platform-navigation'
 import { LoadingState } from '@/components/patterns'
 import { AppShell } from '@/layouts/app-shell'
 import { CONSOLE_BASE_PATH } from '@/types/ui'
 import * as React from 'react'
-import { createBrowserRouter,Navigate,RouterProvider } from 'react-router-dom'
+import { createBrowserRouter,Navigate,RouterProvider,useLocation } from 'react-router-dom'
 import { AuthGate,useAuth } from './auth-gate'
 
 // 路由级懒加载:每个页面单独成 chunk,首屏只加载当前页
@@ -50,6 +51,11 @@ function Lazy({ children }: { children: React.ReactNode }) {
   )
 }
 
+function PlatformOverviewRedirect() {
+  const { search } = useLocation()
+  return <Navigate to={{ pathname: '/overview', search: navigationSearch(search) }} replace />
+}
+
 const router = createBrowserRouter(
   [
     {
@@ -60,7 +66,7 @@ const router = createBrowserRouter(
         </AuthGate>
       ),
       children: [
-        { index: true, element: <Navigate to="overview" replace /> },
+        { index: true, element: <PlatformOverviewRedirect /> },
         // 总览
         { path: 'overview', element: <Lazy><OverviewPage /></Lazy> },
         // 资源域
@@ -79,7 +85,7 @@ const router = createBrowserRouter(
         { path: 'models', element: <Lazy><ModelsPage /></Lazy> },
         { path: 'security', element: <Lazy><SecurityPage /></Lazy> },
 
-        { path: '*', element: <Navigate to="overview" replace /> },
+        { path: '*', element: <PlatformOverviewRedirect /> },
       ],
     },
   ],

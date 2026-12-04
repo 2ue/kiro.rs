@@ -1,3 +1,4 @@
+import type { Platform } from "@/types/routes"
 export interface TestModelOption {
   id: string
   label: string
@@ -96,8 +97,20 @@ export function toAccountTestModelName(model: string): string | null {
 
 export function buildAccountTestModelOptions(
   catalogModels?: TestModelCatalogItem[],
-  supportedModels?: string[]
+  supportedModels?: string[],
+  platform: Platform = 'claude',
 ): TestModelOption[] {
+  if (platform === 'gemini') {
+    const seen = new Set<string>()
+    const items: TestModelCatalogItem[] = supportedModels?.length ? supportedModels.map(model => ({model})) : (catalogModels ?? [])
+    return items.flatMap(item => {
+      const model = item.model.trim().toLowerCase().replace(/^models\//, '')
+      if (!model || model.includes('/') || model.startsWith('claude-') || seen.has(model)) return []
+      seen.add(model)
+      return [{id:model,label:'displayName' in item && item.displayName ? String(item.displayName) : model}]
+    })
+  }
+
   const seen = new Set<string>()
   const options: TestModelOption[] = []
   const push = (id: string | null) => {
@@ -118,7 +131,8 @@ export function buildAccountTestModelOptions(
   return options
 }
 
-export function defaultAccountTestModelForOptions(options: TestModelOption[]) {
+export function defaultAccountTestModelForOptions(options: TestModelOption[], platform: Platform = 'claude') {
+  if (platform === 'gemini') return options[0]?.id ?? ''
   return (
     options.find((option) => option.id === DEFAULT_ACCOUNT_TEST_MODEL)?.id ||
     options[0]?.id ||

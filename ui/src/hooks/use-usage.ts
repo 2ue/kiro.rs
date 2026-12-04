@@ -1,3 +1,4 @@
+import type { Platform } from "@/types/routes"
 import { cancelUsageCleanup,clearUsageRecords,getAccountEventSummary,getAccountEventWindowSummary,getAuditLogsPage,getUsageAccountLatency,getUsageCleanupStatus,getUsageDashboard,getUsageDashboardAccountBilling,getUsageDashboardAccountRisk,getUsageDashboardBreakdown,getUsageDashboardSeries,getUsageDashboardTop,getUsageDashboardWindows,getUsageOverview,getUsageOverviewRankings,getUsageOverviewSeries,getUsageOverviewSummary,getUsageRecords,getUsageRecordsPage,getUsageRouteLatency,getUsageSummary,getUsageWriterStats,previewUsageCleanup,resumeUsageCleanup,startUsageCleanup } from '@/api/usage-dashboard'
 import type { UsageAccountLatencyQuery, UsageRouteLatencyQuery } from '@/api/usage-dashboard'
 import type { AccountEventWindowSummaryQuery,AdminAuditLogPageQuery,UsageAccountRiskQuery,UsageCleanupRequest,UsageCleanupStatusResponse,UsageRecordsPageQuery,UsageRecordsQuery } from '@/types/api'
@@ -20,15 +21,16 @@ export function useUsageRecordsPage(query: UsageRecordsPageQuery, refetchInterva
     queryKey: ['usage-records-page', query],
     queryFn: () => getUsageRecordsPage(query),
     refetchInterval,
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) => JSON.stringify(previousQuery?.queryKey[1]) === JSON.stringify(query) ? previousData : undefined,
   })
 }
 
-export function useUsageSummary(refetchInterval: RefetchInterval = false) {
+export function useUsageSummary(refetchInterval: RefetchInterval = false, platform?: Platform, enabled = true) {
   return useQuery({
-    queryKey: ['usage-summary'],
-    queryFn: getUsageSummary,
+    queryKey: ['usage-summary', platform ?? 'all'],
+    queryFn: () => getUsageSummary(platform),
     refetchInterval,
+    enabled,
   })
 }
 
@@ -40,16 +42,17 @@ export function useUsageWriterStats(refetchInterval: RefetchInterval = false) {
   })
 }
 
-export function useUsageDashboard(timezone = 'Asia/Shanghai', refetchInterval: RefetchInterval = false) {
+export function useUsageDashboard(timezone = 'Asia/Shanghai', refetchInterval: RefetchInterval = false, platform?: Platform) {
   return useQuery({
-    queryKey: ['usage-dashboard', timezone],
-    queryFn: () => getUsageDashboard(timezone),
+    queryKey: ['usage-dashboard', timezone, platform ?? 'all'],
+    queryFn: () => getUsageDashboard(timezone, platform),
     refetchInterval,
   })
 }
 
 export function useUsageOverview(
   params: {
+    platform?: Platform
     timezone?: string
     range?: string
     from?: string
@@ -65,11 +68,12 @@ export function useUsageOverview(
     queryFn: () => getUsageOverview(params),
     refetchInterval,
     enabled,
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) => JSON.stringify(previousQuery?.queryKey[1]) === JSON.stringify(params) ? previousData : undefined,
   })
 }
 
 type UsageOverviewQuery = {
+  platform?: Platform
   timezone?: string
   range?: string
   from?: string
@@ -88,7 +92,7 @@ export function useUsageOverviewSummary(
     queryFn: () => getUsageOverviewSummary(params),
     refetchInterval,
     enabled,
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) => JSON.stringify(previousQuery?.queryKey[1]) === JSON.stringify(params) ? previousData : undefined,
   })
 }
 
@@ -102,7 +106,7 @@ export function useUsageOverviewSeries(
     queryFn: () => getUsageOverviewSeries(params),
     refetchInterval,
     enabled,
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) => JSON.stringify(previousQuery?.queryKey[1]) === JSON.stringify(params) ? previousData : undefined,
   })
 }
 
@@ -116,14 +120,14 @@ export function useUsageOverviewRankings(
     queryFn: () => getUsageOverviewRankings(params),
     refetchInterval,
     enabled,
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) => JSON.stringify(previousQuery?.queryKey[1]) === JSON.stringify(params) ? previousData : undefined,
   })
 }
 
-export function useUsageDashboardWindows(timezone = 'Asia/Shanghai', refetchInterval: RefetchInterval = false) {
+export function useUsageDashboardWindows(timezone = 'Asia/Shanghai', refetchInterval: RefetchInterval = false, platform?: Platform) {
   return useQuery({
-    queryKey: ['usage-dashboard-windows', timezone],
-    queryFn: () => getUsageDashboardWindows(timezone),
+    queryKey: ['usage-dashboard-windows', timezone, platform ?? 'all'],
+    queryFn: () => getUsageDashboardWindows(timezone, platform),
     refetchInterval,
   })
 }
@@ -131,11 +135,12 @@ export function useUsageDashboardWindows(timezone = 'Asia/Shanghai', refetchInte
 export function useUsageDashboardSeries(
   timezone = 'Asia/Shanghai',
   refetchInterval: RefetchInterval = false,
-  enabled = true
+  enabled = true,
+  platform?: Platform
 ) {
   return useQuery({
-    queryKey: ['usage-dashboard-series', timezone],
-    queryFn: () => getUsageDashboardSeries(timezone),
+    queryKey: ['usage-dashboard-series', timezone, platform ?? 'all'],
+    queryFn: () => getUsageDashboardSeries(timezone, platform),
     refetchInterval,
     enabled,
   })
@@ -145,11 +150,12 @@ export function useUsageDashboardTop(
   timezone = 'Asia/Shanghai',
   windowKey = 'lifetime',
   refetchInterval: RefetchInterval = false,
-  enabled = true
+  enabled = true,
+  platform?: Platform
 ) {
   return useQuery({
-    queryKey: ['usage-dashboard-top', timezone, windowKey],
-    queryFn: () => getUsageDashboardTop(timezone, windowKey),
+    queryKey: ['usage-dashboard-top', timezone, windowKey, platform ?? 'all'],
+    queryFn: () => getUsageDashboardTop(timezone, windowKey, platform),
     refetchInterval,
     enabled,
   })
@@ -159,11 +165,12 @@ export function useUsageDashboardBreakdown(
   timezone = 'Asia/Shanghai',
   windowKey = 'today',
   refetchInterval: RefetchInterval = false,
-  enabled = true
+  enabled = true,
+  platform?: Platform
 ) {
   return useQuery({
-    queryKey: ['usage-dashboard-breakdown', timezone, windowKey],
-    queryFn: () => getUsageDashboardBreakdown(timezone, windowKey),
+    queryKey: ['usage-dashboard-breakdown', timezone, windowKey, platform ?? 'all'],
+    queryFn: () => getUsageDashboardBreakdown(timezone, windowKey, platform),
     refetchInterval,
     enabled,
   })
@@ -173,11 +180,12 @@ export function useUsageDashboardAccountBilling(
   timezone = 'Asia/Shanghai',
   windowKey = 'today',
   refetchInterval: RefetchInterval = false,
-  enabled = true
+  enabled = true,
+  platform?: Platform
 ) {
   return useQuery({
-    queryKey: ['usage-dashboard-account-billing', timezone, windowKey],
-    queryFn: () => getUsageDashboardAccountBilling(timezone, windowKey),
+    queryKey: ['usage-dashboard-account-billing', timezone, windowKey, platform ?? 'all'],
+    queryFn: () => getUsageDashboardAccountBilling(timezone, windowKey, platform),
     refetchInterval,
     enabled,
   })
@@ -195,7 +203,7 @@ export function useUsageAccountLatency(
     refetchInterval: atLeastInterval(refetchInterval),
     staleTime: HEAVY_QUERY_MIN_INTERVAL_MS,
     enabled,
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) => JSON.stringify(previousQuery?.queryKey[1]) === JSON.stringify(params) ? previousData : undefined,
   })
 }
 
@@ -211,7 +219,7 @@ export function useUsageRouteLatency(
     refetchInterval: atLeastInterval(refetchInterval),
     staleTime: HEAVY_QUERY_MIN_INTERVAL_MS,
     enabled,
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) => JSON.stringify(previousQuery?.queryKey[1]) === JSON.stringify(params) ? previousData : undefined,
   })
 }
 
@@ -330,16 +338,16 @@ export function useAuditLogsPage(query: AdminAuditLogPageQuery, refetchInterval:
     queryKey: ['audit-logs-page', query],
     queryFn: () => getAuditLogsPage(query),
     refetchInterval,
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) => JSON.stringify(previousQuery?.queryKey[1]) === JSON.stringify(query) ? previousData : undefined,
   })
 }
 
-export function useAccountEventSummary(hours: number, accountSource?: string) {
+export function useAccountEventSummary(hours: number, accountSource?: string, platform?: Platform) {
   return useQuery({
-    queryKey: ['account-event-summary', hours, accountSource ?? ''],
-    queryFn: () => getAccountEventSummary(hours, accountSource),
+    queryKey: ['account-event-summary', hours, accountSource ?? '', platform ?? 'all'],
+    queryFn: () => getAccountEventSummary(hours, accountSource, platform),
     refetchInterval: 30000,
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) => previousQuery?.queryKey[3] === (platform ?? 'all') ? previousData : undefined,
   })
 }
 
@@ -349,7 +357,7 @@ export function useAccountEventWindowSummary(query: AccountEventWindowSummaryQue
     queryKey: ['account-event-window-summary', query],
     queryFn: () => getAccountEventWindowSummary(query),
     enabled,
-    placeholderData: (previousData) => previousData,
+    placeholderData: (previousData, previousQuery) => JSON.stringify(previousQuery?.queryKey[1]) === JSON.stringify(query) ? previousData : undefined,
   })
 }
 

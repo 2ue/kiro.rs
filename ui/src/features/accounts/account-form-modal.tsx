@@ -1,3 +1,4 @@
+import { withNavigationPlatform } from "@/lib/platform-navigation";
 import { getRouteScenarioOptions } from "@/api/route-scenarios";
 import { Callout, Field, FieldGrid, ModalShell, useConfirm } from "@/components/patterns";
 import { TagsField } from "@/components/patterns/tags-field";
@@ -16,15 +17,15 @@ import { RouteSelector } from "@/features/route-scenarios/route-selector";
 import { SupportedModelTagsEditor } from "@/features/shared/supported-model-tags";
 import { useRuntimeConfig } from "@/hooks/use-runtime-config";
 import {
-  ACCOUNT_AUTH_TYPE_OPTIONS,
-  ACCOUNT_HEADER_PROFILE_OPTIONS,
+  PLATFORM_OPTIONS,
+  accountAuthTypeOptions,
+  accountHeaderProfileOptions,
   ACCOUNT_STREAM_RESPONSE_OPTIONS,
   ACCOUNT_TLS_PROFILE_OPTIONS,
   ACCOUNT_WIRE_PROFILE_OPTIONS,
   AUTO_DISABLE_POLICY_OPTIONS,
   MODEL_MAPPING_MODE_OPTIONS,
   RULE_MODE_OPTIONS,
-  STREAM_RETRY_MODE_OPTIONS,
   USAGE_PROJECTION_MODE_OPTIONS,
   type EnumOption,
 } from "@/lib/enum-labels";
@@ -37,6 +38,10 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import {
   ACCOUNT_OVERRIDE_FIELDS,
+  accountModelMappingExample,
+  accountStreamRetryOptions,
+  streamRetryDescription,
+  changeAccountPlatform,
   PROXY_MASK_HINT,
   appendModelMappingPreset,
   appendModelMappingPresets,
@@ -136,13 +141,14 @@ export function AccountFormModal({
   draftRef.current = draft;
   const set = <K extends keyof AccountFormDraft>(key: K, value: AccountFormDraft[K]) =>
     onDraftChange((p) => ({ ...p, [key]: value }));
-  const mappingPresets = useMemo(() => modelMappingPresetsForMode(draft.modelMappingMode), [draft.modelMappingMode]);
+  const mappingPresets = useMemo(() => modelMappingPresetsForMode(draft.modelMappingMode, draft.platform), [draft.modelMappingMode, draft.platform]);
   useEffect(() => {
     discoveryGeneration.current += 1;
     setDiscovering(false);
+    setDiscoveredModels([]);
     if (!open) setQuickImportText("");
     return () => { discoveryGeneration.current += 1; };
-  }, [open, account?.id]);
+  }, [open, account?.id, draft.platform]);
 
   const addMappingPreset = (preset: AccountModelMappingPreset) => {
     const result = appendModelMappingPreset(draft.modelMappingRulesText, preset);
@@ -214,10 +220,10 @@ export function AccountFormModal({
     </Field>
   );
 
-  const choice = (key: keyof AccountFormDraft, label: string, options: EnumOption[]) => {
+  const choice = (key: keyof AccountFormDraft, label: string, options: EnumOption[], description?: string) => {
     const current = options.find((option) => option.value === String(draft[key]));
     return (
-      <Field label={label} htmlFor={`account-${key}`} description={current?.description}>
+      <Field label={label} htmlFor={`account-${key}`} description={description ?? current?.description}>
         <Select value={String(draft[key])} onValueChange={(v) => set(key, v as never)}>
           <SelectTrigger id={`account-${key}`}>
             <SelectValue />
@@ -278,16 +284,21 @@ export function AccountFormModal({
             副本不在已保存的路由场景里，以后应用旧场景时它的路由规则会被重置为全部允许。
           </Callout>
         )}
+        <Field label="平台" description={mode === 'edit' ? '账号创建后不可修改平台，跨平台请复制账号' : undefined}>
+          <Select value={draft.platform} disabled={mode === 'edit'} onValueChange={value => onDraftChange(changeAccountPlatform(draft, value as Account['platform']))}>
+            <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{PLATFORM_OPTIONS.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
+          </Select>
+        </Field>
         <Group title="连接信息" description="系统会使用这里的服务地址和 Key 连接账号。">
           <FieldGrid min="16rem">
             {text("name", "名称", { required: true })}
-            {text("baseUrl", "服务地址", { required: true, placeholder: "https://api.example.com", description: "填写服务地址即可，通常不需要带具体请求路径" })}
+            {text("baseUrl", "服务地址", { required: true, placeholder: draft.platform === "gemini" ? "https://generativelanguage.googleapis.com" : "https://api.example.com", description: "填写服务地址即可，通常不需要带具体请求路径" })}
             {text("apiKey", "密钥", {
               required: mode === "create",
               password: true,
               placeholder: mode === "edit" ? "留空保留现有密钥" : undefined,
             })}
-            {choice("authType", "认证方式", ACCOUNT_AUTH_TYPE_OPTIONS)}
+            {choice("authType", "认证方式", accountAuthTypeOptions(draft.platform))}
             {text("proxyUrl", "代理地址", {
               placeholder: "留空继承全局",
               description: mode === "edit" && hasMaskedProxyCredentials(account?.proxyUrl)
@@ -323,14 +334,14 @@ export function AccountFormModal({
           </FieldGrid>
         </Group>
 
-        <Group title="上游 Header 兼容" description="控制转发到该账号时的请求头、Claude Code 指纹和 beta 查询参数。">
+        <Group title="上游 Header 兼容" description={draft.platform === "gemini" ? "Gemini 使用通用 Header，不追加 Anthropic beta 参数。" : "控制转发到该账号时的请求头、Claude Code 指纹和 beta 查询参数。"}>
           <FieldGrid min="16rem">
-            {choice("headerProfile", "Header profile", ACCOUNT_HEADER_PROFILE_OPTIONS)}
+            {choice("headerProfile", "Header profile", accountHeaderProfileOptions(draft.platform))}
             {choice("wireProfile", "Wire profile", ACCOUNT_WIRE_PROFILE_OPTIONS)}
             {choice("tlsProfile", "TLS profile", ACCOUNT_TLS_PROFILE_OPTIONS)}
-            {toggle("appendBetaQuery", "URL 追加 beta=true", "部分上游要求；选 Anthropic allowlist 或 Claude Code mimic 时自动追加")}
+            {draft.platform === "claude" && toggle("appendBetaQuery", "URL 追加 beta=true", "部分上游要求；选 Anthropic allowlist 或 Claude Code mimic 时自动追加")}
             {choice("streamResponseMode", "SSE 转发", ACCOUNT_STREAM_RESPONSE_OPTIONS)}
-            {choice("preOutputStreamRetryMode", "首输出前流式恢复", STREAM_RETRY_MODE_OPTIONS)}
+            {choice("preOutputStreamRetryMode", "首输出前流式恢复", accountStreamRetryOptions(draft.platform), streamRetryDescription(draft.preOutputStreamRetryMode, draft.platform))}
           </FieldGrid>
           <Field label="Header 覆盖" htmlFor="account-headerOverrides" description="每行一个 name: value；敏感头如 authorization、x-api-key、cookie 会被后端拒绝">
             <Textarea
@@ -366,12 +377,12 @@ export function AccountFormModal({
               disabled={saving || discovering || !onDiscoverSupportedModels}
               onClick={async () => {
                 const generation = ++discoveryGeneration.current;
-                const connection = JSON.stringify([draftRef.current.baseUrl, draftRef.current.apiKey, draftRef.current.authType]);
+                const connection = JSON.stringify([draftRef.current.platform, draftRef.current.baseUrl, draftRef.current.apiKey, draftRef.current.authType]);
                 setDiscovering(true);
                 try {
                   const found = await onDiscoverSupportedModels!();
                   if (generation !== discoveryGeneration.current) return;
-                  if (connection !== JSON.stringify([draftRef.current.baseUrl, draftRef.current.apiKey, draftRef.current.authType])) {
+                  if (connection !== JSON.stringify([draftRef.current.platform, draftRef.current.baseUrl, draftRef.current.apiKey, draftRef.current.authType])) {
                     toast.info("连接信息已变更，请重新获取模型");
                     return;
                   }
@@ -403,6 +414,7 @@ export function AccountFormModal({
           }
         >
           <SupportedModelTagsEditor
+            platform={draft.platform}
             mode={draft.modelFilterMode}
             onModeChange={(mode) => set("modelFilterMode", mode)}
             options={discoveredModels}
@@ -419,7 +431,7 @@ export function AccountFormModal({
           </FieldGrid>
           {draft.modelMappingMode !== "passthrough" && (
             <>
-              <Field label="映射规则" htmlFor="account-modelMappingRules" description="每行一条：claude-sonnet-4-5-20250929 -> claude-sonnet-4.5">
+              <Field label="映射规则" htmlFor="account-modelMappingRules" description={`每行一条：${accountModelMappingExample(draft.platform).split("\n")[0]}`}>
                 <div className="space-y-2">
                   <div className="flex flex-wrap justify-end gap-2">
                     <Button type="button" size="xs" variant="ghost" disabled={saving || !mappingPresets.length} onClick={addAllMappingPresets}>
@@ -434,6 +446,7 @@ export function AccountFormModal({
                   <Textarea
                     id="account-modelMappingRules"
                     rows={5}
+                    placeholder={accountModelMappingExample(draft.platform)}
                     value={draft.modelMappingRulesText}
                     onChange={(e) => set("modelMappingRulesText", e.target.value)}
                   />
@@ -446,7 +459,7 @@ export function AccountFormModal({
                     id="account-modelMappingQuickImport"
                     rows={3}
                     value={quickImportText}
-                    placeholder={"claude-sonnet-4-5 -> claude-sonnet-4.5\nclaude-opus-4-6 -> claude-opus-4.6"}
+                    placeholder={accountModelMappingExample(draft.platform)}
                     onChange={(e) => setQuickImportText(e.target.value)}
                   />
                   <div className="flex justify-end">
@@ -469,9 +482,9 @@ export function AccountFormModal({
           <div className="space-y-3 border-t px-4 pb-4 pt-4">
             <p className="text-xs text-muted-foreground">
               全局值在运行配置 → 账号池的
-              <Link to={RUNTIME_LINKS.timeouts} target="_blank" rel="noreferrer" className="mx-1 text-primary underline-offset-4 hover:underline">超时与流式</Link>
+              <Link to={withNavigationPlatform(RUNTIME_LINKS.timeouts, `platform=${draft.platform}`)} target="_blank" rel="noreferrer" className="mx-1 text-primary underline-offset-4 hover:underline">超时与流式</Link>
               和
-              <Link to={RUNTIME_LINKS.uplift} target="_blank" rel="noreferrer" className="mx-1 text-primary underline-offset-4 hover:underline">用量补偿</Link>
+              <Link to={withNavigationPlatform(RUNTIME_LINKS.uplift, `platform=${draft.platform}`)} target="_blank" rel="noreferrer" className="mx-1 text-primary underline-offset-4 hover:underline">用量补偿</Link>
               分组统一保存（新标签页打开，不影响这里未保存的修改）。
             </p>
             <FieldGrid min="15rem">

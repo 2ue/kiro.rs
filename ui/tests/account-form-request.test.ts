@@ -13,6 +13,7 @@ import {
 import type { Account } from '../src/types/api.ts'
 
 const account = {
+  platform: 'claude',
   id: 5,
   name: '主力',
   baseUrl: 'https://api.example.com',

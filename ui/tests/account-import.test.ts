@@ -115,8 +115,8 @@ test('JSON 数组：字段与创建接口一致，接受 snake_case 和常见别
     { url: 'https://c.com', key: 'k3', apiKey: 'k3-canonical' },
   ]))
   assert.equal(result.format, 'json')
-  assert.deepEqual(result.entries[0].account, { baseUrl: 'https://a.com', apiKey: 'k1', name: 'n1', priority: 5, tags: ['x', 'y'] })
-  assert.deepEqual(result.entries[1].account, { baseUrl: 'https://b.com', apiKey: 'k2', maxConcurrentRequests: 3, authType: 'x_api_key' })
+  assert.deepEqual(result.entries[0].account, { platform: 'claude', baseUrl: 'https://a.com', apiKey: 'k1', name: 'n1', priority: 5, tags: ['x', 'y'] })
+  assert.deepEqual(result.entries[1].account, { platform: 'claude', baseUrl: 'https://b.com', apiKey: 'k2', maxConcurrentRequests: 3, authType: 'x_api_key' })
   assert.equal(result.entries[2].account?.apiKey, 'k3-canonical')
 })
 
@@ -156,6 +156,7 @@ test('默认参数只补缺失字段；导入后启用只看开关；名称缺�
   const defaults = { ...initialImportDefaults(), priority: '20', maxConcurrentRequests: '5', tags: ['batch'], supportedModels: ['m1'], authType: 'x_api_key' as const }
   const request = applyImportDefaults({ baseUrl: 'https://a.com', apiKey: 'sk-abcdef', priority: 3, tags: [] }, defaults)
   assert.deepEqual(request, {
+    platform: 'claude',
     baseUrl: 'https://a.com',
     apiKey: 'sk-abcdef',
     priority: 3,

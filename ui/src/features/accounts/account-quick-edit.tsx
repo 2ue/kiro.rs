@@ -231,7 +231,7 @@ export function AccountQuickEditModal({ target, status, onClose, onSaved }: {
             <InfoBox rows={[['编辑后限制', models.length ? `${models.length} 个模型` : '不限制']]}>
               只决定该账号是否允许承接某些模型；白名单只允许列表内模型，黑名单只禁止列表内模型；两种模式互斥，空列表不限制。不改变请求体里的 model，也不影响模型映射规则。清空或获取模型后，保存才会生效。
             </InfoBox>
-            <SupportedModelTagsEditor mode={modelFilterMode} onModeChange={setModelFilterMode} options={discoveredModels} value={models} disabled={busy} onChange={setModels} />
+            <SupportedModelTagsEditor platform={account.platform} mode={modelFilterMode} onModeChange={setModelFilterMode} options={discoveredModels} value={models} disabled={busy} onChange={setModels} />
           </>
         )}
         {field === 'proxy' && (

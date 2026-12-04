@@ -9,70 +9,71 @@ import {
   upsertManualModel,
 } from "@/api/models";
 import type { UpsertManualModelRequest } from "@/types/models";
+import type { Platform } from "@/types/routes";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-export function useModelPricing(refetchInterval: number | false = 60000) {
+
+export function useModelPricing(refetchInterval: number | false = 60000, platform: Platform | "all" = "claude") {
   return useQuery({
-    queryKey: ["model-pricing"],
-    queryFn: getModelPricing,
+    queryKey: ["model-pricing", platform],
+    queryFn: () => getModelPricing(platform === "all" ? undefined : platform),
     refetchInterval,
   });
 }
 
-export function useSyncModelPricing() {
-  const queryClient = useQueryClient();
+export function useSyncModelPricing(platform?: Platform) {
+  const client = useQueryClient();
   return useMutation({
-    mutationFn: syncModelPricing,
-    onSuccess: () =>
-      queryClient.invalidateQueries({ queryKey: ["model-pricing"] }),
+    mutationFn: (_: void) => syncModelPricing(platform),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["model-pricing"] }),
   });
 }
 
-export function useModelCapabilities() {
+export function useModelCapabilities(platform: Platform | "all" = "claude") {
   return useQuery({
-    queryKey: ["model-capabilities"],
-    queryFn: getModelCapabilities,
+    queryKey: ["model-capabilities", platform],
+    queryFn: () => getModelCapabilities(platform === "all" ? undefined : platform),
     refetchInterval: 60000,
   });
 }
 
 export function useUpsertManualModel() {
-  const queryClient = useQueryClient();
+  const client = useQueryClient();
   return useMutation({
-    mutationFn: (payload: UpsertManualModelRequest) =>
-      upsertManualModel(payload),
+    mutationFn: (payload: UpsertManualModelRequest) => upsertManualModel(payload),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["model-capabilities"] });
-      queryClient.invalidateQueries({ queryKey: ["model-pricing"] });
+      client.invalidateQueries({ queryKey: ["model-capabilities"] });
+      client.invalidateQueries({ queryKey: ["model-pricing"] });
     },
   });
 }
 
 export function useDeleteManualModel() {
-  const queryClient = useQueryClient();
+  const client = useQueryClient();
   return useMutation({
-    mutationFn: deleteManualModel,
+    mutationFn: ({ model, platform }: { model: string; platform: Platform }) => deleteManualModel(model, platform),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["model-capabilities"] });
-      queryClient.invalidateQueries({ queryKey: ["model-pricing"] });
+      client.invalidateQueries({ queryKey: ["model-capabilities"] });
+      client.invalidateQueries({ queryKey: ["model-pricing"] });
     },
   });
 }
+
 export function useSetModelListed() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ model, listed }: { model: string; listed: boolean }) =>
-      setModelListed(model, listed),
-    onSuccess: () =>
-      client.invalidateQueries({ queryKey: ["model-capabilities"] }),
+    mutationFn: ({ model, listed, platform }: { model: string; listed: boolean; platform: Platform }) => setModelListed(model, listed, platform),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["model-capabilities"] }),
   });
 }
+
 export function useDiscoverModelCatalog() {
-  return useMutation({ mutationFn: discoverModelCatalog });
+  return useMutation({ mutationFn: (platform: Platform) => discoverModelCatalog(platform) });
 }
+
 export function useAdoptModelCatalog() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ models, listed }: { models: string[]; listed?: boolean }) => adoptModelCatalog(models, listed),
+    mutationFn: ({ models, listed, platform }: { models: string[]; listed?: boolean; platform: Platform }) => adoptModelCatalog(models, listed, platform),
     onSuccess: () => {
       client.invalidateQueries({ queryKey: ["model-capabilities"] });
       client.invalidateQueries({ queryKey: ["model-pricing"] });

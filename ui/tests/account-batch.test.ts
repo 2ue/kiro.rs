@@ -20,6 +20,7 @@ import type { Account } from '../src/types/api.ts'
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 const base = {
+  platform: 'claude',
   id: 7,
   name: 'a',
   baseUrl: 'https://x.example.com',

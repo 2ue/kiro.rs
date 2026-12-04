@@ -1,3 +1,5 @@
+import { PlatformBadge } from '@/features/shared/platform-filter'
+import { scopedLink, rawUsageDisplay } from '@/features/shared/analysis-platform'
 import { ModalShell } from '@/components/patterns'
 import {
 Badge,Table,
@@ -336,6 +338,7 @@ export function UsageDetailModal({
         <div>
           <SectionTitle>基础信息</SectionTitle>
           <div className="grid gap-3 sm:grid-cols-2">
+            <div><div className="text-xs text-muted-foreground">平台</div><PlatformBadge platform={record.platform} /></div>
             <DetailField label="账号成本" value={formatUsd(record.accountCostUsd)} />
             <DetailField label="时间" value={formatDate(record.createdAt)} />
             <DetailField label="请求 ID" value={record.id} mono />
@@ -367,7 +370,7 @@ export function UsageDetailModal({
               <div className="text-xs text-muted-foreground">账号</div>
               {accountId != null ? (
                 <Link
-                  to={`/accounts?q=${encodeURIComponent(`#${accountId}`)}`}
+                  to={scopedLink('/accounts', record.platform, { q: `#${accountId}` })}
                   className="break-all text-sm text-primary underline-offset-2 hover:underline"
                   title="到账号页查看这个账号"
                   onClick={onClose}
@@ -385,6 +388,13 @@ export function UsageDetailModal({
           </div>
         </div>
 
+        <div>
+          <SectionTitle>上游原始 usage 与通用值</SectionTitle>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div><div className="mb-1 text-xs text-muted-foreground">rawUpstreamUsage（最后一个真实 usage 对象）</div><pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-3 text-xs">{rawUsageDisplay(record.rawUpstreamUsage)}</pre></div>
+            <div><div className="mb-1 text-xs text-muted-foreground">通用 usage 对照（与整形/上报账本分别保留）</div><pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-3 text-xs">{JSON.stringify(record.accountBilling ? { raw: record.accountBilling.rawUsage, shaped: record.accountBilling.shapedUsage, reported: record.accountBilling.reportedUsage } : { totalInputTokens: record.totalInputTokens, outputTokens: record.outputTokens, cacheReadInputTokens: record.cacheReadInputTokens, cacheCreationInputTokens: record.cacheCreationInputTokens }, null, 2)}</pre></div>
+          </div>
+        </div>
         {/* 状态与路由 */}
         <div>
           <SectionTitle>状态与路由</SectionTitle>

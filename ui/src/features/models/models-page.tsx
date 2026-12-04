@@ -27,6 +27,9 @@ TableHead,
 TableHeader,
 TableRow,
 Textarea,
+Tabs,
+TabsList,
+TabsTrigger,
 } from '@/components/ui'
 import { useAdoptModelCatalog, useDiscoverModelCatalog, useSetModelListed } from '@/hooks/use-models'
 import {
@@ -48,6 +51,9 @@ Trash2,
 } from 'lucide-react'
 import { useEffect,useMemo,useState } from 'react'
 import { toast } from 'sonner'
+import { useSearchParams } from 'react-router-dom'
+import type { Platform } from '@/types/routes'
+import { buildManualPayload, formFromModel, normalizeModelKey, type ManualModelForm } from './model-form'
 
 // ─── 工具 ──────────────────────────────────────────────────────────────────────
 
@@ -107,153 +113,29 @@ function addModelKeyAliases(model: string, target: Set<string>) {
   }
 }
 
-function modelKeyAliases(model: string): string[] {
+function modelKeyAliases(model: string, platform: Platform): string[] {
+  if (platform === 'gemini') return [normalizeModelKey(model, platform)]
   const aliases = new Set<string>()
   addModelKeyAliases(model, aliases)
   return Array.from(aliases)
 }
 
-function pricingIndex(items: ModelPriceItem[]): Map<string, ModelPriceItem> {
+function pricingIndex(items: ModelPriceItem[], platform: Platform): Map<string, ModelPriceItem> {
   const map = new Map<string, ModelPriceItem>()
   for (const item of items) {
-    for (const alias of modelKeyAliases(item.model)) {
+    for (const alias of modelKeyAliases(item.model, platform)) {
       if (!map.has(alias)) map.set(alias, item)
     }
   }
   return map
 }
 
-function findPricing(index: Map<string, ModelPriceItem>, model: string): ModelPriceItem | undefined {
-  for (const alias of modelKeyAliases(model)) {
+function findPricing(index: Map<string, ModelPriceItem>, model: string, platform: Platform): ModelPriceItem | undefined {
+  for (const alias of modelKeyAliases(model, platform)) {
     const item = index.get(alias)
     if (item) return item
   }
   return undefined
-}
-
-function dollarsPerMillion(value?: number): string {
-  if (value == null || !Number.isFinite(value)) return ''
-  return String(Number((value * 1_000_000).toFixed(6)))
-}
-
-function optionalNumber(value: string): number | undefined {
-  const trimmed = value.trim()
-  if (!trimmed) return undefined
-  const parsed = Number(trimmed)
-  return Number.isFinite(parsed) ? parsed : Number.NaN
-}
-
-function positiveInteger(value: string): number | undefined {
-  const parsed = optionalNumber(value)
-  if (parsed === undefined) return undefined
-  return Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : Number.NaN
-}
-
-type ManualModelForm = {
-  model: string
-  displayName: string
-  description: string
-  maxInputTokens: string
-  maxOutputTokens: string
-  supportsPromptCaching: boolean
-  supportedInputTypes: {
-    TEXT: boolean
-    IMAGE: boolean
-  }
-  includePricing: boolean
-  inputCostPerMillion: string
-  outputCostPerMillion: string
-  cacheCreationInputCostPerMillion: string
-  cacheCreation1hInputCostPerMillion: string
-  cacheReadInputCostPerMillion: string
-}
-
-const emptyManualForm = (): ManualModelForm => ({
-  model: '',
-  displayName: '',
-  description: '',
-  maxInputTokens: '200000',
-  maxOutputTokens: '64000',
-  supportsPromptCaching: true,
-  supportedInputTypes: {
-    TEXT: true,
-    IMAGE: true,
-  },
-  includePricing: false,
-  inputCostPerMillion: '',
-  outputCostPerMillion: '',
-  cacheCreationInputCostPerMillion: '',
-  cacheCreation1hInputCostPerMillion: '',
-  cacheReadInputCostPerMillion: '',
-})
-
-function formFromModel(item?: ModelCapabilityItem, price?: ModelPricing): ManualModelForm {
-  if (!item) return emptyManualForm()
-  return {
-    model: item.model,
-    displayName: item.displayName || item.model,
-    description: item.description || '',
-    maxInputTokens: item.maxInputTokens ? String(item.maxInputTokens) : '',
-    maxOutputTokens: item.maxOutputTokens ? String(item.maxOutputTokens) : '',
-    supportsPromptCaching: item.supportsPromptCaching ?? true,
-    supportedInputTypes: {
-      TEXT: item.supportedInputTypes?.some((type) => type.toUpperCase() === 'TEXT') ?? true,
-      IMAGE: item.supportedInputTypes?.some((type) => type.toUpperCase() === 'IMAGE') ?? false,
-    },
-    includePricing: Boolean(price),
-    inputCostPerMillion: dollarsPerMillion(price?.inputCostPerToken),
-    outputCostPerMillion: dollarsPerMillion(price?.outputCostPerToken),
-    cacheCreationInputCostPerMillion: dollarsPerMillion(price?.cacheCreationInputTokenCost),
-    cacheCreation1hInputCostPerMillion: dollarsPerMillion(price?.cacheCreation1hInputTokenCost),
-    cacheReadInputCostPerMillion: dollarsPerMillion(price?.cacheReadInputTokenCost),
-  }
-}
-
-function buildManualPayload(form: ManualModelForm): UpsertManualModelRequest {
-  const supportedInputTypes = Object.entries(form.supportedInputTypes)
-    .filter(([, enabled]) => enabled)
-    .map(([type]) => type)
-  const maxInputTokens = positiveInteger(form.maxInputTokens)
-  const maxOutputTokens = positiveInteger(form.maxOutputTokens)
-  if (Number.isNaN(maxInputTokens) || Number.isNaN(maxOutputTokens)) {
-    throw new Error('输入上限和输出上限必须是大于 0 的整数，或留空')
-  }
-  const payload: UpsertManualModelRequest = {
-    model: form.model.trim().toLowerCase(),
-    displayName: form.displayName.trim() || undefined,
-    description: form.description.trim() || undefined,
-    maxInputTokens,
-    maxOutputTokens,
-    supportsPromptCaching: form.supportsPromptCaching,
-    supportedInputTypes,
-    clearPricing: !form.includePricing,
-  }
-  if (form.includePricing) {
-    const input = optionalNumber(form.inputCostPerMillion)
-    const output = optionalNumber(form.outputCostPerMillion)
-    const cacheCreation = optionalNumber(form.cacheCreationInputCostPerMillion)
-    const cacheCreation1h = optionalNumber(form.cacheCreation1hInputCostPerMillion)
-    const cacheRead = optionalNumber(form.cacheReadInputCostPerMillion)
-    if (
-      !Number.isFinite(input) ||
-      !Number.isFinite(output) ||
-      (input as number) < 0 ||
-      (output as number) < 0 ||
-      (cacheCreation !== undefined && (!Number.isFinite(cacheCreation) || cacheCreation < 0)) ||
-      (cacheCreation1h !== undefined && (!Number.isFinite(cacheCreation1h) || cacheCreation1h < 0)) ||
-      (cacheRead !== undefined && (!Number.isFinite(cacheRead) || cacheRead < 0))
-    ) {
-      throw new Error('价格必须是有效数字')
-    }
-    payload.pricing = {
-      inputCostPerMillion: input as number,
-      outputCostPerMillion: output as number,
-      cacheCreationInputCostPerMillion: cacheCreation,
-      cacheCreation1hInputCostPerMillion: cacheCreation1h,
-      cacheReadInputCostPerMillion: cacheRead,
-    }
-  }
-  return payload
 }
 
 // ─── SyncCapabilitiesDialog ──────────────────────────────────────────────────
@@ -261,10 +143,20 @@ function buildManualPayload(form: ManualModelForm): UpsertManualModelRequest {
 // ─── ModelsPage ───────────────────────────────────────────────────────────────
 
 export function ModelsPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const platform: Platform = searchParams.get('platform') === 'gemini' ? 'gemini' : 'claude'
+  return <ModelsPlatformPage key={platform} platform={platform} onPlatformChange={(value) => {
+    const next = new URLSearchParams(searchParams)
+    next.set('platform', value)
+    setSearchParams(next, { replace: true })
+  }} />
+}
+
+function ModelsPlatformPage({ platform, onPlatformChange }: { platform: Platform; onPlatformChange: (value: Platform) => void }) {
   const listedMutation = useSetModelListed()
-  const capabilities = useModelCapabilities()
-  const pricing = useModelPricing()
-  const syncPrice = useSyncModelPricing()
+  const capabilities = useModelCapabilities(platform)
+  const pricing = useModelPricing(60000, platform)
+  const syncPrice = useSyncModelPricing(platform)
   const deleteModel = useDeleteManualModel()
   const discover = useDiscoverModelCatalog()
   const confirm = useConfirm()
@@ -276,15 +168,17 @@ export function ModelsPage() {
   const [onlyListed, setOnlyListed] = useState(false)
   const [priceSearch, setPriceSearch] = useState('')
 
-  const models = capabilities.data?.models ?? []
-  const priceIndex = useMemo(() => pricingIndex(pricing.data?.models ?? []), [pricing.data?.models])
+  const capStatus = capabilities.data?.byPlatform?.[platform] ?? capabilities.data
+  const priceStatus = pricing.data?.byPlatform?.[platform] ?? pricing.data
+  const models = (capStatus?.models ?? []).filter((item) => item.platform === platform)
+  const priceIndex = useMemo(() => pricingIndex((priceStatus?.models ?? []).filter((item) => item.platform === platform), platform), [priceStatus?.models, platform])
   const keyword = search.trim().toLowerCase()
   const visible = models.filter((m) =>
     (!keyword || `${m.model} ${m.displayName}`.toLowerCase().includes(keyword)) && (!onlyListed || m.listed),
   )
   const listedCount = models.filter((m) => m.listed).length
   const priceKeyword = priceSearch.trim().toLowerCase()
-  const visiblePrices = (pricing.data?.models ?? []).filter((item) => !priceKeyword || item.model.toLowerCase().includes(priceKeyword))
+  const visiblePrices = (priceStatus?.models ?? []).filter((item) => item.platform === platform && (!priceKeyword || item.model.toLowerCase().includes(priceKeyword)))
 
   const handleDelete = async (item: ModelCapabilityItem) => {
     const ok = await confirm({
@@ -294,20 +188,23 @@ export function ModelsPage() {
       tone: 'danger',
     })
     if (!ok) return
-    deleteModel.mutate(item.model, {
+    deleteModel.mutate({ model: item.model, platform: item.platform }, {
       onSuccess: () => toast.success(`已删除模型 ${item.model}`),
       onError: (e) => toast.error(`删除失败: ${extractErrorMessage(e)}`),
     })
   }
 
   const startDiscover = () =>
-    discover.mutate(undefined, {
-      onSuccess: (data) => setDiscovered(data),
+    discover.mutate(platform, {
+      onSuccess: (data) => {
+        if (data.platform !== platform) return toast.error('来源返回的平台与当前平台不一致')
+        setDiscovered(data)
+      },
       onError: (e) => toast.error(`拉取模型来源失败: ${extractErrorMessage(e)}`),
     })
 
-  const capLastSync = capabilities.data?.lastSyncedAt ? formatDate(capabilities.data.lastSyncedAt) : '—'
-  const priceLastSync = pricing.data?.lastSyncedAt ? formatDate(pricing.data.lastSyncedAt) : '—'
+  const capLastSync = capStatus?.lastSyncedAt ? formatDate(capStatus.lastSyncedAt) : '—'
+  const priceLastSync = priceStatus?.lastSyncedAt ? formatDate(priceStatus.lastSyncedAt) : '—'
 
   return (
     <PageContainer>
@@ -319,7 +216,11 @@ export function ModelsPage() {
               disabled={syncPrice.isPending}
               onClick={() =>
                 syncPrice.mutate(undefined, {
-                  onSuccess: () => toast.success('价格目录已同步'),
+                  onSuccess: (status) => {
+                    const current = status.byPlatform?.[platform] ?? status
+                    if (current.lastError) toast.warning(`价格同步失败，继续使用当前价格: ${current.lastError}`)
+                    else toast.success('价格目录已同步')
+                  },
                   onError: (e) => toast.error(`同步失败: ${extractErrorMessage(e)}`),
                 })
               }
@@ -339,26 +240,29 @@ export function ModelsPage() {
         }
       />
 
+      <Tabs value={platform} onValueChange={(value) => onPlatformChange(value as Platform)}>
+        <TabsList><TabsTrigger value="claude">Claude</TabsTrigger><TabsTrigger value="gemini">Gemini</TabsTrigger></TabsList>
+      </Tabs>
       <div className="grid gap-3 sm:grid-cols-2">
-        <SectionCard title="模型目录" description={`来源: ${sourceLabel(capabilities.data?.source)} · 最后同步: ${capLastSync}`}>
+        <SectionCard title="模型目录" description={`来源: ${sourceLabel(capStatus?.source)} · 最后同步: ${capLastSync}`}>
           <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <Badge tone={capabilities.data?.available ? 'success' : 'error'}>{capabilities.data?.available ? '可用' : '不可用'}</Badge>
+              <Badge tone={capStatus?.available ? 'success' : 'error'}>{capStatus?.available ? '可用' : '不可用'}</Badge>
               <span className="text-sm text-muted-foreground">共 {formatNumber(models.length)} 个模型，对外列出 {formatNumber(listedCount)} 个</span>
             </div>
-            {capabilities.data?.lastError && (
-              <div className="whitespace-pre-wrap break-words rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">{capabilities.data.lastError}</div>
+            {capStatus?.lastError && (
+              <div className="whitespace-pre-wrap break-words rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">{capStatus.lastError}</div>
             )}
           </div>
         </SectionCard>
-        <SectionCard title="价格目录" description={`来源: ${sourceLabel(pricing.data?.source)} · 最后同步: ${priceLastSync}`}>
+        <SectionCard title="价格目录" description={`来源: ${sourceLabel(priceStatus?.source)} · 最后同步: ${priceLastSync}`}>
           <div className="space-y-2">
             <div className="flex items-center gap-2">
-              <Badge tone={pricing.data?.available ? 'success' : 'error'}>{pricing.data?.available ? '可用' : '不可用'}</Badge>
-              <span className="text-sm text-muted-foreground">共 {formatNumber(pricing.data?.modelCount ?? 0)} 个模型有价格</span>
+              <Badge tone={priceStatus?.available ? 'success' : 'error'}>{priceStatus?.available ? '可用' : '不可用'}</Badge>
+              <span className="text-sm text-muted-foreground">共 {formatNumber(priceStatus?.modelCount ?? 0)} 个模型有价格</span>
             </div>
-            {pricing.data?.lastError && (
-              <div className="whitespace-pre-wrap break-words rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">{pricing.data.lastError}</div>
+            {priceStatus?.lastError && (
+              <div className="whitespace-pre-wrap break-words rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">{priceStatus.lastError}</div>
             )}
           </div>
         </SectionCard>
@@ -366,7 +270,7 @@ export function ModelsPage() {
 
       <SectionCard
         title="模型清单"
-        description="对外 /v1/models 只返回“列出”打开的模型。内置与同步加入的模型不可删除；手动添加的可编辑或删除。价格按模型名匹配价格目录。"
+        description={`对外 ${platform === 'gemini' ? '/v1beta/models' : '/v1/models'} 只返回“列出”打开的模型。手动模型可编辑或删除；价格只在当前平台内匹配。`}
         noPadding
       >
         <div className="border-b px-4 py-3">
@@ -410,7 +314,7 @@ export function ModelsPage() {
               </TableHeader>
               <TableBody>
                 {visible.map((item, index) => {
-                  const price = findPricing(priceIndex, item.model)?.pricing
+                  const price = findPricing(priceIndex, item.model, platform)?.pricing
                   const manual = isManual(item)
                   return (
                     <TableRow key={item.model} className={item.listed ? undefined : 'opacity-60'}>
@@ -429,7 +333,7 @@ export function ModelsPage() {
                           disabled={listedMutation.isPending}
                           aria-label={`对外列出 ${item.model}`}
                           onCheckedChange={(listed) =>
-                            listedMutation.mutate({ model: item.model, listed }, {
+                            listedMutation.mutate({ model: item.model, listed, platform: item.platform }, {
                               onSuccess: () => toast.success(listed ? `${item.model} 已对外列出` : `${item.model} 已隐藏`),
                               onError: (error) => toast.error(extractErrorMessage(error)),
                             })
@@ -456,14 +360,14 @@ export function ModelsPage() {
 
       <SectionCard
         title="价格目录"
-        description={pricing.data?.sourceUrl || '同步后展示用于计费和成本估算的模型价格'}
+        description={priceStatus?.sourceUrl || '同步后展示用于计费和成本估算的模型价格'}
         noPadding
       >
         {pricing.isLoading ? (
           <LoadingState text="加载价格目录..." className="py-8" />
         ) : pricing.error ? (
           <ErrorState message={extractErrorMessage(pricing.error)} />
-        ) : !pricing.data?.models.length ? (
+        ) : !priceStatus?.models.length ? (
           <EmptyState title="暂无价格数据" description="点击「同步价格」获取模型价格目录" />
         ) : (
           <>
@@ -471,7 +375,7 @@ export function ModelsPage() {
             <Toolbar>
               <ToolbarSearch value={priceSearch} onChange={setPriceSearch} placeholder="搜索价格目录里的模型 ID" />
               <ToolbarActions>
-                <span className="text-xs text-muted-foreground">{visiblePrices.length} / {pricing.data.models.length}</span>
+                <span className="text-xs text-muted-foreground">{visiblePrices.length} / {priceStatus?.models.length ?? 0}</span>
               </ToolbarActions>
             </Toolbar>
           </div>
@@ -487,9 +391,10 @@ export function ModelsPage() {
                   <TableHead>来源</TableHead>
                   <TableHead className="text-right">输入 $/M</TableHead>
                   <TableHead className="text-right">输出 $/M</TableHead>
-                  <TableHead className="text-right">缓存写 5 分钟 $/M</TableHead>
-                  <TableHead className="text-right">缓存写 1 小时 $/M</TableHead>
+                  {platform === 'claude' && <TableHead className="text-right">缓存写 5 分钟 $/M</TableHead>}
+                  {platform === 'claude' && <TableHead className="text-right">缓存写 1 小时 $/M</TableHead>}
                   <TableHead className="text-right">缓存读 $/M</TableHead>
+                  <TableHead className="text-right">分档阈值 / 高档输入·输出·读 $/M</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -500,9 +405,10 @@ export function ModelsPage() {
                     <TableCell><Badge size="xs" tone={sourceTone(item.source)}>{sourceLabel(item.source)}</Badge></TableCell>
                     <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.inputCostPerToken)}</TableCell>
                     <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.outputCostPerToken)}</TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.cacheCreationInputTokenCost)}</TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.cacheCreation1hInputTokenCost)}</TableCell>
+                    {platform === 'claude' && <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.cacheCreationInputTokenCost)}</TableCell>}
+                    {platform === 'claude' && <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.cacheCreation1hInputTokenCost)}</TableCell>}
                     <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.cacheReadInputTokenCost)}</TableCell>
+                    <TableCell className="text-right font-mono text-xs tabular-nums">{item.pricing.tierThresholdTokens == null ? '—' : `${formatNumber(item.pricing.tierThresholdTokens)} / ${formatUsdPerM(item.pricing.inputCostPerTokenAboveThreshold ?? item.pricing.inputCostPerToken)} · ${formatUsdPerM(item.pricing.outputCostPerTokenAboveThreshold ?? item.pricing.outputCostPerToken)} · ${formatUsdPerM(item.pricing.cacheReadInputTokenCostAboveThreshold ?? item.pricing.cacheReadInputTokenCost)}`}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -513,20 +419,21 @@ export function ModelsPage() {
         )}
       </SectionCard>
 
-      <EditModelDialog open={addOpen} onClose={() => setAddOpen(false)} />
+      <EditModelDialog platform={platform} open={addOpen} onClose={() => setAddOpen(false)} />
       {editTarget && (
-        <EditModelDialog open initial={editTarget} initialPricing={findPricing(priceIndex, editTarget.model)?.pricing} onClose={() => setEditTarget(null)} />
+        <EditModelDialog platform={platform} open initial={editTarget} initialPricing={findPricing(priceIndex, editTarget.model, platform)?.pricing} onClose={() => setEditTarget(null)} />
       )}
-      {discovered && <DiscoverDialog data={discovered} onClose={() => setDiscovered(null)} />}
+      {discovered && <DiscoverDialog platform={platform} data={discovered} onClose={() => setDiscovered(null)} />}
     </PageContainer>
   )
 }
 
 // ─── 从来源同步：弹层确认 ────────────────────────────────────────────────────
 
-function DiscoverDialog({ data, onClose }: { data: ModelCatalogDiscoverResponse; onClose: () => void }) {
+function DiscoverDialog({ platform, data, onClose }: { platform: Platform; data: ModelCatalogDiscoverResponse; onClose: () => void }) {
   const adopt = useAdoptModelCatalog()
-  const fresh = data.candidates.filter((c) => !c.inCatalog)
+  const candidates = data.candidates.filter((c) => c.platform === platform)
+  const fresh = candidates.filter((c) => !c.inCatalog)
   const [selected, setSelected] = useState<Set<string>>(() => new Set(fresh.map((c) => c.model)))
   const [listed, setListed] = useState(true)
   const toggle = (model: string, on: boolean) =>
@@ -567,7 +474,7 @@ function DiscoverDialog({ data, onClose }: { data: ModelCatalogDiscoverResponse;
           <Button
             disabled={adopt.isPending || selected.size === 0}
             onClick={() =>
-              adopt.mutate({ models: Array.from(selected), listed }, {
+              adopt.mutate({ models: Array.from(selected), listed, platform }, {
                 onSuccess: (res) => {
                   toast.success(`已加入 ${res.added.length} 个模型${res.skipped.length ? `，跳过 ${res.skipped.length} 个` : ''}`)
                   onClose()
@@ -582,8 +489,8 @@ function DiscoverDialog({ data, onClose }: { data: ModelCatalogDiscoverResponse;
         </>
       }
     >
-      {data.candidates.length === 0 ? (
-        <EmptyState title="来源里没有可用的 Claude 模型" />
+      {candidates.length === 0 ? (
+        <EmptyState title={`来源里没有可用的 ${platform === 'gemini' ? 'Gemini' : 'Claude'} 模型`} />
       ) : (
         <div className="space-y-4">
           {fresh.length > 0 && (
@@ -598,10 +505,10 @@ function DiscoverDialog({ data, onClose }: { data: ModelCatalogDiscoverResponse;
               <div className="divide-y rounded-md border">{fresh.map(row)}</div>
             </div>
           )}
-          {data.candidates.some((c) => c.inCatalog) && (
+          {candidates.some((c) => c.inCatalog) && (
             <div>
-              <div className="mb-2 text-xs text-muted-foreground">已在目录（{data.candidates.filter((c) => c.inCatalog).length}）</div>
-              <div className="divide-y rounded-md border">{data.candidates.filter((c) => c.inCatalog).map(row)}</div>
+              <div className="mb-2 text-xs text-muted-foreground">已在目录（{candidates.filter((c) => c.inCatalog).length}）</div>
+              <div className="divide-y rounded-md border">{candidates.filter((c) => c.inCatalog).map(row)}</div>
             </div>
           )}
           <p className="text-xs text-muted-foreground">来源地址：<span className="break-all font-mono">{data.sourceUrl}</span></p>
@@ -614,19 +521,20 @@ function DiscoverDialog({ data, onClose }: { data: ModelCatalogDiscoverResponse;
 // ─── 能力编辑弹窗 ─────────────────────────────────────────────────────────────
 
 interface EditModelDialogProps {
+  platform: Platform
   open: boolean
   initial?: ModelCapabilityItem
   initialPricing?: ModelPricing
   onClose: () => void
 }
 
-function EditModelDialog({ open, initial, initialPricing, onClose }: EditModelDialogProps) {
+function EditModelDialog({ platform, open, initial, initialPricing, onClose }: EditModelDialogProps) {
   const upsert = useUpsertManualModel()
-  const [form, setForm] = useState<ManualModelForm>(() => formFromModel(initial, initialPricing))
+  const [form, setForm] = useState<ManualModelForm>(() => formFromModel(platform, initial, initialPricing))
 
   useEffect(() => {
-    if (open) setForm(formFromModel(initial, initialPricing))
-  }, [initial, initialPricing, open])
+    if (open) setForm(formFromModel(platform, initial, initialPricing))
+  }, [platform, initial, initialPricing, open])
 
   const update = <K extends keyof ManualModelForm>(key: K, value: ManualModelForm[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }))
@@ -641,7 +549,7 @@ function EditModelDialog({ open, initial, initialPricing, onClose }: EditModelDi
     if (!form.model.trim()) return toast.error('模型名称不能为空')
     let payload: UpsertManualModelRequest
     try {
-      payload = buildManualPayload(form)
+      payload = buildManualPayload(form, platform)
     } catch (error) {
       toast.error(extractErrorMessage(error))
       return
@@ -655,7 +563,7 @@ function EditModelDialog({ open, initial, initialPricing, onClose }: EditModelDi
     })
   }
 
-  const num = (key: 'maxInputTokens' | 'maxOutputTokens' | 'inputCostPerMillion' | 'outputCostPerMillion' | 'cacheCreationInputCostPerMillion' | 'cacheCreation1hInputCostPerMillion' | 'cacheReadInputCostPerMillion', label: string, unit: string, extra?: { placeholder?: string; description?: string; step?: string }) => (
+  const num = (key: 'maxInputTokens' | 'maxOutputTokens' | 'inputCostPerMillion' | 'outputCostPerMillion' | 'cacheCreationInputCostPerMillion' | 'cacheCreation1hInputCostPerMillion' | 'cacheReadInputCostPerMillion' | 'tierThresholdTokens' | 'inputCostPerMillionAboveThreshold' | 'outputCostPerMillionAboveThreshold' | 'cacheReadInputCostPerMillionAboveThreshold', label: string, unit: string, extra?: { placeholder?: string; description?: string; step?: string }) => (
     <Field label={label} htmlFor={`model-${key}`} description={extra?.description}>
       <div className="flex min-h-9 items-center gap-2">
         <Input id={`model-${key}`} type="number" inputMode="decimal" className="w-36 shrink-0 tabular-nums" min={0} step={extra?.step ?? '1'} value={form[key]} placeholder={extra?.placeholder} disabled={upsert.isPending} onChange={(e) => update(key, e.target.value)} />
@@ -667,7 +575,7 @@ function EditModelDialog({ open, initial, initialPricing, onClose }: EditModelDi
     <ModalShell
       open={open}
       onClose={onClose}
-      title={initial ? `编辑模型 · ${initial.model}` : '手动添加模型'}
+      title={initial ? `编辑模型 · ${initial.model}` : `手动添加 ${platform === 'gemini' ? 'Gemini' : 'Claude'} 模型`}
       description={initial ? '只能修改能力参数与价格；模型 ID 不可改。' : '手动添加的模型可随时编辑或删除；价格可选。'}
       width="max-w-3xl"
       footer={
@@ -682,14 +590,14 @@ function EditModelDialog({ open, initial, initialPricing, onClose }: EditModelDi
     >
       <div className="space-y-6">
         <FieldGrid min="16rem">
-          <Field label="模型 ID" htmlFor="model-id" required description="小写，横杠分隔，例如 claude-opus-4-5">
-            <Input id="model-id" value={form.model} placeholder="claude-opus-4-5" disabled={!!initial || upsert.isPending} onChange={(e) => update('model', e.target.value)} />
+          <Field label="模型 ID" htmlFor="model-id" required description={platform === 'gemini' ? '使用真实模型 ID；仅去除 models/ 前缀，不使用 Claude 别名' : '小写，横杠分隔，例如 claude-opus-4-5'}>
+            <Input id="model-id" value={form.model} placeholder={platform === 'gemini' ? '填写真实 Gemini 模型 ID' : 'claude-opus-4-5'} disabled={!!initial || upsert.isPending} onChange={(e) => update('model', e.target.value)} />
           </Field>
           <Field label="显示名称" htmlFor="model-display" description="留空按模型 ID 推导">
-            <Input id="model-display" value={form.displayName} placeholder="Claude Opus 4.5" disabled={upsert.isPending} onChange={(e) => update('displayName', e.target.value)} />
+            <Input id="model-display" value={form.displayName} placeholder={platform === 'gemini' ? '留空使用模型 ID' : 'Claude Opus 4.5'} disabled={upsert.isPending} onChange={(e) => update('displayName', e.target.value)} />
           </Field>
-          {num('maxInputTokens', '最大输入', 'Token', { placeholder: '200000' })}
-          {num('maxOutputTokens', '最大输出', 'Token', { placeholder: '64000' })}
+          {num('maxInputTokens', '最大输入', 'Token', { placeholder: platform === 'gemini' ? '留空表示未知' : '200000' })}
+          {num('maxOutputTokens', '最大输出', 'Token', { placeholder: platform === 'gemini' ? '留空表示未知' : '64000' })}
           <Field label="输入类型">
             <div className="flex min-h-9 items-center gap-4">
               {(['TEXT', 'IMAGE'] as const).map((type) => (
@@ -712,7 +620,7 @@ function EditModelDialog({ open, initial, initialPricing, onClose }: EditModelDi
         </Field>
 
         <section className="space-y-4 rounded-lg border bg-muted/20 p-4">
-          <Field label="同时维护价格" htmlFor="model-pricing-toggle" description="关闭后保存会清除该模型的手动价格；开启后按每百万 Token 填写，缓存价格留空时按后端默认规则推导。">
+          <Field label="同时维护价格" htmlFor="model-pricing-toggle" description={platform === 'gemini' ? '按每百万 Token 填写；Gemini 缓存写入价固定为 0。分档高价留空时使用对应基础价；关闭会清除手动价格。' : '关闭后保存会清除该模型的手动价格；缓存价格留空时按后端默认规则推导，分档高价留空使用基础价。'}>
             <div className="flex min-h-9 items-center gap-2">
               <Switch id="model-pricing-toggle" checked={form.includePricing} disabled={upsert.isPending} onCheckedChange={(checked) => update('includePricing', checked)} />
               <span className="text-xs text-muted-foreground">{form.includePricing ? '维护' : '不维护'}</span>
@@ -722,9 +630,13 @@ function EditModelDialog({ open, initial, initialPricing, onClose }: EditModelDi
             <FieldGrid min="14rem">
               {num('inputCostPerMillion', '输入', '$/M', { step: '0.000001' })}
               {num('outputCostPerMillion', '输出', '$/M', { step: '0.000001' })}
-              {num('cacheCreationInputCostPerMillion', '缓存写 5 分钟', '$/M', { step: '0.000001', placeholder: '输入 × 1.25' })}
-              {num('cacheCreation1hInputCostPerMillion', '缓存写 1 小时', '$/M', { step: '0.000001', placeholder: '输入 × 2' })}
+              {platform === 'claude' && num('cacheCreationInputCostPerMillion', '缓存写 5 分钟', '$/M', { step: '0.000001', placeholder: '输入 × 1.25' })}
+              {platform === 'claude' && num('cacheCreation1hInputCostPerMillion', '缓存写 1 小时', '$/M', { step: '0.000001', placeholder: '输入 × 2' })}
               {num('cacheReadInputCostPerMillion', '缓存读', '$/M', { step: '0.000001' })}
+              {num('tierThresholdTokens', '分档输入阈值', 'Token', { description: '正整数；留空表示无分档' })}
+              {num('inputCostPerMillionAboveThreshold', '高档输入', '$/M', { step: '0.000001', placeholder: '留空继承基础输入价' })}
+              {num('outputCostPerMillionAboveThreshold', '高档输出', '$/M', { step: '0.000001', placeholder: '留空继承基础输出价' })}
+              {num('cacheReadInputCostPerMillionAboveThreshold', '高档缓存读', '$/M', { step: '0.000001', placeholder: '留空继承基础读取价' })}
             </FieldGrid>
           )}
         </section>

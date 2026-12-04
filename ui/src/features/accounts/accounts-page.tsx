@@ -1,7 +1,12 @@
+import { withNavigationPlatform } from "@/lib/platform-navigation";
+import { PLATFORM_FILTER_OPTIONS, PLATFORM_OPTIONS } from "@/lib/enum-labels";
+import type { Platform } from "@/types/routes";
 import {
   clearAccountAutoDisabled,
   clearAccountCooldown,
   copyAccount,
+  getAccounts,
+  getAccountModelCatalog,
   createAccount,
   deleteAccount,
   discoverAccountSupportedModels,
@@ -14,6 +19,7 @@ import {
   EmptyState,
   ErrorState,
   LoadingState,
+  ModalShell,
   PAGE_SIZE_OPTIONS,
   PageContainer,
   PageHeader,
@@ -38,19 +44,18 @@ import {
 } from "@/components/ui";
 import { EffectiveSheet } from "@/features/routes/effective-sheet";
 import { useAccountEffective, useAccounts, useAccountsStatus, usePromoteAccountModels } from "@/hooks/use-accounts";
-import { useModelCapabilities } from "@/hooks/use-models";
 import { useRuntimeConfig } from "@/hooks/use-runtime-config";
 import { defaultAccountsConfig } from "@/lib/runtime-config-defaults";
 import { buildAccountTestModelOptions, defaultAccountTestModelForOptions, DEFAULT_TEST_PROMPT } from "@/lib/test-models";
 import { cn, extractErrorMessage } from "@/lib/utils";
 import type { Account, AccountStatus } from "@/types/api";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Download, Filter, ListChecks, Plus, Power, RefreshCw, RotateCcw, Trash2, Upload, Users, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { accountRiskLink } from "@/features/account-risk/risk-url-params";
-import { buildBatchUpdate, type BatchEditDraft } from "./account-batch";
+import { crossPlatformBatchError, buildBatchUpdate, type BatchEditDraft } from "./account-batch";
 import { AccountBatchEditModal } from "./account-batch-edit-modal";
 import { BatchRunModal, useBatchRun, type BatchTask } from "./account-batch-run";
 import { AccountCard } from "./account-card";
@@ -154,16 +159,20 @@ function FilterField({ label, children, className }: { label: string; children: 
 }
 
 export function AccountsPage() {
-  const query = useAccounts();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const platformValue = searchParams.get('platform');
+  const platform: Platform | undefined = platformValue === 'claude' || platformValue === 'gemini' ? platformValue : undefined;
+  const query = useAccounts(platform);
+  const allAccounts = useAccounts();
   const runtimeConfig = useRuntimeConfig();
-  const statuses = useAccountsStatus();
-  const modelCapabilities = useModelCapabilities();
+  const statuses = useAccountsStatus(platform);
+  const allStatuses = useAccountsStatus();
+  const modelCapabilities = useQuery({queryKey:["account-model-catalog",platform ?? "all"],queryFn:async()=>({models:(await Promise.all((platform ? [platform] : ["claude","gemini"] as Platform[]).map(getAccountModelCatalog))).flatMap(status=>status.models)})});
   const client = useQueryClient();
   const confirm = useConfirm();
   const navigate = useNavigate();
   const promote = usePromoteAccountModels();
   const batch = useBatchRun();
-  const [searchParams] = useSearchParams();
   const [filters, setFilters] = useState<AccountListFilters>(() => ({ ...DEFAULT_ACCOUNT_FILTERS, keyword: searchParams.get("q") ?? "" }));
   const [sortBy, setSortBy] = useState<AccountSortBy>("default");
   const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
@@ -171,6 +180,8 @@ export function AccountsPage() {
   const [pageSize, setPageSize] = useState(50);
   const [selected, setSelected] = useState<ReadonlySet<number>>(() => new Set());
   const [editor, setEditor] = useState<EditorState | null>(null);
+  const [copying, setCopying] = useState<Account | null>(null);
+  const [copyTarget, setCopyTarget] = useState<Platform>("claude");
   const [testing, setTesting] = useState<Account | null>(null);
   const [effectiveId, setEffectiveId] = useState<number | null>(null);
   const [quickEdit, setQuickEdit] = useState<{ account: Account; field: QuickEditField } | null>(null);
@@ -222,7 +233,7 @@ export function AccountsPage() {
   );
 
   // 换筛选或排序时回到第一页并清空勾选（与 main 一致）；翻页保留勾选，方便跨页批量操作。
-  const filterKey = JSON.stringify([filters, sortBy, sortOrder]);
+  const filterKey = JSON.stringify([platform, filters, sortBy, sortOrder]);
   useEffect(() => {
     setPage(1);
     setSelected(new Set());
@@ -242,7 +253,7 @@ export function AccountsPage() {
   const setFilter = <K extends keyof AccountListFilters>(key: K, value: AccountListFilters[K]) => setFilters((prev) => ({ ...prev, [key]: value }));
   const toggleRuntime = (flag: RuntimeFlag) =>
     setFilters((prev) => ({ ...prev, runtime: prev.runtime.includes(flag) ? prev.runtime.filter((item) => item !== flag) : [...prev.runtime, flag] }));
-  const filteredActive = hasActiveFilters(filters);
+  const filteredActive = hasActiveFilters(filters) || platform !== undefined;
 
   const summary = statuses.data?.summary;
   const total = accounts.length;
@@ -288,11 +299,13 @@ export function AccountsPage() {
   };
 
   const batchTest = () => {
-    const catalog = modelCapabilities.data?.models;
     const byId = new Map(selectedAccounts.map((a) => [a.id, a]));
     startBatch(`批量测试（${selectedAccounts.length} 个账号）`, selectedAccounts, async (item) => {
       const account = byId.get(item.id);
-      const model = defaultAccountTestModelForOptions(buildAccountTestModelOptions(catalog, account?.supportedModels));
+      if (!account) return {status:'skipped',message:'账号已不存在'};
+      const platformCatalog = await getAccountModelCatalog(account.platform);
+      const model = defaultAccountTestModelForOptions(buildAccountTestModelOptions(platformCatalog.models, account.supportedModels, account.platform), account.platform);
+      if (!model) return {status:'failed',message:'当前平台没有可用测试模型，请先填写支持模型或同步目录'};
       const result = await testAccount(item.id, { model, prompt: DEFAULT_TEST_PROMPT });
       const detail = [`模型 ${result.model || model}`, result.status ? `HTTP ${result.status}` : null, result.response ? `响应：${result.response.slice(0, 60)}` : null]
         .filter(Boolean)
@@ -341,7 +354,7 @@ export function AccountsPage() {
    */
   const fetchLatestAccounts = async (action: string): Promise<Map<number, Account> | null> => {
     try {
-      const fresh = (await query.refetch({ throwOnError: true })).data?.accounts ?? [];
+      const fresh = (await getAccounts()).accounts;
       return new Map(fresh.map((a) => [a.id, a]));
     } catch (error) {
       toast.error(`读取最新账号失败，未执行${action}：${extractErrorMessage(error)}`);
@@ -429,13 +442,16 @@ export function AccountsPage() {
     setBatchEditSubmitting(true);
     let fresh: Account[];
     try {
-      fresh = (await query.refetch({ throwOnError: true })).data?.accounts ?? [];
+      fresh = (await getAccounts()).accounts;
     } catch (error) {
       toast.error(`读取最新账号失败，未做任何修改，填写的内容已保留，可稍后再点应用：${extractErrorMessage(error)}`);
       return;
     } finally {
       setBatchEditSubmitting(false);
     }
+    const freshTargets = fresh.filter(account => ids.includes(account.id));
+    const mixedError = crossPlatformBatchError(freshTargets, draft);
+    if (mixedError) { toast.error(mixedError); return; }
     setBatchEditOpen(false);
     const byId = new Map(fresh.map((a) => [a.id, a]));
     const targets = ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
@@ -449,12 +465,17 @@ export function AccountsPage() {
     }, { description: "逐个账号只提交变化的字段；覆盖全局参数在账号现有值上合并。" });
   };
 
-  const copy = (account: Account) =>
+  const copy = (account: Account) => { setCopying(account); setCopyTarget(account.platform); };
+  const confirmCopy = () => {
+    if (!copying) return;
+    const account = copying;
     mutation.mutate(async () => {
-      const created = await copyAccount(account.id);
+      const created = await copyAccount(account.id, {targetPlatform: copyTarget});
+      setCopying(null);
       toast.success(`已复制为 #${created.id}「${created.name}」（已停用）`);
       openEditor({ mode: "edit", account: created, draft: accountFormFromAccount(created), copiedFrom: { id: account.id, name: account.name } });
     });
+  };
 
   const deleteCopy = async () => {
     const copied = editor?.account;
@@ -537,9 +558,9 @@ export function AccountsPage() {
     });
   };
 
-  const clearFilters = () => setFilters(DEFAULT_ACCOUNT_FILTERS);
+  const clearFilters = () => {setFilters(DEFAULT_ACCOUNT_FILTERS);const next=new URLSearchParams(searchParams);next.delete("platform");setSearchParams(next);};
   const createButton = (
-    <Button onClick={() => openEditor({ mode: "create", account: null, draft: defaultAccountForm() })}>
+    <Button onClick={() => openEditor({ mode: "create", account: null, draft: defaultAccountForm(platform ?? 'claude') })}>
       <Plus />
       添加账号
     </Button>
@@ -583,9 +604,9 @@ export function AccountsPage() {
         description={
           <>
             单个账号的配置只影响自身；全局
-            <Link to={RUNTIME_LINKS.capacity} className={RUNTIME_LINK_CLASS}>调度</Link>、
-            <Link to={RUNTIME_LINKS.cooldown} className={RUNTIME_LINK_CLASS}>冷却</Link>、
-            <Link to={RUNTIME_LINKS.uplift} className={RUNTIME_LINK_CLASS}>补偿策略</Link>
+            <Link to={withNavigationPlatform(RUNTIME_LINKS.capacity, searchParams)} className={RUNTIME_LINK_CLASS}>调度</Link>、
+            <Link to={withNavigationPlatform(RUNTIME_LINKS.cooldown, searchParams)} className={RUNTIME_LINK_CLASS}>冷却</Link>、
+            <Link to={withNavigationPlatform(RUNTIME_LINKS.uplift, searchParams)} className={RUNTIME_LINK_CLASS}>补偿策略</Link>
             在运行配置页统一保存。{filteredActive ? `筛选后 ${filtered.length} / 共 ${total} 个。` : `共 ${total} 个账号。`}
           </>
         }
@@ -597,6 +618,8 @@ export function AccountsPage() {
         }
       >
         <div className="space-y-2 pb-2">
+          <FilterField label="平台"><Select value={platform ?? 'all'} onValueChange={value => {const next=new URLSearchParams(searchParams); if(value==='all')next.delete('platform');else next.set('platform',value);setSearchParams(next);}}><SelectTrigger size="sm"><SelectValue /></SelectTrigger><SelectContent>{PLATFORM_FILTER_OPTIONS.map(item=><SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select></FilterField>
+          <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">{PLATFORM_OPTIONS.map(item => {const rows=allAccounts.data?.accounts.filter(account=>account.platform===item.value)??[]; const ready=allStatuses.data?.accounts.filter(status=>status.account.platform===item.value&&status.dispatchable).length??0;return <span key={item.value}>{item.label}：总数 {rows.length} / 启用 {rows.filter(account=>account.enabled).length} / 可用 {ready}</span>})}</div>
           <Segmented<EnabledFilter>
             label="启用状态"
             value={filters.enabled}
@@ -785,8 +808,8 @@ export function AccountsPage() {
                 onEdit={() => openEditor({ mode: "edit", account, draft: accountFormFromAccount(account) })}
                 onCopy={() => copy(account)}
                 onTest={() => setTesting(account)}
-                onDiagnose={() => navigate(accountRiskLink(account.id))}
-                onOpenUsage={() => navigate(`/usage?accountId=${account.id}`)}
+                onDiagnose={() => navigate(`${accountRiskLink(account.id)}&platform=${account.platform}`)}
+                onOpenUsage={() => navigate(`/usage?accountId=${account.id}&platform=${account.platform}`)}
                 onShowEffective={() => setEffectiveId(account.id)}
                 onToggleEnabled={() => run(() => setAccountEnabled(account.id, !account.enabled), account.enabled ? "已停用" : "已启用")}
                 onQuickEdit={(field) => setQuickEdit({ account, field })}
@@ -851,7 +874,7 @@ export function AccountsPage() {
           onSubmit={save}
           onDiscoverSupportedModels={async () => {
             try {
-              const overrides = { baseUrl: editor.draft.baseUrl, apiKey: editor.draft.apiKey || undefined, authType: editor.draft.authType };
+              const overrides = { platform: editor.draft.platform, baseUrl: editor.draft.baseUrl, apiKey: editor.draft.apiKey || undefined, authType: editor.draft.authType };
               // 编辑已有账号时走账号接口：表单里改的地址、密钥覆盖已保存的值，
               // 代理、Header profile 与 TLS profile 仍按该账号的配置，和真实转发一致。
               const result = editor.account
@@ -865,6 +888,10 @@ export function AccountsPage() {
           }}
         />
       )}
+      {copying && <ModalShell open title={`复制 ${copying.name}`} onClose={()=>setCopying(null)} footer={<><Button variant="outline" onClick={()=>setCopying(null)}>取消</Button><Button onClick={confirmCopy} disabled={mutation.isPending}>创建副本并编辑</Button></>}>
+        <Select value={copyTarget} onValueChange={value=>setCopyTarget(value as Platform)}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{PLATFORM_OPTIONS.map(item=><SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select>
+        {copyTarget!==copying.platform && <p className="text-sm text-muted-foreground">跨平台复制将重置认证方式、Header profile、beta 查询参数、支持模型和模型映射规则；副本保持停用。</p>}
+      </ModalShell>}
       <AccountTestModal account={testing} open={testing !== null} onClose={() => setTesting(null)} onDone={invalidate} />
       <AccountQuickEditModal
         key={quickEdit ? `${quickEdit.account.id}-${quickEdit.field}` : "closed"}
@@ -876,12 +903,13 @@ export function AccountsPage() {
       <AccountBatchEditModal
         open={batchEditOpen}
         count={selected.size}
+        platforms={selectedAccounts.map(account => account.platform)}
         tagOptions={tags}
         submitting={batchEditSubmitting}
         onClose={() => setBatchEditOpen(false)}
         onSubmit={(draft) => void submitBatchEdit(draft)}
       />
-      <AccountImportModal open={importOpen} onClose={() => setImportOpen(false)} existingAccounts={accounts} tagOptions={tags} onDone={invalidate} />
+      <AccountImportModal open={importOpen} onClose={() => setImportOpen(false)} existingAccounts={allAccounts.data?.accounts ?? accounts} tagOptions={tags} onDone={invalidate} />
       <AccountExportModal
         open={exportOpen}
         onClose={() => setExportOpen(false)}

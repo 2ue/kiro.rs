@@ -1,3 +1,4 @@
+import { enabledRoutePlatforms } from "@/features/routes/route-platforms";
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Download, Eraser, Pencil, Play, Plus, RotateCcw, Route, Save, Trash2, Upload, X } from "lucide-react";
@@ -364,6 +365,7 @@ function RoutesSnapshot({ routes }: { routes: RouteScenarioContent["routes"] }) 
       {list.map((route) => (
         <div key={route.id || route.prefix} className="flex flex-wrap items-center gap-2 px-3 py-2">
           <span className="font-mono">{displayRoutePrefix(route.prefix)}</span>
+          {enabledRoutePlatforms(route).map(platform=><Badge key={platform} size="xs" className="border bg-transparent text-foreground">{platform==='gemini'?'Gemini':'Claude'}</Badge>)}
           {isBuiltinRoute(route.prefix) && <Badge size="xs" tone="secondary">内置</Badge>}
           {!route.enabled && <Badge size="xs" tone="warning">停用</Badge>}
           <span className="text-muted-foreground">{route.name || "未命名"}</span>
@@ -490,7 +492,9 @@ function PreviewDialog({
         <LoadingState text="计算变化..." />
       ) : (
         <div className="space-y-3">
-          {preview.uncoveredExternalRoutes.length > 0 && (
+          {'availableAccountsByPlatform' in preview && typeof preview.availableAccountsByPlatform === 'object' && preview.availableAccountsByPlatform !== null && <div className="rounded-lg border p-3 text-xs"><div className="mb-1 font-medium">后端可用账号预览（按平台）</div><pre className="overflow-x-auto whitespace-pre-wrap">{JSON.stringify(preview.availableAccountsByPlatform,null,2)}</pre></div>}
+          {preview.uncoveredExternalRoutesByPlatform && Object.entries(preview.uncoveredExternalRoutesByPlatform).map(([platform,routes])=>routes.length>0&&<Callout key={platform} tone="error">{platform==='gemini'?'Gemini':'Claude'} 应用后无可用账号的入口：{routes.join('、')}</Callout>)}
+          {!preview.uncoveredExternalRoutesByPlatform && preview.uncoveredExternalRoutes.length > 0 && (
             <Callout tone="error">这些路由在应用后没有任何可用账号，请求会失败：{preview.uncoveredExternalRoutes.join("、")}</Callout>
           )}
           {preview.unknownRoutes.length > 0 && <Callout tone="warning">场景里有已不存在的路由：{preview.unknownRoutes.join("、")}</Callout>}
@@ -823,7 +827,7 @@ export function RouteScenariosPage() {
                   <div className="flex flex-wrap gap-1.5">
                     {sortRoutes(scenario.content.routes).map((route) => (
                       <Badge key={route.id || route.prefix} size="xs" tone={route.enabled ? "neutral" : "warning"} className="font-mono">
-                        {displayRoutePrefix(route.prefix)}{route.enabled ? "" : "（停用）"}
+                        {displayRoutePrefix(route.prefix)}{route.enabled ? ` · ${enabledRoutePlatforms(route).map(platform=>platform==='gemini'?'Gemini':'Claude').join(' / ') || '无平台入口'}` : "（停用）"}
                       </Badge>
                     ))}
                   </div>

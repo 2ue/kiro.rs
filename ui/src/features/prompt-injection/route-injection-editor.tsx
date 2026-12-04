@@ -1,8 +1,9 @@
+import { withNavigationPlatform } from "@/lib/platform-navigation";
 import { injectionSetting } from "./injection-model";
 import { effectiveInjectionText, injectionCharCount, isInjectionTextEdited } from "./injection-rules";
 import { Badge, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui";
 import type { InjectionCatalogEntry, InjectionItemOverride, RuntimeConfig } from "@/types/api";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 
 /** 三态选择：跟随全局默认 / 开启 / 关闭。 */
 export function TriSelect({
@@ -98,11 +99,12 @@ export function RouteInjectionEditor({
   onChange: (next: Partial<Record<string, InjectionItemOverride>>) => void;
 }) {
   const strict = config.compatProfile === "anthropic-strict";
+  const { search } = useLocation();
   return (
     <div className="space-y-4">
       <p className="text-xs leading-5 text-muted-foreground">
         每一项单独设置，“跟随默认”使用全局默认。注入的文本在
-        <Link className="mx-1 text-primary underline-offset-2 hover:underline" to="/policy-templates?tab=injection">策略模板</Link>
+        <Link className="mx-1 text-primary underline-offset-2 hover:underline" to={withNavigationPlatform("/policy-templates?tab=injection", search)}>策略模板</Link>
         页面编辑，各路由的开关总览见那里的“路由矩阵”。
       </p>
       <SettingGroup title="提示词注入" desc="决定发往上游的 system 里附加哪些提示词；开关按路由生效，文本全局共用。">

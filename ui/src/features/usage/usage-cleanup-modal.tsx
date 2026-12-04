@@ -1,3 +1,4 @@
+import type { Platform } from "@/types/routes"
 import { useEffect, useState } from 'react'
 import { Check, ChevronDown, Eye, Trash2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -13,6 +14,7 @@ import {
 import type { UsageCleanupPreviewResponse, UsageCleanupRequest, UsageCleanupStatusResponse } from '@/types/api'
 import { Badge, Button, Input, Progress } from '@/components/ui'
 import { Callout, Field, FieldGrid, ModalShell, useConfirm } from '@/components/patterns'
+import { cleanupTaskScope } from './usage-cleanup-scope'
 
 const CLEANUP_MAX_OLDER_THAN_DAYS = 3650
 const CLEANUP_DEFAULT_BATCH_SIZE = 10_000
@@ -81,7 +83,7 @@ function KindPicker({ value, onChange, disabled }: { value: CleanupKind; onChang
             aria-checked={selected}
             disabled={disabled}
             onClick={() => onChange(option.value)}
-            className={`min-w-0 rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${selected
+            className={`h-auto min-w-0 flex-col items-stretch gap-0 whitespace-normal rounded-lg border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${selected
               ? option.danger
                 ? 'border-destructive/60 bg-destructive/[0.04] shadow-[0_0_0_1px_hsl(var(--destructive)/0.16)]'
                 : 'border-primary bg-primary/[0.04] shadow-[0_0_0_1px_hsl(var(--primary)/0.16)]'
@@ -105,8 +107,9 @@ function KindPicker({ value, onChange, disabled }: { value: CleanupKind; onChang
   )
 }
 
-function TaskStatus({ status, onCancel, onResume, cancelling, resuming }: {
+function TaskStatus({ status, platform, onCancel, onResume, cancelling, resuming }: {
   status: UsageCleanupStatusResponse
+  platform?: Platform
   onCancel: () => void
   onResume: () => void
   cancelling: boolean
@@ -117,33 +120,35 @@ function TaskStatus({ status, onCancel, onResume, cancelling, resuming }: {
   const total = status.matchedRows ?? (status.remainingRows !== undefined ? status.processedRows + status.remainingRows : undefined)
   const percent = total && total > 0 ? Math.min(100, (status.processedRows / total) * 100) : status.status === 'completed' ? 100 : undefined
   const reason = status.stopReason ? STOP_REASON_LABEL[status.stopReason] ?? status.stopReason : undefined
+  const scope = cleanupTaskScope(status, platform)
   return (
     <section className="space-y-2.5 rounded-lg border bg-muted/20 p-3" aria-label="最近一次清理任务">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[13px] font-medium">最近一次清理</span>
+        <span className="text-[13px] font-medium">最近一次清理 · {scope.label}</span>
         <Badge tone={statusTone(status.status)}>{STATUS_LABEL[status.status] ?? status.status}</Badge>
       </div>
+      {scope.notice && <Callout tone="warning">{scope.notice}</Callout>}
       {percent !== undefined && <Progress value={percent} tone={status.status === 'failed' ? 'error' : running ? 'primary' : 'success'} />}
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span>已清理 <span className="font-medium tabular-nums text-foreground">{formatNumber(status.processedRows)}</span> 条{total !== undefined && ` / ${formatNumber(total)}`}</span>
-        <span>{status.includeSummary ? '清空全部' : status.mode === 'hard_delete' ? '删除明细' : '隐藏明细'}</span>
+        <span>{status.includeSummary ? '清空明细与汇总' : status.mode === 'hard_delete' ? '删除明细' : '隐藏明细'}</span>
         {status.cutoffAt && <span>截止 {formatDate(status.cutoffAt)}</span>}
         {reason && <span>{reason}</span>}
       </div>
       {status.lastError && <p className="text-xs text-destructive">{status.lastError}</p>}
       {running && (
-        <Button variant="outline" size="sm" className="w-full" onClick={onCancel} disabled={cancelling}>停止清理</Button>
+        <Button variant="outline" size="sm" className="w-full" onClick={onCancel} disabled={cancelling}>停止{scope.label}清理</Button>
       )}
       {resumable && (
         <Button variant="outline" size="sm" className="w-full" onClick={onResume} disabled={resuming}>
-          {resuming ? '继续中…' : '继续清理剩余数据'}
+          {resuming ? '继续中…' : `继续清理${scope.label}剩余数据`}
         </Button>
       )}
     </section>
   )
 }
 
-export function UsageCleanupModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function UsageCleanupModal({ open, onClose, platform }: { open: boolean; onClose: () => void; platform?: Platform }) {
   const [kind, setKind] = useState<CleanupKind>('soft')
   const [range, setRange] = useState<CleanupRange>('all')
   const [olderThanDays, setOlderThanDays] = useState('30')
@@ -164,9 +169,10 @@ export function UsageCleanupModal({ open, onClose }: { open: boolean; onClose: (
   const days = kind === 'all' || range === 'all' ? 0 : boundedInteger(olderThanDays, 30, 1, CLEANUP_MAX_OLDER_THAN_DAYS)
 
   // Any change to what would be cleaned makes the shown count stale.
-  useEffect(() => { setPreviewResult(null) }, [kind, range, olderThanDays])
+  useEffect(() => { setPreviewResult(null) }, [kind, range, olderThanDays, platform])
 
   const buildRequest = (): UsageCleanupRequest => ({
+    platform,
     mode: kind === 'hard' ? 'hard_delete' : 'soft_delete',
     includeSummary: kind === 'all',
     olderThanDays: days,
@@ -174,7 +180,7 @@ export function UsageCleanupModal({ open, onClose }: { open: boolean; onClose: (
     pauseMsBetweenBatches: boundedInteger(pauseMs, CLEANUP_DEFAULT_PAUSE_MS, 0, CLEANUP_MAX_PAUSE_MS),
   })
 
-  const rangeText = days === 0 ? '现在之前的全部用量明细' : `${days} 天前的用量明细`
+  const rangeText = `${platform === 'gemini' ? 'Gemini ' : platform === 'claude' ? 'Claude ' : '全部平台 '}${days === 0 ? '现在之前的全部用量明细' : `${days} 天前的用量明细`}`
 
   const handlePreview = async () => {
     try {
@@ -188,7 +194,7 @@ export function UsageCleanupModal({ open, onClose }: { open: boolean; onClose: (
     const request = buildRequest()
     const count = previewResult ? `${formatNumber(previewResult.matchedRows)} 条` : ''
     const consequence = kind === 'all'
-      ? '明细和全部汇总都会清空，总览、趋势、排行会从零开始，无法恢复。'
+      ? `${platform ? '所选平台的' : ''}明细和汇总都会清空，对应总览、趋势、排行会从零开始，无法恢复。`
       : kind === 'hard'
         ? '明细会从数据库删除，无法恢复；总览和趋势的汇总保留。'
         : '明细不再显示；总览和趋势的汇总保留。'
@@ -221,7 +227,7 @@ export function UsageCleanupModal({ open, onClose }: { open: boolean; onClose: (
     if (!status?.jobId) return
     try {
       await resumeCleanup.mutateAsync(status.jobId)
-      toast.success('已继续清理')
+      toast.success(`已继续${cleanupTaskScope(status, platform).label}清理`)
     } catch (error) {
       toast.error(`继续失败：${extractErrorMessage(error)}`)
     }
@@ -231,7 +237,7 @@ export function UsageCleanupModal({ open, onClose }: { open: boolean; onClose: (
     <ModalShell
       open={open}
       onClose={onClose}
-      title="清理用量记录"
+      title={`清理用量记录 · ${platform === 'gemini' ? 'Gemini' : platform === 'claude' ? 'Claude' : '全部平台'}`}
       description="按批次在后台执行，不影响正在处理的请求。"
       width="max-w-2xl"
       footer={
@@ -351,6 +357,7 @@ export function UsageCleanupModal({ open, onClose }: { open: boolean; onClose: (
         {status && status.status !== 'idle' && (
           <TaskStatus
             status={status}
+            platform={platform}
             onCancel={() => void handleCancel()}
             onResume={() => void handleResume()}
             cancelling={cancelCleanup.isPending}

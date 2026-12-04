@@ -1,3 +1,7 @@
+import { useSearchParams } from 'react-router-dom'
+import { analysisPlatform, platformQuery, platformSearch } from '@/features/shared/analysis-platform'
+import { PlatformFilter, PlatformBadge } from '@/features/shared/platform-filter'
+import type { Platform } from '@/types/routes'
 import {
 Callout,
 EmptyState,
@@ -43,7 +47,7 @@ import { formatDate } from '@/lib/format'
 import { extractErrorMessage } from '@/lib/utils'
 import type { AdminAuditLogPageQuery,AdminAuditLogRow } from '@/types/api'
 import { Activity,CheckCircle2,Eye,FileClock,Filter,RefreshCw,Settings2,X,XCircle } from 'lucide-react'
-import { useMemo,useState } from 'react'
+import { useEffect,useMemo,useState } from 'react'
 import { toast } from 'sonner'
 import {
 ACCOUNT_EVENT_ORDER,
@@ -308,15 +312,21 @@ function RetentionDialog({ open, onClose }: { open: boolean; onClose: () => void
 
 const DEFAULT_ACCOUNT_FILTER: AccountFilterState = { range: '24', kind: '__all__', source: '__all__', account: '' }
 
-function AccountEventsView({ onSelect }: { onSelect: (record: AdminAuditLogRow) => void }) {
-  const [filter, setFilter] = useState<AccountFilterState>(DEFAULT_ACCOUNT_FILTER)
-  const [page, setPage] = useState(1)
+function AccountEventsView({ onSelect, platform }: { onSelect: (record: AdminAuditLogRow) => void; platform?: Platform }) {
+  const [filter, setFilter] = useState<AccountFilterState>(() => ({ ...DEFAULT_ACCOUNT_FILTER, range: new URLSearchParams(window.location.search).get('eventsRange') ?? DEFAULT_ACCOUNT_FILTER.range, kind: new URLSearchParams(window.location.search).get('eventsKind') ?? '__all__', source: new URLSearchParams(window.location.search).get('eventsSource') ?? '__all__', account: new URLSearchParams(window.location.search).get('eventsAccount') ?? '' }))
+  const [urlParams, setUrlParams] = useSearchParams()
+  const [page, setPage] = useState(() => Math.max(1, Number.parseInt(urlParams.get('eventsPage') ?? '1', 10) || 1))
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_LIMIT)
   // Recomputed only when the filter or page changes, so the time window doesn't move on every render.
-  const query = useMemo(() => accountEventQuery(filter, page, pageSize), [filter, page, pageSize])
+  const query = useMemo(() => accountEventQuery({ ...filter, platform }, page, pageSize), [filter, page, pageSize, platform])
+  useEffect(() => {
+    const next = new URLSearchParams(urlParams)
+    for (const [key, value] of Object.entries({ eventsPage: String(page), eventsRange: filter.range, eventsKind: filter.kind, eventsSource: filter.source, eventsAccount: filter.account })) { if (value) next.set(key, value); else next.delete(key) }
+    if (next.toString() !== urlParams.toString()) setUrlParams(next, { replace: true })
+  }, [page, filter, urlParams, setUrlParams])
   const logs = useAuditLogsPage(query)
   const summaryHours = filter.range === 'all' ? 720 : Number(filter.range)
-  const summary = useAccountEventSummary(summaryHours, filter.source === '__all__' ? undefined : filter.source)
+  const summary = useAccountEventSummary(summaryHours, filter.source === '__all__' ? undefined : filter.source, platform)
   const records = logs.data?.records ?? []
   const pending = logs.isPlaceholderData || logs.isFetching
   const tiles = summaryTiles(summary.data?.items ?? [])
@@ -414,7 +424,7 @@ function AccountEventsView({ onSelect }: { onSelect: (record: AdminAuditLogRow) 
                   if (!event) return null
                   return (
                     <TableRow key={record.id} className="cursor-pointer hover:bg-muted/40" onClick={() => onSelect(record)}>
-                      <TableCell className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{formatDate(record.createdAt)}</TableCell>
+                      <TableCell className="whitespace-nowrap text-xs tabular-nums text-muted-foreground">{formatDate(record.createdAt)}<div className="mt-1"><PlatformBadge platform={record.platform ?? accountEventView(record)?.platform} /></div></TableCell>
                       <TableCell className="max-w-64">
                         <button
                           type="button"
@@ -424,6 +434,7 @@ function AccountEventsView({ onSelect }: { onSelect: (record: AdminAuditLogRow) 
                         >
                           {event.accountLabel}
                         </button>
+                        <div className="mt-1"><PlatformBadge platform={event.platform} /></div>
                         <div className="text-[0.62rem] text-muted-foreground/70">账号 #{event.accountId}</div>
                       </TableCell>
                       <TableCell><Badge tone={event.tone}>{event.label}</Badge></TableCell>
@@ -456,10 +467,11 @@ function AccountEventsView({ onSelect }: { onSelect: (record: AdminAuditLogRow) 
 
 // ─── 全部操作 ─────────────────────────────────────────────────────────────────
 
-function AllLogsView({ onSelect }: { onSelect: (record: AdminAuditLogRow) => void }) {
-  const [page, setPage] = useState(1)
+function AllLogsView({ onSelect, platform }: { onSelect: (record: AdminAuditLogRow) => void; platform?: Platform }) {
+  const [urlParams, setUrlParams] = useSearchParams()
+  const [page, setPage] = useState(() => Math.max(1, Number.parseInt(urlParams.get('logsPage') ?? '1', 10) || 1))
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_LIMIT)
-  const [q, setQ] = useState('')
+  const [q, setQ] = useState(() => urlParams.get('logsQ') ?? '')
   const [successFilter, setSuccessFilter] = useState<'__all__' | 'success' | 'failed'>('__all__')
   const [categoryFilter, setCategoryFilter] = useState('__all__')
   const [showFilters, setShowFilters] = useState(false)
@@ -467,12 +479,19 @@ function AllLogsView({ onSelect }: { onSelect: (record: AdminAuditLogRow) => voi
   // 搜索与分类都交给服务端：按条件翻页，不再只过滤当前已加载的一页。
   const debouncedQ = useDebouncedValue(q.trim(), 300)
   const query = useMemo<AdminAuditLogPageQuery>(() => ({
+    platform,
     page,
     limit: pageSize,
     success: successFilter === '__all__' ? undefined : successFilter === 'success',
     actions: categoryFilter === '__all__' ? undefined : categoryActions(categoryFilter),
     q: debouncedQ || undefined,
-  }), [page, pageSize, successFilter, categoryFilter, debouncedQ])
+  }), [platform, page, pageSize, successFilter, categoryFilter, debouncedQ])
+  useEffect(() => {
+    const next = new URLSearchParams(urlParams)
+    next.set('logsPage', String(page))
+    if (q) next.set('logsQ', q); else next.delete('logsQ')
+    if (next.toString() !== urlParams.toString()) setUrlParams(next, { replace: true })
+  }, [page, q, urlParams, setUrlParams])
   const logs = useAuditLogsPage(query)
   const pending = logs.isPlaceholderData || logs.isFetching
   const records = logs.data?.records ?? []
@@ -643,7 +662,10 @@ function PageNav({ page, pageSize, hasNext, pending, onChange, onPageSizeChange 
 // ─── 主页 ──────────────────────────────────────────────────────────────────────
 
 export function AuditPage() {
-  const [view, setView] = useState<'accounts' | 'all'>('accounts')
+  const [searchParams, setSearchParams] = useSearchParams()
+  const platform = analysisPlatform(searchParams.get('platform'))
+  const view = searchParams.get('tab') === 'all' ? 'all' : 'accounts'
+  const setView = (value: string) => { const next = new URLSearchParams(searchParams); next.set('tab', value); setSearchParams(next, { replace: true }) }
   const [selected, setSelected] = useState<AdminAuditLogRow | null>(null)
   const [retentionOpen, setRetentionOpen] = useState(false)
   const runtimeConfig = useRuntimeConfig()
@@ -664,13 +686,14 @@ export function AuditPage() {
       />
 
       <SectionCard>
-        <Tabs value={view} onValueChange={(value) => setView(value as typeof view)}>
+        <div className="mb-4"><PlatformFilter value={platform} onChange={(next) => setSearchParams(platformSearch(searchParams, next), { replace: true })} /></div>
+        <Tabs value={view} onValueChange={(value) => setView(value)}>
           <TabsList className="mb-4">
             <TabsTrigger value="accounts"><Activity className="size-3.5" />账号异动</TabsTrigger>
             <TabsTrigger value="all"><FileClock className="size-3.5" />全部操作</TabsTrigger>
           </TabsList>
         </Tabs>
-        {view === 'accounts' ? <AccountEventsView onSelect={setSelected} /> : <AllLogsView onSelect={setSelected} />}
+        {view === 'accounts' ? <AccountEventsView key={platform} platform={platformQuery(platform)} onSelect={setSelected} /> : <AllLogsView key={platform} platform={platformQuery(platform)} onSelect={setSelected} />}
       </SectionCard>
 
       <AuditDetailModal record={selected} open={Boolean(selected)} onClose={() => setSelected(null)} />

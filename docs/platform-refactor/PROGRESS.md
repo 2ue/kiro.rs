@@ -26,8 +26,8 @@
 | G2 | 本地完成 `e48455e4` | [路由平台/容量验收](history/g2-verification-20261204.md)：双完整1449/0/13、时序8/0、Clippy573、HTTP378项与六清理通过 |
 | G3 | synthetic样本已接入；真实录制待验 | [样本边界](history/g3-synthetic-fixtures-20261204.md)，52case供G4本地mock实施 |
 | G4 | 本地提交 `b8446807`；真实目录待验 | [验收](history/g4-verification-20261204.md)：默认1620/0/13，无默认先1612/8/13后同binary完整1620/0/13；时序8/8；最终Gemini167/167、G4定向67/67、48golden、Clippy558及check/build通过；全套后夹具与lint变化边界保留 |
-| G5 | 本地实现与门禁完成，待提交 | [验收](history/g5-verification-20261205.md)：最终33+11+8与48golden通过，Clippy549/check/build/fmt与两checker通过；HTTP254项及真实worker重启34项/全部清理通过；原失败保留 |
-| G6 | 本地门禁/浏览器完成，待G5后提交 | [验收](history/g6-verification-20261205.md)：Node219/219、tsc+Vite、13面与四编辑入口；最终隐藏模型/清理scope及布局/history409三场1280截图通过 |
+| G5 | 本地完成 `d3fa2602` | [验收](history/g5-verification-20261205.md)：最终33+11+8与48golden通过，Clippy549/check/build/fmt与两checker通过；HTTP254项及真实worker重启34项/全部清理通过；原失败保留 |
+| G6 | 本地门禁/浏览器完成 | [验收](history/g6-verification-20261205.md)：Node219/219、tsc+Vite、13面与四编辑入口；最终隐藏模型/清理scope及布局/history409三场1280截图通过 |
 | G7 | B15首轮失败，兼容补修中 | B2纯5项通过；真实Python不接受SSE注释、JS静默error、CLI非本地启动请求，首轮失败保留；真实dispatch summary/overview Gemini非零、Claude0通过；B16/full待跑 |
 
 ## 最近验证

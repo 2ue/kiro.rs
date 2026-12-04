@@ -18,7 +18,7 @@ import {
   Textarea,
 } from '@/components/ui'
 import { SupportedModelTagsEditor } from '@/features/shared/supported-model-tags'
-import { ACCOUNT_AUTH_TYPE_OPTIONS, USAGE_PROJECTION_MODE_OPTIONS } from '@/lib/enum-labels'
+import { accountAuthTypeOptions, PLATFORM_OPTIONS, USAGE_PROJECTION_MODE_OPTIONS } from '@/lib/enum-labels'
 import { extractErrorMessage } from '@/lib/utils'
 import type { Account, AccountAuthType, UsageProjectionMode } from '@/types/api'
 import { BATCH_CONCURRENCY, runWithConcurrency, type BatchRowStatus } from './account-batch'
@@ -212,6 +212,7 @@ export function AccountImportModal({ open, onClose, existingAccounts, tagOptions
             <thead className="bg-muted/40 text-xs text-muted-foreground">
               <tr>
                 <th className="w-28 px-3 py-2 text-left font-medium">来源</th>
+                <th className="px-3 py-2 text-left font-medium">平台</th>
                 <th className="px-3 py-2 text-left font-medium">名称</th>
                 <th className="px-3 py-2 text-left font-medium">服务地址</th>
                 <th className="w-36 px-3 py-2 text-left font-medium">密钥</th>
@@ -227,6 +228,7 @@ export function AccountImportModal({ open, onClose, existingAccounts, tagOptions
                     <div className="max-w-[7rem] truncate" title={row.origin}>{row.origin}</div>
                     <div>第 {row.position} 条</div>
                   </td>
+                  <td className="px-3 py-2">{row.request?.platform === 'gemini' ? 'Gemini' : row.request ? 'Claude' : '-'}</td>
                   <td className="max-w-[12rem] break-words px-3 py-2">{row.name}</td>
                   <td className="max-w-[16rem] break-all px-3 py-2 text-xs">{row.baseUrl}</td>
                   <td className="px-3 py-2 font-mono text-xs">{row.maskedKey}</td>
@@ -312,11 +314,14 @@ export function AccountImportModal({ open, onClose, existingAccounts, tagOptions
                 <Field label="成本倍率" description="留空用默认 1">
                   <NumberInput value={defaults.costMultiplier} onChange={(v) => setDefault('costMultiplier', v)} step="0.01" min={0} unit="×" placeholder="1" />
                 </Field>
+                <Field label="文本导入平台" description="JSON 保留文件中的平台；旧 JSON 缺省为 Claude">
+                  <Select value={defaults.platform} onValueChange={v => {setDefault('platform',v as 'claude'|'gemini');setDefault('authType',v === 'gemini' ? 'x_goog_api_key' : 'bearer')}}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{PLATFORM_OPTIONS.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select>
+                </Field>
                 <Field label="认证方式">
                   <Select value={defaults.authType} onValueChange={(v) => setDefault('authType', v as AccountAuthType)}>
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      {ACCOUNT_AUTH_TYPE_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+                      {accountAuthTypeOptions(defaults.platform).map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
                     </SelectContent>
                   </Select>
                 </Field>
@@ -332,7 +337,7 @@ export function AccountImportModal({ open, onClose, existingAccounts, tagOptions
                   <TagsField value={defaults.tags} options={tagOptions} onChange={(v) => setDefault('tags', v)} />
                 </Field>
                 <Field label="支持模型" description="空表示不限制" className="sm:col-span-2">
-                  <SupportedModelTagsEditor value={defaults.supportedModels} onChange={(v) => setDefault('supportedModels', v)} />
+                  <SupportedModelTagsEditor platform={defaults.platform} value={defaults.supportedModels} onChange={(v) => setDefault('supportedModels', v)} />
                 </Field>
               </div>
             </FormSection>

@@ -1,4 +1,9 @@
-import { useMemo, useState } from 'react'
+import { withNavigationPlatform } from '@/lib/platform-navigation'
+import type { Platform } from "@/types/routes"
+import { analysisPlatform, platformQuery, platformSearch, analysisError, bucketSetsMatch } from '@/features/shared/analysis-platform'
+import { PlatformFilter, PlatformBadge } from '@/features/shared/platform-filter'
+import { resolveRoutePlatform } from '@/features/cache-policies/route-policy-transfer'
+import { useMemo, useState, type ComponentProps } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
@@ -42,7 +47,7 @@ import {
   zeroBelowCent,
 } from './overview-metrics'
 import { rankUsageFilter, type RankingDimension, type RankUsageFilter } from './rank-links'
-import { OverviewTrendCard, accountTrendViews, routeTrendViews, summaryTrendViews } from './overview-trends'
+import { OverviewTrendCard, accountTrendViews, routeTrendViews, summaryTrendViews, type TrendView } from './overview-trends'
 import {
   buildRouteOverviewRows,
   routeInsights,
@@ -60,6 +65,9 @@ import type {
   AccountStatus,
   UsageAccountLatencyRow,
   UsageOverviewMetrics,
+  UsageOverviewSummaryResponse,
+  UsageOverviewResponse,
+  UsageSummary,
   UsageOverviewPoolRow,
   UsageOverviewRankRow,
   UsageOverviewRouteRow,
@@ -166,7 +174,7 @@ function formatHitRate(rate: number | null): string {
 /** 跳到用量页，带上账号 / 路由 / 模型 / 请求 Key 与时间范围筛选。 */
 function usageLink(
   navigate: ReturnType<typeof useNavigate>,
-  params: RankUsageFilter & { since: string; until: string },
+  params: RankUsageFilter & { platform?: Platform; since: string; until: string },
 ) {
   const search = new URLSearchParams()
   if (params.accountId) search.set('accountId', String(params.accountId))
@@ -176,6 +184,7 @@ function usageLink(
   if (params.requestApiKeyId) search.set('requestApiKeyId', params.requestApiKeyId)
   if (params.since) search.set('since', localDateTimeValue(params.since))
   if (params.until) search.set('until', localDateTimeValue(params.until))
+  if (params.platform) search.set('platform', params.platform)
   navigate(`/usage?${search.toString()}`)
 }
 
@@ -263,7 +272,9 @@ function OverallSummarySection({
   accountCostUsd,
   rawTokens,
   realtime,
+  platformParts,
 }: {
+  platformParts?: Array<{ platform: Platform; summary?: UsageOverviewSummaryResponse; overview?: UsageOverviewResponse; realtime?: UsageSummary['realtime']; failed: boolean }>
   metrics: UsageOverviewMetrics
   billing: BillingTotals
   accountCostUsd: number
@@ -275,10 +286,31 @@ function OverallSummarySection({
   const delta = accountCostDelta(billing.reportedCostUsd, accountCostUsd)
   const profitUsd = zeroBelowCent(billing.profitUsd)
   const reportedTokens = totalTokenUsage(metrics)
+  const partValue = (title: string, part: NonNullable<typeof platformParts>[number]) => {
+    if (part.failed) return '统计未就绪'
+    const summary = part.summary
+    if (!summary) return '加载中'
+    const m = summary.totals.all
+    const b = summary.external
+    switch (title) {
+      case '实时 RPM': return part.realtime ? formatNumber(part.realtime.rpm) : '加载中'
+      case '请求数': return formatNumber(m.requests)
+      case '成功率': return formatPercent(metricsShare(m.successRequests, m.requests))
+      case '缓存命中率': return formatHitRate(cacheHitRate(m))
+      case '估算计费': return formatUsdFixed2(b.reportedCostUsd)
+      case '原始计费': return formatUsdFixed2(b.rawCostUsd)
+      case '可计费': return formatUsdFixed2(b.billableCostUsd)
+      case '上游原始量': return part.overview ? formatCompact(part.overview.rawTokens) : '加载中'
+      case '账号成本': return part.overview ? formatUsdFixed2(part.overview.accountCostUsd) : '加载中'
+      case '差额': return part.overview ? formatUsdFixed2(b.reportedCostUsd - part.overview.accountCostUsd) : '加载中'
+      default: return undefined
+    }
+  }
+  const SummaryStatCard = (props: ComponentProps<typeof StatCard>) => <div><StatCard {...props} />{platformParts && <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 pt-1 text-[0.65rem] text-muted-foreground">{platformParts.map((part) => <span key={part.platform}>{part.platform === 'claude' ? 'Claude' : 'Gemini'}：{partValue(String(props.title), part)}</span>)}</div>}</div>
   return (
     <SectionCard>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
+        <SummaryStatCard
           title="请求数"
           value={formatCompact(metrics.requests)}
           valueTitle={formatNumber(metrics.requests)}
@@ -286,14 +318,14 @@ function OverallSummarySection({
           icon={<Activity />}
           tone="primary"
         />
-        <StatCard
+        <SummaryStatCard
           title="成功率"
           value={formatPercent(metricsShare(metrics.successRequests, metrics.requests))}
           desc={`错误率 ${formatPercent(metrics.errorRate)} · 平均耗时 ${Math.round(metrics.averageDurationMs)} ms`}
           icon={<TrendingUp />}
           tone={metrics.errorRate > 0.05 ? 'warning' : 'success'}
         />
-        <StatCard
+        <SummaryStatCard
           title="实时 RPM"
           value={formatNumber(realtime?.rpm ?? 0)}
           desc={realtime
@@ -302,15 +334,15 @@ function OverallSummarySection({
           icon={<Zap />}
           tone="info"
         />
-        <StatCard
+        <SummaryStatCard
           title="缓存命中率"
           value={formatHitRate(hitRate)}
           desc={HIT_RATE_HINT[hitLevel] || '缓存读 ÷（未缓存输入 + 缓存读 + 缓存写）'}
           icon={<Layers3 />}
           tone={HIT_RATE_TONE[hitLevel]}
         />
-        <TokenSummaryCard metrics={metrics} className="sm:col-span-2" />
-        <StatCard
+        <div className="sm:col-span-2"><TokenSummaryCard metrics={metrics} />{platformParts && <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 pt-1 text-[0.65rem] text-muted-foreground">{platformParts.map((part) => <span key={part.platform}>{part.platform === 'claude' ? 'Claude' : 'Gemini'}：{part.failed ? '统计未就绪' : part.summary ? `输入 ${formatCompact(part.summary.totals.all.inputTokens)} · 输出 ${formatCompact(part.summary.totals.all.outputTokens)} · 读 ${formatCompact(part.summary.totals.all.cacheReadInputTokens)} · 写 ${formatCompact(part.summary.totals.all.cacheCreationInputTokens)}` : '加载中'}</span>)}</div>}</div>
+        <SummaryStatCard
           title="上游原始量"
           value={formatCompact(rawTokens)}
           valueTitle={formatNumber(rawTokens)}
@@ -318,35 +350,35 @@ function OverallSummarySection({
           icon={<Layers3 />}
           tone="default"
         />
-        <StatCard
+        <SummaryStatCard
           title="估算计费"
           value={formatUsdFixed2(billing.reportedCostUsd)}
           desc={`按最终上报 usage 计价 · 计价覆盖 ${formatPercent(metricsShare(metrics.pricedRequests, metrics.requests))}`}
           icon={<DollarSign />}
           tone="primary"
         />
-        <StatCard
+        <SummaryStatCard
           title="原始计费"
           value={formatUsdFixed2(billing.rawCostUsd)}
           desc="按上游原始 usage 计价"
           icon={<DollarSign />}
           tone="warning"
         />
-        <StatCard
+        <SummaryStatCard
           title="账号成本"
           value={formatUsdFixed2(accountCostUsd)}
           desc="上游原始成本 × 各账号成本倍率"
           icon={<Wallet />}
           tone="warning"
         />
-        <StatCard
+        <SummaryStatCard
           title="差额"
           value={`${delta.deltaUsd >= 0 ? '+' : '-'}${formatUsdFixed2(Math.abs(delta.deltaUsd))}`}
           desc={`估算计费 - 账号成本 · 占账号成本 ${delta.percentText}`}
           icon={<TrendingUp />}
           tone={delta.tone === 'loss' ? 'error' : delta.tone === 'profit' ? 'success' : 'default'}
         />
-        <StatCard
+        <SummaryStatCard
           title="可计费"
           value={formatUsdFixed2(billing.billableCostUsd)}
           desc={(
@@ -382,6 +414,7 @@ function AccountsSection({
   latencyUnavailable,
   range,
   navigate,
+  platform,
 }: {
   billing: BillingTotals & { pools: UsageOverviewPoolRow[] }
   accounts: Account[]
@@ -392,6 +425,7 @@ function AccountsSection({
   latency: UsageAccountLatencyRow[]
   latencyUnavailable: string
   range: { from: string; to: string }
+  platform?: Platform
   navigate: ReturnType<typeof useNavigate>
 }) {
   const usageById = new Map(billing.pools.map((item) => [item.poolId, item]))
@@ -542,7 +576,7 @@ function AccountsSection({
                           size="xs"
                           className="h-auto max-w-[260px] justify-start truncate px-0 text-left text-xs font-semibold"
                           title={`账号 #${accountId} · 查看用量明细`}
-                          onClick={() => usageLink(navigate, { accountId, since: range.from, until: range.to })}
+                          onClick={() => usageLink(navigate, { platform, accountId, since: range.from, until: range.to })}
                         >
                           #{accountId} {name}
                         </Button>
@@ -626,6 +660,7 @@ function RoutesSection({
   latencyUnavailable,
   range,
   navigate,
+  platform,
 }: {
   routes: RouteConfig[]
   /** 路由配置是否已读取成功；没成功时不判断启停和已删除 */
@@ -635,6 +670,7 @@ function RoutesSection({
   latency: UsageRouteLatencyRow[]
   latencyUnavailable: string
   range: { from: string; to: string }
+  platform?: Platform
   navigate: ReturnType<typeof useNavigate>
 }) {
   const rows = buildRouteOverviewRows(routes, usage, latency, routesLoaded)
@@ -745,7 +781,7 @@ function RoutesSection({
                             size="xs"
                             className="h-auto max-w-[220px] justify-start truncate px-0 text-left text-xs font-semibold"
                             title={`路由 ${key} · 查看用量明细`}
-                            onClick={() => usageLink(navigate, { route: key, since: range.from, until: range.to })}
+                            onClick={() => usageLink(navigate, { platform, route: key, since: range.from, until: range.to })}
                           >
                             {name}
                           </Button>
@@ -758,7 +794,7 @@ function RoutesSection({
                             size="icon-xs"
                             title="编辑路由"
                             aria-label={`编辑路由 ${key}`}
-                            onClick={() => navigate(routeEditorPath(route.id))}
+                            onClick={() => navigate(withNavigationPlatform(routeEditorPath(route.id), `platform=${platform}`))}
                           >
                             <Edit3 className="size-3" />
                           </Button>
@@ -928,6 +964,7 @@ function RankingsSection({
   rankings,
   range,
   navigate,
+  platform,
 }: {
   rankings: {
     totalRequests: number
@@ -939,10 +976,11 @@ function RankingsSection({
     topErrors: UsageOverviewRankRow[]
   }
   range: { from: string; to: string }
+  platform?: Platform
   navigate: ReturnType<typeof useNavigate>
 }) {
   const [dimension, setDimension] = useState<RankingDimension>('models')
-  const openUsage = (filter: RankUsageFilter) => usageLink(navigate, { ...filter, since: range.from, until: range.to })
+  const openUsage = (filter: RankUsageFilter) => usageLink(navigate, { platform, ...filter, since: range.from, until: range.to })
   const rankViews: Array<{ key: RankingDimension; label: string; rows: UsageOverviewRankRow[]; total: number; errorRank?: boolean }> = [
     { key: 'models', label: '模型', rows: rankings.topModels, total: rankings.totalRequests },
     { key: 'accounts', label: '账号', rows: rankings.topAccounts, total: rankings.totalRequests },
@@ -978,6 +1016,8 @@ function RankingsSection({
 export function OverviewPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
+  const platform = analysisPlatform(searchParams.get('platform'))
+  const selectedPlatform = platformQuery(platform)
   const autoRefresh = useAutoRefreshPreference(AUTO_REFRESH_KEY, 30)
 
   const tabParam = searchParams.get('tab')
@@ -993,7 +1033,7 @@ export function OverviewPage() {
   const [customError, setCustomError] = useState('')
 
   const hourlyParam = searchParams.get('granularity') === 'hour'
-  const queryParams = useMemo(() => {
+  const rangeQueryParams = useMemo(() => {
     if (rangeKey) {
       // 7 天范围允许显式切到按小时；其余预设沿用后端默认粒度。
       return rangeKey === 'last7d' && hourlyParam
@@ -1005,6 +1045,7 @@ export function OverviewPage() {
     }
     return { timezone: TIMEZONE, range: 'today' }
   }, [fromParam, hourlyParam, rangeKey, searchParams, toParam])
+  const queryParams = useMemo(() => ({ ...rangeQueryParams, platform: selectedPlatform }), [rangeQueryParams, selectedPlatform])
   const rankingQueryParams = useMemo(() => ({ ...queryParams, topN: 50 as number }), [queryParams])
 
   // 只有包含“现在”的范围才自动刷新；昨天、固定区间不会再变。
@@ -1017,6 +1058,14 @@ export function OverviewPage() {
   const overview = useUsageOverview(queryParams, refreshInterval, !summary.isError)
   const series = useUsageOverviewSeries(queryParams, refreshInterval, (activeTab === 'summary' || activeTab === 'accounts' || activeTab === 'routes') && !summary.isError)
   const rankings = useUsageOverviewRankings(rankingQueryParams, refreshInterval, activeTab === 'rankings' && !summary.isError)
+  const claudeRealtime = useUsageSummary(refreshInterval, 'claude', platform === 'all' && activeTab === 'summary')
+  const geminiRealtime = useUsageSummary(refreshInterval, 'gemini', platform === 'all' && activeTab === 'summary')
+  const claudeSummary = useUsageOverviewSummary({ ...rangeQueryParams, platform: 'claude' }, refreshInterval, platform === 'all')
+  const geminiSummary = useUsageOverviewSummary({ ...rangeQueryParams, platform: 'gemini' }, refreshInterval, platform === 'all')
+  const claudeOverview = useUsageOverview({ ...rangeQueryParams, platform: 'claude' }, refreshInterval, platform === 'all' && activeTab === 'summary')
+  const geminiOverview = useUsageOverview({ ...rangeQueryParams, platform: 'gemini' }, refreshInterval, platform === 'all' && activeTab === 'summary')
+  const claudeSeries = useUsageOverviewSeries({ ...rangeQueryParams, platform: 'claude' }, refreshInterval, platform === 'all' && activeTab === 'summary')
+  const geminiSeries = useUsageOverviewSeries({ ...rangeQueryParams, platform: 'gemini' }, refreshInterval, platform === 'all' && activeTab === 'summary')
   // 延迟分位扫明细，后端限制 8 天以内：30 天 / 本月 / 过长的自定义范围不请求。
   // 自定义范围按后端口径先对齐整点再比较，恰好 8 天但不是整点的范围对齐后会超过 8 天。
   const latencyRangeOk = rangeKey
@@ -1031,9 +1080,9 @@ export function OverviewPage() {
   // 路由配置给路由表补上无流量的路由、显示名、启停状态和缓存策略。
   const routeConfigs = useQuery({ queryKey: ['routes'], queryFn: getRoutes, enabled: activeTab === 'routes', staleTime: 30_000 })
   // 实时 RPM 来自进程内最近 60 秒窗口，与时间范围无关。
-  const usageSummary = useUsageSummary(autoRefresh.refetchInterval || 30000)
-  const accounts = useQuery({ queryKey: ['accounts'], queryFn: getAccounts, enabled: activeTab === 'accounts', refetchInterval: refreshInterval || 30000 })
-  const accountStatuses = useQuery({ queryKey: ['accounts-status'], queryFn: getAccountsStatus, enabled: activeTab === 'accounts', refetchInterval: 5000 })
+  const usageSummary = useUsageSummary(autoRefresh.refetchInterval || 30000, selectedPlatform)
+  const accounts = useQuery({ queryKey: ['accounts', platform], queryFn: () => getAccounts(selectedPlatform), enabled: activeTab === 'accounts', refetchInterval: refreshInterval || 30000 })
+  const accountStatuses = useQuery({ queryKey: ['accounts-status', platform], queryFn: () => getAccountsStatus(selectedPlatform), enabled: activeTab === 'accounts', refetchInterval: 5000 })
 
   const setOverviewTab = (tab: OverviewTab) => {
     const next = new URLSearchParams(searchParams)
@@ -1119,14 +1168,23 @@ export function OverviewPage() {
   const partialFrom = firstPartial < 0 ? seriesPoints.length : firstPartial
   const isDrilled = Boolean(searchParams.get('backRange') || searchParams.get('backFrom'))
   const partialErrors = [
-    overview.error ? `账号成本：${extractErrorMessage(overview.error)}` : '',
-    series.error ? `趋势：${extractErrorMessage(series.error)}` : '',
-    usageSummary.error ? `实时统计：${extractErrorMessage(usageSummary.error)}` : '',
+    platform === 'all' && claudeSummary.error ? `Claude：${analysisError(claudeSummary.error) ?? extractErrorMessage(claudeSummary.error)}` : '',
+    platform === 'all' && geminiSummary.error ? `Gemini：${analysisError(geminiSummary.error) ?? extractErrorMessage(geminiSummary.error)}` : '',
+    platform === 'all' && claudeOverview.error ? `Claude 账号成本：${analysisError(claudeOverview.error) ?? extractErrorMessage(claudeOverview.error)}` : '',
+    platform === 'all' && geminiOverview.error ? `Gemini 账号成本：${analysisError(geminiOverview.error) ?? extractErrorMessage(geminiOverview.error)}` : '',
+    platform === 'all' && claudeRealtime.error ? `Claude 实时统计：${analysisError(claudeRealtime.error) ?? extractErrorMessage(claudeRealtime.error)}` : '',
+    platform === 'all' && geminiRealtime.error ? `Gemini 实时统计：${analysisError(geminiRealtime.error) ?? extractErrorMessage(geminiRealtime.error)}` : '',
+    platform === 'all' && claudeSeries.data && geminiSeries.data && !bucketSetsMatch(claudeSeries.data.series, geminiSeries.data.series) ? '平台趋势时间桶不一致，未绘制平台堆叠图' : '',
+    platform === 'all' && claudeSeries.error ? `Claude 趋势：${analysisError(claudeSeries.error) ?? extractErrorMessage(claudeSeries.error)}` : '',
+    platform === 'all' && geminiSeries.error ? `Gemini 趋势：${analysisError(geminiSeries.error) ?? extractErrorMessage(geminiSeries.error)}` : '',
+    overview.error ? `账号成本：${analysisError(overview.error) ?? extractErrorMessage(overview.error)}` : '',
+    series.error ? `趋势：${analysisError(series.error) ?? extractErrorMessage(series.error)}` : '',
+    usageSummary.error ? `实时统计：${analysisError(usageSummary.error) ?? extractErrorMessage(usageSummary.error)}` : '',
     accounts.error ? `账号列表：${extractErrorMessage(accounts.error)}` : '',
     accountStatuses.error ? `账号状态：${extractErrorMessage(accountStatuses.error)}` : '',
-    rankings.error ? `排行：${extractErrorMessage(rankings.error)}` : '',
-    latency.error ? `账号耗时分位：${extractErrorMessage(latency.error)}` : '',
-    routeLatency.error ? `路由耗时分位：${extractErrorMessage(routeLatency.error)}` : '',
+    rankings.error ? `排行：${analysisError(rankings.error) ?? extractErrorMessage(rankings.error)}` : '',
+    latency.error ? `账号耗时分位：${analysisError(latency.error) ?? extractErrorMessage(latency.error)}` : '',
+    routeLatency.error ? `路由耗时分位：${analysisError(routeLatency.error) ?? extractErrorMessage(routeLatency.error)}` : '',
     routeConfigs.error ? `路由配置：${extractErrorMessage(routeConfigs.error)}` : '',
   ].filter(Boolean)
   const latencyUnavailable = !latencyRangeOk
@@ -1160,6 +1218,7 @@ export function OverviewPage() {
   const headerActions = (
     <div className="flex w-full flex-wrap items-center justify-between gap-2">
       <div className="flex flex-wrap items-center gap-1.5">
+        <PlatformFilter value={platform} onChange={(next) => setSearchParams(platformSearch(searchParams, next), { replace: true })} />
         {PRESETS.map((item) => (
           <Button
             key={item.key}
@@ -1208,7 +1267,7 @@ export function OverviewPage() {
     return (
       <PageContainer>
         <PageHeader title="总览" actions={headerActions} />
-        <ErrorState title="总览加载失败" message={extractErrorMessage(summary.error)} action={<Button size="sm" onClick={() => void summary.refetch()}>重试</Button>} />
+        <ErrorState title="总览加载失败" message={analysisError(summary.error) ?? extractErrorMessage(summary.error)} action={<Button size="sm" onClick={() => void summary.refetch()}>重试</Button>} />
       </PageContainer>
     )
   }
@@ -1262,7 +1321,15 @@ export function OverviewPage() {
               accountCostUsd={overviewData?.accountCostUsd ?? 0}
               rawTokens={overviewData?.rawTokens ?? 0}
               realtime={usageSummary.data?.realtime}
+              platformParts={platform === 'all' ? [{ platform: 'claude', summary: claudeSummary.data, overview: claudeOverview.data, realtime: claudeRealtime.data?.realtime, failed: claudeSummary.isError || claudeOverview.isError || claudeRealtime.isError }, { platform: 'gemini', summary: geminiSummary.data, overview: geminiOverview.data, realtime: geminiRealtime.data?.realtime, failed: geminiSummary.isError || geminiOverview.isError || geminiRealtime.isError }] : undefined}
             />
+            {platform === 'all' && <section className="rounded-xl border p-4 text-xs">
+              <div className="mb-2 font-medium">按平台拆分</div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {([['claude', claudeSummary], ['gemini', geminiSummary]] as const).map(([name, query]) => <div key={name} className="flex flex-wrap items-center gap-2"><PlatformBadge platform={name} />{query.error ? <span>{analysisError(query.error) ?? extractErrorMessage(query.error)}</span> : query.data ? <span>请求 {formatNumber(query.data.totals.all.requests)} · 输入 {formatCompact(query.data.totals.all.inputTokens)} · 输出 {formatCompact(query.data.totals.all.outputTokens)} · 缓存读 {formatCompact(query.data.totals.all.cacheReadInputTokens)} · 缓存写 {formatCompact(query.data.totals.all.cacheCreationInputTokens)} · 原始 {formatUsdFixed2(query.data.external.rawCostUsd)} · 可计费 {formatUsdFixed2(query.data.external.billableCostUsd)}</span> : <span>加载平台汇总...</span>}</div>)}
+              </div>
+            </section>}
+            {platform === 'all' && claudeSeries.data && geminiSeries.data && bucketSetsMatch(claudeSeries.data.series, geminiSeries.data.series) && !claudeSeries.error && !geminiSeries.error && <PlatformOverviewTrend claude={claudeSeries.data.series} gemini={geminiSeries.data.series} hourly={seriesGranularity === 'hour'} partialFrom={partialFrom} />}
             <OverviewTrendCard
               title="分时趋势"
               icon={<TrendingUp />}
@@ -1292,6 +1359,7 @@ export function OverviewPage() {
               <LoadingState text="加载账号用量..." />
             ) : (
               <AccountsSection
+                platform={selectedPlatform}
                 billing={billing}
                 accounts={accounts.data?.accounts ?? []}
                 accountsLoaded={accounts.isSuccess}
@@ -1321,7 +1389,8 @@ export function OverviewPage() {
               <LoadingState text="加载路由用量..." />
             ) : (
               <RoutesSection
-                routes={routeConfigs.data ?? []}
+                platform={selectedPlatform}
+                routes={(routeConfigs.data ?? []).filter((route) => !selectedPlatform || resolveRoutePlatform(route, selectedPlatform).enabled)}
                 routesLoaded={routeConfigs.isSuccess}
                 usage={overviewData?.routes ?? []}
                 latency={latencyRangeOk ? routeLatency.data?.routes ?? [] : []}
@@ -1337,7 +1406,7 @@ export function OverviewPage() {
           {rankings.isLoading && !rankings.data ? (
             <LoadingState text="加载排行..." />
           ) : rankings.data ? (
-            <RankingsSection rankings={rankings.data} range={summaryData.range} navigate={navigate} />
+            <RankingsSection platform={selectedPlatform} rankings={rankings.data} range={summaryData.range} navigate={navigate} />
           ) : (
             <EmptyState title="暂无排行数据" />
           )}
@@ -1347,4 +1416,15 @@ export function OverviewPage() {
       <p className="text-xs text-muted-foreground">数据更新：{formatDate(summaryData.generatedAt)}</p>
     </PageContainer>
   )
+}
+
+function PlatformOverviewTrend({ claude, gemini, hourly, partialFrom }: { claude: UsageOverviewSeriesPoint[]; gemini: UsageOverviewSeriesPoint[]; hourly: boolean; partialFrom: number }) {
+  const geminiIndex = new Map(gemini.map((point) => [point.bucketStart, point.all]))
+  const views: TrendView[] = ([['requests', '请求数', 'count'], ['inputTokens', '输入 Token', 'count'], ['outputTokens', '输出 Token', 'count'], ['estimatedCostUsd', '估算计费', 'usd']] as const).map(([key, label, format]) => ({
+    key, label, format, bars: [
+      { key: 'claude', name: 'Claude', color: 'var(--trend-1)', value: (point) => point.all[key] },
+      { key: 'gemini', name: 'Gemini', color: 'var(--trend-3)', value: (point) => geminiIndex.get(point.bucketStart)?.[key] ?? 0 },
+    ],
+  }))
+  return <OverviewTrendCard title="按平台堆叠趋势" icon={<TrendingUp />} views={views} points={claude} hourly={hourly} partialFrom={partialFrom} />
 }

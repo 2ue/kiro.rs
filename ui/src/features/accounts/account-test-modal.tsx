@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, Loader2, Play, RotateCw, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
-import { testAccount } from '@/api/accounts'
-import { useModelCapabilities } from '@/hooks/use-usage'
+import { getAccountModelCatalog, testAccount } from '@/api/accounts'
+import { useQuery } from '@tanstack/react-query'
 import { extractErrorMessage } from '@/lib/utils'
 import {
   buildAccountTestModelOptions,
@@ -12,7 +12,7 @@ import {
 } from '@/lib/test-models'
 import type { Account, AccountTestResponse } from '@/types/api'
 import { ModalShell, Field, FieldGrid } from '@/components/patterns'
-import { ACCOUNT_AUTH_TYPE_OPTIONS, enumLabel } from '@/lib/enum-labels'
+import { accountAuthTypeOptions, enumLabel } from '@/lib/enum-labels'
 import { Badge, Button, Input, } from '@/components/ui'
 import {
   Select,
@@ -33,7 +33,7 @@ export function AccountTestModal({
   onClose: () => void
   onDone: () => void
 }) {
-  const modelCapabilities = useModelCapabilities()
+  const modelCapabilities = useQuery({queryKey:['account-model-catalog',account?.platform],queryFn:()=>getAccountModelCatalog(account!.platform),enabled:open&&account!==null})
   const [model, setModel] = useState(DEFAULT_ACCOUNT_TEST_MODEL)
   const [prompt, setPrompt] = useState(DEFAULT_TEST_PROMPT)
   const [result, setResult] = useState<AccountTestResponse | null>(null)
@@ -42,9 +42,9 @@ export function AccountTestModal({
   const userSelectedModelRef = useRef(false)
 
   const modelOptions = useMemo(() => {
-    return buildAccountTestModelOptions(modelCapabilities.data?.models, account?.supportedModels)
-  }, [modelCapabilities.data?.models, account?.supportedModels])
-  const defaultModel = defaultAccountTestModelForOptions(modelOptions)
+    return buildAccountTestModelOptions(modelCapabilities.data?.models.filter(item => item.platform === account?.platform), account?.supportedModels, account?.platform)
+  }, [modelCapabilities.data?.models, account?.supportedModels, account?.platform])
+  const defaultModel = defaultAccountTestModelForOptions(modelOptions, account?.platform)
 
   const selectedModelLabel = useMemo(
     () => modelOptions.find((o) => o.id === model)?.label || model,
@@ -111,7 +111,7 @@ export function AccountTestModal({
           <div className="rounded-lg bg-surface-subtle p-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold">#{account.id} {account.name}</span>
-              <Badge tone="neutral">{enumLabel(ACCOUNT_AUTH_TYPE_OPTIONS, account.authType)}</Badge>
+              <Badge tone="neutral">{enumLabel(accountAuthTypeOptions(account.platform), account.authType)}</Badge>
               <Badge tone={account.enabled ? 'success' : 'error'}>{account.enabled ? '启用' : '已禁用'}</Badge>
             </div>
             <div className="mt-1 break-all text-xs text-muted-foreground">{account.baseUrl}</div>

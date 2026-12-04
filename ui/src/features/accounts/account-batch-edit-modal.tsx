@@ -22,13 +22,13 @@ import { useRuntimeConfig } from '@/hooks/use-runtime-config'
 import {
   AUTO_DISABLE_POLICY_OPTIONS,
   RULE_MODE_OPTIONS,
-  STREAM_RETRY_MODE_OPTIONS,
   USAGE_PROJECTION_MODE_OPTIONS,
   type EnumOption,
 } from '@/lib/enum-labels'
 import type { AutoDisablePolicy, RouteRuleMode, StreamRetryMode, UsageProjectionMode } from '@/types/api'
 import {
   BATCH_PROXY_MASK_ERROR,
+  crossPlatformBatchError,
   MASKED_CREDENTIAL,
   countBatchEditFields,
   validateBatchEditDraft,
@@ -37,7 +37,7 @@ import {
   type SupportedModelsEditMode,
 } from './account-batch'
 import { BatchField, FormSection, NumberInput, SectionToggle, SwitchCell } from './account-form-parts'
-import { ACCOUNT_OVERRIDE_FIELDS } from './account-utils'
+import { ACCOUNT_OVERRIDE_FIELDS, accountStreamRetryOptions, streamRetryDescription } from './account-utils'
 
 type FieldKey =
   | 'priority'
@@ -103,15 +103,18 @@ function EnumSelect<T extends string>({ id, value, options, onChange }: { id: st
   )
 }
 
-export function AccountBatchEditModal({ open, count, tagOptions, submitting = false, onClose, onSubmit }: {
+export function AccountBatchEditModal({ open, count, platforms, tagOptions, submitting = false, onClose, onSubmit }: {
   open: boolean
   count: number
+  platforms: Array<'claude'|'gemini'>
   tagOptions: string[]
   /** 页面正在取最新账号列表：禁用应用和关闭，避免关掉后又被执行。 */
   submitting?: boolean
   onClose: () => void
   onSubmit: (draft: BatchEditDraft) => void
 }) {
+  const mixed = new Set(platforms).size > 1
+  const platform = platforms[0] || 'claude'
   const runtime = useRuntimeConfig()
   const routes = useQuery({ queryKey: ['route-scenario-options'], queryFn: getRouteScenarioOptions, enabled: open })
   const [fields, setFields] = useState(NO_FIELDS)
@@ -140,19 +143,19 @@ export function AccountBatchEditModal({ open, count, tagOptions, submitting = fa
       return Number.isFinite(value) ? value : `${label}不是数字`
     }
     for (const [key, label] of [['priority', '优先级'], ['maxConcurrentRequests', '单账号最大并发'], ['costMultiplier', '成本倍率']] as const) {
-      if (!fields[key]) continue
+      if (!fields[key] || (mixed && key === 'costMultiplier')) continue
       const value = number(values[key], label)
       if (typeof value === 'string') return value
       draft[key] = value
     }
     if (fields.enabled) draft.enabled = values.enabled
     if (fields.usageProjectionMode) draft.usageProjectionMode = values.usageProjectionMode
-    if (fields.autoDisablePolicy) draft.autoDisablePolicy = values.autoDisablePolicy
-    if (fields.preOutputStreamRetryMode) draft.preOutputStreamRetryMode = values.preOutputStreamRetryMode
+    if (!mixed && fields.autoDisablePolicy) draft.autoDisablePolicy = values.autoDisablePolicy
+    if (!mixed && fields.preOutputStreamRetryMode) draft.preOutputStreamRetryMode = values.preOutputStreamRetryMode
     if (fields.tags) draft.tags = { add: values.tagsAdd, remove: values.tagsRemove }
     if (fields.route) draft.route = { routeMode: values.routeMode, routeRules: values.routeMode === 'allow_all' ? [] : values.routeRules }
-    if (fields.supportedModels) draft.supportedModels = { modelFilterMode: values.modelFilterMode, mode: values.modelsMode, models: values.modelsMode === 'clear' ? [] : values.models }
-    if (fields.proxy) draft.proxy = { mode: values.proxyMode, url: values.proxyUrl }
+    if (!mixed && fields.supportedModels) draft.supportedModels = { modelFilterMode: values.modelFilterMode, mode: values.modelsMode, models: values.modelsMode === 'clear' ? [] : values.models }
+    if (!mixed && fields.proxy) draft.proxy = { mode: values.proxyMode, url: values.proxyUrl }
     const overrides: NonNullable<BatchEditDraft['overrides']> = {}
     for (const [key, label] of ACCOUNT_OVERRIDE_FIELDS) {
       if (!overrideFields[key]) continue
@@ -180,7 +183,7 @@ export function AccountBatchEditModal({ open, count, tagOptions, submitting = fa
     if (submitting) return
     const draft = build()
     if (typeof draft === 'string') { toast.error(draft); return }
-    const error = validateBatchEditDraft(draft)
+    const error = crossPlatformBatchError(platforms.map(platform => ({platform})), draft) ?? validateBatchEditDraft(draft)
     if (error) { toast.error(error); return }
     if (countBatchEditFields(draft) === 0) { toast.error('请先勾选要修改的项'); return }
     onSubmit(draft)
@@ -210,6 +213,7 @@ export function AccountBatchEditModal({ open, count, tagOptions, submitting = fa
       )}
     >
       <div className="space-y-4">
+        {mixed && <p className="text-sm text-muted-foreground">跨平台选择：仅共用字段可修改；支持模型、代理、成本倍率及恢复策略已禁用。</p>}
         <FormSection title="调度" description="勾选左侧的框才会修改该项。">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <BatchField id="batch-priority" label="优先级" description="数字越小越靠前；同优先级再按容量和状态分配" enabled={fields.priority} onEnabledChange={toggle('priority')}>
@@ -218,7 +222,7 @@ export function AccountBatchEditModal({ open, count, tagOptions, submitting = fa
             <BatchField id="batch-concurrency" label="单账号最大并发" description="同时处理的最大请求数，不是 RPM；1 到 10000" enabled={fields.maxConcurrentRequests} onEnabledChange={toggle('maxConcurrentRequests')}>
               <NumberInput value={values.maxConcurrentRequests} onChange={(v) => set('maxConcurrentRequests', v)} min={1} unit="个请求" placeholder="10" />
             </BatchField>
-            <BatchField id="batch-cost" label="成本倍率" description="账号成本 = 上游原始成本 × 倍率，必须大于 0" enabled={fields.costMultiplier} onEnabledChange={toggle('costMultiplier')}>
+            <BatchField id="batch-cost" label="成本倍率" description="账号成本 = 上游原始成本 × 倍率，必须大于 0" disabled={mixed} enabled={!mixed && fields.costMultiplier} onEnabledChange={toggle('costMultiplier')}>
               <NumberInput value={values.costMultiplier} onChange={(v) => set('costMultiplier', v)} step="0.01" min={0} unit="×" placeholder="1" />
             </BatchField>
             <BatchField id="batch-enabled" label="启用状态" description="走启停接口，会记一条手动启用 / 停用异动" enabled={fields.enabled} onEnabledChange={toggle('enabled')}>
@@ -227,11 +231,11 @@ export function AccountBatchEditModal({ open, count, tagOptions, submitting = fa
             <BatchField id="batch-usage" label="下游 usage" enabled={fields.usageProjectionMode} onEnabledChange={toggle('usageProjectionMode')}>
               <EnumSelect id="batch-usage-select" value={values.usageProjectionMode} options={USAGE_PROJECTION_MODE_OPTIONS} onChange={(v) => set('usageProjectionMode', v)} />
             </BatchField>
-            <BatchField id="batch-auto-disable" label="自动禁用策略" enabled={fields.autoDisablePolicy} onEnabledChange={toggle('autoDisablePolicy')}>
+            <BatchField id="batch-auto-disable" label="自动禁用策略" disabled={mixed} enabled={!mixed && fields.autoDisablePolicy} onEnabledChange={toggle('autoDisablePolicy')}>
               <EnumSelect id="batch-auto-disable-select" value={values.autoDisablePolicy} options={AUTO_DISABLE_POLICY_OPTIONS} onChange={(v) => set('autoDisablePolicy', v)} />
             </BatchField>
-            <BatchField id="batch-stream-retry" label="首输出前流式恢复" enabled={fields.preOutputStreamRetryMode} onEnabledChange={toggle('preOutputStreamRetryMode')}>
-              <EnumSelect id="batch-stream-retry-select" value={values.preOutputStreamRetryMode} options={STREAM_RETRY_MODE_OPTIONS} onChange={(v) => set('preOutputStreamRetryMode', v)} />
+            <BatchField id="batch-stream-retry" label="首输出前流式恢复" description={mixed ? "跨平台选择时恢复策略不可修改；请分别选择同平台账号。" : streamRetryDescription(values.preOutputStreamRetryMode, platform)} disabled={mixed} enabled={!mixed && fields.preOutputStreamRetryMode} onEnabledChange={toggle('preOutputStreamRetryMode')}>
+              <EnumSelect id="batch-stream-retry-select" value={values.preOutputStreamRetryMode} options={accountStreamRetryOptions(platform)} onChange={(v) => set('preOutputStreamRetryMode', v)} />
             </BatchField>
           </div>
         </FormSection>
@@ -269,7 +273,7 @@ export function AccountBatchEditModal({ open, count, tagOptions, submitting = fa
         </FormSection>
 
         <FormSection
-          title={<SectionToggle id="batch-models" checked={fields.supportedModels} onChange={toggle('supportedModels')}>支持模型</SectionToggle>}
+          title={<SectionToggle id="batch-models" disabled={mixed} checked={!mixed && fields.supportedModels} onChange={toggle('supportedModels')}>支持模型</SectionToggle>}
           description="只决定账号能否承接某些模型；空列表表示不限制。"
         >
           {fields.supportedModels ? (
@@ -291,14 +295,14 @@ export function AccountBatchEditModal({ open, count, tagOptions, submitting = fa
               <Field label="模型">
                 {values.modelsMode === 'clear'
                   ? <p className="flex min-h-9 items-center text-xs text-muted-foreground">保存后这些账号可承接任意模型</p>
-                  : <SupportedModelTagsEditor mode={values.modelFilterMode} value={values.models} onChange={(v) => set('models', v)} />}
+                  : <SupportedModelTagsEditor platform={platform} disabled={mixed} mode={values.modelFilterMode} value={values.models} onChange={(v) => set('models', v)} />}
               </Field>
             </div>
           ) : <p className="text-xs text-muted-foreground">不修改</p>}
         </FormSection>
 
         <FormSection
-          title={<SectionToggle id="batch-proxy" checked={fields.proxy} onChange={toggle('proxy')}>代理</SectionToggle>}
+          title={<SectionToggle id="batch-proxy" disabled={mixed} checked={!mixed && fields.proxy} onChange={toggle('proxy')}>代理</SectionToggle>}
           description="清空会去掉账号自己的代理，改走全局代理或直连。"
         >
           {fields.proxy ? (

@@ -1,4 +1,8 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import type { Platform } from "@/types/routes"
+import { resolveRoutePlatform } from "@/features/cache-policies/route-policy-transfer"
+import { analysisPlatform, platformQuery, platformSearch, analysisError } from '@/features/shared/analysis-platform'
+import { PlatformFilter, PlatformBadge } from '@/features/shared/platform-filter'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useRuntimeConfig } from '@/hooks/use-runtime-config'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -188,6 +192,7 @@ function csvCell(value: unknown): string {
 
 function usageRecordsToCsv(records: UsageRecord[]): string {
   const headers = [
+    'platform',
     'created_at',
     'request_id',
     'request_api_key_id',
@@ -218,6 +223,7 @@ function usageRecordsToCsv(records: UsageRecord[]): string {
     'error_message',
   ]
   const rows = records.map((record) => [
+    record.platform,
     record.createdAt,
     record.id,
     normalizeRequestApiKeyId(record.requestApiKeyId),
@@ -285,18 +291,20 @@ const ALL_ROUTES = '__all__'
 function RouteTargetSelect({
   value,
   onChange,
+  platform,
 }: {
   value: string
+  platform?: Platform
   onChange: (value: string) => void
 }) {
   const routes = useQuery({ queryKey: ['routes'], queryFn: getRoutes, staleTime: 30_000 })
   const options = useMemo(
-    () => sortRoutes(routes.data ?? []).map((route) => {
+    () => sortRoutes((routes.data ?? []).filter((route) => !platform || resolveRoutePlatform(route, platform).enabled)).map((route) => {
       const key = displayRoutePrefix(route.prefix)
       const name = route.name.trim()
       return { key, label: name && name !== key ? `${name} · ${key}` : key, enabled: route.enabled }
     }),
-    [routes.data],
+    [routes.data, platform],
   )
   // 从总览带过来的前缀可能已在路由页删除：保留为一个选项，否则下拉显示不出当前条件。
   // 只有路由配置读取成功后才判断“已删除”；加载中或读取失败时只显示前缀本身。
@@ -323,8 +331,10 @@ function RouteTargetSelect({
 function AccountTargetSelect({
   value,
   onChange,
+  platform,
 }: {
   value: AccountSelectionValue
+  platform?: Platform
   onChange: (value: AccountSelectionValue) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -333,8 +343,8 @@ function AccountTargetSelect({
   const searchText = debouncedSearch.trim().toLowerCase()
 
   const accounts = useQuery({
-    queryKey: ['accounts'],
-    queryFn: getAccounts,
+    queryKey: ['accounts', platform ?? 'all'],
+    queryFn: () => getAccounts(platform),
     enabled: open,
     staleTime: 30_000,
   })
@@ -429,15 +439,15 @@ function AccountTargetSelect({
 
 // ─── 趋势图区 ─────────────────────────────────────────────────────────────────
 
-function TrendView({ refetchInterval }: { refetchInterval: number | false }) {
-  const dashboardSeries = useUsageDashboardSeries('Asia/Shanghai', refetchInterval)
+function TrendView({ refetchInterval, platform }: { refetchInterval: number | false; platform?: Platform }) {
+  const dashboardSeries = useUsageDashboardSeries('Asia/Shanghai', refetchInterval, true, platform)
   const series = dashboardSeries.data?.series
 
   const hourlyData = useMemo(() => (series?.hourly24h ?? []).map(seriesPointToRow), [series?.hourly24h])
   const dailyData = useMemo(() => (series?.daily7d ?? []).map(seriesPointToRow), [series?.daily7d])
 
   if (dashboardSeries.isLoading) return <LoadingState text="加载趋势数据..." className="py-12" />
-  if (dashboardSeries.error) return <ErrorState title="趋势加载失败" message={extractErrorMessage(dashboardSeries.error)} />
+  if (dashboardSeries.error) return <ErrorState title="趋势加载失败" message={analysisError(dashboardSeries.error) ?? extractErrorMessage(dashboardSeries.error)} />
 
   return (
     <div className="space-y-3">
@@ -505,11 +515,12 @@ function RecordsView({
   onViewDetail: (r: UsageRecord) => void
   autoRefreshInterval: number | false
 }) {
-  const [searchParams] = useSearchParams()
-  const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const platform = analysisPlatform(searchParams.get('platform'))
+  const [page, setPage] = useState(() => Math.max(1, Number.parseInt(searchParams.get('page') ?? '1', 10) || 1))
+  const [pageSize, setPageSize] = useState(() => { const n = Number(searchParams.get('limit')); return PAGE_SIZE_OPTIONS.includes(n) ? n : DEFAULT_PAGE_SIZE })
   // 其它页面（总览排行、风控样本、账号卡）带过来的筛选条件全部从 URL 读，进页面即生效。
-  const [q, setQ] = useState('')
+  const [q, setQ] = useState(() => searchParams.get('q') ?? '')
   const [requestId, setRequestId] = useState(() => searchParams.get('requestId') ?? '')
   const [requestApiKeyId, setRequestApiKeyId] = useState(() => searchParams.get('requestApiKeyId') ?? '')
   const [model, setModel] = useState(() => searchParams.get('model') ?? '')
@@ -528,10 +539,10 @@ function RecordsView({
       ? (initialStatus as UsageRecordStatus)
       : '__all__',
   )
-  const [source, setSource] = useState<UsageSource | '__all__'>('__all__')
-  const [streamMode, setStreamMode] = useState<'all' | 'stream' | 'non_stream'>('all')
-  const [minCacheRead, setMinCacheRead] = useState('')
-  const [minFirstTokenLatencyMs, setMinFirstTokenLatencyMs] = useState('')
+  const [source, setSource] = useState<UsageSource | '__all__'>(() => (searchParams.get('source') as UsageSource) || '__all__')
+  const [streamMode, setStreamMode] = useState<'all' | 'stream' | 'non_stream'>(() => searchParams.get('stream') === 'true' ? 'stream' : searchParams.get('stream') === 'false' ? 'non_stream' : 'all')
+  const [minCacheRead, setMinCacheRead] = useState(() => searchParams.get('minCacheRead') ?? '')
+  const [minFirstTokenLatencyMs, setMinFirstTokenLatencyMs] = useState(() => searchParams.get('minFirstTokenLatencyMs') ?? '')
   const [since, setSince] = useState(() => isoToDatetimeLocalValue(searchParams.get('since')))
   const [until, setUntil] = useState(() => isoToDatetimeLocalValue(searchParams.get('until')))
   // 从别的页面带着账号跳进来时直接展开高级筛选，让人看到生效的条件。
@@ -561,7 +572,7 @@ function RecordsView({
   const requestApiKeyIdInvalid = Boolean(requestApiKeyId.trim() && !normalizeRequestApiKeyId(requestApiKeyId))
 
   const query = useMemo<UsageRecordsPageQuery>(() => {
-    const next: UsageRecordsPageQuery = { page, limit: pageSize }
+    const next: UsageRecordsPageQuery = { page, limit: pageSize, platform: platformQuery(platform) }
     const qValue = qD.trim()
     const requestIdInput = requestIdD.trim()
     const requestIdValue = extractRequestId(requestIdInput) || requestIdInput || extractRequestId(qValue)
@@ -589,6 +600,7 @@ function RecordsView({
     if (untilIso) next.until = untilIso
     return next
   }, [
+    platform,
     conversationIdD,
     endpointD,
     minCacheReadD,
@@ -608,6 +620,16 @@ function RecordsView({
     untilD,
   ])
 
+  useEffect(() => {
+    const next = new URLSearchParams(searchParams)
+    const keys = ['page', 'limit', 'q', 'requestId', 'requestApiKeyId', 'model', 'endpoint', 'conversationId', 'accountId', 'route', 'status', 'source', 'stream', 'minCacheRead', 'minFirstTokenLatencyMs', 'since', 'until'] as const
+    for (const key of keys) {
+      const value = query[key]
+      if (value === undefined || value === '') next.delete(key)
+      else next.set(key, String(value))
+    }
+    if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true })
+  }, [query, searchParams, setSearchParams])
   const records = useUsageRecordsPage(query, autoRefreshInterval)
   const items = records.data?.records ?? []
   const hasNext = records.data?.hasNext ?? false
@@ -729,10 +751,10 @@ function RecordsView({
                 />
               </FilterField>
               <FilterField label="账号">
-                <AccountTargetSelect value={accountSelection} onChange={updateAccountSelection} />
+                <AccountTargetSelect platform={platformQuery(platform)} value={accountSelection} onChange={updateAccountSelection} />
               </FilterField>
               <FilterField label="路由">
-                <RouteTargetSelect value={route} onChange={(value) => { setRoute(value); setPage(1) }} />
+                <RouteTargetSelect platform={platformQuery(platform)} value={route} onChange={(value) => { setRoute(value); setPage(1) }} />
               </FilterField>
               <div className="flex items-end gap-2">
                 <Button
@@ -872,6 +894,7 @@ function RecordsView({
               <Table className="min-w-[1280px]">
                 <TableHeader>
                   <TableRow>
+                    <TableHead>平台</TableHead>
                     <TableHead>时间 / 状态</TableHead>
                     <TableHead>会话 / 请求</TableHead>
                     <TableHead>模型 / 入口</TableHead>
@@ -905,6 +928,7 @@ function RecordsView({
                     return (
                       <TableRow key={record.id} className="cursor-pointer" onClick={() => onViewDetail(record)}>
                         {/* 时间 / 状态 */}
+                        <TableCell><PlatformBadge platform={record.platform} /></TableCell>
                         <TableCell>
                           <div className="tabular-nums text-xs text-muted-foreground">{formatDate(record.createdAt)}</div>
                           <div className="mt-1 flex flex-wrap gap-1">
@@ -1071,16 +1095,20 @@ function RecordsView({
 // ─── 主页 ──────────────────────────────────────────────────────────────────────
 
 export function UsagePage() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const platform = analysisPlatform(searchParams.get('platform'))
+  const selectedPlatform = platformQuery(platform)
   const [trendOpen, setTrendOpen] = useState(false)
   const [selectedRecord, setSelectedRecord] = useState<UsageRecord | null>(null)
   const [cleanupOpen, setCleanupOpen] = useState(false)
 
+  useEffect(() => { setSelectedRecord(null); setCleanupOpen(false) }, [platform])
   const autoRefresh = useAutoRefreshPreference(AUTO_REFRESH_KEY, 30)
-  const summary = useUsageSummary(autoRefresh.refetchInterval)
+  const summary = useUsageSummary(autoRefresh.refetchInterval, selectedPlatform)
   const cleanupStatus = useUsageCleanupStatus()
-  const modelPricing = useModelPricing(autoRefresh.refetchInterval)
+  const modelPricing = useModelPricing(autoRefresh.refetchInterval, platform)
   const writerStats = useUsageWriterStats(autoRefresh.refetchInterval)
-  const syncPricing = useSyncModelPricing()
+  const syncPricing = useSyncModelPricing(selectedPlatform)
   const runtimeConfig = useRuntimeConfig()
   const highCacheThreshold = runtimeConfig.data?.highCacheThreshold
   useRefreshUsageQueriesAfterCleanup(cleanupStatus.data)
@@ -1096,7 +1124,7 @@ export function UsagePage() {
   const readRatio = ratio(cacheRead, data?.totalInputTokens ?? 0)
   const cachedRatio = ratio(cacheRead + cacheWrite, data?.totalInputTokens ?? 0)
   const billing = data?.accountBilling
-  const pricingStatus = modelPricing.data
+  const pricingStatus = selectedPlatform ? modelPricing.data?.byPlatform?.[selectedPlatform] ?? modelPricing.data : modelPricing.data
   // Records the writer gave up on (queue full or PgSQL timing out). They are missing from the
   // numbers on this page, so say how many instead of letting the page look complete.
   const droppedRecords = (writerStats.data?.droppedPersistRecords ?? 0) + (writerStats.data?.droppedRedisRecords ?? 0)
@@ -1167,11 +1195,12 @@ export function UsagePage() {
   return (
     <PageContainer>
       <PageHeader title="用量" subtitle="请求趋势与明细记录" actions={headerActions} />
+      <PlatformFilter value={platform} onChange={(next) => setSearchParams(platformSearch(searchParams, next), { replace: true })} />
 
       {/* 指标卡 */}
-      {summary.error && <Callout tone="error">用量汇总加载失败：{extractErrorMessage(summary.error)}</Callout>}
+      {summary.error && <Callout tone="error">用量汇总加载失败：{analysisError(summary.error) ?? extractErrorMessage(summary.error)}</Callout>}
 
-      <div className="grid gap-3 grid-cols-2 lg:grid-cols-3">
+      {!summary.error && <div className="grid gap-3 grid-cols-2 lg:grid-cols-3">
         <StatCard
           title="总请求"
           value={formatCompact(data?.totalRequests ?? 0)}
@@ -1261,7 +1290,7 @@ export function UsagePage() {
           icon={<DollarSign />}
           tone={(billing?.profitUsd ?? 0) < 0 ? 'error' : 'success'}
         />
-      </div>
+      </div>}
 
       {/* Callout */}
       {data && data.errorRequests > 0 && errorRate >= 0.05 && (
@@ -1288,13 +1317,13 @@ export function UsagePage() {
         </Button>
         {trendOpen && (
           <div className="px-4 pb-4 pt-2">
-            <TrendView refetchInterval={autoRefresh.refetchInterval} />
+            <TrendView platform={selectedPlatform} refetchInterval={autoRefresh.refetchInterval} />
           </div>
         )}
       </div>
 
       {/* 明细记录（常驻） */}
-      <RecordsView onViewDetail={setSelectedRecord} autoRefreshInterval={autoRefresh.refetchInterval} />
+      <RecordsView key={platform} onViewDetail={setSelectedRecord} autoRefreshInterval={autoRefresh.refetchInterval} />
 
       {/* 底部状态 */}
       <div className="rounded-xl bg-muted/30 px-3 py-2.5 text-xs text-muted-foreground">
@@ -1312,6 +1341,7 @@ export function UsagePage() {
         onClose={() => setSelectedRecord(null)}
       />
       <UsageCleanupModal
+        platform={selectedPlatform}
         open={cleanupOpen}
         onClose={() => { setCleanupOpen(false); void summary.refetch() }}
       />

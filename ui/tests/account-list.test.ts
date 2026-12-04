@@ -27,6 +27,7 @@ const NOW = Date.parse('2026-11-19T12:00:00Z')
 
 function account(id: number, patch: Partial<Account> = {}): Account {
   return {
+    platform: 'claude',
     id,
     name: `acc-${id}`,
     baseUrl: `https://u${id}.example.com`,

@@ -1,3 +1,4 @@
+import type { Platform } from "@/types/routes";
 import {
   getAccountEffective,
   getAccountQualityHistory,
@@ -7,12 +8,12 @@ import {
 } from "@/api/accounts";
 import type { AccountQualityHistoryWindow } from "@/types/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-export function useAccounts() {
-  return useQuery({ queryKey: ["accounts"], queryFn: getAccounts });
+export function useAccounts(platform?: Platform) {
+  return useQuery({ queryKey: ["accounts", platform ?? "all"], queryFn: () => platform ? getAccounts(platform) : getAccounts() });
 }
 /** 账号运行状态（在飞、冷却、质量、可调度），5 秒刷新一次。 */
-export function useAccountsStatus() {
-  return useQuery({ queryKey: ["accounts-status"], queryFn: getAccountsStatus, refetchInterval: 5000 });
+export function useAccountsStatus(platform?: Platform) {
+  return useQuery({ queryKey: ["accounts-status", platform ?? "all"], queryFn: () => platform ? getAccountsStatus(platform) : getAccountsStatus(), refetchInterval: 5000 });
 }
 /**
  * 账号质量分历史；`id` 为空时不查。按固定的 from/to 窗口查时窗口不会变，不需要自动刷新；

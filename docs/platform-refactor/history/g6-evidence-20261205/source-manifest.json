@@ -1,0 +1,56 @@
+[
+  {
+    "source": "target/platform-refactor-validation/g6-evidence/final/cleanup-scope.png",
+    "archive": "cleanup-scope.png",
+    "sha256": "2d7cd1ce267909eb245e660ddf74d7fbc0d9474a4dd2ada3d24dbb7a89373fe9",
+    "bytes": 211307
+  },
+  {
+    "source": "target/platform-refactor-validation/g6-evidence/final/hidden-model.png",
+    "archive": "hidden-model.png",
+    "sha256": "ab46f63faad774547a85cacb3b675493560e7f9caf83070f6fc72d3b976d69d3",
+    "bytes": 129700
+  },
+  {
+    "source": "target/platform-refactor-validation/g6-evidence/final/history-gap.png",
+    "archive": "history-gap.png",
+    "sha256": "74d7ebdc05691638ea8cf0e6b7b1d11fd3a5d8cf36ff23c183858628871a46bf",
+    "bytes": 71019
+  },
+  {
+    "source": "target/platform-refactor-validation/g6-evidence/final/cleanup.json",
+    "archive": "cleanup.json",
+    "sha256": "a504716ac6ec613c751ab1bb8120852e43dcc21f6daf6ab5d83950da9fc92e21",
+    "bytes": 94
+  },
+  {
+    "source": "target/platform-refactor-validation/g6-evidence/final/browser-evidence.json",
+    "archive": "browser-evidence.json",
+    "sha256": "1d64b4b839261b6e42e33aa63ddd03b887bba807949b86280588bc01da30256a",
+    "bytes": 2157
+  },
+  {
+    "source": "target/platform-refactor-validation/g6-evidence/final/manifest.json",
+    "archive": "manifest.json",
+    "sha256": "c7182608fa5d4baf2e26f98c9f4c689fe2bed6ce913a8a55fa63220ddd0c678c",
+    "bytes": 712
+  },
+  {
+    "source": "target/platform-refactor-validation/g5/ui-contract-review.md",
+    "archive": "ui-contract-review.md.gz",
+    "sha256": "33c374ea7fcd771d8fe07ecb4b672fb5c550fff095ee98b962f48400a00051a7",
+    "bytes": 8460
+  },
+  {
+    "source": "target/platform-refactor-validation/g5/ui-tests-browser-fix.log",
+    "archive": "ui-tests-browser-fix.log.gz",
+    "sha256": "03ddca8d0965c580fee6d25a73850c34df6b1860afdc7e57a8e170fbe7de64d1",
+    "bytes": 19430
+  },
+  {
+    "source": "target/platform-refactor-validation/g5/ui-build-browser-fix.log",
+    "archive": "ui-build-browser-fix.log.gz",
+    "sha256": "54da06d996c82d19c9f839071d158cfb848da6f89743d3603e001778ae27d968",
+    "bytes": 6435
+  }
+]

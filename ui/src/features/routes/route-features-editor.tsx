@@ -70,7 +70,7 @@ export function RouteFeaturesEditor({
   const renderBool = (key: BoolFeature) => (
     <SettingRow
       key={key}
-      title={FEATURE_TEXT[key].label}
+      title={`${FEATURE_TEXT[key].label}${key === "returnRequestModel" ? " · Claude / Gemini" : " · 仅 Claude"}`}
       badge={<Badge size="xs" tone="secondary">功能</Badge>}
       control={<TriSelect id={`route-feature-${key}`} value={value[key]} inherited={defaults[key]} onChange={(next) => set(key, next)} />}
     >
@@ -86,7 +86,7 @@ export function RouteFeaturesEditor({
     return (
       <SettingRow
         key={key}
-        title={FEATURE_TEXT[key].label}
+        title={`${FEATURE_TEXT[key].label} · 仅 Claude`}
         badge={<Badge size="xs" tone="secondary">功能</Badge>}
         control={
           <TriSelect
@@ -115,7 +115,7 @@ export function RouteFeaturesEditor({
     return (
       <SettingRow
         key="thinkingTrigger"
-        title="thinking 触发方式"
+        title="thinking 触发方式 · 仅 Claude"
         badge={<Badge size="xs" tone="secondary">功能</Badge>}
         control={
           <Select

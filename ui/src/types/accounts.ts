@@ -1,3 +1,4 @@
+import type { Platform } from "./routes";
 export type ModelFilterMode = 'allowlist' | 'denylist'
 import type {
   ModelMappingMode,
@@ -85,6 +86,7 @@ export interface AccountEventSummaryResponse {
 
 /** 按固定窗口统计账号异动：`[since, until)`，可只看一个账号。 */
 export interface AccountEventWindowSummaryQuery {
+  platform?: Platform;
   since: string;
   until: string;
   accountId?: number;
@@ -116,7 +118,7 @@ export interface AccountQualityHistoryResponse {
 /** 质量分历史的查询窗口：按 from/to（RFC3339）查，或按最近 hours 小时查，二选一。 */
 export type AccountQualityHistoryWindow = { from: string; to: string } | { hours: number };
 
-export type AccountAuthType = "bearer" | "x_api_key";
+export type AccountAuthType = "bearer" | "x_api_key" | "x_goog_api_key" | "query_key";
 
 export type AccountHeaderProfile =
   | "generic"
@@ -149,7 +151,13 @@ export interface AccountModelMappingRule {
   note?: string;
 }
 
+export interface PlatformCapacityOverride {
+  globalMaxConcurrentRequests?: number | null;
+  maxQueuedRequests?: number | null;
+}
+
 export interface AccountsConfig {
+  platforms?: Partial<Record<Platform, PlatformCapacityOverride>>;
   enabled: boolean;
   globalMaxConcurrentRequests: number;
   maxQueuedRequests: number;
@@ -217,6 +225,7 @@ export interface AccountsConfig {
 }
 
 export interface Account {
+  platform: Platform;
   tags: string[];
   proxyUrl?: string | null;
   costMultiplier: number;
@@ -286,21 +295,25 @@ export interface AccountQualityView {
   recoveryProgress: number;
 }
 
+export interface AccountsSummary {
+  total: number;
+  enabled: number;
+  dispatchable: number;
+  inCooldown: number;
+  autoDisabled: number;
+  inFlightTotal: number;
+  globalInFlight: number;
+  queuedRequests: number | null;
+}
+
 export interface AccountsStatusResponse {
   accounts: AccountStatus[];
-  summary?: {
-    total: number;
-    enabled: number;
-    dispatchable: number;
-    inCooldown: number;
-    autoDisabled: number;
-    inFlightTotal: number;
-    globalInFlight: number;
-    queuedRequests: number | null;
-  };
+  summary?: AccountsSummary;
+  byPlatform?: Partial<Record<Platform, AccountsSummary>>;
 }
 
 export interface CreateAccountRequest {
+  platform?: Platform;
   tags?: string[];
   proxyUrl?: string | null;
   costMultiplier?: number;
@@ -333,6 +346,7 @@ export interface CreateAccountRequest {
 }
 
 export interface UpdateAccountRequest {
+  platform?: Platform;
   tags?: string[];
   proxyUrl?: string | null;
   costMultiplier?: number;
@@ -370,9 +384,10 @@ export interface SetSupportedModelsRequest {
 }
 
 export interface DiscoverAccountSupportedModelsRequest {
+  platform?: Platform;
   baseUrl?: string | null;
   apiKey?: string | null;
-  authType?: "bearer" | "x_api_key" | null;
+  authType?: AccountAuthType | null;
 }
 
 export interface SupportedModelsResponse {

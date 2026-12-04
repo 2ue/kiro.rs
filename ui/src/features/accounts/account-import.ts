@@ -1,3 +1,4 @@
+import type { Platform } from "@/types/routes"
 // 批量导入账号的纯逻辑：识别格式、解析、校验、去重、合并默认参数。
 // 支持两种来源：JSON（数组 / 配置迁移包的 accounts / 单个对象 / 每行一个对象）和每行一条的文本
 // `baseUrl apiKey [名称]`（先按空白切，认不出地址和密钥再试 | 和逗号分隔）。
@@ -6,6 +7,7 @@ import { normalizeTags } from '../../components/patterns/tag-utils.ts'
 
 /** 创建账号接口认的字段；导出与导入都只保留这些。 */
 export const ACCOUNT_REQUEST_FIELDS = [
+  'platform',
   'name',
   'baseUrl',
   'apiKey',
@@ -95,8 +97,8 @@ export function normalizeBaseUrl(value: string): string {
   }
 }
 
-export function importDedupKey(baseUrl: string, apiKey: string): string {
-  return `${normalizeBaseUrl(baseUrl)}\n${apiKey.trim()}`
+export function importDedupKey(baseUrl: string, apiKey: string, platform: Platform = 'claude'): string {
+  return `${platform}\n${normalizeBaseUrl(baseUrl)}\n${apiKey.trim()}`
 }
 
 /** 服务地址必须能被 URL 解析、协议是 http 或 https、且不含空白（含空白多半是把密钥或名称连进来了）。 */
@@ -216,6 +218,8 @@ const toStringList = (value: unknown): string[] | undefined => {
 }
 
 const AUTH_TYPES: Record<string, AccountAuthType> = {
+  x_goog_api_key: 'x_goog_api_key',
+  query_key: 'query_key',
   bearer: 'bearer',
   authorization: 'bearer',
   x_api_key: 'x_api_key',
@@ -252,13 +256,17 @@ export function accountFromJsonObject(value: unknown, position: number): ParsedI
     ;(account as Record<string, unknown>)[field] = item
   }
 
+  if (account.platform === undefined) account.platform = 'claude'
+  if (account.platform !== 'claude' && account.platform !== 'gemini') return {position,error:'platform 只能是 claude 或 gemini',warnings}
   if (account.name !== undefined && typeof account.name !== 'string') delete account.name
   if (typeof account.name === 'string') account.name = account.name.trim() || undefined
   if (account.authType !== undefined) {
     const auth = AUTH_TYPES[String(account.authType).trim().toLowerCase()]
-    if (!auth) return { position, error: `authType 只能是 bearer 或 x_api_key（读到 ${String(account.authType)}）`, warnings }
+    if (!auth) return { position, error: `authType 不受支持（读到 ${String(account.authType)}）`, warnings }
     account.authType = auth
   }
+  if (account.platform === 'gemini' && (account.authType === 'x_api_key' || (account.headerProfile && account.headerProfile !== 'generic') || account.appendBetaQuery === true)) return {position,error:'Gemini 只允许 generic Header、不追加 beta，认证使用 x_goog_api_key/query_key/bearer',warnings}
+  if (account.platform === 'claude' && (account.authType === 'x_goog_api_key' || account.authType === 'query_key')) return {position,error:'Claude 不支持 Gemini 认证方式',warnings}
   if (account.rawUsageSource !== undefined && !['legacy_max', 'upstream_last', 'upstream_last_max_cost'].includes(account.rawUsageSource)) {
     return { position, error: 'rawUsageSource 只能是 legacy_max、upstream_last 或 upstream_last_max_cost', warnings }
   }
@@ -321,7 +329,8 @@ function parseJsonValue(value: unknown): { format: ImportFormat; entries: Parsed
   if (value && typeof value === 'object') {
     const accounts = (value as Record<string, unknown>).accounts
     if (Array.isArray(accounts)) {
-      return { format: 'config_package', entries: accounts.map((item, index) => accountFromJsonObject(item, index + 1)) }
+      const version = (value as Record<string,unknown>).formatVersion
+      return { format: 'config_package', entries: accounts.map((item, index) => version === 2 && (!item || typeof item !== 'object' || !('platform' in item)) ? {position:index+1,error:'2 版配置包账号必须指定 platform',warnings:[]} : accountFromJsonObject(item, index + 1)) }
     }
     return { format: 'json', entries: [accountFromJsonObject(value, 1)] }
   }
@@ -371,6 +380,7 @@ export function parseImportText(text: string): ParseImportResult {
 
 /** 统一默认参数：数字留空表示用后端默认值；文件里写了的字段以文件为准，enabled 只看“导入后启用”。 */
 export interface ImportDefaults {
+  platform: Platform
   enabled: boolean
   priority: string
   maxConcurrentRequests: string
@@ -383,6 +393,7 @@ export interface ImportDefaults {
 
 export function initialImportDefaults(): ImportDefaults {
   return {
+    platform: 'claude',
     enabled: false,
     priority: '',
     maxConcurrentRequests: '',
@@ -397,6 +408,8 @@ export function initialImportDefaults(): ImportDefaults {
 const optionalNumber = (value: string) => (value.trim() === '' ? undefined : Number(value.trim()))
 
 export function validateImportDefaults(defaults: ImportDefaults): string | null {
+  if (defaults.platform === 'gemini' && !['x_goog_api_key','query_key','bearer'].includes(defaults.authType)) return 'Gemini 认证方式无效'
+  if (defaults.platform === 'claude' && !['bearer','x_api_key'].includes(defaults.authType)) return 'Claude 认证方式无效'
   const priority = optionalNumber(defaults.priority)
   if (priority !== undefined && !Number.isInteger(priority)) return '默认优先级必须是整数'
   const concurrency = optionalNumber(defaults.maxConcurrentRequests)
@@ -425,6 +438,7 @@ export interface ImportPlanRow {
 }
 
 export interface ExistingAccountRef {
+  platform?: Platform
   id: number
   name: string
   baseUrl: string
@@ -438,11 +452,12 @@ export function applyImportDefaults(
 ): CreateAccountRequest {
   const request: CreateAccountRequest = {
     ...account,
+    platform: account.platform ?? defaults.platform,
     name: account.name?.trim() || defaultImportName(account.baseUrl, account.apiKey),
     baseUrl: account.baseUrl.trim(),
     apiKey: account.apiKey.trim(),
     enabled: defaults.enabled,
-    authType: account.authType ?? defaults.authType,
+    authType: account.authType ?? (account.platform === 'gemini' ? 'x_goog_api_key' : account.platform === 'claude' && defaults.platform === 'gemini' ? 'bearer' : defaults.authType),
     usageProjectionMode: account.usageProjectionMode ?? defaults.usageProjectionMode,
   }
   const priority = optionalNumber(defaults.priority)
@@ -468,7 +483,7 @@ export function buildImportPlan(
   const existingByKey = new Map<string, ExistingAccountRef>()
   for (const account of existing) {
     if (!account.maskedApiKey || account.maskedApiKey === '***') continue
-    const key = `${normalizeBaseUrl(account.baseUrl)}\n${account.maskedApiKey}`
+    const key = `${account.platform ?? 'claude'}\n${normalizeBaseUrl(account.baseUrl)}\n${account.maskedApiKey}`
     if (!existingByKey.has(key)) existingByKey.set(key, account)
   }
   const firstSeen = new Map<string, number>()
@@ -491,7 +506,7 @@ export function buildImportPlan(
         warnings: entry.warnings,
         request,
       }
-      const key = importDedupKey(request.baseUrl, request.apiKey)
+      const key = importDedupKey(request.baseUrl, request.apiKey, request.platform)
       const duplicateOf = firstSeen.get(key)
       if (duplicateOf !== undefined) {
         const first = rows[duplicateOf]
@@ -499,7 +514,7 @@ export function buildImportPlan(
         row.reason = `与 ${first.origin} 第 ${first.position} 条重复`
       } else {
         firstSeen.set(key, rows.length)
-        const found = maskedKey !== '***' ? existingByKey.get(`${normalizeBaseUrl(request.baseUrl)}\n${maskedKey}`) : undefined
+        const found = maskedKey !== '***' ? existingByKey.get(`${request.platform ?? 'claude'}\n${normalizeBaseUrl(request.baseUrl)}\n${maskedKey}`) : undefined
         if (found) {
           row.state = 'exists'
           row.reason = `账号池里已有 #${found.id}「${found.name}」（地址相同、密钥脱敏值一致）`

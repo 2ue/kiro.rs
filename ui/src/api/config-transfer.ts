@@ -1,17 +1,10 @@
 import { api } from "./http";
-export interface ConfigPackage {
-  formatVersion: number;
-  exportedAt: string;
-  accounts: unknown[];
-  runtimeConfig: Record<string, unknown>;
-  routeScenarios: unknown[];
-  modelPricing: unknown[];
-  manualModels: unknown[];
-  requestApiKeys: unknown[];
-}
+import type { ConfigPackage } from "./config-package";
+export type { ConfigPackage } from "./config-package";
 export interface TransferReport {
   dryRun: boolean;
   unchanged: number;
+  defaultedClaudeEntries?: number;
   changes: Array<{
     kind: string;
     naturalKey: string;

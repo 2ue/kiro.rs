@@ -1,3 +1,4 @@
+import type { Platform } from "./routes";
 import type {
   InferenceAttemptSnapshot,
   AuxiliaryAttemptSnapshot,
@@ -5,6 +6,31 @@ import type {
   AccountBilling,
   AccountAttempt,
 } from "./api";
+
+export interface UsagePlatformCoverage {
+  platform: Platform;
+  generation: number;
+  totalsExact: boolean;
+  exactFrom: string;
+  detailAvailableFrom: string;
+  r6SourceExact: boolean;
+  source: string;
+}
+
+export interface UsagePlatformMetadata {
+  platform?: Platform;
+  coverage?: UsagePlatformCoverage;
+  sampleScope?: 'retained_detail';
+  detailAvailableFrom?: string;
+}
+
+export interface UsagePlatformHistoryIncomplete {
+  code: 'platform_statistics_history_incomplete';
+  platform: Platform;
+  availableFrom: string | null;
+  sampleScope: 'platform_rollup' | 'retained_detail';
+}
+
 export type UsageCleanupMode = "soft_delete" | "hard_delete";
 
 export type UsageCleanupJobStatus =
@@ -24,6 +50,7 @@ export type UsageCleanupPhase =
   | "complete";
 
 export interface UsageCleanupRequest {
+  platform?: Platform;
   mode?: UsageCleanupMode;
   includeSummary?: boolean;
   olderThanDays?: number;
@@ -35,6 +62,7 @@ export interface UsageCleanupRequest {
 }
 
 export interface UsageCleanupPreviewResponse {
+  platform?: Platform;
   mode: UsageCleanupMode;
   includeSummary: boolean;
   cutoffAt: string;
@@ -44,6 +72,7 @@ export interface UsageCleanupPreviewResponse {
 }
 
 export interface UsageCleanupStatusResponse {
+  platform?: Platform;
   jobId?: string;
   status: UsageCleanupJobStatus;
   phase: UsageCleanupPhase;
@@ -149,6 +178,8 @@ export interface UsageLatencyTrace {
 }
 
 export interface UsageRecord {
+  platform: Platform;
+  rawUpstreamUsage?: unknown;
   accountCostUsd: number;
   id: string;
   createdAt: string;
@@ -260,7 +291,7 @@ export interface UsageRealtimeStats {
   billableTpm: number;
 }
 
-export interface UsageSummary {
+export interface UsageSummary extends UsagePlatformMetadata {
   totalRequests: number;
   successRequests: number;
   errorRequests: number;
@@ -304,7 +335,7 @@ export interface UsageAccountBillingByPool extends UsageAccountBillingSummary {
   poolName: string;
 }
 
-export interface UsageDashboardResponse {
+export interface UsageDashboardResponse extends UsagePlatformMetadata {
   generatedAt: string;
   timezone: string;
   windows: UsageDashboardWindow[];
@@ -458,7 +489,7 @@ export interface UsageAccountLatencyRow {
   p99FirstTokenLatencyMs?: number | null;
 }
 
-export interface UsageAccountLatencyResponse {
+export interface UsageAccountLatencyResponse extends UsagePlatformMetadata {
   generatedAt: string;
   timezone: string;
   range: UsageOverviewResponse["range"];
@@ -478,14 +509,14 @@ export interface UsageRouteLatencyRow {
   p99FirstTokenLatencyMs?: number | null;
 }
 
-export interface UsageRouteLatencyResponse {
+export interface UsageRouteLatencyResponse extends UsagePlatformMetadata {
   generatedAt: string;
   timezone: string;
   range: UsageOverviewResponse["range"];
   routes: UsageRouteLatencyRow[];
 }
 
-export interface UsageOverviewResponse {
+export interface UsageOverviewResponse extends UsagePlatformMetadata {
   generatedAt: string;
   timezone: string;
   range: {
@@ -526,7 +557,7 @@ export interface UsageOverviewResponse {
   routes?: UsageOverviewRouteRow[];
 }
 
-export interface UsageOverviewSummaryResponse {
+export interface UsageOverviewSummaryResponse extends UsagePlatformMetadata {
   generatedAt: string;
   timezone: string;
   range: UsageOverviewResponse["range"];
@@ -543,7 +574,7 @@ export interface UsageOverviewSummaryResponse {
   };
 }
 
-export interface UsageOverviewSeriesResponse {
+export interface UsageOverviewSeriesResponse extends UsagePlatformMetadata {
   generatedAt: string;
   timezone: string;
   range: UsageOverviewResponse["range"];
@@ -551,7 +582,7 @@ export interface UsageOverviewSeriesResponse {
   seriesGroups: UsageOverviewSeriesGroups;
 }
 
-export interface UsageOverviewRankingsResponse {
+export interface UsageOverviewRankingsResponse extends UsagePlatformMetadata {
   generatedAt: string;
   timezone: string;
   range: UsageOverviewResponse["range"];
@@ -564,24 +595,24 @@ export interface UsageOverviewRankingsResponse {
   topErrors: UsageOverviewRankRow[];
 }
 
-export interface UsageDashboardWindowsResponse {
+export interface UsageDashboardWindowsResponse extends UsagePlatformMetadata {
   generatedAt: string;
   timezone: string;
   windows: UsageDashboardWindow[];
 }
 
-export interface UsageDashboardSeriesResponse {
+export interface UsageDashboardSeriesResponse extends UsagePlatformMetadata {
   generatedAt: string;
   timezone: string;
   series: UsageDashboardSeries;
 }
 
-export interface UsageDashboardTopResponse {
+export interface UsageDashboardTopResponse extends UsagePlatformMetadata {
   generatedAt: string;
   top: UsageDashboardTop;
 }
 
-export interface UsageDashboardBreakdownResponse {
+export interface UsageDashboardBreakdownResponse extends UsagePlatformMetadata {
   generatedAt: string;
   timezone: string;
   windowKey: string;
@@ -589,7 +620,7 @@ export interface UsageDashboardBreakdownResponse {
   usageSourceBreakdown: UsageBreakdownItem[];
 }
 
-export interface UsageDashboardAccountBillingResponse {
+export interface UsageDashboardAccountBillingResponse extends UsagePlatformMetadata {
   generatedAt: string;
   timezone: string;
   windowKey: string;
@@ -597,6 +628,7 @@ export interface UsageDashboardAccountBillingResponse {
 }
 
 export interface UsageAccountRiskQuery {
+  platform?: Platform;
   timezone?: string;
   windowKey?: string;
   since?: string;
@@ -745,7 +777,7 @@ export interface UsageAccountRiskSample {
   riskReasons: string[];
 }
 
-export interface UsageAccountRiskResponse {
+export interface UsageAccountRiskResponse extends UsagePlatformMetadata {
   generatedAt: string;
   timezone: string;
   window: UsageAccountRiskWindow;
@@ -858,6 +890,7 @@ export interface UsageTopAggregate {
 }
 
 export interface UsageRecordsQuery {
+  platform?: Platform;
   limit?: number;
   requestId?: string;
   requestApiKeyId?: string;
@@ -884,6 +917,7 @@ export interface UsageRecordsPageQuery extends UsageRecordsQuery {
 }
 
 export interface AdminAuditLogRow {
+  platform?: Platform;
   id: number;
   createdAt: string;
   actor: string;
@@ -903,6 +937,7 @@ export interface AdminAuditLogPage {
 }
 
 export interface AdminAuditLogPageQuery {
+  platform?: Platform;
   page: number;
   limit: number;
   /** Only account change events. */

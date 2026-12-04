@@ -1,3 +1,4 @@
+import type { Platform } from "@/types/routes";
 import type {
   Account,
   AccountQualityHistoryResponse,
@@ -15,13 +16,19 @@ import type {
 } from "@/types/api";
 import { api } from "./http";
 
-export async function getAccounts(): Promise<AccountsListResponse> {
-  const { data } = await api.get<AccountsListResponse>("/accounts");
+export function getAccounts(platform: Platform | undefined): Promise<AccountsListResponse>;
+export function getAccounts(): Promise<AccountsListResponse>;
+export async function getAccounts(platform?: Platform): Promise<AccountsListResponse> {
+  const selectedPlatform = typeof platform === "string" ? platform : undefined;
+  const { data } = await api.get<AccountsListResponse>("/accounts", { params: { platform: selectedPlatform } });
   return data;
 }
 
-export async function getAccountsStatus(): Promise<AccountsStatusResponse> {
-  const { data } = await api.get<AccountsStatusResponse>("/accounts/status");
+export function getAccountsStatus(platform: Platform | undefined): Promise<AccountsStatusResponse>;
+export function getAccountsStatus(): Promise<AccountsStatusResponse>;
+export async function getAccountsStatus(platform?: Platform): Promise<AccountsStatusResponse> {
+  const selectedPlatform = typeof platform === "string" ? platform : undefined;
+  const { data } = await api.get<AccountsStatusResponse>("/accounts/status", { params: { platform: selectedPlatform } });
   return data;
 }
 
@@ -112,7 +119,7 @@ export async function discoverStoredAccountSupportedModels(
 
 export async function copyAccount(
   id: number,
-  req: { name?: string; enabled?: boolean } = {},
+  req: { name?: string; enabled?: boolean; targetPlatform?: Platform } = {},
 ): Promise<Account> {
   const { data } = await api.post<Account>(`/accounts/${id}/copy`, req);
   return data;
@@ -151,4 +158,8 @@ export async function getAccountQualityHistory(
     { params },
   );
   return data;
+}
+
+export async function getAccountModelCatalog(platform: Platform): Promise<import('@/types/models').ModelCapabilitiesStatus> {
+  return (await api.get<import('@/types/models').ModelCapabilitiesStatus>('/model-capabilities', {params:{platform}})).data;
 }

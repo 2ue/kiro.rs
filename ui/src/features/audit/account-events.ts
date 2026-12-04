@@ -1,3 +1,4 @@
+import type { Platform } from "../../types/routes";
 // Account change view helpers. No runtime imports so they can be tested with `node --test`.
 import type { AccountEventSummaryRow,AdminAuditLogPageQuery,AdminAuditLogRow } from '@/types/api';
 
@@ -52,6 +53,7 @@ export function accountEventMeta(kind: string | undefined): { label: string; ton
 }
 
 export interface AccountEventView {
+  platform?: Platform;
   kind: string
   label: string
   tone: EventTone
@@ -72,7 +74,9 @@ export function accountEventView(record: AdminAuditLogRow): AccountEventView | n
   const kind = text(detail.accountEvent)
   if (!kind) return null
   const meta = accountEventMeta(kind)
+  const platform = record.platform ?? (detail.platform === 'claude' || detail.platform === 'gemini' ? detail.platform : undefined)
   return {
+    platform,
     kind,
     label: meta.label,
     tone: meta.tone,
@@ -85,6 +89,7 @@ export function accountEventView(record: AdminAuditLogRow): AccountEventView | n
 }
 
 export interface AccountFilterState {
+  platform?: Platform;
   range: string
   kind: string
   source: string
@@ -94,6 +99,7 @@ export interface AccountFilterState {
 /** Query for the account view. `now` is injected so the window is testable. */
 export function accountEventQuery(state: AccountFilterState, page: number, limit: number, now: Date = new Date()): AdminAuditLogPageQuery {
   const query: AdminAuditLogPageQuery = { page, limit, accountEvents: true }
+  if (state.platform) query.platform = state.platform
   if (state.range !== 'all') {
     const hours = Number(state.range)
     if (Number.isFinite(hours) && hours > 0) query.since = new Date(now.getTime() - hours * 3_600_000).toISOString()

@@ -4,6 +4,7 @@ import {
   type ConfigPackage,
   type TransferReport,
 } from "@/api/config-transfer";
+import { configContainsRedacted, configPlatformCounts, parseConfigPackage } from "@/api/config-package";
 import {
   EmptyState,
   PageContainer,
@@ -24,7 +25,7 @@ import {
 import { extractErrorMessage } from "@/lib/utils";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Download, Upload } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 /** 预览差异里每类条目的中文名，键与后端 TransferChange.kind 的取值一一对应。 */
 const CHANGE_KIND_LABELS: Record<string, string> = {
@@ -37,6 +38,7 @@ const CHANGE_KIND_LABELS: Record<string, string> = {
 };
 
 export function ConfigTransferPage() {
+  const bundleRef = useRef<ConfigPackage | null>(null);
   const [secrets, setSecrets] = useState(false),
     [bundle, setBundle] = useState<ConfigPackage | null>(null),
     [report, setReport] = useState<TransferReport | null>(null),
@@ -66,7 +68,8 @@ export function ConfigTransferPage() {
       value: ConfigPackage;
       dryRun: boolean;
     }) => importConfig(value, dryRun),
-    onSuccess: (value) => {
+    onSuccess: (value, variables) => {
+      if (bundleRef.current !== variables.value) return;
       setReport(value);
       if (!value.dryRun) {
         toast.success("配置已应用");
@@ -75,6 +78,8 @@ export function ConfigTransferPage() {
     },
     onError: (error) => toast.error(extractErrorMessage(error)),
   });
+  const summary = bundle ? configPlatformCounts(bundle) : null;
+  const redacted = bundle !== null && configContainsRedacted(bundle);
   return (
     <PageContainer>
       <PageHeader
@@ -105,23 +110,36 @@ export function ConfigTransferPage() {
           accept=".json,application/json"
           disabled={importer.isPending}
           onChange={async (e) => {
+            bundleRef.current = null;
             setBundle(null);
             setReport(null);
             const file = e.target.files?.[0];
             if (file)
               try {
-                const value = JSON.parse(await file.text()) as ConfigPackage;
+                const value = parseConfigPackage(JSON.parse(await file.text()));
+                bundleRef.current = value;
                 setBundle(value);
                 importer.mutate({ value, dryRun: true });
-              } catch {
-                toast.error("配置文件不是有效 JSON");
+              } catch (error) {
+                toast.error(`读取配置失败: ${extractErrorMessage(error)}`);
               }
           }}
         />
+        {summary && (
+          <div className="space-y-2 rounded-lg border p-3 text-sm">
+            <div className="font-medium">配置包 v{bundle?.formatVersion} · 平台条目</div>
+            {(["claude", "gemini"] as const).map((platform) => (
+              <p key={platform}>{platform === "claude" ? "Claude" : "Gemini"}：账号 {summary.counts[platform].accounts}，模型价格 {summary.counts[platform].modelPricing}，手动模型 {summary.counts[platform].manualModels}</p>
+            ))}
+            {summary.legacyDefaults > 0 && <p className="text-muted-foreground">v1 中 {summary.legacyDefaults} 个缺省平台条目将按 Claude 补齐，最终数量以服务端校验报告为准。</p>}
+            {redacted && <p className="text-amber-700 dark:text-amber-400">包内含 &lt;redacted&gt;，仅可预览差异；应用需要包含完整密钥的配置包。</p>}
+          </div>
+        )}
         {report ? (
           <>
             <p className="text-sm">
               {report.unchanged} 条无变化，{report.changes.length} 条变更
+              {report.defaultedClaudeEntries !== undefined && `；服务端按 Claude 补齐 ${report.defaultedClaudeEntries} 个条目`}
             </p>
             <Table>
               <TableHeader>
@@ -148,10 +166,10 @@ export function ConfigTransferPage() {
               </TableBody>
             </Table>
             <Button
-              disabled={!bundle || !report.dryRun || importer.isPending}
+              disabled={!bundle || redacted || !report.dryRun || importer.isPending}
               onClick={async () => {
                 if (
-                  bundle &&
+                  bundle && !redacted && report.dryRun &&
                   (await confirm({
                     title: "应用导入配置",
                     message: `将全量覆盖配置，共 ${report.changes.length} 条变更。`,

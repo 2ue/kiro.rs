@@ -1,4 +1,6 @@
+import type { Platform } from "@/types/routes"
 import type { Account,AccountModelMappingRule,AccountOverrides,AccountsConfig,CreateAccountRequest,StreamResponseMode,StreamRetryMode,UpdateAccountRequest } from '@/types/api'
+import { STREAM_RETRY_MODE_OPTIONS, type EnumOption } from '../../lib/enum-labels.ts'
 import { cleanTags } from '../../components/patterns/tag-utils.ts'
 
 export const splitRules = (value: string) => value.split('\n').map((item) => item.trim()).filter(Boolean)
@@ -156,6 +158,7 @@ export const ACCOUNT_OVERRIDE_FIELDS: Array<[keyof AccountOverrides, string, str
 ]
 
 export type AccountFormDraft = {
+  platform: Platform
   tags: string[]
   proxyUrl: string
  costMultiplier: number
@@ -187,12 +190,13 @@ export type AccountFormDraft = {
   notes: string
 }
 
-export const defaultAccountForm = (): AccountFormDraft => ({
+export const defaultAccountForm = (platform: Platform = 'claude'): AccountFormDraft => ({
+  platform,
  tags: [], proxyUrl: '', costMultiplier: 1, overrides: {},
   name: '',
   baseUrl: '',
   apiKey: '',
-  authType: 'bearer',
+  authType: platform === 'gemini' ? 'x_goog_api_key' : 'bearer',
   headerProfile: 'generic',
   appendBetaQuery: false,
   headerOverridesText: '',
@@ -217,6 +221,7 @@ export const defaultAccountForm = (): AccountFormDraft => ({
 })
 
 export const accountFormFromAccount = (account: Account): AccountFormDraft => ({
+  platform: account.platform,
  tags: [...(account.tags ?? [])], proxyUrl: account.proxyUrl??'', costMultiplier: account.costMultiplier??1, overrides: {...account.overrides},
   name: account.name,
   baseUrl: account.baseUrl,
@@ -302,7 +307,8 @@ export function diffAccountRequest(initial: CreateAccountRequest, current: Creat
   return update as UpdateAccountRequest
 }
 
-export function modelMappingPresetsForMode(mode: AccountFormDraft['modelMappingMode']): AccountModelMappingPreset[] {
+export function modelMappingPresetsForMode(mode: AccountFormDraft['modelMappingMode'], platform: Platform = 'claude'): AccountModelMappingPreset[] {
+  if (platform === 'gemini') return []
   if (mode === 'passthrough_mapping') return DIRECT_MODEL_MAPPING_PRESETS
   if (mode === 'direct_mapping') return DIRECT_MODEL_MAPPING_PRESETS
   if (mode === 'processed_mapping') return PROCESSED_MODEL_MAPPING_PRESETS
@@ -432,7 +438,13 @@ export function streamResponseDescription(mode: AccountStreamResponseDraft): str
   return '当前账号不单独指定流式 SSE 转发方式，使用账号全局默认值；usage 口径仍由上面的下游 usage 口径决定。'
 }
 
-export function streamRetryDescription(mode: AccountStreamRetryDraft): string {
+export function streamRetryDescription(mode: AccountStreamRetryDraft, platform: Platform = 'claude'): string {
+  if (platform === 'gemini') {
+    if (mode === 'enabled') return '当前账号强制启用：Gemini 在首个内容输出前缓冲流事件；遇到错误、断流、EOF 或首输出等待超时，可换其他账号重试。'
+    if (mode === 'early_commit') return 'Gemini 将 early_commit 按 enabled 执行：在首个内容输出前缓冲流事件；遇到错误、断流、EOF 或首输出等待超时，可换其他账号重试。不会提前提交首包，也不改写起始用量。'
+    if (mode === 'disabled') return '当前账号强制关闭：Gemini 流内错误不触发首输出前换账号重试。'
+    return '当前账号继承全局“流式首输出前错误换池”开关；Gemini 启用时在首个内容输出前缓冲流事件，遇到错误、断流、EOF 或首输出等待超时，可换其他账号重试。'
+  }
   if (mode === 'enabled') {
     return '当前账号强制启用：stream 在 message_start、ping 等协议前缀后遇到 error、断流、EOF 或空闲超时时，可在未提交内容前换其他账号。'
   }
@@ -445,18 +457,29 @@ export function streamRetryDescription(mode: AccountStreamRetryDraft): string {
   return '当前账号继承全局“流式首输出前错误换池”开关。'
 }
 
+export function accountStreamRetryOptions(platform: Platform = 'claude'): EnumOption[] {
+  if (platform === 'claude') return STREAM_RETRY_MODE_OPTIONS
+  return STREAM_RETRY_MODE_OPTIONS.map((option) => ({
+    ...option,
+    label: option.value === 'early_commit' ? '启用（兼容先提交首包配置）' : option.label,
+    description: streamRetryDescription(option.value as AccountStreamRetryDraft, platform),
+  }))
+}
+
 export function streamRetrySummary(account: Account, config: AccountsConfig): string {
   const mode = account.preOutputStreamRetryMode || 'inherit'
   if (mode === 'enabled') return '首输出恢复：启用'
   if (mode === 'disabled') return '首输出恢复：禁用'
-  if (mode === 'early_commit') return '首输出恢复：先提交首包'
+  if (mode === 'early_commit') return account.platform === 'gemini'
+    ? '首输出恢复：启用（early_commit 按 enabled 执行）'
+    : '首输出恢复：先提交首包'
   return config.streamPreOutputRetryEnabled
     ? '首输出恢复：继承启用'
     : '首输出恢复：继承禁用'
 }
 
 export function authLabel(authType: Account['authType']): string {
-  return authType === 'x_api_key' ? 'x-api-key' : 'Bearer'
+  return authType === 'x_api_key' ? 'x-api-key' : authType === 'x_goog_api_key' ? 'x-goog-api-key' : authType === 'query_key' ? '?key=' : 'Bearer'
 }
 
 export function modelMappingPresetClass(tone: AccountModelMappingPreset['tone']): string {
@@ -469,4 +492,15 @@ export function modelMappingPresetClass(tone: AccountModelMappingPreset['tone'])
     case 'blue':
     default: return 'bg-blue-100 text-blue-700 hover:bg-blue-200 dark:bg-blue-900/30 dark:text-blue-300 dark:hover:bg-blue-900/50'
   }
+}
+
+export function accountModelMappingExample(platform: Platform = 'claude'): string {
+  return platform === 'gemini'
+    ? 'gemini-client-alias -> gemini-upstream-model\ngemini-secondary-alias -> gemini-secondary-model'
+    : 'claude-sonnet-4-5 -> claude-sonnet-4.5\nclaude-opus-4-6 -> claude-opus-4.6'
+}
+
+export function changeAccountPlatform(draft: AccountFormDraft, platform: Platform): AccountFormDraft {
+  if (platform === draft.platform) return draft
+  return {...draft, platform, authType: platform === 'gemini' ? 'x_goog_api_key' : 'bearer', headerProfile:'generic', appendBetaQuery:false, supportedModelsText:'', modelMappingRulesText:''}
 }

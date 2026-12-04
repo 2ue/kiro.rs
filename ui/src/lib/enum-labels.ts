@@ -19,6 +19,26 @@ export function enumLabel(options: readonly EnumOption[], value: string | null |
   return options.find((option) => option.value === value)?.label ?? value
 }
 
+export const PLATFORM_OPTIONS: EnumOption<'claude' | 'gemini'>[] = [
+  { value: 'claude', label: 'Claude' },
+  { value: 'gemini', label: 'Gemini' },
+]
+
+export const PLATFORM_FILTER_OPTIONS: EnumOption<'all' | 'claude' | 'gemini'>[] = [
+  { value: 'all', label: '全部' },
+  ...PLATFORM_OPTIONS,
+]
+
+export const GEMINI_ACCOUNT_AUTH_TYPE_OPTIONS: EnumOption[] = [
+  { value: 'x_goog_api_key', label: 'x-goog-api-key: <key>' },
+  { value: 'query_key', label: '?key=<key>' },
+  { value: 'bearer', label: 'Authorization: Bearer <key>' },
+]
+
+export function accountAuthTypeOptions(platform: 'claude' | 'gemini'): EnumOption[] {
+  return platform === 'gemini' ? GEMINI_ACCOUNT_AUTH_TYPE_OPTIONS : ACCOUNT_AUTH_TYPE_OPTIONS
+}
+
 // ─── 账号：连接与 Header（文案与 main 外部池表单一致）────────────────────────────
 
 export const ACCOUNT_AUTH_TYPE_OPTIONS: EnumOption[] = [
@@ -31,6 +51,14 @@ export const ACCOUNT_HEADER_PROFILE_OPTIONS: EnumOption[] = [
   { value: 'anthropic_passthrough', label: 'Anthropic allowlist', description: '只透传 Anthropic/Claude Code 相关请求头，过滤 cookie、x-goog-api-key 和非必要客户端头；URL 自动追加 beta=true。' },
   { value: 'claude_code_mimic', label: 'Claude Code mimic', description: '忽略客户端指纹，使用 Claude Code 风格的 x-stainless、User-Agent、x-client-request-id 和 anthropic-beta；URL 自动追加 beta=true。' },
 ]
+
+export function accountHeaderProfileOptions(platform: 'claude' | 'gemini' = 'claude'): EnumOption[] {
+  if (platform === 'claude') return ACCOUNT_HEADER_PROFILE_OPTIONS
+  return ACCOUNT_HEADER_PROFILE_OPTIONS.filter((option) => option.value === 'generic').map((option) => ({
+    ...option,
+    description: 'Gemini 使用通用 Header，过滤认证、连接和 cookie 等敏感请求头；不追加 Anthropic beta 查询参数。',
+  }))
+}
 
 export const ACCOUNT_WIRE_PROFILE_OPTIONS: EnumOption[] = [
   { value: 'default', label: '默认传输', description: '使用默认 reqwest 传输行为，允许 HTTP/2 协商，header 大小写由 HTTP 客户端决定。' },

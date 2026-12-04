@@ -1,4 +1,5 @@
-import { NavLink } from 'react-router-dom'
+import { withNavigationPlatform } from '@/lib/platform-navigation'
+import { NavLink, useLocation } from 'react-router-dom'
 import { cn } from '@/lib/utils'
 import { navDomains, pagesOfDomain, type NavPage, type PageKey } from '@/types/ui'
 import { useSystemVersion } from '@/hooks/use-runtime-config'
@@ -93,12 +94,13 @@ function SidebarFrame({
  */
 export function Sidebar({ onNavigate }: SidebarProps) {
   const version = useSystemVersion()
+  const { search } = useLocation()
 
   return (
     <SidebarFrame
       renderItem={(page, singlePage) => (
         <NavLink
-          to={`/${page.path}`}
+          to={withNavigationPlatform(`/${page.path}`, search)}
           onClick={onNavigate}
           end={singlePage}
           className={({ isActive }) => navItemClass(isActive)}

@@ -1,3 +1,5 @@
+import { withNavigationPlatform } from "@/lib/platform-navigation";
+import { enabledRoutePlatforms, ROUTE_PLATFORMS, routePlatformEndpoint } from "./route-platforms";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { useRuntimeConfig, useUpdateRuntimeConfig } from "@/hooks/use-runtime-config";
 import { useAccounts } from "@/hooks/use-accounts";
@@ -51,7 +53,7 @@ import type { RouteConfig } from "@/types/routes";
 import type { RuntimeConfig } from "@/types/api";
 import { Copy, CopyPlus, Download, Edit3, Info, Link2, Plus, Route as RouteIcon, Save, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import {
   CUSTOM_ROUTE_PREFIX,
@@ -131,6 +133,7 @@ function RouteCard({
           <div className="flex flex-wrap items-center gap-2">
             <CardTitle className="font-mono text-sm">{prefix}</CardTitle>
             {builtIn && <Badge size="xs" tone="secondary">内置</Badge>}
+            {enabledRoutePlatforms(route).map(platform=><Badge key={platform} size="xs" className="border bg-transparent text-foreground">{platform==='claude'?'Claude':'Gemini'}</Badge>)}
             {!route.enabled && <Badge size="xs" tone="warning">已停用</Badge>}
           </div>
           <CardDescription className="mt-1 flex flex-wrap items-center gap-x-2">
@@ -164,7 +167,7 @@ function RouteCard({
               <DropdownMenuLabel>复制接入信息</DropdownMenuLabel>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => void copyText("路由地址", baseUrl)}>Base URL</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void copyText("Messages 接口地址", `${baseUrl}/v1/messages`)}>Messages 接口地址</DropdownMenuItem>
+              {ROUTE_PLATFORMS.map(platform=><DropdownMenuItem key={platform.value} onSelect={()=>void copyText(`${platform.label} 接口地址`,routePlatformEndpoint(route.prefix,platform.value))}>{platform.label} 接口地址</DropdownMenuItem>)}
               <DropdownMenuItem onSelect={() => void copyText("Claude Code 环境变量", routeClaudeCodeEnv(route.prefix))}>Claude Code 环境变量</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -198,6 +201,7 @@ export function RoutesPage() {
   const query = useRoutes();
   const update = useUpdateRoutes();
   const navigate = useNavigate();
+  const { search } = useLocation();
   const confirm = useConfirm();
   const [creator, setCreator] = useState<CreatorState | null>(null);
   const [importOpen, setImportOpen] = useState(false);
@@ -298,7 +302,7 @@ export function RoutesPage() {
       const created = saved.find((r) => normalizeRoutePrefix(r.prefix) === normalizedNewPrefix);
       toast.success(`路由 ${normalizedNewPrefix} 已创建`);
       setCreator(null);
-      if (created) navigate(routeEditorPath(created.id));
+      if (created) navigate(withNavigationPlatform(routeEditorPath(created.id), search));
     } catch (error) {
       toast.error(extractErrorMessage(error));
     }
@@ -360,7 +364,7 @@ export function RoutesPage() {
                     enabled ? `${displayRoutePrefix(route.prefix)} 已启用` : `${displayRoutePrefix(route.prefix)} 已停用`,
                   );
                 }}
-                onEdit={() => navigate(routeEditorPath(route.id))}
+                onEdit={() => navigate(withNavigationPlatform(routeEditorPath(route.id), search))}
                 onCopy={() => openCreator(route)}
                 onExport={() => exportRoute(route)}
                 onDelete={async () => {

@@ -1,4 +1,7 @@
-import { useMemo, useState } from 'react'
+import { analysisPlatform, platformQuery, platformSearch, scopedLink, analysisError } from '@/features/shared/analysis-platform'
+import { PlatformFilter } from '@/features/shared/platform-filter'
+import type { Platform } from '@/types/routes'
+import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   Activity,
@@ -149,11 +152,6 @@ function toneForRisk(criticalCount: number, warningCount: number): 'default' | '
   return 'success'
 }
 
-/** 用量页的请求明细链接；用量页已支持 requestId 参数。 */
-function usageRecordLink(requestId: string): string {
-  return `/usage?${new URLSearchParams({ requestId }).toString()}`
-}
-
 async function copyRequestId(id: string) {
   try {
     await navigator.clipboard.writeText(id)
@@ -170,31 +168,44 @@ function formatMs(value: number | null | undefined): string {
 
 export function AccountRiskPage() {
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const platform = analysisPlatform(searchParams.get('platform'))
   // 账号卡片“诊断”跳过来时带 accountId（也可带时间窗口）；只在进入页面时读一次作为初值。
   const [initial] = useState(() => riskInitialFromSearch(searchParams))
   const [windowKey, setWindowKey] = useState<string>(initial.windowKey)
-  const [warningInput, setWarningInput] = useState(String(DEFAULT_WARNING_TOKENS))
-  const [criticalInput, setCriticalInput] = useState(String(DEFAULT_CRITICAL_TOKENS))
+  const [warningInput, setWarningInput] = useState(searchParams.get('warningThresholdTokens') ?? String(DEFAULT_WARNING_TOKENS))
+  const [criticalInput, setCriticalInput] = useState(searchParams.get('criticalThresholdTokens') ?? String(DEFAULT_CRITICAL_TOKENS))
   const [poolInput, setPoolInput] = useState(initial.accountId ? String(initial.accountId) : '')
-  const [endpointInput, setEndpointInput] = useState('')
-  const [modelInput, setModelInput] = useState('')
+  const [endpointInput, setEndpointInput] = useState(searchParams.get('endpoint') ?? '')
+  const [modelInput, setModelInput] = useState(searchParams.get('model') ?? '')
   const [sinceInput, setSinceInput] = useState(() => (initial.since ? toDatetimeLocalValue(initial.since) : recentDatetimeLocal(24)))
   const [untilInput, setUntilInput] = useState(() => toDatetimeLocalValue(initial.until ?? new Date()))
-  const [streamFilter, setStreamFilter] = useState<StreamFilter>('all')
+  const [streamFilter, setStreamFilter] = useState<StreamFilter>(searchParams.get('stream') === 'true' ? 'stream' : searchParams.get('stream') === 'false' ? 'non_stream' : 'all')
   const [submitted, setSubmitted] = useState<UsageAccountRiskQuery>(() => ({
     timezone: TIMEZONE,
     windowKey: initial.windowKey,
     // 自定义窗口没带起止时与输入框默认值一致：最近 24 小时
     since: initial.windowKey === 'custom' ? (initial.since ?? new Date(Date.now() - 24 * 60 * 60 * 1000)).toISOString() : undefined,
     until: initial.windowKey === 'custom' ? (initial.until ?? new Date()).toISOString() : undefined,
-    warningThresholdTokens: DEFAULT_WARNING_TOKENS,
-    criticalThresholdTokens: DEFAULT_CRITICAL_TOKENS,
+    warningThresholdTokens: parsePositiveInt(searchParams.get('warningThresholdTokens') ?? '', DEFAULT_WARNING_TOKENS),
+    criticalThresholdTokens: Math.max(parsePositiveInt(searchParams.get('warningThresholdTokens') ?? '', DEFAULT_WARNING_TOKENS), parsePositiveInt(searchParams.get('criticalThresholdTokens') ?? '', DEFAULT_CRITICAL_TOKENS)),
     accountId: initial.accountId,
+    endpoint: searchParams.get('endpoint') || undefined,
+    model: searchParams.get('model') || undefined,
+    stream: searchParams.get('stream') === 'true' ? true : searchParams.get('stream') === 'false' ? false : undefined,
     limit: 50,
   }))
 
-  const riskQuery = useUsageDashboardAccountRisk(submitted)
+  const scopedSubmitted = { ...submitted, platform: platformQuery(platform) }
+  const riskQuery = useUsageDashboardAccountRisk(scopedSubmitted)
+  useEffect(() => {
+    const next = new URLSearchParams(searchParams)
+    for (const [key, value] of Object.entries(submitted)) {
+      if (value === undefined) next.delete(key === 'windowKey' ? 'window' : key)
+      else next.set(key === 'windowKey' ? 'window' : key, String(value))
+    }
+    if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true })
+  }, [submitted, searchParams, setSearchParams])
   const data = riskQuery.data
   const maxBucketCount = useMemo(() => {
     if (!data?.buckets.length) return 0
@@ -253,6 +264,7 @@ export function AccountRiskPage() {
         }
       >
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
+          <PlatformFilter value={platform} onChange={(next) => setSearchParams(platformSearch(searchParams, next), { replace: true })} />
           <Field label="时间">
             <Select value={windowKey} onValueChange={setWindowKey}>
               <SelectTrigger>
@@ -321,7 +333,7 @@ export function AccountRiskPage() {
       {riskQuery.isError && (
         <ErrorState
           title="风控数据加载失败"
-          message={extractErrorMessage(riskQuery.error)}
+          message={analysisError(riskQuery.error) ?? extractErrorMessage(riskQuery.error)}
           action={<Button size="sm" variant="outline" onClick={() => riskQuery.refetch()}>重试</Button>}
         />
       )}
@@ -374,12 +386,13 @@ export function AccountRiskPage() {
             description="按严重程度、成本差额、缓存峰值排序，只返回有限样本，复制请求 ID 或直接去用量明细继续查。"
             icon={<AlertTriangle />}
           >
-            <SamplesTable samples={data.samples} onOpenRecord={(id) => navigate(usageRecordLink(id))} />
+            <SamplesTable samples={data.samples} onOpenRecord={(id) => navigate(scopedLink('/usage', platform, { requestId: id, since: data.window.from, until: data.window.to }))} />
           </SectionCard>
 
           <QualityHistoryCard accountId={submitted.accountId} from={data.window.from} to={data.window.to} />
 
           <AccountEventsTimeline
+            platform={platformQuery(platform)}
             since={data.window.from}
             until={data.window.to}
             accountId={submitted.accountId}
@@ -626,8 +639,8 @@ const LEGACY_EVENT_COUNT_LIMIT = 500
  * 计数走汇总接口，按查询窗口 `[from, to)` 统计，填了账号 ID 时只统计该账号，和下面的表格同一口径；
  * 老后端（响应没有 until）只能从“现在”往前数小时，这时退回按窗口明细统计。
  */
-function AccountEventsTimeline({ since, until, accountId }: { since: string; until: string; accountId?: number }) {
-  const summaryQuery = useMemo(() => ({ since, until, accountId }), [accountId, since, until])
+function AccountEventsTimeline({ since, until, accountId, platform }: { since: string; until: string; accountId?: number; platform?: Platform }) {
+  const summaryQuery = useMemo(() => ({ since, until, accountId, platform }), [accountId, since, until, platform])
   const summary = useAccountEventWindowSummary(summaryQuery)
   const legacySummary = summary.data !== undefined && !summaryHonorsWindow(summary.data)
   const query = useMemo(
@@ -635,11 +648,12 @@ function AccountEventsTimeline({ since, until, accountId }: { since: string; unt
       page: 1,
       limit: legacySummary ? LEGACY_EVENT_COUNT_LIMIT : EVENT_TABLE_LIMIT,
       accountEvents: true,
+      platform,
       since,
       until,
       account: accountId ? `#${accountId}` : undefined,
     }),
-    [accountId, legacySummary, since, until],
+    [accountId, legacySummary, since, until, platform],
   )
   // 窗口起止是固定时间，刷新页面查询时窗口会换新，这里不需要定时重查。
   const events = useAuditLogsPage(query, false)

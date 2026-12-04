@@ -1,3 +1,4 @@
+import { withNavigationPlatform } from "@/lib/platform-navigation";
 import {
   ErrorState,
   Field,
@@ -37,18 +38,20 @@ import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { proxyPasswordIsSet, proxyPasswordPatch, type ProxyPasswordAction } from "./proxy-password";
 import { ModelMappingSection } from "./runtime-sections";
-import { ACCOUNT_SECTIONS, RUNTIME_TABS, accountSectionAnchor, resolveRuntimeTab } from "./runtime-tabs";
+import { ACCOUNT_SECTIONS, RUNTIME_TABS, accountSectionAnchor, resolveRuntimeTab, runtimeTabParams } from "./runtime-tabs";
+import { CAPACITY_FIELDS, capacityDraft, buildCapacityOverrides } from "./runtime-platforms";
 import { UsageCompensationFields } from "./usage-compensation-fields";
 export function RuntimePage() {
   // 页签跟随 ?tab=：页签名直达页签，账号池分组名（如 cooldown）打开账号池并定位到该组。
   const [searchParams, setSearchParams] = useSearchParams();
   const { tab, section } = resolveRuntimeTab(searchParams.get("tab"));
-  const setTab = (next: string) => setSearchParams({ tab: next }, { replace: true });
+  const setTab = (next: string) => setSearchParams(runtimeTabParams(searchParams, next), { replace: true });
   const query = useRuntimeConfig(),
     update = useUpdateRuntimeConfig(),
     confirm = useConfirm(),
-    models = useModelCapabilities(),
+    models = useModelCapabilities("claude"),
     [draft, setDraft] = useState<RuntimeConfig | null>(null),
+    [platformCapacity, setPlatformCapacity] = useState(() => capacityDraft({})),
     // 后端只回传代理密码的掩码，草稿里的 proxyPassword 原样不动、也不提交；
     // 新密码单独放在输入框状态里，清除要经过危险确认，保存时由 proxyPasswordPatch 决定怎么带。
     [proxyPasswordInput, setProxyPasswordInput] = useState(""),
@@ -56,6 +59,7 @@ export function RuntimePage() {
   useEffect(() => {
     if (query.data) {
       setDraft(structuredClone(query.data));
+      setPlatformCapacity(capacityDraft(query.data.accounts));
       setProxyPasswordInput("");
       setProxyPasswordAction("keep");
     }
@@ -65,11 +69,12 @@ export function RuntimePage() {
     if (!section || !loaded) return;
     requestAnimationFrame(() => document.getElementById(accountSectionAnchor(section))?.scrollIntoView({ block: "start", behavior: "smooth" }));
   }, [section, loaded]);
+  const capacityDirty = query.data !== undefined && JSON.stringify(platformCapacity) !== JSON.stringify(capacityDraft(query.data.accounts));
   const proxyPasswordDirty = proxyPasswordInput.length > 0 || proxyPasswordAction === "clear";
   useUnsavedChangesGuard(
     draft !== null &&
       query.data !== undefined &&
-      (JSON.stringify(draft) !== JSON.stringify(query.data) || proxyPasswordDirty) &&
+      (JSON.stringify(draft) !== JSON.stringify(query.data) || proxyPasswordDirty || capacityDirty) &&
       !update.isPending,
   );
   if (query.isLoading) return <LoadingState />;
@@ -88,7 +93,7 @@ export function RuntimePage() {
     key: K,
     value: RuntimeConfig[K],
   ) => setDraft({ ...draft, [key]: value });
-  const dirty = JSON.stringify(draft) !== JSON.stringify(query.data) || proxyPasswordDirty;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(query.data) || proxyPasswordDirty || capacityDirty;
   const proxyPasswordSet = proxyPasswordIsSet(query.data?.proxyPassword);
   const clearProxyPassword = async () => {
     const ok = await confirm({
@@ -136,7 +141,9 @@ export function RuntimePage() {
         proxyPassword: _proxyPassword,
         ...runtime
       } = draft;
-      await update.mutateAsync({ ...runtime, ...proxyPasswordPatch(proxyPasswordInput, proxyPasswordAction) });
+      const accounts = { ...runtime.accounts, platforms: buildCapacityOverrides(platformCapacity) };
+      const saved = await update.mutateAsync({ ...runtime, accounts, ...proxyPasswordPatch(proxyPasswordInput, proxyPasswordAction) });
+      if (saved) setPlatformCapacity(capacityDraft(saved.accounts));
       // 只改了密码时回包仍是同一个掩码，查询缓存的结构共享会保留旧引用、上面的 effect 不会触发，这里显式复位。
       setProxyPasswordInput("");
       setProxyPasswordAction("keep");
@@ -151,7 +158,7 @@ export function RuntimePage() {
         actions={
           <>
             <Button asChild variant="outline">
-              <Link to="/routes">
+              <Link to={withNavigationPlatform("/routes", searchParams)}>
                 <RouteIcon />
                 管理路由
               </Link>
@@ -190,16 +197,16 @@ export function RuntimePage() {
             </p>
             <div className="flex shrink-0 flex-wrap gap-2">
               <Button asChild variant="outline" size="sm">
-                <Link to="/accounts"><Users />在账号页修改</Link>
+                <Link to={withNavigationPlatform("/accounts", searchParams)}><Users />在账号页修改</Link>
               </Button>
               <Button asChild variant="outline" size="sm">
-                <Link to="/route-scenarios"><RouteIcon />路由场景</Link>
+                <Link to={withNavigationPlatform("/route-scenarios", searchParams)}><RouteIcon />路由场景</Link>
               </Button>
             </div>
           </div>
           {ACCOUNT_SECTIONS.map(({ key, title, desc, matches }) => (
             <div key={key} id={accountSectionAnchor(key)} className="scroll-mt-4">
-              <SectionCard title={title} description={desc}>
+              <SectionCard title={key === "capacity" ? "默认容量与排队" : title} description={desc}>
                 {key === "uplift" ? (
                   <UsageCompensationFields value={draft.accounts} onChange={(next) => set("accounts", next)} />
                 ) : (
@@ -209,12 +216,31 @@ export function RuntimePage() {
                     onChange={(next) => set("accounts", { ...draft.accounts, ...next } as AccountsConfig)}
                   />
                 )}
+                {key === "capacity" && (
+                  <div className="mt-5 grid gap-4 lg:grid-cols-2">
+                    {(["claude", "gemini"] as const).map((platform) => (
+                      <section key={platform} className="space-y-3 rounded-lg border p-4">
+                        <div className="text-sm font-semibold">{platform === "claude" ? "Claude" : "Gemini"} 容量覆盖</div>
+                        <p className="text-xs text-muted-foreground">留空继承上面的默认值；每个字段分别覆盖。</p>
+                        <FieldGrid min="14rem">
+                          {CAPACITY_FIELDS.map(({ key: field, label, zero }) => (
+                            <Field key={field} label={label} htmlFor={`capacity-${platform}-${field}`} description={`${zero}；当前默认 ${draft.accounts[field]}`}>
+                              <Input id={`capacity-${platform}-${field}`} type="number" min={0} max={100000} step={1}
+                                value={platformCapacity[platform][field]} placeholder={`继承默认 ${draft.accounts[field]}`}
+                                onChange={(event) => setPlatformCapacity((prev) => ({ ...prev, [platform]: { ...prev[platform], [field]: event.target.value } }))} />
+                            </Field>
+                          ))}
+                        </FieldGrid>
+                      </section>
+                    ))}
+                  </div>
+                )}
               </SectionCard>
             </div>
           ))}
         </TabsContent>
         <TabsContent value="models" className="space-y-4">
-          <SectionCard title="模型解析" description="客户端请求的模型名怎么匹配到目录里的模型。">
+          <SectionCard title="模型解析" description="Claude 客户端请求的模型名怎么匹配到目录里的模型。Gemini 采用精确模型 ID，不使用这里的模糊解析与全局映射。">
             <ConfigFields
               value={{ modelResolutionMode: draft.modelResolutionMode }}
               onChange={(next) => set("modelResolutionMode", next.modelResolutionMode as RuntimeConfig["modelResolutionMode"])}
@@ -302,7 +328,7 @@ export function RuntimePage() {
                 </ConfigFieldCell>
               </div>
               <Button variant="outline" asChild>
-                <Link to="/routes">去路由页管理</Link>
+                <Link to={withNavigationPlatform("/routes", searchParams)}>去路由页管理</Link>
               </Button>
             </div>
           </SectionCard>
@@ -312,10 +338,10 @@ export function RuntimePage() {
           >
             <div className="flex flex-wrap gap-2">
               <Button variant="outline" size="sm" asChild>
-                <Link to="/policy-templates?tab=injection"><FileText />打开提示词注入</Link>
+                <Link to={withNavigationPlatform("/policy-templates?tab=injection", searchParams)}><FileText />打开提示词注入</Link>
               </Button>
               <Button variant="outline" size="sm" asChild>
-                <Link to="/policy-templates?tab=matrix"><RouteIcon />路由 × 注入矩阵</Link>
+                <Link to={withNavigationPlatform("/policy-templates?tab=matrix", searchParams)}><RouteIcon />路由 × 注入矩阵</Link>
               </Button>
             </div>
           </SectionCard>

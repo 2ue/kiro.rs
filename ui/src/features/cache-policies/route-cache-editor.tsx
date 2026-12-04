@@ -1,3 +1,4 @@
+import { PlatformPolicyNotes } from "./platform-policy-notes";
 import { pathPolicy } from "@/lib/runtime-config-defaults";
 import { Button } from "@/components/ui";
 import {
@@ -59,6 +60,7 @@ export function RouteCacheEditor({
 
   return (
     <div className="space-y-9">
+      <PlatformPolicyNotes />
       <EditorSection
         id="route-strategy"
         title="缓存策略"

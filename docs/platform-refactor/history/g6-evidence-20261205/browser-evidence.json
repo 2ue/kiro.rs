@@ -1,0 +1,50 @@
+{
+  "source": "built UI / local synthetic mock",
+  "cases": [
+    {
+      "name": "hidden-model",
+      "passed": true,
+      "listed": false,
+      "displayName": "Gemini hidden final verified"
+    },
+    {
+      "name": "cleanup-scope-and-layout",
+      "passed": true,
+      "cards": [
+        {
+          "height": 76.5625,
+          "clientWidth": 203,
+          "scrollWidth": 203,
+          "direction": "column",
+          "whiteSpace": "normal"
+        },
+        {
+          "height": 76.5625,
+          "clientWidth": 203,
+          "scrollWidth": 203,
+          "direction": "column",
+          "whiteSpace": "normal"
+        },
+        {
+          "height": 76.5625,
+          "clientWidth": 203,
+          "scrollWidth": 203,
+          "direction": "column",
+          "whiteSpace": "normal"
+        }
+      ],
+      "text": "清理用量记录 · Gemini\n\n按批次在后台执行，不影响正在处理的请求。\n\n清理方式\n隐藏明细\n明细标记为已删除，不再显示；总览和趋势的汇总保留。\n删除明细\n明细从数据库删除，释放空间，无法恢复；汇总保留。\n清空全部\n明细、趋势、排行和费用汇总全部清空，无法恢复。\n清理范围\n全部明细\n只清理较早的\n\n将清理Gemini 现在之前的全部用量明细。点“统计数量”可以先看会清理多少条，清理会一直执行到全部清完。\n\n执行速度\n最近一次清理 · Claude\n已完成\n此任务属于Claude，当前筛选为Gemini；停止或继续操作作用于此任务的实际范围。\n已清理 24 条 / 24\n隐藏明细\n截止 12/05 01:41:31\nmax_batches\n关闭\n统计数量\n开始清理\n关闭"
+    },
+    {
+      "name": "history-gap",
+      "passed": true,
+      "text": "平台\nGemini\n今天\n昨天\n24 小时\n7 天\n30 天\n本月\n自定义\n至\n应用\n自动刷新\n总览加载失败\n所选范围的平台历史汇总覆盖不足，服务端已拒绝返回不完整统计。请缩短时间范围或等待精确汇总重建。\n重试"
+    }
+  ],
+  "consoleErrors": [],
+  "width": {
+    "viewport": 1280,
+    "scroll": 1280
+  },
+  "passed": true
+}

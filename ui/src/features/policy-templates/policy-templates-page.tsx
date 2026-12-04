@@ -1,3 +1,4 @@
+import { PlatformPolicyNotes } from "@/features/cache-policies/platform-policy-notes";
 import {
   Callout,
   ErrorState,
@@ -157,7 +158,11 @@ export function PolicyTemplatesPage() {
       setInjectionTab(linkedTab === "matrix" ? "matrix" : "items");
       requestAnimationFrame(() => document.getElementById(INJECTION_SECTION_ID)?.scrollIntoView({ block: "start", behavior: "smooth" }));
     }
-    setSearchParams({}, { replace: true });
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete("tab");
+      return next;
+    }, { replace: true });
   }, [linkedTab, ready, setSearchParams]);
   // hooks 必须在任何条件 return 之前调用。
   useUnsavedChangesGuard(
@@ -303,6 +308,7 @@ export function PolicyTemplatesPage() {
         description="不选缓存策略模板、或策略模板没有覆盖的字段，按这里的默认规则整理返回给客户端的 usage。"
         icon={<Gauge />}
       >
+        <PlatformPolicyNotes />
         <PathPolicyEditor
           policy={draft.reportedUsage.default}
           onChange={(value) =>
@@ -316,7 +322,7 @@ export function PolicyTemplatesPage() {
 
       <div id={INJECTION_SECTION_ID} className="scroll-mt-4">
         <SectionCard
-          title="提示词注入默认值与文案"
+          title="提示词注入默认值与文案 · 仅 Claude"
           description="这里是全局默认开关与文案；路由编辑页可以按路由覆盖开关，文案全局共用。"
           icon={<FileText />}
           actions={
@@ -421,6 +427,7 @@ export function PolicyTemplatesPage() {
           }
         >
           <div className="px-5 py-6 sm:px-7 sm:py-7">
+            <PlatformPolicyNotes />
             <StrategyTemplateEditor
               title="策略参数"
               desc={TEMPLATE_META.find((m) => m.type === editing.type)?.description ?? ""}

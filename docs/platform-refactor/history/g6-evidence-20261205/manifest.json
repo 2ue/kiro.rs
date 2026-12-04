@@ -1,0 +1,18 @@
+[
+  {
+    "file": "target/platform-refactor-validation/g6-evidence/final/cleanup-scope.png",
+    "sha256": "2d7cd1ce267909eb245e660ddf74d7fbc0d9474a4dd2ada3d24dbb7a89373fe9"
+  },
+  {
+    "file": "target/platform-refactor-validation/g6-evidence/final/browser-evidence.json",
+    "sha256": "1d64b4b839261b6e42e33aa63ddd03b887bba807949b86280588bc01da30256a"
+  },
+  {
+    "file": "target/platform-refactor-validation/g6-evidence/final/hidden-model.png",
+    "sha256": "ab46f63faad774547a85cacb3b675493560e7f9caf83070f6fc72d3b976d69d3"
+  },
+  {
+    "file": "target/platform-refactor-validation/g6-evidence/final/history-gap.png",
+    "sha256": "74d7ebdc05691638ea8cf0e6b7b1d11fd3a5d8cf36ff23c183858628871a46bf"
+  }
+]

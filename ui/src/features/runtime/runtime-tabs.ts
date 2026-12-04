@@ -39,3 +39,9 @@ export function resolveRuntimeTab(value: string | null | undefined): { tab: Runt
   if (section) return { tab: "accounts", section: section.key };
   return { tab: "admission", section: null };
 }
+
+export function runtimeTabParams(current: URLSearchParams, next: string): URLSearchParams {
+  const params = new URLSearchParams(current);
+  params.set("tab", next);
+  return params;
+}

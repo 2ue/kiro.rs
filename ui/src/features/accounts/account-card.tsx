@@ -1,3 +1,4 @@
+import { withNavigationPlatform } from '@/lib/platform-navigation'
 // 账号卡片：勾选、运行状态、可点改的数字、带悬停说明的 usage 摘要，常用操作直接放出，其余在 ⋯ 菜单里。
 import { Fragment, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -77,7 +78,7 @@ function QuickValue({ title, onClick, children }: { title: string; onClick: () =
 }
 
 /** usage 摘要：每段悬停说明含义、当前值来源和在哪里改；被单账号覆盖的段落标出来。 */
-function UsageSummary({ parts }: { parts: UsageSummaryPart[] }) {
+function UsageSummary({ parts, platform }: { parts: UsageSummaryPart[]; platform: Account['platform'] }) {
   return (
     <>
       {parts.map((part, index) => (
@@ -90,7 +91,7 @@ function UsageSummary({ parts }: { parts: UsageSummaryPart[] }) {
                 {part.global && (
                   <span className="block">
                     全局：
-                    <Link to={part.global.to} className="underline underline-offset-2 hover:opacity-80">{part.global.label}</Link>
+                    <Link to={withNavigationPlatform(part.global.to, `platform=${platform}`)} className="underline underline-offset-2 hover:opacity-80">{part.global.label}</Link>
                   </span>
                 )}
                 <span className="block">单账号：{part.account}</span>
@@ -185,6 +186,7 @@ export function AccountCard({
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold">#{account.id} {account.name}</span>
+              <Badge className="border bg-transparent text-foreground">{account.platform === 'gemini' ? 'Gemini' : 'Claude'}</Badge>
               <Badge tone={account.enabled ? 'success' : 'neutral'}>{account.enabled ? '启用' : '停用'}</Badge>
               {autoDisabledNow && <Badge tone="error">自动禁用</Badge>}
               {account.autoDisabled && !autoDisabledNow && <Badge tone="neutral" title="自动禁用已到期，可清除标记">自动禁用已到期</Badge>}
@@ -204,7 +206,7 @@ export function AccountCard({
               {account.proxyUrl && <span>· 走代理</span>}
             </div>
             <div className="text-xs leading-5 text-muted-foreground">
-              <UsageSummary parts={usageParts} /> · {streamRetrySummary(account, config)} · {accountRouteSummary(account)} · {accountHeaderProfileSummary(account)} · 认证：{authLabel(account.authType)} · 模型：{accountModelMappingSummary(account)} · {accountSupportedModelsSummary(account)}
+              <UsageSummary parts={usageParts} platform={account.platform} /> · {streamRetrySummary(account, config)} · {accountRouteSummary(account)} · {accountHeaderProfileSummary(account)} · 认证：{authLabel(account.authType)} · 模型：{accountModelMappingSummary(account)} · {accountSupportedModelsSummary(account)}
               {cooling ? ` · 冷却 ${runtime!.cooldownRemainingSecs}s${runtime!.cooldownReason ? `（${runtime!.cooldownReason}）` : ''}` : ''}
               {runtime?.transientFailureStreak ? ` · 失败窗口 ${runtime.transientFailureStreak} 次/${runtime.transientFailureTtlSecs}s` : ''}
             </div>

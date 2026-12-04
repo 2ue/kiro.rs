@@ -4,38 +4,15 @@ import { Badge, Button, Input } from '@/components/ui'
 import { useModelCapabilities } from '@/hooks/use-usage'
 import type { ModelFilterMode } from '@/types/api'
 
-export function parseSupportedModelItems(value: string): string[] {
-  const seen = new Set<string>()
-  const models: string[] = []
-  for (const item of value.split(/[\s,，;；]+/)) {
-    const model = item.trim()
-    if (!model) continue
-    const key = model.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    models.push(model)
-  }
-  return models
-}
-
-export function mergeSupportedModels(current: string[], incoming: string[]): string[] {
-  const seen = new Set<string>()
-  const next: string[] = []
-  for (const model of [...current, ...incoming]) {
-    const trimmed = model.trim()
-    if (!trimmed) continue
-    const key = trimmed.toLowerCase()
-    if (seen.has(key)) continue
-    seen.add(key)
-    next.push(trimmed)
-  }
-  return next
-}
+import type { Platform } from '@/types/routes'
+import { buildSupportedModelChoices, mergeSupportedModels, parseSupportedModelItems, supportedModelPlaceholder } from './supported-model-options.ts'
+export { mergeSupportedModels, parseSupportedModelItems } from './supported-model-options.ts'
 
 export function SupportedModelTagsEditor({
   value,
   disabled = false,
-  placeholder = 'claude-sonnet-5',
+  platform = 'claude',
+  placeholder,
   onChange,
   mode = 'allowlist',
   onModeChange,
@@ -43,6 +20,7 @@ export function SupportedModelTagsEditor({
   inheritTier = false,
 }: {
   value: string[]
+  platform?: Platform
   mode?: ModelFilterMode
   onModeChange?: (mode: ModelFilterMode) => void
   options?: string[]
@@ -51,11 +29,11 @@ export function SupportedModelTagsEditor({
   placeholder?: string
   onChange: (next: string[]) => void
 }) {
-  const catalog = useModelCapabilities()
+  const catalog = useModelCapabilities(platform)
   const [draft, setDraft] = useState('')
   const [cleared, setCleared] = useState<{ models: string[]; draft: string } | null>(null)
   const normalized = useMemo(() => mergeSupportedModels([], value), [value])
-  const choices = useMemo(() => mergeSupportedModels(catalog.data?.models.map((item) => item.model) ?? [], [...options, ...normalized]).sort(), [catalog.data?.models, options, normalized])
+  const choices = useMemo(() => buildSupportedModelChoices(catalog.data?.models ?? [], platform, options, normalized), [catalog.data?.models, platform, options, normalized])
   const emptyLabel = mode === 'denylist' ? '黑名单为空：不排除任何模型' : inheritTier ? '白名单为空：继承订阅等级模型配置' : '白名单为空：不限制模型'
   useEffect(() => {
     if (normalized.length) setCleared(null)
@@ -109,7 +87,7 @@ export function SupportedModelTagsEditor({
         <Input
           value={draft}
           disabled={disabled}
-          placeholder={placeholder}
+          placeholder={placeholder ?? supportedModelPlaceholder(platform)}
           className="font-mono text-xs"
           onChange={(event) => { setCleared(null); setDraft(event.target.value) }}
           onKeyDown={(event) => {

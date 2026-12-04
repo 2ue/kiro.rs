@@ -335,3 +335,9 @@ export function countBatchEditFields(draft: BatchEditDraft): number {
   }
   return count
 }
+
+export function crossPlatformBatchError(accounts: readonly Pick<Account,'platform'>[], draft: BatchEditDraft): string | null {
+  if (new Set(accounts.map(item => item.platform)).size < 2) return null
+  const restricted: Array<keyof BatchEditDraft> = ['costMultiplier','autoDisablePolicy','preOutputStreamRetryMode','supportedModels','proxy']
+  return restricted.some(key => draft[key] !== undefined) ? '跨平台批量修改只允许启停、优先级、并发、标签、路由、超时及 usage 参数' : null
+}

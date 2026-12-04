@@ -1,3 +1,5 @@
+import { withNavigationPlatform } from "@/lib/platform-navigation";
+import { RoutePlatformEditor } from "./route-platform-editor";
 import {
   ErrorState,
   LoadingState,
@@ -81,7 +83,7 @@ export function RouteEditPage() {
   // 页签跟随 ?tab=（例如注入矩阵链接到 ?tab=injection）；切换页签只替换地址，不进历史。
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = resolveRouteEditTab(searchParams.get("tab"));
-  const setTab = (next: string) => setSearchParams(next === "cache" ? {} : { tab: next }, { replace: true });
+  const setTab = (next: string) => {const params=new URLSearchParams(searchParams);if(next==="cache")params.delete("tab");else params.set("tab",next);setSearchParams(params,{replace:true});};
   const effective = useRouteEffective(routeId, showEffective);
   useEffect(() => {
     const route = routes.data?.find((r) => r.id === routeId);
@@ -98,7 +100,7 @@ export function RouteEditPage() {
       <ErrorState
         title={`路由 #${routeId} 不存在`}
         message="可能已被删除，或链接已过期。"
-        action={<Button variant="outline" onClick={() => navigate("/routes")}><ArrowLeft />返回路由</Button>}
+        action={<Button variant="outline" onClick={() => navigate(withNavigationPlatform("/routes", searchParams))}><ArrowLeft />返回路由</Button>}
       />
     );
   if (routes.error || runtime.error || catalog.error || !draft || !runtime.data)
@@ -173,7 +175,7 @@ export function RouteEditPage() {
       <PageHeader
         actions={
           <>
-            <Button variant="outline" onClick={() => navigate("/routes")}>
+            <Button variant="outline" onClick={() => navigate(withNavigationPlatform("/routes", searchParams))}>
               <ArrowLeft />
               返回路由
             </Button>
@@ -241,6 +243,7 @@ export function RouteEditPage() {
           </div>
         </div>
       </div>
+      <RoutePlatformEditor value={draft} onChange={setDraft} />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           {ROUTE_EDIT_TABS.map((value) => (
@@ -262,6 +265,7 @@ export function RouteEditPage() {
           />
         </TabsContent>
         <TabsContent value="injection">
+          <p className="mb-3 text-xs text-muted-foreground">仅 Claude：提示词注入本次不处理 Gemini 请求。</p>
           <RouteInjectionEditor
             catalog={catalog.data?.items ?? []}
             config={runtime.data}
@@ -409,6 +413,8 @@ export function RouteEditPage() {
             injections: effective.data.injections,
             accountRule: effective.data.accountRule,
             modelRule: effective.data.modelRule,
+            platforms: effective.data.platforms,
+            ignoredParameters: 'ignoredParameters' in effective.data ? effective.data.ignoredParameters : undefined,
           }
         }
         sources={effective.data?.sources}
