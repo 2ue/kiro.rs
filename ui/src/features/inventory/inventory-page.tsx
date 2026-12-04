@@ -104,7 +104,7 @@ const UNGROUPED = '__none__'
 const ALL_ORIGINS = '__all__'
 const ORIGIN_POOL = '__pool__'
 const ORIGIN_IMPORTED = '__imported__'
-const ORIGIN_REASONS = ['QuotaExceeded', 'Manual', 'TooManyFailures', 'TooManyRefreshFailures', 'InvalidRefreshToken', 'AccountSuspended', 'AccountLocked', 'TemporarilySuspended', 'InvalidConfig', 'NoClaudeModels']
+const ORIGIN_REASONS = ['QuotaExceeded', 'Manual', 'TooManyFailures', 'TooManyRefreshFailures', 'InvalidRefreshToken', 'AccountSuspended', 'AccountLocked', 'TemporarilySuspended', 'InvalidConfig', 'NoClaudeModels', 'SelectedModelRefusal', 'ModelAccessRestricted']
 
 const HEALTH_LABEL: Record<string, string> = {
   account_error: '账号异常',

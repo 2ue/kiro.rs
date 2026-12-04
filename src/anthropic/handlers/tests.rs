@@ -3957,6 +3957,13 @@ enum HandlerEventStreamFault {
     CompletedWithoutContentEveryAttempt,
     ZeroOutputRefusal,
     SelectedModelRefusalThenPending,
+    ModelAccessRestrictedThenPending,
+    ModelAccessRestrictedCodeThenPending,
+    ModelAccessRestrictedErrorThenPending,
+    ModelAccessRestrictedExceptionThenPending,
+    ModelAccessRestrictedJson,
+    ModelAccessRestrictedCodeJson,
+    ConfiguredRiskMarkerThenPending,
     ModelAccessRestrictedThenNormal,
     PartialOutputRefusal,
     /// Several blank assistant frames, then real text and COMPLETED. Must not count as empty.
@@ -4452,16 +4459,59 @@ async fn handler_eventstream_fault_upstream(
                 ))
             }
         }
-        HandlerEventStreamFault::SelectedModelRefusalThenPending => {
-            let mut body = eventstream_test_frame(
-                "metadataEvent",
-                json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER","explanation":"The selected model cannot continue this conversation. Please select a different model."}}}),
-            );
+        HandlerEventStreamFault::ModelAccessRestrictedJson => (
+            StatusCode::OK,
+            Json(json!({"error":{"type":"api_error","message":"Your access to this model is restricted."}})),
+        ).into_response(),
+        HandlerEventStreamFault::ModelAccessRestrictedCodeJson => (
+            StatusCode::OK,
+            Json(json!({"error":{"code":"model_access_restricted","message":"model_access_restricted"}})),
+        ).into_response(),
+        HandlerEventStreamFault::ConfiguredRiskMarkerThenPending => {
+            let body=eventstream_test_control_frame("error",":error-code","api_error",json!({"message":"POLICY_REVIEW_REQUIRED"}));
+            Response::builder().status(StatusCode::OK).header("content-type","application/vnd.amazon.eventstream").body(Body::from_stream(stream::iter(vec![Ok::<_,std::io::Error>(Bytes::from(body))]).chain(stream::pending()))).unwrap()
+        }
+        HandlerEventStreamFault::SelectedModelRefusalThenPending
+        | HandlerEventStreamFault::ModelAccessRestrictedThenPending
+        | HandlerEventStreamFault::ModelAccessRestrictedCodeThenPending
+        | HandlerEventStreamFault::ModelAccessRestrictedErrorThenPending
+        | HandlerEventStreamFault::ModelAccessRestrictedExceptionThenPending => {
+            let mut body = match state.fault {
+                HandlerEventStreamFault::ModelAccessRestrictedThenPending => {
+                    eventstream_test_frame(
+                        "metadataEvent",
+                        json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"explanation":"Your access to this model is restricted. You can continue using other available models. Contact support if you believe this is a mistake."}}}),
+                    )
+                }
+                HandlerEventStreamFault::ModelAccessRestrictedCodeThenPending => {
+                    eventstream_test_frame(
+                        "metadataEvent",
+                        json!({"stopDetails":{"refusal":{"explanation":"model_access_restricted"}}}),
+                    )
+                }
+                HandlerEventStreamFault::ModelAccessRestrictedErrorThenPending => {
+                    eventstream_test_control_frame(
+                        "error",
+                        ":error-code",
+                        "model_access_restricted",
+                        json!({"message":"model_access_restricted"}),
+                    )
+                }
+                HandlerEventStreamFault::ModelAccessRestrictedExceptionThenPending => {
+                    eventstream_test_control_frame(
+                        "exception",
+                        ":exception-type",
+                        "AccessDeniedException",
+                        json!({"message":"Your access to this model is restricted."}),
+                    )
+                }
+                _ => eventstream_test_frame(
+                    "metadataEvent",
+                    json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER","explanation":"The selected model cannot continue this conversation. Please select a different model."}}}),
+                ),
+            };
             body.extend(eventstream_test_frame("assistantResponseEvent", json!({"content":"must-not-appear-after-policy-block", "messageStatus":"COMPLETED"})));
-            if matches!(
-                state.fault,
-                HandlerEventStreamFault::SelectedModelRefusalThenPending
-            ) {
+            {
                 Response::builder()
                     .status(StatusCode::OK)
                     .header("content-type", "application/vnd.amazon.eventstream")
@@ -4470,8 +4520,6 @@ async fn handler_eventstream_fault_upstream(
                             .chain(stream::pending()),
                     ))
                     .unwrap()
-            } else {
-                handler_eventstream_bytes_response(body)
             }
         }
         HandlerEventStreamFault::ZeroOutputRefusal
@@ -19463,6 +19511,94 @@ fn refusal_delivery_billing_end_to_end_stream_and_non_stream() {
             }
         }
     });
+}
+
+#[test]
+fn screening_model_access_restriction_stops_at_first_signal_and_preserves_independent_actions() {
+    std::thread::Builder::new().name("screening-model-access".into()).stack_size(8*1024*1024).spawn(|| {
+        tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_stack_size(8*1024*1024).enable_all().build().unwrap().block_on(async {
+            let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else { return; };
+            for stream in [false, true] {
+                for fault in [
+                    HandlerEventStreamFault::ModelAccessRestrictedThenPending,
+                    HandlerEventStreamFault::ModelAccessRestrictedCodeThenPending,
+                    HandlerEventStreamFault::ModelAccessRestrictedErrorThenPending,
+                    HandlerEventStreamFault::ModelAccessRestrictedExceptionThenPending,
+                    HandlerEventStreamFault::ModelAccessRestrictedJson,
+                    HandlerEventStreamFault::ModelAccessRestrictedCodeJson,
+                    HandlerEventStreamFault::ConfiguredRiskMarkerThenPending,
+                ] {
+                    for (disable, hold, session) in [(true,true,true),(true,false,true),(false,true,true),(true,true,false)] {
+                        let custom=matches!(fault,HandlerEventStreamFault::ConfiguredRiskMarkerThenPending);
+                        if custom && (disable || !hold || !session) {continue;}
+                        let mut cfg = Config::default();
+                        cfg.postgres.url = Some(url.clone());
+                        cfg.postgres.max_connections = 4;
+                        let store = Arc::new(PostgresStore::connect_test(&cfg).await.unwrap());
+                        let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+                        let (app, _recorder, manager) = handler_eventstream_fault_router_with_store(
+                            &upstream.base_url,3,3,|config| {
+                                config.request_screening.session_protection = crate::model::request_screening::SessionProtectionConfig {
+                                    enabled:true, block_on_local_rule:false, block_content_filtered_session:false,
+                                    block_cyber_session:false, disable_selected_model_account:false,
+                                    block_model_access_restricted_session:hold,
+                                    disable_model_access_restricted_account:disable,
+                                    ..Default::default()
+                                };
+                                if custom {
+                                    config.request_screening.session_protection.upstream_error_markers=vec!["POLICY_REVIEW_REQUIRED".into()];
+                                    config.request_screening.session_protection.block_matched_error_session=true;
+                                }
+                            },None,Some(store.clone()),
+                        );
+                        store.save_credentials(&manager.export_credentials()).await.unwrap();
+                        let worker = manager.spawn_stats_flush_worker();
+                        let mut request = handler_eventstream_fault_request_for_path("/cc/v1/messages",stream);
+                        let session_id = "0b4445e1-f5be-49e1-87ce-62bbc28ad705";
+                        if session { request.headers_mut().insert("x-kiro-session-id",session_id.parse().unwrap()); }
+                        let response = tokio::time::timeout(Duration::from_secs(5), app.clone().oneshot(request)).await.unwrap().unwrap();
+                        assert_eq!(response.status(),StatusCode::FORBIDDEN,"{fault:?} stream={stream} disable={disable} hold={hold}");
+                        let body = axum::body::to_bytes(response.into_body(),1024*1024).await.unwrap();
+                        let error:serde_json::Value=serde_json::from_slice(&body).unwrap();
+                        assert_eq!(error["error"]["source"],"upstream");
+                        assert_eq!(error["error"]["code"],if custom {"configured_upstream_risk_marker"} else {"model_access_restricted"});
+                        if !custom {assert!(error["error"]["message"].as_str().unwrap().contains("Your access to this model is restricted."));}
+                        assert!(!String::from_utf8_lossy(&body).contains("must-not-appear-after-policy-block"));
+                        assert_eq!(upstream.hits(),1,"no credential rotation or external retry");
+                        let incidents = crate::storage::screening::list(store.pool(),50,None).await.unwrap();
+                        assert_eq!(incidents.len(),1);
+                        let incident = &incidents[0];
+                        assert_eq!(incident["sessionBlocked"],hold&&session);
+                        assert_eq!(incident["data"]["sessionBlockRequested"],hold);
+                        assert_eq!(incident["data"]["accountDisableRequested"],disable);
+                        assert_eq!(incident["data"]["riskKind"],if custom {"upstream_error_marker"}else{"model_access_restricted"});
+                        assert_eq!(incident["data"]["localScreeningMiss"],false);
+                        assert_eq!(incident["data"]["inputViolationProven"],false);
+                        if !session { assert_eq!(incident["data"]["sessionIdentityStatus"],"missing_explicit_session"); }
+                        let credential = incident["credentialId"].as_u64().unwrap();
+                        assert_eq!(manager.export_credentials().iter().filter(|c|c.disabled).count(),usize::from(disable));
+                        tokio::time::timeout(Duration::from_secs(5),async {
+                            loop {
+                                let credentials = store.load_credentials().await.unwrap();
+                                let account = credentials.iter().find(|c|c.id==Some(credential)).unwrap();
+                                if account.disabled==disable && account.tags.iter().any(|t|t=="上游模型访问受限")==disable { break; }
+                                tokio::time::sleep(Duration::from_millis(10)).await;
+                            }
+                        }).await.expect("account quarantine and tag persist");
+                        let detail = crate::storage::screening::detail(store.pool(),incident["id"].as_str().unwrap()).await.unwrap().unwrap();
+                        assert!(detail["rawBody"].as_str().unwrap().contains("exercise the EventStream fixture"));
+                        if hold && session {
+                            let mut next = handler_eventstream_fault_request_for_path("/cc/v1/messages",stream);
+                            next.headers_mut().insert("x-kiro-session-id",session_id.parse().unwrap());
+                            assert_eq!(app.oneshot(next).await.unwrap().status(),StatusCode::FORBIDDEN);
+                            assert_eq!(upstream.hits(),1,"persisted hold must stop follow-up requests");
+                        }
+                        assert!(!worker.shutdown(Duration::from_secs(5)).await.timed_out);
+                    }
+                }
+            }
+        });
+    }).unwrap().join().unwrap();
 }
 
 #[test]

@@ -13697,6 +13697,7 @@ CREATE TABLE IF NOT EXISTS screening_incidents (
     UNIQUE(request_id, source, credential_id)
 );
 CREATE INDEX IF NOT EXISTS screening_incidents_created_idx ON screening_incidents(created_at DESC, id);
+CREATE INDEX IF NOT EXISTS screening_incidents_request_key_idx ON screening_incidents(request_key_id, request_id, created_at, id);
 CREATE TABLE IF NOT EXISTS screening_session_blocks (
     request_key_id TEXT NOT NULL,
     conversation_id TEXT NOT NULL,

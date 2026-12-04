@@ -217,6 +217,7 @@ pub(crate) struct InferenceAttemptBudget {
     external_only: AtomicBool,
     policy_stopped: AtomicBool,
     protection: OnceLock<Arc<super::session_protection::ProtectionContext>>,
+    risk_error: OnceLock<super::risk_error::RiskError>,
     /// 本请求内已经空回（只有 usage/metadata、零帧或空响应体）的本地账号。同一请求后续派发
     /// 跳过它们；是否另外冷却由全局开关 `credentialEmptyTurnCooldownEnabled` 决定。
     empty_turn_credential_ids: Mutex<HashSet<u64>>,
@@ -259,6 +260,7 @@ impl InferenceAttemptBudget {
             external_only: AtomicBool::new(false),
             policy_stopped: AtomicBool::new(false),
             protection: OnceLock::new(),
+            risk_error: OnceLock::new(),
             empty_turn_credential_ids: Mutex::new(HashSet::new()),
             credential_dispatch_elapsed_ms: AtomicU64::new(0),
             upstream_header_wait_ms: AtomicU64::new(0),
@@ -279,6 +281,43 @@ impl InferenceAttemptBudget {
 
     pub(crate) fn protection(&self) -> Option<&Arc<super::session_protection::ProtectionContext>> {
         self.protection.get()
+    }
+
+    pub(crate) fn refusal_metadata<'a>(
+        &self,
+        event: &'a crate::kiro::model::events::Event,
+    ) -> Option<std::borrow::Cow<'a, crate::kiro::model::events::MetadataEvent>> {
+        event.refusal_metadata_with_markers(
+            self.protection()
+                .map(|p| p.config.upstream_error_markers.as_slice())
+                .unwrap_or_default(),
+        )
+    }
+
+    pub(crate) fn set_risk_error(&self, error: super::risk_error::RiskError) {
+        let _ = self.risk_error.set(error);
+    }
+
+    pub(crate) fn risk_error(&self) -> Option<&super::risk_error::RiskError> {
+        self.risk_error.get()
+    }
+
+    pub(crate) fn policy_error_detail(&self) -> String {
+        self.risk_error()
+            .map(|error| error.detail())
+            .unwrap_or_else(|| "upstream_refusal_policy_blocked".into())
+    }
+
+    pub(crate) fn policy_error_response(&self, request_id: &str) -> axum::response::Response {
+        if let Some(error) = self.risk_error() {
+            return error.response(axum::http::StatusCode::FORBIDDEN, request_id);
+        }
+        super::envelope::error_response_with_id(
+            axum::http::StatusCode::FORBIDDEN,
+            "permission_error",
+            "Request stopped by the configured upstream refusal protection policy.",
+            request_id,
+        )
     }
 
     pub(crate) fn stop_for_policy(&self) {

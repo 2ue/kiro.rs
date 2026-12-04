@@ -3444,16 +3444,32 @@ impl RequestUsageContext {
         metadata: &crate::kiro::model::events::MetadataEvent,
     ) {
         let budget = &self.latency.inference_attempt_budget;
+        let risk = super::risk_error::RiskError::from_metadata(metadata);
         let Some(protection) = budget.protection() else {
+            self.merge_error_metadata(Some(json!({"riskError":risk})));
             return;
         };
-        let session_block = metadata.session_block_signal(
-            protection.config.block_content_filtered_session,
-            protection.config.block_cyber_session,
-        );
-        let account_disable = protection.config.disable_selected_model_account
-            && metadata.selected_model_cannot_continue();
+        if let Some(fee) = protection.handling_fee_assessment(metadata) {
+            self.merge_error_metadata(Some(json!({"handlingFeeAssessment":fee})));
+        }
+        let session_block = protection.config.enabled
+            && (metadata.session_block_signal(
+                protection.config.block_content_filtered_session,
+                protection.config.block_cyber_session,
+                protection.config.block_model_access_restricted_session,
+            ) || (protection.config.block_matched_error_session
+                && !metadata.matched_error_markers.is_empty()));
+        let account_disable = metadata
+            .account_protection_tag(
+                protection.config.enabled && protection.config.disable_selected_model_account,
+                protection.config.enabled
+                    && protection.config.disable_model_access_restricted_account,
+            )
+            .is_some();
+        let risk = risk.with_policy_stop(session_block || account_disable);
+        self.merge_error_metadata(Some(json!({"riskError":risk})));
         if session_block || account_disable {
+            budget.set_risk_error(risk);
             // This stops every local/external retry sharing the request budget,
             // even when the client supplied no stable conversation identity.
             budget.stop_for_policy();
@@ -10935,6 +10951,9 @@ fn precommit_stream_error_response(
     request_id: &str,
     failure: &PrecommitStreamFailure,
 ) -> Response {
+    if let Some(risk) = super::risk_error::RiskError::from_detail(&failure.detail) {
+        return risk.response(StatusCode::FORBIDDEN, request_id);
+    }
     if failure.empty_turn {
         return empty_turn_error_response(config, request_id);
     }
@@ -11031,20 +11050,39 @@ impl NonStreamProtection<'_> {
         if metadata.content_filter_refusal().is_none() {
             return false;
         }
-        let session_block = metadata.session_block_signal(
-            protection.config.block_content_filtered_session,
-            protection.config.block_cyber_session,
-        );
-        let account_disable = protection.config.disable_selected_model_account
-            && metadata.selected_model_cannot_continue();
-        if !(session_block || account_disable) {
+        let session_block = protection.config.enabled
+            && (metadata.session_block_signal(
+                protection.config.block_content_filtered_session,
+                protection.config.block_cyber_session,
+                protection.config.block_model_access_restricted_session,
+            ) || (protection.config.block_matched_error_session
+                && !metadata.matched_error_markers.is_empty()));
+        let account_disable = metadata
+            .account_protection_tag(
+                protection.config.enabled && protection.config.disable_selected_model_account,
+                protection.config.enabled
+                    && protection.config.disable_model_access_restricted_account,
+            )
+            .is_some();
+        let fee_only = protection.config.handling_fee.enabled
+            && protection
+                .config
+                .handling_fee
+                .amount_units()
+                .is_ok_and(|amount| amount > 0)
+            && !metadata
+                .matching_error_markers(&protection.config.upstream_error_markers)
+                .is_empty();
+        if !(session_block || account_disable || fee_only) {
             return false;
         }
-        self.completion.report_refusal(
-            self.request_id,
-            json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
-            metadata.model_access_restricted(),
-        );
+        if session_block || account_disable {
+            self.completion.report_refusal(
+                self.request_id,
+                json!(metadata),
+                metadata.model_access_restricted(),
+            );
+        }
         if let Some(usage) = self.usage {
             usage.merge_error_metadata(Some(json!({"upstreamRefusal":metadata})));
             usage
@@ -11056,6 +11094,9 @@ impl NonStreamProtection<'_> {
                 .await;
         } else {
             if session_block || account_disable {
+                self.budget.set_risk_error(
+                    super::risk_error::RiskError::from_metadata(metadata).with_policy_stop(true),
+                );
                 self.budget.stop_for_policy();
             }
             if let Err(error) = protection
@@ -11184,7 +11225,8 @@ async fn read_non_stream_body_with_first_output_deadline(
                         malformed = true;
                         break;
                     };
-                    if let Ok(Event::Metadata(metadata)) = Event::from_frame(frame)
+                    if let Ok(event) = Event::from_frame(frame)
+                        && let Some(metadata) = protection.budget.refusal_metadata(&event)
                         && protection.inspect(&metadata).await
                     {
                         if crate::diagnostics::capture::is_active() {
@@ -11332,6 +11374,7 @@ fn parse_three_part_semver(version: &str) -> Option<[u32; 3]> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct JsonStreamError {
+    raw_error_body: Option<String>,
     error_type: &'static str,
     internal_detail: String,
     body_bytes: usize,
@@ -11429,6 +11472,7 @@ impl JsonStreamErrorSniffer {
             }
             Err(err) if err.is_eof() => JsonStreamSniffResult::Pending,
             Err(err) => JsonStreamSniffResult::Error(JsonStreamError {
+                raw_error_body: None,
                 error_type: "api_error",
                 internal_detail: format!("json_stream_malformed_json: {}", err),
                 body_bytes: trimmed.len(),
@@ -11453,6 +11497,7 @@ impl JsonStreamErrorSniffer {
         let trimmed = trim_ascii_whitespace(&self.buffer);
         if trimmed.is_empty() {
             return Some(JsonStreamError {
+                raw_error_body: None,
                 error_type: "api_error",
                 internal_detail: JSON_STREAM_EMPTY_BODY_DETAIL.to_string(),
                 body_bytes: 0,
@@ -11468,6 +11513,7 @@ impl JsonStreamErrorSniffer {
         }
 
         Some(JsonStreamError {
+            raw_error_body: None,
             error_type: "api_error",
             internal_detail: "json_stream_incomplete_json".to_string(),
             body_bytes: trimmed.len(),
@@ -11490,6 +11536,7 @@ impl JsonStreamErrorSniffer {
             "json_protocol_error"
         };
         JsonStreamError {
+            raw_error_body: None,
             error_type: "api_error",
             internal_detail: reason.to_string(),
             body_bytes: trimmed.len(),
@@ -11696,6 +11743,7 @@ fn classify_json_stream_error(
     };
 
     JsonStreamError {
+        raw_error_body: Some(String::from_utf8_lossy(raw_body).into_owned()),
         error_type,
         internal_detail,
         body_bytes: raw_body.len(),
@@ -11725,6 +11773,7 @@ fn inspect_complete_upstream_body(
         JsonStreamSniffResult::Error(error) => Err(error),
         JsonStreamSniffResult::Pending => {
             Err(sniffer.finish().unwrap_or_else(|| JsonStreamError {
+                raw_error_body: None,
                 error_type: "api_error",
                 internal_detail: JSON_STREAM_INCOMPLETE_BODY_DETAIL.to_string(),
                 body_bytes: 0,
@@ -13023,6 +13072,19 @@ fn create_sse_stream(
                                     return Some((stream::iter(bytes), state));
                                 }
                                 JsonStreamSniffResult::Error(error) => {
+                                    if let Some(raw) = &error.raw_error_body {
+                                        let event = Event::Exception { exception_type:"json_error".into(), message:raw.clone() };
+                                        if let Some(metadata) = state.usage_guard.context().request.latency.inference_attempt_budget.refusal_metadata(&event) {
+                                            state.completion.report_refusal(&state.usage_guard.context().request.request_id,json!(metadata),metadata.model_access_restricted());
+                                            state.usage_guard.context().request.merge_error_metadata(Some(json!({"upstreamRefusal":metadata})));
+                                            state.usage_guard.context().request.record_upstream_screening_incident(state.completion.credential_id(),state.usage_guard.context().credential_label.clone(),&metadata).await;
+                                            if state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
+                                                state.ctx.record_stream_error("permission_error",state.usage_guard.context().request.latency.inference_attempt_budget.policy_error_detail());
+                                                let bytes=finish_stream_error(&mut state,UsageRecordStatus::StreamError,StreamTerminalReason::UpstreamJsonException);
+                                                return Some((stream::iter(bytes),state));
+                                            }
+                                        }
+                                    }
                                     tracing::warn!(
                                         error_type = error.error_type,
                                         error_detail = %error.internal_detail,
@@ -13134,16 +13196,15 @@ fn create_sse_stream(
                                                 let suppressed_before = state
                                                     .ctx
                                                     .suppressed_tool_context_leak_blocks();
-                                                if let Event::Metadata(metadata) = &event
-                                                    && metadata.content_filter_refusal().is_some()
+                                                if let Some(metadata) = state.usage_guard.context().request.latency.inference_attempt_budget.refusal_metadata(&event)
                                                 {
                                                     state.completion.report_refusal(
                                                         &state.usage_guard.context().request.request_id,
-                                                        json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
+                                                        json!(metadata),
                                                         metadata.model_access_restricted(),
                                                     );
                                                     state.usage_guard.context().request.record_upstream_screening_incident(
-                                                        state.completion.credential_id(),state.usage_guard.context().credential_label.clone(),metadata).await;
+                                                        state.completion.credential_id(),state.usage_guard.context().credential_label.clone(),&metadata).await;
                                                     state.usage_guard.context().request.merge_error_metadata(Some(json!({ "upstreamRefusal": metadata })));
                                                     if state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
                                                         // Do not process later content/tool frames from this chunk,
@@ -13264,7 +13325,7 @@ fn create_sse_stream(
                                 }
                             }
                             if state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
-                                state.ctx.record_stream_error("permission_error", "upstream_refusal_policy_blocked");
+                                state.ctx.record_stream_error("permission_error", state.usage_guard.context().request.latency.inference_attempt_budget.policy_error_detail());
                                 let bytes = finish_stream_error(&mut state, UsageRecordStatus::StreamError, StreamTerminalReason::UpstreamJsonException);
                                 return Some((stream::iter(bytes), state));
                             }
@@ -13399,7 +13460,7 @@ fn create_sse_stream(
                             }
 
                             if state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
-                                state.ctx.record_stream_error("permission_error","upstream_refusal_policy_blocked");
+                                state.ctx.record_stream_error("permission_error",state.usage_guard.context().request.latency.inference_attempt_budget.policy_error_detail());
                                 let bytes=finish_stream_error(&mut state,UsageRecordStatus::StreamError,StreamTerminalReason::UpstreamJsonException);
                                 return Some((stream::iter(bytes),state));
                             }
@@ -14677,12 +14738,11 @@ async fn handle_non_stream_request(
                     "permission_error",
                     "upstream_refusal_policy_blocked",
                 );
-                return envelope::error_response_with_id(
-                    StatusCode::FORBIDDEN,
-                    "permission_error",
-                    "Request stopped by the configured upstream refusal protection policy.",
-                    &credential_usage.request.request_id,
-                );
+                return credential_usage
+                    .request
+                    .latency
+                    .inference_attempt_budget
+                    .policy_error_response(&credential_usage.request.request_id);
             }
             Err(NonStreamBodyError::FirstOutputTimeout { .. }) => Bytes::new(),
             Err(NonStreamBodyError::Http(e)) => {
@@ -14770,6 +14830,39 @@ async fn handle_non_stream_request(
             match inspect_complete_upstream_body(upstream_content_type.as_deref(), body_bytes) {
                 Ok(body) => body,
                 Err(error) => {
+                    if let Some(raw) = &error.raw_error_body {
+                        let event = Event::Exception {
+                            exception_type: "json_error".into(),
+                            message: raw.clone(),
+                        };
+                        if let Some(metadata) = credential_usage
+                            .request
+                            .latency
+                            .inference_attempt_budget
+                            .refusal_metadata(&event)
+                        {
+                            let protection = NonStreamProtection {
+                                budget: &credential_usage.request.latency.inference_attempt_budget,
+                                request_id: &credential_usage.request.request_id,
+                                completion: &completion,
+                                credential_label: credential_usage.credential_label.clone(),
+                                usage: Some(&credential_usage.request),
+                            };
+                            if protection.inspect(&metadata).await {
+                                completion.release();
+                                credential_usage.record_failure(
+                                    UsageRecordStatus::Error,
+                                    "permission_error",
+                                    "upstream_refusal_policy_blocked",
+                                );
+                                return credential_usage
+                                    .request
+                                    .latency
+                                    .inference_attempt_budget
+                                    .policy_error_response(&credential_usage.request.request_id);
+                            }
+                        }
+                    }
                     tracing::warn!(
                         error_type = error.error_type,
                         error_detail = %error.internal_detail,
@@ -14931,15 +15024,18 @@ async fn handle_non_stream_request(
         };
 
         for event in &upstream_events {
-            if let Event::Metadata(metadata) = event
-                && metadata.content_filter_refusal().is_some()
+            if let Some(metadata) = credential_usage
+                .request
+                .latency
+                .inference_attempt_budget
+                .refusal_metadata(event)
             {
                 credential_usage
                     .request
                     .merge_error_metadata(Some(json!({ "upstreamRefusal": metadata })));
                 completion.report_refusal(
                     &credential_usage.request.request_id,
-                    json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
+                    json!(metadata),
                     metadata.model_access_restricted(),
                 );
                 credential_usage
@@ -14947,7 +15043,7 @@ async fn handle_non_stream_request(
                     .record_upstream_screening_incident(
                         completion.credential_id(),
                         credential_usage.credential_label.clone(),
-                        metadata,
+                        &metadata,
                     )
                     .await;
             }
@@ -14964,18 +15060,25 @@ async fn handle_non_stream_request(
                 "permission_error",
                 "upstream_refusal_policy_blocked",
             );
-            return envelope::error_response_with_id(
-                StatusCode::FORBIDDEN,
-                "permission_error",
-                "Request stopped by the configured upstream refusal protection policy.",
-                &credential_usage.request.request_id,
-            );
+            return credential_usage
+                .request
+                .latency
+                .inference_attempt_budget
+                .policy_error_response(&credential_usage.request.request_id);
         }
         let (attempt_raw_usage, attempt_metering) = non_stream_raw_failure_usage(&upstream_events);
-        if !non_stream_has_output(&upstream_events) || upstream_events.iter().any(|event| matches!(event, Event::Metadata(metadata) if metadata.content_filter_refusal().is_some())) {
+        if !non_stream_has_output(&upstream_events)
+            || upstream_events
+                .iter()
+                .any(|event| event.refusal_metadata().is_some())
+        {
             credential_usage.request.record_upstream_attempt_snapshot(json!({ "credentialId": completion.credential_id(), "attempt": non_stream_status_retry_attempt, "tokenUsage": attempt_raw_usage, "metering": attempt_metering }));
         }
-        let model_access_restricted = upstream_events.iter().any(|event| matches!(event, Event::Metadata(metadata) if metadata.model_access_restricted()));
+        let model_access_restricted = upstream_events.iter().any(|event| {
+            event
+                .refusal_metadata()
+                .is_some_and(|metadata| metadata.model_access_restricted())
+        });
         let pre_output_failure =
             if model_access_restricted && !non_stream_has_output(&upstream_events) {
                 Some((
@@ -15124,11 +15227,12 @@ async fn handle_non_stream_request(
             }
         }
 
-        let refusal_metadata = upstream_events.iter().find_map(|event| match event {
-            Event::Metadata(metadata) if metadata.content_filter_refusal().is_some() => {
-                Some(metadata)
-            }
-            _ => None,
+        let refusal_metadata = upstream_events.iter().find_map(|event| {
+            credential_usage
+                .request
+                .latency
+                .inference_attempt_budget
+                .refusal_metadata(event)
         });
         let has_nonempty_output = non_stream_has_output(&upstream_events);
         if let Some(metadata) = refusal_metadata.filter(|_| !has_nonempty_output) {
@@ -15624,7 +15728,7 @@ async fn handle_non_stream_request(
                 if let Some(refusal) = metadata.content_filter_refusal() {
                     completion.report_refusal(
                         &credential_usage.request.request_id,
-                        json!({"stopReason":metadata.stop_reason,"stopDetails":metadata.stop_details}),
+                        json!(metadata),
                         metadata.model_access_restricted(),
                     );
                     credential_usage

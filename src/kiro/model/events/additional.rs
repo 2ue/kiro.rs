@@ -105,9 +105,66 @@ pub struct MetadataEvent {
     pub stop_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_details: Option<MetadataStopDetails>,
+    /// Original trusted error envelope, when the signal arrived outside metadataEvent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_error: Option<MetadataUpstreamError>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub matched_error_markers: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MetadataUpstreamError {
+    pub event_type: String,
+    pub code: String,
+    pub message: String,
 }
 
 impl MetadataEvent {
+    pub fn matching_error_markers(&self, markers: &[String]) -> Vec<String> {
+        let refusal = self
+            .stop_details
+            .as_ref()
+            .and_then(|details| details.refusal.as_ref());
+        let mut fields = [
+            self.stop_reason.as_deref(),
+            refusal.and_then(|refusal| refusal.category.as_deref()),
+            refusal.and_then(|refusal| refusal.explanation.as_deref()),
+            self.upstream_error
+                .as_ref()
+                .map(|error| error.code.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+        .map(str::to_ascii_lowercase)
+        .collect::<Vec<_>>();
+        if let Some(error) = &self.upstream_error {
+            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&error.message) {
+                for path in [
+                    "/code",
+                    "/message",
+                    "/error/code",
+                    "/error/message",
+                    "/error",
+                ] {
+                    if let Some(field) = value.pointer(path).and_then(|v| v.as_str()) {
+                        fields.push(field.to_ascii_lowercase());
+                    }
+                }
+            } else {
+                fields.push(error.message.to_ascii_lowercase());
+            }
+        }
+        markers
+            .iter()
+            .filter(|marker| {
+                let marker = marker.trim().to_ascii_lowercase();
+                !marker.is_empty() && fields.iter().any(|field| field.contains(&marker))
+            })
+            .cloned()
+            .collect()
+    }
+
     /// Account and session actions are independent operator options.
     /// Match only the authoritative refusal explanation, never request text.
     pub fn selected_model_cannot_continue(&self) -> bool {
@@ -130,8 +187,14 @@ impl MetadataEvent {
             .is_some_and(|c| c.trim().eq_ignore_ascii_case("CYBER"))
     }
 
-    pub fn session_block_signal(&self, content_filtered: bool, cyber: bool) -> bool {
+    pub fn session_block_signal(
+        &self,
+        content_filtered: bool,
+        cyber: bool,
+        access_restricted: bool,
+    ) -> bool {
         (cyber && self.cyber_refusal())
+            || (access_restricted && self.model_access_restricted())
             || (content_filtered
                 && self
                     .stop_reason
@@ -140,15 +203,83 @@ impl MetadataEvent {
     }
 
     pub fn model_access_restricted(&self) -> bool {
-        self.content_filter_refusal().is_some()
-            && self.stop_details.as_ref().and_then(|d| d.refusal.as_ref()).is_some_and(|r| {
+        self.stop_details
+            .as_ref()
+            .and_then(|d| d.refusal.as_ref())
+            .is_some_and(|r| {
                 r.category.as_deref().is_none_or(|c| c.trim().is_empty())
-                    && r.explanation.as_deref().is_some_and(|e| {
-                        let e = e.trim();
-                        e == "Your access to this model is restricted."
-                            || e.starts_with("Your access to this model is restricted. You can continue using other available models.")
-                    })
+                    && r.explanation
+                        .as_deref()
+                        .is_some_and(Self::access_restricted_value)
             })
+            || self.upstream_error.as_ref().is_some_and(|error| {
+                Self::access_restricted_value(&error.code)
+                    || Self::access_restricted_error_message(&error.message)
+            })
+    }
+
+    fn access_restricted_value(value: &str) -> bool {
+        let value = value.trim();
+        value.eq_ignore_ascii_case("model_access_restricted")
+            || value.eq_ignore_ascii_case("Your access to this model is restricted.")
+            || value.to_ascii_lowercase().starts_with(
+                "your access to this model is restricted. you can continue using other available models.",
+            )
+    }
+
+    fn access_restricted_error_message(message: &str) -> bool {
+        if Self::access_restricted_value(message) {
+            return true;
+        }
+        // Inspect only documented error fields, never arbitrary nested text or model output.
+        if message.len() > 16_384 {
+            return false;
+        }
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else {
+            return false;
+        };
+        [
+            "/code",
+            "/message",
+            "/error/code",
+            "/error/message",
+            "/error",
+        ]
+        .iter()
+        .any(|path| {
+            value
+                .pointer(path)
+                .and_then(|v| v.as_str())
+                .is_some_and(Self::access_restricted_value)
+        })
+    }
+
+    pub fn from_upstream_error(event_type: &str, code: &str, message: &str) -> Option<Self> {
+        if !Self::access_restricted_value(code) && !Self::access_restricted_error_message(message) {
+            return None;
+        }
+        Some(Self {
+            upstream_error: Some(MetadataUpstreamError {
+                event_type: event_type.into(),
+                code: code.into(),
+                message: message.into(),
+            }),
+            ..Default::default()
+        })
+    }
+
+    pub fn account_protection_tag(
+        &self,
+        selected_model: bool,
+        access_restricted: bool,
+    ) -> Option<&'static str> {
+        if selected_model && self.selected_model_cannot_continue() {
+            Some("上游selected-model拒答")
+        } else if access_restricted && self.model_access_restricted() {
+            Some("上游模型访问受限")
+        } else {
+            None
+        }
     }
 
     #[cfg(test)]
@@ -165,6 +296,8 @@ impl MetadataEvent {
     pub fn content_filter_refusal(&self) -> Option<String> {
         if !self.cyber_refusal()
             && !self.selected_model_cannot_continue()
+            && !self.model_access_restricted()
+            && self.matched_error_markers.is_empty()
             && !self
                 .stop_reason
                 .as_deref()
@@ -181,6 +314,12 @@ impl MetadataEvent {
         Some(match (category, explanation) {
             (Some(category), Some(explanation)) => format!("{category}: {explanation}"),
             (Some(value), None) | (None, Some(value)) => value.to_string(),
+            (None, None) if self.model_access_restricted() => "model_access_restricted".into(),
+            (None, None) if !self.matched_error_markers.is_empty() => self
+                .upstream_error
+                .as_ref()
+                .map(|e| e.message.clone())
+                .unwrap_or_else(|| "configured_upstream_risk_marker".into()),
             (None, None) => CONTENT_FILTERED_STOP_REASON.to_string(),
         })
     }
@@ -189,6 +328,64 @@ impl MetadataEvent {
 impl EventPayload for MetadataEvent {
     fn from_frame(frame: &Frame) -> ParseResult<Self> {
         frame.payload_as_event_json("metadataEvent")
+    }
+}
+
+#[cfg(test)]
+mod access_risk_tests {
+    use super::*;
+
+    #[test]
+    fn model_restriction_requires_an_authoritative_exact_error_field() {
+        for (code, message) in [
+            ("model_access_restricted", ""),
+            ("api_error", "model_access_restricted"),
+            (
+                "AccessDeniedException",
+                r#"{"message":"Your access to this model is restricted."}"#,
+            ),
+            (
+                "api_error",
+                r#"{"error":{"code":"model_access_restricted"}}"#,
+            ),
+        ] {
+            let metadata = MetadataEvent::from_upstream_error("error", code, message).unwrap();
+            assert!(metadata.model_access_restricted());
+            assert!(metadata.content_filter_refusal().is_some());
+            assert!(metadata.session_block_signal(false, false, true));
+            assert!(!metadata.session_block_signal(true, true, false));
+            assert!(!metadata.cyber_refusal());
+            assert!(!metadata.selected_model_cannot_continue());
+            assert_eq!(metadata.upstream_error.unwrap().message, message);
+        }
+        for message in [
+            "rate limit exceeded",
+            "Access denied",
+            "model_access_restricted_example",
+            "Explain what model_access_restricted means.",
+            r#"{"example":"model_access_restricted"}"#,
+            r#"{"message":"User quoted: Your access to this model is restricted."}"#,
+        ] {
+            assert!(MetadataEvent::from_upstream_error("error", "api_error", message).is_none());
+        }
+        let output = crate::kiro::model::events::Event::AssistantResponse(
+            serde_json::from_value(serde_json::json!({"content":"model_access_restricted"}))
+                .unwrap(),
+        );
+        assert!(output.refusal_metadata().is_none());
+        assert!(
+            output
+                .refusal_metadata_with_markers(&["model_access_restricted".into()])
+                .is_none()
+        );
+        let error = crate::kiro::model::events::Event::Error {
+            error_code: "api_error".into(),
+            error_message: r#"{"message":"review REQUIRED by policy","userText":"CYBER"}"#.into(),
+        };
+        let markers = vec!["required by policy".into(), "CYBER".into()];
+        let metadata = error.refusal_metadata_with_markers(&markers).unwrap();
+        assert_eq!(metadata.matched_error_markers, vec!["required by policy"]);
+        assert!(!metadata.cyber_refusal());
     }
 }
 

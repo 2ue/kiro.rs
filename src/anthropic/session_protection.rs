@@ -140,6 +140,9 @@ impl ProtectionContext {
     }
 
     pub(crate) async fn existing_block(&self) -> anyhow::Result<Option<String>> {
+        if !self.config.enabled {
+            return Ok(None);
+        }
         let (Some(key), Some(session)) = (&self.key_id, &self.session_id) else {
             return Ok(None);
         };
@@ -196,6 +199,25 @@ impl ProtectionContext {
         Ok(id)
     }
 
+    pub(crate) fn handling_fee_assessment(&self, metadata: &MetadataEvent) -> Option<Value> {
+        if !self.config.handling_fee.enabled {
+            return None;
+        }
+        let amount = self
+            .config
+            .handling_fee
+            .amount_units()
+            .ok()
+            .filter(|amount| *amount > 0)?;
+        let markers = metadata.matching_error_markers(&self.config.upstream_error_markers);
+        if markers.is_empty() {
+            return None;
+        }
+        Some(
+            json!({"version":1,"amountUnits":amount,"scale":8,"currency":"USD","matchedMarkers":markers,"reasonCode":super::risk_error::RiskError::from_metadata(metadata).code,"settlement":"receiving_gateway_required","rawTokenUsageUnchanged":true}),
+        )
+    }
+
     pub(crate) async fn upstream(
         &self,
         request: &str,
@@ -203,14 +225,28 @@ impl ProtectionContext {
         label: Option<String>,
         metadata: &MetadataEvent,
     ) -> anyhow::Result<String> {
-        let hold = metadata.session_block_signal(
-            self.config.block_content_filtered_session,
-            self.config.block_cyber_session,
+        let hold = self.config.enabled
+            && (metadata.session_block_signal(
+                self.config.block_content_filtered_session,
+                self.config.block_cyber_session,
+                self.config.block_model_access_restricted_session,
+            ) || (self.config.block_matched_error_session
+                && !metadata.matched_error_markers.is_empty()));
+        let account_tag = metadata.account_protection_tag(
+            self.config.enabled && self.config.disable_selected_model_account,
+            self.config.enabled && self.config.disable_model_access_restricted_account,
         );
         self.record(request,Some(credential),"upstream_refusal",json!({"upstreamRefusal":metadata,
-            "credentialLabel":label,"localScreeningMiss":hold,"origin":"authoritative_upstream_metadata",
-            "accountDisableRequested":self.config.disable_selected_model_account&&metadata.selected_model_cannot_continue(),
-            "accountTag":(self.config.disable_selected_model_account&&metadata.selected_model_cannot_continue()).then_some("上游selected-model拒答"),"policyOptions":self.config}),hold).await
+            "riskError":super::risk_error::RiskError::from_metadata(metadata).with_policy_stop(hold || account_tag.is_some()),
+            "matchedErrorMarkers":metadata.matched_error_markers,
+            "handlingFee":self.handling_fee_assessment(metadata),
+            "credentialLabel":label,
+            "riskKind":if metadata.model_access_restricted() {"model_access_restricted"} else if metadata.upstream_error.is_some() {"upstream_error_marker"} else {"content_refusal"},
+            "localScreeningMiss":hold && !metadata.model_access_restricted() && metadata.upstream_error.is_none(),
+            "inputViolationProven":false,
+            "origin":if metadata.upstream_error.is_some() {"authoritative_upstream_error"} else {"authoritative_upstream_metadata"},
+            "accountDisableRequested":account_tag.is_some(),
+            "accountTag":account_tag,"policyOptions":self.config}),hold).await
     }
 }
 
@@ -281,15 +317,15 @@ mod tests {
                     disable && selected
                 );
                 assert_eq!(
-                    metadata.session_block_signal(on_filter, on_cyber),
+                    metadata.session_block_signal(on_filter, on_cyber, false),
                     (on_filter && filtered) || (on_cyber && cyber)
                 );
             }
         }
         let permission:MetadataEvent=serde_json::from_value(json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"explanation":"Your access to this model is restricted."}}})).unwrap();
         assert!(permission.model_access_restricted());
-        assert!(permission.session_block_signal(true, false));
-        assert!(!permission.session_block_signal(false, true));
+        assert!(permission.session_block_signal(true, false, false));
+        assert!(!permission.session_block_signal(false, true, false));
         assert!(!permission.selected_model_cannot_continue());
     }
 }
