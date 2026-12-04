@@ -120,6 +120,8 @@ use crate::kiro::token_manager::{
 
 #[path = "handlers/forced_summary_call.rs"]
 mod forced_summary_call;
+#[path = "handlers/forced_target_routing.rs"]
+mod forced_target_routing;
 #[path = "handlers/injection_preview.rs"]
 mod injection_preview;
 #[path = "handlers/local_body_pipeline.rs"]
@@ -9219,9 +9221,31 @@ async fn post_messages_inner(
     }
     // 强制模型收敛只作用于本地 Kiro 请求：外部池兜底拿到的是改写前的客户端请求。
     let pre_forced_payload = external_fallback.as_ref().map(|_| payload.clone());
-    let forced_target = runtime_config
-        .forced_model_mapping_for(&endpoint)
-        .and_then(|config| super::forced_model::apply_forced_mapping(&mut payload, config));
+    let forced_target =
+        match forced_target_routing::resolve(&state, &runtime_config, &endpoint, &payload) {
+            Ok(Some(forced)) => {
+                let config = runtime_config
+                    .forced_model_mapping_for(&endpoint)
+                    .expect("resolved forced config");
+                Some(super::forced_model::apply_resolved_forced_mapping(
+                    &mut payload,
+                    config,
+                    forced,
+                ))
+            }
+            Ok(None) => None,
+            Err(response) => {
+                record_pre_usage_rejection_for_request(
+                    attribution.as_ref(),
+                    RequestRejectionReason::ModelUnsupported,
+                    &endpoint,
+                    &response,
+                    &payload,
+                    None,
+                );
+                return response;
+            }
+        };
 
     if let Some(external) = external_fallback.as_mut() {
         let mut external_payload = pre_forced_payload.unwrap_or_else(|| payload.clone());
@@ -9258,6 +9282,15 @@ async fn post_messages_inner(
     let mut model_resolution =
         match resolve_request_model(&state, &runtime_config, &endpoint, &payload) {
             Ok(mut resolution) => {
+                if let Some(note) = forced_target
+                    .as_ref()
+                    .and_then(|forced| forced.routing_note.as_deref())
+                {
+                    resolution.note = Some(match resolution.note.take() {
+                        Some(existing) => format!("{existing}; {note}"),
+                        None => note.to_string(),
+                    });
+                }
                 resolution.forced = forced_target.clone().map(|mut forced| {
                     if let Some(window) = resolution
                         .upstream_model

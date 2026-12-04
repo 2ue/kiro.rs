@@ -699,6 +699,13 @@ fn multimodal_handler_test_router_with_usage(base_url: &str) -> (Router, Arc<Usa
 }
 
 fn multimodal_handler_test_router_from_config(config: Config) -> (Router, Arc<UsageRecorder>) {
+    multimodal_handler_test_router_with_catalog(config, Arc::new(ModelCapabilitiesCatalog::new()))
+}
+
+fn multimodal_handler_test_router_with_catalog(
+    config: Config,
+    model_capabilities: Arc<ModelCapabilitiesCatalog>,
+) -> (Router, Arc<UsageRecorder>) {
     let provider = multimodal_handler_test_provider(config.clone());
     let usage_recorder = Arc::new(UsageRecorder::new(1_000));
     let router = create_router_with_provider(
@@ -712,12 +719,131 @@ fn multimodal_handler_test_router_from_config(config: Config) -> (Router, Arc<Us
             prompt_cache: Arc::new(PromptCacheTracker::default()),
             prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
             pricing_catalog: Arc::new(PricingCatalog::new()),
-            model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
+            model_capabilities,
             external_pool_manager: None,
         },
         AnthropicRouterConfig::from_runtime_config(&config),
     );
     (router, usage_recorder)
+}
+
+#[test]
+fn forced_image_routing_preserves_images_stream_and_actual_model_attribution() {
+    run_handler_fixture_on_large_stack_thread("forced-image-routing", || async {
+        use crate::kiro::model::available_models::KiroAvailableModel;
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        for stream in [false, true] {
+            for scenario in [
+                "text",
+                "current",
+                "history",
+                "tool_result",
+                "disabled",
+                "supported",
+                "always",
+                "invalid_target",
+            ] {
+                let upstream = MultimodalHandlerUpstream::start().await;
+                let catalog = Arc::new(ModelCapabilitiesCatalog::new());
+                catalog.sync_from_kiro_models(vec![
+                    serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"deepseek-3.2","modelName":"DeepSeek","supportedInputTypes":["TEXT"]})).unwrap(),
+                    serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"claude-haiku-4.5","modelName":"Haiku","supportedInputTypes":["TEXT","IMAGE"]})).unwrap(),
+                    serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"claude-sonnet-4.5","modelName":"Sonnet","supportedInputTypes":["TEXT","IMAGE"]})).unwrap(),
+                ]);
+                let mut config = Config::default();
+                config.kiro_upstream_base_url = Some(upstream.base_url.clone());
+                config.credential_retry_max_attempts = 1;
+                config.forced_model_mapping.enabled = true;
+                config.forced_model_mapping.default_target =
+                    if matches!(scenario, "supported" | "always") {
+                        "claude-sonnet-4-5"
+                    } else {
+                        "deepseek-3.2"
+                    }
+                    .into();
+                config.forced_model_mapping.image_routing.enabled = scenario != "disabled";
+                config
+                    .forced_model_mapping
+                    .image_routing
+                    .only_when_unsupported = scenario != "always";
+                if scenario == "invalid_target" {
+                    config.forced_model_mapping.image_routing.target = "deepseek-3.2".into();
+                }
+                let (app, recorder) = multimodal_handler_test_router_with_catalog(config, catalog);
+                let image = json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":PNG}});
+                let messages = match scenario {
+                    "text" => json!([{"role":"user","content":"ordinary text"}]),
+                    "history" => {
+                        json!([{"role":"user","content":[image.clone()]},{"role":"assistant","content":"seen"},{"role":"user","content":"continue"}])
+                    }
+                    "tool_result" => {
+                        json!([{"role":"user","content":"read image"},{"role":"assistant","content":[{"type":"tool_use","id":"tool_img","name":"Read","input":{"file_path":"x.png"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_img","content":[image.clone()]}]}])
+                    }
+                    _ => {
+                        json!([{"role":"user","content":[{"type":"text","text":"describe"},image.clone()]}])
+                    }
+                };
+                let mut body = json!({"model":"claude-opus-4-5","max_tokens":100,"stream":stream,"messages":messages});
+                if scenario == "tool_result" {
+                    body["tools"] = json!([{"name":"Read","input_schema":{"type":"object","properties":{"file_path":{"type":"string"}}}}]);
+                }
+                let response = app
+                    .oneshot(multimodal_handler_request(
+                        "/cc/v1/messages",
+                        body.to_string(),
+                    ))
+                    .await
+                    .unwrap();
+                let request_id = response_request_id(&response);
+                let status = response.status();
+                let output = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap();
+                if scenario == "invalid_target" {
+                    assert_eq!(status, StatusCode::BAD_REQUEST, "{scenario}");
+                    assert_eq!(upstream.hits(), 0);
+                    continue;
+                }
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "{scenario}: {}",
+                    String::from_utf8_lossy(&output)
+                );
+                assert_eq!(upstream.hits(), 1, "{scenario}");
+                let outbound: Value = serde_json::from_str(&upstream.bodies_snapshot()[0]).unwrap();
+                let actual =
+                    outbound["conversationState"]["currentMessage"]["userInputMessage"]["modelId"]
+                        .as_str()
+                        .unwrap();
+                let expected = match scenario {
+                    "text" | "disabled" => "deepseek-3.2",
+                    "supported" => "claude-sonnet-4.5",
+                    _ => "claude-haiku-4.5",
+                };
+                assert_eq!(actual, expected, "{scenario}");
+                if scenario != "text" {
+                    assert!(outbound.to_string().contains(PNG), "{scenario}: image lost");
+                }
+                let output = String::from_utf8_lossy(&output);
+                assert!(output.contains("inline-ok"), "{scenario}: {output}");
+                if stream {
+                    assert!(
+                        output.contains("event: message_stop"),
+                        "{scenario}: {output}"
+                    );
+                }
+                let usage = usage_record_for_request(&recorder, &request_id);
+                assert_eq!(
+                    usage.upstream_model.as_deref(),
+                    Some(expected),
+                    "{scenario}"
+                );
+                assert_eq!(usage.model, "claude-opus-4-5");
+                assert!(usage.output_tokens > 0);
+            }
+        }
+    });
 }
 
 async fn run_strict_request_protocol_contamination_fails_closed_before_upstream_for_five_rounds() {

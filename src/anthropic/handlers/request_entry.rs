@@ -766,6 +766,14 @@ fn maybe_local_pool_unavailable_fast_fail_response(
     raw_probe: &RawMessagesBodyProbe,
 ) -> Option<Response> {
     let provider = state.kiro_provider.as_ref()?;
+    // The target depends on content not yet parsed/materialized. The normal dispatch gate
+    // remains authoritative once the image model has been selected.
+    if runtime_config
+        .forced_model_mapping_for(endpoint)
+        .is_some_and(|config| config.image_routing.enabled)
+    {
+        return None;
+    }
     let model = raw_probe
         .model
         .as_deref()

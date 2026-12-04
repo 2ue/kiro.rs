@@ -1855,6 +1855,11 @@ export interface ForcedModelMappingConfig {
   pathOverrides: Record<string, ForcedModelRouteOverride>
   /** Exact display-model overrides. These take precedence over family rules. */
   modelOverrides: Record<string, string>
+  imageRouting: {
+    enabled: boolean
+    target: string
+    onlyWhenUnsupported: boolean
+  }
   contextBackoff: ForcedContextBackoffConfig
   interleavedTextAsThinking: boolean
   defaultThinkingEnabled: boolean

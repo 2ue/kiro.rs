@@ -16,6 +16,7 @@ pub(crate) struct ForcedTarget {
     pub display_model: String,
     /// 实际调度和发往上游的模型。
     pub target_model: String,
+    pub routing_note: Option<String>,
     /// 外显模型名带 `-thinking` 后缀。
     pub display_requested_thinking: bool,
     pub default_thinking_enabled: bool,
@@ -676,6 +677,7 @@ pub(crate) fn resolve_forced_target(
     Some(ForcedTarget {
         display_model: display_model.to_string(),
         target_model,
+        routing_note: None,
         display_requested_thinking,
         default_thinking_enabled: config.default_thinking_enabled,
         default_thinking_display: config.default_thinking_display,
@@ -693,11 +695,20 @@ pub(crate) fn resolve_forced_target(
 
 /// 入口改写：固化外显模型的思考语义、注入自我认知卡、准备当轮补充上下文，最后把模型换成目标模型。
 /// 未开启或不需要改写时返回 `None`，请求保持原样。
+#[cfg(test)]
 pub(crate) fn apply_forced_mapping(
     payload: &mut MessagesRequest,
     config: &ForcedModelMappingConfig,
 ) -> Option<ForcedTarget> {
-    let mut forced = resolve_forced_target(&payload.model, config)?;
+    let forced = resolve_forced_target(&payload.model, config)?;
+    Some(apply_resolved_forced_mapping(payload, config, forced))
+}
+
+pub(crate) fn apply_resolved_forced_mapping(
+    payload: &mut MessagesRequest,
+    config: &ForcedModelMappingConfig,
+    mut forced: ForcedTarget,
+) -> ForcedTarget {
     forced.client_input_tokens = crate::token::count_all_tokens(
         &forced.display_model,
         payload.system.as_deref(),
@@ -718,7 +729,7 @@ pub(crate) fn apply_forced_mapping(
            knowledge_facts = forced.knowledge_facts,
            "forced model mapping applied"
        );
-    Some(forced)
+    forced
 }
 
 /// 需要服务端能力、目标模型侧无法提供的工具（MCP connector、advisor、tool search）静默移除，
