@@ -3,11 +3,12 @@ use super::*;
 
 #[derive(Debug, Clone)]
 pub struct UsageRecordQuery {
+    pub platform: Option<crate::platform::Platform>,
     pub limit: usize,
     pub request_id: Option<String>,
     pub q: Option<String>,
     pub endpoint: Option<String>,
-    /// 路由前缀（默认路由为 `/`）：只匹配入口以 `{前缀}/v1/` 开头的记录，
+    /// 路由前缀（默认路由为 `/`）：只匹配入口的精确路由前缀（`v1` / `v1beta`），
     /// 与总览"路由"页签的分组口径一致。
     pub route: Option<String>,
     pub conversation_id: Option<String>,
@@ -28,6 +29,7 @@ pub struct UsageRecordQuery {
 impl Default for UsageRecordQuery {
     fn default() -> Self {
         Self {
+            platform: None,
             limit: DEFAULT_QUERY_LIMIT,
             request_id: None,
             q: None,
@@ -53,19 +55,23 @@ impl Default for UsageRecordQuery {
 /// 默认路由（空前缀）在统计里的键。
 pub const USAGE_DEFAULT_ROUTE_KEY: &str = "/";
 
-/// 从入口路径取路由前缀：入口固定是 `{前缀}/v1/...`，取最后一个 `/v1/` 之前的部分，
+/// 从入口路径取路由前缀：取最后一个 `/v1/` 或 `/v1beta/` 版本段之前的部分，
 /// 这样自定义路由名本身含 `v1`（如 `/dfcache/v1`）也不会被截错。默认路由返回 `/`，
-/// 空或 `unknown` 返回 `unknown`，不含 `/v1/` 的路径原样返回。
+/// 空或 `unknown` 返回 `unknown`，不含版本段的路径原样返回。
 pub fn usage_route_prefix_for_endpoint(endpoint: &str) -> String {
     let endpoint = endpoint.trim();
     if endpoint.is_empty() || endpoint == "unknown" {
         return "unknown".to_string();
     }
-    let Some(index) = endpoint.rfind("/v1/").or_else(|| {
-        endpoint
-            .ends_with("/v1")
-            .then(|| endpoint.len().saturating_sub(3))
-    }) else {
+    let Some(index) = [
+        endpoint.rfind("/v1/"),
+        endpoint.rfind("/v1beta/"),
+        endpoint.ends_with("/v1").then(|| endpoint.len() - 3),
+        endpoint.ends_with("/v1beta").then(|| endpoint.len() - 7),
+    ]
+    .into_iter()
+    .flatten()
+    .max() else {
         return endpoint.to_string();
     };
     let prefix = endpoint[..index].trim_end_matches('/');
@@ -130,6 +136,12 @@ pub(super) fn normalize_page(page: usize) -> usize {
 }
 
 pub(super) fn record_matches(record: &UsageRecord, query: &UsageRecordQuery) -> bool {
+    if query
+        .platform
+        .is_some_and(|platform| record.platform != platform)
+    {
+        return false;
+    }
     if let Some(request_id) = &query.request_id {
         if &record.id != request_id {
             return false;

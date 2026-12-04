@@ -97,6 +97,7 @@ pub(super) fn process_non_stream_response_usage_with_adapter(
         }
         return ProjectedNonStreamBody::without_protocol_contamination(bytes, usage_capture);
     };
+    usage_capture.observe_raw_upstream_usage(adapter.usage_codec(), &value);
     let raw_patch = adapter.usage_codec().read_raw_response_patch(&value);
     usage_capture.upstream_usage.apply_patch(raw_patch);
     usage_capture.downstream_stop_reason = adapter.stream_semantics().stop_reason(&value);

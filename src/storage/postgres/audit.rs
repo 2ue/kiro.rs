@@ -10,8 +10,23 @@ impl PostgresStore {
         object_id: Option<&str>,
         success: bool,
         error_message: Option<&str>,
-        detail: serde_json::Value,
+        mut detail: serde_json::Value,
     ) -> anyhow::Result<()> {
+        if object_type == "account"
+            && detail.get("platform").is_none()
+            && let Some(id) = object_id.and_then(|id| id.parse::<i64>().ok())
+        {
+            let platform: Option<String> =
+                sqlx::query_scalar("SELECT platform FROM accounts WHERE id = $1")
+                    .bind(id)
+                    .fetch_optional(&self.pool)
+                    .await?;
+            if let Some(platform) = platform
+                && let Some(detail) = detail.as_object_mut()
+            {
+                detail.insert("platform".to_string(), platform.into());
+            }
+        }
         sqlx::query(
             r#"
             INSERT INTO admin_audit_logs (
@@ -57,7 +72,20 @@ impl PostgresStore {
             .take(limit)
             .map(|row| {
                 let created_at: DateTime<Utc> = row.try_get("created_at")?;
+                let object_type: String = row.try_get("object_type")?;
+                let detail: serde_json::Value = row.try_get("detail")?;
+                let platform = detail
+                    .get("platform")
+                    .and_then(|value| value.as_str())
+                    .and_then(Platform::parse)
+                    .or_else(|| {
+                        (detail.get("platform").is_none()
+                            && (matches!(object_type.as_str(), "account" | "credential")
+                                || detail.get("accountEvent").is_some()))
+                        .then_some(Platform::Claude)
+                    });
                 Ok(AdminAuditLogRow {
+                    platform,
                     id: row.try_get("id")?,
                     created_at: created_at.to_rfc3339(),
                     actor: row.try_get("actor")?,
@@ -107,6 +135,34 @@ impl PostgresStore {
         .bind(account_id.map(|id| id.to_string()))
         .fetch_all(&self.pool)
         .await?;
+        rows.into_iter()
+            .map(|row| {
+                Ok(AccountEventSummaryRow {
+                    event: row.try_get("event")?,
+                    events: row.try_get::<i64, _>("events")?.max(0) as u64,
+                    accounts: row.try_get::<i64, _>("accounts")?.max(0) as u64,
+                })
+            })
+            .collect()
+    }
+
+    pub async fn summarize_account_events_for_platform(
+        &self,
+        platform: Option<Platform>,
+        since: DateTime<Utc>,
+        until: Option<DateTime<Utc>>,
+        source: Option<&str>,
+        account_id: Option<u64>,
+    ) -> anyhow::Result<Vec<AccountEventSummaryRow>> {
+        let Some(platform) = platform else {
+            return self
+                .summarize_account_events(since, until, source, account_id)
+                .await;
+        };
+        let rows = sqlx::query(
+            "SELECT detail->>'accountEvent' AS event, COUNT(*) AS events, COUNT(DISTINCT (object_type, object_id)) AS accounts FROM admin_audit_logs WHERE detail ? 'accountEvent' AND created_at >= $1 AND ($3::timestamptz IS NULL OR created_at < $3) AND ($2::text IS NULL OR detail->>'accountSource' = $2) AND ($4::text IS NULL OR object_id = $4) AND COALESCE(detail->>'platform', 'claude') = $5 GROUP BY detail->>'accountEvent'"
+        ).bind(since).bind(source).bind(until).bind(account_id.map(|id|id.to_string())).bind(platform.as_str())
+            .fetch_all(&self.pool).await?;
         rows.into_iter()
             .map(|row| {
                 Ok(AccountEventSummaryRow {
@@ -361,6 +417,8 @@ pub struct RequestKeyUsageTotals {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AdminAuditLogRow {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<Platform>,
     pub id: i64,
     pub created_at: String,
     pub actor: String,
@@ -375,6 +433,7 @@ pub struct AdminAuditLogRow {
 /// Optional filters for the audit page. Empty strings are treated as absent.
 #[derive(Debug, Clone, Default)]
 pub struct AdminAuditLogFilter {
+    pub platform: Option<Platform>,
     /// Only account change events (`detail.accountEvent` present).
     pub account_events_only: bool,
     /// One of the account event kinds, e.g. `quota_exhausted`.
@@ -411,6 +470,9 @@ pub(super) fn push_admin_audit_log_filter(
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string)
+    }
+    if let Some(platform) = filter.platform {
+        builder.push(" AND (CASE WHEN detail ? 'platform' THEN detail->>'platform' WHEN object_type IN ('account', 'credential') OR detail ? 'accountEvent' THEN 'claude' ELSE NULL END) = ").push_bind(platform.as_str());
     }
     if filter.account_events_only {
         builder.push(" AND detail ? 'accountEvent'");

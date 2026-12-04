@@ -1,14 +1,29 @@
 #[allow(unused_imports)]
 use super::*;
 
+type UsageCoverageChecks = Arc<parking_lot::Mutex<Vec<(Option<DateTime<Utc>>, bool)>>>;
+type UsageSnapshotCoverage = Arc<tokio::sync::OnceCell<(String, Platform, UsagePlatformCoverage)>>;
+
 #[derive(Debug, Clone)]
 pub struct PostgresUsageStore {
     pub(super) store: Arc<PostgresStore>,
+    pub(super) platform: Option<Platform>,
+    pub(super) read_snapshot: Option<String>,
+    pub(super) snapshot_coverage: UsageSnapshotCoverage,
+    pub(super) snapshot_gate: Arc<tokio::sync::Semaphore>,
+    pub(super) coverage_checks: UsageCoverageChecks,
 }
 
 impl PostgresUsageStore {
     pub fn new(store: Arc<PostgresStore>) -> Self {
-        Self { store }
+        Self {
+            store,
+            platform: None,
+            read_snapshot: None,
+            snapshot_coverage: Arc::new(tokio::sync::OnceCell::new()),
+            snapshot_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+            coverage_checks: Arc::new(parking_lot::Mutex::new(Vec::new())),
+        }
     }
 
     #[cfg(test)]
@@ -34,7 +49,7 @@ impl PostgresUsageStore {
         acquire_usage_record_commit_guards(&mut tx, &ids).await?;
         let old_rows = sqlx::query(
             r#"
-            SELECT id, platform, data
+            SELECT id, platform, data, platform_rollup_generation
             FROM usage_records
             WHERE id = ANY($1)
               AND deleted_at IS NULL
@@ -46,7 +61,7 @@ impl PostgresUsageStore {
         .bind(&ids)
         .fetch_all(&mut *tx)
         .await?;
-        let mut old_records: HashMap<String, (UsageRecord, bool)> =
+        let mut old_records: HashMap<String, (UsageRecord, bool, bool)> =
             HashMap::with_capacity(old_rows.len());
         for row in old_rows {
             let id: String = row.try_get("id")?;
@@ -55,19 +70,54 @@ impl PostgresUsageStore {
             let mut record: UsageRecord = serde_json::from_value(value)?;
             record.platform = serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
             apply_usage_record_legacy_cost_compatibility(&mut record);
-            old_records.insert(id, (record, include_platform));
+            let crossed: i64 = row.try_get("platform_rollup_generation")?;
+            old_records.insert(id, (record, include_platform, crossed > 0));
         }
 
+        let mut uncertain_platforms = std::collections::BTreeMap::<Platform, DateTime<Utc>>::new();
         let mut rollups = UsageRollupBatchDelta::default();
+        let mut platform_rollups =
+            std::collections::BTreeMap::<Platform, UsageRollupBatchDelta>::new();
         for record in &records {
             if upsert_usage_record_in_tx(&mut tx, record).await? {
-                if let Some((old_record, include_platform)) = old_records.get(&record.id) {
+                if let Some((old_record, include_platform, crossed)) = old_records.get(&record.id) {
                     rollups.add_record_with_platform(old_record, -1, *include_platform);
+                    if !*crossed {
+                        let boundary = Utc::now()
+                            .max(
+                                parse_usage_created_at(old_record)
+                                    + ChronoDuration::microseconds(1),
+                            )
+                            .max(parse_usage_created_at(record) + ChronoDuration::microseconds(1));
+                        uncertain_platforms
+                            .entry(old_record.platform)
+                            .and_modify(|value| *value = (*value).max(boundary))
+                            .or_insert(boundary);
+                    }
+                    if *crossed {
+                        platform_rollups
+                            .entry(old_record.platform)
+                            .or_default()
+                            .add_record_with_platform(old_record, -1, *include_platform);
+                    }
                 }
                 rollups.add_record(record, 1);
+                platform_rollups
+                    .entry(record.platform)
+                    .or_default()
+                    .add_record(record, 1);
             }
         }
         rollups.apply(&mut tx).await?;
+        for (platform, delta) in platform_rollups {
+            delta
+                .apply_target(&mut tx, UsageRollupTarget::Platform(platform))
+                .await?;
+        }
+        for (platform, boundary) in uncertain_platforms {
+            sqlx::query("UPDATE usage_platform_coverage SET totals_exact=FALSE,r6_source_exact=FALSE,exact_from=GREATEST(exact_from,$2),source='untracked_legacy_update',generation=generation+1,updated_at=now() WHERE platform=$1")
+                .bind(platform.as_str()).bind(boundary).execute(&mut *tx).await?;
+        }
         tx.commit().await?;
         let elapsed = started_at.elapsed();
         if elapsed >= std::time::Duration::from_millis(500)
@@ -127,22 +177,23 @@ pub(super) async fn upsert_usage_record_in_tx(
             cache_creation_input_tokens, cache_creation_5m_input_tokens,
             cache_creation_1h_input_tokens, estimated_cost_usd, original_cost_usd,
             pricing_available, pricing_model, duration_ms, simulated,
-            error_type, error_message, error_detail, data, account_cost_usd, platform
+            error_type, error_message, error_detail, data, account_cost_usd, platform, platform_rollup_generation
         )
         SELECT
             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
             $11, $12, $13, $14, $15, $16, $17, $18,
-            $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30
+            $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, 1
         WHERE $2 >= COALESCE(
             (
-                SELECT cutoff_at
+                SELECT MAX(cutoff_at)
                 FROM usage_cleanup_watermarks
-                WHERE scope = 'soft_delete_created_at'
+                WHERE scope IN ('soft_delete_created_at', 'soft_delete_created_at:platform:' || $30)
             ),
             '-infinity'::timestamptz
         )
         ON CONFLICT (id) DO UPDATE
         SET platform = EXCLUDED.platform,
+            platform_rollup_generation = EXCLUDED.platform_rollup_generation,
             created_at = EXCLUDED.created_at,
             endpoint = EXCLUDED.endpoint,
             stream = EXCLUDED.stream,
@@ -715,6 +766,14 @@ impl UsageRollupBatchDelta {
     }
 
     pub(super) async fn apply(self, tx: &mut Transaction<'_, Postgres>) -> anyhow::Result<()> {
+        self.apply_target(tx, UsageRollupTarget::Global).await
+    }
+
+    pub(super) async fn apply_target(
+        self,
+        tx: &mut Transaction<'_, Postgres>,
+        target: UsageRollupTarget,
+    ) -> anyhow::Result<()> {
         let UsageRollupBatchDelta {
             totals,
             time_buckets,
@@ -773,7 +832,7 @@ impl UsageRollupBatchDelta {
                 label: aggregate.label,
                 include_time_bucket: false,
             };
-            upsert_usage_rollup_total(tx, &dimension, aggregate.metrics).await?;
+            upsert_usage_rollup_total_target(tx, target, &dimension, aggregate.metrics).await?;
         }
         for ((bucket_start, dimension, key), aggregate) in time_buckets {
             let dimension = UsageRollupDimension {
@@ -782,21 +841,42 @@ impl UsageRollupBatchDelta {
                 label: aggregate.label,
                 include_time_bucket: true,
             };
-            upsert_usage_rollup_time_bucket(tx, bucket_start, &dimension, aggregate.metrics)
-                .await?;
+            upsert_usage_rollup_time_bucket_target(
+                tx,
+                target,
+                bucket_start,
+                &dimension,
+                aggregate.metrics,
+            )
+            .await?;
         }
         for (cache_read, requests) in cache_read_totals {
-            upsert_usage_cache_read_total(tx, cache_read, requests).await?;
+            upsert_usage_cache_read_total_target(tx, target, cache_read, requests).await?;
         }
         for ((bucket_start, cache_read), requests) in cache_read_time_buckets {
-            upsert_usage_cache_read_time_bucket(tx, bucket_start, cache_read, requests).await?;
+            upsert_usage_cache_read_time_bucket_target(
+                tx,
+                target,
+                bucket_start,
+                cache_read,
+                requests,
+            )
+            .await?;
         }
         for ((bucket_start, duration_ms), requests) in duration_time_buckets {
-            upsert_usage_duration_time_bucket(tx, bucket_start, duration_ms, requests).await?;
+            upsert_usage_duration_time_bucket_target(
+                tx,
+                target,
+                bucket_start,
+                duration_ms,
+                requests,
+            )
+            .await?;
         }
         if has_negative {
-            reconcile_usage_rollups_after_negative_delta(
+            reconcile_usage_rollups_after_negative_delta_target(
                 tx,
+                target,
                 &affected_total_dimensions,
                 &affected_total_keys,
                 &affected_time_buckets,
@@ -1021,13 +1101,13 @@ fn usage_rollup_dimensions_with_platform(
     dimensions
 }
 
-pub(super) async fn upsert_usage_rollup_total(
+pub(super) async fn upsert_usage_rollup_total_target(
     tx: &mut Transaction<'_, Postgres>,
+    target: UsageRollupTarget,
     dimension: &UsageRollupDimension,
     metrics: UsageRollupMetrics,
 ) -> anyhow::Result<()> {
-    sqlx::query(
-        r#"
+    sqlx::query(&target.sql(r#"
         INSERT INTO usage_rollup_totals (
             dimension, dimension_key, dimension_label, requests, success_requests,
             error_requests, stream_requests, non_stream_requests, priced_requests,
@@ -1099,8 +1179,7 @@ pub(super) async fn upsert_usage_rollup_total(
             account_cost_usd = usage_rollup_totals.account_cost_usd + EXCLUDED.account_cost_usd,
             account_raw_tokens = usage_rollup_totals.account_raw_tokens + EXCLUDED.account_raw_tokens,
             updated_at = now()
-        "#,
-    )
+        "#))
     .bind(dimension.dimension)
     .bind(&dimension.key)
     .bind(&dimension.label)
@@ -1149,14 +1228,14 @@ pub(super) async fn upsert_usage_rollup_total(
     Ok(())
 }
 
-pub(super) async fn upsert_usage_rollup_time_bucket(
+pub(super) async fn upsert_usage_rollup_time_bucket_target(
     tx: &mut Transaction<'_, Postgres>,
+    target: UsageRollupTarget,
     bucket_start: DateTime<Utc>,
     dimension: &UsageRollupDimension,
     metrics: UsageRollupMetrics,
 ) -> anyhow::Result<()> {
-    sqlx::query(
-        r#"
+    sqlx::query(&target.sql(r#"
         INSERT INTO usage_rollup_time_buckets (
             bucket_start, dimension, dimension_key, dimension_label, requests,
             success_requests, error_requests, stream_requests, non_stream_requests,
@@ -1227,8 +1306,7 @@ pub(super) async fn upsert_usage_rollup_time_bucket(
             account_cost_usd = usage_rollup_time_buckets.account_cost_usd + EXCLUDED.account_cost_usd,
             account_raw_tokens = usage_rollup_time_buckets.account_raw_tokens + EXCLUDED.account_raw_tokens,
             updated_at = now()
-        "#,
-    )
+        "#))
     .bind(bucket_start)
     .bind(dimension.dimension)
     .bind(&dimension.key)
@@ -1278,12 +1356,13 @@ pub(super) async fn upsert_usage_rollup_time_bucket(
     Ok(())
 }
 
-pub(super) async fn upsert_usage_cache_read_total(
+pub(super) async fn upsert_usage_cache_read_total_target(
     tx: &mut Transaction<'_, Postgres>,
+    target: UsageRollupTarget,
     cache_read_input_tokens: i32,
     direction: i64,
 ) -> anyhow::Result<()> {
-    sqlx::query(
+    sqlx::query(&target.sql(
         r#"
         INSERT INTO usage_cache_read_totals (cache_read_input_tokens, requests, updated_at)
         VALUES ($1, $2, now())
@@ -1291,7 +1370,7 @@ pub(super) async fn upsert_usage_cache_read_total(
         SET requests = usage_cache_read_totals.requests + EXCLUDED.requests,
             updated_at = now()
         "#,
-    )
+    ))
     .bind(cache_read_input_tokens)
     .bind(direction)
     .execute(&mut **tx)
@@ -1299,13 +1378,14 @@ pub(super) async fn upsert_usage_cache_read_total(
     Ok(())
 }
 
-pub(super) async fn upsert_usage_cache_read_time_bucket(
+pub(super) async fn upsert_usage_cache_read_time_bucket_target(
     tx: &mut Transaction<'_, Postgres>,
+    target: UsageRollupTarget,
     bucket_start: DateTime<Utc>,
     cache_read_input_tokens: i32,
     direction: i64,
 ) -> anyhow::Result<()> {
-    sqlx::query(
+    sqlx::query(&target.sql(
         r#"
         INSERT INTO usage_cache_read_rollup_time_buckets (
             bucket_start, cache_read_input_tokens, requests, updated_at
@@ -1315,7 +1395,7 @@ pub(super) async fn upsert_usage_cache_read_time_bucket(
         SET requests = usage_cache_read_rollup_time_buckets.requests + EXCLUDED.requests,
             updated_at = now()
         "#,
-    )
+    ))
     .bind(bucket_start)
     .bind(cache_read_input_tokens)
     .bind(direction)
@@ -1324,13 +1404,14 @@ pub(super) async fn upsert_usage_cache_read_time_bucket(
     Ok(())
 }
 
-pub(super) async fn upsert_usage_duration_time_bucket(
+pub(super) async fn upsert_usage_duration_time_bucket_target(
     tx: &mut Transaction<'_, Postgres>,
+    target: UsageRollupTarget,
     bucket_start: DateTime<Utc>,
     duration_ms: i32,
     direction: i64,
 ) -> anyhow::Result<()> {
-    sqlx::query(
+    sqlx::query(&target.sql(
         r#"
         INSERT INTO usage_duration_rollup_time_buckets (
             bucket_start, duration_ms, requests, updated_at
@@ -1340,7 +1421,7 @@ pub(super) async fn upsert_usage_duration_time_bucket(
         SET requests = usage_duration_rollup_time_buckets.requests + EXCLUDED.requests,
             updated_at = now()
         "#,
-    )
+    ))
     .bind(bucket_start)
     .bind(duration_ms)
     .bind(direction)
@@ -1349,8 +1430,9 @@ pub(super) async fn upsert_usage_duration_time_bucket(
     Ok(())
 }
 
-pub(super) async fn reconcile_usage_rollups_after_negative_delta(
+pub(super) async fn reconcile_usage_rollups_after_negative_delta_target(
     tx: &mut Transaction<'_, Postgres>,
+    target: UsageRollupTarget,
     affected_total_dimensions: &[String],
     affected_total_keys: &[String],
     affected_time_buckets: &[DateTime<Utc>],
@@ -1361,7 +1443,7 @@ pub(super) async fn reconcile_usage_rollups_after_negative_delta(
     affected_duration_buckets: &[DateTime<Utc>],
 ) -> anyhow::Result<()> {
     if !affected_total_dimensions.is_empty() {
-        sqlx::query(
+        sqlx::query(&target.sql(
             r#"
             DELETE FROM usage_rollup_totals AS rollup
             USING unnest($1::text[], $2::text[]) AS affected(dimension, dimension_key)
@@ -1369,14 +1451,14 @@ pub(super) async fn reconcile_usage_rollups_after_negative_delta(
               AND rollup.dimension_key = affected.dimension_key
               AND rollup.requests <= 0
             "#,
-        )
+        ))
         .bind(affected_total_dimensions)
         .bind(affected_total_keys)
         .execute(&mut **tx)
         .await?;
     }
     if !affected_time_buckets.is_empty() {
-        sqlx::query(
+        sqlx::query(&target.sql(
             r#"
             DELETE FROM usage_rollup_time_buckets AS rollup
             USING unnest($1::timestamptz[], $2::text[], $3::text[])
@@ -1386,7 +1468,7 @@ pub(super) async fn reconcile_usage_rollups_after_negative_delta(
               AND rollup.dimension_key = affected.dimension_key
               AND rollup.requests <= 0
             "#,
-        )
+        ))
         .bind(affected_time_buckets)
         .bind(affected_time_dimensions)
         .bind(affected_time_keys)
@@ -1395,25 +1477,25 @@ pub(super) async fn reconcile_usage_rollups_after_negative_delta(
     }
 
     if !affected_cache_reads.is_empty() {
-        sqlx::query(
+        sqlx::query(&target.sql(
             r#"
             DELETE FROM usage_cache_read_totals
             WHERE cache_read_input_tokens = ANY($1)
               AND requests <= 0
             "#,
-        )
+        ))
         .bind(affected_cache_reads)
         .execute(&mut **tx)
         .await?;
     }
     if !affected_cache_buckets.is_empty() {
-        sqlx::query(
+        sqlx::query(&target.sql(
             r#"
             DELETE FROM usage_cache_read_rollup_time_buckets
             WHERE bucket_start = ANY($1)
               AND requests <= 0
             "#,
-        )
+        ))
         .bind(affected_cache_buckets)
         .execute(&mut **tx)
         .await?;
@@ -1422,17 +1504,17 @@ pub(super) async fn reconcile_usage_rollups_after_negative_delta(
         return Ok(());
     }
 
-    sqlx::query(
+    sqlx::query(&target.sql(
         r#"
         DELETE FROM usage_duration_rollup_time_buckets
         WHERE bucket_start = ANY($1)
           AND requests <= 0
         "#,
-    )
+    ))
     .bind(affected_duration_buckets)
     .execute(&mut **tx)
     .await?;
-    sqlx::query(
+    sqlx::query(&target.sql(
         r#"
         WITH affected AS (
             SELECT unnest($1::timestamptz[]) AS bucket_start
@@ -1454,11 +1536,11 @@ pub(super) async fn reconcile_usage_rollups_after_negative_delta(
           AND rollup.dimension = 'global'
           AND rollup.dimension_key = 'all'
         "#,
-    )
+    ))
     .bind(affected_duration_buckets)
     .execute(&mut **tx)
     .await?;
-    sqlx::query(
+    sqlx::query(&target.sql(
         r#"
         UPDATE usage_rollup_totals
         SET duration_ms_max = COALESCE((
@@ -1472,7 +1554,7 @@ pub(super) async fn reconcile_usage_rollups_after_negative_delta(
         WHERE dimension = 'global'
           AND dimension_key = 'all'
         "#,
-    )
+    ))
     .execute(&mut **tx)
     .await?;
     Ok(())

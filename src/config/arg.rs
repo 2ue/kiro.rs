@@ -50,6 +50,11 @@ pub enum MaintenanceCommand {
     UsageRouteDimensionBackfill,
     /// 从明细回填总览合计列（账号成本、原始 token）；启动时只对小表自动做，大表在低峰期执行这里
     UsageOverviewTotalsBackfill,
+    /// 初始化平台交叉汇总；默认逐表核对保留历史，可显式提供已审阅Claude-only基线证明
+    UsagePlatformRollups {
+        #[arg(long)]
+        claude_baseline_proof: Option<String>,
+    },
     /// 向隔离的 overview demo 数据库写入可重复的本地/外部用量样本
     UsageDemoSeed {
         /// 生成最近多少天的数据

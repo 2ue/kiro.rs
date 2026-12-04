@@ -337,6 +337,8 @@ pub struct UsageRecord {
     pub usage_source: UsageSource,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_usage: Option<AccountUsageSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub raw_upstream_usage: Option<Value>,
     pub total_input_tokens: i32,
     pub compat_input_tokens: i32,
     pub billable_input_tokens: i32,
@@ -504,6 +506,7 @@ pub(crate) fn sampled_request_rejection_usage_record_with_metadata_and_context(
         status: UsageRecordStatus::Error,
         usage_source: UsageSource::None,
         raw_usage: None,
+        raw_upstream_usage: None,
         total_input_tokens: 0,
         compat_input_tokens: 0,
         billable_input_tokens: 0,

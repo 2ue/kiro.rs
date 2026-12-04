@@ -145,6 +145,7 @@ impl AccountSource {
 /// One account change. `reason` is a short machine key; `reason_label` is what the page shows.
 #[derive(Debug, Clone)]
 pub struct AccountEvent {
+    pub platform: Option<crate::common::contracts::platform::Platform>,
     pub kind: AccountEventKind,
     pub source: AccountSource,
     pub account_id: u64,
@@ -170,6 +171,9 @@ impl AccountEvent {
                 map
             }
         };
+        if let Some(platform) = self.platform {
+            detail.insert("platform".to_string(), json!(platform));
+        }
         for (key, value) in [
             ("accountEvent", json!(self.kind.as_str())),
             ("accountSource", json!(self.source.as_str())),
@@ -466,6 +470,7 @@ mod tests {
     #[test]
     fn external_events_use_their_own_action_and_object_type() {
         let event = AccountEvent {
+            platform: Some(crate::common::contracts::platform::Platform::Claude),
             kind: AccountEventKind::AutoDisabled,
             source: AccountSource::External,
             account_id: 3,
@@ -662,5 +667,29 @@ mod tests {
         .await;
         assert!(result.is_err());
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+}
+
+#[cfg(test)]
+mod platform_capture_tests {
+    use super::*;
+    #[test]
+    fn event_platform_is_captured_before_storage_and_overrides_extra_detail() {
+        let (_, _, id, detail) = AccountEvent {
+            platform: Some(crate::common::contracts::platform::Platform::Gemini),
+            kind: AccountEventKind::Deleted,
+            source: AccountSource::External,
+            account_id: 41,
+            account_label: "same-name".into(),
+            reason: "deleted".into(),
+            reason_label: "删除".into(),
+            detail: json!({"platform":"claude","extra":7}),
+        }
+        .into_audit_parts();
+        assert_eq!(id, "41");
+        assert_eq!(
+            detail,
+            json!({"platform":"gemini","extra":7,"accountEvent":"deleted","accountSource":"external","accountLabel":"same-name","reason":"deleted","reasonLabel":"删除"})
+        );
     }
 }

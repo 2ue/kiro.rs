@@ -170,6 +170,7 @@ pub async fn seed_usage_demo(
                     Some(AccountBilling {
                         request_input_tokens: Some(total_input_tokens),
                         upstream_response_model: None,
+                        raw_upstream_usage: None,
                         raw_cost_usage: snapshot,
                         raw_usage: snapshot,
                         shaped_usage: snapshot,
@@ -237,6 +238,7 @@ pub async fn seed_usage_demo(
                 status,
                 usage_source: UsageSource::UpstreamMetadata,
                 raw_usage: billing.as_ref().map(|item| item.raw_usage),
+                raw_upstream_usage: None,
                 total_input_tokens,
                 compat_input_tokens: billable_input_tokens,
                 billable_input_tokens,

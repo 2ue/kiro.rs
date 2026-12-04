@@ -12,6 +12,8 @@ impl PostgresUsageStore {
         &self,
         spec: &UsageOverviewSpec,
     ) -> anyhow::Result<UsageOverviewResponse> {
+        self.validate_scoped_coverage(Some(spec.from), false)
+            .await?;
         let dimensions = vec![
             "global".to_string(),
             "account".to_string(),
@@ -22,8 +24,8 @@ impl PostgresUsageStore {
             "error".to_string(),
         ];
         let mut tx = self.store.pool().begin().await?;
-        configure_usage_dashboard_read_transaction(&mut tx).await?;
-        let rows = sqlx::query(
+        self.configure_statistics_read(&mut tx).await?;
+        let rows = sqlx::query(&self.scoped_sql(
             r#"
             SELECT
                 bucket_start,
@@ -65,7 +67,7 @@ impl PostgresUsageStore {
               AND bucket_start < $3
             ORDER BY bucket_start, dimension, dimension_key
             "#,
-        )
+        ))
         .bind(&dimensions)
         .bind(spec.from)
         .bind(spec.to)
@@ -387,10 +389,10 @@ impl PostgresUsageStore {
         spec: &UsageOverviewSpec,
         account_id: Option<u64>,
     ) -> anyhow::Result<UsageAccountLatencyResponse> {
+        self.validate_scoped_coverage(Some(spec.from), true).await?;
         let mut tx = self.store.pool().begin().await?;
-        configure_usage_dashboard_read_transaction(&mut tx).await?;
-        let rows = sqlx::query(
-            r#"
+        self.configure_statistics_read(&mut tx).await?;
+        let rows = sqlx::query(&self.scoped_sql(r#"
             WITH scoped AS (
                 SELECT
                     (data->>'accountId')::bigint AS account_id,
@@ -424,8 +426,7 @@ impl PostgresUsageStore {
             FROM scoped
             GROUP BY account_id
             ORDER BY samples DESC, account_id ASC
-            "#,
-        )
+            "#))
         .bind(spec.from)
         .bind(spec.to)
         .bind(account_id.map(|id| id.to_string()))
@@ -476,10 +477,10 @@ impl PostgresUsageStore {
         &self,
         spec: &UsageOverviewSpec,
     ) -> anyhow::Result<UsageRouteLatencyResponse> {
+        self.validate_scoped_coverage(Some(spec.from), true).await?;
         let mut tx = self.store.pool().begin().await?;
-        configure_usage_dashboard_read_transaction(&mut tx).await?;
-        let rows = sqlx::query(
-            r#"
+        self.configure_statistics_read(&mut tx).await?;
+        let rows = sqlx::query(&self.scoped_sql(r#"
             WITH scoped AS (
                 SELECT
                     COALESCE(NULLIF(BTRIM(endpoint), ''), 'unknown') AS endpoint,
@@ -497,8 +498,8 @@ impl PostgresUsageStore {
             routed AS (
                 SELECT
                     CASE
-                        WHEN endpoint ~ '/v1(/|$)'
-                        THEN regexp_replace(endpoint, '^(.*)/v1(/.*)?$', '\1')
+                        WHEN endpoint ~ '/v1(beta)?(/|$)'
+                        THEN regexp_replace(endpoint, '^(.*)/v1(beta)?(/.*)?$', '\1')
                         ELSE endpoint
                     END AS route,
                     duration_ms,
@@ -518,8 +519,7 @@ impl PostgresUsageStore {
             FROM routed
             GROUP BY route
             ORDER BY samples DESC, route ASC
-            "#,
-        )
+            "#))
         .bind(spec.from)
         .bind(spec.to)
         .fetch_all(&mut *tx)
@@ -671,6 +671,7 @@ impl PostgresUsageStore {
             rollups.apply(&mut tx).await?;
         }
         compat_input.apply(&mut tx).await?;
+        invalidate_platform_rollup_coverage_in_tx(&mut tx, "route_dimensions_maintenance").await?;
         tx.commit().await?;
         Ok(scanned)
     }
@@ -678,7 +679,7 @@ impl PostgresUsageStore {
     pub async fn reset_usage_rollups_from_active_records(&self) -> anyhow::Result<()> {
         let mut tx = self.store.pool().begin().await?;
         configure_usage_cleanup_transaction(&mut tx).await?;
-        acquire_usage_writer_commit_guard(&mut tx).await?;
+        acquire_usage_cleanup_commit_guard(&mut tx).await?;
         for statement in [
             "TRUNCATE TABLE usage_duration_rollup_time_buckets",
             "TRUNCATE TABLE usage_cache_read_rollup_time_buckets",
@@ -721,13 +722,18 @@ impl PostgresUsageStore {
             }
             rollups.apply(&mut tx).await?;
         }
+        rebuild_platform_rollups_in_tx(&mut tx, None).await?;
         tx.commit().await?;
         Ok(())
     }
 
     pub async fn summary(&self, high_cache_threshold: i32) -> anyhow::Result<UsageSummary> {
-        let row = sqlx::query(
-            r#"
+        self.validate_scoped_coverage(None, false).await?;
+        self.validate_scoped_coverage(Some(Utc::now() - ChronoDuration::seconds(60)), true)
+            .await?;
+        let mut tx = self.store.pool().begin().await?;
+        self.configure_statistics_read(&mut tx).await?;
+        let row = sqlx::query(&self.scoped_sql(r#"
             SELECT
                 COALESCE(t.requests, 0)::bigint AS total_requests,
                 COALESCE(t.success_requests, 0)::bigint AS success_requests,
@@ -812,12 +818,12 @@ impl PostgresUsageStore {
                      t.account_uplifted_cost_usd, t.account_profit_usd,
                      t.account_reported_cost_usd, t.account_billable_cost_usd,
                      t.account_cost_floor_delta_usd
-            "#,
-        )
+            "#))
         .bind(high_cache_threshold)
-        .fetch_one(self.store.pool())
+        .fetch_one(&mut *tx)
         .await?;
 
+        tx.commit().await?;
         Ok(UsageSummary {
             total_requests: row_i64_to_usize(&row, "total_requests")?,
             success_requests: row_i64_to_usize(&row, "success_requests")?,
@@ -882,7 +888,10 @@ impl PostgresUsageStore {
         let mut windows = self
             .dashboard_windows_with_basic_fallback(&window_specs, high_cache_threshold)
             .await?;
-        if let Err(err) = self
+        if self.platform.is_some() {
+            self.populate_dashboard_window_details(&window_specs, &mut windows)
+                .await?;
+        } else if let Err(err) = self
             .populate_dashboard_window_details(&window_specs, &mut windows)
             .await
         {
@@ -1078,6 +1087,8 @@ impl PostgresUsageStore {
         query: UsageAccountRiskQuery,
         cost_config: UsageAccountRiskCostConfig,
     ) -> anyhow::Result<UsageAccountRiskResponse> {
+        self.validate_scoped_coverage(Some(query.from), true)
+            .await?;
         if query.from >= query.to {
             anyhow::bail!("账号 usage 风控查询时间范围无效");
         }
@@ -1090,10 +1101,14 @@ impl PostgresUsageStore {
         .max(1.0);
 
         let mut tx = self.store.pool().begin().await?;
-        configure_usage_dashboard_read_transaction(&mut tx).await?;
+        self.configure_statistics_read(&mut tx).await?;
 
-        let summary_row = account_usage_risk_summary_query(&query, cost_target_multiplier)
-            .build()
+        let mut builder = account_usage_risk_summary_query(&query, cost_target_multiplier);
+        let scoped_sql = self.scoped_sql(builder.sql());
+        let arguments = sqlx::Execute::take_arguments(&mut builder.build())
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?
+            .unwrap_or_default();
+        let summary_row = sqlx::query_with::<Postgres, _>(&scoped_sql, arguments)
             .fetch_one(&mut *tx)
             .await?;
         let totals = account_usage_risk_totals_from_row(&summary_row)?;
@@ -1101,8 +1116,12 @@ impl PostgresUsageStore {
         let reported_cache = account_usage_risk_cache_stats_from_row(&summary_row, "reported")?;
         let cost = account_usage_risk_cost_stats_from_row(&summary_row)?;
 
-        let bucket_rows = account_usage_risk_bucket_query(&query, cost_target_multiplier)
-            .build()
+        let mut builder = account_usage_risk_bucket_query(&query, cost_target_multiplier);
+        let scoped_sql = self.scoped_sql(builder.sql());
+        let arguments = sqlx::Execute::take_arguments(&mut builder.build())
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?
+            .unwrap_or_default();
+        let bucket_rows = sqlx::query_with::<Postgres, _>(&scoped_sql, arguments)
             .fetch_all(&mut *tx)
             .await?;
         let buckets = bucket_rows
@@ -1110,8 +1129,12 @@ impl PostgresUsageStore {
             .map(account_usage_risk_bucket_from_row)
             .collect::<anyhow::Result<Vec<_>>>()?;
 
-        let group_rows = account_usage_risk_group_query(&query, cost_target_multiplier)
-            .build()
+        let mut builder = account_usage_risk_group_query(&query, cost_target_multiplier);
+        let scoped_sql = self.scoped_sql(builder.sql());
+        let arguments = sqlx::Execute::take_arguments(&mut builder.build())
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?
+            .unwrap_or_default();
+        let group_rows = sqlx::query_with::<Postgres, _>(&scoped_sql, arguments)
             .fetch_all(&mut *tx)
             .await?;
         let mut by_pool = Vec::new();
@@ -1128,8 +1151,12 @@ impl PostgresUsageStore {
             }
         }
 
-        let sample_rows = account_usage_risk_sample_query(&query, cost_target_multiplier)
-            .build()
+        let mut builder = account_usage_risk_sample_query(&query, cost_target_multiplier);
+        let scoped_sql = self.scoped_sql(builder.sql());
+        let arguments = sqlx::Execute::take_arguments(&mut builder.build())
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?
+            .unwrap_or_default();
+        let sample_rows = sqlx::query_with::<Postgres, _>(&scoped_sql, arguments)
             .fetch_all(&mut *tx)
             .await?;
         let samples = sample_rows
@@ -1178,6 +1205,7 @@ impl PostgresUsageStore {
         specs: &[UsageDashboardWindowSpec],
         high_cache_threshold: i32,
     ) -> anyhow::Result<Vec<UsageDashboardWindow>> {
+        self.validate_scoped_windows_coverage(specs).await?;
         if specs.is_empty() {
             return Ok(Vec::new());
         }
@@ -1381,8 +1409,14 @@ impl PostgresUsageStore {
         );
 
         let mut tx = self.store.pool().begin().await?;
-        configure_usage_dashboard_read_transaction(&mut tx).await?;
-        let rows = builder.build().fetch_all(&mut *tx).await?;
+        self.configure_statistics_read(&mut tx).await?;
+        let scoped_sql = self.scoped_sql(builder.sql());
+        let arguments = sqlx::Execute::take_arguments(&mut builder.build())
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?
+            .unwrap_or_default();
+        let rows = sqlx::query_with::<Postgres, _>(&scoped_sql, arguments)
+            .fetch_all(&mut *tx)
+            .await?;
         tx.commit().await?;
         rows.into_iter()
             .map(dashboard_window_from_row)
@@ -1394,6 +1428,9 @@ impl PostgresUsageStore {
         specs: &[UsageDashboardWindowSpec],
         high_cache_threshold: i32,
     ) -> anyhow::Result<Vec<UsageDashboardWindow>> {
+        if self.platform.is_some() {
+            return self.dashboard_windows(specs, high_cache_threshold).await;
+        }
         match self.dashboard_windows(specs, high_cache_threshold).await {
             Ok(windows) => Ok(windows),
             Err(err) => {
@@ -1451,6 +1488,7 @@ impl PostgresUsageStore {
         specs: &[UsageDashboardWindowSpec],
         column: DashboardBreakdownColumn,
     ) -> anyhow::Result<HashMap<String, Vec<UsageBreakdownItem>>> {
+        self.validate_scoped_windows_coverage(specs).await?;
         if specs.is_empty() {
             return Ok(HashMap::new());
         }
@@ -1516,8 +1554,14 @@ impl PostgresUsageStore {
         );
 
         let mut tx = self.store.pool().begin().await?;
-        configure_usage_dashboard_read_transaction(&mut tx).await?;
-        let rows = builder.build().fetch_all(&mut *tx).await?;
+        self.configure_statistics_read(&mut tx).await?;
+        let scoped_sql = self.scoped_sql(builder.sql());
+        let arguments = sqlx::Execute::take_arguments(&mut builder.build())
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?
+            .unwrap_or_default();
+        let rows = sqlx::query_with::<Postgres, _>(&scoped_sql, arguments)
+            .fetch_all(&mut *tx)
+            .await?;
         tx.commit().await?;
         let mut grouped: HashMap<String, Vec<UsageBreakdownItem>> = HashMap::new();
         for row in rows {
@@ -1542,6 +1586,7 @@ impl PostgresUsageStore {
         &self,
         specs: &[UsageDashboardWindowSpec],
     ) -> anyhow::Result<Vec<UsageSeriesPoint>> {
+        self.validate_scoped_windows_coverage(specs).await?;
         if specs.is_empty() {
             return Ok(Vec::new());
         }
@@ -1577,8 +1622,14 @@ impl PostgresUsageStore {
             "#,
         );
         let mut tx = self.store.pool().begin().await?;
-        configure_usage_dashboard_read_transaction(&mut tx).await?;
-        let rows = builder.build().fetch_all(&mut *tx).await?;
+        self.configure_statistics_read(&mut tx).await?;
+        let scoped_sql = self.scoped_sql(builder.sql());
+        let arguments = sqlx::Execute::take_arguments(&mut builder.build())
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?
+            .unwrap_or_default();
+        let rows = sqlx::query_with::<Postgres, _>(&scoped_sql, arguments)
+            .fetch_all(&mut *tx)
+            .await?;
         tx.commit().await?;
         rows.into_iter()
             .map(series_point_from_row)
@@ -1589,6 +1640,7 @@ impl PostgresUsageStore {
         &self,
         specs: &[UsageDashboardWindowSpec],
     ) -> anyhow::Result<HashMap<String, Vec<UsageAccountBillingByPool>>> {
+        self.validate_scoped_windows_coverage(specs).await?;
         if specs.is_empty() {
             return Ok(HashMap::new());
         }
@@ -1643,8 +1695,14 @@ impl PostgresUsageStore {
         );
 
         let mut tx = self.store.pool().begin().await?;
-        configure_usage_dashboard_read_transaction(&mut tx).await?;
-        let rows = builder.build().fetch_all(&mut *tx).await?;
+        self.configure_statistics_read(&mut tx).await?;
+        let scoped_sql = self.scoped_sql(builder.sql());
+        let arguments = sqlx::Execute::take_arguments(&mut builder.build())
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?
+            .unwrap_or_default();
+        let rows = sqlx::query_with::<Postgres, _>(&scoped_sql, arguments)
+            .fetch_all(&mut *tx)
+            .await?;
         tx.commit().await?;
         let mut grouped: HashMap<String, Vec<UsageAccountBillingByPool>> = HashMap::new();
         for row in rows {
@@ -1683,6 +1741,7 @@ impl PostgresUsageStore {
         &self,
         group: DashboardTopGroup,
     ) -> anyhow::Result<DashboardTopAggregateResult> {
+        self.validate_scoped_coverage(None, false).await?;
         let mut builder = QueryBuilder::<Postgres>::new(
             r#"
             SELECT
@@ -1718,8 +1777,14 @@ impl PostgresUsageStore {
         builder.push(order_by);
 
         let mut tx = self.store.pool().begin().await?;
-        configure_usage_dashboard_read_transaction(&mut tx).await?;
-        let rows = builder.build().fetch_all(&mut *tx).await?;
+        self.configure_statistics_read(&mut tx).await?;
+        let scoped_sql = self.scoped_sql(builder.sql());
+        let arguments = sqlx::Execute::take_arguments(&mut builder.build())
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?
+            .unwrap_or_default();
+        let rows = sqlx::query_with::<Postgres, _>(&scoped_sql, arguments)
+            .fetch_all(&mut *tx)
+            .await?;
         tx.commit().await?;
         let total = rows
             .first()
@@ -1738,6 +1803,7 @@ impl PostgresUsageStore {
         specs: &[UsageDashboardWindowSpec],
         group: DashboardTopGroup,
     ) -> anyhow::Result<DashboardTopAggregateResult> {
+        self.validate_scoped_windows_coverage(specs).await?;
         if specs.is_empty() {
             return Ok(DashboardTopAggregateResult {
                 items: Vec::new(),
@@ -1867,8 +1933,14 @@ impl PostgresUsageStore {
         }
 
         let mut tx = self.store.pool().begin().await?;
-        configure_usage_dashboard_read_transaction(&mut tx).await?;
-        let rows = builder.build().fetch_all(&mut *tx).await?;
+        self.configure_statistics_read(&mut tx).await?;
+        let scoped_sql = self.scoped_sql(builder.sql());
+        let arguments = sqlx::Execute::take_arguments(&mut builder.build())
+            .map_err(|error| anyhow::anyhow!(error.to_string()))?
+            .unwrap_or_default();
+        let rows = sqlx::query_with::<Postgres, _>(&scoped_sql, arguments)
+            .fetch_all(&mut *tx)
+            .await?;
         tx.commit().await?;
         let total = rows
             .first()
@@ -1883,7 +1955,9 @@ impl PostgresUsageStore {
     }
 
     pub(super) async fn top_conversation_aggregates(&self) -> anyhow::Result<Vec<UsageAggregate>> {
-        let rows = sqlx::query(
+        let mut tx = self.store.pool().begin().await?;
+        self.configure_statistics_read(&mut tx).await?;
+        let rows = sqlx::query(&self.scoped_sql(
             r#"
             SELECT
                 dimension_key AS key,
@@ -1902,9 +1976,10 @@ impl PostgresUsageStore {
             ORDER BY estimated_cost_usd DESC, requests DESC, cache_read_input_tokens DESC
             LIMIT 10
             "#,
-        )
-        .fetch_all(self.store.pool())
+        ))
+        .fetch_all(&mut *tx)
         .await?;
+        tx.commit().await?;
         rows.into_iter().map(usage_aggregate_from_row).collect()
     }
 
@@ -2813,6 +2888,11 @@ pub(super) fn push_usage_filters(
 ) {
     builder.push(" WHERE deleted_at IS NULL");
 
+    if let Some(platform) = query.platform {
+        builder
+            .push(" AND platform = ")
+            .push_bind(platform.as_str());
+    }
     if let Some(request_id) = query
         .request_id
         .as_deref()
@@ -2873,19 +2953,25 @@ pub(super) fn push_usage_filters(
         .as_deref()
         .and_then(normalize_usage_route_filter)
     {
-        // 入口固定是 `{前缀}/v1/...`；默认路由的前缀为空，即 `/v1/` 开头。
+        // 默认路由的前缀为空；最后一个平台版本段决定实际路由。
         let prefix = if route == USAGE_DEFAULT_ROUTE_KEY {
             ""
         } else {
             route.as_str()
         };
-        builder.push(" AND endpoint LIKE ");
+        builder.push(" AND (endpoint LIKE ");
         builder.push_bind(format!("{}/v1/%", escape_like_pattern(prefix)));
-        builder.push(" ESCAPE '\\'");
-        // LIKE 只是粗筛（能走前缀匹配）；再按"最后一个 /v1/ 之前"精确比较，
+        builder.push(" ESCAPE '\\' OR endpoint LIKE ");
+        builder.push_bind(format!("{}/v1beta/%", escape_like_pattern(prefix)));
+        builder.push(" ESCAPE '\\' OR endpoint = ");
+        builder.push_bind(format!("{prefix}/v1"));
+        builder.push(" OR endpoint = ");
+        builder.push_bind(format!("{prefix}/v1beta"));
+        builder.push(")");
+        // LIKE 只是粗筛（能走前缀匹配）；再按最后一个平台版本段之前的前缀精确比较，
         // 与总览分组、延迟分位、内存筛选同一口径（如 /dfcache/v1/v1/messages 归 /dfcache/v1）。
         builder.push(
-            " AND COALESCE(NULLIF(rtrim(regexp_replace(endpoint, '^(.*)/v1(/.*)?$', '\\1'), '/'), ''), '/') = ",
+            " AND COALESCE(NULLIF(rtrim(regexp_replace(endpoint, '^(.*)/v1(beta)?(/.*)?$', '\\1'), '/'), ''), '/') = ",
         );
         builder.push_bind(route.clone());
     }

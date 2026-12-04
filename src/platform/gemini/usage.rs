@@ -338,6 +338,10 @@ impl UsageCodec for GeminiUsageCodec {
             .unwrap_or_default()
     }
 
+    fn raw_response_usage<'a>(&self, value: &'a Value) -> Option<&'a Value> {
+        value.get(SLOT).filter(|usage| usage.is_object())
+    }
+
     fn normalize(&self, value: &mut Value) -> NormalizedUsageValue {
         NormalizedUsageValue {
             usage: read(value),

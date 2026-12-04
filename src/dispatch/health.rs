@@ -309,6 +309,15 @@ impl DispatchManager {
             .unwrap_or_else(|| format!("#{pool_id}"))
     }
 
+    pub(super) fn cached_pool_platform(&self, pool_id: u64) -> Option<Platform> {
+        self.authoritative_pool_snapshot
+            .lock()
+            .as_ref()
+            .and_then(|snapshot| snapshot.result.as_ref().ok())
+            .and_then(|pools| pools.iter().find(|pool| pool.id == pool_id))
+            .map(|pool| pool.platform)
+    }
+
     /// 冷却落账号异动审计（进入冷却）。冷却可能很频繁，同账号同原因 60 秒内只记一次。
     pub(super) fn record_cooldown_event(
         &self,
@@ -342,6 +351,7 @@ impl DispatchManager {
             self.postgres.clone(),
             "system-scheduler",
             AccountEvent {
+                platform: self.cached_pool_platform(pool_id),
                 kind: AccountEventKind::CooldownStarted,
                 source: AccountSource::External,
                 account_id: pool_id,
@@ -503,6 +513,7 @@ impl DispatchManager {
                     self.postgres.clone(),
                     "system-account",
                     AccountEvent {
+                        platform: Some(pool.platform),
                         kind,
                         source: AccountSource::External,
                         account_id: pool.id,
@@ -763,6 +774,7 @@ impl DispatchManager {
             let redis = self.redis.clone();
             let pool_id = candidate.pool.id;
             let pool_name = candidate.pool.name.clone();
+            let pool_platform = candidate.pool.platform;
             let postgres = self.postgres.clone();
             let event_throttle = self.account_event_throttle.clone();
             tokio::spawn(async move {
@@ -786,6 +798,7 @@ impl DispatchManager {
                                 postgres,
                                 "system-scheduler",
                                 AccountEvent {
+                                    platform: Some(pool_platform),
                                     kind: AccountEventKind::ProbationStarted,
                                     source: AccountSource::External,
                                     account_id: pool_id,

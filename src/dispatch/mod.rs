@@ -440,8 +440,60 @@ impl DispatchManager {
         }
     }
 
+    pub async fn status_summary_for_platform(
+        &self,
+        accounts: &[AccountStatus],
+        platform: Option<Platform>,
+    ) -> anyhow::Result<AccountsSummary> {
+        let Some(platform) = platform else {
+            return Ok(self.status_summary(accounts).await);
+        };
+        let mut summary = self.status_summary(accounts).await;
+        let queued = timeout(
+            Duration::from_millis(500),
+            self.redis.account_dispatch_queue_size(platform),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok);
+        let epoch = self.account_coordination_epoch().await?;
+        let snapshot = self
+            .redis
+            .account_coordinator_snapshots(
+                platform,
+                &[crate::storage::redis::AccountCoordinatorSnapshotRequest {
+                    pool_id: 0,
+                    cooldown_keys: Vec::new(),
+                    transient_failure_key: "account:0:transient_failures".into(),
+                    quality_key: None,
+                }],
+                None,
+                &epoch,
+            )
+            .await?
+            .pop()
+            .ok_or_else(|| anyhow::anyhow!("missing platform capacity snapshot"))?;
+        summary.global_in_flight = u64::from(snapshot.capacity.global_in_flight_requests);
+        summary.queued_requests = queued;
+        Ok(summary)
+    }
+
     pub async fn status(&self, config: &AccountsConfig) -> anyhow::Result<Vec<AccountStatus>> {
-        let pools = self.postgres.list_accounts(true).await?;
+        self.status_for_platform(config, None).await
+    }
+
+    pub async fn status_for_platform(
+        &self,
+        config: &AccountsConfig,
+        platform: Option<Platform>,
+    ) -> anyhow::Result<Vec<AccountStatus>> {
+        let pools = self
+            .postgres
+            .list_accounts(true)
+            .await?
+            .into_iter()
+            .filter(|pool| platform.is_none_or(|platform| pool.platform == platform))
+            .collect::<Vec<_>>();
         let mut ids_by_platform: BTreeMap<Platform, Vec<u64>> = BTreeMap::new();
         for pool in &pools {
             ids_by_platform

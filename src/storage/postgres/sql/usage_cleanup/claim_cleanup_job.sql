@@ -9,7 +9,7 @@
                     status = 'queued'
                     OR (status = 'running' AND (lease_until IS NULL OR lease_until < now()))
               )
-            RETURNING job_id, mode, include_summary, cutoff_at, batch_size, max_batches, max_rows,
+            RETURNING platform, job_id, mode, include_summary, cutoff_at, batch_size, max_batches, max_rows,
                       pause_ms_between_batches, status, phase, matched_rows,
                       remaining_rows, processed_rows, last_batch_rows, batches,
                       cancel_requested, stop_reason, last_error, redis_deleted_keys,

@@ -364,10 +364,6 @@ impl PricingCatalog {
         Some(inner.status(platform))
     }
 
-    pub fn delete_manual_price(&self, model: &str) -> PricingStatus {
-        self.delete_manual_price_for_platform(Platform::Claude, model)
-    }
-
     pub fn delete_manual_price_for_platform(
         &self,
         platform: Platform,
@@ -497,11 +493,6 @@ impl PricingCatalog {
 }
 
 impl PricingCatalog {
-    pub async fn fetch_remote_model_candidates(&self) -> anyhow::Result<Vec<RemoteModelCandidate>> {
-        self.fetch_remote_model_candidates_for_platform(Platform::Claude)
-            .await
-    }
-
     pub async fn fetch_remote_model_candidates_for_platform(
         &self,
         platform: Platform,

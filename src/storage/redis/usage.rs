@@ -74,6 +74,24 @@ pub(super) const USAGE_RECORDS_QUERY_SCAN_LIMIT: usize = 5_000;
 pub(super) const USAGE_CACHE_READ_INLINE_BUCKET_LIMIT: usize = 4_096;
 pub(super) const USAGE_CACHE_READ_INLINE_WARN_BUCKET_LIMIT: usize = 1_024;
 
+pub(super) const DELETE_MATCHING_USAGE_SNAPSHOT_SCRIPT: &str = r#"
+    if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+        return 0
+    end
+    local removed = redis.call('UNLINK', KEYS[1])
+    redis.call('ZREM', KEYS[2], ARGV[2])
+    return removed
+"#;
+
+pub(super) const DELETE_MATCHING_USAGE_SNAPSHOT_DEL_SCRIPT: &str = r#"
+    if redis.call('GET', KEYS[1]) ~= ARGV[1] then
+        return 0
+    end
+    local removed = redis.call('DEL', KEYS[1])
+    redis.call('ZREM', KEYS[2], ARGV[2])
+    return removed
+"#;
+
 pub(super) const ADVANCE_USAGE_CLEANUP_WATERMARK_SCRIPT: &str = r#"
     local current = tonumber(redis.call('GET', KEYS[1]) or '0')
     local candidate = tonumber(ARGV[1]) or 0
@@ -99,7 +117,7 @@ pub(super) const GUARDED_IDEMPOTENT_USAGE_PIPELINE_SCRIPT: &str = r#"
     end
     local function invalidate_and_fail(effective_cutoff)
         redis.call('SET', KEYS[2], '1')
-        return {-1, effective_cutoff}
+        return {-1, effective_cutoff, 0}
     end
 
     local record_micros = tonumber(ARGV[1]) or 0
@@ -121,21 +139,29 @@ pub(super) const GUARDED_IDEMPOTENT_USAGE_PIPELINE_SCRIPT: &str = r#"
         return invalidate_and_fail(local_cutoff)
     end
     local persisted_cutoff = tonumber(persisted_cutoff_result or '0') or 0
-    local effective_cutoff = persisted_cutoff
-    if local_cutoff > effective_cutoff then
+    local platform_cutoff_result = redis.pcall('GET', KEYS[8])
+    if command_failed(platform_cutoff_result) then return invalidate_and_fail(local_cutoff) end
+    local persisted_platform_cutoff = tonumber(platform_cutoff_result or '0') or 0
+    local platform_cutoff = math.max(persisted_platform_cutoff, tonumber(ARGV[14]) or 0)
+    if platform_cutoff > persisted_platform_cutoff and not call_succeeded('SET', {KEYS[8], platform_cutoff}) then
+        return invalidate_and_fail(math.max(local_cutoff, persisted_cutoff, platform_cutoff))
+    end
+    local global_cutoff = math.max(persisted_cutoff, local_cutoff)
+    local effective_cutoff = math.max(global_cutoff, platform_cutoff)
+    if local_cutoff > persisted_cutoff then
         if not call_succeeded('SET', {KEYS[1], local_cutoff}) then
             return invalidate_and_fail(effective_cutoff)
         end
-        effective_cutoff = local_cutoff
+        effective_cutoff = math.max(local_cutoff, platform_cutoff)
     end
     if record_micros < effective_cutoff then
-        return {0, effective_cutoff}
+        return {0, global_cutoff, platform_cutoff}
     end
     if redis.call('EXISTS', KEYS[2]) == 1 then
-        return {0, effective_cutoff}
+        return {0, global_cutoff, platform_cutoff}
     end
     if redis.call('EXISTS', KEYS[3]) == 1 then
-        return {2, effective_cutoff}
+        return {2, global_cutoff, platform_cutoff}
     end
 
     if cache_read_bucket_limit > 0 then
@@ -151,7 +177,7 @@ pub(super) const GUARDED_IDEMPOTENT_USAGE_PIPELINE_SCRIPT: &str = r#"
             if redis.call('HEXISTS', KEYS[key_index], cache_read_bucket) == 0
                 and redis.call('HLEN', KEYS[key_index]) >= cache_read_bucket_limit then
                 redis.call('SET', KEYS[2], '1')
-                return {0, effective_cutoff}
+                return {0, global_cutoff, platform_cutoff}
             end
         end
     end
@@ -195,8 +221,8 @@ pub(super) const GUARDED_IDEMPOTENT_USAGE_PIPELINE_SCRIPT: &str = r#"
         end
     end
 
-    local command_count = tonumber(ARGV[14]) or 0
-    local cursor = 15
+    local command_count = tonumber(ARGV[15]) or 0
+    local cursor = 16
     for _ = 1, command_count do
         local argc = tonumber(ARGV[cursor]) or 0
         cursor = cursor + 1
@@ -228,7 +254,7 @@ pub(super) const GUARDED_IDEMPOTENT_USAGE_PIPELINE_SCRIPT: &str = r#"
     if not call_succeeded('SET', {KEYS[3], '1', 'EX', seen_ttl}) then
         return invalidate_and_fail(effective_cutoff)
     end
-    return {1, effective_cutoff}
+    return {1, global_cutoff, platform_cutoff}
 "#;
 
 #[derive(Default)]
@@ -259,6 +285,8 @@ impl GuardedUsagePipeline {
         &self,
         manager: &mut ConnectionManager,
         watermark_key: &str,
+        platform_watermark_key: &str,
+        local_platform_cutoff: i64,
         invalidated_key: &str,
         seen_key: &str,
         cache_read_key: &str,
@@ -278,11 +306,11 @@ impl GuardedUsagePipeline {
         snapshot_trim_batch: usize,
         snapshot_item_key_prefix: &str,
         snapshot_encoded: &str,
-    ) -> redis::RedisResult<(bool, i64)> {
+    ) -> redis::RedisResult<(bool, i64, i64)> {
         let mut command = redis::cmd("EVAL");
         command
             .arg(GUARDED_IDEMPOTENT_USAGE_PIPELINE_SCRIPT)
-            .arg(7)
+            .arg(8)
             .arg(watermark_key)
             .arg(invalidated_key)
             .arg(seen_key)
@@ -290,6 +318,7 @@ impl GuardedUsagePipeline {
             .arg(dashboard_cache_read_key)
             .arg(snapshot_key)
             .arg(snapshot_index_key)
+            .arg(platform_watermark_key)
             .arg(record_micros)
             .arg(local_cutoff_micros)
             .arg(seen_ttl_secs.max(1))
@@ -303,6 +332,7 @@ impl GuardedUsagePipeline {
             .arg(snapshot_trim_batch.max(1))
             .arg(snapshot_item_key_prefix)
             .arg(snapshot_encoded)
+            .arg(local_platform_cutoff)
             .arg(self.commands.len());
         for guarded_command in &self.commands {
             command.arg(guarded_command.len());
@@ -310,14 +340,15 @@ impl GuardedUsagePipeline {
                 command.arg(arg);
             }
         }
-        let (accepted, effective_cutoff): (i64, i64) = command.query_async(manager).await?;
+        let (accepted, global_cutoff, platform_cutoff): (i64, i64, i64) =
+            command.query_async(manager).await?;
         if accepted < 0 {
             return Err(redis::RedisError::from((
                 redis::ErrorKind::TypeError,
                 "Redis usage summary pipeline invalidated after a command/type error",
             )));
         }
-        Ok((accepted != 0, effective_cutoff))
+        Ok((accepted != 0, global_cutoff, platform_cutoff))
     }
 }
 
@@ -565,6 +596,144 @@ impl RedisStore {
             });
         }
         points
+    }
+
+    pub fn note_platform_cleanup_watermark(
+        &self,
+        platform: crate::common::contracts::platform::Platform,
+        cutoff: DateTime<Utc>,
+    ) -> i64 {
+        let mut watermarks = self.platform_cleanup_watermarks.lock();
+        let entry = watermarks.entry(platform).or_default();
+        *entry = (*entry).max(cutoff.timestamp_micros().max(0));
+        *entry
+    }
+
+    pub async fn advance_platform_cleanup_watermark(
+        &self,
+        platform: crate::common::contracts::platform::Platform,
+        cutoff: DateTime<Utc>,
+    ) -> anyhow::Result<i64> {
+        self.ensure_observability_usage_store("advance platform cleanup watermark")?;
+        let candidate = self.note_platform_cleanup_watermark(platform, cutoff);
+        let mut manager = self.manager.clone();
+        let value: i64 = redis::cmd("EVAL")
+            .arg(ADVANCE_USAGE_CLEANUP_WATERMARK_SCRIPT)
+            .arg(1)
+            .arg(self.key(format!(
+                "{USAGE_CLEANUP_WATERMARK_KEY}:platform:{}",
+                platform.as_str()
+            )))
+            .arg(candidate)
+            .query_async(&mut manager)
+            .await?;
+        self.note_platform_cleanup_watermark(
+            platform,
+            DateTime::from_timestamp_micros(value)
+                .ok_or_else(|| anyhow::anyhow!("invalid Redis platform cleanup watermark"))?,
+        );
+        Ok(value)
+    }
+
+    pub async fn clear_platform_usage_snapshots(
+        &self,
+        platform: crate::common::contracts::platform::Platform,
+        cutoff: DateTime<Utc>,
+        cancel: Option<&AtomicBool>,
+    ) -> anyhow::Result<RedisPatternDeleteStats> {
+        self.ensure_observability_usage_store("clear platform usage snapshots")?;
+        let mut stats = RedisPatternDeleteStats::default();
+        let index = self.key(USAGE_RECORDS_INDEX_KEY);
+        let prefix = self.key("usage:records:item:");
+        let mut manager = self.manager.clone();
+        let mut converged = false;
+        for _ in 0..REDIS_PATTERN_DELETE_MAX_PASSES {
+            if cancel.is_some_and(|value| value.load(Ordering::Acquire)) {
+                stats.cancelled = true;
+                break;
+            }
+            stats.scan_passes = stats.scan_passes.saturating_add(1);
+            let mut cursor = 0_u64;
+            let mut matched_this_pass = 0_usize;
+            loop {
+                let (next, entries): (u64, Vec<(String, f64)>) = redis::cmd("ZSCAN")
+                    .arg(&index)
+                    .arg(cursor)
+                    .arg("COUNT")
+                    .arg(REDIS_PATTERN_DELETE_SCAN_COUNT)
+                    .query_async(&mut manager)
+                    .await?;
+                stats.scan_calls = stats.scan_calls.saturating_add(1);
+                for (member, _) in entries {
+                    if cancel.is_some_and(|value| value.load(Ordering::Acquire)) {
+                        stats.cancelled = true;
+                        break;
+                    }
+                    let item_key = format!("{prefix}{member}");
+                    let encoded: Option<String> = manager.get(&item_key).await?;
+                    let Some(encoded) = encoded else {
+                        continue;
+                    };
+                    let record: crate::usage::UsageRecord = serde_json::from_str(&encoded)?;
+                    let before = DateTime::parse_from_rfc3339(&record.created_at)
+                        .map(|value| value.with_timezone(&Utc) < cutoff)
+                        .unwrap_or(false);
+                    if record.platform != platform || !before {
+                        continue;
+                    }
+                    matched_this_pass = matched_this_pass.saturating_add(1);
+                    let result: redis::RedisResult<i64> = redis::cmd("EVAL")
+                        .arg(DELETE_MATCHING_USAGE_SNAPSHOT_SCRIPT)
+                        .arg(2)
+                        .arg(&item_key)
+                        .arg(&index)
+                        .arg(&encoded)
+                        .arg(&member)
+                        .query_async(&mut manager)
+                        .await;
+                    stats.delete_commands = stats.delete_commands.saturating_add(1);
+                    stats.max_command_keys = stats.max_command_keys.max(1);
+                    let removed = match result {
+                        Ok(removed) => removed,
+                        Err(error) if redis_unlink_is_unsupported(&error) => {
+                            let removed = redis::cmd("EVAL")
+                                .arg(DELETE_MATCHING_USAGE_SNAPSHOT_DEL_SCRIPT)
+                                .arg(2)
+                                .arg(&item_key)
+                                .arg(&index)
+                                .arg(&encoded)
+                                .arg(&member)
+                                .query_async::<i64>(&mut manager)
+                                .await?;
+                            stats.delete_commands = stats.delete_commands.saturating_add(1);
+                            stats.used_del_fallback = true;
+                            removed
+                        }
+                        Err(error) => return Err(error.into()),
+                    };
+                    stats.deleted_keys = stats.deleted_keys.saturating_add(removed.max(0) as usize);
+                    tokio::task::yield_now().await;
+                }
+                if stats.cancelled {
+                    break;
+                }
+                cursor = next;
+                if cursor == 0 {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            if stats.cancelled {
+                break;
+            }
+            if matched_this_pass == 0 {
+                converged = true;
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        stats.pass_limit_reached = !stats.cancelled && !converged;
+        Ok(stats)
     }
 
     pub fn note_usage_cleanup_watermark(&self, cutoff: DateTime<Utc>) -> i64 {
@@ -887,10 +1056,21 @@ impl RedisStore {
         #[cfg(test)]
         self.usage_summary_write_round_trips
             .fetch_add(1, Ordering::Relaxed);
+        let local_platform_cutoff = self
+            .platform_cleanup_watermarks
+            .lock()
+            .get(&record.platform)
+            .copied()
+            .unwrap_or(0);
         let guarded_result = pipe
             .query_guarded_idempotent(
                 &mut manager,
                 &self.key(USAGE_CLEANUP_WATERMARK_KEY),
+                &self.key(format!(
+                    "{USAGE_CLEANUP_WATERMARK_KEY}:platform:{}",
+                    record.platform.as_str()
+                )),
+                local_platform_cutoff,
                 &self.key(USAGE_DERIVED_CACHE_INVALIDATED_KEY),
                 &seen_key,
                 &cache_read_key,
@@ -913,9 +1093,14 @@ impl RedisStore {
             )
             .await;
         drop(permit);
-        let (accepted, effective_cutoff) = guarded_result?;
+        let (accepted, global_cutoff, platform_cutoff) = guarded_result?;
         self.usage_cleanup_watermark_micros
-            .fetch_max(effective_cutoff, Ordering::AcqRel);
+            .fetch_max(global_cutoff, Ordering::AcqRel);
+        self.platform_cleanup_watermarks
+            .lock()
+            .entry(record.platform)
+            .and_modify(|value| *value = (*value).max(platform_cutoff))
+            .or_insert(platform_cutoff);
         Ok(accepted)
     }
 
@@ -946,7 +1131,9 @@ impl RedisStore {
                 }));
             }
             let mut manager = self.manager.clone();
-            let value: Option<String> = manager.get(self.key(usage_record_key(request_id))).await?;
+            let value: Option<String> = manager
+                .get(self.key(usage_record_key(&usage_dimension_hash(request_id))))
+                .await?;
             let mut records = Vec::new();
             if let Some(value) = value {
                 if let Ok(record) = serde_json::from_str::<UsageRecord>(&value) {
@@ -2229,6 +2416,12 @@ pub(super) fn usage_source_label(value: &str) -> String {
 }
 
 pub(super) fn usage_record_matches_query(record: &UsageRecord, query: &UsageRecordQuery) -> bool {
+    if query
+        .platform
+        .is_some_and(|platform| record.platform != platform)
+    {
+        return false;
+    }
     if let Some(request_id) = query.request_id.as_deref() {
         if record.id != request_id {
             return false;
@@ -2244,6 +2437,14 @@ pub(super) fn usage_record_matches_query(record: &UsageRecord, query: &UsageReco
         if !endpoint.is_empty() && !record.endpoint.to_ascii_lowercase().contains(&endpoint) {
             return false;
         }
+    }
+    if let Some(route) = query
+        .route
+        .as_deref()
+        .and_then(crate::usage::normalize_usage_route_filter)
+        && crate::usage::usage_route_prefix_for_endpoint(&record.endpoint) != route
+    {
+        return false;
     }
     if let Some(conversation_id) = query.conversation_id.as_deref() {
         if record.conversation_id.as_deref() != Some(conversation_id) {

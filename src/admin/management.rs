@@ -243,6 +243,64 @@ fn merge_source_template(target: &mut Value, fallback: &Value) {
         }
     }
 }
+fn ignored_route_parameters(
+    platform: crate::common::contracts::platform::Platform,
+) -> Vec<&'static str> {
+    use crate::common::contracts::ingress::RouteFeatureId;
+    let adapter = crate::platform::adapter(platform);
+    let supported = adapter.route_features().supported();
+    let mut ignored = [
+        (
+            RouteFeatureId::MissingMaxTokens,
+            "features.missingMaxTokens",
+        ),
+        (RouteFeatureId::ReasoningCompat, "features.reasoningCompat"),
+        (RouteFeatureId::HistorySanitize, "features.historySanitize"),
+        (
+            RouteFeatureId::ThinkingModelName,
+            "features.thinkingModelName",
+        ),
+        (RouteFeatureId::ThinkingTrigger, "features.thinkingTrigger"),
+        (RouteFeatureId::PayloadGuard, "features.payloadGuard"),
+        (RouteFeatureId::PayloadShaping, "features.payloadShaping"),
+        (RouteFeatureId::ImageProcessing, "features.imageProcessing"),
+        (
+            RouteFeatureId::ReturnRequestModel,
+            "features.returnRequestModel",
+        ),
+        (RouteFeatureId::PromptInjection, "injections"),
+    ]
+    .into_iter()
+    .filter_map(|(feature, field)| (!supported.contains(&feature)).then_some(field))
+    .collect::<Vec<_>>();
+    let capabilities = adapter.usage_capabilities();
+    if !capabilities.has_cache_creation {
+        ignored.extend([
+            "reportedUsage.cacheCreation",
+            "reportedUsage.finalCacheCreationMaxTokens",
+            "reportedUsage.finalCacheCreationJitterMinTokens",
+            "reportedUsage.finalCacheCreationJitterMaxTokens",
+            "cachePolicy.creationControl",
+            "cachePolicy.prefixToolPlus.creationFrequency",
+            "cachePolicy.hitShaping.minCacheCreationTokens",
+            "cachePolicy.hitShaping.minCreationRatio",
+            "cachePolicy.prefixToolPlus.shaping.cacheCreation",
+            "cachePolicy.prefixToolPlus.nonStream.profile.cacheCreation",
+            "cachePolicy.prefixToolPlus.smallRequest.profile.cacheCreation",
+            "cachePolicy.stableSegment.finalCacheCreationMaxTokens",
+            "cachePolicy.stableSegment.finalCacheCreationJitterMinTokens",
+            "cachePolicy.stableSegment.finalCacheCreationJitterMaxTokens",
+        ]);
+    }
+    if !capabilities.has_cache_write_ttl_split {
+        ignored.push("cacheTtl.account");
+    }
+    if !capabilities.requires_explicit_cache_marker {
+        ignored.push("cachePolicy.stableSegment.honorExplicitCacheControl");
+    }
+    ignored
+}
+
 fn effective_route(config: &Config, prefix: &str) -> Result<Value, AdminServiceError> {
     let prefix = normalize_route_prefix(prefix);
     let compiled = config.routes.compile_with_config(config);
@@ -397,7 +455,7 @@ fn effective_route(config: &Config, prefix: &str) -> Result<Value, AdminServiceE
         "modelRule": route.config.model_rule,
         "platforms": crate::common::contracts::platform::Platform::ALL.into_iter().map(|platform| {
             let effective = route.for_platform(platform);
-            (platform.as_str(), json!({"enabled":effective.enabled,"modelRule":effective.model_rule}))
+            (platform.as_str(), json!({"enabled":effective.enabled,"modelRule":effective.model_rule,"ignoredParameters":ignored_route_parameters(platform)}))
         }).collect::<BTreeMap<_,_>>(), "sources": sources}),
     )
 }
@@ -505,6 +563,15 @@ impl AdminService {
             } else {
                 account.pre_output_stream_retry_mode
             };
+        let retry_mode = if retry_mode == crate::accounts::StreamRetryMode::EarlyCommit
+            && !crate::platform::adapter(account.platform)
+                .early_commit_protocol()
+                .supported()
+        {
+            crate::accounts::StreamRetryMode::Enabled
+        } else {
+            retry_mode
+        };
         parameters["preOutputStreamRetryMode"] = json!(retry_mode);
         sources.insert(
             "preOutputStreamRetryMode".into(),
@@ -538,15 +605,51 @@ impl AdminService {
                 field_sources.insert(path.clone(), sources[key].clone());
             }
         }
-        Ok(json!({"id": id, "parameters": parameters, "sources": field_sources}))
+        let capacity = config.accounts.platforms.get(&account.platform);
+        let global_max = config
+            .accounts
+            .effective_global_max_concurrent_requests(account.platform);
+        let max_queued = config
+            .accounts
+            .effective_max_queued_requests(account.platform);
+        parameters["globalMaxConcurrentRequests"] = json!(global_max);
+        parameters["maxQueuedRequests"] = json!(max_queued);
+        field_sources.insert(
+            "globalMaxConcurrentRequests".into(),
+            if capacity
+                .and_then(|value| value.global_max_concurrent_requests)
+                .is_some()
+            {
+                "platform"
+            } else {
+                "global"
+            }
+            .into(),
+        );
+        field_sources.insert(
+            "maxQueuedRequests".into(),
+            if capacity
+                .and_then(|value| value.max_queued_requests)
+                .is_some()
+            {
+                "platform"
+            } else {
+                "global"
+            }
+            .into(),
+        );
+        Ok(json!({"id": id, "platform":account.platform,
+            "capacityPartition":{"platform":account.platform,"globalMaxConcurrentRequests":global_max,"maxQueuedRequests":max_queued},
+            "parameters": parameters, "sources": field_sources}))
     }
-    pub async fn set_model_listed(
+    pub async fn set_model_listed_for_platform(
         &self,
+        platform: crate::platform::Platform,
         model: String,
         listed: bool,
     ) -> Result<ModelCapabilityItem, AdminServiceError> {
-        let model = normalize_model_id(&model);
-        let mut status = self.model_capabilities.status();
+        let model = crate::models::catalog::normalize_model_id_for_platform(platform, &model);
+        let mut status = self.model_capabilities.status_for_platform(platform);
         let item = status
             .models
             .iter_mut()
@@ -556,17 +659,18 @@ impl AdminService {
         let item = item.clone();
         // 复用现有模型保存事务，保留该模型的来源与价格。
         self.postgres_store
-            .save_manual_model(&item, None, false)
+            .save_manual_model_for_platform(platform, &item, None, false)
             .await
             .map_err(internal)?;
-        self.model_capabilities.load_persisted_status(status);
+        self.model_capabilities
+            .load_persisted_status_for_platform(platform, status);
         self.audit(
             "set_model_listed",
             "model_capabilities",
             Some(model),
             true,
             None,
-            json!({"listed": listed}),
+            json!({"platform":platform,"listed": listed}),
         );
         Ok(item)
     }
@@ -613,9 +717,15 @@ pub async fn account_effective(State(state): State<AdminState>, Path(id): Path<u
 pub async fn model_listed(
     State(state): State<AdminState>,
     Path(model): Path<String>,
+    Query(params): Query<crate::admin::handlers::ModelWritePlatformQuery>,
     Json(body): Json<ListedRequest>,
 ) -> Response {
-    respond(state.service.set_model_listed(model, body.listed).await)
+    respond(
+        state
+            .service
+            .set_model_listed_for_platform(params.platform, model, body.listed)
+            .await,
+    )
 }
 
 #[path = "config_transfer.rs"]
@@ -623,10 +733,78 @@ mod config_transfer;
 pub(crate) use config_transfer::publish_runtime_change;
 pub use config_transfer::{export_config, import_config};
 
+fn platform_management_usage_overview_request(
+    params: &crate::admin::handlers::UsageOverviewQueryParams,
+) -> Result<
+    Option<(
+        crate::common::contracts::platform::Platform,
+        crate::usage::UsageOverviewSpec,
+    )>,
+    AdminServiceError,
+> {
+    let Some(platform) = params.platform else {
+        return Ok(None);
+    };
+    let spec = crate::usage::resolve_usage_overview_spec(
+        chrono::Utc::now(),
+        params.timezone.as_deref(),
+        params.range.as_deref(),
+        params.from.as_deref(),
+        params.to.as_deref(),
+        params.granularity.as_deref(),
+        params.top_n,
+    )
+    .map_err(|error| AdminServiceError::InvalidCredential(error.to_string()))?;
+    Ok(Some((platform, spec)))
+}
+
+fn platform_management_usage_overview(overview: serde_json::Value) -> serde_json::Value {
+    let series = overview["series"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|point| {
+            json!({"bucketStart":point["bucketStart"],"label":point["label"],"metrics":point["all"]})
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "generatedAt":overview["generatedAt"],
+        "timezone":overview["timezone"],
+        "range":overview["range"],
+        "platform":overview["platform"],
+        "coverage":overview["coverage"],
+        "totals":overview["totals"]["all"],
+        "billing":overview["external"],
+        "series":series,
+        "topModels":overview["topModels"],
+        "topAccounts":overview["topAccounts"],
+        "topKeys":overview["topKeys"],
+        "topPaths":overview["topPaths"],
+        "topErrors":overview["topErrors"],
+        "routes":overview["routes"],
+        "accountCostUsd":overview["external"]["accountCostUsd"],
+        "rawTokens":overview["external"]["rawTokens"]
+    })
+}
+
 pub async fn usage_overview(
     State(state): State<AdminState>,
     Query(params): Query<crate::admin::handlers::UsageOverviewQueryParams>,
 ) -> Response {
+    match platform_management_usage_overview_request(&params) {
+        Ok(Some((platform, spec))) => {
+            let result = state
+                .service
+                .get_platform_usage_statistics(
+                    platform,
+                    crate::usage::UsageStatisticsQuery::Overview { spec },
+                )
+                .map(platform_management_usage_overview);
+            return crate::admin::handlers::platform_statistics_response(result);
+        }
+        Err(error) => return respond::<serde_json::Value>(Err(error)),
+        Ok(None) => {}
+    }
     // 全部字段来自已物化的汇总表（走 usage 独立连接池、查询闸门与 2 秒缓存），
     // 不再每 30 秒在主业务池上对最长 90 天的 usage_records JSONB 做全表聚合。
     let result = state
@@ -652,6 +830,70 @@ pub async fn usage_overview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn g5_management_overview_without_platform_selects_legacy_wrapper() {
+        let params = crate::admin::handlers::UsageOverviewQueryParams {
+            platform: None,
+            timezone: Some("UTC".into()),
+            range: Some("last7d".into()),
+            from: None,
+            to: None,
+            granularity: Some("day".into()),
+            top_n: Some(13),
+        };
+        assert!(
+            platform_management_usage_overview_request(&params)
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(params.range.as_deref(), Some("last7d"));
+        assert_eq!(params.granularity.as_deref(), Some("day"));
+        assert_eq!(params.top_n, Some(13));
+    }
+
+    #[test]
+    fn g5_management_overview_gemini_preserves_query_and_platform_coverage() {
+        let params = crate::admin::handlers::UsageOverviewQueryParams {
+            platform: Some(crate::common::contracts::platform::Platform::Gemini),
+            timezone: Some("Asia/Shanghai".into()),
+            range: None,
+            from: Some("2026-10-01T00:00:00Z".into()),
+            to: Some("2026-10-02T00:00:00Z".into()),
+            granularity: Some("hour".into()),
+            top_n: Some(7),
+        };
+        let (platform, spec) = platform_management_usage_overview_request(&params)
+            .unwrap()
+            .expect("Gemini must use the platform-scoped query");
+        assert_eq!(
+            platform,
+            crate::common::contracts::platform::Platform::Gemini
+        );
+        assert_eq!(spec.timezone, "Asia/Shanghai");
+        assert_eq!(
+            spec.requested_from.to_rfc3339(),
+            "2026-10-01T00:00:00+00:00"
+        );
+        assert_eq!(spec.requested_to.to_rfc3339(), "2026-10-02T00:00:00+00:00");
+        assert_eq!(spec.granularity, "hour");
+        assert_eq!(spec.top_n, 7);
+
+        let response = platform_management_usage_overview(json!({
+            "generatedAt":"2026-10-02T00:00:00Z","timezone":"Asia/Shanghai","range":{"key":null},
+            "platform":"gemini","coverage":{"totalsExact":true},
+            "totals":{"all":{"requests":3},"external":{"requests":1}},
+            "external":{"accountCostUsd":2.5,"rawTokens":19},
+            "series":[{"bucketStart":"2026-10-01T00:00:00Z","label":"08:00","all":{"requests":3},"external":{"requests":1}}],
+            "topModels":[],"topAccounts":[],"topKeys":[],"topPaths":[],"topErrors":[],"routes":[]
+        }));
+        assert_eq!(response["platform"], "gemini");
+        assert_eq!(response["coverage"]["totalsExact"], true);
+        assert_eq!(response["totals"]["requests"], 3);
+        assert_eq!(response["series"][0]["metrics"]["requests"], 3);
+        assert_eq!(response["accountCostUsd"], 2.5);
+        assert_eq!(response["rawTokens"], 19);
+    }
+
     #[test]
     fn g2_platform_model_rules_normalize_independently_and_keep_inheritance() {
         let config = Config::default();

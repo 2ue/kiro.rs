@@ -12,7 +12,7 @@
                 updated_at = now()
             WHERE job_id = $1
               AND status IN ('queued', 'running')
-            RETURNING job_id, mode, include_summary, cutoff_at, batch_size, max_batches, max_rows,
+            RETURNING platform, job_id, mode, include_summary, cutoff_at, batch_size, max_batches, max_rows,
                       pause_ms_between_batches, status, phase, matched_rows,
                       remaining_rows, processed_rows, last_batch_rows, batches,
                       cancel_requested, stop_reason, last_error, redis_deleted_keys,

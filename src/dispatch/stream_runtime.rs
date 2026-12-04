@@ -758,19 +758,16 @@ impl crate::dispatch::stream::StreamObserver for ExternalStreamObserver<'_> {
             capture.lock().stream_usage.seen_terminal |= terminal;
         }
         if let Some(capture) = self.capture
-            && self
-                .plan
-                .adapter()
-                .usage_codec()
-                .event_may_have_usage(&event.original)
             && let Some(value) = event.joined_value()
         {
-            let patch = self
-                .plan
-                .adapter()
-                .usage_codec()
-                .read_raw_response_patch(value);
-            capture.lock().upstream_usage.apply_patch(patch);
+            let codec = self.plan.adapter().usage_codec();
+            let mut capture = capture.lock();
+            capture.observe_raw_upstream_usage(codec, value);
+            if codec.event_may_have_usage(&event.original) {
+                capture
+                    .upstream_usage
+                    .apply_patch(codec.read_raw_response_patch(value));
+            }
         }
         record_external_usage_debug_parsed_event(event, self.capture, self.plan);
         record_external_wire_debug_parsed_events(

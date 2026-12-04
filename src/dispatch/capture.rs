@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::common::contracts::upstream_usage::{ObservedUpstreamUsage, RawUsageSource, UsagePatch};
+use serde_json::Value;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct ExternalUsageCapture {
@@ -11,6 +12,7 @@ pub(super) struct ExternalUsageCapture {
     pub(super) estimated_output_tokens: i32,
     pub(super) downstream_stop_reason: Option<String>,
     pub(super) raw: Option<CacheUsage>,
+    pub(super) raw_upstream_usage: Option<Value>,
     pub(super) upstream_usage: UpstreamUsage,
     pub(super) shaped: Option<CacheUsage>,
     pub(super) reported: Option<CacheUsage>,
@@ -29,6 +31,40 @@ pub(super) struct ExternalUsageCapture {
     pub(super) upstream_response_model: Option<String>,
     pub(super) debug_stream: ExternalUsageDebugStreamCapture,
     pub(super) wire_debug: ExternalWireDebugCapture,
+}
+
+const RAW_UPSTREAM_USAGE_MAX_BYTES: usize = 1024 * 1024;
+
+impl ExternalUsageCapture {
+    pub(super) fn observe_raw_upstream_usage(
+        &mut self,
+        codec: &dyn crate::platform::usage::UsageCodec,
+        value: &Value,
+    ) {
+        if let Some(usage) = codec.raw_response_usage(value) {
+            self.raw_upstream_usage = bounded_raw_upstream_usage(usage);
+        }
+    }
+}
+
+fn bounded_raw_upstream_usage(usage: &Value) -> Option<Value> {
+    struct LimitWriter(usize);
+    impl std::io::Write for LimitWriter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self.0.checked_sub(bytes.len()).ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::FileTooLarge,
+                    "raw upstream usage exceeds limit",
+                )
+            })?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    serde_json::to_writer(LimitWriter(RAW_UPSTREAM_USAGE_MAX_BYTES), usage).ok()?;
+    Some(usage.clone())
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -466,5 +502,70 @@ mod raw_patch_tests {
         assert_eq!(usage.cache_creation_5m_input_tokens, 0);
         assert_eq!(usage.cache_creation_1h_input_tokens, 0);
         assert_eq!(usage.total_input_tokens, 2);
+    }
+}
+
+#[cfg(test)]
+mod g5_raw_object_tests {
+    use super::*;
+    use crate::platform::{Platform, adapter};
+    use serde_json::json;
+
+    #[test]
+    fn g5_raw_usage_keeps_only_last_actual_object_and_attempts_are_independent() {
+        let codec = adapter(Platform::Gemini).usage_codec();
+        let raw = json!({"promptTokenCount":100,"candidatesTokenCount":3,"thoughtsTokenCount":7,"promptTokensDetails":[{"modality":"TEXT","tokenCount":100}],"unknownDetail":{"v":-1}});
+        let mut first = ExternalUsageCapture::default();
+        first.observe_raw_upstream_usage(
+            codec,
+            &json!({"usageMetadata":raw,"candidates":[{"text":"not usage"}]}),
+        );
+        assert_eq!(first.raw_upstream_usage.as_ref(), Some(&raw));
+        first.observe_raw_upstream_usage(codec, &json!({"candidates":[]}));
+        assert_eq!(first.raw_upstream_usage.as_ref(), Some(&raw));
+        let last = json!({"thoughtsTokenCount":9,"details":[]});
+        first.observe_raw_upstream_usage(codec, &json!({"usageMetadata":last}));
+        assert_eq!(first.raw_upstream_usage, Some(last));
+        let second = ExternalUsageCapture::default();
+        assert!(second.raw_upstream_usage.is_none());
+        for pointer in [
+            "/usage",
+            "/message/usage",
+            "/delta/usage",
+            "/data/usage",
+            "/response/usage",
+        ] {
+            let mut body = json!({});
+            if pointer == "/usage" {
+                body["usage"] = raw.clone();
+            } else {
+                let parent = pointer.split('/').nth(1).unwrap();
+                body[parent] = json!({"usage":raw});
+            }
+            let mut claude = ExternalUsageCapture::default();
+            claude.observe_raw_upstream_usage(adapter(Platform::Claude).usage_codec(), &body);
+            assert_eq!(claude.raw_upstream_usage, Some(raw.clone()), "{pointer}");
+        }
+    }
+
+    #[test]
+    fn g5_raw_usage_bound_omits_whole_oversize_last_object_without_stale_value() {
+        let mut exact = json!({"pad":""});
+        let padding = RAW_UPSTREAM_USAGE_MAX_BYTES - serde_json::to_vec(&exact).unwrap().len();
+        exact["pad"] = json!("x".repeat(padding));
+        assert!(bounded_raw_upstream_usage(&exact).is_some());
+        exact["pad"] = json!("x".repeat(padding + 1));
+        assert!(bounded_raw_upstream_usage(&exact).is_none());
+        let codec = adapter(Platform::Gemini).usage_codec();
+        let mut capture = ExternalUsageCapture::default();
+        capture.observe_raw_upstream_usage(codec, &json!({"usageMetadata":{"promptTokenCount":1}}));
+        assert!(capture.raw_upstream_usage.is_some());
+        capture.observe_raw_upstream_usage(codec, &json!({"usageMetadata":{"promptTokenCount":2,"details":"x".repeat(RAW_UPSTREAM_USAGE_MAX_BYTES)}}));
+        assert!(capture.raw_upstream_usage.is_none());
+        capture.observe_raw_upstream_usage(codec, &json!({"usageMetadata":{"promptTokenCount":3}}));
+        assert_eq!(
+            capture.raw_upstream_usage,
+            Some(json!({"promptTokenCount":3}))
+        );
     }
 }

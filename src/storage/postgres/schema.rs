@@ -9,6 +9,18 @@ pub(super) struct RequiredPostgresColumn {
 
 pub(super) const REQUIRED_POSTGRES_SCHEMA_COLUMNS: &[RequiredPostgresColumn] = &[
     RequiredPostgresColumn {
+        table_name: "usage_records",
+        column_name: "platform_rollup_generation",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_platform_coverage",
+        column_name: "generation",
+    },
+    RequiredPostgresColumn {
+        table_name: "usage_cleanup_jobs",
+        column_name: "platform",
+    },
+    RequiredPostgresColumn {
         table_name: "model_capabilities",
         column_name: "platform",
     },
@@ -461,6 +473,7 @@ impl PostgresStore {
             missing.push("accounts.raw_usage_source_check".to_string());
         }
         missing.extend(self.platform_catalog_schema_issues().await?);
+        missing.extend(self.usage_platform_schema_issues().await?);
 
         if !self
             .usage_cleanup_batch_size_constraint_is_current()
@@ -708,6 +721,18 @@ impl PostgresStore {
                     &mut tx,
                     PLATFORM_GEMINI_CATALOG_V1_VERSION,
                     PLATFORM_GEMINI_CATALOG_V1_SQL,
+                )
+                .await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "usage-platform-cleanup-v1",
+                    include_str!("sql/migrations/usage_platform_cleanup_v1.sql"),
+                )
+                .await?;
+                run_versioned_migration_in_tx(
+                    &mut tx,
+                    "usage-platform-rollups-v1",
+                    include_str!("sql/migrations/usage_platform_rollups_v1.sql"),
                 )
                 .await?;
                 ensure_usage_indexes_if_startup_safe(&mut tx).await?;
@@ -995,6 +1020,9 @@ pub(super) async fn backfill_usage_overview_totals_in_tx(
         }
     }
     backfill.apply(tx).await?;
+    if scanned > 0 {
+        invalidate_platform_rollup_coverage_in_tx(tx, "overview_totals_maintenance").await?;
+    }
     Ok(scanned)
 }
 
@@ -1115,7 +1143,15 @@ pub(super) async fn run_usage_exclusive_versioned_migration(
 ) -> anyhow::Result<()> {
     let mut tx = conn.begin().await?;
     acquire_usage_cleanup_commit_guard(&mut tx).await?;
+    let already_applied: bool =
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=$1)")
+            .bind(version)
+            .fetch_one(&mut *tx)
+            .await?;
     run_versioned_migration_in_tx(&mut tx, version, sql).await?;
+    if !already_applied {
+        invalidate_platform_rollup_coverage_in_tx(&mut tx, version).await?;
+    }
     tx.commit().await?;
     Ok(())
 }
@@ -1843,3 +1879,189 @@ mod platform_migration_tests {
 #[cfg(test)]
 #[path = "schema_platform_g1_tests.rs"]
 mod platform_g1_tests;
+
+impl PostgresStore {
+    async fn usage_platform_schema_issues(&self) -> anyhow::Result<Vec<String>> {
+        let mut issues = Vec::new();
+        let rows = sqlx::query("SELECT table_name,column_name,data_type,is_nullable,column_default FROM information_schema.columns WHERE table_schema=current_schema()")
+            .fetch_all(&self.pool).await?;
+        let column_specs = [
+            (
+                "usage_records",
+                "platform_rollup_generation",
+                "bigint",
+                Some("0"),
+            ),
+            ("usage_platform_coverage", "platform", "text", None),
+            ("usage_platform_coverage", "generation", "bigint", Some("1")),
+            (
+                "usage_platform_coverage",
+                "totals_exact",
+                "boolean",
+                Some("false"),
+            ),
+            (
+                "usage_platform_coverage",
+                "exact_from",
+                "timestamp with time zone",
+                Some("now()"),
+            ),
+            (
+                "usage_platform_coverage",
+                "detail_available_from",
+                "timestamp with time zone",
+                Some("now()"),
+            ),
+            (
+                "usage_platform_coverage",
+                "r6_source_exact",
+                "boolean",
+                Some("false"),
+            ),
+            (
+                "usage_platform_coverage",
+                "source",
+                "text",
+                Some("'uninitialized'"),
+            ),
+            (
+                "usage_platform_coverage",
+                "updated_at",
+                "timestamp with time zone",
+                Some("now()"),
+            ),
+        ];
+        for (table, column, kind, default) in column_specs {
+            let valid = rows.iter().any(|row| {
+                row.get::<String, _>("table_name") == table
+                    && row.get::<String, _>("column_name") == column
+                    && row.get::<String, _>("data_type") == kind
+                    && row.get::<String, _>("is_nullable") == "NO"
+                    && row
+                        .get::<Option<String>, _>("column_default")
+                        .map(|value| canonical_platform_check_expression(&value))
+                        == default.map(canonical_platform_check_expression)
+            });
+            if !valid {
+                issues.push(format!("{table}.{column}.type/default/nullability"));
+            }
+        }
+        if !rows.iter().any(|row| {
+            row.get::<String, _>("table_name") == "usage_platform_coverage"
+                && row.get::<String, _>("column_name") == "proof"
+                && row.get::<String, _>("data_type") == "text"
+        }) {
+            issues.push("usage_platform_coverage.proof".into());
+        }
+        let relations: Vec<(String,String)>=sqlx::query_as("SELECT c.relname::text,c.relkind::text FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema()")
+            .fetch_all(&self.pool).await?;
+        let primary_keys=sqlx::query("SELECT t.relname AS table_name,array_agg(a.attname::text ORDER BY k.ordinality) AS columns FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS k(attnum,ordinality) JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=k.attnum WHERE n.nspname=current_schema() AND c.contype='p' GROUP BY t.relname")
+            .fetch_all(&self.pool).await?;
+        let keys_for = |name: &str| -> Option<Vec<String>> {
+            primary_keys
+                .iter()
+                .find(|row| row.get::<String, _>("table_name") == name)
+                .map(|row| row.get("columns"))
+        };
+        if keys_for("usage_platform_coverage").as_deref()
+            != Some(["platform".to_string()].as_slice())
+        {
+            issues.push("usage_platform_coverage.primary_key=(platform)".into());
+        }
+        for name in USAGE_PLATFORM_TABLES {
+            let legacy: Vec<_> = rows
+                .iter()
+                .filter(|row| row.get::<String, _>("table_name") == name)
+                .collect();
+            for platform in Platform::ALL {
+                let leaf = UsageRollupTarget::Platform(platform).table(name);
+                if !relations
+                    .iter()
+                    .any(|(relation, kind)| relation == &leaf && kind == "r")
+                {
+                    issues.push(format!("{leaf}.table"));
+                }
+                for old in &legacy {
+                    let column = old.get::<String, _>("column_name");
+                    if !rows.iter().any(|row| {
+                        row.get::<String, _>("table_name") == leaf
+                            && row.get::<String, _>("column_name") == column
+                            && row.get::<String, _>("data_type")
+                                == old.get::<String, _>("data_type")
+                            && row.get::<String, _>("is_nullable")
+                                == old.get::<String, _>("is_nullable")
+                    }) {
+                        issues.push(format!("{leaf}.{column}.type/nullability"));
+                    }
+                }
+                if keys_for(&leaf).is_none() || keys_for(&leaf) != keys_for(name) {
+                    issues.push(format!("{leaf}.primary_key"));
+                }
+            }
+        }
+        for (view, source) in [
+            ("usage_records_p_claude", "usage_records"),
+            ("usage_records_p_gemini", "usage_records"),
+            ("usage_platform_rollup_totals", "usage_rollup_totals"),
+            (
+                "usage_platform_rollup_time_buckets",
+                "usage_rollup_time_buckets",
+            ),
+            (
+                "usage_platform_cache_read_totals",
+                "usage_cache_read_totals",
+            ),
+            (
+                "usage_platform_cache_read_time_buckets",
+                "usage_cache_read_rollup_time_buckets",
+            ),
+            (
+                "usage_platform_duration_time_buckets",
+                "usage_duration_rollup_time_buckets",
+            ),
+        ] {
+            if !relations
+                .iter()
+                .any(|(relation, kind)| relation == view && kind == "v")
+            {
+                issues.push(format!("{view}.view"));
+            }
+            for old in rows
+                .iter()
+                .filter(|row| row.get::<String, _>("table_name") == source)
+            {
+                let column = old.get::<String, _>("column_name");
+                if !rows.iter().any(|row| {
+                    row.get::<String, _>("table_name") == view
+                        && row.get::<String, _>("column_name") == column
+                        && row.get::<String, _>("data_type") == old.get::<String, _>("data_type")
+                }) {
+                    issues.push(format!("{view}.{column}.type"));
+                }
+            }
+        }
+        let checks=sqlx::query("SELECT pg_get_expr(c.conbin,c.conrelid) AS expression,c.convalidated FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid JOIN pg_namespace n ON n.oid=t.relnamespace WHERE n.nspname=current_schema() AND t.relname='usage_platform_coverage' AND c.contype='c'")
+            .fetch_all(&self.pool).await?;
+        if !checks.iter().any(|row| {
+            row.get::<bool, _>("convalidated")
+                && canonical_platform_check_expression(&row.get::<String, _>("expression"))
+                    == canonical_platform_check_expression(TWO_PLATFORM_CHECK_EXPRESSION)
+        }) {
+            issues.push("usage_platform_coverage.platform_check".into());
+        }
+        if rows.iter().any(|row| {
+            row.get::<String, _>("table_name") == "usage_platform_coverage"
+                && row.get::<String, _>("column_name") == "platform"
+        }) {
+            let platforms: Vec<String> = sqlx::query_scalar(
+                "SELECT platform FROM usage_platform_coverage ORDER BY platform",
+            )
+            .fetch_all(&self.pool)
+            .await?;
+            if platforms != vec!["claude".to_string(), "gemini".to_string()] {
+                issues.push("usage_platform_coverage.platform_rows".into());
+            }
+        }
+        Ok(issues)
+    }
+}

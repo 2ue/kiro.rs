@@ -326,7 +326,12 @@ async fn gemini_router_nonstream_uses_platform_price_and_never_selects_claude_sa
         return;
     };
     let wrong = MockUpstream::start(Reply::json(success("wrong-platform"))).await;
-    let right = MockUpstream::start(Reply::json(success("gemini-only"))).await;
+    let mut original = success("gemini-only");
+    original["usageMetadata"]["thoughtsTokenCount"] = serde_json::json!(0);
+    original["usageMetadata"]["promptTokensDetails"] =
+        serde_json::json!([{"modality":"TEXT","tokenCount":20}]);
+    let original_usage = original["usageMetadata"].clone();
+    let right = MockUpstream::start(Reply::json(original)).await;
     let mut claude = create_pool_request("claude-same-name", 0, true);
     claude.base_url = wrong.base_url.clone();
     claude.supported_models = vec!["gemini-test".into()];
@@ -374,6 +379,11 @@ async fn gemini_router_nonstream_uses_platform_price_and_never_selects_claude_sa
     assert_eq!(usage.platform, Platform::Gemini);
     assert_eq!(usage.id, headers["request-id"].to_str().unwrap());
     assert_eq!(usage.cache_creation_input_tokens, 0);
+    assert_eq!(usage.raw_upstream_usage.as_ref(), Some(&original_usage));
+    assert_eq!(
+        serde_json::to_value(&usage).unwrap()["rawUpstreamUsage"],
+        original_usage
+    );
     let raw_usage = usage.raw_usage.expect("raw upstream usage captured");
     assert_eq!(raw_usage.total_input_tokens, 20);
     assert_eq!(raw_usage.input_tokens, 16);
@@ -463,6 +473,10 @@ async fn gemini_router_stream_sse_and_array_use_real_encoder_with_terminal_usage
         assert_eq!(usage.platform, Platform::Gemini);
         assert_eq!(usage.cache_creation_input_tokens, 0);
         assert_eq!(usage.output_tokens, 3);
+        assert_eq!(
+            usage.raw_upstream_usage,
+            Some(success("done")["usageMetadata"].clone())
+        );
         postgres.soft_delete_account(pool.id).await.unwrap();
     }
     postgres.drop_test_schema().await.unwrap();

@@ -608,6 +608,19 @@ impl UsageCodec for ClaudeUsageCodec {
         UsagePatch::default()
     }
 
+    fn raw_response_usage<'a>(&self, value: &'a Value) -> Option<&'a Value> {
+        [
+            "/usage",
+            "/message/usage",
+            "/delta/usage",
+            "/data/usage",
+            "/response/usage",
+        ]
+        .into_iter()
+        .filter_map(|path| value.pointer(path))
+        .find(|usage| usage.is_object())
+    }
+
     fn normalize(&self, value: &mut Value) -> NormalizedUsageValue {
         normalize_external_usage_value(value)
     }

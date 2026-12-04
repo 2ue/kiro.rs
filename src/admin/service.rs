@@ -1,5 +1,7 @@
 //! Admin API 业务逻辑服务
 
+use crate::common::contracts::platform::Platform;
+
 #[path = "management.rs"]
 pub(crate) mod management;
 #[path = "usage_identity.rs"]
@@ -28,7 +30,7 @@ use crate::dispatch::DispatchManager;
 use crate::http_client::{
     response_text_with_limit_and_body_timeout, send_with_response_header_timeout,
 };
-use crate::models::catalog::normalize_model_id;
+#[cfg(test)]
 use crate::models::support::normalize_supported_models;
 use crate::storage::account_events::{AccountEvent, AccountEventKind, AccountSource};
 use crate::storage::postgres::{
@@ -420,6 +422,7 @@ pub struct AdminServiceDependencies {
 
 #[derive(Debug, Clone)]
 struct UsageCleanupPlan {
+    platform: Option<Platform>,
     mode: UsageCleanupMode,
     include_summary: bool,
     cutoff: DateTime<Utc>,
@@ -446,6 +449,7 @@ impl Default for UsageCleanupRuntime {
     fn default() -> Self {
         Self {
             status: UsageCleanupStatusResponse {
+                platform: None,
                 job_id: None,
                 status: UsageCleanupJobStatus::Idle,
                 phase: "idle".to_string(),
@@ -1085,6 +1089,18 @@ impl AdminService {
         Ok(pools)
     }
 
+    pub fn list_accounts_for_platform(
+        &self,
+        platform: Option<crate::platform::Platform>,
+    ) -> Result<Vec<Account>, AdminServiceError> {
+        self.list_accounts().map(|accounts| {
+            accounts
+                .into_iter()
+                .filter(|account| platform.is_none_or(|platform| account.platform == platform))
+                .collect()
+        })
+    }
+
     pub fn create_account(
         &self,
         request: CreateAccountRequest,
@@ -1113,8 +1129,10 @@ impl AdminService {
             ));
         }
         validate_proxy_url_field("proxyUrl", request.proxy_url.as_deref())?;
-        request.supported_models =
-            Self::normalize_account_supported_models(request.supported_models);
+        request.supported_models = crate::models::support::normalize_supported_models_for_platform(
+            request.platform,
+            request.supported_models,
+        );
         let store = self.postgres_store.clone();
         let pool =
             block_on_admin_store(async move { store.create_account_unmasked(request).await })
@@ -1133,11 +1151,11 @@ impl AdminService {
 
     /// 复制账号。密钥不下发给浏览器，所以复制在服务端完成：读未脱敏的来源账号，
     /// 原样带上密钥与全部配置新建一条，再按正常的创建路径审计与刷新缓存。
-    pub fn copy_account(
+    pub fn copy_account_with_reset_fields(
         &self,
         id: u64,
         request: CopyAccountRequest,
-    ) -> Result<Account, AdminServiceError> {
+    ) -> Result<CopyAccountResponse, AdminServiceError> {
         let store = self.postgres_store.clone();
         let source = block_on_admin_store(async move { store.get_account(id, false).await })
             .map_err(|err| AdminServiceError::InternalError(err.to_string()))?
@@ -1213,7 +1231,23 @@ impl AdminService {
             json!({ "name": pool.name, "baseUrl": pool.base_url, "sourceId": id }),
         );
         self.invalidate_account_admin_cache_with_pool("create", &pool);
-        Ok(management::mask_account(pool.masked_for_admin_response()))
+        Ok(CopyAccountResponse {
+            account: management::mask_account(pool.masked_for_admin_response()),
+            reset_fields: if cross_platform {
+                [
+                    "authType",
+                    "headerProfile",
+                    "appendBetaQuery",
+                    "supportedModels",
+                    "modelMappingRules",
+                ]
+                .into_iter()
+                .map(str::to_string)
+                .collect()
+            } else {
+                Vec::new()
+            },
+        })
     }
 
     pub fn update_account(
@@ -1256,9 +1290,6 @@ impl AdminService {
         if let Some(proxy_url) = request.proxy_url.as_ref() {
             validate_proxy_url_field("proxyUrl", proxy_url.as_deref())?;
         }
-        request.supported_models = request
-            .supported_models
-            .map(Self::normalize_account_supported_models);
         let store = self.postgres_store.clone();
         let pool =
             block_on_admin_store(async move { store.update_account_unmasked(id, request).await })
@@ -1281,7 +1312,7 @@ impl AdminService {
         id: u64,
         request: SetSupportedModelsRequest,
     ) -> Result<SupportedModelsResponse, AdminServiceError> {
-        let supported_models = Self::normalize_account_supported_models(request.supported_models);
+        let supported_models = request.supported_models;
         let store = self.postgres_store.clone();
         let pool = block_on_admin_store(async move {
             store
@@ -1564,6 +1595,10 @@ impl AdminService {
 
     fn delete_account_inner(&self, id: u64) -> Result<(), AdminServiceError> {
         let store = self.postgres_store.clone();
+        let pool = block_on_admin_store(async move { store.get_account(id, false).await })
+            .map_err(|err| AdminServiceError::InternalError(err.to_string()))?
+            .ok_or(AdminServiceError::NotFound { id })?;
+        let store = self.postgres_store.clone();
         let deleted = block_on_admin_store(async move { store.soft_delete_account(id).await })
             .map_err(|err| AdminServiceError::InternalError(err.to_string()))?;
         if !deleted {
@@ -1573,6 +1608,7 @@ impl AdminService {
             "delete_account",
             AccountEventKind::Deleted,
             AccountSource::External,
+            pool.platform,
             id,
             format!("#{id}"),
             "删除账号",
@@ -1604,6 +1640,7 @@ impl AdminService {
             "set_account_enabled",
             kind,
             AccountSource::External,
+            pool.platform,
             id,
             pool.name.clone(),
             reason_label,
@@ -1625,6 +1662,7 @@ impl AdminService {
             "clear_account_auto_disabled",
             AccountEventKind::ManualEnabled,
             AccountSource::External,
+            pool.platform,
             id,
             pool.name.clone(),
             "清除自动禁用",
@@ -1654,13 +1692,40 @@ impl AdminService {
         Ok(management::mask_account(pool.masked_for_admin_response()))
     }
 
-    pub fn get_account_status(&self) -> Result<AccountsStatusResponse, AdminServiceError> {
+    pub fn get_account_status_for_platform(
+        &self,
+        platform: Option<crate::common::contracts::platform::Platform>,
+    ) -> Result<AccountsStatusResponse, AdminServiceError> {
         let manager = self.account_manager.clone();
         let config = self.runtime.config().accounts;
         let mut response = block_on_admin_store(async move {
-            let accounts = manager.status(&config).await?;
-            let summary = manager.status_summary(&accounts).await;
-            Ok::<_, anyhow::Error>(AccountsStatusResponse { accounts, summary })
+            let accounts = manager.status_for_platform(&config, platform).await?;
+            let summary = manager
+                .status_summary_for_platform(&accounts, platform)
+                .await?;
+            let mut by_platform = std::collections::BTreeMap::new();
+            for selected in crate::common::contracts::platform::Platform::ALL {
+                if platform.is_some_and(|platform| platform != selected) {
+                    continue;
+                }
+                let selected_accounts = accounts
+                    .iter()
+                    .filter(|status| status.account.platform == selected)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                match manager.status_summary_for_platform(&selected_accounts, Some(selected)).await {
+                    Ok(summary) => { by_platform.insert(selected, summary); }
+                    Err(error) if platform.is_none() => {
+                        tracing::warn!(platform = selected.as_str(), error = %error, "读取账号平台摘要失败");
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok::<_, anyhow::Error>(AccountsStatusResponse {
+                accounts,
+                summary,
+                by_platform,
+            })
         })
         .map_err(|err| AdminServiceError::InternalError(err.to_string()))?;
         for status in &mut response.accounts {
@@ -1862,12 +1927,14 @@ impl AdminService {
         action: &'static str,
         kind: AccountEventKind,
         source: AccountSource,
+        platform: crate::platform::Platform,
         account_id: u64,
         account_label: String,
         reason_label: &'static str,
         detail: serde_json::Value,
     ) {
         let (_, object_type, object_id, detail) = AccountEvent {
+            platform: Some(platform),
             kind,
             source,
             account_id,
@@ -2193,6 +2260,7 @@ impl AdminService {
         }
     }
 
+    #[cfg(test)]
     fn normalize_account_supported_models(model_ids: Vec<String>) -> Vec<String> {
         normalize_supported_models(model_ids)
     }
@@ -2644,11 +2712,7 @@ impl AdminService {
         self.usage_recorder.writer_stats()
     }
 
-    /// 获取模型价格同步状态。
-    pub fn get_model_pricing(&self) -> PricingStatus {
-        self.get_model_pricing_for_platform(crate::platform::Platform::Claude)
-    }
-
+    #[cfg(test)]
     pub fn get_model_pricing_for_platform(
         &self,
         platform: crate::platform::Platform,
@@ -2656,22 +2720,32 @@ impl AdminService {
         self.pricing_catalog.status_for_platform(platform)
     }
 
-    /// 手动同步模型价格。失败不影响调度，只体现在返回状态的 last_error。
-    pub async fn sync_model_pricing(&self) -> PricingStatus {
+    async fn sync_model_pricing_for_platform(
+        &self,
+        platform: crate::platform::Platform,
+    ) -> PricingStatus {
         let capability_models = self
             .model_capabilities
-            .status()
+            .status_for_platform(platform)
             .models
             .into_iter()
             .map(|item| item.model);
         let mut status = self
             .pricing_catalog
-            .sync_for_models(capability_models)
+            .sync_for_models_for_platform(platform, capability_models)
             .await;
-        if let Err(err) = self.postgres_store.save_pricing_status(&status).await {
-            tracing::warn!("保存手动同步后的模型价格到 PgSQL 失败: {}", err);
+        if let Err(err) = self
+            .postgres_store
+            .save_pricing_status_for_platform(platform, &status)
+            .await
+        {
+            tracing::warn!(
+                platform = platform.as_str(),
+                "保存手动同步后的模型价格到 PgSQL 失败: {}",
+                err
+            );
             if status.last_error.is_none() {
-                status.last_error = Some(format!("价格已同步，但保存到 PgSQL 失败: {}", err));
+                status.last_error = Some(format!("价格已同步，但保存到 PgSQL 失败: {err}"));
             }
         }
         self.audit(
@@ -2680,16 +2754,55 @@ impl AdminService {
             None,
             status.last_error.is_none(),
             status.last_error.clone(),
-            json!({ "source": status.source, "modelCount": status.model_count }),
+            json!({"platform":platform,"source":status.source,"modelCount":status.model_count}),
         );
         status
     }
 
-    /// 获取 上游 模型能力同步状态。
-    pub fn get_model_capabilities(&self) -> ModelCapabilitiesStatus {
-        self.get_model_capabilities_for_platform(crate::platform::Platform::Claude)
+    pub async fn sync_model_pricing_selected(
+        &self,
+        platform: Option<crate::platform::Platform>,
+    ) -> ModelPricingListResponse {
+        let mut statuses = std::collections::BTreeMap::new();
+        for platform in selected_model_platforms(platform) {
+            statuses.insert(
+                platform,
+                self.sync_model_pricing_for_platform(platform).await,
+            );
+        }
+        pricing_list_response(statuses)
     }
 
+    pub fn get_model_pricing_selected(
+        &self,
+        platform: Option<crate::platform::Platform>,
+    ) -> ModelPricingListResponse {
+        pricing_list_response(
+            selected_model_platforms(platform)
+                .into_iter()
+                .map(|platform| (platform, self.pricing_catalog.status_for_platform(platform)))
+                .collect(),
+        )
+    }
+
+    pub fn get_model_capabilities_selected(
+        &self,
+        platform: Option<crate::platform::Platform>,
+    ) -> ModelCapabilitiesListResponse {
+        capabilities_list_response(
+            selected_model_platforms(platform)
+                .into_iter()
+                .map(|platform| {
+                    (
+                        platform,
+                        self.model_capabilities.status_for_platform(platform),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    #[cfg(test)]
     pub fn get_model_capabilities_for_platform(
         &self,
         platform: crate::platform::Platform,
@@ -2708,27 +2821,44 @@ impl AdminService {
             .pricing
             .as_ref()
             .map(|pricing| {
-                pricing.to_pricing().ok_or_else(|| {
-                    AdminServiceError::InvalidCredential(
-                        "手动模型价格必须是有效的非负数字".to_string(),
-                    )
-                })
+                pricing
+                    .to_pricing_for_platform(req.platform)
+                    .ok_or_else(|| {
+                        AdminServiceError::InvalidCredential(
+                            "手动模型价格、分档阈值或平台写入价无效".to_string(),
+                        )
+                    })
             })
             .transpose()?;
         let has_pricing = pricing.is_some();
         self.postgres_store
-            .save_manual_model(&item, pricing, clear_pricing)
+            .save_manual_model_for_platform(item.platform, &item, pricing, clear_pricing)
             .await
             .map_err(|err| {
                 AdminServiceError::InternalError(format!("保存手动模型失败: {}", err))
             })?;
-        self.model_capabilities.upsert_manual_model(item.clone());
+        self.model_capabilities
+            .upsert_manual_model_for_platform(item.platform, item.clone());
 
         if let Some(pricing) = pricing {
-            self.pricing_catalog
-                .upsert_manual_price(&item.model, pricing);
+            if self
+                .pricing_catalog
+                .upsert_manual_price_for_platform(item.platform, &item.model, pricing)
+                .is_none()
+                && let Some(status) = self
+                    .postgres_store
+                    .load_pricing_status_for_platform(item.platform)
+                    .await
+                    .map_err(|err| {
+                        AdminServiceError::InternalError(format!("读取手动模型价格失败: {err}"))
+                    })?
+            {
+                self.pricing_catalog
+                    .load_persisted_status_for_platform(item.platform, status);
+            }
         } else if clear_pricing {
-            self.pricing_catalog.delete_manual_price(&item.model);
+            self.pricing_catalog
+                .delete_manual_price_for_platform(item.platform, &item.model);
         }
 
         self.audit(
@@ -2738,27 +2868,33 @@ impl AdminService {
             true,
             None,
             json!({
+                "platform":item.platform,
                 "model": item.model,
                 "hasPricing": has_pricing,
                 "clearPricing": clear_pricing,
                 "source": MANUAL_SOURCE,
             }),
         );
-        Ok(ManualModelResponse::new(item.model, "手动模型已保存"))
+        Ok(ManualModelResponse::for_platform(
+            item.platform,
+            item.model,
+            "手动模型已保存",
+        ))
     }
 
-    /// 从公信力来源拉取 Claude 模型候选，标出已在目录里的，供弹层勾选。不写任何数据。
-    pub async fn discover_model_catalog(
+    /// 从所选平台的公信力来源拉取模型候选，标出已在目录里的，供弹层勾选。不写任何数据。
+    pub async fn discover_model_catalog_for_platform(
         &self,
+        platform: crate::platform::Platform,
     ) -> Result<ModelCatalogDiscoverResponse, AdminServiceError> {
         let remote = self
             .pricing_catalog
-            .fetch_remote_model_candidates()
+            .fetch_remote_model_candidates_for_platform(platform)
             .await
             .map_err(|err| AdminServiceError::InternalError(format!("拉取模型来源失败: {err}")))?;
         let existing = self
             .model_capabilities
-            .status()
+            .status_for_platform(platform)
             .models
             .into_iter()
             .map(|item| item.model)
@@ -2771,6 +2907,7 @@ impl AdminService {
                     types.push("IMAGE".to_string());
                 }
                 ModelCatalogCandidate {
+                    platform,
                     display_name: display_name_for_model(&c.model),
                     in_catalog: existing.contains(&c.model),
                     has_pricing: c.has_pricing,
@@ -2783,8 +2920,9 @@ impl AdminService {
             })
             .collect();
         Ok(ModelCatalogDiscoverResponse {
+            platform,
             source: "litellm".to_string(),
-            source_url: crate::platform::adapter(crate::platform::Platform::Claude)
+            source_url: crate::platform::adapter(platform)
                 .model_rules()
                 .pricing_source()
                 .source_url()
@@ -2799,6 +2937,7 @@ impl AdminService {
         &self,
         request: ModelCatalogAdoptRequest,
     ) -> Result<ModelCatalogAdoptResponse, AdminServiceError> {
+        let platform = request.platform;
         if request.models.is_empty() {
             return Err(AdminServiceError::InvalidRequest(
                 "没有选择任何模型".to_string(),
@@ -2806,7 +2945,7 @@ impl AdminService {
         }
         let remote = self
             .pricing_catalog
-            .fetch_remote_model_candidates()
+            .fetch_remote_model_candidates_for_platform(platform)
             .await
             .map_err(|err| AdminServiceError::InternalError(format!("拉取模型来源失败: {err}")))?
             .into_iter()
@@ -2814,7 +2953,7 @@ impl AdminService {
             .collect::<std::collections::HashMap<_, _>>();
         let existing = self
             .model_capabilities
-            .status()
+            .status_for_platform(platform)
             .models
             .into_iter()
             .map(|item| item.model)
@@ -2822,7 +2961,7 @@ impl AdminService {
         let mut added = Vec::new();
         let mut skipped = Vec::new();
         for raw in request.models {
-            let model = normalize_model_id(&raw);
+            let model = crate::models::catalog::normalize_model_id_for_platform(platform, &raw);
             if existing.contains(&model) {
                 skipped.push(model);
                 continue;
@@ -2836,7 +2975,7 @@ impl AdminService {
                 types.push("IMAGE".to_string());
             }
             let item = ModelCapabilityItem {
-                platform: crate::common::contracts::platform::Platform::Claude,
+                platform,
                 listed: request.listed,
                 model: model.clone(),
                 display_name: display_name_for_model(&model),
@@ -2848,10 +2987,11 @@ impl AdminService {
                 source: Some(crate::models::catalog::SYNCED_SOURCE.to_string()),
             };
             self.postgres_store
-                .save_manual_model(&item, None, false)
+                .save_manual_model_for_platform(platform, &item, None, false)
                 .await
                 .map_err(|err| AdminServiceError::InternalError(format!("保存模型失败: {err}")))?;
-            self.model_capabilities.upsert_catalog_item(item);
+            self.model_capabilities
+                .upsert_catalog_item_for_platform(platform, item);
             added.push(model);
         }
         if !added.is_empty() {
@@ -2861,47 +3001,55 @@ impl AdminService {
                 None,
                 true,
                 None,
-                json!({ "added": added, "skipped": skipped, "listed": request.listed }),
+                json!({ "platform":platform,"added": added, "skipped": skipped, "listed": request.listed }),
             );
         }
         Ok(ModelCatalogAdoptResponse {
+            platform,
             added,
             skipped,
-            status: self.model_capabilities.status(),
+            status: self.model_capabilities.status_for_platform(platform),
         })
     }
 
     /// 删除手动模型补充。只允许删除 source=manual 的模型，避免误删上游同步模型。
-    pub async fn delete_manual_model(
+    pub async fn delete_manual_model_for_platform(
         &self,
+        platform: crate::platform::Platform,
         model: String,
     ) -> Result<ManualModelResponse, AdminServiceError> {
-        let model = normalize_model_id(&model);
+        let model = crate::models::catalog::normalize_model_id_for_platform(platform, &model);
         validate_manual_model_id(&model)?;
         let removed = self
             .postgres_store
-            .delete_manual_model(&model)
+            .delete_manual_model_for_platform(platform, &model)
             .await
             .map_err(|err| {
                 AdminServiceError::InternalError(format!("删除手动模型失败: {}", err))
             })?;
-        self.model_capabilities.delete_manual_model(&model);
-        self.pricing_catalog.delete_manual_price(&model);
         if !removed {
             return Err(AdminServiceError::InvalidCredential(format!(
                 "手动模型不存在或该模型不是手动添加: {}",
                 model
             )));
         }
+        self.model_capabilities
+            .delete_manual_model_for_platform(platform, &model);
+        self.pricing_catalog
+            .delete_manual_price_for_platform(platform, &model);
         self.audit(
             "delete_manual_model",
             "model_capabilities",
             Some(model.clone()),
             true,
             None,
-            json!({ "model": model, "source": MANUAL_SOURCE }),
+            json!({ "platform":platform,"model": model, "source": MANUAL_SOURCE }),
         );
-        Ok(ManualModelResponse::new(model, "手动模型已删除"))
+        Ok(ManualModelResponse::for_platform(
+            platform,
+            model,
+            "手动模型已删除",
+        ))
     }
 
     /// 兼容旧清空入口：提交一个有界、可审计的全量明细软删除任务。
@@ -2911,6 +3059,7 @@ impl AdminService {
         request: Option<UsageCleanupRequest>,
     ) -> Result<UsageCleanupStatusResponse, AdminServiceError> {
         self.start_usage_cleanup(request.unwrap_or(UsageCleanupRequest {
+            platform: None,
             mode: UsageCleanupMode::SoftDelete,
             include_summary: false,
             older_than_days: Some(0),
@@ -2928,7 +3077,25 @@ impl AdminService {
     ) -> Result<UsageCleanupPreviewResponse, AdminServiceError> {
         let plan = normalize_usage_cleanup_request(request)?;
         let store = PostgresUsageStore::new(self.postgres_store.clone());
+        if plan.include_summary
+            && let Some(platform) = plan.platform
+        {
+            let validator = store.clone();
+            block_on_admin_store(async move {
+                validator.validate_platform_summary_cleanup(platform).await
+            })
+            .map_err(|error| AdminServiceError::Conflict(error.to_string()))?;
+        }
         let preview = block_on_admin_store(async move {
+            if let Some(platform) = plan.platform {
+                return store
+                    .preview_platform_cleanup(
+                        platform,
+                        plan.cutoff,
+                        plan.mode == UsageCleanupMode::HardDelete,
+                    )
+                    .await;
+            }
             match plan.mode {
                 UsageCleanupMode::SoftDelete => {
                     store.preview_soft_delete_cleanup(plan.cutoff).await
@@ -2941,6 +3108,7 @@ impl AdminService {
         .map_err(|err| AdminServiceError::InternalError(err.to_string()))?;
 
         Ok(UsageCleanupPreviewResponse {
+            platform: plan.platform,
             mode: plan.mode,
             include_summary: plan.include_summary,
             cutoff_at: plan.cutoff.to_rfc3339(),
@@ -2956,6 +3124,15 @@ impl AdminService {
     ) -> Result<UsageCleanupStatusResponse, AdminServiceError> {
         let plan = normalize_usage_cleanup_request(request)?;
         let store = PostgresUsageStore::new(self.postgres_store.clone());
+        if plan.include_summary
+            && let Some(platform) = plan.platform
+        {
+            let validator = store.clone();
+            block_on_admin_store(async move {
+                validator.validate_platform_summary_cleanup(platform).await
+            })
+            .map_err(|error| AdminServiceError::Conflict(error.to_string()))?;
+        }
         let now = Utc::now();
         let job_id = format!("usage-cleanup-{}", uuid::Uuid::new_v4().simple());
         let inserted = block_on_admin_store({
@@ -2965,6 +3142,7 @@ impl AdminService {
             async move {
                 store
                     .create_cleanup_job(NewUsageCleanupJob {
+                        platform: plan.platform,
                         job_id: &job_id,
                         mode: usage_cleanup_mode_value(plan.mode),
                         include_summary: plan.include_summary,
@@ -2986,6 +3164,7 @@ impl AdminService {
 
         let cancel = Arc::new(AtomicBool::new(false));
         let status = UsageCleanupStatusResponse {
+            platform: plan.platform,
             job_id: Some(job_id.clone()),
             status: UsageCleanupJobStatus::Queued,
             phase: "postgres".to_string(),
@@ -3031,6 +3210,7 @@ impl AdminService {
                 "jobId": job_id,
                 "mode": plan.mode,
                 "includeSummary": plan.include_summary,
+                "platform": plan.platform,
                 "cutoffAt": plan.cutoff.to_rfc3339(),
                 "batchSize": plan.batch_size,
                 "maxBatches": plan.max_batches,
@@ -3090,7 +3270,7 @@ impl AdminService {
             persisted
                 .is_none()
                 .then(|| "任务已经结束或不存在".to_string()),
-            json!({ "jobId": job_id }),
+            json!({ "jobId": job_id, "platform": status.platform }),
         );
         Ok(status)
     }
@@ -3129,7 +3309,7 @@ impl AdminService {
             Some(job_id.to_string()),
             true,
             None,
-            json!({ "jobId": job_id, "phase": resumed.phase }),
+            json!({ "jobId": job_id, "phase": resumed.phase, "platform": resumed.platform }),
         );
         self.spawn_usage_cleanup_job(job_id.to_string(), cancel);
         Ok(status)
@@ -3235,8 +3415,9 @@ impl AdminService {
         })
     }
 
-    pub fn get_account_event_summary(
+    pub fn get_account_event_summary_for_platform(
         &self,
+        platform: Option<crate::platform::Platform>,
         hours: u32,
         account_source: Option<String>,
         since: Option<String>,
@@ -3279,7 +3460,13 @@ impl AdminService {
         let query_source = source.clone();
         let items = block_on_admin_store(async move {
             store
-                .summarize_account_events(since, until, query_source.as_deref(), account_id)
+                .summarize_account_events_for_platform(
+                    platform,
+                    since,
+                    until,
+                    query_source.as_deref(),
+                    account_id,
+                )
                 .await
         })
         .unwrap_or_else(|err| {
@@ -3657,7 +3844,7 @@ fn normalize_and_validate_runtime_config(config: &mut Config) -> Result<(), Stri
 fn manual_model_item_from_request(
     req: UpsertManualModelRequest,
 ) -> Result<ModelCapabilityItem, AdminServiceError> {
-    let model = normalize_model_id(&req.model);
+    let model = crate::models::catalog::normalize_model_id_for_platform(req.platform, &req.model);
     validate_manual_model_id(&model)?;
     let display_name = req
         .display_name
@@ -3677,7 +3864,7 @@ fn manual_model_item_from_request(
         ));
     }
     Ok(ModelCapabilityItem {
-        platform: crate::common::contracts::platform::Platform::Claude,
+        platform: req.platform,
         listed: req.listed,
         model,
         display_name,
@@ -3852,6 +4039,7 @@ fn normalize_usage_cleanup_request(
     };
 
     Ok(UsageCleanupPlan {
+        platform: request.platform,
         mode,
         include_summary: request.include_summary,
         cutoff,
@@ -3903,6 +4091,7 @@ fn usage_cleanup_status_from_value(value: &str) -> UsageCleanupJobStatus {
 
 fn usage_cleanup_status_from_row(job: &UsageCleanupJobRow) -> UsageCleanupStatusResponse {
     UsageCleanupStatusResponse {
+        platform: job.platform,
         job_id: Some(job.job_id.clone()),
         status: usage_cleanup_status_from_value(&job.status),
         phase: job.phase.clone(),
@@ -3962,6 +4151,15 @@ async fn usage_cleanup_has_remaining(
     store: &PostgresUsageStore,
     plan: &UsageCleanupPlan,
 ) -> anyhow::Result<bool> {
+    if let Some(platform) = plan.platform {
+        return store
+            .platform_cleanup_has_remaining(
+                platform,
+                plan.cutoff,
+                plan.mode == UsageCleanupMode::HardDelete,
+            )
+            .await;
+    }
     match plan.mode {
         UsageCleanupMode::SoftDelete => store.soft_delete_cleanup_has_remaining(plan.cutoff).await,
         UsageCleanupMode::HardDelete => store.hard_delete_cleanup_has_remaining(plan.cutoff).await,
@@ -4162,6 +4360,7 @@ async fn run_usage_cleanup_job(
         return;
     };
     let plan = UsageCleanupPlan {
+        platform: job.platform,
         mode,
         include_summary: job.include_summary,
         cutoff: job.cutoff_at,
@@ -4170,12 +4369,50 @@ async fn run_usage_cleanup_job(
         max_rows: job.max_rows,
         pause_ms_between_batches: job.pause_ms_between_batches,
     };
-    let cleanup_watermark = match plan.mode {
-        UsageCleanupMode::SoftDelete => store
-            .advance_soft_delete_cleanup_watermark(plan.cutoff)
-            .await
-            .map(Some),
-        UsageCleanupMode::HardDelete => store.soft_delete_cleanup_watermark().await,
+    if plan.include_summary
+        && let Some(platform) = plan.platform
+        && let Err(error) = store.validate_platform_summary_cleanup(platform).await
+    {
+        let error = error.to_string();
+        let _ = persist_usage_cleanup_progress(
+            &store,
+            &cleanup_state,
+            &job_id,
+            &worker_id,
+            UsageCleanupJobStatus::Failed,
+            &phase,
+            processed_rows,
+            0,
+            batches,
+            job.remaining_rows,
+            Some("platform_summary_coverage_incomplete"),
+            Some(&error),
+            &redis_stats,
+            true,
+        )
+        .await;
+        return;
+    }
+    let cleanup_watermark = if let Some(platform) = plan.platform {
+        match plan.mode {
+            UsageCleanupMode::SoftDelete => store
+                .advance_platform_cleanup_watermark_checked(
+                    platform,
+                    plan.cutoff,
+                    plan.include_summary,
+                )
+                .await
+                .map(Some),
+            UsageCleanupMode::HardDelete => store.platform_cleanup_watermark(platform).await,
+        }
+    } else {
+        match plan.mode {
+            UsageCleanupMode::SoftDelete => store
+                .advance_soft_delete_cleanup_watermark(plan.cutoff)
+                .await
+                .map(Some),
+            UsageCleanupMode::HardDelete => store.soft_delete_cleanup_watermark().await,
+        }
     };
     let cleanup_watermark = match cleanup_watermark {
         Ok(cutoff) => cutoff,
@@ -4202,7 +4439,14 @@ async fn run_usage_cleanup_job(
         }
     };
     if let Some(cutoff) = cleanup_watermark {
-        if let Err(err) = usage_recorder.advance_cleanup_watermark(cutoff).await {
+        let advanced = if let Some(platform) = plan.platform {
+            usage_recorder
+                .advance_platform_cleanup_watermark(platform, cutoff)
+                .await
+        } else {
+            usage_recorder.advance_cleanup_watermark(cutoff).await
+        };
+        if let Err(err) = advanced {
             let error = err.to_string();
             let _ = persist_usage_cleanup_progress(
                 &store,
@@ -4224,28 +4468,28 @@ async fn run_usage_cleanup_job(
             return;
         }
     }
-    if let Some(redis) = observability_redis.as_ref() {
-        if let Err(err) = redis.invalidate_usage_derived_cache().await {
-            let error = err.to_string();
-            let _ = persist_usage_cleanup_progress(
-                &store,
-                &cleanup_state,
-                &job_id,
-                &worker_id,
-                UsageCleanupJobStatus::Failed,
-                &phase,
-                processed_rows,
-                0,
-                batches,
-                job.remaining_rows,
-                Some("redis_usage_cache_invalidation_failed"),
-                Some(&error),
-                &redis_stats,
-                true,
-            )
-            .await;
-            return;
-        }
+    if let Some(redis) = observability_redis.as_ref()
+        && let Err(err) = redis.invalidate_usage_derived_cache().await
+    {
+        let error = err.to_string();
+        let _ = persist_usage_cleanup_progress(
+            &store,
+            &cleanup_state,
+            &job_id,
+            &worker_id,
+            UsageCleanupJobStatus::Failed,
+            &phase,
+            processed_rows,
+            0,
+            batches,
+            job.remaining_rows,
+            Some("redis_usage_cache_invalidation_failed"),
+            Some(&error),
+            &redis_stats,
+            true,
+        )
+        .await;
+        return;
     }
     let mut final_status = UsageCleanupJobStatus::Completed;
     let mut stop_reason = Some("no_more_rows".to_string());
@@ -4311,16 +4555,28 @@ async fn run_usage_cleanup_job(
                 })
                 .filter(|limit| *limit > 0)
                 .unwrap_or(plan.batch_size);
-            let batch_result = match plan.mode {
-                UsageCleanupMode::SoftDelete => {
-                    store
-                        .soft_delete_cleanup_batch_preserving_summary(plan.cutoff, batch_limit)
-                        .await
-                }
-                UsageCleanupMode::HardDelete => {
-                    store
-                        .hard_delete_cleanup_batch_preserving_summary(plan.cutoff, batch_limit)
-                        .await
+            let batch_result = if let Some(platform) = plan.platform {
+                store
+                    .platform_cleanup_batch(
+                        platform,
+                        plan.cutoff,
+                        batch_limit,
+                        plan.mode == UsageCleanupMode::HardDelete,
+                        plan.include_summary,
+                    )
+                    .await
+            } else {
+                match plan.mode {
+                    UsageCleanupMode::SoftDelete => {
+                        store
+                            .soft_delete_cleanup_batch_preserving_summary(plan.cutoff, batch_limit)
+                            .await
+                    }
+                    UsageCleanupMode::HardDelete => {
+                        store
+                            .hard_delete_cleanup_batch_preserving_summary(plan.cutoff, batch_limit)
+                            .await
+                    }
                 }
             };
             let batch_result = match batch_result {
@@ -4414,7 +4670,12 @@ async fn run_usage_cleanup_job(
 
     if plan.include_summary && postgres_complete && final_status == UsageCleanupJobStatus::Completed
     {
-        if let Err(err) = store.reset_usage_rollups_from_active_records().await {
+        let reset = if let Some(platform) = plan.platform {
+            store.reset_usage_rollups_for_platform(platform).await
+        } else {
+            store.reset_usage_rollups_from_active_records().await
+        };
+        if let Err(err) = reset {
             final_status = UsageCleanupJobStatus::Failed;
             stop_reason = Some("postgres_summary_cleanup_failed".to_string());
             last_error = Some(err.to_string());
@@ -4430,7 +4691,11 @@ async fn run_usage_cleanup_job(
             plan.mode,
             UsageCleanupMode::SoftDelete | UsageCleanupMode::HardDelete
         ) {
-            usage_recorder.remove_memory_records_before(plan.cutoff);
+            if let Some(platform) = plan.platform {
+                usage_recorder.remove_platform_memory_records_before(platform, plan.cutoff);
+            } else {
+                usage_recorder.remove_memory_records_before(plan.cutoff);
+            }
         }
         if cancel.load(Ordering::Acquire) && final_status == UsageCleanupJobStatus::Completed {
             final_status = UsageCleanupJobStatus::Cancelled;
@@ -4449,6 +4714,7 @@ async fn run_usage_cleanup_job(
                     redis,
                     &admin_cache_shadow,
                     Some(cancel.as_ref()),
+                    plan.platform,
                 )
                 .await
                 {
@@ -4524,10 +4790,20 @@ async fn run_usage_cleanup_job(
                 } else {
                     cancel.as_ref()
                 };
-                match redis
-                    .clear_usage_record_snapshots_bounded(Some(snapshot_cancel))
-                    .await
-                {
+                let cleared = if let Some(platform) = plan.platform {
+                    redis
+                        .clear_platform_usage_snapshots(
+                            platform,
+                            plan.cutoff,
+                            Some(snapshot_cancel),
+                        )
+                        .await
+                } else {
+                    redis
+                        .clear_usage_record_snapshots_bounded(Some(snapshot_cancel))
+                        .await
+                };
+                match cleared {
                     Ok(stats) => {
                         let cancelled = stats.cancelled;
                         let pass_limit_reached = stats.pass_limit_reached;
@@ -4657,11 +4933,15 @@ async fn invalidate_usage_admin_cache_after_cleanup(
     redis: &RedisStore,
     admin_cache_shadow: &Arc<Mutex<HashMap<String, AdminCacheEntry>>>,
     cancel: Option<&AtomicBool>,
+    platform: Option<Platform>,
 ) -> anyhow::Result<RedisPatternDeleteStats> {
     invalidate_admin_cache_shadow(admin_cache_shadow, "admin_cache:usage:*");
     let mut stats = redis
         .delete_pattern_bounded("admin_cache:usage:*", cancel)
         .await?;
+    if platform.is_some() {
+        return Ok(stats);
+    }
     let usage_summary_stats = redis.clear_usage_summary_aggregates_bounded(cancel).await?;
     merge_redis_delete_stats(&mut stats, usage_summary_stats);
     Ok(stats)
@@ -4775,6 +5055,10 @@ fn extract_model_ids_from_models_response(body: &str) -> Vec<String> {
 #[cfg(test)]
 #[path = "service_tests.rs"]
 pub(super) mod tests;
+
+#[cfg(test)]
+#[path = "account_platform_g5_tests.rs"]
+mod account_platform_g5_tests;
 
 // ============ 路由场景辅助 ============
 
@@ -4892,6 +5176,7 @@ fn accounts_config_with_transport_proxy(config: &Config) -> AccountsConfig {
     accounts
 }
 
+#[cfg(test)]
 fn account_probe_protocol() -> &'static dyn crate::platform::probe_account::AccountProbe {
     crate::platform::adapter(crate::platform::Platform::Claude).account_probe()
 }
@@ -5198,5 +5483,672 @@ mod g4_account_probe_tests {
             protocol.parse_discovered(body),
         );
         assert_eq!(models, vec!["foo"]);
+    }
+}
+
+fn selected_model_platforms(
+    platform: Option<crate::platform::Platform>,
+) -> Vec<crate::platform::Platform> {
+    platform.map_or_else(
+        || crate::platform::Platform::ALL.to_vec(),
+        |platform| vec![platform],
+    )
+}
+
+fn capabilities_list_response(
+    by_platform: std::collections::BTreeMap<crate::platform::Platform, ModelCapabilitiesStatus>,
+) -> ModelCapabilitiesListResponse {
+    if by_platform.len() == 1 {
+        return ModelCapabilitiesListResponse {
+            status: by_platform.values().next().unwrap().clone(),
+            by_platform,
+        };
+    }
+    let mut models = by_platform
+        .values()
+        .flat_map(|status| status.models.clone())
+        .collect::<Vec<_>>();
+    models.sort_by(|a, b| (a.platform, &a.model).cmp(&(b.platform, &b.model)));
+    let errors = by_platform
+        .iter()
+        .filter_map(|(platform, status)| {
+            status
+                .last_error
+                .as_ref()
+                .map(|error| format!("{}: {error}", platform.as_str()))
+        })
+        .collect::<Vec<_>>();
+    let status = ModelCapabilitiesStatus {
+        available: !models.is_empty(),
+        source: "multiple".into(),
+        model_count: models.len(),
+        last_synced_at: None,
+        last_error: (!errors.is_empty()).then(|| errors.join("; ")),
+        models,
+    };
+    ModelCapabilitiesListResponse {
+        status,
+        by_platform,
+    }
+}
+
+fn pricing_list_response(
+    by_platform: std::collections::BTreeMap<crate::platform::Platform, PricingStatus>,
+) -> ModelPricingListResponse {
+    if by_platform.len() == 1 {
+        return ModelPricingListResponse {
+            status: by_platform.values().next().unwrap().clone(),
+            by_platform,
+        };
+    }
+    let mut models = by_platform
+        .values()
+        .flat_map(|status| status.models.clone())
+        .collect::<Vec<_>>();
+    models.sort_by(|a, b| (a.platform, &a.model).cmp(&(b.platform, &b.model)));
+    let errors = by_platform
+        .iter()
+        .filter_map(|(platform, status)| {
+            status
+                .last_error
+                .as_ref()
+                .map(|error| format!("{}: {error}", platform.as_str()))
+        })
+        .collect::<Vec<_>>();
+    let status = PricingStatus {
+        available: !models.is_empty(),
+        source: "multiple".into(),
+        source_url: String::new(),
+        model_count: models.len(),
+        last_synced_at: None,
+        last_error: (!errors.is_empty()).then(|| errors.join("; ")),
+        models,
+    };
+    ModelPricingListResponse {
+        status,
+        by_platform,
+    }
+}
+
+#[cfg(test)]
+mod g5_model_admin_tests {
+    use super::*;
+    use crate::platform::{Platform, adapter};
+    use std::collections::BTreeMap;
+
+    fn manual(platform: Platform, model: &str) -> UpsertManualModelRequest {
+        serde_json::from_value(
+            json!({"platform":platform,"model":model,"maxInputTokens":100,"maxOutputTokens":10}),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn model_list_defaults_all_write_defaults_claude_and_manual_id_is_platform_specific() {
+        assert_eq!(
+            selected_model_platforms(None),
+            vec![Platform::Claude, Platform::Gemini]
+        );
+        assert_eq!(
+            selected_model_platforms(Some(Platform::Gemini)),
+            vec![Platform::Gemini]
+        );
+        let request: UpsertManualModelRequest =
+            serde_json::from_value(json!({"model":"same"})).unwrap();
+        assert_eq!(request.platform, Platform::Claude);
+        let adopt: ModelCatalogAdoptRequest =
+            serde_json::from_value(json!({"models":["same"]})).unwrap();
+        assert_eq!(adopt.platform, Platform::Claude);
+        let item =
+            manual_model_item_from_request(manual(Platform::Gemini, " models/Foo.1-thinking "))
+                .unwrap();
+        assert_eq!(item.platform, Platform::Gemini);
+        assert_eq!(item.model, "foo.1-thinking");
+        assert!(
+            serde_json::from_value::<UpsertManualModelRequest>(
+                json!({"platform":"openai","model":"same"})
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn aggregate_status_preserves_same_name_platforms_and_each_error_source() {
+        let item =
+            |platform| manual_model_item_from_request(manual(platform, "shared-model")).unwrap();
+        let status = |platform, source: &str, error: Option<&str>| ModelCapabilitiesStatus {
+            available: true,
+            source: source.into(),
+            model_count: 1,
+            last_synced_at: Some("fixed-time".into()),
+            last_error: error.map(str::to_string),
+            models: vec![item(platform)],
+        };
+        let combined = capabilities_list_response(BTreeMap::from([
+            (
+                Platform::Claude,
+                status(Platform::Claude, "claude-source", None),
+            ),
+            (
+                Platform::Gemini,
+                status(Platform::Gemini, "gemini-source", Some("fixed failure")),
+            ),
+        ]));
+        assert_eq!(combined.status.models.len(), 2);
+        assert_eq!(combined.status.model_count, 2);
+        assert_eq!(
+            combined.by_platform[&Platform::Gemini]
+                .last_error
+                .as_deref(),
+            Some("fixed failure")
+        );
+        assert_eq!(
+            combined.by_platform[&Platform::Claude].source,
+            "claude-source"
+        );
+        let json = serde_json::to_value(combined).unwrap();
+        assert!(json.get("models").is_some());
+        assert!(json.get("status").is_none());
+        assert_eq!(json["byPlatform"]["gemini"]["source"], "gemini-source");
+        let single = capabilities_list_response(BTreeMap::from([(
+            Platform::Claude,
+            status(Platform::Claude, "old-source", None),
+        )]));
+        assert_eq!(single.status.source, "old-source");
+        assert_eq!(single.status.last_synced_at.as_deref(), Some("fixed-time"));
+        let price = PricingStatus {
+            available: false,
+            source: "gemini-source".into(),
+            source_url: "https://example.invalid/gemini".into(),
+            model_count: 0,
+            last_synced_at: None,
+            last_error: Some("source unavailable".into()),
+            models: vec![],
+        };
+        let prices = pricing_list_response(BTreeMap::from([(Platform::Gemini, price)]));
+        assert_eq!(prices.status.source, "gemini-source");
+        assert_eq!(
+            prices.by_platform[&Platform::Gemini].last_error.as_deref(),
+            Some("source unavailable")
+        );
+    }
+
+    #[test]
+    fn manual_tiers_validate_finite_nonnegative_threshold_and_gemini_zero_write_prices() {
+        let base = json!({"inputCostPerMillion":2.0,"outputCostPerMillion":4.0,"tierThresholdTokens":200000,"inputCostPerMillionAboveThreshold":3.0,"cacheReadInputCostPerMillionAboveThreshold":0.5});
+        let request: ManualModelPricingRequest = serde_json::from_value(base.clone()).unwrap();
+        let price = request.to_pricing_for_platform(Platform::Gemini).unwrap();
+        assert_eq!(price.tier_threshold_tokens, Some(200000));
+        assert_eq!(
+            price.input_cost_per_token_above_threshold,
+            Some(3.0 / 1_000_000.0)
+        );
+        assert_eq!(price.cache_creation_input_token_cost, 0.0);
+        assert_eq!(price.cache_creation_1h_input_token_cost, 0.0);
+        for patch in [
+            json!({"tierThresholdTokens":0}),
+            json!({"tierThresholdTokens":null}),
+            json!({"inputCostPerMillion":-1.0}),
+            json!({"cacheReadInputCostPerMillion":-1.0}),
+            json!({"cacheCreationInputCostPerMillion":1.0}),
+        ] {
+            let mut value = base.clone();
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            let request: ManualModelPricingRequest = serde_json::from_value(value).unwrap();
+            assert!(request.to_pricing_for_platform(Platform::Gemini).is_none());
+        }
+        let request: ManualModelPricingRequest =
+            serde_json::from_value(json!({"inputCostPerMillion":2.0,"outputCostPerMillion":4.0}))
+                .unwrap();
+        let claude = request.to_pricing().unwrap();
+        assert!((claude.cache_creation_input_token_cost - 2.5 / 1_000_000.0).abs() < 1e-15);
+        assert_eq!(claude.cache_creation_1h_input_token_cost, 4.0 / 1_000_000.0);
+        let mut nonfinite = request.clone();
+        nonfinite.output_cost_per_million = f64::INFINITY;
+        assert!(nonfinite.to_pricing().is_none());
+    }
+
+    #[test]
+    fn model_catalog_adoption_sources_filter_each_real_provider_and_platform() {
+        let remote = json!({"shared-model":{"litellm_provider":"anthropic","mode":"chat","input_cost_per_token":1.0,"output_cost_per_token":2.0},"gemini/shared-model":{"litellm_provider":"gemini","mode":"chat","input_cost_per_token":3.0,"output_cost_per_token":4.0}});
+        let mut remote = remote;
+        remote.as_object_mut().unwrap().insert("claude-g5-model".into(),json!({"litellm_provider":"anthropic","mode":"chat","input_cost_per_token":1.0,"output_cost_per_token":2.0}));
+        let claude = adapter(Platform::Claude)
+            .model_rules()
+            .pricing_source()
+            .parse_model_candidates(&remote);
+        assert!(claude.iter().any(|item| item.model == "claude-g5-model"));
+        assert!(claude.iter().all(|item| item.model != "shared-model"));
+        let gemini = adapter(Platform::Gemini)
+            .model_rules()
+            .pricing_source()
+            .parse_model_candidates(&remote);
+        assert_eq!(gemini.len(), 1);
+        assert_eq!(gemini[0].model, "shared-model");
+        assert_eq!(
+            adapter(Platform::Gemini)
+                .model_rules()
+                .pricing_source()
+                .remote_source(),
+            "litellm"
+        );
+        let catalog = ModelCapabilitiesCatalog::new();
+        catalog.upsert_manual_model_for_platform(
+            Platform::Claude,
+            manual_model_item_from_request(manual(Platform::Claude, "shared-model")).unwrap(),
+        );
+        catalog.upsert_manual_model_for_platform(
+            Platform::Gemini,
+            manual_model_item_from_request(manual(Platform::Gemini, "shared-model")).unwrap(),
+        );
+        catalog.delete_manual_model_for_platform(Platform::Gemini, "shared-model");
+        assert!(
+            catalog
+                .status_for_platform(Platform::Gemini)
+                .models
+                .iter()
+                .all(|item| item.model != "shared-model")
+        );
+        assert!(
+            catalog
+                .status_for_platform(Platform::Claude)
+                .models
+                .iter()
+                .any(|item| item.model == "shared-model")
+        );
+    }
+}
+
+#[cfg(test)]
+mod g5_model_admin_pg_tests {
+    use super::*;
+    use crate::platform::Platform;
+
+    #[derive(Debug)]
+    struct MockSource {
+        url: &'static str,
+        platform: Platform,
+    }
+    impl crate::platform::pricing::PricingSource for MockSource {
+        fn source_url(&self) -> &'static str {
+            self.url
+        }
+        fn remote_source(&self) -> &'static str {
+            "litellm"
+        }
+        fn fallback_source(&self) -> &'static str {
+            "built-in"
+        }
+        fn manual_source(&self) -> &'static str {
+            "manual"
+        }
+        fn fallback_prices(&self) -> HashMap<String, crate::billing::pricing::ModelPricing> {
+            HashMap::new()
+        }
+        fn model_candidates(&self, model: &str) -> Vec<String> {
+            vec![model.into()]
+        }
+        fn sync_candidates(&self, models: Vec<String>) -> BTreeSet<String> {
+            models.into_iter().collect()
+        }
+        fn canonical_model(&self, model: &str) -> String {
+            model.to_string()
+        }
+        fn parse_prices(
+            &self,
+            value: &Value,
+            candidates: &BTreeSet<String>,
+        ) -> anyhow::Result<HashMap<String, crate::billing::pricing::ModelPricing>> {
+            crate::platform::adapter(self.platform)
+                .model_rules()
+                .pricing_source()
+                .parse_prices(value, candidates)
+        }
+        fn parse_model_candidates(
+            &self,
+            value: &Value,
+        ) -> Vec<crate::billing::catalog::RemoteModelCandidate> {
+            crate::platform::adapter(self.platform)
+                .model_rules()
+                .pricing_source()
+                .parse_model_candidates(value)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn g5_real_service_platform_model_writes_adoption_and_serial_sync_are_isolated() {
+        let Some(pg_url) = crate::storage::integration_test_url("CLAUDE_POOL_TEST_POSTGRES_URL")
+        else {
+            return;
+        };
+        let Some(redis_url) = crate::storage::integration_test_url("CLAUDE_POOL_TEST_REDIS_URL")
+        else {
+            return;
+        };
+        let mut config = Config::default();
+        config.postgres.url = Some(pg_url);
+        config.postgres.max_connections = 3;
+        config.redis.url = Some(redis_url);
+        config.redis.key_prefix = format!("claude_pool:test:g5_models:{}", uuid::Uuid::new_v4());
+        let postgres = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        let redis = Arc::new(
+            crate::storage::redis::RedisStore::connect(&config)
+                .await
+                .unwrap(),
+        );
+        let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+        let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let peak = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let payload = json!({"shared-model":{"litellm_provider":"gemini","mode":"chat","input_cost_per_token":0.000003,"output_cost_per_token":0.000004,"max_input_tokens":100,"max_output_tokens":10},"adopt-model":{"litellm_provider":"gemini","mode":"chat","input_cost_per_token":0.000005,"output_cost_per_token":0.000006,"max_input_tokens":100,"max_output_tokens":10}});
+        let app = axum::Router::new().route(
+            "/{platform}",
+            axum::routing::get({
+                let calls = calls.clone();
+                let active = active.clone();
+                let peak = peak.clone();
+                move |axum::extract::Path(platform): axum::extract::Path<String>| {
+                    let calls = calls.clone();
+                    let active = active.clone();
+                    let peak = peak.clone();
+                    let payload = payload.clone();
+                    async move {
+                        calls.lock().push(platform.clone());
+                        let now = active.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                        peak.fetch_max(now, std::sync::atomic::Ordering::SeqCst);
+                        tokio::task::yield_now().await;
+                        active.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                        if platform == "claude" {
+                            (
+                                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                                axum::Json(json!({"fixed":"unavailable"})),
+                            )
+                        } else {
+                            (axum::http::StatusCode::OK, axum::Json(payload))
+                        }
+                    }
+                }
+            }),
+        );
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        struct Abort(tokio::task::JoinHandle<()>);
+        impl Drop for Abort {
+            fn drop(&mut self) {
+                self.0.abort();
+            }
+        }
+        let _server = Abort(server);
+        let catalog = Arc::new(PricingCatalog::with_source(Box::leak(Box::new(
+            MockSource {
+                url: Box::leak(format!("http://{addr}/claude").into_boxed_str()),
+                platform: Platform::Claude,
+            },
+        ))));
+        catalog.register_source_for_platform(
+            Platform::Gemini,
+            Box::leak(Box::new(MockSource {
+                url: Box::leak(format!("http://{addr}/gemini").into_boxed_str()),
+                platform: Platform::Gemini,
+            })),
+        );
+        let service = AdminService::new(AdminServiceDependencies {
+            runtime: crate::config::runtime::RuntimeConfigStore::new(config, None),
+            usage_recorder: Arc::new(UsageRecorder::new(10)),
+            pricing_catalog: catalog,
+            model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
+            postgres_store: postgres.clone(),
+            observability_redis_store: None,
+            request_api_key_store: Arc::new(RequestApiKeyStore::new(["g5-request-key"])),
+            request_admission: Arc::new(RequestAdmissionController::new(
+                RequestAdmissionConfig::disabled(),
+            )),
+            account_manager: Arc::new(DispatchManager::new(postgres.clone(), redis)),
+        });
+        let result: anyhow::Result<()> = async {
+            for platform in [Platform::Claude, Platform::Gemini] {
+                let req: UpsertManualModelRequest = serde_json::from_value(json!({
+                    "platform": platform,
+                    "model": "shared-model",
+                    "pricing": {
+                        "inputCostPerMillion": 2.0,
+                        "outputCostPerMillion": 4.0,
+                        "tierThresholdTokens": 200000,
+                        "inputCostPerMillionAboveThreshold": 3.0
+                    }
+                }))?;
+                service.upsert_manual_model(req).await?;
+            }
+            service
+                .set_model_listed_for_platform(
+                    Platform::Gemini,
+                    "models/shared-model".into(),
+                    false,
+                )
+                .await?;
+            assert!(
+                !service
+                    .get_model_capabilities_for_platform(Platform::Gemini)
+                    .models
+                    .iter()
+                    .find(|item| item.model == "shared-model")
+                    .unwrap()
+                    .listed
+            );
+            assert!(
+                service
+                    .get_model_capabilities_for_platform(Platform::Claude)
+                    .models
+                    .iter()
+                    .find(|item| item.model == "shared-model")
+                    .unwrap()
+                    .listed
+            );
+            let price = service
+                .get_model_pricing_for_platform(Platform::Gemini)
+                .models
+                .into_iter()
+                .find(|item| item.model == "shared-model")
+                .unwrap()
+                .pricing;
+            assert_eq!(price.cache_creation_input_token_cost, 0.0);
+            assert_eq!(price.tier_threshold_tokens, Some(200000));
+            service
+                .delete_manual_model_for_platform(Platform::Gemini, "shared-model".into())
+                .await?;
+            assert!(
+                service
+                    .get_model_capabilities_for_platform(Platform::Gemini)
+                    .models
+                    .iter()
+                    .all(|item| item.model != "shared-model")
+            );
+            assert!(
+                service
+                    .get_model_capabilities_for_platform(Platform::Claude)
+                    .models
+                    .iter()
+                    .any(|item| item.model == "shared-model")
+            );
+            let discovered = service
+                .discover_model_catalog_for_platform(Platform::Gemini)
+                .await?;
+            assert!(
+                discovered
+                    .candidates
+                    .iter()
+                    .all(|item| item.platform == Platform::Gemini)
+            );
+            service
+                .adopt_model_catalog(serde_json::from_value(
+                    json!({"platform": "gemini", "models": ["models/adopt-model"], "listed": true}),
+                )?)
+                .await?;
+            assert!(
+                service
+                    .get_model_capabilities_for_platform(Platform::Gemini)
+                    .models
+                    .iter()
+                    .any(|item| item.model == "adopt-model")
+            );
+            assert!(
+                service
+                    .get_model_capabilities_for_platform(Platform::Claude)
+                    .models
+                    .iter()
+                    .all(|item| item.model != "adopt-model")
+            );
+            calls.lock().clear();
+            let single = service
+                .sync_model_pricing_selected(Some(Platform::Gemini))
+                .await;
+            assert_eq!(*calls.lock(), vec!["gemini"]);
+            assert_eq!(single.by_platform.len(), 1);
+            calls.lock().clear();
+            let synced = service.sync_model_pricing_selected(None).await;
+            assert_eq!(*calls.lock(), vec!["claude", "gemini"]);
+            assert_eq!(peak.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert!(synced.by_platform[&Platform::Claude].last_error.is_some());
+            assert!(synced.by_platform[&Platform::Gemini].last_error.is_none());
+            let stored = postgres
+                .load_pricing_status_for_platform(Platform::Gemini)
+                .await?
+                .unwrap();
+            assert!(
+                stored
+                    .models
+                    .iter()
+                    .all(|item| item.platform == Platform::Gemini)
+            );
+            assert!(stored.models.iter().any(|item| item.model == "adopt-model"));
+            Ok(())
+        }
+        .await;
+        drop(service);
+        postgres.drop_test_schema().await.unwrap();
+        result.unwrap();
+    }
+}
+
+impl AdminService {
+    pub fn get_platform_usage_statistics(
+        &self,
+        platform: Platform,
+        query: crate::usage::UsageStatisticsQuery,
+    ) -> Result<Value, AdminServiceError> {
+        self.usage_recorder
+            .platform_statistics(platform, query)
+            .map_err(|error| {
+                if error
+                    .to_string()
+                    .contains("platform_statistics_history_incomplete")
+                {
+                    AdminServiceError::Conflict(error.to_string())
+                } else {
+                    AdminServiceError::InternalError(error.to_string())
+                }
+            })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The existing overview query parameters are forwarded unchanged with explicit platform and response part"
+    )]
+    pub fn get_platform_usage_overview(
+        &self,
+        platform: Platform,
+        timezone: Option<String>,
+        range: Option<String>,
+        from: Option<String>,
+        to: Option<String>,
+        granularity: Option<String>,
+        top_n: Option<usize>,
+        part: &str,
+    ) -> Result<Value, AdminServiceError> {
+        let spec = self.resolve_usage_overview_spec(
+            timezone.as_deref(),
+            range.as_deref(),
+            from.as_deref(),
+            to.as_deref(),
+            granularity.as_deref(),
+            top_n,
+        )?;
+        let overview = self.get_platform_usage_statistics(
+            platform,
+            crate::usage::UsageStatisticsQuery::Overview { spec },
+        )?;
+        let mut result = serde_json::json!({"generatedAt":overview["generatedAt"],"timezone":overview["timezone"],"range":overview["range"],"platform":overview["platform"],"coverage":overview["coverage"]});
+        let keys: &[&str] = match part {
+            "summary" => &["totals", "external"],
+            "series" => &["series", "seriesGroups"],
+            _ => &[
+                "topModels",
+                "topAccounts",
+                "topKeys",
+                "topPaths",
+                "topErrors",
+            ],
+        };
+        for key in keys {
+            result[*key] = overview[*key].clone();
+        }
+        if part == "rankings" {
+            result["totalRequests"] = overview["totals"]["all"]["requests"].clone();
+            result["totalErrors"] = overview["totals"]["all"]["errorRequests"].clone();
+        }
+        Ok(result)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The existing latency query parameters retain their public mapping while selecting a platform"
+    )]
+    pub fn get_platform_usage_latency(
+        &self,
+        platform: Platform,
+        timezone: Option<String>,
+        range: Option<String>,
+        from: Option<String>,
+        to: Option<String>,
+        account_id: Option<u64>,
+        account: bool,
+    ) -> Result<Value, AdminServiceError> {
+        let spec = self.resolve_usage_overview_spec(
+            timezone.as_deref(),
+            range.as_deref(),
+            from.as_deref(),
+            to.as_deref(),
+            None,
+            None,
+        )?;
+        if spec.to - spec.from > ChronoDuration::days(USAGE_OVERVIEW_HOURLY_MAX_DAYS) {
+            return Err(AdminServiceError::InvalidRequest(format!(
+                "延迟分位时间范围不能超过 {USAGE_OVERVIEW_HOURLY_MAX_DAYS} 天"
+            )));
+        }
+        self.get_platform_usage_statistics(
+            platform,
+            if account {
+                crate::usage::UsageStatisticsQuery::AccountLatency { spec, account_id }
+            } else {
+                crate::usage::UsageStatisticsQuery::RouteLatency { spec }
+            },
+        )
+    }
+
+    pub fn platform_usage_high_cache_threshold(&self) -> i32 {
+        self.runtime.config().high_cache_threshold
+    }
+    pub fn platform_usage_risk_costs(&self) -> crate::usage::UsageAccountRiskCostConfig {
+        let config = self.runtime.config();
+        crate::usage::UsageAccountRiskCostConfig {
+            cost_floor_enabled: config.accounts.usage_projection_cost_floor_enabled,
+            cost_floor_margin_percent: config.accounts.usage_projection_cost_floor_margin_percent,
+        }
     }
 }

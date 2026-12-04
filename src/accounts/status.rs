@@ -78,6 +78,9 @@ pub struct AccountsStatusResponse {
     pub accounts: Vec<AccountStatus>,
     #[serde(default)]
     pub summary: AccountsSummary,
+    #[serde(default)]
+    pub by_platform:
+        std::collections::BTreeMap<crate::common::contracts::platform::Platform, AccountsSummary>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

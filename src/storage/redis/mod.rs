@@ -74,6 +74,8 @@ pub struct RedisStore {
     usage_summary_write_gate: Arc<Semaphore>,
     key_prefix: String,
     usage_cleanup_watermark_micros: Arc<AtomicI64>,
+    platform_cleanup_watermarks:
+        Arc<parking_lot::Mutex<HashMap<crate::common::contracts::platform::Platform, i64>>>,
     #[cfg(test)]
     account_hot_path_round_trips: Arc<AtomicU64>,
     #[cfg(test)]
@@ -154,6 +156,7 @@ impl RedisStore {
             usage_summary_write_gate: Arc::new(Semaphore::new(usage_summary_write_permits)),
             key_prefix: config.key_prefix.trim_end_matches(':').to_string(),
             usage_cleanup_watermark_micros: Arc::new(AtomicI64::new(0)),
+            platform_cleanup_watermarks: Arc::new(parking_lot::Mutex::new(HashMap::new())),
             #[cfg(test)]
             account_hot_path_round_trips: Arc::new(AtomicU64::new(0)),
             #[cfg(test)]
@@ -589,7 +592,7 @@ mod tests {
                 .find("if not call_succeeded('SETEX'")
                 .expect("snapshot commit");
             let aggregate = script
-                .find("local command_count = tonumber(ARGV[14])")
+                .find("local command_count = tonumber(ARGV[15])")
                 .expect("aggregate command loop");
             let seen = script
                 .find("if not call_succeeded('SET', {KEYS[3], '1', 'EX', seen_ttl})")
@@ -961,8 +964,130 @@ mod tests {
                 .unwrap()
         );
     }
+
+    #[tokio::test]
+    async fn g5_redis_records_platform_filters_before_paging_and_reuses_snapshot_safely() {
+        use crate::platform::Platform;
+        use crate::usage::{UsageRecord, UsageRecordQuery};
+        let Some(config) = test_config() else {
+            eprintln!("跳过 Redis 集成测试：未设置 CLAUDE_POOL_TEST_REDIS_URL");
+            return;
+        };
+        let store = RedisStore::connect(&config).await.unwrap();
+        let now = Utc::now();
+        for (index, platform) in [
+            Platform::Claude,
+            Platform::Gemini,
+            Platform::Claude,
+            Platform::Gemini,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut value = serde_json::json!({
+                "platform":platform,"id":format!("g5-{index}"),"createdAt":(now + chrono::Duration::seconds(index as i64)).to_rfc3339(),
+                "endpoint":"/dfcache/v1/v1beta/models/same-model:generateContent","stream":false,"model":"same-model","requestApiKeyId":"same-key",
+                "status":"success","usageSource":"upstream_metadata","totalInputTokens":10,"compatInputTokens":10,"billableInputTokens":10,"outputTokens":2,"cacheReadInputTokens":0,
+                "cacheCreationInputTokens":0,"cacheCreation5mInputTokens":0,"cacheCreation1hInputTokens":0,"durationMs":30,"simulated":false,"externalAttempts":[]
+            });
+            if index == 0 {
+                value.as_object_mut().unwrap().remove("platform");
+            }
+            let record: UsageRecord = serde_json::from_value(value).unwrap();
+            assert!(store.record_usage_summary(&record).await.unwrap());
+            if index == 0 {
+                let mut old = serde_json::to_value(&record).unwrap();
+                old.as_object_mut().unwrap().remove("platform");
+                let mut manager = store.manager.clone();
+                let _: () = manager
+                    .set(
+                        store.key(usage_record_key(&usage_dimension_hash("g5-0"))),
+                        old.to_string(),
+                    )
+                    .await
+                    .unwrap();
+            }
+        }
+        let query = |platform| UsageRecordQuery {
+            platform,
+            model: Some("same-model".into()),
+            request_api_key_id: Some("same-key".into()),
+            route: Some("/dfcache/v1".into()),
+            ..Default::default()
+        };
+        for platform in [Platform::Gemini, Platform::Claude, Platform::Gemini] {
+            let ids = if platform == Platform::Gemini {
+                ["g5-3", "g5-1"]
+            } else {
+                ["g5-2", "g5-0"]
+            };
+            for page in 1..=2 {
+                let result = store
+                    .usage_records_page(query(Some(platform)), page, 1)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(result.records[0].id, ids[page - 1]);
+                assert_eq!(result.has_next, page == 1);
+                assert_eq!(result.records[0].platform, platform);
+            }
+        }
+        let all = store
+            .usage_records_page(query(None), 1, 10)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(all.records.len(), 4);
+        let result = store
+            .usage_records_page(
+                UsageRecordQuery {
+                    request_id: Some("g5-0".into()),
+                    platform: Some(Platform::Gemini),
+                    ..Default::default()
+                },
+                1,
+                1,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.records.is_empty());
+        let result = store
+            .usage_records_page(
+                UsageRecordQuery {
+                    request_id: Some("g5-0".into()),
+                    platform: Some(Platform::Claude),
+                    ..Default::default()
+                },
+                1,
+                1,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.records[0].id, "g5-0");
+        let result = store
+            .usage_records_page(
+                UsageRecordQuery {
+                    route: Some("/dfcache".into()),
+                    ..query(Some(Platform::Gemini))
+                },
+                1,
+                10,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(result.records.is_empty());
+        let cleanup = store.delete_pattern_bounded("*", None).await.unwrap();
+        assert!(!cleanup.cancelled);
+        assert_eq!(redis_matching_key_count(&store, "*").await, 0);
+    }
 }
 
 #[cfg(test)]
 #[path = "capacity_platform_g2_tests.rs"]
 mod capacity_platform_g2_tests;
+
+#[cfg(test)]
+mod usage_cleanup_platform_tests;

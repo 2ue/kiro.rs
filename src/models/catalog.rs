@@ -256,6 +256,7 @@ impl ModelCapabilitiesCatalog {
         ModelCapabilitiesSnapshot::for_platform(platform).status()
     }
 
+    #[cfg(test)]
     pub fn upsert_manual_model(&self, item: ModelCapabilityItem) -> ModelCapabilitiesStatus {
         self.upsert_manual_model_for_platform(Platform::Claude, item)
     }
@@ -269,10 +270,6 @@ impl ModelCapabilitiesCatalog {
             return self.status_for_platform(platform);
         }
         self.upsert_item_for_platform(platform, item, MANUAL_SOURCE)
-    }
-
-    pub fn upsert_catalog_item(&self, item: ModelCapabilityItem) -> ModelCapabilitiesStatus {
-        self.upsert_catalog_item_for_platform(Platform::Claude, item)
     }
 
     pub fn upsert_catalog_item_for_platform(
@@ -305,10 +302,6 @@ impl ModelCapabilitiesCatalog {
             .or_insert_with(|| ModelCapabilitiesSnapshot::for_platform(platform));
         inner.models.insert(item.model.clone(), item);
         inner.status()
-    }
-
-    pub fn delete_manual_model(&self, model: &str) -> ModelCapabilitiesStatus {
-        self.delete_manual_model_for_platform(Platform::Claude, model)
     }
 
     pub fn delete_manual_model_for_platform(

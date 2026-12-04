@@ -542,6 +542,7 @@ pub(super) fn account_billing_from_capture(
     billing.body_usage_projection_applied =
         capture.body_usage_projection_applied || capture.projected;
     billing.upstream_response_model = capture.upstream_response_model;
+    billing.raw_upstream_usage = capture.raw_upstream_usage;
     Some(billing)
 }
 
@@ -595,6 +596,7 @@ pub(super) fn account_billing_from_stream_estimate(
     billing.usage_candidate_path = Some("$stream.estimated".to_string());
     billing.body_usage_projection_applied = estimated.projected;
     billing.upstream_response_model = capture.upstream_response_model;
+    billing.raw_upstream_usage = capture.raw_upstream_usage;
     Some(billing)
 }
 
@@ -901,6 +903,9 @@ impl DispatchManager {
             credential_label: None,
             status,
             usage_source,
+            raw_upstream_usage: billing
+                .as_ref()
+                .and_then(|billing| billing.raw_upstream_usage.clone()),
             raw_usage: billing
                 .as_ref()
                 .filter(|_| status == UsageRecordStatus::Success)

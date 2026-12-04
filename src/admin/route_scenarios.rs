@@ -138,6 +138,7 @@ pub struct RouteScenarioOptions {
 #[serde(rename_all = "camelCase")]
 pub struct RouteScenarioAccountOption {
     pub id: u64,
+    pub platform: Platform,
     pub label: String,
     #[serde(flatten)]
     pub current: RoutePolicy,
@@ -162,6 +163,8 @@ pub struct RouteScenarioItemKey {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RouteScenarioChange {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<Platform>,
     #[serde(flatten)]
     pub key: RouteScenarioItemKey,
     pub label: String,
@@ -181,6 +184,9 @@ pub struct RouteScenarioPreview {
     /// Routes no local / external account would accept under the scenario.
     pub uncovered_external_routes: Vec<String>,
     pub uncovered_external_routes_by_platform: BTreeMap<Platform, Vec<String>>,
+    pub available_external_accounts_by_platform:
+        BTreeMap<Platform, Vec<RouteScenarioAccountOption>>,
+    pub availability_definition: &'static str,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -393,6 +399,31 @@ fn uncovered_routes_by_platform(
         .collect()
 }
 
+fn available_accounts_by_platform(
+    items: &[PlannedItem],
+    available: &BTreeMap<u64, Platform>,
+) -> BTreeMap<Platform, Vec<RouteScenarioAccountOption>> {
+    Platform::ALL
+        .into_iter()
+        .map(|platform| {
+            let accounts = items
+                .iter()
+                .filter(|item| {
+                    item.key.kind == RouteScenarioItemKind::ExternalAccount
+                        && available.get(&item.key.id) == Some(&platform)
+                })
+                .map(|item| RouteScenarioAccountOption {
+                    id: item.key.id,
+                    platform,
+                    label: item.label.clone(),
+                    current: item.after.clone(),
+                })
+                .collect();
+            (platform, accounts)
+        })
+        .collect()
+}
+
 impl AdminService {
     fn route_state(&self) -> Result<RouteState, AdminServiceError> {
         let config = self.route_scenario_runtime_config();
@@ -430,7 +461,12 @@ impl AdminService {
         let accounts = |accounts: BTreeMap<u64, (String, RoutePolicy)>| {
             accounts
                 .into_iter()
-                .map(|(id, (label, current))| RouteScenarioAccountOption { id, label, current })
+                .map(|(id, (label, current))| RouteScenarioAccountOption {
+                    id,
+                    platform: state.account_platforms[&id],
+                    label,
+                    current,
+                })
                 .collect()
         };
         Ok(RouteScenarioOptions {
@@ -600,6 +636,8 @@ impl AdminService {
         .cloned()
         .unwrap_or_default();
 
+        let available_external_accounts_by_platform =
+            available_accounts_by_platform(&items, &state.available_account_platforms);
         let mut changes = Vec::new();
         let mut unchanged = 0;
         for item in items {
@@ -607,6 +645,7 @@ impl AdminService {
                 unchanged += 1;
             } else {
                 changes.push(RouteScenarioChange {
+                    platform: state.account_platforms.get(&item.key.id).copied(),
                     key: item.key,
                     label: item.label,
                     before: item
@@ -629,6 +668,8 @@ impl AdminService {
             unknown_routes: unknown_routes.into_iter().collect(),
             uncovered_external_routes,
             uncovered_external_routes_by_platform,
+            available_external_accounts_by_platform,
+            availability_definition: "enabled_and_not_auto_disabled; temporary_cooldown_and_capacity_not_evaluated",
         })
     }
 

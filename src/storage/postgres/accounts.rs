@@ -562,7 +562,13 @@ impl PostgresStore {
         supported_models: Vec<String>,
         mask_secrets: bool,
     ) -> anyhow::Result<Option<Account>> {
-        let supported_models = normalize_supported_models(supported_models);
+        let Some(account) = self.get_account(id, false).await? else {
+            return Ok(None);
+        };
+        let supported_models = crate::models::support::normalize_supported_models_for_platform(
+            account.platform,
+            supported_models,
+        );
         let supported_models_value = serde_json::to_value(&supported_models)?;
         let row = sqlx::query(
             r#"

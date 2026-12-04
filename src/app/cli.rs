@@ -58,6 +58,22 @@ pub(crate) async fn handle_maintenance_command(
                 .await?;
             println!("usage route dimension backfill completed: records={scanned}");
         }
+        MaintenanceCommand::UsagePlatformRollups {
+            claude_baseline_proof,
+        } => {
+            store.migrate_with_options(false).await?;
+            let usage = PostgresUsageStore::new(std::sync::Arc::new(store));
+            if let Some(proof) = claude_baseline_proof {
+                usage
+                    .initialize_platform_rollups_from_claude_baseline(&proof)
+                    .await?;
+            } else {
+                usage
+                    .initialize_platform_rollups_from_retained_history()
+                    .await?;
+            }
+            println!("usage platform rollups initialization completed");
+        }
         MaintenanceCommand::UsageDemoSeed { days, seed, reset } => {
             let report = seed_usage_demo(&store, days, seed, reset).await?;
             println!(

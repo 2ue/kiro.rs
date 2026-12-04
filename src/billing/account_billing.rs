@@ -26,6 +26,8 @@ pub struct AccountBilling {
     /// 上游实际返回的模型，只用于写用量记录顶层的 `upstreamResponseModel`，不随计费明细保存。
     #[serde(skip)]
     pub upstream_response_model: Option<String>,
+    #[serde(skip)]
+    pub raw_upstream_usage: Option<serde_json::Value>,
     #[serde(default)]
     pub raw_usage_source: crate::common::contracts::upstream_usage::RawUsageSource,
     pub raw_usage: AccountUsageSnapshot,
@@ -120,6 +122,7 @@ impl From<AccountBillingWire> for AccountBilling {
         Self {
             request_input_tokens: value.request_input_tokens,
             upstream_response_model: value.upstream_response_model,
+            raw_upstream_usage: None,
             raw_usage_source: value.raw_usage_source,
             raw_usage: value.raw_usage,
             raw_cost_usage: value.raw_cost_usage.unwrap_or(value.raw_usage),
@@ -226,6 +229,7 @@ pub fn account_billing_for_platform(
     AccountBilling {
         request_input_tokens: request_input_tokens.map(|tokens| tokens.max(0)),
         upstream_response_model: None,
+        raw_upstream_usage: None,
         raw_usage_source,
         raw_usage: external_usage_snapshot(raw_usage),
         raw_cost_usage: external_usage_snapshot(raw_cost_usage),

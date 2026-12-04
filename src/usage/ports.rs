@@ -25,11 +25,27 @@ pub type UsageDashboardAccountBillingData =
 pub(crate) fn ignore_usage_record(_: &UsageRecord) {}
 
 pub trait UsagePersistence: Send + Sync {
+    fn platform_statistics<'a>(
+        &'a self,
+        _platform: crate::common::contracts::platform::Platform,
+        _query: UsageStatisticsQuery,
+    ) -> UsageFuture<'a, anyhow::Result<Value>> {
+        Box::pin(async {
+            anyhow::bail!("platform statistics is unsupported by this persistence authority")
+        })
+    }
+
     fn record_batch<'a>(&'a self, records: Vec<UsageRecord>)
     -> UsageFuture<'a, anyhow::Result<()>>;
     fn soft_delete_cleanup_watermark<'a>(
         &'a self,
     ) -> UsageFuture<'a, anyhow::Result<Option<DateTime<Utc>>>>;
+    fn platform_cleanup_watermark<'a>(
+        &'a self,
+        _platform: crate::common::contracts::platform::Platform,
+    ) -> UsageFuture<'a, anyhow::Result<Option<DateTime<Utc>>>> {
+        Box::pin(async { Ok(None) })
+    }
     fn query<'a>(
         &'a self,
         query: UsageRecordQuery,
@@ -101,6 +117,20 @@ pub trait UsageObservability: Send + Sync {
         &'a self,
         cutoff: DateTime<Utc>,
     ) -> UsageFuture<'a, anyhow::Result<i64>>;
+    fn note_platform_cleanup_watermark(
+        &self,
+        _platform: crate::common::contracts::platform::Platform,
+        cutoff: DateTime<Utc>,
+    ) -> i64 {
+        cutoff.timestamp_micros().max(0)
+    }
+    fn advance_platform_cleanup_watermark<'a>(
+        &'a self,
+        _platform: crate::common::contracts::platform::Platform,
+        _cutoff: DateTime<Utc>,
+    ) -> UsageFuture<'a, anyhow::Result<i64>> {
+        Box::pin(async { anyhow::bail!("platform cleanup watermark is unsupported") })
+    }
     fn record_usage_summary<'a>(
         &'a self,
         record: &'a UsageRecord,

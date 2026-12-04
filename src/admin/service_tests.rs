@@ -12,6 +12,7 @@ use std::sync::Arc;
 
 fn cleanup_request() -> UsageCleanupRequest {
     UsageCleanupRequest {
+        platform: None,
         mode: UsageCleanupMode::SoftDelete,
         include_summary: false,
         older_than_days: None,
@@ -503,6 +504,7 @@ async fn usage_cleanup_lease_renewal_recovers_from_transient_row_lock_for_three_
         let worker_id = format!("heartbeat-worker-{round}");
         usage_store
             .create_cleanup_job(NewUsageCleanupJob {
+                platform: None,
                 job_id: &job_id,
                 mode: "soft_delete",
                 include_summary: false,
@@ -1577,5 +1579,31 @@ fn account_discovery_request_preserves_explicit_platform() {
             serde_json::json!({"platform":"unsupported"})
         )
         .is_err()
+    );
+}
+
+#[test]
+fn cleanup_request_scope_is_strict_and_survives_normalization() {
+    use crate::common::contracts::platform::Platform;
+    let legacy: UsageCleanupRequest = serde_json::from_value(serde_json::json!({})).unwrap();
+    assert_eq!(
+        normalize_usage_cleanup_request(legacy).unwrap().platform,
+        None
+    );
+    for platform in Platform::ALL {
+        let request: UsageCleanupRequest =
+            serde_json::from_value(serde_json::json!({"platform": platform})).unwrap();
+        assert_eq!(
+            normalize_usage_cleanup_request(request).unwrap().platform,
+            Some(platform)
+        );
+    }
+    assert!(
+        serde_json::from_value::<UsageCleanupRequest>(serde_json::json!({"platform": "unknown"}))
+            .is_err()
+    );
+    assert!(
+        serde_json::from_value::<UsageCleanupRequest>(serde_json::json!({"platform": "Gemini"}))
+            .is_err()
     );
 }

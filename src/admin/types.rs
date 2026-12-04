@@ -78,6 +78,8 @@ pub enum UsageCleanupJobStatus {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageCleanupRequest {
+    #[serde(default)]
+    pub platform: Option<crate::common::contracts::platform::Platform>,
     /// 清理模式；默认 soft_delete。
     #[serde(default)]
     pub mode: UsageCleanupMode,
@@ -115,6 +117,8 @@ pub struct UsageCleanupResumeRequest {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageCleanupPreviewResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<crate::common::contracts::platform::Platform>,
     pub mode: UsageCleanupMode,
     pub include_summary: bool,
     pub cutoff_at: String,
@@ -128,6 +132,8 @@ pub struct UsageCleanupPreviewResponse {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageCleanupStatusResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<crate::common::contracts::platform::Platform>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub job_id: Option<String>,
     pub status: UsageCleanupJobStatus,
@@ -184,10 +190,19 @@ pub struct CopyAccountRequest {
     pub enabled: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CopyAccountResponse {
+    #[serde(flatten)]
+    pub account: crate::accounts::Account,
+    pub reset_fields: Vec<String>,
+}
+
 /// 从公信力来源拉到的模型候选：目录里已有的标出来，让用户勾选新增项。
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCatalogCandidate {
+    pub platform: crate::platform::Platform,
     pub model: String,
     pub display_name: String,
     pub max_input_tokens: Option<i32>,
@@ -203,6 +218,7 @@ pub struct ModelCatalogCandidate {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCatalogDiscoverResponse {
+    pub platform: crate::platform::Platform,
     pub source: String,
     pub source_url: String,
     pub fetched_at: String,
@@ -213,6 +229,8 @@ pub struct ModelCatalogDiscoverResponse {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCatalogAdoptRequest {
+    #[serde(default)]
+    pub platform: crate::platform::Platform,
     pub models: Vec<String>,
     /// 加入后是否对外列出；默认 true。
     #[serde(default = "default_true")]
@@ -222,6 +240,7 @@ pub struct ModelCatalogAdoptRequest {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCatalogAdoptResponse {
+    pub platform: crate::platform::Platform,
     pub added: Vec<String>,
     pub skipped: Vec<String>,
     pub status: crate::models::catalog::ModelCapabilitiesStatus,
@@ -529,10 +548,52 @@ pub struct ManualModelPricingRequest {
     pub cache_creation_1h_input_cost_per_million: Option<f64>,
     #[serde(default)]
     pub cache_read_input_cost_per_million: Option<f64>,
+    #[serde(default)]
+    pub tier_threshold_tokens: Option<i32>,
+    #[serde(default)]
+    pub input_cost_per_million_above_threshold: Option<f64>,
+    #[serde(default)]
+    pub output_cost_per_million_above_threshold: Option<f64>,
+    #[serde(default)]
+    pub cache_read_input_cost_per_million_above_threshold: Option<f64>,
 }
 
 impl ManualModelPricingRequest {
+    #[cfg(test)]
     pub fn to_pricing(&self) -> Option<ModelPricing> {
+        self.to_pricing_for_platform(crate::platform::Platform::Claude)
+    }
+
+    pub fn to_pricing_for_platform(
+        &self,
+        platform: crate::platform::Platform,
+    ) -> Option<ModelPricing> {
+        let optional = [
+            self.cache_creation_input_cost_per_million,
+            self.cache_creation_1h_input_cost_per_million,
+            self.cache_read_input_cost_per_million,
+            self.input_cost_per_million_above_threshold,
+            self.output_cost_per_million_above_threshold,
+            self.cache_read_input_cost_per_million_above_threshold,
+        ];
+        if optional
+            .into_iter()
+            .flatten()
+            .any(|value| !value.is_finite() || value < 0.0)
+        {
+            return None;
+        }
+        if platform == crate::platform::Platform::Gemini
+            && [
+                self.cache_creation_input_cost_per_million,
+                self.cache_creation_1h_input_cost_per_million,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|value| value != 0.0)
+        {
+            return None;
+        }
         let input = cost_per_token(self.input_cost_per_million)?;
         let output = cost_per_token(self.output_cost_per_million)?;
         let cache_creation = self
@@ -547,26 +608,34 @@ impl ManualModelPricingRequest {
             .cache_creation_1h_input_cost_per_million
             .and_then(cost_per_token)
             .unwrap_or(0.0);
-        Some(
-            ModelPricing {
-                tier_threshold_tokens: None,
-                input_cost_per_token_above_threshold: None,
-                output_cost_per_token_above_threshold: None,
-                cache_read_input_token_cost_above_threshold: None,
-                input_cost_per_token: input,
-                output_cost_per_token: output,
-                cache_creation_input_token_cost: cache_creation,
-                cache_creation_1h_input_token_cost: cache_creation_1h,
-                cache_read_input_token_cost: cache_read,
-            }
-            .with_derived_cache_creation_1h_cost(),
-        )
+        let price = ModelPricing {
+            tier_threshold_tokens: self.tier_threshold_tokens,
+            input_cost_per_token_above_threshold: self
+                .input_cost_per_million_above_threshold
+                .and_then(cost_per_token),
+            output_cost_per_token_above_threshold: self
+                .output_cost_per_million_above_threshold
+                .and_then(cost_per_token),
+            cache_read_input_token_cost_above_threshold: self
+                .cache_read_input_cost_per_million_above_threshold
+                .and_then(cost_per_token),
+            input_cost_per_token: input,
+            output_cost_per_token: output,
+            cache_creation_input_token_cost: cache_creation,
+            cache_creation_1h_input_token_cost: cache_creation_1h,
+            cache_read_input_token_cost: cache_read,
+        }
+        .for_platform(platform);
+        price.validate().ok()?;
+        Some(price)
     }
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpsertManualModelRequest {
+    #[serde(default)]
+    pub platform: crate::platform::Platform,
     #[serde(default = "default_manual_model_listed")]
     pub listed: bool,
     pub model: String,
@@ -591,14 +660,20 @@ pub struct UpsertManualModelRequest {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManualModelResponse {
+    pub platform: crate::platform::Platform,
     pub success: bool,
     pub message: String,
     pub model: String,
 }
 
 impl ManualModelResponse {
-    pub fn new(model: impl Into<String>, message: impl Into<String>) -> Self {
+    pub fn for_platform(
+        platform: crate::platform::Platform,
+        model: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
+            platform,
             success: true,
             model: model.into(),
             message: message.into(),
@@ -607,7 +682,29 @@ impl ManualModelResponse {
 }
 
 fn cost_per_token(value: f64) -> Option<f64> {
-    value.is_finite().then_some(value.max(0.0) / 1_000_000.0)
+    (value.is_finite() && value >= 0.0).then_some(value / 1_000_000.0)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelCapabilitiesListResponse {
+    #[serde(flatten)]
+    pub status: crate::models::catalog::ModelCapabilitiesStatus,
+    pub by_platform: std::collections::BTreeMap<
+        crate::platform::Platform,
+        crate::models::catalog::ModelCapabilitiesStatus,
+    >,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelPricingListResponse {
+    #[serde(flatten)]
+    pub status: crate::billing::catalog::PricingStatus,
+    pub by_platform: std::collections::BTreeMap<
+        crate::platform::Platform,
+        crate::billing::catalog::PricingStatus,
+    >,
 }
 
 // ============ 通用响应 ============

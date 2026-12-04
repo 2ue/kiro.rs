@@ -28,7 +28,6 @@ const MANUAL_PRICING_SOURCE: &str = "manual";
 use crate::config::{
     Config, ModelMappingRule, RouteRuleMode, StreamResponseMode, normalize_route_rules,
 };
-use crate::models::support::normalize_supported_models;
 use crate::usage::{
     REALTIME_USAGE_WINDOW_SECS, USAGE_DEFAULT_ROUTE_KEY, UsageAccountBillingByPool,
     UsageAccountBillingSummary, UsageAccountLatencyResponse, UsageAccountLatencyRow,
@@ -55,6 +54,8 @@ mod catalog;
 mod config;
 mod schema;
 mod usage_cleanup;
+mod usage_cleanup_platform;
+mod usage_platform;
 mod usage_query;
 mod usage_write;
 
@@ -70,6 +71,8 @@ pub use config::*;
 pub use schema::*;
 #[allow(unused_imports)]
 pub use usage_cleanup::*;
+#[allow(unused_imports)]
+pub use usage_platform::*;
 #[allow(unused_imports)]
 pub use usage_query::*;
 #[allow(unused_imports)]
@@ -1212,6 +1215,7 @@ mod tests {
         assert!(
             usage_store
                 .create_cleanup_job(NewUsageCleanupJob {
+                    platform: None,
                     job_id: "cleanup-new-limit-accepted",
                     mode: "soft_delete",
                     include_summary: false,
@@ -1252,6 +1256,7 @@ mod tests {
             status: UsageRecordStatus::Success,
             usage_source: UsageSource::LocalPromptCache,
             raw_usage: None,
+            raw_upstream_usage: None,
             total_input_tokens: 100,
             compat_input_tokens: 10,
             billable_input_tokens: 10,
@@ -1457,6 +1462,7 @@ mod tests {
         assert!(
             usage_store
                 .create_cleanup_job(NewUsageCleanupJob {
+                    platform: None,
                     job_id: "cleanup-job-a",
                     mode: "soft_delete",
                     include_summary: false,
@@ -1472,6 +1478,7 @@ mod tests {
         assert!(
             !usage_store
                 .create_cleanup_job(NewUsageCleanupJob {
+                    platform: None,
                     job_id: "cleanup-job-b",
                     mode: "soft_delete",
                     include_summary: false,
@@ -1626,6 +1633,7 @@ mod tests {
             let worker_b = format!("worker-b-{round}");
             usage_store
                 .create_cleanup_job(NewUsageCleanupJob {
+                    platform: None,
                     job_id: &job_id,
                     mode: "soft_delete",
                     include_summary: false,
@@ -1697,6 +1705,7 @@ mod tests {
             let recovered_worker = format!("recovered-worker-{round}");
             usage_store
                 .create_cleanup_job(NewUsageCleanupJob {
+                    platform: None,
                     job_id: &job_id,
                     mode: "soft_delete",
                     include_summary: false,
@@ -4661,6 +4670,7 @@ mod tests {
             status: UsageRecordStatus::Success,
             usage_source: UsageSource::UpstreamMetadata,
             raw_usage: Some(raw_usage),
+            raw_upstream_usage: None,
             total_input_tokens: reported_usage.total_input_tokens,
             compat_input_tokens: reported_usage.input_tokens,
             billable_input_tokens: reported_usage.billable_input_tokens,
@@ -4690,6 +4700,7 @@ mod tests {
             account_billing: Some(AccountBilling {
                 request_input_tokens: None,
                 upstream_response_model: None,
+                raw_upstream_usage: None,
                 raw_cost_usage: raw_usage,
                 raw_usage,
                 shaped_usage,
@@ -5132,4 +5143,78 @@ mod tests {
         );
         store.drop_test_schema().await.unwrap();
     }
+
+    #[tokio::test]
+    async fn g5_postgres_records_platform_count_page_and_raw_object_roundtrip() {
+        use crate::platform::Platform;
+        let Some(config) = test_config() else {
+            eprintln!("跳过 PgSQL 集成测试：未设置 CLAUDE_POOL_TEST_POSTGRES_URL");
+            return;
+        };
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        clean(&store).await;
+        let usage_store = PostgresUsageStore::new(store.clone());
+        let now = Utc::now();
+        let raw = serde_json::json!({"promptTokenCount":20,"thoughtsTokenCount":7,"details":[{"modality":"TEXT"}]});
+        for (index, platform) in [
+            Platform::Claude,
+            Platform::Gemini,
+            Platform::Claude,
+            Platform::Gemini,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut item = usage_record(&format!("g5-{index}"), 0);
+            item.platform = platform;
+            item.created_at = (now + ChronoDuration::seconds(index as i64)).to_rfc3339();
+            item.model = "same-model".into();
+            item.request_api_key_id = Some("same-key".into());
+            item.endpoint = "/dfcache/v1/v1beta/models/same-model:generateContent".into();
+            item.raw_upstream_usage = (platform == Platform::Gemini).then(|| raw.clone());
+            usage_store.record(item).await.unwrap();
+        }
+        sqlx::query("UPDATE usage_records SET data = data - 'platform' - 'rawUpstreamUsage' WHERE id = 'g5-0'").execute(store.pool()).await.unwrap();
+        let query = |platform| UsageRecordQuery {
+            platform,
+            limit: 1,
+            model: Some("same-model".into()),
+            request_api_key_id: Some("same-key".into()),
+            route: Some("/dfcache/v1".into()),
+            ..Default::default()
+        };
+        assert_eq!(usage_store.query(query(None)).await.unwrap().total, 4);
+        for (platform, ids) in [
+            (Platform::Claude, ["g5-2", "g5-0"]),
+            (Platform::Gemini, ["g5-3", "g5-1"]),
+        ] {
+            let result = usage_store.query(query(Some(platform))).await.unwrap();
+            assert_eq!(result.total, 2);
+            assert_eq!(result.records.len(), 1);
+            assert_eq!(result.records[0].id, ids[0]);
+            for page in 1..=2 {
+                let result = usage_store
+                    .query_page(query(Some(platform)), page, 1)
+                    .await
+                    .unwrap();
+                assert_eq!(result.records[0].id, ids[page - 1]);
+                assert_eq!(result.has_next, page == 1);
+                assert_eq!(result.records[0].platform, platform);
+                assert_eq!(
+                    result.records[0].raw_upstream_usage,
+                    (platform == Platform::Gemini).then(|| raw.clone())
+                );
+            }
+        }
+        store.drop_test_schema().await.unwrap();
+    }
 }
+
+#[cfg(test)]
+mod usage_cleanup_platform_tests;
+
+#[cfg(test)]
+mod usage_platform_tests;
+
+#[cfg(test)]
+mod usage_platform_boundary_g5_tests;

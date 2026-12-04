@@ -45,6 +45,9 @@ pub trait UsageCodec: Send + Sync {
 
     fn read_raw_patch(&self, value: &Value) -> UsagePatch;
     fn read_raw_response_patch(&self, value: &Value) -> UsagePatch;
+    fn raw_response_usage<'a>(&self, _value: &'a Value) -> Option<&'a Value> {
+        None
+    }
     fn normalize(&self, value: &mut Value) -> NormalizedUsageValue;
     fn merge(&self, existing: Option<CacheUsage>, incoming: CacheUsage) -> CacheUsage;
 }

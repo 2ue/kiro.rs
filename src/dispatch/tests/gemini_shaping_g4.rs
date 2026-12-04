@@ -438,6 +438,14 @@ fn gemini_zero_usage_repair_runs_on_first_commit_and_preserves_raw_zero_patch() 
     assert_eq!(reported.input_tokens, 10_000);
     assert!(reported.output_tokens > 0);
     assert!(snapshot.usage_estimated);
+    assert_eq!(
+        snapshot.raw_upstream_usage.as_ref().unwrap()["promptTokenCount"],
+        0
+    );
+    assert_eq!(
+        snapshot.raw_upstream_usage.as_ref().unwrap()["candidatesTokenCount"],
+        0
+    );
     let raw = snapshot.upstream_usage.snapshot().unwrap();
     assert_eq!(raw.input_tokens, 0);
     assert_eq!(raw.output_tokens, 0);
@@ -506,4 +514,86 @@ fn gemini_cost_floor_repairs_read_and_never_output_or_creation() {
         assert_eq!(usage.cache_read_input_tokens, 10);
         assert_eq!(usage.output_tokens, 0);
     }
+}
+
+#[test]
+fn g5_raw_usage_survives_stream_and_nonstream_repair_projection_and_billing_modes() {
+    use crate::common::contracts::upstream_usage::RawUsageSource;
+    for stream in [false, true] {
+        for source in [
+            RawUsageSource::LegacyMax,
+            RawUsageSource::UpstreamLast,
+            RawUsageSource::UpstreamLastMaxCost,
+        ] {
+            let route = route_for(PromptCacheStrategyType::NoCache, stream);
+            let mut pool = pool_for(UsageProjectionMode::CurrentPathPolicy);
+            pool.raw_usage_source = source;
+            let mut context =
+                build_external_usage_projection_context(&route, &pool, 0, true, 0, 1, 50).unwrap();
+            context.raw_input_tokens = 100;
+            let mut original = upstream(1000, 0, 40, true);
+            original["usageMetadata"]["thoughtsTokenCount"] = json!(7);
+            original["usageMetadata"]["candidatesTokensDetails"] =
+                json!([{"modality":"TEXT","tokenCount":40}]);
+            let raw_object = original["usageMetadata"].clone();
+            let (body, capture) = if stream {
+                let capture = Arc::new(SyncMutex::new(ExternalUsageCapture {
+                    platform: Platform::Gemini,
+                    ..Default::default()
+                }));
+                let body = stream_value(original, Some(&context), &capture, &pool);
+                let snapshot = capture.lock().clone();
+                (body, snapshot)
+            } else {
+                let result = super::super::forward::process_non_stream_response_usage_with_adapter(
+                    route.ctx.adapter,
+                    Bytes::from(serde_json::to_vec(&original).unwrap()),
+                    Some(&route),
+                    Some(&context),
+                    std::iter::empty(),
+                    None,
+                );
+                (
+                    serde_json::from_slice(&result.body).unwrap(),
+                    result.usage_capture,
+                )
+            };
+            assert_eq!(capture.raw_upstream_usage.as_ref(), Some(&raw_object));
+            assert_ne!(body["usageMetadata"], raw_object);
+            assert_eq!(body["usageMetadata"]["candidatesTokenCount"], json!(60));
+            assert_eq!(body["usageMetadata"]["thoughtsTokenCount"], json!(11));
+            let billing =
+                super::super::record::account_billing_from_capture(&route, &pool, capture).unwrap();
+            assert_eq!(billing.raw_upstream_usage, Some(raw_object));
+            assert_eq!(billing.reported_usage.output_tokens, 71);
+            let serialized = serde_json::to_value(&billing).unwrap();
+            assert!(serialized.get("rawUpstreamUsage").is_none());
+            let reread: AccountBilling = serde_json::from_value(serialized).unwrap();
+            assert!(reread.raw_upstream_usage.is_none());
+        }
+    }
+}
+
+#[test]
+fn g5_stream_last_raw_object_updates_after_first_reported_commit() {
+    let route = route_for(PromptCacheStrategyType::NoCache, true);
+    let pool = pool_for(UsageProjectionMode::CurrentPathPolicy);
+    let context =
+        build_external_usage_projection_context(&route, &pool, 0, true, 0, 1, 50).unwrap();
+    let capture = Arc::new(SyncMutex::new(ExternalUsageCapture {
+        platform: Platform::Gemini,
+        ..Default::default()
+    }));
+    let first = upstream(1000, 0, 40, true);
+    stream_value(first, Some(&context), &capture, &pool);
+    let committed = capture.lock().reported.unwrap();
+    let mut last = upstream(2000, 100, 90, true);
+    last["usageMetadata"]["thoughtsTokenCount"] = json!(13);
+    last["usageMetadata"]["details"] = json!({"opaque":"kept"});
+    let raw = last["usageMetadata"].clone();
+    let body = stream_value(last, Some(&context), &capture, &pool);
+    let snapshot = capture.lock().clone();
+    assert_eq!(snapshot.raw_upstream_usage, Some(raw));
+    assert_eq!(snapshot.reported, Some(committed));
+    assert_closed(&body, committed);
 }

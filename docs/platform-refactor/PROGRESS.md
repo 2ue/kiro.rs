@@ -25,10 +25,10 @@
 | G1 | 本地完成 `b2f57c80` | [平台数据层验收](history/g1-verification-20261204.md)：双完整1406/0/13、时序8/0、Clippy561、HTTP/完整迁移123检查与六清理通过 |
 | G2 | 本地完成 `e48455e4` | [路由平台/容量验收](history/g2-verification-20261204.md)：双完整1449/0/13、时序8/0、Clippy573、HTTP378项与六清理通过 |
 | G3 | synthetic样本已接入；真实录制待验 | [样本边界](history/g3-synthetic-fixtures-20261204.md)，52case供G4本地mock实施 |
-| G4 | synthetic本地实现与门禁完成；真实目录待验 | [验收](history/g4-verification-20261204.md)：默认1620/0/13，无默认先1612/8/13后同binary完整1620/0/13；时序8/8；最终Gemini167/167、G4定向67/67、48golden、Clippy558及check/build通过；全套后夹具与lint变化边界保留 |
-| G5 | 最终候选待合入与动态验证 | 54文件候选及SQL别名/overview两补修已准备；待G4提交后统一合入并验证真实PG/Redis、HTTP |
-| G6 | 实施中 | 全部13面与分析/导航UI已合入；Node215/215、最终tsc+Vite通过；13面1280截图完成，恢复文案与模型选择器已修，四种编辑入口浏览器复核通过 |
-| G7 | 待实施 | 本地mock端到端及客户端、负载验收待最终冻结源码；实际发布未授权 |
+| G4 | 本地提交 `b8446807`；真实目录待验 | [验收](history/g4-verification-20261204.md)：默认1620/0/13，无默认先1612/8/13后同binary完整1620/0/13；时序8/8；最终Gemini167/167、G4定向67/67、48golden、Clippy558及check/build通过；全套后夹具与lint变化边界保留 |
+| G5 | 本地实现与门禁完成，待提交 | [验收](history/g5-verification-20261205.md)：最终33+11+8与48golden通过，Clippy549/check/build/fmt与两checker通过；HTTP254项及真实worker重启34项/全部清理通过；原失败保留 |
+| G6 | 本地门禁/浏览器完成，待G5后提交 | [验收](history/g6-verification-20261205.md)：Node219/219、tsc+Vite、13面与四编辑入口；最终隐藏模型/清理scope及布局/history409三场1280截图通过 |
+| G7 | B15首轮失败，兼容补修中 | B2纯5项通过；真实Python不接受SSE注释、JS静默error、CLI非本地启动请求，首轮失败保留；真实dispatch summary/overview Gemini非零、Claude0通过；B16/full待跑 |
 
 ## 最近验证
 
@@ -50,8 +50,8 @@ R7已提交`bab232ef`，quick21/defaults8及独立资源补证PASS，原时序�
 
 1. G3：52个synthetic样本基础已提交 `57c15910`；真实两账号录制仍待验。
 2. G4本地收尾通过，见[验收](history/g4-verification-20261204.md)；G3真实录制/官方seed仍待来源，最终组合完整矩阵留G7执行。
-3. G5：合并模型/明细候选，完成平台统计准确覆盖与清理隔离；保None旧路径、R6旧platform物化来源，不用留存明细冒认全历史。
-4. G6–G7：完成13面mock交互与模型选择器补修（四种入口已复核），对齐G5最终后端合同；B2双向饱和负载、真实SDK/CLI打mock候选已准备，待最终源码实跑。真实目录/客户端及发布单列待验。Goal历史blocked无恢复API，目标保留并持续执行。
+3. G5本地门禁已完成，最终候选 `e7227055…ae2981`，见[验收](history/g5-verification-20261205.md)；完整双配置矩阵在G7最终组合运行。
+4. G6已本地验收；G7继续双完整/时序、B2/full与真实SDK/CLI打mock。真实目录/录制及发布单列待验。Goal历史blocked无恢复API，目标保留并持续执行。
 
 ## 资源与后续检索
 

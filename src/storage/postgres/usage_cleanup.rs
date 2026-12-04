@@ -18,6 +18,7 @@ pub struct UsageCleanupBatchResult {
 
 #[derive(Debug, Clone)]
 pub struct UsageCleanupJobRow {
+    pub platform: Option<Platform>,
     pub job_id: String,
     pub mode: String,
     pub include_summary: bool,
@@ -50,6 +51,7 @@ pub struct UsageCleanupJobRow {
 
 #[derive(Debug, Clone)]
 pub struct NewUsageCleanupJob<'a> {
+    pub platform: Option<Platform>,
     pub job_id: &'a str,
     pub mode: &'a str,
     pub include_summary: bool,
@@ -92,6 +94,7 @@ impl PostgresUsageStore {
             .bind(usize_to_i64(job.max_batches))
             .bind(job.max_rows.map(u64_to_i64))
             .bind(u64_to_i64(job.pause_ms_between_batches))
+            .bind(job.platform.map(|platform| platform.as_str()))
             .execute(self.store.pool())
             .await?;
         Ok(result.rows_affected() == 1)
@@ -344,7 +347,7 @@ impl PostgresUsageStore {
             let victim_rows = sqlx::query(
                 r#"
                 WITH victims AS (
-                    SELECT id, platform, data, rollup_active
+                    SELECT id, platform, data, rollup_active, platform_rollup_generation, created_at
                     FROM usage_records
                     WHERE deleted_at IS NULL
                       AND created_at < $1
@@ -358,7 +361,7 @@ impl PostgresUsageStore {
                     updated_at = now()
                 FROM victims AS v
                 WHERE u.id = v.id
-                RETURNING v.platform, v.data, v.rollup_active
+                RETURNING v.platform, v.data, v.rollup_active, v.platform_rollup_generation, v.created_at
                 "#,
             )
             .bind(cutoff)
@@ -367,8 +370,16 @@ impl PostgresUsageStore {
             .fetch_all(&mut *tx)
             .await?;
             let processed_rows = victim_rows.len() as u64;
+            if processed_rows > 0 {
+                let boundary=victim_rows.iter().try_fold(cutoff,|boundary,row| -> anyhow::Result<_> {
+                    Ok(boundary.max(row.try_get::<DateTime<Utc>,_>("created_at")? + ChronoDuration::microseconds(1)))
+                })?;
+                note_platform_detail_cleanup_in_tx(&mut tx,None,boundary).await?;
+            }
             if include_summary {
                 let mut rollups = UsageRollupBatchDelta::default();
+                let mut platform_rollups =
+                    std::collections::BTreeMap::<Platform, UsageRollupBatchDelta>::new();
                 for row in victim_rows {
                     if row.try_get::<bool, _>("rollup_active")? {
                         let value: serde_json::Value = row.try_get("data")?;
@@ -378,9 +389,20 @@ impl PostgresUsageStore {
                             serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
                         apply_usage_record_legacy_cost_compatibility(&mut record);
                         rollups.add_record_with_platform(&record, -1, include_platform);
+                        if row.try_get::<i64, _>("platform_rollup_generation")? > 0 {
+                            platform_rollups
+                                .entry(record.platform)
+                                .or_default()
+                                .add_record_with_platform(&record, -1, include_platform);
+                        }
                     }
                 }
                 rollups.apply(&mut tx).await?;
+                for (platform, delta) in platform_rollups {
+                    delta
+                        .apply_target(&mut tx, UsageRollupTarget::Platform(platform))
+                        .await?;
+                }
             }
             let has_remaining = if processed_rows < batch_size as u64 {
                 Some(
@@ -486,7 +508,7 @@ impl PostgresUsageStore {
             let victim_rows = sqlx::query(
                 r#"
                 WITH victims AS (
-                    SELECT id, platform, data, rollup_active
+                    SELECT id, platform, data, rollup_active, platform_rollup_generation, created_at
                     FROM usage_records
                     WHERE (
                         (deleted_at IS NULL AND created_at < $1)
@@ -499,7 +521,7 @@ impl PostgresUsageStore {
                 DELETE FROM usage_records AS u
                 USING victims AS v
                 WHERE u.id = v.id
-                RETURNING v.platform, v.data, v.rollup_active
+                RETURNING v.platform, v.data, v.rollup_active, v.platform_rollup_generation, v.created_at
                 "#,
             )
             .bind(cutoff)
@@ -507,8 +529,16 @@ impl PostgresUsageStore {
             .fetch_all(&mut *tx)
             .await?;
             let processed_rows = victim_rows.len() as u64;
+            if processed_rows > 0 {
+                let boundary=victim_rows.iter().try_fold(cutoff,|boundary,row| -> anyhow::Result<_> {
+                    Ok(boundary.max(row.try_get::<DateTime<Utc>,_>("created_at")? + ChronoDuration::microseconds(1)))
+                })?;
+                note_platform_detail_cleanup_in_tx(&mut tx,None,boundary).await?;
+            }
             if include_summary {
                 let mut rollups = UsageRollupBatchDelta::default();
+                let mut platform_rollups =
+                    std::collections::BTreeMap::<Platform, UsageRollupBatchDelta>::new();
                 for row in victim_rows {
                     if row.try_get::<bool, _>("rollup_active")? {
                         let value: serde_json::Value = row.try_get("data")?;
@@ -518,9 +548,20 @@ impl PostgresUsageStore {
                             serde_json::from_value(row.try_get::<String, _>("platform")?.into())?;
                         apply_usage_record_legacy_cost_compatibility(&mut record);
                         rollups.add_record_with_platform(&record, -1, include_platform);
+                        if row.try_get::<i64, _>("platform_rollup_generation")? > 0 {
+                            platform_rollups
+                                .entry(record.platform)
+                                .or_default()
+                                .add_record_with_platform(&record, -1, include_platform);
+                        }
                     }
                 }
                 rollups.apply(&mut tx).await?;
+                for (platform, delta) in platform_rollups {
+                    delta
+                        .apply_target(&mut tx, UsageRollupTarget::Platform(platform))
+                        .await?;
+                }
             }
             let has_remaining = if processed_rows < batch_size as u64 {
                 Some(
@@ -648,28 +689,30 @@ impl PostgresUsageStore {
             .map_err(|_| anyhow::anyhow!("用量明细保留时长超出 PgSQL 范围"))?;
         let mut tx = self.store.pool().begin().await?;
         configure_usage_cleanup_transaction(&mut tx).await?;
-        let removed = sqlx::query(
-            r#"
-            WITH stale AS (
-                SELECT dimension_key
-                FROM usage_rollup_totals
-                WHERE dimension = 'conversation'
-                  AND updated_at < now() - ($1::bigint * interval '1 second')
-                ORDER BY updated_at ASC
-                LIMIT $2
-                FOR UPDATE SKIP LOCKED
-            )
-            DELETE FROM usage_rollup_totals AS rollup
-            USING stale
-            WHERE rollup.dimension = 'conversation'
-              AND rollup.dimension_key = stale.dimension_key
-            "#,
+        acquire_usage_cleanup_commit_guard(&mut tx).await?;
+        let keys: Vec<String> = sqlx::query_scalar(
+            "SELECT dimension_key FROM usage_rollup_totals WHERE dimension='conversation'
+             AND updated_at < now()-($1::bigint*interval '1 second')
+             ORDER BY updated_at,dimension_key LIMIT $2 FOR UPDATE SKIP LOCKED",
         )
         .bind(retention_secs)
         .bind(usize_to_i64(limit))
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
+        .fetch_all(&mut *tx)
+        .await?;
+        for target in [
+            UsageRollupTarget::Global,
+            UsageRollupTarget::Platform(Platform::Claude),
+            UsageRollupTarget::Platform(Platform::Gemini),
+        ] {
+            sqlx::query(&format!(
+                "DELETE FROM {} WHERE dimension='conversation' AND dimension_key=ANY($1::text[])",
+                target.table("usage_rollup_totals")
+            ))
+            .bind(&keys)
+            .execute(&mut *tx)
+            .await?;
+        }
+        let removed = keys.len() as u64;
         tx.commit().await?;
         Ok(removed)
     }
@@ -761,6 +804,7 @@ pub(super) fn is_postgres_cleanup_retryable_timeout_error(error: &anyhow::Error)
 
 #[derive(sqlx::FromRow)]
 struct UsageCleanupJobDbRow {
+    platform: Option<String>,
     job_id: String,
     mode: String,
     include_summary: bool,
@@ -791,9 +835,15 @@ struct UsageCleanupJobDbRow {
     lease_until: Option<DateTime<Utc>>,
 }
 
-impl From<UsageCleanupJobDbRow> for UsageCleanupJobRow {
-    fn from(row: UsageCleanupJobDbRow) -> Self {
-        Self {
+impl TryFrom<UsageCleanupJobDbRow> for UsageCleanupJobRow {
+    type Error = anyhow::Error;
+
+    fn try_from(row: UsageCleanupJobDbRow) -> anyhow::Result<Self> {
+        Ok(Self {
+            platform: row
+                .platform
+                .map(|value| serde_json::from_value(value.into()))
+                .transpose()?,
             job_id: row.job_id,
             mode: row.mode,
             include_summary: row.include_summary,
@@ -822,11 +872,11 @@ impl From<UsageCleanupJobDbRow> for UsageCleanupJobRow {
             updated_at: row.updated_at,
             finished_at: row.finished_at,
             lease_until: row.lease_until,
-        }
+        })
     }
 }
 
 pub(super) fn usage_cleanup_job_from_row(row: PgRow) -> anyhow::Result<UsageCleanupJobRow> {
     let decoded = <UsageCleanupJobDbRow as sqlx::FromRow<'_, PgRow>>::from_row(&row)?;
-    Ok(decoded.into())
+    decoded.try_into()
 }

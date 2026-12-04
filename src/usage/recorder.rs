@@ -284,6 +284,8 @@ pub struct UsageRecorder {
     pub(super) shutdown: Arc<UsageShutdownState>,
     pub(super) rejected_after_shutdown: AtomicU64,
     pub(super) cleanup_watermark_micros: AtomicI64,
+    pub(super) platform_cleanup_watermarks:
+        Mutex<HashMap<crate::common::contracts::platform::Platform, i64>>,
     pub(super) rejected_by_cleanup_watermark: AtomicU64,
     pub(super) backpressured_persist_records: AtomicU64,
     /// Local scheduler rejections not persisted because the queue was over half full.
@@ -548,6 +550,7 @@ impl UsageRecorder {
             shutdown: Arc::new(UsageShutdownState::default()),
             rejected_after_shutdown: AtomicU64::new(0),
             cleanup_watermark_micros: AtomicI64::new(0),
+            platform_cleanup_watermarks: Mutex::new(HashMap::new()),
             rejected_by_cleanup_watermark: AtomicU64::new(0),
             backpressured_persist_records: AtomicU64::new(0),
             sampled_out_rejection_records: AtomicU64::new(0),
@@ -607,6 +610,23 @@ impl UsageRecorder {
             .as_ref()
             .map(|cutoff| cutoff.timestamp_micros().max(0))
             .unwrap_or(0);
+        let mut initial_platform_watermarks = HashMap::new();
+        for platform in crate::common::contracts::platform::Platform::ALL {
+            let value = block_on_usage_store({
+                let store = postgres_store.clone();
+                async move { store.platform_cleanup_watermark(platform).await }
+            })
+            .unwrap_or_else(|error| {
+                tracing::warn!(platform = platform.as_str(), %error, "读取平台清理水位失败");
+                None
+            });
+            if let Some(cutoff) = value {
+                initial_platform_watermarks.insert(platform, cutoff.timestamp_micros().max(0));
+                if let Some(redis) = &redis_store {
+                    redis.note_platform_cleanup_watermark(platform, cutoff);
+                }
+            }
+        }
         let runtime_available = tokio::runtime::Handle::try_current().is_ok();
         let dropped_persist_records = Arc::new(AtomicU64::new(0));
         let dropped_redis_records = Arc::new(AtomicU64::new(0));
@@ -660,6 +680,7 @@ impl UsageRecorder {
             shutdown: Arc::new(UsageShutdownState::default()),
             rejected_after_shutdown: AtomicU64::new(0),
             cleanup_watermark_micros: AtomicI64::new(initial_cleanup_watermark_micros),
+            platform_cleanup_watermarks: Mutex::new(initial_platform_watermarks),
             rejected_by_cleanup_watermark: AtomicU64::new(0),
             backpressured_persist_records: AtomicU64::new(0),
             sampled_out_rejection_records: AtomicU64::new(0),
@@ -730,7 +751,13 @@ impl UsageRecorder {
             .unwrap_or_else(Utc::now)
             .timestamp_micros()
             .max(0);
-        let cleanup_watermark = self.cleanup_watermark_micros.load(Ordering::Acquire);
+        let cleanup_watermark = self.cleanup_watermark_micros.load(Ordering::Acquire).max(
+            self.platform_cleanup_watermarks
+                .lock()
+                .get(&record.platform)
+                .copied()
+                .unwrap_or(0),
+        );
         if record_micros < cleanup_watermark {
             let rejected = self
                 .rejected_by_cleanup_watermark
@@ -1204,7 +1231,14 @@ impl UsageRecorder {
         UsagePostgresCacheRevision {
             writer_accepted,
             writer_finished,
-            cleanup_watermark_micros: self.cleanup_watermark_micros.load(Ordering::Acquire),
+            cleanup_watermark_micros: self.cleanup_watermark_micros.load(Ordering::Acquire).max(
+                self.platform_cleanup_watermarks
+                    .lock()
+                    .values()
+                    .copied()
+                    .max()
+                    .unwrap_or(0),
+            ),
         }
     }
 
@@ -1795,6 +1829,54 @@ impl UsageRecorder {
             realtime_billable_input_tokens,
         );
         summary
+    }
+
+    pub async fn advance_platform_cleanup_watermark(
+        &self,
+        platform: crate::common::contracts::platform::Platform,
+        cutoff: DateTime<Utc>,
+    ) -> anyhow::Result<usize> {
+        let (cutoff, removed) = {
+            let _lifecycle = self.lifecycle.write();
+            let candidate = cutoff.timestamp_micros().max(0);
+            let platform_cutoff = {
+                let mut watermarks = self.platform_cleanup_watermarks.lock();
+                let value = watermarks.entry(platform).or_default();
+                *value = (*value).max(candidate);
+                *value
+            };
+            let effective_cutoff =
+                platform_cutoff.max(self.cleanup_watermark_micros.load(Ordering::Acquire));
+            let cutoff = DateTime::from_timestamp_micros(effective_cutoff)
+                .ok_or_else(|| anyhow::anyhow!("invalid platform cleanup watermark"))?;
+            (
+                cutoff,
+                self.remove_platform_memory_records_before(platform, cutoff),
+            )
+        };
+        if let Some(redis) = &self.redis_store {
+            redis
+                .advance_platform_cleanup_watermark(platform, cutoff)
+                .await?;
+        }
+        self.invalidate_derived_caches();
+        Ok(removed)
+    }
+
+    pub fn remove_platform_memory_records_before(
+        &self,
+        platform: crate::common::contracts::platform::Platform,
+        cutoff: DateTime<Utc>,
+    ) -> usize {
+        let mut records = self.records.lock();
+        let before = records.len();
+        records.retain(|record| {
+            record.platform != platform
+                || DateTime::parse_from_rfc3339(&record.created_at)
+                    .map(|value| value.with_timezone(&Utc) >= cutoff)
+                    .unwrap_or(true)
+        });
+        before.saturating_sub(records.len())
     }
 
     pub async fn advance_cleanup_watermark(&self, cutoff: DateTime<Utc>) -> anyhow::Result<usize> {

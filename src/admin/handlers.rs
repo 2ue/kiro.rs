@@ -20,6 +20,7 @@ use crate::usage::{
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuditLogsQueryParams {
+    pub platform: Option<crate::platform::Platform>,
     pub page: Option<usize>,
     pub limit: Option<usize>,
     /// `true` lists only account change events.
@@ -46,6 +47,7 @@ pub struct AuditLogsQueryParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountEventSummaryQueryParams {
+    pub platform: Option<crate::platform::Platform>,
     /// Window in hours back from now, 1 to 720. Defaults to 24. Ignored when `since` is given.
     pub hours: Option<u32>,
     pub account_source: Option<String>,
@@ -60,12 +62,13 @@ pub struct AccountEventSummaryQueryParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageRecordsQueryParams {
+    pub platform: Option<crate::platform::Platform>,
     pub limit: Option<usize>,
     #[serde(alias = "request_id", alias = "reqId", alias = "req_id")]
     pub request_id: Option<String>,
     pub q: Option<String>,
     pub endpoint: Option<String>,
-    /// 路由前缀（默认路由传 `/`），精确匹配 `{前缀}/v1/` 开头的入口。
+    /// 路由前缀（默认路由传 `/`），精确匹配 `v1` / `v1beta` 入口的路由前缀。
     pub route: Option<String>,
     pub conversation_id: Option<String>,
     pub request_api_key_id: Option<String>,
@@ -85,13 +88,14 @@ pub struct UsageRecordsQueryParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageRecordsPageQueryParams {
+    pub platform: Option<crate::platform::Platform>,
     pub page: Option<usize>,
     pub limit: Option<usize>,
     #[serde(alias = "request_id", alias = "reqId", alias = "req_id")]
     pub request_id: Option<String>,
     pub q: Option<String>,
     pub endpoint: Option<String>,
-    /// 路由前缀（默认路由传 `/`），精确匹配 `{前缀}/v1/` 开头的入口。
+    /// 路由前缀（默认路由传 `/`），精确匹配 `v1` / `v1beta` 入口的路由前缀。
     pub route: Option<String>,
     pub conversation_id: Option<String>,
     pub request_api_key_id: Option<String>,
@@ -111,12 +115,14 @@ pub struct UsageRecordsPageQueryParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageDashboardQueryParams {
+    pub platform: Option<crate::common::contracts::platform::Platform>,
     pub timezone: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageOverviewQueryParams {
+    pub platform: Option<crate::common::contracts::platform::Platform>,
     pub timezone: Option<String>,
     pub range: Option<String>,
     pub from: Option<String>,
@@ -128,6 +134,7 @@ pub struct UsageOverviewQueryParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageAccountLatencyQueryParams {
+    pub platform: Option<crate::common::contracts::platform::Platform>,
     pub timezone: Option<String>,
     pub range: Option<String>,
     pub from: Option<String>,
@@ -149,6 +156,7 @@ pub struct AccountQualityHistoryQueryParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageDashboardWindowQueryParams {
+    pub platform: Option<crate::common::contracts::platform::Platform>,
     pub timezone: Option<String>,
     pub window_key: Option<String>,
 }
@@ -156,6 +164,7 @@ pub struct UsageDashboardWindowQueryParams {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageAccountRiskQueryParams {
+    pub platform: Option<crate::common::contracts::platform::Platform>,
     pub timezone: Option<String>,
     pub window_key: Option<String>,
     pub since: Option<String>,
@@ -187,6 +196,7 @@ impl UsageRecordsQueryParams {
             }
         }
         Ok(UsageRecordQuery {
+            platform: self.platform,
             limit: self.limit.unwrap_or_default(),
             request_id,
             q,
@@ -222,6 +232,7 @@ impl UsageRecordsPageQueryParams {
             }
         }
         let query = UsageRecordQuery {
+            platform: self.platform,
             limit,
             request_id,
             q,
@@ -526,8 +537,17 @@ pub async fn delete_request_api_key(
     }
 }
 
-pub async fn get_accounts(State(state): State<AdminState>) -> impl IntoResponse {
-    match state.service.list_accounts() {
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountPlatformQuery {
+    pub platform: Option<crate::platform::Platform>,
+}
+
+pub async fn get_accounts(
+    State(state): State<AdminState>,
+    Query(query): Query<AccountPlatformQuery>,
+) -> impl IntoResponse {
+    match state.service.list_accounts_for_platform(query.platform) {
         Ok(accounts) => Json(serde_json::json!({ "accounts": accounts })).into_response(),
         Err(err) => (err.status_code(), Json(err.into_response())).into_response(),
     }
@@ -562,7 +582,7 @@ pub async fn copy_account(
             }
         }
     };
-    match state.service.copy_account(id, payload) {
+    match state.service.copy_account_with_reset_fields(id, payload) {
         Ok(pool) => Json(pool).into_response(),
         Err(err) => (err.status_code(), Json(err.into_response())).into_response(),
     }
@@ -620,8 +640,14 @@ pub async fn clear_account_cooldown(
     }
 }
 
-pub async fn get_account_status(State(state): State<AdminState>) -> impl IntoResponse {
-    match state.service.get_account_status() {
+pub async fn get_account_status(
+    State(state): State<AdminState>,
+    Query(query): Query<AccountPlatformQuery>,
+) -> impl IntoResponse {
+    match state
+        .service
+        .get_account_status_for_platform(query.platform)
+    {
         Ok(status) => Json(status).into_response(),
         Err(err) => (err.status_code(), Json(err.into_response())).into_response(),
     }
@@ -697,24 +723,34 @@ pub async fn preview_prompt_injection(
 #[derive(Debug, Default, Deserialize)]
 pub struct ModelPlatformQuery {
     #[serde(default)]
-    platform: crate::common::contracts::platform::Platform,
+    platform: Option<crate::common::contracts::platform::Platform>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ModelWritePlatformQuery {
+    #[serde(default)]
+    pub platform: crate::common::contracts::platform::Platform,
 }
 
 pub async fn get_model_pricing(
     State(state): State<AdminState>,
     Query(params): Query<ModelPlatformQuery>,
 ) -> impl IntoResponse {
-    Json(
-        state
-            .service
-            .get_model_pricing_for_platform(params.platform),
-    )
+    Json(state.service.get_model_pricing_selected(params.platform))
 }
 
 /// POST /api/admin/model-pricing/sync
 /// 手动同步模型价格目录
-pub async fn sync_model_pricing(State(state): State<AdminState>) -> impl IntoResponse {
-    Json(state.service.sync_model_pricing().await)
+pub async fn sync_model_pricing(
+    State(state): State<AdminState>,
+    Query(params): Query<ModelPlatformQuery>,
+) -> impl IntoResponse {
+    Json(
+        state
+            .service
+            .sync_model_pricing_selected(params.platform)
+            .await,
+    )
 }
 
 /// GET /api/admin/model-capabilities
@@ -726,7 +762,7 @@ pub async fn get_model_capabilities(
     Json(
         state
             .service
-            .get_model_capabilities_for_platform(params.platform),
+            .get_model_capabilities_selected(params.platform),
     )
 }
 
@@ -744,8 +780,15 @@ pub async fn upsert_manual_model(
 
 /// POST /api/admin/model-capabilities/discover
 /// 从公信力来源拉取候选模型（不写入）
-pub async fn discover_model_catalog(State(state): State<AdminState>) -> impl IntoResponse {
-    match state.service.discover_model_catalog().await {
+pub async fn discover_model_catalog(
+    State(state): State<AdminState>,
+    Query(params): Query<ModelWritePlatformQuery>,
+) -> impl IntoResponse {
+    match state
+        .service
+        .discover_model_catalog_for_platform(params.platform)
+        .await
+    {
         Ok(response) => Json(response).into_response(),
         Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
     }
@@ -768,8 +811,13 @@ pub async fn adopt_model_catalog(
 pub async fn delete_manual_model(
     State(state): State<AdminState>,
     Path(model): Path<String>,
+    Query(params): Query<ModelWritePlatformQuery>,
 ) -> impl IntoResponse {
-    match state.service.delete_manual_model(model).await {
+    match state
+        .service
+        .delete_manual_model_for_platform(params.platform, model)
+        .await
+    {
         Ok(response) => Json(response).into_response(),
         Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
     }
@@ -811,8 +859,34 @@ pub async fn get_usage_records_page(
 
 /// GET /api/admin/usage-summary
 /// 获取请求级 usage 汇总
-pub async fn get_usage_summary(State(state): State<AdminState>) -> impl IntoResponse {
-    Json(state.service.get_usage_summary())
+pub async fn get_usage_summary(
+    State(state): State<AdminState>,
+    Query(params): Query<UsageDashboardQueryParams>,
+) -> impl IntoResponse {
+    if let Some(platform) = params.platform {
+        return platform_statistics_response(state.service.get_platform_usage_statistics(
+            platform,
+            crate::usage::UsageStatisticsQuery::Summary {
+                high_cache_threshold: state.service.platform_usage_high_cache_threshold(),
+            },
+        ));
+    }
+    Json(state.service.get_usage_summary()).into_response()
+}
+
+pub(super) fn platform_statistics_response(
+    result: Result<serde_json::Value, super::error::AdminServiceError>,
+) -> axum::response::Response {
+    match result {
+        Ok(data) => Json(data).into_response(),
+        Err(super::error::AdminServiceError::Conflict(message))
+            if message.contains("platform_statistics_history_incomplete") =>
+        {
+            let value=serde_json::from_str::<serde_json::Value>(&message).unwrap_or_else(|_|serde_json::json!({"code":"platform_statistics_history_incomplete","message":message}));
+            (StatusCode::CONFLICT, Json(value)).into_response()
+        }
+        Err(error) => (error.status_code(), Json(error.into_response())).into_response(),
+    }
 }
 
 /// GET /api/admin/usage-dashboard
@@ -821,6 +895,16 @@ pub async fn get_usage_dashboard(
     State(state): State<AdminState>,
     Query(params): Query<UsageDashboardQueryParams>,
 ) -> impl IntoResponse {
+    if let Some(platform) = params.platform {
+        return platform_statistics_response(state.service.get_platform_usage_statistics(
+            platform,
+            crate::usage::UsageStatisticsQuery::Dashboard {
+                timezone: params.timezone,
+                high_cache_threshold: state.service.platform_usage_high_cache_threshold(),
+            },
+        ));
+    }
+
     match state.service.get_usage_dashboard(params.timezone) {
         Ok(data) => Json(data).into_response(),
         Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
@@ -832,6 +916,19 @@ pub async fn get_usage_dashboard_overview_summary(
     State(state): State<AdminState>,
     Query(params): Query<UsageOverviewQueryParams>,
 ) -> impl IntoResponse {
+    if let Some(platform) = params.platform {
+        return platform_statistics_response(state.service.get_platform_usage_overview(
+            platform,
+            params.timezone,
+            params.range,
+            params.from,
+            params.to,
+            params.granularity,
+            params.top_n,
+            "summary",
+        ));
+    }
+
     match state.service.get_usage_dashboard_overview_summary(
         params.timezone,
         params.range,
@@ -850,6 +947,19 @@ pub async fn get_usage_dashboard_overview_series(
     State(state): State<AdminState>,
     Query(params): Query<UsageOverviewQueryParams>,
 ) -> impl IntoResponse {
+    if let Some(platform) = params.platform {
+        return platform_statistics_response(state.service.get_platform_usage_overview(
+            platform,
+            params.timezone,
+            params.range,
+            params.from,
+            params.to,
+            params.granularity,
+            params.top_n,
+            "series",
+        ));
+    }
+
     match state.service.get_usage_dashboard_overview_series(
         params.timezone,
         params.range,
@@ -868,6 +978,19 @@ pub async fn get_usage_dashboard_overview_rankings(
     State(state): State<AdminState>,
     Query(params): Query<UsageOverviewQueryParams>,
 ) -> impl IntoResponse {
+    if let Some(platform) = params.platform {
+        return platform_statistics_response(state.service.get_platform_usage_overview(
+            platform,
+            params.timezone,
+            params.range,
+            params.from,
+            params.to,
+            params.granularity,
+            params.top_n,
+            "rankings",
+        ));
+    }
+
     match state.service.get_usage_dashboard_overview_rankings(
         params.timezone,
         params.range,
@@ -887,6 +1010,16 @@ pub async fn get_usage_dashboard_windows(
     State(state): State<AdminState>,
     Query(params): Query<UsageDashboardQueryParams>,
 ) -> impl IntoResponse {
+    if let Some(platform) = params.platform {
+        return platform_statistics_response(state.service.get_platform_usage_statistics(
+            platform,
+            crate::usage::UsageStatisticsQuery::Windows {
+                timezone: params.timezone,
+                high_cache_threshold: state.service.platform_usage_high_cache_threshold(),
+            },
+        ));
+    }
+
     match state.service.get_usage_dashboard_windows(params.timezone) {
         Ok(data) => Json(data).into_response(),
         Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
@@ -899,6 +1032,15 @@ pub async fn get_usage_dashboard_series(
     State(state): State<AdminState>,
     Query(params): Query<UsageDashboardQueryParams>,
 ) -> impl IntoResponse {
+    if let Some(platform) = params.platform {
+        return platform_statistics_response(state.service.get_platform_usage_statistics(
+            platform,
+            crate::usage::UsageStatisticsQuery::Series {
+                timezone: params.timezone,
+            },
+        ));
+    }
+
     match state.service.get_usage_dashboard_series(params.timezone) {
         Ok(data) => Json(data).into_response(),
         Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
@@ -911,6 +1053,16 @@ pub async fn get_usage_dashboard_top(
     State(state): State<AdminState>,
     Query(params): Query<UsageDashboardWindowQueryParams>,
 ) -> impl IntoResponse {
+    if let Some(platform) = params.platform {
+        return platform_statistics_response(state.service.get_platform_usage_statistics(
+            platform,
+            crate::usage::UsageStatisticsQuery::Top {
+                timezone: params.timezone,
+                window_key: params.window_key,
+            },
+        ));
+    }
+
     match state
         .service
         .get_usage_dashboard_top(params.timezone, params.window_key)
@@ -926,6 +1078,16 @@ pub async fn get_usage_dashboard_breakdown(
     State(state): State<AdminState>,
     Query(params): Query<UsageDashboardWindowQueryParams>,
 ) -> impl IntoResponse {
+    if let Some(platform) = params.platform {
+        return platform_statistics_response(state.service.get_platform_usage_statistics(
+            platform,
+            crate::usage::UsageStatisticsQuery::Breakdown {
+                timezone: params.timezone,
+                window_key: params.window_key.unwrap_or_else(|| "today".into()),
+            },
+        ));
+    }
+
     let window_key = params.window_key.unwrap_or_else(|| "today".to_string());
     match state
         .service
@@ -942,6 +1104,16 @@ pub async fn get_usage_dashboard_account_billing(
     State(state): State<AdminState>,
     Query(params): Query<UsageDashboardWindowQueryParams>,
 ) -> impl IntoResponse {
+    if let Some(platform) = params.platform {
+        return platform_statistics_response(state.service.get_platform_usage_statistics(
+            platform,
+            crate::usage::UsageStatisticsQuery::AccountBilling {
+                timezone: params.timezone,
+                window_key: params.window_key.unwrap_or_else(|| "today".into()),
+            },
+        ));
+    }
+
     let window_key = params.window_key.unwrap_or_else(|| "today".to_string());
     match state
         .service
@@ -958,7 +1130,17 @@ pub async fn get_usage_dashboard_account_risk(
     State(state): State<AdminState>,
     Query(params): Query<UsageAccountRiskQueryParams>,
 ) -> impl IntoResponse {
+    let platform = params.platform;
     match params.into_query() {
+        Ok(query) if platform.is_some() => {
+            platform_statistics_response(state.service.get_platform_usage_statistics(
+                platform.unwrap(),
+                crate::usage::UsageStatisticsQuery::AccountRisk {
+                    query,
+                    costs: state.service.platform_usage_risk_costs(),
+                },
+            ))
+        }
         Ok(query) => match state.service.get_usage_dashboard_account_risk(query) {
             Ok(data) => Json(data).into_response(),
             Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
@@ -977,6 +1159,18 @@ pub async fn get_usage_dashboard_account_latency(
     State(state): State<AdminState>,
     Query(params): Query<UsageAccountLatencyQueryParams>,
 ) -> impl IntoResponse {
+    if let Some(platform) = params.platform {
+        return platform_statistics_response(state.service.get_platform_usage_latency(
+            platform,
+            params.timezone,
+            params.range,
+            params.from,
+            params.to,
+            params.account_id,
+            true,
+        ));
+    }
+
     match state.service.get_usage_dashboard_account_latency(
         params.timezone,
         params.range,
@@ -995,6 +1189,18 @@ pub async fn get_usage_dashboard_route_latency(
     State(state): State<AdminState>,
     Query(params): Query<UsageOverviewQueryParams>,
 ) -> impl IntoResponse {
+    if let Some(platform) = params.platform {
+        return platform_statistics_response(state.service.get_platform_usage_latency(
+            platform,
+            params.timezone,
+            params.range,
+            params.from,
+            params.to,
+            None,
+            false,
+        ));
+    }
+
     match state.service.get_usage_dashboard_route_latency(
         params.timezone,
         params.range,
@@ -1045,12 +1251,39 @@ pub async fn clear_usage_records(
     }
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct UsageCleanupPlatformQuery {
+    #[serde(default)]
+    pub platform: Option<crate::common::contracts::platform::Platform>,
+}
+
+fn apply_cleanup_platform(
+    query: UsageCleanupPlatformQuery,
+    request: &mut UsageCleanupRequest,
+) -> Result<(), String> {
+    if let Some(platform) = query.platform {
+        if request.platform.is_some_and(|body| body != platform) {
+            return Err("platform in query and body must match".into());
+        }
+        request.platform = Some(platform);
+    }
+    Ok(())
+}
+
 /// POST /api/admin/usage-records/cleanup/preview
 /// 预估手动分批清理会影响的 usage 记录数量。
 pub async fn preview_usage_cleanup(
     State(state): State<AdminState>,
-    Json(request): Json<UsageCleanupRequest>,
+    Query(scope): Query<UsageCleanupPlatformQuery>,
+    Json(mut request): Json<UsageCleanupRequest>,
 ) -> impl IntoResponse {
+    if let Err(error) = apply_cleanup_platform(scope, &mut request) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":error})),
+        )
+            .into_response();
+    }
     match state.service.preview_usage_cleanup(request) {
         Ok(data) => Json(data).into_response(),
         Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
@@ -1061,8 +1294,16 @@ pub async fn preview_usage_cleanup(
 /// 启动一次手动后台分批清理任务。
 pub async fn start_usage_cleanup(
     State(state): State<AdminState>,
-    Json(request): Json<UsageCleanupRequest>,
+    Query(scope): Query<UsageCleanupPlatformQuery>,
+    Json(mut request): Json<UsageCleanupRequest>,
 ) -> impl IntoResponse {
+    if let Err(error) = apply_cleanup_platform(scope, &mut request) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error":error})),
+        )
+            .into_response();
+    }
     match state.service.start_usage_cleanup(request) {
         Ok(data) => (StatusCode::ACCEPTED, Json(data)).into_response(),
         Err(e) => (e.status_code(), Json(e.into_response())).into_response(),
@@ -1128,6 +1369,7 @@ pub async fn get_audit_logs(
         parse_time(&params.until, "until"),
     ) {
         (Ok(since), Ok(until)) => crate::storage::postgres::AdminAuditLogFilter {
+            platform: params.platform,
             account_events_only: params.account_events.unwrap_or(false),
             account_event: params.account_event,
             account_source: params.account_source,
@@ -1167,7 +1409,8 @@ pub async fn get_account_event_summary(
     Query(params): Query<AccountEventSummaryQueryParams>,
 ) -> impl IntoResponse {
     let hours = params.hours.unwrap_or(24).clamp(1, 720);
-    match state.service.get_account_event_summary(
+    match state.service.get_account_event_summary_for_platform(
+        params.platform,
         hours,
         params.account_source,
         params.since,
@@ -1186,6 +1429,7 @@ mod tests {
     #[test]
     fn usage_records_query_ignores_blank_text_filters() {
         let query = UsageRecordsQueryParams {
+            platform: None,
             limit: Some(25),
             request_id: None,
             q: Some("   ".to_string()),
@@ -1226,6 +1470,7 @@ mod tests {
     #[test]
     fn usage_records_query_extracts_request_id_from_search_text() {
         let query = UsageRecordsQueryParams {
+            platform: None,
             limit: None,
             request_id: None,
             q: Some("请求 ID: req_01abcXYZ-123，模型 opus".to_string()),
@@ -1278,6 +1523,7 @@ mod tests {
     #[test]
     fn usage_records_query_keeps_explicit_request_id_over_search_text() {
         let query = UsageRecordsQueryParams {
+            platform: None,
             limit: None,
             request_id: Some("  req_01explicit  ".to_string()),
             q: Some("req_01fromq".to_string()),
@@ -1307,6 +1553,7 @@ mod tests {
     #[test]
     fn usage_records_query_rejects_invalid_enums_and_time() {
         let bad_status = UsageRecordsQueryParams {
+            platform: None,
             limit: None,
             request_id: None,
             q: None,
@@ -1331,6 +1578,7 @@ mod tests {
         assert!(bad_status.contains("无效 status"));
 
         let bad_source = UsageRecordsQueryParams {
+            platform: None,
             limit: None,
             request_id: None,
             q: None,
@@ -1355,6 +1603,7 @@ mod tests {
         assert!(bad_source.contains("无效 source"));
 
         let bad_time = UsageRecordsQueryParams {
+            platform: None,
             limit: None,
             request_id: None,
             q: None,
@@ -1390,6 +1639,7 @@ mod tests {
     #[test]
     fn usage_records_page_query_keeps_pagination_separate_from_filters() {
         let (query, page, limit) = UsageRecordsPageQueryParams {
+            platform: None,
             page: Some(3),
             limit: Some(50),
             request_id: None,
@@ -1421,6 +1671,79 @@ mod tests {
         assert_eq!(query.request_api_key_id, Some("a".repeat(64)));
         assert_eq!(query.endpoint.as_deref(), Some("/ha"));
     }
+    #[test]
+    fn g5_records_http_query_platform_is_optional_and_strict() {
+        use crate::platform::Platform;
+        use axum::extract::Query;
+        for platform in ["claude", "gemini"] {
+            let uri: axum::http::Uri = format!("/?platform={platform}").parse().unwrap();
+            let query = Query::<UsageRecordsQueryParams>::try_from_uri(&uri)
+                .unwrap()
+                .0
+                .into_query()
+                .unwrap();
+            let (paged, _, _) = Query::<UsageRecordsPageQueryParams>::try_from_uri(&uri)
+                .unwrap()
+                .0
+                .into_query()
+                .unwrap();
+            let expected = Some(if platform == "claude" {
+                Platform::Claude
+            } else {
+                Platform::Gemini
+            });
+            assert_eq!(query.platform, expected);
+            assert_eq!(paged.platform, expected);
+        }
+        let uri: axum::http::Uri = format!(
+            "/?platform=gemini&requestApiKeyId={}&page=2&limit=1&route=%2Fdfcache%2Fv1",
+            "a".repeat(64)
+        )
+        .parse()
+        .unwrap();
+        let (query, page, limit) = Query::<UsageRecordsPageQueryParams>::try_from_uri(&uri)
+            .unwrap()
+            .0
+            .into_query()
+            .unwrap();
+        assert_eq!(query.platform, Some(Platform::Gemini));
+        assert_eq!(query.request_api_key_id, Some("a".repeat(64)));
+        assert_eq!(query.route.as_deref(), Some("/dfcache/v1"));
+        assert_eq!((page, limit), (2, 1));
+        let uri: axum::http::Uri = "/".parse().unwrap();
+        assert_eq!(
+            Query::<UsageRecordsQueryParams>::try_from_uri(&uri)
+                .unwrap()
+                .0
+                .into_query()
+                .unwrap()
+                .platform,
+            None
+        );
+        assert_eq!(
+            Query::<UsageRecordsPageQueryParams>::try_from_uri(&uri)
+                .unwrap()
+                .0
+                .into_query()
+                .unwrap()
+                .0
+                .platform,
+            None
+        );
+        let bad: axum::http::Uri = "/?platform=other".parse().unwrap();
+        assert_eq!(
+            Query::<UsageRecordsQueryParams>::try_from_uri(&bad)
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            Query::<UsageRecordsPageQueryParams>::try_from_uri(&bad)
+                .unwrap_err()
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+    }
 }
 
 pub async fn promote_account_models(
@@ -1430,5 +1753,153 @@ pub async fn promote_account_models(
     match state.service.promote_account_models(id).await {
         Ok(response) => Json(response).into_response(),
         Err(error) => (error.status_code(), Json(error.into_response())).into_response(),
+    }
+}
+
+#[cfg(test)]
+mod g5_model_query_tests {
+    use super::*;
+    #[test]
+    fn model_query_defaults_distinguish_all_reads_from_claude_writes_and_reject_unknown() {
+        let read: ModelPlatformQuery = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert!(read.platform.is_none());
+        let write: ModelWritePlatformQuery = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(write.platform, crate::platform::Platform::Claude);
+        let gemini: ModelPlatformQuery =
+            serde_json::from_value(serde_json::json!({"platform":"gemini"})).unwrap();
+        assert_eq!(gemini.platform, Some(crate::platform::Platform::Gemini));
+        assert!(
+            serde_json::from_value::<ModelPlatformQuery>(serde_json::json!({"platform":"openai"}))
+                .is_err()
+        );
+        assert!(
+            serde_json::from_value::<ModelWritePlatformQuery>(
+                serde_json::json!({"platform":"openai"})
+            )
+            .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod cleanup_platform_g5_tests {
+    use super::*;
+    use crate::common::contracts::platform::Platform;
+
+    #[test]
+    fn cleanup_query_rejects_unknown_platform_with_http_400() {
+        let uri = "/api/admin/usage-records/cleanup/preview?platform=unknown"
+            .parse::<axum::http::Uri>()
+            .unwrap();
+        let error = Query::<UsageCleanupPlatformQuery>::try_from_uri(&uri).unwrap_err();
+        assert_eq!(error.into_response().status(), StatusCode::BAD_REQUEST);
+        let uri = "/api/admin/usage-records/cleanup/preview?platform=gemini"
+            .parse::<axum::http::Uri>()
+            .unwrap();
+        assert_eq!(
+            Query::<UsageCleanupPlatformQuery>::try_from_uri(&uri)
+                .unwrap()
+                .0
+                .platform,
+            Some(Platform::Gemini)
+        );
+    }
+
+    #[test]
+    fn cleanup_query_body_scope_matches_and_conflicts_are_rejected() {
+        let request =
+            || serde_json::from_value::<UsageCleanupRequest>(serde_json::json!({})).unwrap();
+        let mut scoped = request();
+        apply_cleanup_platform(
+            UsageCleanupPlatformQuery {
+                platform: Some(Platform::Gemini),
+            },
+            &mut scoped,
+        )
+        .unwrap();
+        assert_eq!(scoped.platform, Some(Platform::Gemini));
+        apply_cleanup_platform(UsageCleanupPlatformQuery { platform: None }, &mut scoped).unwrap();
+        assert_eq!(scoped.platform, Some(Platform::Gemini));
+        apply_cleanup_platform(
+            UsageCleanupPlatformQuery {
+                platform: Some(Platform::Gemini),
+            },
+            &mut scoped,
+        )
+        .unwrap();
+        assert!(
+            apply_cleanup_platform(
+                UsageCleanupPlatformQuery {
+                    platform: Some(Platform::Claude)
+                },
+                &mut scoped
+            )
+            .is_err()
+        );
+        assert_eq!(scoped.platform, Some(Platform::Gemini));
+        assert!(
+            serde_json::from_value::<UsageCleanupPlatformQuery>(
+                serde_json::json!({"platform": "unknown"})
+            )
+            .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod platform_statistics_g5_tests {
+    use super::*;
+    #[test]
+    fn unknown_statistics_platform_is_http_400_and_none_keeps_legacy_scope() {
+        let uri = "/api/admin/usage-summary?platform=unknown"
+            .parse::<axum::http::Uri>()
+            .unwrap();
+        let error = Query::<UsageDashboardQueryParams>::try_from_uri(&uri).unwrap_err();
+        assert_eq!(error.into_response().status(), StatusCode::BAD_REQUEST);
+        let uri = "/api/admin/usage-summary"
+            .parse::<axum::http::Uri>()
+            .unwrap();
+        assert!(
+            Query::<UsageDashboardQueryParams>::try_from_uri(&uri)
+                .unwrap()
+                .0
+                .platform
+                .is_none()
+        );
+    }
+    #[tokio::test]
+    async fn management_platform_overview_history_gap_is_structured_409() {
+        let response =
+            platform_statistics_response(Err(super::super::error::AdminServiceError::Conflict(
+                serde_json::json!({
+                    "code":"platform_statistics_history_incomplete",
+                    "platform":"gemini",
+                    "availableFrom":"2026-10-01T00:00:00Z",
+                    "sampleScope":"platform_rollup"
+                })
+                .to_string(),
+            )));
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let bytes = axum::body::to_bytes(response.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "platform_statistics_history_incomplete");
+        assert_eq!(body["platform"], "gemini");
+        assert_eq!(body["availableFrom"], "2026-10-01T00:00:00Z");
+        assert_eq!(body["sampleScope"], "platform_rollup");
+    }
+
+    #[tokio::test]
+    async fn incomplete_statistics_response_keeps_structured_coverage_with_http_409() {
+        let result=platform_statistics_response(Err(super::super::error::AdminServiceError::Conflict(serde_json::json!({"code":"platform_statistics_history_incomplete","platform":"gemini","availableFrom":"2026-12-04T00:00:00Z"}).to_string())));
+        assert_eq!(result.status(), StatusCode::CONFLICT);
+        let bytes = axum::body::to_bytes(result.into_body(), 4096)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(body["code"], "platform_statistics_history_incomplete");
+        assert_eq!(body["platform"], "gemini");
+        assert_eq!(body["availableFrom"], "2026-12-04T00:00:00Z");
     }
 }

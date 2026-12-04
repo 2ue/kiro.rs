@@ -11,6 +11,16 @@ use crate::usage::ports::{
 use crate::usage::*;
 
 impl UsagePersistence for PostgresUsageStore {
+    fn platform_statistics<'a>(
+        &'a self,
+        platform: crate::common::contracts::platform::Platform,
+        query: UsageStatisticsQuery,
+    ) -> UsageFuture<'a, anyhow::Result<serde_json::Value>> {
+        Box::pin(PostgresUsageStore::platform_statistics(
+            self, platform, query,
+        ))
+    }
+
     fn record_batch<'a>(
         &'a self,
         records: Vec<UsageRecord>,
@@ -24,6 +34,14 @@ impl UsagePersistence for PostgresUsageStore {
         Box::pin(PostgresUsageStore::soft_delete_cleanup_watermark(self))
     }
 
+    fn platform_cleanup_watermark<'a>(
+        &'a self,
+        platform: crate::common::contracts::platform::Platform,
+    ) -> UsageFuture<'a, anyhow::Result<Option<DateTime<Utc>>>> {
+        Box::pin(PostgresUsageStore::platform_cleanup_watermark(
+            self, platform,
+        ))
+    }
     fn query<'a>(
         &'a self,
         query: UsageRecordQuery,
@@ -163,6 +181,22 @@ impl UsageObservability for RedisStore {
         Box::pin(RedisStore::advance_usage_cleanup_watermark(self, cutoff))
     }
 
+    fn note_platform_cleanup_watermark(
+        &self,
+        platform: crate::common::contracts::platform::Platform,
+        cutoff: DateTime<Utc>,
+    ) -> i64 {
+        RedisStore::note_platform_cleanup_watermark(self, platform, cutoff)
+    }
+    fn advance_platform_cleanup_watermark<'a>(
+        &'a self,
+        platform: crate::common::contracts::platform::Platform,
+        cutoff: DateTime<Utc>,
+    ) -> UsageFuture<'a, anyhow::Result<i64>> {
+        Box::pin(RedisStore::advance_platform_cleanup_watermark(
+            self, platform, cutoff,
+        ))
+    }
     fn record_usage_summary<'a>(
         &'a self,
         record: &'a UsageRecord,

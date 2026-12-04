@@ -28,6 +28,7 @@ pub mod ports;
 mod query;
 mod record;
 mod recorder;
+mod statistics;
 #[cfg(test)]
 use ports::ignore_usage_record;
 use ports::{UsageObservability, UsagePersistence, UsageRecordObserver};
@@ -40,6 +41,7 @@ pub use query::*;
 pub use record::*;
 #[allow(unused_imports)]
 pub use recorder::*;
+pub use statistics::*;
 
 const DEFAULT_QUERY_LIMIT: usize = 100;
 const DEFAULT_PAGE_QUERY_LIMIT: usize = 20;
@@ -294,6 +296,7 @@ mod tests {
             status: UsageRecordStatus::Success,
             usage_source: source,
             raw_usage: None,
+            raw_upstream_usage: None,
             total_input_tokens: 100,
             compat_input_tokens: 50,
             billable_input_tokens: 50,
@@ -337,7 +340,7 @@ mod tests {
         }
     }
 
-    fn record(id: &str, cache_read: i32, source: UsageSource) -> UsageRecord {
+    pub(super) fn record(id: &str, cache_read: i32, source: UsageSource) -> UsageRecord {
         record_with_time(id, cache_read, source, Utc::now().to_rfc3339())
     }
 
@@ -610,6 +613,7 @@ mod tests {
             shutdown: Arc::new(UsageShutdownState::default()),
             rejected_after_shutdown: AtomicU64::new(0),
             cleanup_watermark_micros: AtomicI64::new(0),
+            platform_cleanup_watermarks: Mutex::new(HashMap::new()),
             rejected_by_cleanup_watermark: AtomicU64::new(0),
             backpressured_persist_records: AtomicU64::new(0),
             sampled_out_rejection_records: AtomicU64::new(0),
@@ -753,6 +757,7 @@ mod tests {
                 shutdown: Arc::new(UsageShutdownState::default()),
                 rejected_after_shutdown: AtomicU64::new(0),
                 cleanup_watermark_micros: AtomicI64::new(0),
+                platform_cleanup_watermarks: Mutex::new(HashMap::new()),
                 rejected_by_cleanup_watermark: AtomicU64::new(0),
                 backpressured_persist_records: AtomicU64::new(0),
                 sampled_out_rejection_records: AtomicU64::new(0),
@@ -1564,5 +1569,275 @@ mod tests {
         let mut success = queue_full_rejection("success");
         success.status = UsageRecordStatus::Success;
         assert!(!is_local_scheduler_rejection_record(&success));
+    }
+
+    #[test]
+    fn g5_records_platform_filters_before_paging_and_historical_default_is_claude() {
+        use crate::platform::Platform;
+        let recorder = UsageRecorder::new(16);
+        let mut old =
+            serde_json::to_value(record("old", 1, UsageSource::UpstreamMetadata)).unwrap();
+        old.as_object_mut().unwrap().remove("platform");
+        let old: UsageRecord = serde_json::from_value(old).unwrap();
+        assert_eq!(old.platform, Platform::Claude);
+        assert!(old.raw_upstream_usage.is_none());
+        assert!(
+            serde_json::to_value(&old)
+                .unwrap()
+                .get("rawUpstreamUsage")
+                .is_none()
+        );
+        recorder.record(old);
+        for (id, platform) in [
+            ("g1", Platform::Gemini),
+            ("c1", Platform::Claude),
+            ("g2", Platform::Gemini),
+            ("c2", Platform::Claude),
+        ] {
+            let mut item = record(id, 1, UsageSource::UpstreamMetadata);
+            item.platform = platform;
+            item.model = "same-model".into();
+            item.request_api_key_id = Some("same-key".into());
+            item.endpoint = "/dfcache/v1/v1beta/models/same-model:generateContent".into();
+            recorder.record(item);
+        }
+        let query = |platform| UsageRecordQuery {
+            platform,
+            model: Some("same-model".into()),
+            request_api_key_id: Some("same-key".into()),
+            route: Some("/dfcache/v1".into()),
+            limit: 1,
+            ..Default::default()
+        };
+        let all = recorder.query(query(None));
+        assert_eq!(all.total, 4);
+        for (platform, expected) in [
+            (Platform::Gemini, ["g2", "g1"]),
+            (Platform::Claude, ["c2", "c1"]),
+        ] {
+            let filtered = recorder.query(query(Some(platform)));
+            assert_eq!(filtered.total, 2);
+            assert_eq!(filtered.records.len(), 1);
+            assert_eq!(filtered.records[0].id, expected[0]);
+            let first = recorder.query_page(query(Some(platform)), 1, 1);
+            assert!(first.has_next);
+            assert_eq!(first.records[0].id, expected[0]);
+            let second = recorder.query_page(query(Some(platform)), 2, 1);
+            assert!(!second.has_next);
+            assert_eq!(second.records[0].id, expected[1]);
+        }
+        assert_eq!(recorder.query(UsageRecordQuery::default()).total, 5);
+    }
+
+    #[test]
+    fn g5_route_prefix_uses_last_v1_or_v1beta_segment() {
+        for (endpoint, expected) in [
+            ("/v1beta/models/x:generateContent", "/"),
+            ("/cc/v1beta", "/cc"),
+            ("/cc/v1/models/v1beta", "/cc/v1/models"),
+            (
+                "/dfcache/v1/v1beta/models/x:streamGenerateContent",
+                "/dfcache/v1",
+            ),
+            ("/dfcache/v1beta/v1/messages", "/dfcache/v1beta"),
+            ("/dfcache/v1/v1/messages", "/dfcache/v1"),
+            (
+                "/v1beta-not-version/models/x",
+                "/v1beta-not-version/models/x",
+            ),
+        ] {
+            assert_eq!(
+                usage_route_prefix_for_endpoint(endpoint),
+                expected,
+                "{endpoint}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod platform_cleanup_g5_tests {
+    use super::*;
+    use crate::common::contracts::platform::Platform;
+
+    #[tokio::test]
+    async fn platform_watermark_removes_only_target_and_global_cutoff_remains_independent() {
+        let recorder = UsageRecorder::new(20);
+        let cutoff = Utc::now() - ChronoDuration::hours(1);
+        let make = |id: &str, platform, time: DateTime<Utc>| {
+            let mut record = tests::record(id, 0, UsageSource::UpstreamMetadata);
+            record.platform = platform;
+            record.created_at = time.to_rfc3339();
+            record
+        };
+        recorder.record(make(
+            "old-claude",
+            Platform::Claude,
+            cutoff - ChronoDuration::minutes(1),
+        ));
+        recorder.record(make(
+            "old-gemini",
+            Platform::Gemini,
+            cutoff - ChronoDuration::minutes(1),
+        ));
+        assert_eq!(
+            recorder
+                .advance_platform_cleanup_watermark(Platform::Gemini, cutoff)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(recorder.cleanup_watermark_micros.load(Ordering::Acquire), 0);
+        let ids = recorder
+            .query(UsageRecordQuery::default())
+            .records
+            .into_iter()
+            .map(|record| record.id)
+            .collect::<Vec<_>>();
+        assert_eq!(ids, vec!["old-claude"]);
+        assert_eq!(
+            recorder.record(make(
+                "late-gemini",
+                Platform::Gemini,
+                cutoff - ChronoDuration::seconds(1)
+            )),
+            UsageRecordOutcome::RejectedCleanupWatermark
+        );
+        assert_ne!(
+            recorder.record(make(
+                "late-claude",
+                Platform::Claude,
+                cutoff - ChronoDuration::seconds(1)
+            )),
+            UsageRecordOutcome::RejectedCleanupWatermark
+        );
+        recorder
+            .advance_cleanup_watermark(cutoff + ChronoDuration::minutes(5))
+            .await
+            .unwrap();
+        for platform in Platform::ALL {
+            assert_eq!(
+                recorder.record(make(platform.as_str(), platform, cutoff)),
+                UsageRecordOutcome::RejectedCleanupWatermark
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod platform_cleanup_recovery_g5_tests {
+    use super::*;
+    use crate::common::contracts::platform::Platform;
+
+    #[tokio::test]
+    async fn platform_cleanup_uses_monotonic_effective_cutoff_when_called_with_an_older_value() {
+        let recorder = UsageRecorder::new(20);
+        let cutoff = Utc::now() - ChronoDuration::hours(1);
+        recorder
+            .platform_cleanup_watermarks
+            .lock()
+            .insert(Platform::Gemini, cutoff.timestamp_micros());
+        let mut gemini = tests::record("stale-memory-gemini", 0, UsageSource::UpstreamMetadata);
+        gemini.platform = Platform::Gemini;
+        gemini.created_at = (cutoff - ChronoDuration::seconds(1)).to_rfc3339();
+        let mut claude = gemini.clone();
+        claude.id = "preserved-memory-claude".to_string();
+        claude.platform = Platform::Claude;
+        drop(recorder.records.lock().push_replacing(gemini, 20));
+        drop(recorder.records.lock().push_replacing(claude, 20));
+        assert_eq!(
+            recorder
+                .advance_platform_cleanup_watermark(
+                    Platform::Gemini,
+                    cutoff - ChronoDuration::hours(1)
+                )
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            recorder
+                .records_snapshot()
+                .iter()
+                .map(|record| record.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["preserved-memory-claude"]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn recorder_recovers_global_and_platform_watermarks_from_postgres_before_accepting_records()
+     {
+        let Some(url) = crate::storage::integration_test_url("CLAUDE_POOL_TEST_POSTGRES_URL")
+        else {
+            return;
+        };
+        let mut config = crate::config::Config::default();
+        config.postgres.url = Some(url);
+        let owner = Arc::new(
+            crate::storage::postgres::PostgresStore::connect_test(&config)
+                .await
+                .unwrap(),
+        );
+        let persistence = Arc::new(crate::storage::postgres::PostgresUsageStore::new(
+            owner.clone(),
+        ));
+        let global = DateTime::from_timestamp_micros(
+            (Utc::now() - ChronoDuration::hours(2)).timestamp_micros(),
+        )
+        .unwrap();
+        let target = global + ChronoDuration::hours(1);
+        persistence
+            .advance_soft_delete_cleanup_watermark(global)
+            .await
+            .unwrap();
+        persistence
+            .advance_platform_cleanup_watermark(Platform::Gemini, target)
+            .await
+            .unwrap();
+        for round in 0..2 {
+            let recorder = UsageRecorder::with_postgres(20, persistence.clone());
+            let make = |id: &str, platform, time: DateTime<Utc>| {
+                let mut record =
+                    tests::record(&format!("{id}-{round}"), 0, UsageSource::UpstreamMetadata);
+                record.platform = platform;
+                record.created_at = time.to_rfc3339();
+                record
+            };
+            assert_eq!(
+                recorder.record(make(
+                    "gemini-late",
+                    Platform::Gemini,
+                    target - ChronoDuration::seconds(1)
+                )),
+                UsageRecordOutcome::RejectedCleanupWatermark
+            );
+            assert_eq!(
+                recorder.record(make(
+                    "claude-late",
+                    Platform::Claude,
+                    global - ChronoDuration::seconds(1)
+                )),
+                UsageRecordOutcome::RejectedCleanupWatermark
+            );
+            assert_ne!(
+                recorder.record(make(
+                    "claude-between",
+                    Platform::Claude,
+                    global + ChronoDuration::seconds(1)
+                )),
+                UsageRecordOutcome::RejectedCleanupWatermark
+            );
+            assert_ne!(
+                recorder.record(make("gemini-boundary", Platform::Gemini, target)),
+                UsageRecordOutcome::RejectedCleanupWatermark
+            );
+            assert_eq!(
+                recorder.cleanup_watermark_micros.load(Ordering::Acquire),
+                global.timestamp_micros()
+            );
+            recorder.shutdown(StdDuration::from_secs(5)).await;
+        }
+        owner.drop_test_schema().await.unwrap();
     }
 }
