@@ -6204,9 +6204,7 @@ impl AdminService {
             .into_iter()
             .map(|item| item.model)
             .collect::<Vec<_>>();
-        self.pricing_catalog
-            .sync_for_models(capability_models.iter().cloned())
-            .await;
+        self.pricing_catalog.sync().await;
         let mut status = self.pricing_catalog.status_for_models(capability_models);
         if let Err(err) = self.postgres_store.save_pricing_status(&status).await {
             tracing::warn!("保存手动同步后的模型价格到 PgSQL 失败: {}", err);

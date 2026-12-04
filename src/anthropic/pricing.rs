@@ -314,10 +314,6 @@ impl PricingCatalog {
         let inner = self.inner.read();
         let pricing =
             resolve_configured_price(&pricing_candidates, &inner.manual_prices, &inner.prices);
-        let manual_prices = inner.manual_prices.clone();
-        let base_prices = inner.prices.clone();
-        drop(inner);
-
         match pricing {
             Some((model, pricing)) => PricingEstimate {
                 model,
@@ -338,9 +334,12 @@ impl PricingCatalog {
                         available: true,
                         cost_usd: pricing.estimate(usage),
                     }
-                } else if let Some((model, pricing)) =
-                    nearest_priced_model(model, &manual_prices, &base_prices, &builtin_prices)
-                {
+                } else if let Some((model, pricing)) = nearest_priced_model(
+                    model,
+                    &inner.manual_prices,
+                    &inner.prices,
+                    &builtin_prices,
+                ) {
                     PricingEstimate {
                         model,
                         available: true,
@@ -377,21 +376,12 @@ impl PricingCatalog {
         inner.status()
     }
 
-    pub async fn sync_for_models(
-        &self,
-        candidate_models: impl IntoIterator<Item = String>,
-    ) -> PricingStatus {
-        self.sync_for_models_from_url(DEFAULT_PRICING_SOURCE_URL, candidate_models)
-            .await
+    pub async fn sync(&self) -> PricingStatus {
+        self.sync_from_url(DEFAULT_PRICING_SOURCE_URL).await
     }
 
-    async fn sync_for_models_from_url(
-        &self,
-        url: &str,
-        candidate_models: impl IntoIterator<Item = String>,
-    ) -> PricingStatus {
-        let candidate_models = pricing_sync_candidates(candidate_models);
-        match self.fetch_remote_prices(url, &candidate_models).await {
+    async fn sync_from_url(&self, url: &str) -> PricingStatus {
+        match self.fetch_remote_prices(url).await {
             Ok(prices) => {
                 let mut inner = self.inner.write();
                 let (merged, sources) = merge_price_sources(&prices);
@@ -415,7 +405,6 @@ impl PricingCatalog {
     async fn fetch_remote_prices(
         &self,
         url: &str,
-        candidate_models: &BTreeSet<String>,
     ) -> anyhow::Result<HashMap<String, ModelPricing>> {
         let value: serde_json::Value = self
             .client
@@ -427,7 +416,7 @@ impl PricingCatalog {
             .error_for_status()?
             .json()
             .await?;
-        parse_litellm_prices(&value, candidate_models)
+        parse_litellm_prices(&value)
     }
 }
 
@@ -506,148 +495,46 @@ pub fn canonical_pricing_model(model: &str) -> String {
 
 fn parse_litellm_prices(
     value: &serde_json::Value,
-    candidate_models: &BTreeSet<String>,
 ) -> anyhow::Result<HashMap<String, ModelPricing>> {
     let object = value
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("pricing payload is not an object"))?;
     let mut prices = HashMap::new();
-    for model in candidate_models {
-        if let Some(entry) = find_litellm_entry(object, model)
-            && let Some(pricing) = pricing_from_entry(entry)
-        {
-            prices.insert(model.clone(), pricing);
-        }
-    }
-
-    for (key, entry) in object {
+    for (model, entry) in object {
         if entry
-            .get("litellm_provider")
+            .get("mode")
             .and_then(serde_json::Value::as_str)
-            != Some("anthropic")
-            || entry.get("mode").and_then(serde_json::Value::as_str) != Some("chat")
+            .is_some_and(|mode| !matches!(mode, "chat" | "responses" | "completion"))
         {
             continue;
         }
-        let Some(model) = canonical_anthropic_model_id(key) else {
-            continue;
-        };
-        if claude_pricing_tier(&model).is_none() {
+        let model = normalize_pricing_model_id(model);
+        if model.is_empty() {
             continue;
         }
-        if let Some(pricing) = pricing_from_entry(entry) {
-            if key == &model {
-                prices.insert(model, pricing);
-            } else {
-                prices.entry(model).or_insert(pricing);
-            }
+        if let Some(pricing) = pricing_from_entry(entry, &model) {
+            prices.insert(model, pricing);
         }
     }
 
     if prices.is_empty() {
-        anyhow::bail!("pricing payload did not contain candidate models");
+        anyhow::bail!("pricing payload did not contain usable text model prices");
     }
 
+    // Only direct Claude IDs share canonical aliases. Provider/region prices stay exact.
+    let aliases = prices
+        .iter()
+        .filter_map(|(model, pricing)| {
+            model.strip_prefix("claude-")?;
+            Some((canonical_pricing_model(model), model.clone(), *pricing))
+        })
+        .collect::<Vec<_>>();
+    let mut aliases = aliases;
+    aliases.sort_by(|a, b| b.1.cmp(&a.1));
+    for (alias, _, pricing) in aliases {
+        prices.entry(alias).or_insert(pricing);
+    }
     Ok(prices)
-}
-
-fn find_litellm_entry<'a>(
-    object: &'a serde_json::Map<String, serde_json::Value>,
-    canonical_model: &str,
-) -> Option<&'a serde_json::Value> {
-    for key in litellm_candidate_keys(canonical_model) {
-        if let Some(value) = object.get(&key)
-            && litellm_entry_is_anthropic_chat(&key, value)
-            && pricing_from_entry(value).is_some()
-        {
-            return Some(value);
-        }
-    }
-    None
-}
-
-fn litellm_candidate_keys(canonical_model: &str) -> Vec<String> {
-    let mut keys = vec![canonical_model.to_string()];
-    let dashed_as_dots = canonical_model.replace('-', ".");
-    push_candidate_exact(&mut keys, &dashed_as_dots);
-    if let Some(dotted_minor) = claude_family_minor_dot_candidate(canonical_model) {
-        push_candidate_exact(&mut keys, &dotted_minor);
-    }
-    push_candidate_exact(&mut keys, &format!("anthropic.{}", canonical_model));
-    push_candidate_exact(&mut keys, &format!("anthropic.{}", dashed_as_dots));
-    if let Some((family, major, minor)) = claude_family_parts(canonical_model) {
-        let dated = match (family, major, minor) {
-            ("haiku", 4, 5) => Some(("20251001", "-v1:0")),
-            ("sonnet", 4, 5) => Some(("20250929", "-v1:0")),
-            ("opus", 4, 5) => Some(("20251101", "-v1:0")),
-            ("opus", 4, 6) => Some(("20260205", "-v1")),
-            ("opus", 4, 7) => Some(("20260416", "")),
-            _ => None,
-        };
-        if let Some((date, suffix)) = dated {
-            let plain = format!("claude-{family}-{major}-{minor}-{date}");
-            push_candidate_exact(&mut keys, &plain);
-            push_candidate_exact(&mut keys, &format!("anthropic.{plain}{suffix}"));
-        }
-        if family == "sonnet" && major == 4 && minor == 6 {
-            push_candidate_exact(&mut keys, "anthropic.claude-sonnet-4-6");
-        }
-        if family == "opus" && major == 4 && minor == 6 {
-            push_candidate_exact(&mut keys, "anthropic.claude-opus-4-6-v1");
-        }
-        if family == "opus" && major == 4 && minor == 7 {
-            push_candidate_exact(&mut keys, "anthropic.claude-opus-4-7");
-        }
-    }
-    let mut deduped = Vec::with_capacity(keys.len());
-    for key in keys {
-        if !deduped.contains(&key) {
-            deduped.push(key);
-        }
-    }
-    deduped
-}
-
-fn litellm_entry_is_anthropic_chat(key: &str, value: &serde_json::Value) -> bool {
-    let provider = value
-        .get("litellm_provider")
-        .and_then(serde_json::Value::as_str);
-    let mode = value.get("mode").and_then(serde_json::Value::as_str);
-    provider.is_none_or(|provider| provider == "anthropic")
-        && mode.is_none_or(|mode| mode == "chat")
-        && (provider == Some("anthropic") || key.starts_with("claude-"))
-}
-
-fn canonical_anthropic_model_id(key: &str) -> Option<String> {
-    let model = key
-        .strip_prefix("anthropic/")
-        .or_else(|| key.strip_prefix("anthropic."))
-        .unwrap_or(key);
-    if !model.starts_with("claude-") {
-        return None;
-    }
-    let canonical = canonical_pricing_model(model).replace('.', "-");
-    Some(canonical)
-}
-
-fn claude_family_parts(model: &str) -> Option<(&str, u32, u32)> {
-    let (family, version) = claude_pricing_tier(model)?;
-    let (major, minor) = version?;
-    Some((family, major, minor))
-}
-
-fn pricing_sync_candidates(models: impl IntoIterator<Item = String>) -> BTreeSet<String> {
-    let mut candidates = BTreeSet::new();
-    for model in models {
-        for candidate in pricing_model_candidates(&model) {
-            candidates.insert(candidate);
-        }
-    }
-    // Kiro capability discovery is intentionally not the authority for billing models.
-    // Include the Claude Code display catalog and the built-in price catalog on every sync.
-    candidates.extend(default_pricing_models());
-    candidates.extend(super::forced_model::pricing_catalog_model_ids());
-    candidates
 }
 
 fn known_claude_models() -> BTreeSet<String> {
@@ -662,6 +549,9 @@ fn pricing_model_candidates(model: &str) -> Vec<String> {
     let normalized = normalize_pricing_model_id(model);
     if normalized.is_empty() {
         return Vec::new();
+    }
+    if !normalized.starts_with("claude-") {
+        return vec![normalized];
     }
 
     let mut candidates = Vec::new();
@@ -867,26 +757,31 @@ fn claude_family_version_candidate(model: &str) -> Option<String> {
     }
 }
 
-fn pricing_from_entry(value: &serde_json::Value) -> Option<ModelPricing> {
+fn pricing_from_entry(value: &serde_json::Value, model: &str) -> Option<ModelPricing> {
+    let input = number_field(value, "input_cost_per_token")?;
+    let claude = model.contains("claude-");
     let pricing = ModelPricing {
-        input_cost_per_token: number_field(value, "input_cost_per_token")?,
+        input_cost_per_token: input,
         output_cost_per_token: number_field(value, "output_cost_per_token")?,
         cache_creation_input_token_cost: number_field(value, "cache_creation_input_token_cost")
-            .unwrap_or_else(|| number_field(value, "input_cost_per_token").unwrap_or(0.0) * 1.25),
+            .unwrap_or(input * if claude { 1.25 } else { 1.0 }),
         cache_creation_1h_input_token_cost: number_field(
             value,
             "cache_creation_input_token_cost_above_1hr",
         )
-        .unwrap_or(0.0),
+        .unwrap_or(input * if claude { 2.0 } else { 1.0 }),
         cache_read_input_token_cost: number_field(value, "cache_read_input_token_cost")
-            .unwrap_or_else(|| number_field(value, "input_cost_per_token").unwrap_or(0.0) * 0.1),
+            .unwrap_or(input * if claude { 0.1 } else { 1.0 }),
     }
     .with_derived_cache_creation_1h_cost();
     pricing.is_usable().then_some(pricing)
 }
 
 fn number_field(value: &serde_json::Value, field: &str) -> Option<f64> {
-    value.get(field).and_then(serde_json::Value::as_f64)
+    value
+        .get(field)
+        .and_then(serde_json::Value::as_f64)
+        .filter(|price| price.is_finite() && *price >= 0.0)
 }
 
 fn default_pricing_models() -> BTreeSet<String> {
@@ -1157,10 +1052,13 @@ mod tests {
 
         assert_eq!(catalog.model_pricing("custom-unpriced-model"), None);
         assert!(
-            pricing_from_entry(&serde_json::json!({
-                "input_cost_per_token": -0.000001,
-                "output_cost_per_token": 0.000005
-            }))
+            pricing_from_entry(
+                &serde_json::json!({
+                    "input_cost_per_token": -0.000001,
+                    "output_cost_per_token": 0.000005
+                }),
+                "claude-opus-4-6"
+            )
             .is_none()
         );
     }
@@ -1534,34 +1432,6 @@ mod tests {
     }
 
     #[test]
-    fn litellm_candidate_keys_cover_anthropic_prefixed_models() {
-        let sonnet = litellm_candidate_keys("claude-sonnet-4-6");
-        assert!(sonnet.contains(&"anthropic.claude-sonnet-4-6".to_string()));
-
-        let opus = litellm_candidate_keys("claude-opus-4-6");
-        assert!(opus.contains(&"anthropic.claude-opus-4-6-v1".to_string()));
-
-        let haiku = litellm_candidate_keys("claude-haiku-4-5");
-        assert!(haiku.contains(&"anthropic.claude-haiku-4-5-20251001-v1:0".to_string()));
-    }
-
-    #[test]
-    fn pricing_sync_candidates_include_capability_models_and_family_version_fallbacks() {
-        let candidates = pricing_sync_candidates([
-            "claude-opus-4-8-thinking".to_string(),
-            "claude-opus-4.8".to_string(),
-            "claude-opus-4-8-20260529".to_string(),
-        ]);
-
-        assert!(candidates.contains("claude-opus-4-8-thinking"));
-        assert!(candidates.contains("claude-opus-4-8"));
-        assert!(candidates.contains("claude-opus-4-8-20260529"));
-        assert!(candidates.contains("claude-fable-5-1"));
-        assert!(candidates.contains("claude-mythos-5-2"));
-        assert!(candidates.contains("claude-opus-5-5"));
-    }
-
-    #[test]
     fn public_feed_discovers_new_anthropic_models_and_rejects_other_providers() {
         let value = serde_json::json!({
             "claude-haiku-6-1": {
@@ -1584,8 +1454,7 @@ mod tests {
             }
         });
 
-        let prices =
-            parse_litellm_prices(&value, &pricing_sync_candidates(std::iter::empty())).unwrap();
+        let prices = parse_litellm_prices(&value).unwrap();
 
         assert_eq!(prices["claude-haiku-6-1"].input_cost_per_token, 0.000007);
         assert!(!prices.contains_key("claude-sonnet-6-1"));
@@ -1613,9 +1482,7 @@ mod tests {
             }
         });
         let (url, task) = serve_once(200, serde_json::to_vec(&feed).unwrap()).await;
-        let synced = catalog
-            .sync_for_models_from_url(&url, Vec::<String>::new())
-            .await;
+        let synced = catalog.sync_from_url(&url).await;
         task.await.unwrap();
         assert!(synced.last_error.is_none());
         assert!(synced.persisted_base_models.iter().any(|item| {
@@ -1632,9 +1499,7 @@ mod tests {
             .unwrap();
         for (status, body) in [(500, Vec::new()), (200, b"{".to_vec())] {
             let (url, task) = serve_once(status, body).await;
-            let failed = catalog
-                .sync_for_models_from_url(&url, Vec::<String>::new())
-                .await;
+            let failed = catalog.sync_from_url(&url).await;
             task.await.unwrap();
             assert!(failed.last_error.is_some());
             let current = catalog
@@ -1725,9 +1590,8 @@ mod tests {
                 "cache_read_input_token_cost": 0.0000005
             }
         });
-        let candidates = pricing_sync_candidates(["claude-opus-4-8-thinking".to_string()]);
 
-        let prices = parse_litellm_prices(&value, &candidates).unwrap();
+        let prices = parse_litellm_prices(&value).unwrap();
 
         assert_eq!(
             prices.get("claude-opus-4-8").copied(),
@@ -1759,11 +1623,130 @@ mod tests {
                 "cache_read_input_token_cost": 0.0000002
             }
         });
-        let candidates = pricing_sync_candidates(std::iter::empty());
-        let prices = parse_litellm_prices(&value, &candidates).unwrap();
+        let prices = parse_litellm_prices(&value).unwrap();
 
         assert_eq!(prices["claude-fable-5-1"].input_cost_per_token, 0.00001);
         assert_eq!(prices["claude-mythos-5-2"].output_cost_per_token, 0.00004);
+    }
+
+    fn publish_fixture_prices(
+        catalog: &PricingCatalog,
+        value: &serde_json::Value,
+    ) -> PricingStatus {
+        let prices = parse_litellm_prices(value).unwrap();
+        let (prices, sources) = merge_price_sources(&prices);
+        let mut inner = catalog.inner.write();
+        inner.prices = prices;
+        inner.sources = sources;
+        inner.last_error = None;
+        inner.status()
+    }
+
+    #[test]
+    fn independent_catalog_prices_new_claude_and_external_models_without_accounts() {
+        let value = serde_json::json!({
+            "claude-opus-9-1-20290101": {
+                "mode": "chat",
+                "input_cost_per_token": 0.000005,
+                "output_cost_per_token": 0.000025,
+                "cache_creation_input_token_cost": 0.00000625,
+                "cache_read_input_token_cost": 0.0000005
+            },
+            "external-v9": {
+                "mode": "responses",
+                "input_cost_per_token": 0.000002,
+                "output_cost_per_token": 0.000008,
+                "cache_read_input_token_cost": 0.000001
+            }
+        });
+        let catalog = PricingCatalog::new();
+        let status = publish_fixture_prices(&catalog, &value);
+        assert!(status.last_error.is_none());
+        let usage = CacheUsage {
+            total_input_tokens: 150,
+            input_tokens: 100,
+            output_tokens: 10,
+            cache_read_input_tokens: 50,
+            cache_creation_input_tokens: 0,
+            cache_creation_5m_input_tokens: 0,
+            cache_creation_1h_input_tokens: 0,
+        };
+        let claude = catalog.estimate("claude-opus-9-1-thinking[1m]", usage);
+        assert!(claude.available);
+        assert!((claude.cost_usd - 0.000775).abs() < 1e-12);
+        let external = catalog.estimate("external-v9", usage);
+        assert!(external.available);
+        assert!((external.cost_usd - 0.00033).abs() < 1e-12);
+        assert!(!catalog.estimate("unknown-model-v99", usage).available);
+    }
+
+    #[test]
+    fn provider_prices_and_explicit_claude_versions_are_not_overwritten_by_aliases() {
+        let value = serde_json::json!({
+            "claude-opus-9-1": {"input_cost_per_token": 0.000005, "output_cost_per_token": 0.000025},
+            "claude-opus-9-1-20290101": {"input_cost_per_token": 0.000007, "output_cost_per_token": 0.000035},
+            "provider/claude-opus-9-1": {"input_cost_per_token": 0.000009, "output_cost_per_token": 0.000045},
+            "anthropic.claude-opus-9-1-v1": {"input_cost_per_token": 0.000011, "output_cost_per_token": 0.000055}
+        });
+        let catalog = PricingCatalog::new();
+        publish_fixture_prices(&catalog, &value);
+        for (model, expected) in [
+            ("claude-opus-9-1", 0.000005),
+            ("claude-opus-9-1-20290101", 0.000007),
+            ("provider/claude-opus-9-1", 0.000009),
+            ("anthropic.claude-opus-9-1-v1", 0.000011),
+        ] {
+            assert_eq!(
+                catalog.model_pricing(model).unwrap().input_cost_per_token,
+                expected,
+                "{model}"
+            );
+        }
+        assert!(
+            catalog
+                .model_pricing("unknown-provider/claude-opus-9-1")
+                .is_none()
+        );
+        assert!(
+            catalog
+                .model_pricing("unknown-provider/claude-sonnet-4-6")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn non_claude_prices_use_explicit_cache_rates_or_ordinary_input_rate() {
+        let value = serde_json::json!({
+            "external-plain": {"mode":"completion", "input_cost_per_token":0.000002, "output_cost_per_token":0.000008},
+            "external-cached": {"mode":"chat", "input_cost_per_token":0.000002, "output_cost_per_token":0.000008, "cache_read_input_token_cost":0.0000005, "cache_creation_input_token_cost":0.000003, "cache_creation_input_token_cost_above_1hr":0.000004}
+        });
+        let prices = parse_litellm_prices(&value).unwrap();
+        let usage = CacheUsage {
+            total_input_tokens: 400,
+            input_tokens: 100,
+            output_tokens: 10,
+            cache_creation_input_tokens: 200,
+            cache_creation_5m_input_tokens: 100,
+            cache_creation_1h_input_tokens: 100,
+            cache_read_input_tokens: 100,
+        };
+        assert!((prices["external-plain"].estimate(usage) - 0.00088).abs() < 1e-12);
+        assert!((prices["external-cached"].estimate(usage) - 0.00103).abs() < 1e-12);
+    }
+
+    #[test]
+    fn catalog_excludes_non_text_and_invalid_token_prices() {
+        let value = serde_json::json!({
+            "text": {"mode":"chat", "input_cost_per_token":1.0, "output_cost_per_token":2.0},
+            "image": {"mode":"image_generation", "input_cost_per_token":1.0, "output_cost_per_token":2.0},
+            "audio": {"mode":"audio_speech", "input_cost_per_token":1.0, "output_cost_per_token":2.0},
+            "embedding": {"mode":"embedding", "input_cost_per_token":1.0, "output_cost_per_token":0.0},
+            "negative": {"mode":"chat", "input_cost_per_token":-1.0, "output_cost_per_token":2.0},
+            "per-request": {"mode":"chat", "input_cost_per_request":1.0}
+        });
+        let prices = parse_litellm_prices(&value).unwrap();
+        assert_eq!(prices.len(), 1);
+        assert!(prices.contains_key("text"));
     }
 
     #[test]
@@ -1777,8 +1760,7 @@ mod tests {
                 "cache_read_input_token_cost": 0.0000002
             }
         });
-        let candidates = pricing_sync_candidates(["claude-opus-5-5".to_string()]);
-        let pricing = parse_litellm_prices(&value, &candidates).unwrap()["claude-opus-5-5"];
+        let pricing = parse_litellm_prices(&value).unwrap()["claude-opus-5-5"];
         assert_eq!(pricing.cache_creation_1h_input_token_cost, 0.000008);
 
         let write = |five_minutes: i32, one_hour: i32| CacheUsage {
