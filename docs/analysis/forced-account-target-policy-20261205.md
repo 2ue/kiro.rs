@@ -108,3 +108,31 @@ forced handler 在真正发送前已按目标决定：思考能力、context win
 7. 每次视觉内部调用记录子调用成本和原始积分，最终调用记录实际模型成本；对外收费规则需明确是合计还是套餐包含。完全没有交付内容时不能因为内部识图成功而向调用方计输出费用；部分交付后按既有实际内容语义计费。
 
 本轮整轮图片切换未引入上述两阶段机制，不声称已实现跨轮识图缓存或在历史图片仍存在时自动回到低价模型。
+
+## 建议界面与配置结构
+
+统一放在“收敛规则”内，保留原字段但把界面文案明确为“规则未命中目标（defaultTarget）”；另加“账号不支持时启用备选”开关、有序目标列表、调度优先方式。提示空列表账号继续使用规则目标。不是把原defaultTarget悄悄改成两个含义。
+
+示意配置（待实施，不代表当前服务支持）：
+
+```json
+{
+  "forcedModelMapping": {
+    "enabled": true,
+    "rules": [{ "families": ["opus", "sonnet", "haiku", "fable"], "target": "deepseek-3.2" }],
+    "defaultTarget": "deepseek-3.2",
+    "accountFallback": {
+      "enabled": true,
+      "targets": ["glm-5", "qwen3-coder-next", "claude-haiku-4-5"],
+      "selectionOrder": "account_first"
+    },
+    "imageRouting": {
+      "enabled": true,
+      "target": "claude-haiku-4-5",
+      "onlyWhenUnsupported": true
+    }
+  }
+}
+```
+
+候选列表的顺序是人工配置偏好，不声称按实时价格自动排序。若选择 `model_first`，应在界面说明它会把Fast/priority作用范围收窄到同一模型级别。图片请求不应逐一尝试上述TEXT备选；先收窄为视觉候选，然后执行账号限制。
