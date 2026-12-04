@@ -43,11 +43,24 @@
   "realUpstream": "not passed; prior forced requests all upstream 403; 162 source credentials remain unchecked",
   "release": "not published",
   "remaining": [
-    "cross-branch synchronization",
-    "full Rust feature/release gates",
-    "real upstream account pool validation",
-    "official segmented rate footnotes",
-    "unknown marketing-name protocol mappings",
-    "wire/cooldown and historical config audit"
-  ]
+    "complete release gates and independent DB retry",
+    "final forced compile after remote sync",
+    "real successful upstream calls for mapping",
+    "162 credentials still require checks",
+    "full claude storage and release gates"
+  ],
+  "branches": {
+    "main": "cb3a6880",
+    "forced": "main canonical and wire changes plus remote upstream risk changes merged; final compile pending",
+    "claude": "26631343 independently ported; directed 2+36+12+6 and UI179 passed"
+  },
+  "wireAndCooldownFollowup": {
+    "identity": 9,
+    "modelCooldown": 1,
+    "degrade": 44,
+    "ignored": 1,
+    "failures": 0
+  },
+  "officialCreditBands": "Haiku 5.5 / GPT / Grok official footnotes included; UI helper6 passed and build passed",
+  "testInstance": "19023 is currently owned by a separate active thinking-defaults validation session; not replaced"
 }

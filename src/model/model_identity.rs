@@ -30,10 +30,10 @@ pub fn exact_model_identity_matches(left: &str, right: &str) -> bool {
 pub fn model_query_spellings(value: &str) -> Vec<String> {
     let canonical = canonical_model_id(value);
     let mut values = vec![canonical.clone()];
-    if let Some(dotted) = dotted_claude_version(&canonical) {
-        if dotted != canonical {
-            values.push(dotted);
-        }
+    if let Some(dotted) = dotted_claude_version(&canonical)
+        && dotted != canonical
+    {
+        values.push(dotted);
     }
     let original = value.trim().to_string();
     if !values.contains(&original) {

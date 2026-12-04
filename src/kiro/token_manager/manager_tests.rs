@@ -6964,11 +6964,11 @@ async fn test_model_scoped_429_high_concurrency_disabled_and_model_filters() {
             .iter()
             .find(|entry| entry.id == id)
             .unwrap();
-        assert!(
-            entry.cooldowns.iter().any(|cooldown| {
-                !cooldown.global && cooldown.model.as_deref() == Some(OPUS_MODEL)
-            })
-        );
+        assert!(entry.cooldowns.iter().any(|cooldown| {
+            !cooldown.global
+                && cooldown.model.as_deref()
+                    == Some(crate::model::model_identity::canonical_model_id(OPUS_MODEL).as_str())
+        }));
     }
     for id in [11_u64, 12] {
         assert!(
