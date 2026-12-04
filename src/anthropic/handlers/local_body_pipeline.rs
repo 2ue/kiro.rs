@@ -355,6 +355,30 @@ pub(super) fn prepare_with_plan(
     native_reasoning_capability: KiroReasoningCapabilityState,
     plan: LocalKiroBodyPlan,
 ) -> Result<PreparedLocalKiroBody, LocalBodyPrepareError> {
+    let requested_model = model_resolution
+        .forced
+        .as_ref()
+        .map_or(payload.model.as_str(), |forced| {
+            forced.display_model.as_str()
+        });
+    if let Err(message) = super::super::thinking_policy::validate_target(
+        requested_model,
+        &runtime_config.thinking_policy,
+        endpoint,
+        model_resolution
+            .upstream_model
+            .as_deref()
+            .unwrap_or(&payload.model),
+    ) {
+        return Err(LocalBodyPrepareError {
+            response: envelope::error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request_error",
+                message,
+            ),
+            error_metadata: json!({"localBodyPrepareKind":"thinking_policy_unsupported"}),
+        });
+    }
     debug_assert_eq!(plan.profile.as_str(), "local_credential");
     debug_assert_eq!(plan.conversion, BodyStageState::Enabled);
     // Structured output is served through an internal tool, so every later stage (conversion,
@@ -382,7 +406,7 @@ pub(super) fn prepare_with_plan(
     ) || (payload.thinking.as_ref().is_some_and(|t| t.is_enabled())
         && runtime_config
             .thinking_policy
-            .resolve(
+            .effective(
                 endpoint,
                 model_resolution
                     .forced
@@ -391,9 +415,9 @@ pub(super) fn prepare_with_plan(
                         forced.display_model.as_str()
                     }),
             )
-            .is_some_and(|r| {
-                r.display == crate::model::thinking_policy::ThinkingVisibility::ForceShow
-            }));
+            .1
+            .display
+            == crate::model::thinking_policy::ThinkingVisibility::ForceShow);
     // 语言识别必须基于进入转换前的完整 payload，不能使用后续裁剪后的副本。
     let language_turn_reminder = language_turn_reminder_for_payload(&injections, payload);
     let converter_options = ConverterOptions {

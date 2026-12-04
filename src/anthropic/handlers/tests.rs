@@ -20351,6 +20351,7 @@ fn screening_model_access_restriction_stops_at_first_signal_and_preserves_indepe
                         let flushed = worker.shutdown(Duration::from_secs(10)).await;
                         assert!(flushed.flushed && !flushed.timed_out && !flushed.task_failed, "risk mutation flush: {flushed:?}");
                         tokio::time::timeout(Duration::from_secs(5),async {
+
                             loop {
                                 let credentials = store.load_credentials().await.unwrap();
                                 let account = credentials.iter().find(|c|c.id==Some(credential)).unwrap();
@@ -20886,4 +20887,103 @@ final answer",
     let wire = serde_json::to_string(&content).unwrap();
     assert!(!wire.contains("private trace"));
     assert!(wire.contains("final answer"));
+}
+
+async fn run_thinking_policy_defaults_http_matrix() {
+    for stream in [false, true] {
+        for (defaults, overrides, supplied, expected) in [
+            (
+                json!({"computation":"preserve","display":"preserve","budgetTokens":"preserve"}),
+                json!({}),
+                json!({"type":"adaptive","display":"updates"}),
+                StatusCode::OK,
+            ),
+            (
+                json!({"computation":"enabled","display":"summarized","budgetTokens":2048}),
+                json!({}),
+                json!({"type":false,"display":12}),
+                StatusCode::OK,
+            ),
+            (
+                json!({"computation":"enabled","display":"summarized","budgetTokens":2048}),
+                json!({}),
+                json!({"type":"enabled"}),
+                StatusCode::OK,
+            ),
+            (
+                json!({"computation":"enabled","display":"summarized","budgetTokens":2048}),
+                json!({}),
+                json!({"type":"enabled","budget_tokens":1}),
+                StatusCode::OK,
+            ),
+            (
+                json!({"computation":"preserve","display":"preserve","budgetTokens":"preserve"}),
+                json!({}),
+                json!({"type":"unknown","display":"updates"}),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                json!({"computation":"preserve","display":"preserve","budgetTokens":"preserve"}),
+                json!({"mode":"force_off","display":"force_show"}),
+                json!({"type":"enabled","budget_tokens":2048,"display":"updates"}),
+                StatusCode::OK,
+            ),
+        ] {
+            let upstream = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::BinaryEventStreamWithJsonContentType,
+            )
+            .await;
+            let (app, recorder) =
+                handler_eventstream_fault_router_with_config(&upstream.base_url, 1, 1, |config| {
+                    config.thinking_policy =
+                        serde_json::from_value(json!({"defaults":defaults,"overrides":overrides}))
+                            .unwrap();
+                });
+            let body = json!({"model":"claude-sonnet-4-20250514","max_tokens":4096,"stream":stream,"thinking":supplied,"messages":[{"role":"user","content":"hello"}]});
+            let response = tokio::time::timeout(
+                Duration::from_secs(5),
+                app.oneshot(multimodal_handler_request(
+                    "/cc/v1/messages",
+                    body.to_string(),
+                )),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(
+                response.status(),
+                expected,
+                "stream={stream}, controls={supplied}"
+            );
+            let request_id = response_request_id(&response);
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            if expected == StatusCode::OK {
+                assert!(
+                    String::from_utf8_lossy(&bytes).contains("recovered-ok"),
+                    "{}",
+                    String::from_utf8_lossy(&bytes)
+                );
+                if let Some(budget) = defaults["budgetTokens"].as_i64() {
+                    let record = usage_record_for_request(&recorder, &request_id);
+                    assert_eq!(
+                        record.error_metadata.as_ref().unwrap()["thinkingPolicy"]["budgetTokens"],
+                        budget
+                    );
+
+                }
+            } else {
+                assert_eq!(upstream.hits(), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn thinking_policy_defaults_http_matrix() {
+    run_handler_fixture_on_large_stack_thread(
+        "thinking-policy-defaults-http",
+        run_thinking_policy_defaults_http_matrix,
+    );
 }
