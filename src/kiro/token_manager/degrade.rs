@@ -51,7 +51,7 @@ impl DegradeScore {
 /// 模型名归一化；`None`（未指定模型）用空串作为键。
 pub(super) fn model_key(model: Option<&str>) -> String {
     model
-        .map(|value| value.trim().to_ascii_lowercase())
+        .map(crate::model::model_identity::canonical_model_id)
         .unwrap_or_default()
 }
 

@@ -7627,7 +7627,7 @@ fn scheduler_health_key(credential_id: u64) -> String {
 
 fn scheduler_model_hash(model: &str) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(model.trim().to_ascii_lowercase().as_bytes());
+    hasher.update(crate::model::model_identity::canonical_model_id(model).as_bytes());
     format!("{:x}", hasher.finalize())
 }
 

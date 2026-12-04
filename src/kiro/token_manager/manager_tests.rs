@@ -6548,6 +6548,70 @@ async fn test_acquire_context_sticks_same_session_to_same_credential_in_balanced
     assert_eq!(first.id, second.id);
 }
 
+#[test]
+fn model_identity_mixed_redis_cooldowns_keep_the_longest_hold_in_either_order() {
+    use crate::storage::redis_cache::{
+        SchedulerCooldownState, SchedulerCredentialState, SchedulerModelState,
+    };
+    let now = Utc::now().timestamp_millis();
+    let rows = [
+        ("claude-opus-4.5", now + 60_000, now, Some(now + 90_000)),
+        ("claude-opus-4-5", now + 10_000, now + 1, None),
+    ]
+    .into_iter()
+    .map(
+        |(model, until, last_error, probation)| SchedulerModelState {
+            model: model.to_string(),
+            cooldown: Some(SchedulerCooldownState {
+                until_ms: until,
+                reason: Some("legacy_hold".to_string()),
+                model: Some(model.to_string()),
+            }),
+            health: SchedulerHealthState {
+                last_error_at_ms: Some(last_error),
+                probation_until_ms: probation,
+                ..Default::default()
+            },
+        },
+    )
+    .collect::<Vec<_>>();
+    for reverse in [false, true] {
+        let manager = queue_test_manager(1, 10);
+        let mut states = rows.clone();
+        if reverse {
+            states.reverse();
+        }
+        super::super::redis_runtime::apply_scheduler_states_with_global_rpm(
+            &manager.entries,
+            0,
+            None,
+            HashMap::from([(
+                1,
+                SchedulerCredentialState {
+                    model_states: states,
+                    ..Default::default()
+                },
+            )]),
+        );
+        let entries = manager.entries.lock();
+        let entry = &entries[0];
+        assert_eq!(entry.model_cooldowns.len(), 1);
+        for model in ["claude-opus-4.5", "claude-opus-4-5"] {
+            assert!(
+                entry_cooldown_remaining(entry, Some(model), Instant::now()).unwrap()
+                    > StdDuration::from_secs(50)
+            );
+            assert!(
+                super::super::strategy::entry_effective_health(entry, Some(model))
+                    .probation_until_ms
+                    .unwrap()
+                    >= now + 90_000
+            );
+        }
+        assert!(entry_cooldown_remaining(entry, Some("claude-opus-4-6"), Instant::now()).is_none());
+    }
+}
+
 #[tokio::test]
 async fn test_model_specific_cooldown_only_blocks_same_model() {
     let mut config = Config::default();
@@ -6589,7 +6653,7 @@ async fn test_model_specific_cooldown_only_blocks_same_model() {
     let entry = snapshot.entries.iter().find(|entry| entry.id == 1).unwrap();
     assert!(entry.cooled_down);
     assert_eq!(entry.cooldowns.len(), 1);
-    assert_eq!(entry.cooldowns[0].model.as_deref(), Some("claude-opus-4.8"));
+    assert_eq!(entry.cooldowns[0].model.as_deref(), Some("claude-opus-4-8"));
 }
 
 #[tokio::test]
