@@ -1568,6 +1568,22 @@ pub async fn sync_model_pricing(State(state): State<AdminState>) -> impl IntoRes
 
 /// GET /api/admin/model-capabilities
 /// 获取 Kiro 模型能力同步状态
+#[derive(serde::Deserialize)]
+pub struct SetModelListedRequest {
+    listed: bool,
+}
+
+pub async fn set_model_listed(
+    State(state): State<AdminState>,
+    Path(model): Path<String>,
+    Json(payload): Json<SetModelListedRequest>,
+) -> impl IntoResponse {
+    match state.service.set_model_listed(&model, payload.listed).await {
+        Ok(status) => Json(status).into_response(),
+        Err(error) => (error.status_code(), Json(error.into_response())).into_response(),
+    }
+}
+
 pub async fn get_model_capabilities(State(state): State<AdminState>) -> impl IntoResponse {
     Json(state.service.get_model_capabilities())
 }

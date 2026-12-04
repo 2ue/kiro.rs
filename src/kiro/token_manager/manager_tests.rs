@@ -16925,6 +16925,7 @@ fn pool_wide_rate_limit_cooldowns_are_capped() {
 
 fn tier_list(models: &[&str]) -> crate::model::config::SubscriptionModelList {
     crate::model::config::SubscriptionModelList {
+        metadata: Default::default(),
         models: models.iter().map(|model| model.to_string()).collect(),
         source: "manual".to_string(),
         updated_at: None,

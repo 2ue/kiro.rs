@@ -1,0 +1,53 @@
+{
+  "date": "2026-12-04",
+  "base": "e2a6f898",
+  "branch": "feat/model-identity-governance",
+  "rustDirectedRuns": [
+    6,
+    51,
+    16,
+    6,
+    8,
+    12,
+    1
+  ],
+  "rustDirectedFailures": 0,
+  "storageRun": {
+    "identityTests": 8,
+    "capabilityTests": 51,
+    "failed": 0,
+    "postgres": "real, UUID-isolated schema, cleaned",
+    "redis": "query matcher regression; live service integration still pending"
+  },
+  "frontend": {
+    "tests": 115,
+    "failed": 0,
+    "productionBuild": "passed",
+    "mockBrowser": {
+      "officialRowsWithoutPrices": 29,
+      "manualCredentialPayload": {
+        "credentialId": 12
+      },
+      "listedPayload": {
+        "listed": false
+      },
+      "tsvSaveModels": [
+        "claude-opus-4-5",
+        "minimax-m2.5",
+        "claude-sonnet-4-5"
+      ],
+      "tsvMetadata": "preserved rate and context; dots retained for MiniMax",
+      "viewport": "browser minimum actual width 500; no document overflow; 390 not proven"
+    }
+  },
+  "realUpstream": "not passed; prior forced requests all upstream 403; 162 source credentials remain unchecked",
+  "release": "not published",
+  "remaining": [
+    "cross-branch synchronization",
+    "full Rust feature/release gates",
+    "real upstream account pool validation",
+    "official segmented rate footnotes",
+    "unknown marketing-name protocol mappings",
+    "wire/cooldown and historical config audit"
+  ]
+}

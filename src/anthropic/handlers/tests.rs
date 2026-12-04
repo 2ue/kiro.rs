@@ -9086,6 +9086,7 @@ fn runtime_config_for_payload_guard(
     max_bytes: usize,
 ) -> RequestRuntimeConfig {
     RequestRuntimeConfig {
+        subscription_model_lists: Default::default(),
         empty_response_policy: Default::default(),
         extract_thinking: true,
         force_hide_thinking: false,

@@ -1073,6 +1073,7 @@ struct RequestRuntimeConfig {
     compat_profile: CompatProfile,
     model_resolution_mode: ModelResolutionMode,
     model_mapping: ModelMappingConfig,
+    subscription_model_lists: crate::model::config::SubscriptionModelLists,
     expose_proxy_warnings: bool,
     payload_guard_enabled: bool,
     payload_guard_mode: PayloadGuardMode,
@@ -1159,6 +1160,7 @@ impl RequestRuntimeConfig {
             compat_profile: state.compat_profile,
             model_resolution_mode: state.model_resolution_mode,
             model_mapping: ModelMappingConfig::clone(&state.model_mapping).normalized(),
+            subscription_model_lists: Default::default(),
             expose_proxy_warnings: state.expose_proxy_warnings,
             payload_guard_enabled: state.payload_guard_enabled,
             payload_guard_mode: state.payload_guard_mode,
@@ -1262,6 +1264,7 @@ impl RequestRuntimeConfig {
             compat_profile: config.compat_profile,
             model_resolution_mode: config.model_resolution_mode,
             model_mapping: config.model_mapping.clone().normalized(),
+            subscription_model_lists: config.subscription_model_lists.clone(),
             expose_proxy_warnings: config.expose_proxy_warnings || config.compat_profile.is_debug(),
             payload_guard_enabled: config.payload_guard_enabled,
             payload_guard_mode: config.payload_guard_mode,
@@ -7766,11 +7769,34 @@ fn resolve_request_model(
     endpoint: &str,
     payload: &MessagesRequest,
 ) -> Result<ModelResolution, Response> {
-    let resolution = state.model_capabilities.resolve_model_with_mapping(
-        &payload.model,
-        runtime_config.model_resolution_mode,
-        &runtime_config.model_mapping,
+    let tier_models = crate::model::model_support::normalize_supported_models(
+        runtime_config
+            .subscription_model_lists
+            .values()
+            .flat_map(|list| list.models.iter().cloned()),
     );
+    let mut resolution = state
+        .model_capabilities
+        .resolve_model_with_additional_catalog(
+            &payload.model,
+            runtime_config.model_resolution_mode,
+            &runtime_config.model_mapping,
+            &tier_models,
+        );
+    if let Some(model) = resolution.upstream_model.as_ref() {
+        let wire_ids = runtime_config
+            .subscription_model_lists
+            .values()
+            .filter_map(|list| {
+                list.metadata
+                    .get(model)
+                    .and_then(|item| item.wire_model_id.as_ref())
+            })
+            .collect::<std::collections::BTreeSet<_>>();
+        if wire_ids.len() == 1 && state.model_capabilities.wire_model_id_for(model).is_none() {
+            resolution.wire_model_id = wire_ids.into_iter().next().cloned();
+        }
+    }
     if resolution.source == ModelResolutionSource::Unsupported {
         return Err(envelope::error_response(
             StatusCode::BAD_REQUEST,
@@ -7869,6 +7895,9 @@ fn remap_model_for_usable_catalog(
             resolution.requested_model, remapped_model, upstream_model
         )),
         requested_model: resolution.requested_model,
+        wire_model_id: Some(crate::model::model_identity::legacy_kiro_wire_model_id(
+            &remapped_model,
+        )),
         upstream_model: Some(remapped_model),
         source: ModelResolutionSource::FamilyNormalized,
     }

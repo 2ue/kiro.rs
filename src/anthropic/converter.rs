@@ -429,7 +429,11 @@ pub fn convert_request_with_resolved_model(
         .upstream_model
         .clone()
         .ok_or_else(|| ConversionError::UnsupportedModel(req.model.clone()))?;
-    convert_request_with_model_id(req, options, model_id)
+    let wire_model_id = resolution
+        .wire_model_id
+        .clone()
+        .unwrap_or_else(|| crate::model::model_identity::legacy_kiro_wire_model_id(&model_id));
+    convert_request_with_model_id(req, options, wire_model_id)
 }
 
 fn convert_request_with_model_id(
@@ -3310,6 +3314,38 @@ mod tests {
             "<thinking_mode>enabled</thinking_mode><max_thinking_length>1024</max_thinking_length>\nsystem prompt"
         );
         assert!(!strip_thinking_output_policy(&mut content));
+    }
+
+    #[test]
+    fn model_identity_wire_spelling_is_used_in_current_and_history() {
+        let req: MessagesRequest = serde_json::from_value(serde_json::json!({
+            "model": "claude-opus-4-5", "max_tokens": 256,
+            "messages": [{"role":"user","content":"first"}, {"role":"assistant","content":"answer"}, {"role":"user","content":"next"}]
+        })).unwrap();
+        for (canonical, wire) in [
+            ("claude-opus-4-5", "claude-opus-4.5"),
+            ("minimax-m2.5", "minimax-m2.5"),
+            ("vendor/custom", "Vendor/Custom:Exact"),
+        ] {
+            let mut resolution = ModelResolution::exact(canonical.to_string());
+            resolution.wire_model_id = Some(wire.to_string());
+            let result =
+                convert_request_with_resolved_model(&req, ConverterOptions::default(), &resolution)
+                    .unwrap();
+            assert_eq!(
+                result
+                    .conversation_state
+                    .current_message
+                    .user_input_message
+                    .model_id,
+                wire
+            );
+            for message in &result.conversation_state.history {
+                if let Message::User(message) = message {
+                    assert_eq!(message.user_input_message.model_id, wire);
+                }
+            }
+        }
     }
 
     #[test]

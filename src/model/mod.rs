@@ -4,6 +4,7 @@ pub mod arg;
 pub mod config;
 pub mod empty_response;
 pub mod kiro_rs_tool_plus;
+pub mod model_identity;
 pub mod model_processing;
 pub mod model_support;
 pub mod prompt_injection;

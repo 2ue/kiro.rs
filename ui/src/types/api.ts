@@ -2893,6 +2893,8 @@ export interface ModelPricingStatus {
 }
 
 export interface ModelCapabilityItem {
+  listed?: boolean
+  wireModelId?: string
   model: string
   displayName: string
   description?: string
@@ -3519,7 +3521,16 @@ export interface PublicPoolResponse {
 
 // ============ 订阅等级模型列表 ============
 
+export interface SubscriptionModelMetadata {
+  wireModelId?: string
+  rateMultiplier?: string
+  rateUnit?: string
+  maxInputTokens?: number
+}
+
 export interface SubscriptionModelListItem {
+  metadata?: Record<string, SubscriptionModelMetadata>
+  credentials?: { id: number; disabled: boolean }[]
   tier: string
   label: string
   /** 未设置列表时为空（不限制）。 */

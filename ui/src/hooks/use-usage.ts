@@ -8,6 +8,7 @@ import {
   getAuditLogsPage,
   getUsageCleanupStatus,
   getModelCapabilities,
+  setModelListed,
   getModelPricing,
   getUsageDashboard,
   getUsageOverview,
@@ -417,6 +418,14 @@ export function useModelCapabilities() {
   })
 }
 
+export function useSetModelListed() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ model, listed }: { model: string; listed: boolean }) => setModelListed(model, listed),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['model-capabilities'] }),
+  })
+}
+
 export function useSyncModelCapabilities() {
   const queryClient = useQueryClient()
   return useMutation({
@@ -458,7 +467,7 @@ export function useSubscriptionModelLists() {
 export function useSetSubscriptionModelList() {
   const queryClient = useQueryClient()
   return useMutation({
-    mutationFn: ({ tier, models }: { tier: string; models: string[] }) => setSubscriptionModelList(tier, models),
+    mutationFn: ({ tier, models, metadata }: { tier: string; models: string[]; metadata?: Record<string, import('../types/api').SubscriptionModelMetadata> }) => setSubscriptionModelList(tier, models, metadata),
     onSuccess: (data) => queryClient.setQueryData(['subscription-model-lists'], data),
   })
 }
