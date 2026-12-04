@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use super::middleware::AdminState;
-use super::service::{AdminService, credential_matches_status};
+use super::service::{AdminService, credential_matches_status, credential_quota_recovered};
 use super::types::{
     AdminErrorResponse, CredentialAccountInfo, CredentialCooldown, CredentialStatusItem,
 };
@@ -395,8 +395,7 @@ impl PublicPoolAccount {
             priority: credential.priority,
             disabled: credential.disabled,
             // An unrecognised reason still shows as disabled, without its text.
-            disabled_reason: credential
-                .disabled
+            disabled_reason: (credential.disabled && !credential_quota_recovered(credential))
                 .then(|| known_value(credential.disabled_reason.as_deref(), &DISABLED_REASONS))
                 .flatten(),
             is_current: credential.is_current,
@@ -903,6 +902,29 @@ mod tests {
             !json.contains("secret") && !json.contains("weird-method"),
             "{json}"
         );
+    }
+
+    #[test]
+    fn recovered_quota_removes_display_marker_but_keeps_account_disabled() {
+        let mut credential = credential_item(1, true, None, 0, 0.0, Some(25.0));
+        credential.disabled_reason = Some("QuotaExceeded".into());
+        credential.last_used_at = Some("2025-12-31T23:59:59Z".into());
+        let snapshot = snapshot(vec![credential]);
+        assert_eq!(snapshot.overview.quota_exhausted, 0);
+        assert_eq!(snapshot.overview.disabled, 1);
+        assert_eq!(snapshot.overview.enabled, 0);
+        assert_eq!(snapshot.overview.schedulable, 0);
+        assert_eq!(snapshot.overview.normal, 0);
+        assert_eq!(
+            snapshot
+                .page(&query(None, None, Some("quota_exhausted")))
+                .filtered_total,
+            0
+        );
+        let disabled = snapshot.page(&query(None, None, Some("disabled")));
+        assert_eq!(disabled.filtered_total, 1);
+        assert!(disabled.items[0].disabled);
+        assert_eq!(disabled.items[0].disabled_reason, None);
     }
 
     #[test]

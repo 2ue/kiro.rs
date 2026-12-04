@@ -34,3 +34,21 @@ Status: Implemented And Locally Verified / 2026-11-17
 ## 发布跟进
 
 2026-11-17：按后续指令准备主线 `v0.0.253` 和 forced 分支 `forced-v0.0.259`；保留各分支版本和发布流程，forced 合并包含完整 main 历史。两条流水线的最终结果以 GitHub Actions 和镜像 manifest 为准。
+
+## 额度恢复展示修正（2026-12-04）
+
+Status: Implemented And Locally Verified
+
+- 后续有效额度快照确认有余额时，历史 `QuotaExceeded` 不再决定当前“额度用尽”标识；健康分类、筛选、计数及卡片同步恢复。
+- **只恢复展示标识**：保留 `disabled`、持久禁用原因、失败计数与所有调度状态；不调用启用、重置或调度恢复接口。
+- 耗尽处理将发生时间写入 `last_used_at`；恢复快照必须晚于该时间。缺失快照、无效时间、额度数据不足或仍耗尽时保留标识；旧健康快照不能覆盖较新的耗尽事件。缺失历史发生时间的旧账号允许有效额度快照确认恢复。
+- 明确账号异常（失效、暂停、锁定等）继续优先。公开池继续将恢复额度但仍禁用的账号排除在“正常可用”列表之外。
+- 验收覆盖耗尽到恢复、快照新旧顺序、缺失/无效数据、账号异常优先、筛选/统计/导出一致，以及展示变化不修改原始禁用状态。
+
+实现位于 `src/admin/service.rs` 的只读健康分类与 `src/admin/public_pool.rs` 的公开展示映射；管理卡片由 `healthStatus` 确认恢复后显示“已禁用”，提示中明确余额恢复和历史原因。单个及批量查询已有的刷新链路会重新获取分类和计数。本次未修改 TokenManager、调度器、存储实现或账号运行态。
+
+验证：`pnpm -C ui build` 通过（TypeScript + Vite）；`node --test ui/tests/*.test.ts` 为 **110 passed / 0 failed**。新增卡片回归确认恢复后的标识、禁用状态不变，以及缺失健康分类时仍保留耗尽提示。
+
+Rust `1.92.0` 通过 `feature/tests/run-cargo-scoped.sh quota-label-recovery -- bash -c 'rustup run 1.92.0 cargo fmt && rustup run 1.92.0 cargo test --no-default-features admin:: -- --test-threads=2 && rustup run 1.92.0 cargo fmt --check'`，管理模块 **170 passed / 0 failed**；新增 3 项后端回归覆盖恢复前后分类和计数、旧/无效/缺失快照、零额度/不一致额度、账号异常优先、公开池禁用状态和展示。测试数据均为构造的本地账号，未调用生产接口或真实上游，未执行真实 PgSQL/Redis 集成验证。2026-12-04 已授权通过子代理发布 main；本轮发布不包含生产部署。
+
+`git diff --check` 与构建产物检查通过，scoped target 和 reservation 均已清理：`targets=0 reservations=0 target_processes=0 blockers=0`。
