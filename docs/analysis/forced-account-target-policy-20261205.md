@@ -78,3 +78,14 @@ forced handler 在真正发送前已按目标决定：思考能力、context win
 资源：只用本地fake上游做并发和故障，记录slot/RPM/发送数守恒。真实CLI应包含普通文本、Read图片、含图后的文字下一轮。所有Rust构建串行并受6GiB构建预算与20GiB磁盘底线约束。
 
 主要风险不是配置字段，而是跨模型重建与现有调度状态机一致性。实现前需要冻结上面的默认优先级；不能以一次成功请求替代重试、绑定与计费矩阵。未经验证的调度变更不随图片功能一起发布。
+
+## 同类实现参考（本地冻结快照）
+
+这次只对照已存在的参考仓库，不声称以下快照是其当前远端最新版本：
+
+- [CLIProxyAPI ce07d18](https://github.com/router-for-me/CLIProxyAPI/tree/ce07d18)：`sdk/cliproxy/auth/conductor_selection.go` 的 `availableAuthsForSelector` 按账号解析真实模型后统一做可用性检查，selector 接收已预检候选；`selector.go` 的 `prevalidatedAuthCandidatesKey` 明确防止 selector 用外显别名或空模型重复应用无关模型冷却。这支持本项要求：真实模型的能力/冷却判断必须先完成，优先级消费相同的候选事实。
+- 同快照 `conductor.go::Result` 分开 `Model`（实际上游）和 `RouteModel`（逻辑请求）；`conductor_home.go` 校验并发令牌的模型与实际 dispatch.Model 一致。可借鉴结果归属与模型租约一致性，不能复制其上下文字段而遗漏本项目的Redis lease和usage语义。
+- 同快照 `internal/client/codex/models/models_test.go::disjoint-modalities-alias` 针对多个provider能力不一致，验证空能力交集不会错误恢复模板的 text+image。它证明“同一别名在某个provider支持图片”不能推出所有账号/路由都支持图片；它本身不是本需求的自动识图或图片切换实现。
+- [jwadow/kiro-gateway a5292ca](https://github.com/jwadow/kiro-gateway/tree/a5292ca)：`kiro/model_resolver.py::to_runtime_model_id` 明确取消未知模型自动退到auto；`account_manager.py` 的单账号路径绕过模型目录预检，交由上游判断；`converters_core.py` 对未物化URL图存在跳过逻辑。本项目要求保留图片、明确账号支持限制及保持调度保护，不能照搬这些行为。
+
+结论：这些参考能支持候选预检和实际上游归属设计，但本次搜索范围内未找到可直接移植的“低价文本模型 + 全历史图片约束 + forced账号兜底 + 部分输出计费”完整实现。不能据此声称社区已经修好了本项目的全部边界。
