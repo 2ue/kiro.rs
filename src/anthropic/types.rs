@@ -164,7 +164,7 @@ pub struct Thinking {
     pub budget_tokens: i32,
     /// `thinking.display`（`summarized` / `omitted` / `updates`）。保留原始 JSON 值，
     /// 非法值不报错，按默认处理（见 [`Thinking::display_mode`]）。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_present_display")]
     pub display: Option<serde_json::Value>,
 }
 
@@ -264,8 +264,8 @@ impl Serialize for Thinking {
     where
         S: serde::Serializer,
     {
-        // 只转发合法的 display 值，非法值已按默认处理。
-        let display = self.parsed_display().filter(|_| self.is_enabled());
+        // Entry policy already resolved fallback or preservation; do not discard explicit null.
+        let display = self.display.as_ref();
         let field_count = if self.thinking_type == "enabled" {
             2
         } else {
@@ -277,10 +277,19 @@ impl Serialize for Thinking {
             state.serialize_field("budget_tokens", &self.budget_tokens)?;
         }
         if let Some(display) = display {
-            state.serialize_field("display", display.as_str())?;
+            state.serialize_field("display", display)?;
         }
         state.end()
     }
+}
+
+fn deserialize_present_display<'de, D>(
+    deserializer: D,
+) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde_json::Value::deserialize(deserializer).map(Some)
 }
 
 fn default_budget_tokens() -> i32 {
@@ -567,7 +576,7 @@ mod tests {
         );
         assert_eq!(
             serde_json::to_value(&bogus).unwrap(),
-            serde_json::json!({"type": "adaptive"})
+            serde_json::json!({"type": "adaptive", "display":"bogus"})
         );
     }
 

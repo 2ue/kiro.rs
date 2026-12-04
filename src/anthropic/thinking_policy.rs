@@ -1,71 +1,164 @@
-use super::types::{MessagesRequest, Thinking};
+use super::types::{MessagesRequest, Thinking, ThinkingDisplay};
 use crate::model::thinking_policy::{
-    ThinkingMode, ThinkingPolicyConfig, ThinkingPolicyRule, ThinkingVisibility,
+    ThinkingBudgetDefault as Budget, ThinkingBudgetMode as BudgetMode,
+    ThinkingComputationDefault as Computation, ThinkingDefaults, ThinkingDisplayDefault as Display,
+    ThinkingMode, ThinkingOverrides, ThinkingPolicyConfig, ThinkingVisibility,
 };
 use bytes::Bytes;
 use serde_json::{Value, json, value::RawValue};
 use std::collections::BTreeMap;
 
+fn official_computation(model: &str) -> Option<bool> {
+    let (base, suffix) = super::model_capabilities::strip_model_compat_suffixes(model);
+    if suffix {
+        return Some(true);
+    }
+    let name = base.replace('.', "-");
+    let belongs = |family: &str| name == family || name.starts_with(&format!("{family}-"));
+    if [
+        "claude-opus-5",
+        "claude-sonnet-5",
+        "claude-fable-5",
+        "claude-mythos-5",
+    ]
+    .iter()
+    .any(|family| belongs(family))
+    {
+        return Some(true);
+    }
+    if [
+        "claude-opus-4",
+        "claude-sonnet-4",
+        "claude-haiku-4",
+        "claude-3",
+    ]
+    .iter()
+    .any(|family| belongs(family))
+    {
+        return Some(false);
+    }
+    None
+}
+
+fn valid_type(thinking: &Option<Value>) -> Option<&str> {
+    thinking
+        .as_ref()?
+        .get("type")?
+        .as_str()
+        .filter(|kind| matches!(*kind, "enabled" | "adaptive" | "disabled"))
+}
+
+fn enabled_value(model: &str) -> Value {
+    if super::handlers::model_uses_adaptive_thinking(model) {
+        json!({"type":"adaptive"})
+    } else {
+        json!({"type":"enabled"})
+    }
+}
+
+fn replace_computation(thinking: &mut Option<Value>, model: &str, enabled: bool) {
+    let mut value = thinking
+        .as_ref()
+        .filter(|v| v.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let kind = if enabled {
+        enabled_value(model)
+    } else {
+        json!({"type":"disabled"})
+    };
+    value["type"] = kind["type"].clone();
+    *thinking = Some(value);
+}
+
 fn controls(
-    rule: &ThinkingPolicyRule,
+    defaults: ThinkingDefaults,
+    overrides: ThinkingOverrides,
     model: &str,
     max_tokens: i32,
     thinking: &mut Option<Value>,
     output: &mut Option<Value>,
 ) -> Result<(), String> {
-    let (base, suffix_thinking) = super::model_capabilities::strip_model_compat_suffixes(model);
-    let modern_default = [
-        "claude-opus-5",
-        "claude-sonnet-5",
-        "claude-fable-",
-        "claude-mythos-",
-    ]
-    .iter()
-    .any(|prefix| base.starts_with(prefix));
-    let explicit_effort = output
-        .as_ref()
-        .is_some_and(|value| value.get("effort").is_some());
-    let show_existing_default = rule.display == ThinkingVisibility::ForceShow
-        && thinking.is_none()
-        && (suffix_thinking || modern_default || explicit_effort);
-    match rule.mode {
-        ThinkingMode::FollowUser if !show_existing_default => {}
-        ThinkingMode::ForceOn | ThinkingMode::FollowUser => {
-            let adaptive = super::handlers::model_uses_adaptive_thinking(model);
-            let mut value = if adaptive {
-                json!({"type":"adaptive"})
-            } else {
-                if max_tokens <= 1024 {
-                    return Err(
-                        "Forced thinking requires max_tokens greater than 1024 for this model"
-                            .into(),
-                    );
-                }
-                json!({"type":"enabled","budget_tokens":20_000.min(max_tokens-1)})
-            };
-            if let Some(display) = thinking.as_ref().and_then(|v| v.get("display")) {
-                value["display"] = display.clone();
-            }
-            *thinking = Some(value);
-        }
+    match overrides.mode {
         ThinkingMode::ForceOff => {
-            *thinking = Some(json!({"type":"disabled"}));
+            replace_computation(thinking, model, false);
             if let Some(value) = output.as_mut().and_then(Value::as_object_mut) {
                 value.remove("effort");
             }
-            if output
-                .as_ref()
-                .is_some_and(|v| v.as_object().is_some_and(|o| o.is_empty()))
-            {
-                *output = None;
+        }
+        ThinkingMode::ForceOn => {
+            if valid_type(thinking).is_none_or(|kind| kind == "disabled") {
+                replace_computation(thinking, model, true);
             }
         }
+        ThinkingMode::FollowUser if valid_type(thinking).is_none() => {
+            let enabled = match defaults.computation {
+                Computation::Preserve => None,
+                Computation::Enabled => Some(true),
+                Computation::Disabled => Some(false),
+                Computation::Official => official_computation(model),
+            };
+            if let Some(enabled) = enabled {
+                // Older models with no thinking field keep the protocol's disabled-by-default shape.
+                if enabled
+                    || thinking.as_ref().is_some_and(|v| !v.is_null())
+                    || defaults.computation == Computation::Disabled
+                {
+                    replace_computation(thinking, model, enabled);
+                }
+            }
+        }
+        _ => {}
     }
-    if let Some(value) = thinking.as_mut().filter(|v| v.is_object()) {
-        match rule.display {
-            ThinkingVisibility::FollowUser => {}
-            ThinkingVisibility::ForceShow => value["display"] = json!("summarized"),
-            ThinkingVisibility::ForceHide => value["display"] = json!("omitted"),
+    let kind = valid_type(thinking).map(str::to_owned);
+    if let Some(value) = thinking.as_mut().and_then(Value::as_object_mut) {
+        let manage_budget = overrides.mode != ThinkingMode::FollowUser
+            || defaults.budget_tokens != Budget::Mode(BudgetMode::Preserve);
+        if kind.as_deref() == Some("enabled") && manage_budget {
+            let valid = value
+                .get("budget_tokens")
+                .and_then(Value::as_i64)
+                .is_some_and(|n| n >= 1024 && n < i64::from(max_tokens));
+            if !valid {
+                if max_tokens <= 1024 {
+                    return Err("Enabled thinking requires max_tokens greater than 1024".into());
+                }
+                let budget = match defaults.budget_tokens {
+                    Budget::Tokens(tokens) => i64::from(tokens),
+                    // The API requires an explicit budget; 1024 is its minimum, not an alleged official default.
+                    _ => 1024,
+                }
+                .min(i64::from(max_tokens) - 1);
+                value.insert("budget_tokens".into(), json!(budget));
+            }
+        } else if kind.as_deref().is_some_and(|kind| kind != "enabled") && manage_budget {
+            value.remove("budget_tokens");
+        }
+        let display = match overrides.display {
+            ThinkingVisibility::ForceShow => Some("summarized"),
+            ThinkingVisibility::ForceHide => Some("omitted"),
+            ThinkingVisibility::FollowUser => {
+                let valid = value
+                    .get("display")
+                    .and_then(Value::as_str)
+                    .is_some_and(|d| matches!(d, "summarized" | "omitted" | "updates"));
+                if valid {
+                    None
+                } else {
+                    match defaults.display {
+                        Display::Preserve => None,
+                        Display::Official => {
+                            Some(ThinkingDisplay::default_for_model(model).as_str())
+                        }
+                        Display::Summarized => Some("summarized"),
+                        Display::Omitted => Some("omitted"),
+                        Display::Updates => Some("updates"),
+                    }
+                }
+            }
+        };
+        if let Some(display) = display {
+            value.insert("display".into(), json!(display));
         }
     }
     Ok(())
@@ -77,13 +170,14 @@ pub(crate) fn apply_raw(
     route: &str,
     model: &str,
 ) -> Result<Option<Bytes>, String> {
-    let Some(rule) = config.resolve(route, model) else {
-        return Ok(None);
-    };
-    if rule.mode == ThinkingMode::FollowUser && rule.display == ThinkingVisibility::FollowUser {
+    if super::request_facts::raw_thinking_controls_are_ambiguous(&Bytes::copy_from_slice(body))? {
         return Ok(None);
     }
-    // Only top-level controls are decoded; messages and tools retain their raw JSON.
+    let (defaults, overrides) = config.effective(route, model);
+    let fields_probe = super::request_facts::probe_raw_messages_body(&Bytes::copy_from_slice(body));
+    if let Some(error) = fields_probe.scan_error() {
+        return Err(error.to_string());
+    }
     let mut fields: BTreeMap<String, Box<RawValue>> =
         serde_json::from_slice(body).map_err(|e| e.to_string())?;
     let mut thinking = fields
@@ -96,11 +190,33 @@ pub(crate) fn apply_raw(
         .map(|v| serde_json::from_str(v.get()))
         .transpose()
         .map_err(|e| e.to_string())?;
+    let original_thinking = thinking.clone();
+    let original_output = output.clone();
     let max_tokens = fields
         .get("max_tokens")
         .and_then(|v| serde_json::from_str::<i32>(v.get()).ok())
         .unwrap_or_default();
-    controls(rule, model, max_tokens, &mut thinking, &mut output)?;
+    controls(
+        defaults,
+        overrides,
+        model,
+        max_tokens,
+        &mut thinking,
+        &mut output,
+    )?;
+    if defaults.display == Display::Preserve
+        && overrides.display == ThinkingVisibility::FollowUser
+        && let Some(display) = thinking.as_ref().and_then(|v| v.get("display"))
+        && !display.is_null()
+        && !display
+            .as_str()
+            .is_some_and(|s| matches!(s, "summarized" | "omitted" | "updates"))
+    {
+        return Err("thinking.display is invalid and its default policy is preserve".into());
+    }
+    if thinking == original_thinking && output == original_output {
+        return Ok(None);
+    }
     for (key, value) in [("thinking", thinking), ("output_config", output)] {
         if let Some(value) = value {
             fields.insert(
@@ -116,7 +232,6 @@ pub(crate) fn apply_raw(
         .map_err(|e| e.to_string())
 }
 
-// Applied again after branch-specific materialization so forced mapping cannot reopen a disabled request.
 pub(crate) fn apply_parsed(
     payload: &mut MessagesRequest,
     config: &ThinkingPolicyConfig,
@@ -132,19 +247,19 @@ pub(crate) fn apply_parsed_for_model(
     route: &str,
     requested_model: &str,
 ) -> Result<(), String> {
-    let Some(rule) = config.resolve(route, requested_model) else {
-        return Ok(());
-    };
-    let mut thinking = payload.thinking.as_ref().map(
-        |t| json!({"type":t.thinking_type,"budget_tokens":t.budget_tokens,"display":t.display}),
-    );
+    let (defaults, overrides) = config.effective(route, requested_model);
+    let mut thinking = payload
+        .thinking
+        .as_ref()
+        .map(|t| serde_json::to_value(t).expect("thinking serializes"));
     let mut output = payload
         .output_config
         .as_ref()
         .map(|o| serde_json::to_value(o).unwrap_or_default());
     controls(
-        rule,
-        &payload.model,
+        defaults,
+        overrides,
+        requested_model,
         payload.max_tokens,
         &mut thinking,
         &mut output,
@@ -160,9 +275,116 @@ pub(crate) fn apply_parsed_for_model(
     Ok(())
 }
 
+pub(crate) fn diagnostics(
+    config: &ThinkingPolicyConfig,
+    route: &str,
+    model: &str,
+    before: &Bytes,
+    after: &Bytes,
+) -> Value {
+    let (defaults, overrides) = config.effective(route, model);
+    let original = super::request_facts::raw_thinking_value(before)
+        .ok()
+        .flatten();
+    let effective = super::request_facts::raw_thinking_value(after)
+        .ok()
+        .flatten();
+    let valid = |field: &str, allowed: &[&str]| {
+        original
+            .as_ref()
+            .and_then(|v| v.get(field))
+            .and_then(Value::as_str)
+            .is_some_and(|v| allowed.contains(&v))
+    };
+    let computation_source = if overrides.mode != ThinkingMode::FollowUser {
+        "forced"
+    } else if defaults.computation == Computation::Preserve {
+        "preserved"
+    } else if valid("type", &["enabled", "adaptive", "disabled"]) {
+        "client"
+    } else if defaults.computation == Computation::Official {
+        "official_or_compatibility_default"
+    } else {
+        "configured_default"
+    };
+    let display_source = if overrides.display != ThinkingVisibility::FollowUser {
+        "forced"
+    } else if defaults.display == Display::Preserve {
+        "preserved"
+    } else if valid("display", &["summarized", "omitted", "updates"]) {
+        "client"
+    } else if defaults.display == Display::Official {
+        "official_default"
+    } else {
+        "configured_default"
+    };
+    json!({"ruleId":config.resolve(route,model).map(|r| &r.id),"defaults":defaults,"overrides":overrides,
+        "computationSource":computation_source,"displaySource":display_source,
+        "thinkingPresent":effective.is_some(),"type":effective.as_ref().and_then(|v|v.get("type")).and_then(Value::as_str).filter(|v|matches!(*v,"enabled"|"adaptive"|"disabled")),
+        "display":effective.as_ref().and_then(|v|v.get("display")).and_then(Value::as_str).filter(|v|matches!(*v,"summarized"|"omitted"|"updates")),
+        "budgetTokens":effective.as_ref().and_then(|v|v.get("budget_tokens")).and_then(Value::as_i64)})
+}
+
+pub(crate) fn validate_target(
+    requested_model: &str,
+    config: &ThinkingPolicyConfig,
+    route: &str,
+    target: &str,
+) -> Result<(), String> {
+    if config.effective(route, requested_model).1.mode != ThinkingMode::ForceOff {
+        return Ok(());
+    }
+    let target = target.replace('.', "-").to_ascii_lowercase();
+    if [
+        "claude-opus-5-5",
+        "claude-sonnet-5-5",
+        "claude-fable-5",
+        "claude-mythos-5",
+    ]
+    .iter()
+    .any(|family| target == *family || target.starts_with(&format!("{family}-")))
+    {
+        return Err("The selected upstream model does not support disabling thinking".into());
+    }
+    Ok(())
+}
+
+/// Request-entry intent is reused after prompt injection and forced model materialization.
+#[derive(Clone)]
+pub(crate) struct ThinkingIntent {
+    thinking: Option<Thinking>,
+    effort: Option<String>,
+    model: String,
+}
+impl ThinkingIntent {
+    pub(crate) fn capture(payload: &MessagesRequest) -> Self {
+        Self {
+            thinking: payload.thinking.clone(),
+            effort: payload
+                .output_config
+                .as_ref()
+                .and_then(|v| v.effort.clone()),
+            model: payload.model.clone(),
+        }
+    }
+    pub(crate) fn restore(&self, payload: &mut MessagesRequest) {
+        payload.thinking = self.thinking.clone();
+        if self.effort.is_some() || payload.output_config.is_some() {
+            payload
+                .output_config
+                .get_or_insert_with(Default::default)
+                .effort = self.effort.clone();
+        }
+    }
+    pub(crate) fn model(&self) -> &str {
+        &self.model
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::thinking_policy::ThinkingPolicyRule;
     fn config(mode: ThinkingMode, display: ThinkingVisibility) -> ThinkingPolicyConfig {
         ThinkingPolicyConfig {
             rules: vec![ThinkingPolicyRule {
@@ -171,6 +393,7 @@ mod tests {
                 display,
                 ..Default::default()
             }],
+            ..Default::default()
         }
     }
     #[test]
@@ -182,9 +405,10 @@ mod tests {
             ("claude-haiku-4-5-thinking", true),
         ] {
             let raw = json!({"model":model,"max_tokens":4096,"messages":[{"role":"user","content":"hello"}]});
-            let rewritten = apply_raw(&serde_json::to_vec(&raw).unwrap(), &policy, "/cc", model)
+            let input = serde_json::to_vec(&raw).unwrap();
+            let rewritten = apply_raw(&input, &policy, "/cc", model)
                 .unwrap()
-                .unwrap();
+                .unwrap_or_else(|| Bytes::from(input));
             let value: Value = serde_json::from_slice(&rewritten).unwrap();
             assert_eq!(value.get("thinking").is_some(), enabled);
             if enabled {
@@ -260,5 +484,124 @@ mod tests {
             )
             .is_err()
         );
+    }
+    fn rewrite(body: Value, policy: &ThinkingPolicyConfig) -> Value {
+        let bytes = serde_json::to_vec(&body).unwrap();
+        let rewritten = apply_raw(
+            &bytes,
+            policy,
+            "/cc/v1/messages",
+            body["model"].as_str().unwrap(),
+        )
+        .unwrap();
+        rewritten
+            .map(|b| serde_json::from_slice(&b).unwrap())
+            .unwrap_or(body)
+    }
+
+    #[test]
+    fn defaults_repair_only_invalid_fields_and_preserve_legal_updates() {
+        let policy: ThinkingPolicyConfig = serde_json::from_value(json!({"defaults":{"computation":"enabled","display":"summarized","budgetTokens":3072}})).unwrap();
+        let body = json!({"model":"claude-haiku-4-5","max_tokens":8192,"thinking":{"type":"enabled","budget_tokens":4096,"display":"updates"},"messages":[]});
+        assert_eq!(rewrite(body.clone(), &policy), body);
+        let repaired = rewrite(
+            json!({"model":"claude-haiku-4-5","max_tokens":8192,"thinking":{"type":42,"display":"updates"},"messages":[]}),
+            &policy,
+        );
+        assert_eq!(
+            repaired["thinking"],
+            json!({"type":"enabled","budget_tokens":3072,"display":"updates"})
+        );
+        let repaired = rewrite(
+            json!({"model":"claude-haiku-4-5","max_tokens":8192,"thinking":{"type":"enabled","budget_tokens":"bad","display":17},"messages":[]}),
+            &policy,
+        );
+        assert_eq!(
+            repaired["thinking"],
+            json!({"type":"enabled","budget_tokens":3072,"display":"summarized"})
+        );
+    }
+
+    #[test]
+    fn preserve_retains_missing_null_and_legal_fields_without_rewriting() {
+        let policy: ThinkingPolicyConfig = serde_json::from_value(json!({"defaults":{"computation":"preserve","display":"preserve","budgetTokens":"preserve"}})).unwrap();
+        for controls in [
+            None,
+            Some(Value::Null),
+            Some(json!({"type":"adaptive","display":null})),
+            Some(json!({"type":"enabled","budget_tokens":2048,"display":"updates"})),
+        ] {
+            let mut body = json!({"model":"claude-opus-5-5","max_tokens":8192,"messages":[]});
+            if let Some(value) = controls {
+                body["thinking"] = value;
+            }
+            let bytes = serde_json::to_vec(&body).unwrap();
+            assert!(
+                apply_raw(&bytes, &policy, "/cc", "claude-opus-5-5")
+                    .unwrap()
+                    .is_none()
+            );
+        }
+        let body = br#"{"model":"claude-opus-5-5","max_tokens":8192,"thinking":{"type":"adaptive","display":99},"messages":[]}"#;
+        assert!(
+            apply_raw(body, &policy, "/cc", "claude-opus-5-5")
+                .unwrap_err()
+                .contains("preserve")
+        );
+    }
+
+    #[test]
+    fn force_controls_are_independent_and_keep_valid_budget_and_format() {
+        let policy: ThinkingPolicyConfig =
+            serde_json::from_value(json!({"overrides":{"mode":"force_on","display":"force_show"}}))
+                .unwrap();
+        let body = json!({"model":"claude-haiku-4-5","max_tokens":8192,"thinking":{"type":"enabled","budget_tokens":4096,"display":"updates"},"output_config":{"effort":"high","format":{"type":"json_schema"}},"messages":[]});
+        let enabled = rewrite(body.clone(), &policy);
+        assert_eq!(enabled["thinking"]["budget_tokens"], 4096);
+        assert_eq!(enabled["thinking"]["display"], "summarized");
+        let mut off = policy.clone();
+        off.overrides.mode = ThinkingMode::ForceOff;
+        let disabled = rewrite(body, &off);
+        assert_eq!(disabled["thinking"]["type"], "disabled");
+        assert!(disabled["thinking"].get("budget_tokens").is_none());
+        assert!(disabled["output_config"].get("effort").is_none());
+        assert_eq!(disabled["output_config"]["format"]["type"], "json_schema");
+    }
+
+    #[test]
+    fn duplicate_controls_are_left_to_strict_validation() {
+        for bytes in [br#"{"model":"claude-opus-5-5","max_tokens":8192,"thinking":{"type":"adaptive","type":"disabled"}}"#.as_slice(),br#"{"model":"claude-opus-5-5","max_tokens":8192,"thinking":{},"thinking":{}}"#.as_slice()] {
+            assert!(apply_raw(bytes,&ThinkingPolicyConfig::default(),"/cc","claude-opus-5-5").unwrap().is_none());
+        }
+    }
+    #[test]
+    fn intent_restore_preserves_effort_if_later_shaping_removes_output_config() {
+        let mut request: MessagesRequest = serde_json::from_value(json!({"model":"claude-sonnet-4-6","max_tokens":4096,"messages":[],"output_config":{"effort":"medium"}})).unwrap();
+        let intent = ThinkingIntent::capture(&request);
+        request.output_config = None;
+        intent.restore(&mut request);
+        assert_eq!(
+            request.output_config.unwrap().effort.as_deref(),
+            Some("medium")
+        );
+    }
+
+    #[test]
+    fn intent_restore_survives_target_mapping_without_enabling_absent_thinking() {
+        let policy: ThinkingPolicyConfig = serde_json::from_value(json!({"defaults":{"computation":"preserve","display":"preserve","budgetTokens":"preserve"}})).unwrap();
+        let mut request: MessagesRequest = serde_json::from_value(
+            json!({"model":"claude-opus-5-5","max_tokens":4096,"messages":[]}),
+        )
+        .unwrap();
+        let intent = ThinkingIntent::capture(&request);
+        request.model = "claude-haiku-4-5".into();
+        request.thinking = Some(Thinking {
+            thinking_type: "enabled".into(),
+            budget_tokens: 2048,
+            display: Some(json!("omitted")),
+        });
+        intent.restore(&mut request);
+        apply_parsed_for_model(&mut request, &policy, "/cc", intent.model()).unwrap();
+        assert!(request.thinking.is_none());
     }
 }
