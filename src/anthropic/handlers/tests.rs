@@ -20766,13 +20766,7 @@ async fn run_thinking_policy_defaults_http_matrix() {
                 expected,
                 "stream={stream}, controls={supplied}"
             );
-            let request_id = response
-                .headers()
-                .get("x-request-id")
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .to_owned();
+            let request_id = response_request_id(&response);
 
             let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
                 .await
