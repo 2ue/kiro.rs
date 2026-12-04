@@ -20189,14 +20189,12 @@ async fn run_thinking_policy_defaults_http_matrix() {
             let request_id = response
                 .headers()
                 .get("x-request-id")
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .to_owned();
+                .map(|value| value.to_str().unwrap().to_owned());
             let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
                 .await
                 .unwrap();
             if expected == StatusCode::OK {
+                let request_id = request_id.expect("successful request has an ID");
                 assert!(
                     String::from_utf8_lossy(&bytes).contains("recovered-ok"),
                     "{}",
