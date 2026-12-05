@@ -163,7 +163,17 @@
       "realRequestsPassed": 14,
       "realClaudeCliPassed": true,
       "verifiedUTC": "2026-12-05T02:27:52.426089Z",
-      "realPermissionsBoundary": "Haiku5.5 and GLM4 were not in these Free account catalogs; configuration support is not proof of account access."
+      "realPermissionsBoundary": "Haiku5.5 and GLM4 were not in these Free account catalogs; configuration support is not proof of account access.",
+      "integrationEvidence": {
+        "upstreamScreeningCommits": [
+          "e2316b54",
+          "aef27ff0"
+        ],
+        "bothAncestorsOfRelease": "347273db",
+        "screeningFilesComparedToAef27ff0": "identical: request_screening.rs, screening_context.rs, model/request_screening.rs",
+        "mappingFilesComparedToRealValidatedF12": "identical: model_capabilities.rs, converter.rs, forced_model.rs",
+        "result": "upstream screening changes retained; real validated mapping paths unchanged"
+      }
     }
   },
   "cleanup": {
