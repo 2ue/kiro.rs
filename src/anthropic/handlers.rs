@@ -9455,57 +9455,62 @@ async fn post_messages_inner_impl(
         }
     }
 
-    let mut model_resolution =
-        match resolve_request_model(&state, &runtime_config, &endpoint, &payload) {
-            Ok(mut resolution) => {
-                if let Some(note) = forced_target
-                    .as_ref()
-                    .and_then(|forced| forced.routing_note.as_deref())
-                {
-                    resolution.note = Some(match resolution.note.take() {
-                        Some(existing) => format!("{existing}; {note}"),
-                        None => note.to_string(),
-                    });
-                }
-                resolution.forced = forced_target.clone().map(|mut forced| {
-                    if let Some(window) = resolution
-                        .upstream_model
-                        .as_deref()
-                        .and_then(|model| state.model_capabilities.max_input_tokens_for(model))
-                        .filter(|tokens| *tokens > 0)
-                    {
-                        forced.target_window_tokens = window;
-                    }
-                    forced
+    let mut model_resolution = match forced_target_routing::selected_resolution(
+        &state,
+        &runtime_config,
+        &inference_attempt_budget,
+    )
+    .unwrap_or_else(|| resolve_request_model(&state, &runtime_config, &endpoint, &payload))
+    {
+        Ok(mut resolution) => {
+            if let Some(note) = forced_target
+                .as_ref()
+                .and_then(|forced| forced.routing_note.as_deref())
+            {
+                resolution.note = Some(match resolution.note.take() {
+                    Some(existing) => format!("{existing}; {note}"),
+                    None => note.to_string(),
                 });
-                resolution
             }
-            Err(response) => {
-                if let Some(external_response) = maybe_forward_external_after_local_error(
-                    external_fallback.as_ref(),
-                    &envelope::request_id(),
-                    &format!("模型不支持: {}", payload.model),
-                    Vec::new(),
-                )
-                .await
+            resolution.forced = forced_target.clone().map(|mut forced| {
+                if let Some(window) = resolution
+                    .upstream_model
+                    .as_deref()
+                    .and_then(|model| state.model_capabilities.max_input_tokens_for(model))
+                    .filter(|tokens| *tokens > 0)
                 {
-                    return external_response;
+                    forced.target_window_tokens = window;
                 }
-                let rejected_resolution = forced_target.clone().map(|forced| ModelResolution {
-                    forced: Some(forced),
-                    ..ModelResolution::unsupported(payload.model.clone())
-                });
-                record_pre_usage_rejection_for_request(
-                    attribution.as_ref(),
-                    RequestRejectionReason::ModelUnsupported,
-                    &endpoint,
-                    &response,
-                    &payload,
-                    rejected_resolution.as_ref(),
-                );
-                return response;
+                forced
+            });
+            resolution
+        }
+        Err(response) => {
+            if let Some(external_response) = maybe_forward_external_after_local_error(
+                external_fallback.as_ref(),
+                &envelope::request_id(),
+                &format!("模型不支持: {}", payload.model),
+                Vec::new(),
+            )
+            .await
+            {
+                return external_response;
             }
-        };
+            let rejected_resolution = forced_target.clone().map(|forced| ModelResolution {
+                forced: Some(forced),
+                ..ModelResolution::unsupported(payload.model.clone())
+            });
+            record_pre_usage_rejection_for_request(
+                attribution.as_ref(),
+                RequestRejectionReason::ModelUnsupported,
+                &endpoint,
+                &response,
+                &payload,
+                rejected_resolution.as_ref(),
+            );
+            return response;
+        }
+    };
     if let Some(response) = forced_target_routing::validate_local_target(&state, &model_resolution)
     {
         record_pre_usage_rejection_for_request(
@@ -9926,7 +9931,7 @@ async fn post_messages_inner_impl(
             )
         },
     );
-    let prepared_local = match prepare_result {
+    let mut prepared_local = match prepare_result {
         Ok(prepared) => prepared,
         Err(error) => {
             record_pre_usage_rejection_with_metadata_for_request(
@@ -9941,6 +9946,18 @@ async fn post_messages_inner_impl(
             return error.response;
         }
     };
+    if inference_attempt_budget
+        .forced_dispatch
+        .get()
+        .is_some_and(|plan| plan.is_rerouted())
+    {
+        let conversation = &mut prepared_local.kiro_request.conversation_state;
+        conversation.conversation_id = uuid::Uuid::new_v4().to_string();
+        conversation.agent_continuation_id = Some(uuid::Uuid::new_v4().to_string());
+        prepared_local.conversation_id = conversation.conversation_id.clone();
+        prepared_local.request_body = serialize_kiro_request(&prepared_local.kiro_request)
+            .expect("prepared Kiro request remains serializable after identity refresh");
+    }
     let local_body_pipeline::PreparedLocalKiroBody {
         request_body,
         kiro_request,

@@ -759,27 +759,38 @@ fn forced_stream_handoff_preserves_request_refusal_and_local_timeout_contracts()
     run_handler_fixture_on_large_stack_thread("forced-handoff-errors", || async {
         use futures::StreamExt;
         for (status, error) in [
-            (StatusCode::BAD_REQUEST, json!({
-                "type":"invalid_request_error", "message":"conversation cannot continue",
-                "code":"session_cannot_continue", "source":"upstream", "status":400,
-                "tags":["upstream_error","upstream:session_cannot_continue"]
-            })),
-            (StatusCode::GATEWAY_TIMEOUT, json!({
-                "type":"overloaded_error", "message":"first output deadline exceeded",
-                "code":"upstream_first_output_timeout", "source":"local", "status":504,
-                "tags":["local_timeout"]
-            })),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "type":"invalid_request_error", "message":"conversation cannot continue",
+                    "code":"session_cannot_continue", "source":"upstream", "status":400,
+                    "tags":["upstream_error","upstream:session_cannot_continue"]
+                }),
+            ),
+            (
+                StatusCode::GATEWAY_TIMEOUT,
+                json!({
+                    "type":"overloaded_error", "message":"first output deadline exceeded",
+                    "code":"upstream_first_output_timeout", "source":"local", "status":504,
+                    "tags":["local_timeout"]
+                }),
+            ),
         ] {
-            let response = (status, Json(json!({"type":"error","error":error.clone()})))
-                .into_response();
+            let response =
+                (status, Json(json!({"type":"error","error":error.clone()}))).into_response();
             let mut stream = external_passthrough_stream(
-                ExternalPoolForwardOutcome::Response(response), "req_handoff",
-            ).await;
+                ExternalPoolForwardOutcome::Response(response),
+                "req_handoff",
+            )
+            .await;
             let bytes = stream.next().await.unwrap().unwrap();
             assert!(stream.next().await.is_none(), "one terminal only");
             let text = std::str::from_utf8(&bytes).unwrap();
             assert!(text.starts_with("event: error\n"));
-            let data = text.lines().find_map(|line| line.strip_prefix("data: ")).unwrap();
+            let data = text
+                .lines()
+                .find_map(|line| line.strip_prefix("data: "))
+                .unwrap();
             let value: Value = serde_json::from_str(data).unwrap();
             assert_eq!(value["error"], error);
             assert_eq!(value["request_id"], "req_handoff");
@@ -796,6 +807,7 @@ fn forced_account_target_and_ordered_vision_candidates_use_real_dispatch_and_usa
         for stream in [false, true] {
             for scenario in [
                 "account",
+                "subscription_only",
                 "inherit",
                 "known_first",
                 "unknown_fallback",
@@ -829,8 +841,10 @@ fn forced_account_target_and_ordered_vision_candidates_use_real_dispatch_and_usa
                 config.inference_upstream_max_attempts = 4;
                 config.forced_model_mapping.enabled = true;
                 config.forced_model_mapping.default_target = "claude-haiku-4-5".into();
-                config.forced_model_mapping.image_routing.enabled =
-                    !matches!(scenario, "account" | "inherit" | "reroute");
+                config.forced_model_mapping.image_routing.enabled = !matches!(
+                    scenario,
+                    "account" | "subscription_only" | "inherit" | "reroute"
+                );
                 config.forced_model_mapping.image_routing.text_only_models =
                     vec!["qwen3-coder-next".into()];
                 config.forced_model_mapping.image_routing.candidates = vec![
@@ -863,6 +877,17 @@ fn forced_account_target_and_ordered_vision_candidates_use_real_dispatch_and_usa
                 ];
                 match scenario {
                     "inherit" => accounts[0].forced_target_model = None,
+                    "subscription_only" => {
+                        accounts[0].forced_target_model = Some("catalog-only-model-6.1".into());
+                        config.subscription_model_lists.insert(
+                            "FREE".into(),
+                            crate::model::config::SubscriptionModelList {
+                                models: vec!["catalog-only-model-6.1".into()],
+                                source: "manual".into(),
+                                ..Default::default()
+                            },
+                        );
+                    }
                     "known_first" => {
                         accounts[1].supported_models =
                             vec!["claude-haiku-5.5".into(), "claude-haiku-4.5".into()]
@@ -903,12 +928,15 @@ fn forced_account_target_and_ordered_vision_candidates_use_real_dispatch_and_usa
                     multimodal_handler_test_provider_with_accounts(config.clone(), accounts);
                 let (app, recorder) =
                     multimodal_handler_test_router_with_provider(config, catalog, provider);
-                let content = if matches!(scenario, "account" | "inherit" | "reroute") {
+                let content = if matches!(
+                    scenario,
+                    "account" | "subscription_only" | "inherit" | "reroute"
+                ) {
                     json!("Reply inline-ok")
                 } else {
                     json!([{"type":"text","text":"describe"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":PNG}}])
                 };
-                let response = app.oneshot(multimodal_handler_request("/cc/v1/messages", json!({"model":"claude-opus-4-5","max_tokens":100,"stream":stream,"messages":[{"role":"user","content":content}]}).to_string())).await.unwrap();
+                let response = app.oneshot(multimodal_handler_request("/cc/v1/messages", json!({"model":"claude-opus-4-5","max_tokens":100,"stream":stream,"metadata":{"session_id":"0d3e90b1-5b38-44dd-8008-8137c25ae9ed"},"messages":[{"role":"user","content":content}]}).to_string())).await.unwrap();
                 let status = response.status();
                 let request_id = response_request_id(&response);
                 let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
@@ -932,6 +960,7 @@ fn forced_account_target_and_ordered_vision_candidates_use_real_dispatch_and_usa
                 );
                 let expected = match scenario {
                     "account" | "unknown_capability" => "qwen3-coder-next",
+                    "subscription_only" => "catalog-only-model-6.1",
                     "known_first" => "claude-haiku-5.5",
                     _ => "claude-haiku-4.5",
                 };
@@ -956,6 +985,13 @@ fn forced_account_target_and_ordered_vision_candidates_use_real_dispatch_and_usa
                 assert_eq!(usage.model, "claude-opus-4-5");
                 assert!(usage.output_tokens > 0);
                 if scenario == "reroute" {
+                    let first: Value = serde_json::from_str(&bodies[0]).unwrap();
+                    for field in ["conversationId", "agentContinuationId"] {
+                        assert_ne!(
+                            first["conversationState"][field], last["conversationState"][field],
+                            "reroute refreshes {field}"
+                        );
+                    }
                     assert!(
                         usage
                             .credential_attempts

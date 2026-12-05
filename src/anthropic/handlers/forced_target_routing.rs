@@ -45,11 +45,14 @@ fn choose(
     let provider = state.kiro_provider.as_ref()?;
     let overrides = provider.forced_target_overrides();
     let resolve_model = |model: &str| {
-        let resolution = state.model_capabilities.resolve_model_with_mapping(
-            model,
-            runtime.model_resolution_mode,
-            &runtime.model_mapping,
-        );
+        let resolution = state
+            .model_capabilities
+            .resolve_model_with_subscription_catalog(
+                model,
+                runtime.model_resolution_mode,
+                &runtime.model_mapping,
+                &runtime.subscription_model_lists,
+            );
         // A configured candidate names one model; a missing version must not silently become
         // another version before account eligibility and candidate order are evaluated.
         if matches!(
@@ -187,6 +190,33 @@ pub(super) fn validate_local_target(
                 "No available account can serve the configured target model.",
             )
         })
+}
+
+pub(super) fn selected_resolution(
+    state: &AppState,
+    runtime: &RequestRuntimeConfig,
+    budget: &InferenceAttemptBudget,
+) -> Option<Result<ModelResolution, Response>> {
+    let (model, _) = budget.forced_dispatch.get()?.selection()?;
+    let resolution = state
+        .model_capabilities
+        .resolve_model_with_subscription_catalog(
+            &model,
+            runtime.model_resolution_mode,
+            &Default::default(),
+            &runtime.subscription_model_lists,
+        );
+    Some(
+        if resolution.upstream_model.as_deref() == Some(model.as_str()) {
+            Ok(resolution)
+        } else {
+            Err(envelope::error_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "api_error",
+                envelope::PUBLIC_MODEL_UNAVAILABLE_MESSAGE,
+            ))
+        },
+    )
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -58,6 +58,10 @@ impl ForcedDispatchState {
         self.failed_models.lock().clone()
     }
 
+    pub(crate) fn is_rerouted(&self) -> bool {
+        self.reroutes.load(Ordering::Acquire) > 0
+    }
+
     pub(crate) fn prior_attempts(&self) -> Vec<KiroCredentialAttempt> {
         self.prior_attempts.lock().clone()
     }
