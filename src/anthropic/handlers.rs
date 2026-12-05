@@ -13409,7 +13409,7 @@ fn usage_only_retry_request(
 }
 
 enum NonStreamRetryOutcome {
-    Upstream(crate::kiro::provider::KiroApiResponse),
+    Upstream(Box<crate::kiro::provider::KiroApiResponse>),
     Rerouted(Response),
 }
 
@@ -13523,7 +13523,7 @@ async fn retry_non_stream_empty_turn(
             .mark_stream_retry_dispatch_failure(reason);
     }
     match retry_dispatch {
-        Ok(response) => Some(NonStreamRetryOutcome::Upstream(response)),
+        Ok(response) => Some(NonStreamRetryOutcome::Upstream(Box::new(response))),
         Err(error) => {
             tracing::warn!(
                 request_id = %retry.request_id,
@@ -15856,7 +15856,7 @@ async fn handle_non_stream_request(
                         completion.attempts().to_vec(),
                     );
                     api_response = match response {
-                        NonStreamRetryOutcome::Upstream(response) => response,
+                        NonStreamRetryOutcome::Upstream(response) => *response,
                         NonStreamRetryOutcome::Rerouted(response) => return response,
                     };
                     non_stream_status_retry_attempt =
@@ -15992,7 +15992,7 @@ async fn handle_non_stream_request(
                                     completion.attempts().to_vec(),
                                 );
                                 api_response = match response {
-                                    NonStreamRetryOutcome::Upstream(response) => response,
+                                    NonStreamRetryOutcome::Upstream(response) => *response,
                                     NonStreamRetryOutcome::Rerouted(response) => return response,
                                 };
                                 non_stream_status_retry_attempt =
@@ -16072,7 +16072,7 @@ async fn handle_non_stream_request(
                                     completion.attempts().to_vec(),
                                 );
                                 api_response = match response {
-                                    NonStreamRetryOutcome::Upstream(response) => response,
+                                    NonStreamRetryOutcome::Upstream(response) => *response,
                                     NonStreamRetryOutcome::Rerouted(response) => return response,
                                 };
                                 non_stream_status_retry_attempt =
@@ -16576,7 +16576,7 @@ async fn handle_non_stream_request(
                 retry_attempt_prefix =
                     merge_credential_attempts(retry_attempt_prefix, completion.attempts().to_vec());
                 api_response = match response {
-                    NonStreamRetryOutcome::Upstream(response) => response,
+                    NonStreamRetryOutcome::Upstream(response) => *response,
                     NonStreamRetryOutcome::Rerouted(response) => return response,
                 };
                 non_stream_status_retry_attempt = non_stream_status_retry_attempt.saturating_add(1);
@@ -16617,7 +16617,7 @@ async fn handle_non_stream_request(
                 retry_attempt_prefix =
                     merge_credential_attempts(retry_attempt_prefix, completion.attempts().to_vec());
                 api_response = match response {
-                    NonStreamRetryOutcome::Upstream(response) => response,
+                    NonStreamRetryOutcome::Upstream(response) => *response,
                     NonStreamRetryOutcome::Rerouted(response) => return response,
                 };
                 non_stream_status_retry_attempt = non_stream_status_retry_attempt.saturating_add(1);
