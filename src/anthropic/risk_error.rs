@@ -85,12 +85,11 @@ impl RiskError {
         self
     }
 
-    /// Only an explicit upstream request stop can opt into this client-error
-    /// contract. Local rules and ordinary upstream errors keep their status.
+    /// Explicit upstream policy stops and subsequent blocked-session requests
+    /// can opt into this contract. Other local and upstream errors are unchanged.
     pub fn with_non_retryable_request(mut self, enabled: bool) -> Self {
         if enabled
-            && self.source == "upstream"
-            && self.tags.iter().any(|tag| tag == "policy:request_stopped")
+            && self.qualifies_for_non_retryable_request()
             && !self
                 .tags
                 .iter()
@@ -102,12 +101,16 @@ impl RiskError {
     }
 
     pub fn is_non_retryable_request(&self) -> bool {
-        self.source == "upstream"
-            && self.tags.iter().any(|tag| tag == "policy:request_stopped")
+        self.qualifies_for_non_retryable_request()
             && self
                 .tags
                 .iter()
                 .any(|tag| tag == "policy:non_retryable_request")
+    }
+
+    fn qualifies_for_non_retryable_request(&self) -> bool {
+        (self.source == "upstream" && self.tags.iter().any(|tag| tag == "policy:request_stopped"))
+            || (self.source == "local" && self.code == "local_session_blocked")
     }
 
     /// HTTP and committed SSE expose the same semantic status. Omitting status
@@ -270,7 +273,39 @@ mod tests {
             !ordinary.is_non_retryable_request(),
             "an upstream error without policy stop is unchanged"
         );
-        let local = RiskError::blocked_session()
+        for enabled in [false, true] {
+            let local = RiskError::blocked_session()
+                .with_non_retryable_request(enabled)
+                .with_non_retryable_request(enabled);
+            assert_eq!(local.is_non_retryable_request(), enabled);
+            let response = local.response(StatusCode::FORBIDDEN, "req_local");
+            assert_eq!(
+                response.status(),
+                if enabled {
+                    StatusCode::BAD_REQUEST
+                } else {
+                    StatusCode::FORBIDDEN
+                }
+            );
+            assert_eq!(response.headers()["x-should-retry"], "false");
+            assert_eq!(response.headers()["x-error-source"], "local");
+            assert_eq!(response.headers()["x-error-code"], "local_session_blocked");
+            let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap();
+            let value: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(value["error"]["status"].as_u64(), enabled.then_some(400));
+            assert!(value.get("usage").is_none());
+            assert_eq!(
+                local
+                    .tags
+                    .iter()
+                    .filter(|tag| *tag == "policy:non_retryable_request")
+                    .count(),
+                usize::from(enabled)
+            );
+        }
+        let local = RiskError::local_rules(&[], false)
             .with_policy_stop(true)
             .with_non_retryable_request(true);
         assert!(!local.is_non_retryable_request());
@@ -278,5 +313,7 @@ mod tests {
             local.response(StatusCode::FORBIDDEN, "req_local").status(),
             StatusCode::FORBIDDEN
         );
+        let reasoning = RiskError::local_rules(&[], true).with_non_retryable_request(true);
+        assert!(!reasoning.is_non_retryable_request());
     }
 }

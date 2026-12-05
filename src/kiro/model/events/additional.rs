@@ -193,6 +193,17 @@ impl MetadataEvent {
         cyber: bool,
         access_restricted: bool,
     ) -> bool {
+        // Permission failures may also carry CONTENT_FILTERED. Without a real
+        // refusal category, their independent option owns the session action.
+        let has_refusal_category = self
+            .stop_details
+            .as_ref()
+            .and_then(|details| details.refusal.as_ref())
+            .and_then(|refusal| refusal.category.as_deref())
+            .is_some_and(|category| !category.trim().is_empty());
+        if self.model_access_restricted() && !has_refusal_category {
+            return access_restricted;
+        }
         (cyber && self.cyber_refusal())
             || (access_restricted && self.model_access_restricted())
             || (content_filtered
@@ -648,6 +659,48 @@ mod access_restriction_tests {
                 ..Default::default()
             };
             assert_eq!(event.model_access_restricted(), expected);
+            assert_eq!(event.session_block_signal(true, true, false), !expected);
+            assert_eq!(event.session_block_signal(false, false, true), expected);
+        }
+    }
+
+    #[test]
+    fn permission_option_does_not_override_categorized_content_refusals() {
+        for category in ["CYBER", "OTHER"] {
+            let mut event =
+                MetadataEvent::from_upstream_error("error", "model_access_restricted", "").unwrap();
+            event.stop_reason = Some("CONTENT_FILTERED".into());
+            event.stop_details = Some(MetadataStopDetails {
+                refusal: Some(MetadataRefusal {
+                    category: Some(category.into()),
+                    explanation: Some("Fixture content refusal".into()),
+                }),
+            });
+            assert!(event.session_block_signal(true, false, false));
+            assert_eq!(
+                event.session_block_signal(false, true, false),
+                category == "CYBER"
+            );
+        }
+        for category in [None, Some(""), Some("  ")] {
+            let event: MetadataEvent = serde_json::from_value(serde_json::json!({
+                "stopReason":"CONTENT_FILTERED",
+                "stopDetails":{"refusal":{
+                    "category":category,
+                    "explanation":"Your access to this model is restricted."
+                }}
+            }))
+            .unwrap();
+            for options in 0u8..8 {
+                assert_eq!(
+                    event.session_block_signal(
+                        options & 1 != 0,
+                        options & 2 != 0,
+                        options & 4 != 0
+                    ),
+                    options & 4 != 0
+                );
+            }
         }
     }
 }

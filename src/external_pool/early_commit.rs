@@ -498,7 +498,7 @@ fn early_commit_upstream_chunk(
                 "external pool early-commit stream read failed before semantic output; failing over"
             );
             Err(external_pre_output_stream_network_error(
-                message,
+                format!("stream pre-output read failed: {:?}", err.without_url()),
                 config,
                 outbound_model.clone(),
             ))

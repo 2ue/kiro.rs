@@ -21743,6 +21743,186 @@ fn handling_fee_e2e_usd_uses_manual_output_price_ceil_and_matches_settlement() {
 }
 
 #[test]
+fn screening_permission_content_filtered_respects_independent_option_in_real_router() {
+    run_handling_fee_e2e_fixture("permission-content-filtered-scope", || async {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        for stream in [false, true] {
+            for options in 0u8..8 {
+                let hold = options & 1 != 0;
+                let disable = options & 2 != 0;
+                let charge = options & 4 != 0;
+                let mut config = Config::default();
+                config.postgres.url = Some(url.clone());
+                config.postgres.max_connections = 4;
+                let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+                let upstream = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::ModelAccessRestrictedThenNormal,
+                )
+                .await;
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                    &upstream.base_url,
+                    3,
+                    3,
+                    |config| {
+                        config.request_screening.rules.clear();
+                        let policy = &mut config.request_screening.session_protection;
+                        policy.enabled = true;
+                        // Production fingerprint: permission denial accompanied
+                        // by CONTENT_FILTERED, with generic content holds on.
+                        policy.block_content_filtered_session = true;
+                        policy.block_cyber_session = true;
+                        policy.block_model_access_restricted_session = hold;
+                        policy.disable_selected_model_account = false;
+                        policy.disable_model_access_restricted_account = disable;
+                        policy.block_matched_error_session = false;
+                        if charge {
+                            policy.handling_fee = crate::model::request_screening::UpstreamHandlingFeeConfig {
+                                enabled: true,
+                                mode: crate::model::request_screening::UpstreamHandlingFeeMode::OutputTokens,
+                                output_tokens: 1234,
+                                ..Default::default()
+                            };
+                        }
+                    },
+                    None,
+                    Some(store.clone()),
+                );
+                let session = uuid::Uuid::new_v4().to_string();
+                let (status, request_id, body) =
+                    call_handler_eventstream_fault_on_session(app.clone(), stream, &session).await;
+                let stopped = hold || disable || charge;
+                assert_eq!(
+                    upstream.hits(),
+                    if stopped { 1 } else { 2 },
+                    "stream={stream} hold={hold} disable={disable} charge={charge}: {body}"
+                );
+                assert_eq!(
+                    status,
+                    if charge || !stopped {
+                        StatusCode::OK
+                    } else {
+                        StatusCode::FORBIDDEN
+                    }
+                );
+                let record = usage_record_for_request(&recorder, &request_id);
+                if charge {
+                    assert!(body.contains("Your access to this model is restricted."));
+                    assert_eq!(
+                        handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
+                        1234
+                    );
+                    assert_eq!(record.output_tokens, 1234);
+                } else if stopped {
+                    let value: Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(value["error"]["code"], "model_access_restricted");
+                    assert_eq!(value["error"]["source"], "upstream");
+                    assert_eq!(record.output_tokens, 0);
+                } else {
+                    assert!(body.contains("recovered-ok"));
+                    assert_eq!(record.status, UsageRecordStatus::Success);
+                }
+                let credentials = manager.export_credentials();
+                assert_eq!(
+                    credentials
+                        .iter()
+                        .filter(|credential| credential.disabled)
+                        .count(),
+                    usize::from(disable)
+                );
+                assert_eq!(
+                    credentials
+                        .iter()
+                        .filter(|credential| credential
+                            .tags
+                            .iter()
+                            .any(|tag| tag == "上游模型访问受限"))
+                        .count(),
+                    usize::from(disable)
+                );
+                let incidents = crate::storage::screening::list(store.pool(), 50, None)
+                    .await
+                    .unwrap();
+                if stopped {
+                    assert_eq!(incidents.len(), 1);
+                    let incident = &incidents[0];
+                    assert_eq!(incident["sessionBlocked"], hold);
+                    assert_eq!(incident["data"]["sessionBlockRequested"], hold);
+                    assert_eq!(incident["data"]["accountDisableRequested"], disable);
+                    assert_eq!(incident["data"]["riskKind"], "model_access_restricted");
+                    assert_eq!(incident["data"]["localScreeningMiss"], false);
+                    assert_eq!(incident["data"]["inputViolationProven"], false);
+                    if disable {
+                        let id = incident["credentialId"].as_u64().unwrap();
+                        assert!(
+                            credentials
+                                .iter()
+                                .find(|credential| credential.id == Some(id))
+                                .unwrap()
+                                .disabled
+                        );
+                    }
+                } else {
+                    assert!(
+                        incidents
+                            .iter()
+                            .all(|incident| incident["sessionBlocked"] == false)
+                    );
+                }
+                let sends = upstream.hits();
+                let (status, _, followup) =
+                    call_handler_eventstream_fault_on_session(app, stream, &session).await;
+                if hold {
+                    assert_eq!(status, StatusCode::FORBIDDEN);
+                    assert!(followup.contains("local_session_blocked"));
+                    assert_eq!(upstream.hits(), sends, "persisted hold must stop followups");
+                } else {
+                    assert_eq!(status, StatusCode::OK, "{followup}");
+                    assert!(followup.contains("recovered-ok"));
+                    assert_eq!(
+                        upstream.hits(),
+                        sends + 1,
+                        "permission-only denial must not hold this session"
+                    );
+                }
+                drop(manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        }
+    });
+}
+
+async fn call_handler_eventstream_fault_on_session(
+    app: Router,
+    stream: bool,
+    session: &str,
+) -> (StatusCode, String, String) {
+    let mut request = handler_eventstream_fault_request_for_path("/cc/v1/messages", stream);
+    request
+        .headers_mut()
+        .insert("x-kiro-session-id", session.parse().unwrap());
+    let response = tokio::time::timeout(Duration::from_secs(5), app.oneshot(request))
+        .await
+        .unwrap()
+        .unwrap();
+    let status = response.status();
+    let request_id = response_request_id(&response);
+    let body = tokio::time::timeout(
+        Duration::from_secs(5),
+        axum::body::to_bytes(response.into_body(), 1024 * 1024),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    (
+        status,
+        request_id,
+        String::from_utf8(body.to_vec()).unwrap(),
+    )
+}
+
+#[test]
 fn non_retryable_upstream_refusal_router_default_and_opt_in_preserve_fee_independence() {
     run_handling_fee_e2e_fixture("non-retryable-upstream-router", || async {
         let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
@@ -21784,8 +21964,10 @@ fn non_retryable_upstream_refusal_router_default_and_opt_in_preserve_fee_indepen
                         None,
                         Some(store.clone()),
                     );
+                    let session = uuid::Uuid::new_v4().to_string();
                     let (status, request_id, body) =
-                        call_handler_eventstream_fault(app, stream).await;
+                        call_handler_eventstream_fault_on_session(app.clone(), stream, &session)
+                            .await;
                     let expected = if charge {
                         StatusCode::OK
                     } else if enabled {
@@ -21835,6 +22017,50 @@ fn non_retryable_upstream_refusal_router_default_and_opt_in_preserve_fee_indepen
                         );
                         assert!(value.get("usage").is_none());
                         assert_eq!(record.output_tokens, 0);
+                    }
+                    // Same scoped session, repeated calls: no upstream sends,
+                    // including when the initial rejection was delivered with fees.
+                    for _ in 0..3 {
+                        let (status, request_id, body) = call_handler_eventstream_fault_on_session(
+                            app.clone(),
+                            stream,
+                            &session,
+                        )
+                        .await;
+                        assert_eq!(
+                            status,
+                            if enabled {
+                                StatusCode::BAD_REQUEST
+                            } else {
+                                StatusCode::FORBIDDEN
+                            }
+                        );
+                        assert_eq!(upstream.hits(), 1, "all held-session followups are local");
+                        let value: Value = serde_json::from_str(&body).unwrap();
+                        assert_eq!(value["error"]["source"], "local");
+                        assert_eq!(value["error"]["code"], "local_session_blocked");
+                        assert_eq!(value["error"]["status"].as_u64(), enabled.then_some(400));
+                        assert_eq!(
+                            value["error"]["tags"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|tag| tag == "policy:non_retryable_request"),
+                            enabled
+                        );
+                        assert!(value.get("usage").is_none());
+                        let record = usage_record_for_request(&recorder, &request_id);
+                        assert_eq!(record.output_tokens, 0);
+                        assert_eq!(record.estimated_cost_usd, 0.0);
+                        assert!(record.credential_attempts.is_empty());
+                        assert!(
+                            record
+                                .error_metadata
+                                .as_ref()
+                                .unwrap()
+                                .get("upstreamTokenSurcharge")
+                                .is_none()
+                        );
                     }
                     drop(manager);
                 }

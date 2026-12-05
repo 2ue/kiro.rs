@@ -1763,6 +1763,70 @@ struct ExternalStreamErrorMask {
     inference_budget: Option<Arc<InferenceAttemptBudget>>,
 }
 
+#[derive(Debug)]
+struct ExternalStreamReadError(reqwest::Error);
+
+impl std::fmt::Display for ExternalStreamReadError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "external stream read error: {}", self.0)
+    }
+}
+
+impl std::error::Error for ExternalStreamReadError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
+fn external_stream_read_error_detail(error: &(dyn std::error::Error + 'static)) -> Option<String> {
+    let mut current = Some(error);
+    for _ in 0..16 {
+        let error = current?;
+        if let Some(read_error) = error.downcast_ref::<ExternalStreamReadError>() {
+            return Some(format!("external stream read error: {:?}", read_error.0));
+        }
+        current = match error.downcast_ref::<std::io::Error>() {
+            Some(io_error) => io_error
+                .get_ref()
+                .map(|inner| inner as &(dyn std::error::Error + 'static)),
+            None => error.source(),
+        };
+    }
+    None
+}
+
+fn external_stream_read_public_error(request_id: &str) -> UsagePublicError {
+    UsagePublicError {
+        status_code: StatusCode::SERVICE_UNAVAILABLE.as_u16(),
+        error_type: "api_error".to_string(),
+        message: envelope::public_message_with_error_id(
+            "The upstream connection closed before the response completed. The service is temporarily unavailable; please try again.",
+            request_id,
+        ),
+    }
+}
+
+fn external_stream_read_error_value(request_id: &str) -> serde_json::Value {
+    let public = external_stream_read_public_error(request_id);
+    json!({
+        "type": "error",
+        "request_id": request_id,
+        "error": {
+            "type": public.error_type,
+            "code": "upstream_stream_read_error",
+            "source": "local",
+            "status": public.status_code,
+            "message": public.message,
+            "tags": ["local_transport_error", "local:upstream_stream_read_error"]
+        }
+    })
+}
+
+fn external_stream_read_error_sse(request_id: &str) -> Bytes {
+    let payload = external_stream_read_error_value(request_id);
+    Bytes::from(format!("event: error\ndata: {payload}\n\n"))
+}
+
 fn observe_external_policy_fee(budget: &InferenceAttemptBudget, value: &serde_json::Value) -> bool {
     let Some(fee) = budget.handling_fee() else {
         return false;
@@ -1830,6 +1894,19 @@ impl ExternalPoolFinalError {
             }
             return response;
         }
+        if self.route_error_type == "upstream_stream_read_error" {
+            use axum::response::IntoResponse;
+            let mut response = (
+                StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(external_stream_read_error_value(request_id)),
+            )
+                .into_response();
+            envelope::insert_request_id_headers(response.headers_mut(), request_id);
+            if let Ok(value) = HeaderValue::from_str(&self.error_id) {
+                response.headers_mut().insert("x-error-id", value);
+            }
+            return response;
+        }
         envelope::error_response_with_id_and_headers(
             public_status,
             public_error_type,
@@ -1872,7 +1949,9 @@ impl ExternalPoolFinalError {
     }
 
     fn public_message(&self, external_error_id: &str) -> String {
-        let message = if let Some(kind) = self.timeout_kind() {
+        let message = if self.route_error_type == "upstream_stream_read_error" {
+            "The upstream connection closed before the response completed. The service is temporarily unavailable; please try again."
+        } else if let Some(kind) = self.timeout_kind() {
             kind.message()
         } else if self.is_rate_limit() {
             envelope::PUBLIC_RATE_LIMIT_MESSAGE
@@ -6597,6 +6676,10 @@ impl ExternalPoolManager {
                             task_downstream
                                 .send_timeout_error(kind, &task_request_id)
                                 .await;
+                        } else if err.route_error_type == "upstream_stream_read_error" {
+                            let _ = task_downstream
+                                .send(external_stream_read_error_sse(&task_request_id))
+                                .await;
                         } else {
                             task_downstream
                                 .send_terminal_error(&task_error_id, &task_request_id)
@@ -8051,7 +8134,7 @@ impl ExternalPoolManager {
                                                 ));
                                             }
                                         }
-                                        Some(Err(_)) => {
+                                        Some(Err(err)) => {
                                             tracing::warn!(
                                                 request_id = %stream_error_mask.request_id,
                                                 error_id = %stream_error_mask.error_id,
@@ -8063,7 +8146,7 @@ impl ExternalPoolManager {
                                             drop(lease);
                                             return Some((
                                                 Err(std::io::Error::other(
-                                                    "external stream read error".to_string(),
+                                                    ExternalStreamReadError(err.without_url()),
                                                 )),
                                                 (
                                                     body_stream,
@@ -10413,6 +10496,15 @@ impl ExternalPoolManager {
             .get(header::CONTENT_TYPE)
             .and_then(|value| value.to_str().ok())
             .map(str::to_string);
+        let can_emit_sse_transport_error = response_status.is_success()
+            && response_content_type
+                .as_deref()
+                .is_some_and(|content_type| {
+                    content_type
+                        .split(';')
+                        .next()
+                        .is_some_and(|value| value.trim().eq_ignore_ascii_case("text/event-stream"))
+                });
         let data_stream = body.into_data_stream();
         let guard = ExternalStreamUsageGuard {
             manager: self.clone(),
@@ -10436,7 +10528,8 @@ impl ExternalPoolManager {
         };
         let stream = futures::stream::unfold(
             (data_stream, Some(guard)),
-            |(mut data_stream, mut guard)| async move {
+            move |(mut data_stream, mut guard)| async move {
+                guard.as_ref()?;
                 match data_stream.next().await {
                     Some(Ok(chunk)) => {
                         if let Some(guard_ref) = guard.as_mut() {
@@ -10451,8 +10544,18 @@ impl ExternalPoolManager {
                         }
                         Some((Ok(chunk), (data_stream, guard)))
                     }
-                    Some(Err(_)) => {
+                    Some(Err(err)) => {
+                        let read_error_detail = external_stream_read_error_detail(&err);
+                        let local_transport_error =
+                            can_emit_sse_transport_error && read_error_detail.is_some();
+                        let message = read_error_detail
+                            .unwrap_or_else(|| format!("external stream response failed: {err}"));
+                        let mut terminal = None;
                         if let Some(mut guard) = guard.take() {
+                            let terminal_already_forwarded = guard.terminal_event_forwarded
+                                || guard.usage_capture.as_ref().is_some_and(|capture| {
+                                    capture.lock().stream_error_message.is_some()
+                                });
                             tracing::warn!(
                                 request_id = %guard.route.request_id,
                                 error_id = %guard.route.error_id,
@@ -10461,15 +10564,22 @@ impl ExternalPoolManager {
                                 error_class = "external_stream_response_error",
                                 "external stream response failed"
                             );
-                            guard.record_stream_error("external stream response failed");
+                            // Record the original transport failure and partial delivery before
+                            // projecting a clean SSE terminator for receiving gateways.
+                            guard.record_stream_error(&message, local_transport_error);
+                            if local_transport_error && terminal_already_forwarded {
+                                return None;
+                            }
+                            if local_transport_error {
+                                terminal =
+                                    Some(external_stream_read_error_sse(&guard.route.request_id));
+                            }
                         }
-                        Some((
-                            Err(std::io::Error::new(
-                                std::io::ErrorKind::Other,
-                                "external stream response failed".to_string(),
-                            )),
-                            (data_stream, None),
-                        ))
+                        let terminal = match terminal {
+                            Some(event) => Ok(event),
+                            None => Err(std::io::Error::other(err)),
+                        };
+                        Some((terminal, (data_stream, None)))
                     }
                     None => {
                         if let Some(mut guard) = guard.take() {
@@ -11035,16 +11145,34 @@ impl ExternalStreamUsageGuard {
         self.completed = true;
     }
 
-    fn record_stream_error(&mut self, message: &str) {
+    fn record_stream_error(&mut self, transport_detail: &str, local_transport_error: bool) {
         if self.completed {
             return;
         }
+        let (prior_stream_error, timeout_kind, raw_upstream_error) = self
+            .usage_capture
+            .as_ref()
+            .map(|capture| {
+                let capture = capture.lock();
+                (
+                    capture.stream_error_message.clone(),
+                    capture.local_timeout_kind,
+                    capture.raw_upstream_error.clone(),
+                )
+            })
+            .unwrap_or_default();
+        let message = prior_stream_error.as_deref().unwrap_or(transport_detail);
+        let status = if timeout_kind.is_some() {
+            UsageRecordStatus::UpstreamTimeout
+        } else {
+            UsageRecordStatus::StreamError
+        };
         record_external_stream_end(
             &self.route,
             &self.pool,
             &self.attempts,
             "internal_error",
-            Some(message),
+            Some(transport_detail),
             self.downstream_chunks_forwarded,
             self.downstream_bytes_forwarded,
         );
@@ -11057,7 +11185,7 @@ impl ExternalStreamUsageGuard {
             route: &self.route,
             pool: &self.pool,
             outbound_model: self.outbound_model.as_deref(),
-            status: UsageRecordStatus::StreamError,
+            status,
             response_status: self.response_status,
             response_content_type: self.response_content_type.as_deref(),
             outbound_body: &self.outbound_body,
@@ -11071,7 +11199,7 @@ impl ExternalStreamUsageGuard {
             route: &self.route,
             pool: &self.pool,
             outbound_model: self.outbound_model.as_deref(),
-            status: UsageRecordStatus::StreamError,
+            status,
             response_status: self.response_status,
             response_content_type: self.response_content_type.as_deref(),
             outbound_body: &self.outbound_body,
@@ -11084,20 +11212,40 @@ impl ExternalStreamUsageGuard {
             &self.route,
             Some(&self.pool),
             self.attempts.clone(),
-            UsageRecordStatus::StreamError,
-            Some("stream_error".to_string()),
+            status,
+            Some(timeout_kind.map_or("stream_error", UpstreamTimeoutKind::code).to_string()),
             Some(message.to_string()),
-            Some(format!("stream_error: {}", message)),
+            Some(format!("stream_error: {message}; transport: {transport_detail}")),
             UsageErrorDiagnostics {
-                status_code: None,
+                status_code: if timeout_kind.is_some() {
+                    Some(StatusCode::GATEWAY_TIMEOUT.as_u16())
+                } else if prior_stream_error.is_some() {
+                    Some(self.response_status.as_u16())
+                } else {
+                    local_transport_error.then_some(StatusCode::SERVICE_UNAVAILABLE.as_u16())
+                },
                 source: Some("external_stream".to_string()),
                 error_id: Some(self.route.error_id.clone()),
-                metadata: Some(json!({ "streamTransportError": true })),
-                public_error: Some(external_stream_public_error(
-                    "api_error",
-                    &self.route.error_id,
-                )),
-                raw_upstream_error: None,
+                metadata: Some(json!({
+                    "streamTransportError": true,
+                    "localStreamTransportError": local_transport_error,
+                    "transportErrorDetail": transport_detail,
+                    "terminalAlreadyForwarded": self.terminal_event_forwarded || prior_stream_error.is_some(),
+                    "streamErrorEvent": prior_stream_error.is_some(),
+                    "localTimeout": timeout_kind.map(UpstreamTimeoutKind::code),
+                })),
+                public_error: Some(match timeout_kind {
+                    Some(kind) => UsagePublicError {
+                        status_code: StatusCode::GATEWAY_TIMEOUT.as_u16(),
+                        error_type: "overloaded_error".into(),
+                        message: envelope::public_message_with_error_id(kind.message(), &self.route.request_id),
+                    },
+                    None if local_transport_error && prior_stream_error.is_none() => {
+                        external_stream_read_public_error(&self.route.request_id)
+                    }
+                    None => external_stream_public_error("api_error", &self.route.error_id),
+                }),
+                raw_upstream_error,
             },
             self.partial_billing(),
             None,
@@ -12162,7 +12310,7 @@ fn external_pre_output_stream_network_error(
 ) -> ExternalForwardError {
     ExternalForwardError::new(
         ExternalPoolError {
-            status: None,
+            status: Some(StatusCode::SERVICE_UNAVAILABLE),
             message: message.into(),
             retryable: true,
             auto_disable_reason: None,
@@ -12170,7 +12318,7 @@ fn external_pre_output_stream_network_error(
                 Duration::from_secs(config.external_pool_network_error_cooldown_secs.max(1)),
                 "network_error".to_string(),
             )),
-            protocol_error: None,
+            protocol_error: Some("stream_pre_output_read_error"),
             raw_upstream_error: None,
         },
         outbound_model,
@@ -12554,7 +12702,7 @@ where
                             "external pool stream read failed before downstream semantic output"
                         );
                         return Err(external_pre_output_stream_network_error(
-                            sanitized_external_network_error("stream pre-output read failed", &err),
+                            format!("stream pre-output read failed: {:?}", err.without_url()),
                             config,
                             outbound_model.clone(),
                         ));
@@ -14031,6 +14179,20 @@ fn external_error_diagnostics(
     if let Some(protocol_error) = err.protocol_error {
         metadata_insert(&mut metadata, "protocolError", protocol_error);
     }
+    if err.protocol_error == Some("stream_pre_output_read_error") {
+        metadata_insert(
+            &mut metadata,
+            "upstreamResponseStatus",
+            StatusCode::OK.as_u16(),
+        );
+        metadata_insert(&mut metadata, "localStreamTransportError", true);
+        metadata_insert(&mut metadata, "transportErrorDetail", err.message.clone());
+        metadata_insert(
+            &mut metadata,
+            "derivedPublicStatus",
+            StatusCode::SERVICE_UNAVAILABLE.as_u16(),
+        );
+    }
 
     let route_error_type = error_type_for_external_error(err);
     let public_error = Some(external_public_error_from_parts(
@@ -14042,7 +14204,11 @@ fn external_error_diagnostics(
     ));
 
     UsageErrorDiagnostics {
-        status_code: err.status.map(|status| status.as_u16()),
+        status_code: if err.protocol_error == Some("stream_pre_output_read_error") {
+            Some(StatusCode::OK.as_u16())
+        } else {
+            err.status.map(|status| status.as_u16())
+        },
         source: Some("external_account".to_string()),
         error_id: Some(route.error_id.clone()),
         metadata: (!metadata.is_empty()).then_some(serde_json::Value::Object(metadata)),
@@ -14546,6 +14712,7 @@ fn auto_disable_reason_enabled(config: &ExternalPoolsConfig, reason: &str) -> bo
 
 fn error_type_for_external_error(err: &ExternalPoolError) -> String {
     match err.protocol_error {
+        Some("stream_pre_output_read_error") => return "upstream_stream_read_error".into(),
         Some("stream_pre_output_first_output_timeout") => return "first_output_timeout".into(),
         Some("stream_pre_output_idle_timeout") => return "idle_timeout".into(),
         Some("response_timeout") => return "response_timeout".into(),

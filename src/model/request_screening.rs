@@ -140,8 +140,8 @@ pub struct SessionProtectionConfig {
     pub disable_selected_model_account: bool,
     pub block_model_access_restricted_session: bool,
     pub disable_model_access_restricted_account: bool,
-    /// Return an authoritative request-policy stop as HTTP/SSE 400 rather than
-    /// account permission 403, so aggregate gateways do not rotate accounts.
+    /// Return an upstream policy stop or blocked-session followup as HTTP/SSE
+    /// 400 rather than account permission 403, so gateways do not rotate accounts.
     #[serde(default, skip_serializing_if = "is_false")]
     pub non_retryable_upstream_refusal: bool,
     /// Shared by protection and optional fee assessment; upstream error fields only.

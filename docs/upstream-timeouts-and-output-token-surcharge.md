@@ -6,6 +6,8 @@
 
 定时器触发是本地处理错误，不是上游明确返回的风控证据。尚未发送响应时返回 HTTP 504；已发送 SSE 时发送 `error` 事件，包含 `error.status=504`、`source=local`、`local_timeout` 标签以及明确代码 `upstream_first_output_timeout`、`upstream_idle_timeout` 或 `upstream_response_timeout`。这些字段也保留在 OpenAI Chat Completions / Responses 错误中。超时本身不会触发上游拒绝附加计费。
 
+外部池已经返回成功的 SSE 响应头后，若读取响应体发生真实连接错误，Kiro 先记录 `StreamError`、原始传输诊断和已交付内容的用量，再以一个 SSE `error` 事件结束，包含 `error.status=503`、`code=upstream_stream_read_error`、`source=local` 和 `local_transport_error` 标签。它不会发送成功终态、重放已交付内容或因这个本地错误追加拒绝费用。若上游的错误或完成终态已经交付，则只补充内部传输诊断，不再发送第二个终态；先前上游拒绝、原始错误与独立费用事实继续保留。非 SSE 响应、原始 HTTP 错误状态和明确的 504 超时语义不变。
+
 附加输出 Token 由 `requestScreening.sessionProtection.handlingFee` 独立控制，默认关闭且数值为零。匹配标识沿用 `upstreamErrorMarkers`，管理页一行一项。仅可信上游错误字段和拒绝元数据可触发；用户、工具、普通模型文本以及 `source=local` 错误不能触发。
 
 可选择 `mode=usd` 与 `amountUsd`，按最终输出模型的每输出 Token 价格向上取整；或选择 `mode=output_tokens` 与 `outputTokens`。找不到有效输出价格、数值溢出时不追加费用。一次请求只结算一次，内部重试和重复元数据不会叠加。
@@ -16,7 +18,9 @@
 
 关闭收费或金额/附加 Token 为零时保留原响应行为，也不会因为收费选项额外要求会话保护存储。
 
-`sessionProtection.nonRetryableUpstreamRefusal` 默认 `false`，只在上游明确拒绝且本次被保护策略停止时，可将请求级拒绝标为 HTTP / SSE `400`，携带 `policy:non_retryable_request`，防止把内容拒绝误当成 403 账号权限错误而换号。它不改变账号禁用或会话封禁选项；缺少显式会话时也不冒称已经封禁整段会话。调用方自行硬重试新请求仍无法由状态码强制阻止。启用附加输出 Token 时，已匹配的计费拒绝仍使用普通消息和标准用量。
+`sessionProtection.nonRetryableUpstreamRefusal` 默认 `false`。开启后，上游明确拒绝且本次被保护策略停止时，以及已封禁会话的后续 `local_session_blocked` 请求，返回 HTTP / SSE `400` 和 `error.status=400`，携带 `policy:non_retryable_request`，减少聚合网关把拒绝误当成 403 账号权限错误而换号。已封禁会话的后续请求在本地拒绝，不发送上游、不附加计费用量；关闭时沿用 HTTP 403。初次本地规则拦截、普通上游错误和其他本地错误不改变状态。它不改变账号禁用或会话封禁选项；缺少显式会话时也不冒称已经封禁整段会话。调用方自行硬重试新请求仍无法由状态码强制阻止。启用附加输出 Token 时，已匹配的首次上游计费拒绝仍使用普通消息和标准用量。
+
+明确的 `model_access_restricted` 错误或完整模型权限拒绝提示，在没有非空拒答类别时，只由 `blockModelAccessRestrictedSession` 决定是否封禁会话；同时存在 `stopReason=CONTENT_FILTERED` 也不绕过该独立选项。真实 `CYBER`、其他非空拒答类别和其他内容过滤保持原有内容封禁判断。账号禁用、显式 `upstreamErrorMarkers` 会话封禁和附加输出用量选项仍各自独立。
 
 OpenAI Chat Completions 流遵循原 `stream_options.include_usage` 约定，只有请求用量的调用方才会收到流末尾的 `usage`；接入该端点并按流用量结算时应启用该选项。Messages 和 Responses 没有这一额外条件。
 
