@@ -69,7 +69,7 @@ Authority:
 
 当前新增：[forced默认思考与显示](topics/forced-thinking-defaults.md)。
 
-当前新增：[按账号模型兜底与成本优先图片路由](topics/forced-account-fallback-vision.md)。
+已发布 forced-v0.0.302：[账号目标与有序图片路由](topics/forced-account-fallback-vision.md)。
 
 当前新增：[现网请求筛查与规则分析](../../../analysis/k1-request-screening-analysis-20261203.md)。
 
@@ -113,4 +113,4 @@ Out of scope:
 | 本地账号 WebSearch/tools/image Wave 1 | WebSearch and tool parsing focused verified; image/model/multi-tool-history follow-up open | [Current issue status index](../../../../feature/issues/current-issue-status-index-20260731.md), [analysis priority queue](../../../../feature/issues/issue-analysis-priority-queue-20260731.md) |
 | issue 状态、索引和 plan-tree 状态容易漂移 | In progress | [Issue status governance](indexes/issue-status-governance.md), [current issue status index](../../../../feature/issues/current-issue-status-index-20260731.md), [analysis priority queue](../../../../feature/issues/issue-analysis-priority-queue-20260731.md) |
 
-当前新增：[按账号支持列表的目标模型兜底](topics/forced-account-target-policy.md)。
+已发布 forced-v0.0.302：[账号级目标模型与视觉账号资格](topics/forced-account-target-policy.md)。

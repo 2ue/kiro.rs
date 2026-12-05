@@ -1,10 +1,10 @@
 # 按账号支持模型选择 forced 兜底：调度实施契约
 
-状态：实现已提交，合并后验证中，尚未正式发布。独立工作树 `kiro.rs-forced-account-target`；下文“最新已确认契约”为当前行为，后文保留早期调研。
+状态：已发布 `forced-v0.0.302`，正式提交 `8074c7dc`；完整 CI、运行验收与双架构镜像见[发布证据](../../feature/evidence/account-target-validation-20261205/README.md)。下文“最新已确认契约”为当前行为，后文保留早期调研。
 
 ## 2026-12-05 最新已确认契约（取代下文早期方案）
 
-状态：实施中。两功能只进 forced-main；思考策略独立双线已发布 main285/forced295。
+状态：实现、验证与发布完成。两功能只进 forced-main；思考策略独立双线已发布 main285/forced295。
 
 - 核心是账号直接设置 `forcedTargetModel`，未设继承全局精确覆盖→族规则→defaultTarget。不是从账号支持列表自动猜目标，不增加账号/模型优先模式。
 - 普通请求在真实账号目标组合上先检查权限/route/health/RPM/concurrency，再保持现有Fast/priority/负载；实际model贯穿转换、窗口、缓存和usage。

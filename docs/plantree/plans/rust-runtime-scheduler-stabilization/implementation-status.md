@@ -2,6 +2,8 @@
 
 Last reviewed: 2026-11-28 Asia/Shanghai
 
+2026-12-05 released follow-up：[账号目标与有序视觉候选](topics/forced-account-target-policy.md)及[图片整轮切换](topics/forced-account-fallback-vision.md)已发布 `forced-v0.0.302`（`8074c7dc`）。正式完整CI、默认/无默认各3582通过及loadtest31、时序10、双架构manifest和OCI标签核验完成；运行验收八格、真实CLI Read双轮、partial计费、两次真实Free调用通过。见[发布证据](../../../../feature/evidence/account-target-validation-20261205/README.md)和[运行验收](../../../../feature/evidence/account-target-runtime-20261205/README.md)。本项无实现或发布TODO；突发夹具429与未探测Haiku5.5保留为验证边界，未升级生产。
+
 2026-12-03 released follow-up：[forced思考与显示配置](topics/forced-thinking-defaults.md)已发布forced-v0.0.288，默认跟随用户及外显模型默认；两TLS各3447/0/19ignored、负载工具31、时序10、UI112、浏览器7，镜像清单和版本冒烟通过。后续main按模型双三态与统一页另计。
 
 2026-12-03 active follow-up：[同账号模型目录对比诊断](topics/model-access-diagnostics.md)。IDE/CLI 固定身份查询、last good、持久报告和账号诊断 UI 已实现；两分支 Linux 完整门、UI109、浏览器8、双实例HTTP11通过，正在发布。失败复核与清理见[证据](../../../../feature/evidence/model-access-diagnostics-20261203/README.md)。
