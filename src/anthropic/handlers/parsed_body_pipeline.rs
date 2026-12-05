@@ -29,7 +29,20 @@ pub(super) async fn prepare(
 
     let features = runtime_config.route_features_for(endpoint);
 
-    if features.thinking_model_name && plan.thinking.model_name_override.is_enabled() {
+    let preserve_computation = runtime_config
+        .thinking_policy
+        .preserves_computation(endpoint, &payload.model);
+    let forced_off = runtime_config
+        .thinking_policy
+        .effective(endpoint, &payload.model)
+        .1
+        .mode
+        == crate::model::thinking_policy::ThinkingMode::ForceOff;
+    if !preserve_computation
+        && !forced_off
+        && features.thinking_model_name
+        && plan.thinking.model_name_override.is_enabled()
+    {
         if let Err(message) = override_thinking_from_model_name(payload) {
             let request_id = envelope::request_id();
             return Err(envelope::error_response_with_id(
@@ -41,7 +54,7 @@ pub(super) async fn prepare(
         }
         report.thinking_model_name_override = true;
     }
-    if plan.thinking.trigger_mode.is_enabled() {
+    if !preserve_computation && !forced_off && plan.thinking.trigger_mode.is_enabled() {
         apply_thinking_trigger_mode(payload, features.thinking_trigger);
         report.thinking_trigger_mode = true;
     }

@@ -612,6 +612,7 @@ export function defaultForcedModelMapping(): ForcedModelMappingConfig {
     defaultTarget: DEFAULT_FORCED_HAIKU_TARGET,
     pathOverrides: {},
     modelOverrides: {},
+    imageRouting: { enabled: false, target: DEFAULT_FORCED_HAIKU_TARGET, onlyWhenUnsupported: true },
     contextBackoff: defaultForcedContextBackoff(),
     interleavedTextAsThinking: true,
     defaultThinkingEnabled: false,
@@ -723,6 +724,11 @@ export function normalizeForcedModelMapping(input?: Partial<ForcedModelMappingCo
     defaultTarget: String(input?.defaultTarget ?? '').trim().toLowerCase() || base.defaultTarget,
     pathOverrides,
     modelOverrides,
+    imageRouting: {
+      enabled: input?.imageRouting?.enabled === true,
+      target: String(input?.imageRouting?.target ?? '').trim().toLowerCase() || base.imageRouting.target,
+      onlyWhenUnsupported: input?.imageRouting?.onlyWhenUnsupported !== false,
+    },
     contextBackoff,
     interleavedTextAsThinking: input?.interleavedTextAsThinking ?? base.interleavedTextAsThinking,
     defaultThinkingEnabled: input?.defaultThinkingEnabled ?? base.defaultThinkingEnabled,
@@ -742,6 +748,7 @@ export function forcedModelMappingError(config: ForcedModelMappingConfig): strin
     if (!rule.target.trim()) return `强制模型收敛第 ${index + 1} 条规则没有填写目标模型`
   }
   if (!config.defaultTarget.trim()) return '强制模型收敛的默认目标模型不能为空'
+  if (config.imageRouting.enabled && !config.imageRouting.target.trim()) return '图片路由目标模型不能为空'
   for (const [index, entry] of config.knowledge.entries()) {
     if (entry.topics.length === 0 || !entry.fact.trim()) return `强制模型收敛第 ${index + 1} 个知识条目缺少关键词或内容`
   }
@@ -950,7 +957,11 @@ export const emptyRuntimeConfig: RuntimeConfig = {
   extractThinking: true,
   forceHideThinking: false,
   reasoningExtractionGuard: { enabled: false, mode: 'explicit' },
-  thinkingPolicy: { rules: [] },
+  thinkingPolicy: {
+    defaults: { computation: 'official', display: 'official', budgetTokens: 'official' },
+    overrides: { mode: 'follow_user', display: 'follow_user' },
+    rules: [],
+  },
   requestScreening: screeningTemplates as unknown as RuntimeConfig['requestScreening'],
   exposeProxyWarnings: false,
   auditLogRetentionEnabled: false,

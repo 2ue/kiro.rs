@@ -933,8 +933,8 @@ export function ForcedModelMappingSection({
   )
   const active = forcedModelMappingAnyRouteEnabled(mapping)
   const targetModels = useMemo(
-    () => [...mapping.rules.map((rule) => rule.target), ...Object.values(mapping.modelOverrides), mapping.defaultTarget],
-    [mapping.rules, mapping.modelOverrides, mapping.defaultTarget],
+    () => [...mapping.rules.map((rule) => rule.target), ...Object.values(mapping.modelOverrides), mapping.defaultTarget, ...(mapping.imageRouting.enabled ? [mapping.imageRouting.target] : [])],
+    [mapping.rules, mapping.modelOverrides, mapping.defaultTarget, mapping.imageRouting],
   )
   const targetStatus = useForcedModelTargets(targetModels)
   const catalogEmpty = !catalog.data?.kiro?.length && (!capabilities || capabilities.models.length === 0)
@@ -1068,6 +1068,26 @@ export function ForcedModelMappingSection({
         desc="按路由单独开启或关闭强制收敛。多个前缀都匹配时取最长的那个；没有覆盖的路由跟随总开关；“/” 匹配所有路由。"
       >
         <RouteOverridesTable mapping={mapping} routes={routes} onChange={onChange} />
+      </SubBlock>
+
+      <SubBlock title="图片路由" desc="纯文本使用上面的低价目标；当前消息、历史或工具结果含图片时，整轮交给视觉模型，保持一次模型调用。客户端继续携带历史图片时，后续轮次也会使用视觉模型。">
+        <TogField
+          label="含图请求切换模型"
+          desc="默认关闭。不会删除图片或把识图结果作为另一轮隐藏调用。只作用于本地强制收敛。"
+          checked={mapping.imageRouting.enabled}
+          onChange={(enabled) => onChange({ ...mapping, imageRouting: { ...mapping.imageRouting, enabled } })}
+        />
+        <div className="max-w-xl space-y-1.5">
+          <div className="text-[13px] font-medium">视觉目标模型</div>
+          <TargetModelInput value={mapping.imageRouting.target} options={options} ariaLabel="视觉目标模型"
+            onChange={(target) => onChange({ ...mapping, imageRouting: { ...mapping.imageRouting, target } })} />
+        </div>
+        <TogField
+          label="原目标支持图片时保留原目标"
+          desc="开启时，仅原目标没有明确图片能力才切换；关闭时所有含图请求均切到视觉目标。"
+          checked={mapping.imageRouting.onlyWhenUnsupported}
+          onChange={(onlyWhenUnsupported) => onChange({ ...mapping, imageRouting: { ...mapping.imageRouting, onlyWhenUnsupported } })}
+        />
       </SubBlock>
 
       <p className="text-xs leading-5 text-muted-foreground">默认思考、用户参数与显示策略已集中到“思考与显示策略”标签。</p>

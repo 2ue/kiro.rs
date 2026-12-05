@@ -120,6 +120,8 @@ use crate::kiro::token_manager::{
 
 #[path = "handlers/forced_summary_call.rs"]
 mod forced_summary_call;
+#[path = "handlers/forced_target_routing.rs"]
+mod forced_target_routing;
 #[path = "handlers/injection_preview.rs"]
 mod injection_preview;
 #[path = "handlers/local_body_pipeline.rs"]
@@ -9084,6 +9086,7 @@ async fn post_messages_inner(
         }
     };
     let runtime_config = request_runtime_config(&state, &provider);
+    let thinking_intent = super::thinking_policy::ThinkingIntent::capture(&payload);
     let request_body_bytes = raw_body.len().max(effective_raw_body.len());
     record_external_pool_wire_debug_handler_ingress(
         &runtime_config.external_pools,
@@ -9152,6 +9155,7 @@ async fn post_messages_inner(
                 &external_injections,
                 &mut external_payload,
             );
+            thinking_intent.restore(&mut external_payload);
             external.refresh_payload(&external_payload);
             let request_id = envelope::request_id();
             let direct_model_resolution = Some(external_request_model_resolution(&payload.model));
@@ -9219,9 +9223,15 @@ async fn post_messages_inner(
     }
     // 强制模型收敛只作用于本地 Kiro 请求：外部池兜底拿到的是改写前的客户端请求。
     let pre_forced_payload = external_fallback.as_ref().map(|_| payload.clone());
-    let forced_target = runtime_config
-        .forced_model_mapping_for(&endpoint)
-        .and_then(|config| super::forced_model::apply_forced_mapping(&mut payload, config));
+    let forced_target =
+        forced_target_routing::resolve(&state, &runtime_config, &endpoint, &payload).map(
+            |forced| {
+                let config = runtime_config
+                    .forced_model_mapping_for(&endpoint)
+                    .expect("resolved forced config");
+                super::forced_model::apply_resolved_forced_mapping(&mut payload, config, forced)
+            },
+        );
 
     if let Some(external) = external_fallback.as_mut() {
         let mut external_payload = pre_forced_payload.unwrap_or_else(|| payload.clone());
@@ -9229,13 +9239,12 @@ async fn post_messages_inner(
             &external_injections,
             &mut external_payload,
         );
+        thinking_intent.restore(&mut external_payload);
         external.refresh_payload(&external_payload);
     }
     super::prompt_injection::apply_to_messages_request(&local_injections, &mut payload);
-    let client_model = forced_target
-        .as_ref()
-        .map(|forced| forced.display_model.clone())
-        .unwrap_or_else(|| payload.model.clone());
+    thinking_intent.restore(&mut payload);
+    let client_model = thinking_intent.model().to_string();
     if let Err(message) = super::thinking_policy::apply_parsed_for_model(
         &mut payload,
         &runtime_config.thinking_policy,
@@ -9258,6 +9267,15 @@ async fn post_messages_inner(
     let mut model_resolution =
         match resolve_request_model(&state, &runtime_config, &endpoint, &payload) {
             Ok(mut resolution) => {
+                if let Some(note) = forced_target
+                    .as_ref()
+                    .and_then(|forced| forced.routing_note.as_deref())
+                {
+                    resolution.note = Some(match resolution.note.take() {
+                        Some(existing) => format!("{existing}; {note}"),
+                        None => note.to_string(),
+                    });
+                }
                 resolution.forced = forced_target.clone().map(|mut forced| {
                     if let Some(window) = resolution
                         .upstream_model
@@ -9297,6 +9315,18 @@ async fn post_messages_inner(
                 return response;
             }
         };
+    if let Some(response) = forced_target_routing::validate_local_target(&state, &model_resolution)
+    {
+        record_pre_usage_rejection_for_request(
+            attribution.as_ref(),
+            RequestRejectionReason::ModelUnsupported,
+            &endpoint,
+            &response,
+            &payload,
+            Some(&model_resolution),
+        );
+        return response;
+    }
     if let Some(external) = external_fallback.as_mut() {
         external.local_upstream_model = model_resolution.upstream_model.clone();
         external.model_resolution = Some(external_route_model_resolution(model_resolution.clone()));

@@ -971,6 +971,17 @@ impl AdminService {
                 .upstream_model
                 .as_deref()
                 .is_some_and(|model| self.model_capabilities.contains_model(model));
+            if config.image_routing.enabled
+                && target == config.image_routing.target
+                && resolution.upstream_model.as_deref().and_then(|model| {
+                    self.model_capabilities
+                        .supports_input_type_for(model, "IMAGE")
+                }) == Some(false)
+            {
+                return Err(AdminServiceError::InvalidCredential(format!(
+                    "图片路由目标不支持图片输入: {target}"
+                )));
+            }
             if !served {
                 return Err(AdminServiceError::InvalidCredential(format!(
                     "强制模型收敛的目标模型在上游模型目录中不存在: {target}"

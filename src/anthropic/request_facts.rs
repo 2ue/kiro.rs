@@ -209,6 +209,31 @@ pub(crate) fn validate_raw_reasoning_protocol(raw_body: &Bytes) -> Result<(), St
     validate_raw_reasoning_protocol_with_probe(raw_body, &probe)
 }
 
+pub(crate) fn raw_thinking_value(body: &Bytes) -> Result<Option<serde_json::Value>, String> {
+    let probe = probe_raw_messages_body(body);
+    parse_bounded_protocol_value(body, probe.thinking_value_span.as_ref())
+}
+
+pub(crate) fn raw_thinking_controls_are_ambiguous(body: &Bytes) -> Result<bool, String> {
+    let probe = probe_raw_messages_body(body);
+    if probe.duplicate_thinking_field
+        || probe.duplicate_output_config_field
+        || probe.duplicate_model_field
+        || probe.duplicate_max_tokens_field
+    {
+        return Ok(true);
+    }
+    for span in [&probe.thinking_value_span, &probe.output_config_value_span]
+        .into_iter()
+        .flatten()
+    {
+        if json_object_has_duplicate_keys(&body[span.clone()])? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(crate) fn validate_raw_reasoning_protocol_with_probe(
     raw_body: &Bytes,
     probe: &RawMessagesBodyProbe,

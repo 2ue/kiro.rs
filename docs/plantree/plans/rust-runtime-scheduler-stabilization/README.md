@@ -68,6 +68,8 @@ Authority:
 
 当前新增：[forced默认思考与显示](topics/forced-thinking-defaults.md)。
 
+当前新增：[按账号模型兜底与成本优先图片路由](topics/forced-account-fallback-vision.md)。
+
 当前新增：[现网请求筛查与规则分析](../../../analysis/k1-request-screening-analysis-20261203.md)。
 
 当前新增：[可编辑请求筛查规则](topics/request-screening-rules.md)。

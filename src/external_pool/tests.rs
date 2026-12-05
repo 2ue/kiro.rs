@@ -23666,3 +23666,30 @@ fn force_hide_thinking_external_xml_deltas_and_non_stream_are_filtered() {
         assert_eq!(body["usage"]["output_tokens"], 50);
     }
 }
+
+#[test]
+fn thinking_policy_normalized_external_keeps_entry_controls_on_failover() {
+    for thinking in [
+        serde_json::Value::Null,
+        serde_json::json!({"type":"adaptive","display":"updates"}),
+        serde_json::json!({"type":"disabled","display":"omitted"}),
+    ] {
+        let mut route = test_route("claude-opus-5-5");
+        let mut body = serde_json::json!({"model":"claude-opus-5-5","max_tokens":4096,"messages":[{"role":"user","content":"hello"}],"stream":false});
+        body["thinking"] = thinking.clone();
+        route.effective_raw_body = Bytes::from(serde_json::to_vec(&body).unwrap());
+        route.raw_body = route.effective_raw_body.clone();
+        route.payload = Some(serde_json::from_value(body).unwrap());
+        route
+            .inference_attempt_budget
+            .set_thinking_policy_metadata(serde_json::json!({"displaySource":"preserved"}));
+        for _ in 0..2 {
+            let outbound = test_external_pool_outbound_body(
+                &route,
+                &test_pool("https://example.com/v1", true),
+            );
+            let value: serde_json::Value = serde_json::from_slice(&outbound).unwrap();
+            assert_eq!(value.get("thinking"), Some(&thinking));
+        }
+    }
+}

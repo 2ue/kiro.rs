@@ -699,6 +699,13 @@ fn multimodal_handler_test_router_with_usage(base_url: &str) -> (Router, Arc<Usa
 }
 
 fn multimodal_handler_test_router_from_config(config: Config) -> (Router, Arc<UsageRecorder>) {
+    multimodal_handler_test_router_with_catalog(config, Arc::new(ModelCapabilitiesCatalog::new()))
+}
+
+fn multimodal_handler_test_router_with_catalog(
+    config: Config,
+    model_capabilities: Arc<ModelCapabilitiesCatalog>,
+) -> (Router, Arc<UsageRecorder>) {
     let provider = multimodal_handler_test_provider(config.clone());
     let usage_recorder = Arc::new(UsageRecorder::new(1_000));
     let router = create_router_with_provider(
@@ -712,12 +719,131 @@ fn multimodal_handler_test_router_from_config(config: Config) -> (Router, Arc<Us
             prompt_cache: Arc::new(PromptCacheTracker::default()),
             prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
             pricing_catalog: Arc::new(PricingCatalog::new()),
-            model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
+            model_capabilities,
             external_pool_manager: None,
         },
         AnthropicRouterConfig::from_runtime_config(&config),
     );
     (router, usage_recorder)
+}
+
+#[test]
+fn forced_image_routing_preserves_images_stream_and_actual_model_attribution() {
+    run_handler_fixture_on_large_stack_thread("forced-image-routing", || async {
+        use crate::kiro::model::available_models::KiroAvailableModel;
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        for stream in [false, true] {
+            for scenario in [
+                "text",
+                "current",
+                "history",
+                "tool_result",
+                "disabled",
+                "supported",
+                "always",
+                "invalid_target",
+            ] {
+                let upstream = MultimodalHandlerUpstream::start().await;
+                let catalog = Arc::new(ModelCapabilitiesCatalog::new());
+                catalog.sync_from_kiro_models(vec![
+                    serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"deepseek-3.2","modelName":"DeepSeek","supportedInputTypes":["TEXT"]})).unwrap(),
+                    serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"claude-haiku-4.5","modelName":"Haiku","supportedInputTypes":["TEXT","IMAGE"]})).unwrap(),
+                    serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"claude-sonnet-4.5","modelName":"Sonnet","supportedInputTypes":["TEXT","IMAGE"]})).unwrap(),
+                ]);
+                let mut config = Config::default();
+                config.kiro_upstream_base_url = Some(upstream.base_url.clone());
+                config.credential_retry_max_attempts = 1;
+                config.forced_model_mapping.enabled = true;
+                config.forced_model_mapping.default_target =
+                    if matches!(scenario, "supported" | "always") {
+                        "claude-sonnet-4-5"
+                    } else {
+                        "deepseek-3.2"
+                    }
+                    .into();
+                config.forced_model_mapping.image_routing.enabled = scenario != "disabled";
+                config
+                    .forced_model_mapping
+                    .image_routing
+                    .only_when_unsupported = scenario != "always";
+                if scenario == "invalid_target" {
+                    config.forced_model_mapping.image_routing.target = "deepseek-3.2".into();
+                }
+                let (app, recorder) = multimodal_handler_test_router_with_catalog(config, catalog);
+                let image = json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":PNG}});
+                let messages = match scenario {
+                    "text" => json!([{"role":"user","content":"ordinary text"}]),
+                    "history" => {
+                        json!([{"role":"user","content":[image.clone()]},{"role":"assistant","content":"seen"},{"role":"user","content":"continue"}])
+                    }
+                    "tool_result" => {
+                        json!([{"role":"user","content":"read image"},{"role":"assistant","content":[{"type":"tool_use","id":"tool_img","name":"Read","input":{"file_path":"x.png"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_img","content":[image.clone()]}]}])
+                    }
+                    _ => {
+                        json!([{"role":"user","content":[{"type":"text","text":"describe"},image.clone()]}])
+                    }
+                };
+                let mut body = json!({"model":"claude-opus-4-5","max_tokens":100,"stream":stream,"messages":messages});
+                if scenario == "tool_result" {
+                    body["tools"] = json!([{"name":"Read","input_schema":{"type":"object","properties":{"file_path":{"type":"string"}}}}]);
+                }
+                let response = app
+                    .oneshot(multimodal_handler_request(
+                        "/cc/v1/messages",
+                        body.to_string(),
+                    ))
+                    .await
+                    .unwrap();
+                let request_id = response_request_id(&response);
+                let status = response.status();
+                let output = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap();
+                if scenario == "invalid_target" {
+                    assert_eq!(status, StatusCode::BAD_REQUEST, "{scenario}");
+                    assert_eq!(upstream.hits(), 0);
+                    continue;
+                }
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "{scenario}: {}",
+                    String::from_utf8_lossy(&output)
+                );
+                assert_eq!(upstream.hits(), 1, "{scenario}");
+                let outbound: Value = serde_json::from_str(&upstream.bodies_snapshot()[0]).unwrap();
+                let actual =
+                    outbound["conversationState"]["currentMessage"]["userInputMessage"]["modelId"]
+                        .as_str()
+                        .unwrap();
+                let expected = match scenario {
+                    "text" | "disabled" => "deepseek-3.2",
+                    "supported" => "claude-sonnet-4.5",
+                    _ => "claude-haiku-4.5",
+                };
+                assert_eq!(actual, expected, "{scenario}");
+                if scenario != "text" {
+                    assert!(outbound.to_string().contains(PNG), "{scenario}: image lost");
+                }
+                let output = String::from_utf8_lossy(&output);
+                assert!(output.contains("inline-ok"), "{scenario}: {output}");
+                if stream {
+                    assert!(
+                        output.contains("event: message_stop"),
+                        "{scenario}: {output}"
+                    );
+                }
+                let usage = usage_record_for_request(&recorder, &request_id);
+                assert_eq!(
+                    usage.upstream_model.as_deref(),
+                    Some(expected),
+                    "{scenario}"
+                );
+                assert_eq!(usage.model, "claude-opus-4-5");
+                assert!(usage.output_tokens > 0);
+            }
+        }
+    });
 }
 
 async fn run_strict_request_protocol_contamination_fails_closed_before_upstream_for_five_rounds() {
@@ -816,6 +942,69 @@ async fn run_strict_request_protocol_contamination_fails_closed_before_upstream_
         0,
         "strict contamination must never hit upstream"
     );
+}
+
+#[test]
+fn forced_image_routing_does_not_validate_local_target_for_direct_external() {
+    run_handler_fixture_on_large_stack_thread("forced-image-direct-external", || async {
+        use crate::kiro::model::available_models::KiroAvailableModel;
+        let local = MultimodalHandlerUpstream::start().await;
+        let external = ExternalMessagesUpstream::start().await;
+        let Some(manager) = test_external_pool_manager_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::Normalized,
+        )
+        .await
+        else {
+            return;
+        };
+        let mut config = Config::default();
+        config.kiro_upstream_base_url = Some(local.base_url.clone());
+        config.forced_model_mapping.enabled = true;
+        config.forced_model_mapping.default_target = "deepseek-3.2".into();
+        config.forced_model_mapping.image_routing.enabled = true;
+        config.forced_model_mapping.image_routing.target = "deepseek-3.2".into();
+        config.external_pools.external_pools_enabled = true;
+        config.external_pools.external_direct_policy_enabled = true;
+        config.external_pools.direct_external_path_rules = vec!["/cc".into()];
+        let catalog = Arc::new(ModelCapabilitiesCatalog::new());
+        catalog.sync_from_kiro_models(vec![serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"deepseek-3.2","modelName":"DeepSeek","supportedInputTypes":["TEXT"]})).unwrap()]);
+        let router = create_router_with_provider(
+            AnthropicRouterDependencies {
+                request_api_keys: Arc::new(RequestApiKeyStore::new(["b07-handler-key"])),
+                request_admission: Arc::new(RequestAdmissionController::new(
+                    RequestAdmissionConfig::disabled(),
+                )),
+                kiro_provider: Some(multimodal_handler_test_provider(config.clone())),
+                usage_recorder: Arc::new(UsageRecorder::new(100)),
+                prompt_cache: Arc::new(PromptCacheTracker::default()),
+                prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
+                pricing_catalog: Arc::new(PricingCatalog::new()),
+                model_capabilities: catalog,
+                external_pool_manager: Some(manager),
+            },
+            AnthropicRouterConfig::from_runtime_config(&config),
+        );
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        for stream in [false, true] {
+            let response = router.clone().oneshot(multimodal_handler_request("/cc/v1/messages", json!({
+                "model":"claude-opus-4-5","max_tokens":4096,"stream":stream,
+                "messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":PNG}}]}]
+            }).to_string())).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            assert!(String::from_utf8_lossy(&bytes).contains("fake-normalized-external-ok"));
+        }
+        assert_eq!(local.hits(), 0);
+        assert_eq!(external.state.hits(), 2);
+        for body in external.state.bodies() {
+            let value: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(value["model"], "claude-opus-4-5");
+            assert!(body.contains(PNG));
+        }
+    });
 }
 
 #[test]
@@ -20162,6 +20351,7 @@ fn screening_model_access_restriction_stops_at_first_signal_and_preserves_indepe
                         let flushed = worker.shutdown(Duration::from_secs(10)).await;
                         assert!(flushed.flushed && !flushed.timed_out && !flushed.task_failed, "risk mutation flush: {flushed:?}");
                         tokio::time::timeout(Duration::from_secs(5),async {
+
                             loop {
                                 let credentials = store.load_credentials().await.unwrap();
                                 let account = credentials.iter().find(|c|c.id==Some(credential)).unwrap();
@@ -20299,6 +20489,9 @@ fn screening_upstream_independent_options_stop_retries_and_persist_conversation_
                     credentials.iter().filter(|c| c.disabled).count(),
                     usize::from(disable)
                 );
+                let flush = flush_worker.shutdown(Duration::from_secs(10)).await;
+                assert!(flush.flushed && !flush.timed_out && !flush.task_failed,
+                    "runtime mutation persistence worker must drain: {flush:?} stream={stream} disable={disable}");
                 tokio::time::timeout(Duration::from_secs(5), async {
                     loop {
                         let persisted = store.load_credentials().await.unwrap();
@@ -20341,11 +20534,6 @@ fn screening_upstream_independent_options_stop_retries_and_persist_conversation_
                     );
                 }
                 let _ = recorder;
-                let flush = flush_worker.shutdown(Duration::from_secs(5)).await;
-                assert!(
-                    flush.flushed && !flush.timed_out,
-                    "runtime mutation persistence worker must drain: {flush:?} stream={stream} disable={disable}"
-                );
                 drop(manager);
                 tokio::time::sleep(Duration::from_millis(100)).await;
                 store.drop_test_schema().await.unwrap();
@@ -20697,4 +20885,102 @@ final answer",
     let wire = serde_json::to_string(&content).unwrap();
     assert!(!wire.contains("private trace"));
     assert!(wire.contains("final answer"));
+}
+
+async fn run_thinking_policy_defaults_http_matrix() {
+    for stream in [false, true] {
+        for (defaults, overrides, supplied, expected) in [
+            (
+                json!({"computation":"preserve","display":"preserve","budgetTokens":"preserve"}),
+                json!({}),
+                json!({"type":"adaptive","display":"updates"}),
+                StatusCode::OK,
+            ),
+            (
+                json!({"computation":"enabled","display":"summarized","budgetTokens":2048}),
+                json!({}),
+                json!({"type":false,"display":12}),
+                StatusCode::OK,
+            ),
+            (
+                json!({"computation":"enabled","display":"summarized","budgetTokens":2048}),
+                json!({}),
+                json!({"type":"enabled"}),
+                StatusCode::OK,
+            ),
+            (
+                json!({"computation":"enabled","display":"summarized","budgetTokens":2048}),
+                json!({}),
+                json!({"type":"enabled","budget_tokens":1}),
+                StatusCode::OK,
+            ),
+            (
+                json!({"computation":"preserve","display":"preserve","budgetTokens":"preserve"}),
+                json!({}),
+                json!({"type":"unknown","display":"updates"}),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                json!({"computation":"preserve","display":"preserve","budgetTokens":"preserve"}),
+                json!({"mode":"force_off","display":"force_show"}),
+                json!({"type":"enabled","budget_tokens":2048,"display":"updates"}),
+                StatusCode::OK,
+            ),
+        ] {
+            let upstream = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::BinaryEventStreamWithJsonContentType,
+            )
+            .await;
+            let (app, recorder) =
+                handler_eventstream_fault_router_with_config(&upstream.base_url, 1, 1, |config| {
+                    config.thinking_policy =
+                        serde_json::from_value(json!({"defaults":defaults,"overrides":overrides}))
+                            .unwrap();
+                });
+            let body = json!({"model":"claude-sonnet-4-20250514","max_tokens":4096,"stream":stream,"thinking":supplied,"messages":[{"role":"user","content":"hello"}]});
+            let response = tokio::time::timeout(
+                Duration::from_secs(5),
+                app.oneshot(multimodal_handler_request(
+                    "/cc/v1/messages",
+                    body.to_string(),
+                )),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert_eq!(
+                response.status(),
+                expected,
+                "stream={stream}, controls={supplied}"
+            );
+            let request_id = response_request_id(&response);
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            if expected == StatusCode::OK {
+                assert!(
+                    String::from_utf8_lossy(&bytes).contains("recovered-ok"),
+                    "{}",
+                    String::from_utf8_lossy(&bytes)
+                );
+                if let Some(budget) = defaults["budgetTokens"].as_i64() {
+                    let record = usage_record_for_request(&recorder, &request_id);
+                    assert_eq!(
+                        record.error_metadata.as_ref().unwrap()["thinkingPolicy"]["budgetTokens"],
+                        budget
+                    );
+                }
+            } else {
+                assert_eq!(upstream.hits(), 0);
+            }
+        }
+    }
+}
+
+#[test]
+fn thinking_policy_defaults_http_matrix() {
+    run_handler_fixture_on_large_stack_thread(
+        "thinking-policy-defaults-http",
+        run_thinking_policy_defaults_http_matrix,
+    );
 }
