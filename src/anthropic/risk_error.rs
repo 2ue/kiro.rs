@@ -101,11 +101,34 @@ impl RiskError {
     }
 
     pub fn is_non_retryable_request(&self) -> bool {
-        self.qualifies_for_non_retryable_request()
+        (self.qualifies_for_non_retryable_request() || self.is_initial_local_interception())
             && self
                 .tags
                 .iter()
                 .any(|tag| tag == "policy:non_retryable_request")
+    }
+
+    /// Enabling upstream refusal handling alone leaves initial local responses
+    /// unchanged; local interception has a separate opt-in response contract.
+    pub fn with_non_retryable_local_interception(mut self, enabled: bool) -> Self {
+        if enabled
+            && self.is_initial_local_interception()
+            && !self
+                .tags
+                .iter()
+                .any(|tag| tag == "policy:non_retryable_request")
+        {
+            self.tags.push("policy:non_retryable_request".into());
+        }
+        self
+    }
+
+    fn is_initial_local_interception(&self) -> bool {
+        self.source == "local"
+            && matches!(
+                self.code.as_str(),
+                "local_screening_rule_blocked" | "local_reasoning_extraction_blocked"
+            )
     }
 
     fn qualifies_for_non_retryable_request(&self) -> bool {
@@ -315,5 +338,64 @@ mod tests {
         );
         let reasoning = RiskError::local_rules(&[], true).with_non_retryable_request(true);
         assert!(!reasoning.is_non_retryable_request());
+    }
+
+    #[tokio::test]
+    async fn initial_local_interception_has_an_independent_opt_in_request_contract() {
+        for reasoning in [false, true] {
+            for enabled in [false, true] {
+                let risk = RiskError::local_rules(&[], reasoning)
+                    .with_non_retryable_local_interception(enabled)
+                    .with_non_retryable_local_interception(enabled);
+                let response = risk.response(StatusCode::FORBIDDEN, "req_local_rule");
+                assert_eq!(
+                    response.status(),
+                    if enabled {
+                        StatusCode::BAD_REQUEST
+                    } else {
+                        StatusCode::FORBIDDEN
+                    }
+                );
+                assert_eq!(response.headers()["x-should-retry"], "false");
+                assert_eq!(response.headers()["x-error-source"], "local");
+                assert_eq!(response.headers()["x-error-code"], risk.code);
+                assert_eq!(
+                    risk.tags
+                        .iter()
+                        .filter(|tag| *tag == "policy:non_retryable_request")
+                        .count(),
+                    usize::from(enabled)
+                );
+                let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                    .await
+                    .unwrap();
+                let value: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(value["error"]["source"], "local");
+                assert_eq!(value["error"]["code"], risk.code);
+                assert_eq!(value["error"]["status"].as_u64(), enabled.then_some(400));
+                assert!(value.get("usage").is_none());
+            }
+        }
+        let metadata: MetadataEvent =
+            serde_json::from_value(json!({"stopReason":"CONTENT_FILTERED"})).unwrap();
+        assert!(
+            !RiskError::from_metadata(&metadata)
+                .with_policy_stop(true)
+                .with_non_retryable_local_interception(true)
+                .is_non_retryable_request()
+        );
+        assert!(
+            !RiskError::blocked_session()
+                .with_non_retryable_local_interception(true)
+                .is_non_retryable_request()
+        );
+        let default = crate::model::request_screening::SessionProtectionConfig::default();
+        assert!(!default.non_retryable_local_interception);
+        assert!(
+            serde_json::to_value(default)
+                .unwrap()
+                .get("nonRetryableLocalInterception")
+                .is_none()
+        );
     }
 }

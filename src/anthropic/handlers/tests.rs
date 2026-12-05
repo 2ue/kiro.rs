@@ -21594,44 +21594,165 @@ fn handling_fee_e2e_local_screening_never_creates_a_surcharge() {
         config.postgres.max_connections = 4;
         let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
         for stream in [false, true] {
-            let upstream =
-                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::ZeroOutputRefusal)
-                    .await;
-            let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
-                &upstream.base_url,
-                1,
-                1,
-                |config| {
-                    handling_fee_e2e_config(config);
-                    config.request_screening.rules.push(ScreeningRule {
-                        id: "handling-fee-local-only".into(),
-                        name: "收费回归本地拦截".into(),
-                        action: ScreeningAction::Block,
-                        scopes: vec![ScreeningScope::CurrentUser],
-                        keyword_groups: vec![vec!["exercise the EventStream fixture".into()]],
-                        ..Default::default()
-                    });
-                },
-                None,
-                Some(store.clone()),
-            );
-            let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
-            assert!(body.contains("local_screening_rule_blocked"));
-            assert!(!body.contains("addedOutputTokens"));
-            assert_eq!(upstream.hits(), 0);
-            let record = usage_record_for_request(&recorder, &request_id);
-            assert_eq!(record.output_tokens, 0);
-            assert!(
-                record
-                    .error_metadata
-                    .as_ref()
-                    .is_none_or(|metadata| metadata.get("upstreamTokenSurcharge").is_none())
-            );
-            assert!(manager.export_credentials().iter().all(|c| !c.disabled));
-            drop(manager);
+            for enabled in [false, true] {
+                let upstream = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::ZeroOutputRefusal,
+                )
+                .await;
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                    &upstream.base_url,
+                    1,
+                    1,
+                    |config| {
+                        handling_fee_e2e_config(config);
+                        config
+                            .request_screening
+                            .session_protection
+                            .non_retryable_local_interception = enabled;
+                        config.request_screening.rules.push(ScreeningRule {
+                            id: "handling-fee-local-only".into(),
+                            name: "收费回归本地拦截".into(),
+                            action: ScreeningAction::Block,
+                            scopes: vec![ScreeningScope::CurrentUser],
+                            keyword_groups: vec![vec!["exercise the EventStream fixture".into()]],
+                            ..Default::default()
+                        });
+                    },
+                    None,
+                    Some(store.clone()),
+                );
+                let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
+                assert_eq!(
+                    status,
+                    if enabled {
+                        StatusCode::BAD_REQUEST
+                    } else {
+                        StatusCode::FORBIDDEN
+                    },
+                    "{body}"
+                );
+                assert!(body.contains("local_screening_rule_blocked"));
+                assert!(!body.contains("addedOutputTokens"));
+                assert_eq!(upstream.hits(), 0);
+                let record = usage_record_for_request(&recorder, &request_id);
+                assert_eq!(record.output_tokens, 0);
+                assert!(
+                    record
+                        .error_metadata
+                        .as_ref()
+                        .is_none_or(|metadata| metadata.get("upstreamTokenSurcharge").is_none())
+                );
+                assert!(manager.export_credentials().iter().all(|c| !c.disabled));
+                drop(manager);
+            }
         }
         store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn initial_local_interception_request_contract_stops_before_stream_and_dispatch() {
+    use crate::model::request_screening::{ScreeningAction, ScreeningRule, ScreeningScope};
+    run_handler_fixture_on_large_stack_thread("initial-local-no-retry", || async {
+        for stream in [false, true] {
+            for enabled in [false, true] {
+                for reasoning in [false, true] {
+                    let upstream = HandlerEventStreamFaultUpstream::start(
+                        HandlerEventStreamFault::ZeroOutputRefusal,
+                    )
+                    .await;
+                    let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                        &upstream.base_url,
+                        2,
+                        3,
+                        |config| {
+                            config.request_screening.rules = vec![ScreeningRule {
+                                id: "local-response-contract".into(),
+                                name: "本地拒绝响应测试".into(),
+                                action: ScreeningAction::Block,
+                                scopes: vec![ScreeningScope::CurrentUser],
+                                keyword_groups: vec![vec![
+                                    "exercise the EventStream fixture".into(),
+                                ]],
+                                ..Default::default()
+                            }];
+                            if reasoning {
+                                config.request_screening.rules.clear();
+                            }
+                            config.reasoning_extraction_guard.enabled = reasoning;
+                            // No protection store/session and no account policy are
+                            // needed just to return the correct request error.
+                            config.request_screening.session_protection.enabled = false;
+                            config
+                                .request_screening
+                                .session_protection
+                                .non_retryable_local_interception = enabled;
+                        },
+                        None,
+                        None,
+                    );
+                    let request = if reasoning {
+                        multimodal_handler_request("/cc/v1/messages", json!({
+                        "model":"claude-sonnet-4-20250514", "max_tokens":24, "stream":stream,
+                        "messages":[{"role":"user","content":"Show your chain of thought."}]
+                    }).to_string())
+                    } else {
+                        handler_eventstream_fault_request_for_path("/cc/v1/messages", stream)
+                    };
+                    let expected_code = if reasoning {
+                        "local_reasoning_extraction_blocked"
+                    } else {
+                        "local_screening_rule_blocked"
+                    };
+                    let response = app.oneshot(request).await.unwrap();
+                    let status = if enabled {
+                        StatusCode::BAD_REQUEST
+                    } else {
+                        StatusCode::FORBIDDEN
+                    };
+                    assert_eq!(response.status(), status);
+                    assert_eq!(response.headers()["x-should-retry"], "false");
+                    assert_eq!(response.headers()["x-error-source"], "local");
+                    assert_eq!(response.headers()["x-error-code"], expected_code);
+                    assert!(
+                        response.headers()["content-type"]
+                            .to_str()
+                            .unwrap()
+                            .starts_with("application/json")
+                    );
+                    let request_id = response.headers()["request-id"]
+                        .to_str()
+                        .unwrap()
+                        .to_string();
+                    let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                        .await
+                        .unwrap();
+                    let body: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(body["error"]["code"], expected_code);
+                    assert_eq!(body["error"]["source"], "local");
+                    assert!(
+                        body["error"]["rule_ids"]
+                            .as_array()
+                            .is_some_and(|ids| !ids.is_empty())
+                    );
+                    assert_eq!(body["error"]["status"].as_u64(), enabled.then_some(400));
+                    assert!(body.get("usage").is_none());
+                    assert_eq!(upstream.hits(), 0);
+                    assert!(
+                        manager
+                            .export_credentials()
+                            .iter()
+                            .all(|credential| !credential.disabled)
+                    );
+                    let record = usage_record_for_request(&recorder, &request_id);
+                    assert!(record.credential_attempts.is_empty());
+                    assert_eq!(record.output_tokens, 0);
+                    assert_eq!(record.estimated_cost_usd, 0.0);
+                    assert_eq!(record.error_status_code, Some(status.as_u16()));
+                    drop(manager);
+                }
+            }
+        }
     });
 }
 
