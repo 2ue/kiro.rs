@@ -65,10 +65,10 @@
       "dockerPublishRunUrl": "https://github.com/2ue/kiro.rs/actions/runs/47444659190"
     },
     "forced-main": {
-      "status": "real final candidate validation passed; final full CI after upstream screening merge running; no model catalog release tag created",
+      "status": "published and registry verified",
       "candidateSource": "f12bb6a855c1a915191fe2a8a3c3375d63fff02f",
-      "fullCandidateRun": 47450243734,
-      "fullCandidateRunUrl": "https://github.com/2ue/kiro.rs/actions/runs/47450243734",
+      "fullCandidateRun": 47459962868,
+      "fullCandidateRunUrl": "https://github.com/2ue/kiro.rs/actions/runs/47459962868",
       "fullConclusion": "success",
       "defaultTests": 3506,
       "loadtestTests": 31,
@@ -87,8 +87,8 @@
         "embeddedUiSource": "5e1cd540",
         "publishedImage": "will be rebuilt from its final release tag"
       },
-      "tagCreated": false,
-      "branchPushed": false,
+      "tagCreated": true,
+      "branchPushed": true,
       "latestIntegratedSource": "89166990",
       "realGeneration": {
         "healthyFreeAccounts": 3,
@@ -120,7 +120,50 @@
         "ownedFreshAccountsRemoved": 6,
         "otherAccountsEnableStatesRestored": 77,
         "catalogRestoredThenBackgroundSynced": true
-      }
+      },
+      "tag": "forced-v0.0.298",
+      "newVersion": "0.0.298",
+      "baseTag": "forced-v0.0.297",
+      "releaseCommit": "347273db34313147e17ec7c96df91ef3368d0b8e",
+      "publishRun": 47463121639,
+      "publishRunUrl": "https://github.com/2ue/kiro.rs/actions/runs/47463121639",
+      "tagFullQuality": "success",
+      "tagPushed": true,
+      "releaseMode": "rust-crate",
+      "branch": "forced-main",
+      "workCommit": "89166990",
+      "evidenceCommit": "55fe3ec8",
+      "branchPush": true,
+      "tagPush": true,
+      "dockerPublishRun": 47463121639,
+      "publishConclusion": "success",
+      "image": "ghcr.io/2ue/kiro-rs-forced:0.0.298",
+      "digest": "sha256:fca25c69664a2e747d72b8d53ccbbff2cb4cbd7c71123786481a3f2856f8e0ff",
+      "latestDigestMatches": true,
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ],
+      "ociVersion": "0.0.298",
+      "ociRevision": "347273db34313147e17ec7c96df91ef3368d0b8e",
+      "archLabels": {
+        "linux/amd64": {
+          "org.opencontainers.image.description": "Kiro.rs forced model mapping Docker Image",
+          "org.opencontainers.image.revision": "347273db34313147e17ec7c96df91ef3368d0b8e",
+          "org.opencontainers.image.source": "https://github.com/2ue/kiro.rs",
+          "org.opencontainers.image.version": "0.0.298"
+        },
+        "linux/arm64": {
+          "org.opencontainers.image.description": "Kiro.rs forced model mapping Docker Image",
+          "org.opencontainers.image.revision": "347273db34313147e17ec7c96df91ef3368d0b8e",
+          "org.opencontainers.image.source": "https://github.com/2ue/kiro.rs",
+          "org.opencontainers.image.version": "0.0.298"
+        }
+      },
+      "realRequestsPassed": 14,
+      "realClaudeCliPassed": true,
+      "verifiedUTC": "2026-12-05T02:27:52.426089Z",
+      "realPermissionsBoundary": "Haiku5.5 and GLM4 were not in these Free account catalogs; configuration support is not proof of account access."
     }
   },
   "cleanup": {

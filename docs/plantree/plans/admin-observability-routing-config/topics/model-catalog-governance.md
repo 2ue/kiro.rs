@@ -1,6 +1,6 @@
 # 三分支模型目录、命名、展示与计价统一分析
 
-状态：Execute Ready / 2026-12-04 开始实施型号身份、wire 保留、历史查询与配置兼容。分订阅元数据、展示控制和官方视图按后续阶段验收，未通过验证的项目不标记完成。
+状态：2026-12-05 实施与验收完成。main `v0.0.286`、claude-main `claude-v1.0.23` 已发布；forced-main `forced-v0.0.298` 已发布，完整质量门与双架构镜像通过，精确结果见[发布证据](../../../../../feature/evidence/model-identity-governance-20261204/releases.json)。本文件的源码基线与缺口表保留为实施前分析，最终状态以发布证据和[真实验证](../../../../../feature/evidence/model-identity-governance-20261204/fresh-real-validation-20261205.json)为准。
 
 源码基线：main `e1963e97`、forced-main `15473800`、claude-main `034dc46a`。forced 全局映射扩展已单独实现；三分支目录治理暂不混入该功能提交。
 

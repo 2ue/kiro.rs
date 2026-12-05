@@ -1,10 +1,8 @@
 # Roadmap
 
-## In Progress
-
-- [三分支模型目录治理与身份统一](topics/model-catalog-governance.md)：main及forced实现接入，claude独立移植；官方分段倍率已补，指定账号测试wire与旧冷却键兼容已修。根目录235条账号全量检查完成，15条正余额API Key生成仍全部上游403，不能记为成功映射。发布子代理正在独立数据库执行完整门，最终forced候选验证和三分支发布待完成。验证见[实施证据](../../../../feature/evidence/model-identity-governance-20261204/README.md)。
-
 ## Done
+
+- [三分支模型目录治理与身份统一](topics/model-catalog-governance.md)：main `v0.0.286`、claude-main `claude-v1.0.23`、forced-main `forced-v0.0.298` 已发布，三线完整质量门、双架构镜像与 OCI 版本/提交均核验。三个健康 Free 账号的官方目录验证七个目标，最终 forced 候选普通/流式14次及真实 Claude CLI 成功；87出口对照与清理已记录。Haiku5.5/GLM4不在本轮Free目录，不声明实际权限。[发布记录](../../../../feature/evidence/model-identity-governance-20261204/releases.json)与[转换验收合同](topics/model-identity-validation-contract.md)。
 
 - [额度恢复展示修正](topics/credential-classification.md#额度恢复展示修正2026-12-04)：2026-12-04 main 完成有效新额度快照清除当前耗尽标识，保留原禁用与调度；Rust 管理模块 170 项、前端 110 项及生产构建通过，子代理已发布 main `v0.0.283`；完整 CI 与双架构镜像发布成功，GHCR latest 一致，未部署生产。
 
@@ -46,9 +44,6 @@
 - [账号批量操作与库存进度](topics/credential-bulk-actions.md)：批量启用/禁用、启用账号可直接删除和移库、库存导入与移库逐项进度，随 main `v0.0.272`、forced-main `forced-v0.0.279` 发布。[验证证据](../../../../feature/evidence/credential-bulk-actions-20261130/README.md)。
 
 ## In Progress
-
-- [三分支模型目录治理](topics/model-catalog-governance.md)：2026-12-04 main 基线已实施 canonical/wire 分离、精确历史查询、订阅元数据与指定账号、TSV/JSON、listed 与官方独立价格视图；定向 Rust、真实 PG、UI 和 mock 浏览器已通过。三分支同步及真实号池成功调用尚未完成；[验证证据](../../../../feature/evidence/model-identity-governance-20261204/README.md)。
-  - [转换、请求与过滤验收合同](topics/model-identity-validation-contract.md) 已加入具体调用点和正反例；现有相关 UI 回归 24/24。全量 Free 账号筛选仅 73 条取得上游结果，162 条因测试服务被终端安全禁止而待检查，不计失效。
 
 - [弹窗、抽屉与二次确认层级](topics/modal-layer-ordering.md)：共用层叠容器已实现，UI 构建、91 项前端测试与嵌套弹窗命中验证通过；准备 main、claude-main、forced-main 三条发布线。
 
