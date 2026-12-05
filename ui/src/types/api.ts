@@ -3626,6 +3626,7 @@ export type ScreeningScope = 'system' | 'current_user' | 'user_history' | 'tool_
 export interface ScreeningRule {
   id: string; name: string; category: string; action: ScreeningAction; matchType: ScreeningMatch
   scopes: ScreeningScope[]; keywordGroups: string[][]; patterns: string[]; exclusions: string[]
+  requiredUserPatterns?: string[]
   routes: string[]; exemptKeyIds: string[]; ignoreQuoted: boolean; ignoreNegated: boolean
   ignoreDiscussion: boolean; windowChars: number; minChars: number; maxOutputTokens: number | null
   maxMessages: number | null; requireNoTools: boolean; requireEmptySystem: boolean
