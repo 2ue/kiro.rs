@@ -10,6 +10,22 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
+/// No usable response remains after enforcing this request's tool permissions.
+/// This is an output protocol failure, not an account or content-policy refusal.
+pub(crate) const FILTERED_TOOL_OUTPUT_DETAIL: &str = "upstream_tool_output_filtered";
+pub(crate) const FILTERED_TOOL_OUTPUT_MESSAGE: &str = "The upstream returned only tool calls that are unavailable for this request. No text, visible thinking, or valid tool content remained after applying the request's tool constraints.";
+
+pub(crate) fn filtered_tool_output_error() -> Value {
+    serde_json::json!({
+        "type": "api_error",
+        "message": FILTERED_TOOL_OUTPUT_MESSAGE,
+        "code": "local_tool_output_filtered",
+        "source": "local",
+        "status": 502,
+        "tags": ["local_output_filter", "local:tool_output_filtered", "upstream:tool_constraint_violation"]
+    })
+}
+
 /// Tool call the request's `tool_choice` requires in this turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RequiredToolUse {
@@ -264,6 +280,12 @@ impl ResponseToolGate {
         self.dropped.len()
     }
 
+    /// An admitted call may still have pending input. Never replay it just
+    /// because a separate, unavailable tool was dropped in the same response.
+    pub(crate) fn discarded_all_output(&self, has_delivered_answer: bool) -> bool {
+        !has_delivered_answer && self.admitted == 0 && !self.dropped.is_empty()
+    }
+
     /// `reason:tool` summaries of dropped calls for usage diagnostics (bounded).
     pub(crate) fn dropped_summaries(&self) -> Vec<String> {
         self.dropped
@@ -407,6 +429,19 @@ mod tests {
             gate.dropped_summaries(),
             ["unavailable_tool:Bash", "parallel_tool_use_disabled:Read"]
         );
+    }
+
+    #[test]
+    fn filtered_tool_output_requires_no_delivered_or_pending_permitted_call() {
+        let mut gate = blocking(&["exec_command"]).gate();
+        assert!(!gate.discarded_all_output(false));
+        assert!(!gate.admit("blocked", "exec_command"));
+        assert!(gate.discarded_all_output(false));
+        assert!(!gate.discarded_all_output(true));
+        // Admission happens before streaming input is complete. Its existence
+        // alone prevents replay, even before Delivery counts a completed tool.
+        assert!(gate.admit("pending", "Read"));
+        assert!(!gate.discarded_all_output(false));
     }
 
     #[test]
