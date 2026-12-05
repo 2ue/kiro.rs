@@ -22,6 +22,10 @@
 
 明确的 `model_access_restricted` 错误或完整模型权限拒绝提示，在没有非空拒答类别时，只由 `blockModelAccessRestrictedSession` 决定是否封禁会话；同时存在 `stopReason=CONTENT_FILTERED` 也不绕过该独立选项。真实 `CYBER`、其他非空拒答类别和其他内容过滤保持原有内容封禁判断。账号禁用、显式 `upstreamErrorMarkers` 会话封禁和附加输出用量选项仍各自独立。
 
+外部上游在真实错误对象中同时返回 `type=content_filtered` 和 `code=session_cannot_continue` 时，Kiro 保留“上游拒绝此会话”的具体原因，公开返回 `invalid_request_error`、`code=session_cannot_continue`、`source=upstream` 和 `error.status=400`。尚未提交响应时使用 HTTP 400；已经提交 SSE 时只发送一个明确错误终态。此类已被上游明确拒绝的本次请求不再跨池重放或转到本地救援；这项错误传播独立于本地筛查、会话保护和附加用量开关，不会因此写入本地会话封禁或禁用账号。原始上游 HTTP 状态（例如 200）、原始错误与派生的公开 400 分别记录，不能把派生状态当成上游原始状态。
+
+上述识别只读取真实上游错误对象中的精确字段组合，不按助手正文、工具结果、引用内容或宽泛关键词判断。其他错误保留既有分类。附加用量仍只由原始上游错误字段和既有运营标识独立触发；不会把公开错误投影重新送入计费匹配，也不会仅因这个字段组合自动收费。收费关闭、数值为零或原始标识不匹配时，保持普通明确错误响应。
+
 OpenAI Chat Completions 流遵循原 `stream_options.include_usage` 约定，只有请求用量的调用方才会收到流末尾的 `usage`；接入该端点并按流用量结算时应启用该选项。Messages 和 Responses 没有这一额外条件。
 
 旧聚合网关可能在 SSE 中忽略 `error.status`，把 `permission_error` 再归为 403；这类已提交流无法靠 Kiro 的 HTTP 状态回溯改写。`nonRetryableUpstreamRefusal` 对尚未提交响应的明确拒绝提供 HTTP 400；它不能保证第三方旧 SSE 解析器停止换号。发现的 5 次同内容跨账号调用均为非流式、6 秒内拒绝，本项能覆盖这批实际链路；不能据此声称所有流式接入都已修复。

@@ -9750,6 +9750,9 @@ fn local_rescue_reason_after_external_route_error(
     local_fallback_reason: Option<&str>,
     current_local_dispatchable: Option<usize>,
 ) -> Option<&'static str> {
+    if err.is_authoritative_request_refusal() {
+        return None;
+    }
     // `ExternalDirectPolicy` is strict direct mode: external-pool failover is
     // allowed inside the external manager, but local credentials are never a
     // fallback for this route subtype.

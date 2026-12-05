@@ -89,6 +89,14 @@ impl HandlingFeeState {
     /// Call only for a parsed authoritative upstream error/metadata event. Neither
     /// prompt text nor locally generated session/rule refusals enter this API.
     pub(crate) fn observe_trusted(&self, metadata: &MetadataEvent) -> bool {
+        self.observe_trusted_with_public_refusal(metadata, None)
+    }
+
+    fn observe_trusted_with_public_refusal(
+        &self,
+        metadata: &MetadataEvent,
+        public_refusal: Option<super::risk_error::RiskError>,
+    ) -> bool {
         if !self.config.configured_positive() {
             return false;
         }
@@ -100,7 +108,8 @@ impl HandlingFeeState {
         effective.matched_error_markers = matched.clone();
         let mut state = self.inner.lock();
         state.matched_markers.extend(matched);
-        let risk = super::risk_error::RiskError::from_metadata(&effective);
+        let risk = public_refusal
+            .unwrap_or_else(|| super::risk_error::RiskError::from_metadata(&effective));
         state.reason_code.get_or_insert_with(|| risk.code.clone());
         state
             .public_refusal
@@ -195,16 +204,32 @@ impl HandlingFeeState {
                         .map(str::to_string),
                 }),
             });
-        self.observe_trusted(&MetadataEvent {
-            stop_reason: string("stopReason", "stop_reason"),
-            stop_details,
-            upstream_error: Some(MetadataUpstreamError {
-                event_type: "error".into(),
-                code: code.into(),
-                message: message.into(),
-            }),
-            ..Default::default()
-        })
+        // Keep the original marker matching and first-observation semantics.
+        // Only this exact raw error pair supplies a more specific public reason;
+        // a projected public frame has a different type and cannot enter here.
+        let public_refusal = (error.get("type").and_then(Value::as_str)
+            == Some("content_filtered")
+            && code == "session_cannot_continue")
+            .then(|| super::risk_error::RiskError {
+                code: "session_cannot_continue".into(),
+                source: "upstream".into(),
+                tags: vec!["upstream_error".into(), "upstream:content_filtered".into(), "upstream:session_cannot_continue".into()],
+                message: "The upstream rejected this conversation due to content filtering. The conversation cannot continue (session_cannot_continue).".into(),
+                rule_ids: vec![],
+            });
+        self.observe_trusted_with_public_refusal(
+            &MetadataEvent {
+                stop_reason: string("stopReason", "stop_reason"),
+                stop_details,
+                upstream_error: Some(MetadataUpstreamError {
+                    event_type: "error".into(),
+                    code: code.into(),
+                    message: message.into(),
+                }),
+                ..Default::default()
+            },
+            public_refusal,
+        )
     }
     pub(crate) fn matched(&self) -> bool {
         self.config.configured_positive() && !self.inner.lock().matched_markers.is_empty()
@@ -852,5 +877,88 @@ mod tests {
             assert!(!state.observe_upstream_error_json(&body), "{body}");
             assert!(state.public_refusal().is_none());
         }
+    }
+
+    #[test]
+    fn handling_fee_authoritative_session_reason_keeps_original_markers_and_first_observation() {
+        let original = json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue","message":"上游拒绝此会话 PRIVATE_ACCOUNT_291"}});
+        for (enabled, tokens, marker) in [
+            (false, 19, "session_cannot_continue"),
+            (true, 0, "session_cannot_continue"),
+            (true, 19, "CONTENT_FILTERED"),
+            (true, 19, "session_cannot_continue"),
+        ] {
+            let mut config = configuration(UpstreamHandlingFeeMode::OutputTokens);
+            config.enabled = enabled;
+            config.output_tokens = tokens;
+            let fee = HandlingFeeState::new(config, vec![marker.into()]);
+            let matched = enabled && tokens > 0 && marker == "session_cannot_continue";
+            assert_eq!(fee.observe_upstream_error_json(&original), matched);
+            if matched {
+                let risk = fee.public_refusal().unwrap();
+                assert_eq!(risk.code, "session_cannot_continue");
+                assert_eq!(risk.source, "upstream");
+                assert!(risk.message.contains("content filtering"));
+                assert!(!risk.message.contains("PRIVATE_ACCOUNT_291"));
+                assert!(fee.observe_upstream_error_json(&original));
+                let pricing = PricingCatalog::new();
+                let charge = fee.charge(&pricing, "unknown", 0).unwrap().unwrap();
+                assert_eq!(charge.added_output_tokens, 19);
+                assert_eq!(
+                    fee.audit().unwrap()["reasonCode"],
+                    "session_cannot_continue"
+                );
+                assert_eq!(
+                    fee.charge(&pricing, "unknown", 19)
+                        .unwrap()
+                        .unwrap()
+                        .billable_output_tokens,
+                    19
+                );
+            } else {
+                assert!(fee.public_refusal().is_none());
+                assert!(fee.audit().is_none());
+            }
+        }
+
+        let fee = HandlingFeeState::new(
+            configuration(UpstreamHandlingFeeMode::OutputTokens),
+            vec![
+                "model_access_restricted".into(),
+                "session_cannot_continue".into(),
+            ],
+        );
+        assert!(fee.observe_upstream_error_json(&json!({"type":"error","error":{"code":"model_access_restricted","message":"Your access to this model is restricted."}})));
+        let pricing = PricingCatalog::new();
+        let before = fee.charge(&pricing, "unknown", 0).unwrap().unwrap();
+        assert!(fee.observe_upstream_error_json(&original));
+        assert_eq!(
+            fee.public_refusal().unwrap().code,
+            "model_access_restricted"
+        );
+        assert_eq!(
+            fee.audit().unwrap()["reasonCode"],
+            "model_access_restricted"
+        );
+        assert_eq!(
+            fee.charge(&pricing, "unknown", 19)
+                .unwrap()
+                .unwrap()
+                .billable_output_tokens,
+            before.billable_output_tokens
+        );
+
+        // A public projection retains the existing generic error parser contract;
+        // it does not pretend to contain the original exact upstream error type.
+        let projected = json!({"type":"error","error":{"type":"invalid_request_error","code":"session_cannot_continue","source":"upstream","message":"specific safe refusal","status":400}});
+        let fee = HandlingFeeState::new(
+            configuration(UpstreamHandlingFeeMode::OutputTokens),
+            vec!["session_cannot_continue".into()],
+        );
+        assert!(fee.observe_upstream_error_json(&projected));
+        assert_eq!(
+            fee.public_refusal().unwrap().code,
+            "configured_upstream_risk_marker"
+        );
     }
 }

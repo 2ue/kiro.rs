@@ -1763,6 +1763,146 @@ struct ExternalStreamErrorMask {
     inference_budget: Option<Arc<InferenceAttemptBudget>>,
 }
 
+/// A structured request rejection, separate from optional account/session protection and fees.
+/// Callers establish that the JSON came from an upstream error response or SSE error frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ExternalAuthoritativeRefusal;
+
+impl ExternalAuthoritativeRefusal {
+    const ROUTE_ERROR: &'static str = "upstream_session_cannot_continue";
+    const MESSAGE: &'static str = "The upstream rejected this conversation due to content filtering. The conversation cannot continue (session_cannot_continue).";
+
+    fn from_upstream_error_json(value: &serde_json::Value) -> Option<Self> {
+        let object = value.as_object()?;
+        if object
+            .get("type")
+            .is_some_and(|kind| kind.as_str() != Some("error"))
+            || [
+                "content",
+                "choices",
+                "output",
+                "messages",
+                "role",
+                "completion",
+            ]
+            .iter()
+            .any(|key| object.contains_key(*key))
+        {
+            return None;
+        }
+        let error = object.get("error")?.as_object()?;
+        if [object.get("source"), error.get("source")]
+            .into_iter()
+            .flatten()
+            .filter_map(serde_json::Value::as_str)
+            .any(|source| source.eq_ignore_ascii_case("local"))
+        {
+            return None;
+        }
+        (error.get("type").and_then(serde_json::Value::as_str) == Some("content_filtered")
+            && error.get("code").and_then(serde_json::Value::as_str)
+                == Some("session_cannot_continue"))
+        .then_some(Self)
+    }
+
+    fn public_error(self, error_id: &str) -> UsagePublicError {
+        UsagePublicError {
+            status_code: StatusCode::BAD_REQUEST.as_u16(),
+            error_type: "invalid_request_error".to_string(),
+            message: envelope::public_message_with_error_id(Self::MESSAGE, error_id),
+        }
+    }
+
+    fn error_value(self, request_id: &str, error_id: &str) -> serde_json::Value {
+        let public = self.public_error(error_id);
+        json!({
+            "type": "error",
+            "request_id": request_id,
+            "error": {
+                "type": public.error_type,
+                "code": "session_cannot_continue",
+                "source": "upstream",
+                "status": public.status_code,
+                "message": public.message,
+                "tags": ["upstream_error", "upstream:content_filtered", "upstream:session_cannot_continue"]
+            }
+        })
+    }
+
+    fn sse(self, request_id: &str, error_id: &str) -> Vec<u8> {
+        let value = self.error_value(request_id, error_id);
+        format!("event: error\ndata: {value}\n\n").into_bytes()
+    }
+
+    fn upstream_error(self, status: StatusCode, raw: RawUpstreamError) -> ExternalPoolError {
+        ExternalPoolError {
+            status: Some(status),
+            message: Self::MESSAGE.to_string(),
+            retryable: false,
+            auto_disable_reason: None,
+            cooldown: None,
+            protocol_error: Some(Self::ROUTE_ERROR),
+            raw_upstream_error: Some(raw),
+        }
+    }
+
+    fn diagnostics(self, error_id: &str, upstream_status: u16) -> UsageErrorDiagnostics {
+        UsageErrorDiagnostics {
+            status_code: Some(upstream_status),
+            source: Some("external_account_stream".to_string()),
+            error_id: Some(error_id.to_string()),
+            metadata: Some(json!({
+                "streamErrorEvent": true,
+                "upstreamRequestRefusal": {
+                    "code": "session_cannot_continue",
+                    "type": "content_filtered",
+                    "source": "upstream"
+                },
+                "upstreamResponseStatus": upstream_status,
+                "derivedPublicStatus": StatusCode::BAD_REQUEST.as_u16()
+            })),
+            public_error: Some(self.public_error(error_id)),
+            raw_upstream_error: None,
+        }
+    }
+}
+
+fn external_authoritative_refusal_before_output(
+    event: &[u8],
+    route: &ExternalRouteRequest,
+    outbound_model: Option<String>,
+) -> Option<ExternalForwardError> {
+    let text = std::str::from_utf8(event).ok()?;
+    let explicit_error = external_sse_event_name(event).as_deref() == Some("error");
+    for line in text.lines() {
+        let Some(data) = line.trim_end_matches('\r').strip_prefix("data:") else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(data.trim()) else {
+            continue;
+        };
+        if !external_stream_payload_is_error(explicit_error, &value) {
+            continue;
+        }
+        let Some(refusal) = ExternalAuthoritativeRefusal::from_upstream_error_json(&value) else {
+            continue;
+        };
+        // Observe the original upstream JSON once. Public projection never enters fee matching.
+        observe_external_policy_fee(&route.inference_attempt_budget, &value);
+        let raw = RawUpstreamError::from_bytes(
+            "external_pool_stream",
+            Some(StatusCode::OK.as_u16()),
+            Some("text/event-stream"),
+            event,
+        );
+        return Some(ExternalForwardError::new(
+            refusal.upstream_error(StatusCode::OK, raw),
+            outbound_model,
+        ));
+    }
+    None
+}
+
 #[derive(Debug)]
 struct ExternalStreamReadError(reqwest::Error);
 
@@ -1860,6 +2000,10 @@ pub struct ExternalPoolFinalError {
 }
 
 impl ExternalPoolFinalError {
+    pub fn is_authoritative_request_refusal(&self) -> bool {
+        self.route_error_type == ExternalAuthoritativeRefusal::ROUTE_ERROR
+    }
+
     pub fn public_error(&self) -> UsagePublicError {
         UsagePublicError {
             status_code: self.public_status().as_u16(),
@@ -1887,6 +2031,20 @@ impl ExternalPoolFinalError {
             external_message = %self.message,
             "external pool final error"
         );
+        if self.is_authoritative_request_refusal() {
+            use axum::response::IntoResponse;
+            let mut response = (
+                StatusCode::BAD_REQUEST,
+                axum::Json(ExternalAuthoritativeRefusal.error_value(request_id, &self.error_id)),
+            )
+                .into_response();
+            envelope::insert_request_id_headers(response.headers_mut(), request_id);
+            envelope::insert_should_retry_header(response.headers_mut(), StatusCode::BAD_REQUEST);
+            if let Ok(value) = HeaderValue::from_str(&self.error_id) {
+                response.headers_mut().insert("x-error-id", value);
+            }
+            return response;
+        }
         if let Some(kind) = self.timeout_kind() {
             let mut response = kind.response(request_id);
             if let Ok(value) = HeaderValue::from_str(&self.error_id) {
@@ -1917,6 +2075,9 @@ impl ExternalPoolFinalError {
     }
 
     fn public_status(&self) -> StatusCode {
+        if self.is_authoritative_request_refusal() {
+            return StatusCode::BAD_REQUEST;
+        }
         // A known upstream timeout must remain a gateway timeout. Converting
         // it to 502 makes receiving gateways treat model latency as an ingress
         // transport failure and can quarantine every shared ingress account.
@@ -1939,6 +2100,9 @@ impl ExternalPoolFinalError {
     }
 
     fn public_error_type(&self) -> &'static str {
+        if self.is_authoritative_request_refusal() {
+            return "invalid_request_error";
+        }
         if self.is_rate_limit() {
             return "rate_limit_error";
         }
@@ -1949,7 +2113,9 @@ impl ExternalPoolFinalError {
     }
 
     fn public_message(&self, external_error_id: &str) -> String {
-        let message = if self.route_error_type == "upstream_stream_read_error" {
+        let message = if self.is_authoritative_request_refusal() {
+            ExternalAuthoritativeRefusal::MESSAGE
+        } else if self.route_error_type == "upstream_stream_read_error" {
             "The upstream connection closed before the response completed. The service is temporarily unavailable; please try again."
         } else if let Some(kind) = self.timeout_kind() {
             kind.message()
@@ -2067,6 +2233,7 @@ struct ExternalUsageCapture {
     usage_candidate_path: Option<String>,
     body_usage_projection_applied: bool,
     stream_error_message: Option<String>,
+    authoritative_refusal: Option<ExternalAuthoritativeRefusal>,
     local_timeout_kind: Option<UpstreamTimeoutKind>,
     raw_upstream_error: Option<RawUpstreamError>,
     stream_response_mode: Option<ExternalPoolStreamResponseMode>,
@@ -6676,6 +6843,13 @@ impl ExternalPoolManager {
                             task_downstream
                                 .send_timeout_error(kind, &task_request_id)
                                 .await;
+                        } else if err.is_authoritative_request_refusal() {
+                            let _ = task_downstream
+                                .send(Bytes::from(
+                                    ExternalAuthoritativeRefusal
+                                        .sse(&task_request_id, &task_error_id),
+                                ))
+                                .await;
                         } else if err.route_error_type == "upstream_stream_read_error" {
                             let _ = task_downstream
                                 .send(external_stream_read_error_sse(&task_request_id))
@@ -7829,6 +8003,94 @@ impl ExternalPoolManager {
         let response_headers = response.headers().clone();
         let status = response.status();
         let response_is_stream = route.is_stream();
+        let mut response = response;
+        let json_response = response_headers
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .is_some_and(|value| {
+                let mime = value.trim().to_ascii_lowercase();
+                mime == "application/json" || mime.ends_with("+json")
+            });
+        if response_is_stream && json_response {
+            // Some upstreams answer a streaming request with a JSON error and HTTP 200.
+            // Inspect a bounded prefix; replay every original chunk for all other responses.
+            let mut chunks = Vec::new();
+            let mut prefix = Vec::new();
+            let json_deadline = (response_body_timeout_secs > 0)
+                .then(|| Instant::now() + Duration::from_secs(response_body_timeout_secs));
+            loop {
+                let chunk = tokio::select! {
+                    biased;
+                    _ = external_pool_stream_pre_output_hold_deadline(shared_output_deadline) => {
+                        return Err(external_output_timeout_error(
+                            UpstreamTimeoutKind::FirstOutput,
+                            "business-request first-output deadline expired while inspecting external JSON response",
+                            config,
+                            outbound_model.clone(),
+                            true,
+                        ));
+                    }
+                    _ = external_pool_stream_pre_output_hold_deadline(json_deadline) => {
+                        return Err(external_response_body_read_error(
+                            HttpSendError::ResponseBodyTimeout { timeout_secs: response_body_timeout_secs },
+                            status,
+                            EXTERNAL_POOL_ERROR_RESPONSE_MAX_BYTES,
+                            outbound_model.clone(),
+                        ));
+                    }
+                    _ = lease.wait_until_lost() => {
+                        return Err(external_pool_lease_lost_forward_error(outbound_model.clone()));
+                    }
+                    chunk = response.chunk() => chunk,
+                };
+                match chunk {
+                    Ok(Some(chunk)) => {
+                        prefix.extend_from_slice(&chunk);
+                        chunks.push(Ok(chunk));
+                    }
+                    Ok(None) => break,
+                    Err(error) => {
+                        chunks.push(Err(error));
+                        break;
+                    }
+                }
+                if prefix.len() > EXTERNAL_POOL_ERROR_RESPONSE_MAX_BYTES {
+                    break;
+                }
+                match serde_json::from_slice::<serde_json::Value>(&prefix) {
+                    Ok(value) => {
+                        if let Some(refusal) =
+                            ExternalAuthoritativeRefusal::from_upstream_error_json(&value)
+                        {
+                            observe_external_policy_fee(&route.inference_attempt_budget, &value);
+                            return Err(ExternalForwardError::new(
+                                refusal.upstream_error(
+                                    status,
+                                    RawUpstreamError::from_bytes(
+                                        "external_pool",
+                                        Some(status.as_u16()),
+                                        response_headers
+                                            .get(header::CONTENT_TYPE)
+                                            .and_then(|value| value.to_str().ok()),
+                                        &prefix,
+                                    ),
+                                ),
+                                outbound_model.clone(),
+                            ));
+                        }
+                        break;
+                    }
+                    Err(error) if error.is_eof() => {}
+                    Err(_) => break,
+                }
+            }
+            let replay = futures::stream::iter(chunks).chain(response.bytes_stream());
+            let mut replay_response = axum::http::Response::new(reqwest::Body::wrap_stream(replay));
+            *replay_response.status_mut() = status;
+            *replay_response.headers_mut() = response_headers.clone();
+            response = reqwest::Response::from(replay_response);
+        }
         if response_is_stream {
             if success_response_headers_look_like_html(&response_headers) {
                 return Err(ExternalForwardError::new(
@@ -8349,6 +8611,24 @@ impl ExternalPoolManager {
             if success_response_looks_like_error_body(&bytes) {
                 if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
                     observe_external_policy_fee(&route.inference_attempt_budget, &value);
+                    if let Some(refusal) =
+                        ExternalAuthoritativeRefusal::from_upstream_error_json(&value)
+                    {
+                        return Err(ExternalForwardError::new(
+                            refusal.upstream_error(
+                                status,
+                                RawUpstreamError::from_bytes(
+                                    "external_pool",
+                                    Some(status.as_u16()),
+                                    response_headers
+                                        .get(header::CONTENT_TYPE)
+                                        .and_then(|value| value.to_str().ok()),
+                                    &bytes,
+                                ),
+                            ),
+                            outbound_model.clone(),
+                        ));
+                    }
                 }
                 return Err(ExternalForwardError::new(
                     success_error_body_protocol_error(&bytes, config),
@@ -10979,15 +11259,23 @@ impl ExternalStreamUsageGuard {
             capture.lock().delivery_tracked = true;
         }
 
-        let stream_error_message = self
+        let (stream_error_message, authoritative_refusal) = self
             .usage_capture
             .as_ref()
-            .and_then(|capture| capture.lock().stream_error_message.clone());
+            .map(|capture| {
+                let capture = capture.lock();
+                (
+                    capture.stream_error_message.clone(),
+                    capture.authoritative_refusal,
+                )
+            })
+            .unwrap_or_default();
         if let Some(message) = stream_error_message {
             let timeout_kind = self
                 .usage_capture
                 .as_ref()
-                .and_then(|capture| capture.lock().local_timeout_kind);
+                .and_then(|capture| capture.lock().local_timeout_kind)
+                .filter(|_| authoritative_refusal.is_none());
             let failure_status = if timeout_kind.is_some() {
                 UsageRecordStatus::UpstreamTimeout
             } else {
@@ -11005,8 +11293,15 @@ impl ExternalStreamUsageGuard {
             // SSE error events arrive with an HTTP 2xx response and therefore
             // bypass the outer request error path. They are still genuine
             // upstream failures and must feed passive pool quality.
-            self.manager
-                .record_pool_quality_sample(&self.config, self.pool.id, false, None, None);
+            if authoritative_refusal.is_none() {
+                self.manager.record_pool_quality_sample(
+                    &self.config,
+                    self.pool.id,
+                    false,
+                    None,
+                    None,
+                );
+            }
             external_pool_usage_debug_stream_record(ExternalUsageDebugStreamRecordContext {
                 config: &self.config,
                 route: &self.route,
@@ -11035,32 +11330,54 @@ impl ExternalStreamUsageGuard {
                 estimated_output_tokens: self.estimated_output_tokens,
                 terminal_message: Some(&message),
             });
+            let raw_upstream_error = self
+                .usage_capture
+                .as_ref()
+                .and_then(|capture| capture.lock().raw_upstream_error.clone());
+            let mut diagnostics = UsageErrorDiagnostics {
+                status_code: Some(if timeout_kind.is_some() {
+                    504
+                } else {
+                    StatusCode::OK.as_u16()
+                }),
+                source: Some("external_account_stream".to_string()),
+                error_id: Some(self.route.error_id.clone()),
+                metadata: Some(
+                    json!({ "streamErrorEvent": true, "localTimeout": timeout_kind.map(UpstreamTimeoutKind::code) }),
+                ),
+                public_error: Some(match timeout_kind {
+                    Some(kind) => UsagePublicError {
+                        status_code: 504,
+                        error_type: "overloaded_error".into(),
+                        message: envelope::public_message_with_error_id(
+                            kind.message(),
+                            &self.route.request_id,
+                        ),
+                    },
+                    None => external_stream_public_error("api_error", &self.route.error_id),
+                }),
+                raw_upstream_error: raw_upstream_error.clone(),
+            };
+            if let Some(refusal) = authoritative_refusal {
+                diagnostics =
+                    refusal.diagnostics(&self.route.error_id, self.response_status.as_u16());
+                diagnostics.raw_upstream_error = raw_upstream_error;
+            }
             self.manager.record_external(
                 &self.route,
                 Some(&self.pool),
                 self.attempts.clone(),
                 failure_status,
-                Some(timeout_kind.map_or("stream_error", UpstreamTimeoutKind::code).to_string()),
+                Some(if authoritative_refusal.is_some() {
+                    ExternalAuthoritativeRefusal::ROUTE_ERROR.to_string()
+                } else {
+                    timeout_kind
+                        .map_or("stream_error", UpstreamTimeoutKind::code)
+                        .to_string()
+                }),
                 Some(message.clone()),
                 Some(format!("stream_error: {}", message)),
-                UsageErrorDiagnostics {
-                    status_code: Some(if timeout_kind.is_some() { 504 } else { StatusCode::OK.as_u16() }),
-                    source: Some("external_account_stream".to_string()),
-                    error_id: Some(self.route.error_id.clone()),
-                    metadata: Some(json!({ "streamErrorEvent": true, "localTimeout": timeout_kind.map(UpstreamTimeoutKind::code) })),
-                    public_error: Some(match timeout_kind {
-                        Some(kind) => UsagePublicError {
-                            status_code: 504,
-                            error_type: "overloaded_error".into(),
-                            message: envelope::public_message_with_error_id(kind.message(), &self.route.request_id),
-                        },
-                        None => external_stream_public_error("api_error", &self.route.error_id),
-                    }),
-                    raw_upstream_error: self
-                        .usage_capture
-                        .as_ref()
-                        .and_then(|capture| capture.lock().raw_upstream_error.clone()),
-                },
+                diagnostics,
                 self.partial_billing(),
                 None,
                 self.upstream_response_model(),
@@ -11149,7 +11466,7 @@ impl ExternalStreamUsageGuard {
         if self.completed {
             return;
         }
-        let (prior_stream_error, timeout_kind, raw_upstream_error) = self
+        let (prior_stream_error, timeout_kind, raw_upstream_error, authoritative_refusal) = self
             .usage_capture
             .as_ref()
             .map(|capture| {
@@ -11158,9 +11475,11 @@ impl ExternalStreamUsageGuard {
                     capture.stream_error_message.clone(),
                     capture.local_timeout_kind,
                     capture.raw_upstream_error.clone(),
+                    capture.authoritative_refusal,
                 )
             })
             .unwrap_or_default();
+        let timeout_kind = timeout_kind.filter(|_| authoritative_refusal.is_none());
         let message = prior_stream_error.as_deref().unwrap_or(transport_detail);
         let status = if timeout_kind.is_some() {
             UsageRecordStatus::UpstreamTimeout
@@ -11178,8 +11497,10 @@ impl ExternalStreamUsageGuard {
         );
         // A body/read failure happens after response headers were returned, so
         // the outer dispatch loop cannot record it. Count it here instead.
-        self.manager
-            .record_pool_quality_sample(&self.config, self.pool.id, false, None, None);
+        if authoritative_refusal.is_none() {
+            self.manager
+                .record_pool_quality_sample(&self.config, self.pool.id, false, None, None);
+        }
         external_pool_usage_debug_stream_record(ExternalUsageDebugStreamRecordContext {
             config: &self.config,
             route: &self.route,
@@ -11208,45 +11529,68 @@ impl ExternalStreamUsageGuard {
             estimated_output_tokens: self.estimated_output_tokens,
             terminal_message: Some(message),
         });
+        let mut diagnostics = UsageErrorDiagnostics {
+            status_code: if timeout_kind.is_some() {
+                Some(StatusCode::GATEWAY_TIMEOUT.as_u16())
+            } else if prior_stream_error.is_some() {
+                Some(self.response_status.as_u16())
+            } else {
+                local_transport_error.then_some(StatusCode::SERVICE_UNAVAILABLE.as_u16())
+            },
+            source: Some("external_stream".to_string()),
+            error_id: Some(self.route.error_id.clone()),
+            metadata: Some(json!({
+                "streamTransportError": true,
+                "localStreamTransportError": local_transport_error,
+                "transportErrorDetail": transport_detail,
+                "terminalAlreadyForwarded": self.terminal_event_forwarded || prior_stream_error.is_some(),
+                "streamErrorEvent": prior_stream_error.is_some(),
+                "localTimeout": timeout_kind.map(UpstreamTimeoutKind::code),
+            })),
+            public_error: Some(match timeout_kind {
+                Some(kind) => UsagePublicError {
+                    status_code: StatusCode::GATEWAY_TIMEOUT.as_u16(),
+                    error_type: "overloaded_error".into(),
+                    message: envelope::public_message_with_error_id(
+                        kind.message(),
+                        &self.route.request_id,
+                    ),
+                },
+                None if local_transport_error && prior_stream_error.is_none() => {
+                    external_stream_read_public_error(&self.route.request_id)
+                }
+                None => external_stream_public_error("api_error", &self.route.error_id),
+            }),
+            raw_upstream_error,
+        };
+        if let Some(refusal) = authoritative_refusal {
+            let typed = refusal.diagnostics(&self.route.error_id, self.response_status.as_u16());
+            diagnostics.status_code = typed.status_code;
+            diagnostics.source = typed.source;
+            diagnostics.public_error = typed.public_error;
+            if let Some(serde_json::Value::Object(typed_metadata)) = typed.metadata {
+                if let Some(serde_json::Value::Object(metadata)) = diagnostics.metadata.as_mut() {
+                    metadata.extend(typed_metadata);
+                }
+            }
+        }
         self.manager.record_external(
             &self.route,
             Some(&self.pool),
             self.attempts.clone(),
             status,
-            Some(timeout_kind.map_or("stream_error", UpstreamTimeoutKind::code).to_string()),
+            Some(if authoritative_refusal.is_some() {
+                ExternalAuthoritativeRefusal::ROUTE_ERROR.to_string()
+            } else {
+                timeout_kind
+                    .map_or("stream_error", UpstreamTimeoutKind::code)
+                    .to_string()
+            }),
             Some(message.to_string()),
-            Some(format!("stream_error: {message}; transport: {transport_detail}")),
-            UsageErrorDiagnostics {
-                status_code: if timeout_kind.is_some() {
-                    Some(StatusCode::GATEWAY_TIMEOUT.as_u16())
-                } else if prior_stream_error.is_some() {
-                    Some(self.response_status.as_u16())
-                } else {
-                    local_transport_error.then_some(StatusCode::SERVICE_UNAVAILABLE.as_u16())
-                },
-                source: Some("external_stream".to_string()),
-                error_id: Some(self.route.error_id.clone()),
-                metadata: Some(json!({
-                    "streamTransportError": true,
-                    "localStreamTransportError": local_transport_error,
-                    "transportErrorDetail": transport_detail,
-                    "terminalAlreadyForwarded": self.terminal_event_forwarded || prior_stream_error.is_some(),
-                    "streamErrorEvent": prior_stream_error.is_some(),
-                    "localTimeout": timeout_kind.map(UpstreamTimeoutKind::code),
-                })),
-                public_error: Some(match timeout_kind {
-                    Some(kind) => UsagePublicError {
-                        status_code: StatusCode::GATEWAY_TIMEOUT.as_u16(),
-                        error_type: "overloaded_error".into(),
-                        message: envelope::public_message_with_error_id(kind.message(), &self.route.request_id),
-                    },
-                    None if local_transport_error && prior_stream_error.is_none() => {
-                        external_stream_read_public_error(&self.route.request_id)
-                    }
-                    None => external_stream_public_error("api_error", &self.route.error_id),
-                }),
-                raw_upstream_error,
-            },
+            Some(format!(
+                "stream_error: {message}; transport: {transport_detail}"
+            )),
+            diagnostics,
             self.partial_billing(),
             None,
             self.upstream_response_model(),
@@ -11256,6 +11600,14 @@ impl ExternalStreamUsageGuard {
 
     fn record_client_dropped(&mut self) {
         if self.completed {
+            return;
+        }
+        if self
+            .usage_capture
+            .as_ref()
+            .is_some_and(|capture| capture.lock().authoritative_refusal.is_some())
+        {
+            self.record_success();
             return;
         }
         let message = "external stream body dropped before completion";
@@ -12602,6 +12954,13 @@ where
             let end = idx + delimiter_len;
             let event = buffer.drain(..end).collect::<Vec<u8>>();
             if external_sse_event_is_error_event(&event) {
+                if let Some(error) = external_authoritative_refusal_before_output(
+                    &event,
+                    route,
+                    outbound_model.clone(),
+                ) {
+                    return Err(error);
+                }
                 tracing::warn!(
                     request_id = %route.request_id,
                     error_id = %route.error_id,
@@ -14193,6 +14552,23 @@ fn external_error_diagnostics(
             StatusCode::SERVICE_UNAVAILABLE.as_u16(),
         );
     }
+    if err.protocol_error == Some(ExternalAuthoritativeRefusal::ROUTE_ERROR) {
+        metadata_insert(
+            &mut metadata,
+            "upstreamRequestRefusal",
+            json!({"code":"session_cannot_continue","type":"content_filtered","source":"upstream"}),
+        );
+        metadata_insert(
+            &mut metadata,
+            "upstreamResponseStatus",
+            err.status.map(|status| status.as_u16()),
+        );
+        metadata_insert(
+            &mut metadata,
+            "derivedPublicStatus",
+            StatusCode::BAD_REQUEST.as_u16(),
+        );
+    }
 
     let route_error_type = error_type_for_external_error(err);
     let public_error = Some(external_public_error_from_parts(
@@ -14426,6 +14802,9 @@ fn should_record_external_pool_soft_failure(reason: &str) -> bool {
 ///
 /// 慢成功不走这里——它是成功样本，只影响延迟 EWMA，永远不触发错误降权。
 fn external_error_affects_pool_quality(err: &ExternalPoolError) -> bool {
+    if err.protocol_error == Some(ExternalAuthoritativeRefusal::ROUTE_ERROR) {
+        return false;
+    }
     let lower_message = err.message.to_ascii_lowercase();
     // 模型不可用是路由/模型支持问题，不是账号质量问题。这个判定不能只
     // 依赖 cooldown reason：管理员可以关闭模型级 cooldown，此时错误仍然
@@ -14477,6 +14856,13 @@ fn classify_external_error(
             .and_then(|value| value.to_str().ok()),
         &body,
     );
+    if let Some(refusal) = serde_json::from_slice::<serde_json::Value>(&body)
+        .ok()
+        .as_ref()
+        .and_then(ExternalAuthoritativeRefusal::from_upstream_error_json)
+    {
+        return refusal.upstream_error(status, raw_upstream_error);
+    }
     let lower = String::from_utf8_lossy(&body).to_ascii_lowercase();
     if lower.contains("too many requests")
         || lower.contains("service_request_rate_exceeded")
@@ -14712,6 +15098,9 @@ fn auto_disable_reason_enabled(config: &ExternalPoolsConfig, reason: &str) -> bo
 
 fn error_type_for_external_error(err: &ExternalPoolError) -> String {
     match err.protocol_error {
+        Some(ExternalAuthoritativeRefusal::ROUTE_ERROR) => {
+            return ExternalAuthoritativeRefusal::ROUTE_ERROR.into();
+        }
         Some("stream_pre_output_read_error") => return "upstream_stream_read_error".into(),
         Some("stream_pre_output_first_output_timeout") => return "first_output_timeout".into(),
         Some("stream_pre_output_idle_timeout") => return "idle_timeout".into(),
@@ -14756,6 +15145,9 @@ fn error_type_for_external_error(err: &ExternalPoolError) -> String {
 }
 
 fn anthropic_error_type_for_external_error(err: &ExternalPoolError) -> &'static str {
+    if err.protocol_error == Some(ExternalAuthoritativeRefusal::ROUTE_ERROR) {
+        return "invalid_request_error";
+    }
     match err.status {
         Some(StatusCode::BAD_REQUEST) => "invalid_request_error",
         Some(StatusCode::UNAUTHORIZED) => "authentication_error",
@@ -16823,6 +17215,7 @@ fn maybe_mask_external_stream_error_event(
             .is_some_and(|value| value.trim().eq_ignore_ascii_case("error"))
     });
     let mut has_error_payload = false;
+    let mut authoritative_refusal = None;
     for line in text.split_inclusive('\n') {
         let trimmed_line_end = line.trim_end_matches(['\r', '\n']);
         let Some(data) = trimmed_line_end.strip_prefix("data:") else {
@@ -16839,6 +17232,7 @@ fn maybe_mask_external_stream_error_event(
             if let Some(budget) = mask.inference_budget.as_ref() {
                 observe_external_policy_fee(budget, &value);
             }
+            authoritative_refusal = ExternalAuthoritativeRefusal::from_upstream_error_json(&value);
             has_error_payload = true;
             break;
         }
@@ -16850,8 +17244,18 @@ fn maybe_mask_external_stream_error_event(
 
     if let Some(capture) = capture {
         let mut capture = capture.lock();
+        if authoritative_refusal.is_some() {
+            capture.authoritative_refusal = authoritative_refusal;
+        }
         if capture.stream_error_message.is_none() {
-            capture.stream_error_message = Some(SAFE_EXTERNAL_STREAM_ERROR_EVENT.to_string());
+            capture.stream_error_message = Some(
+                if authoritative_refusal.is_some() {
+                    ExternalAuthoritativeRefusal::MESSAGE
+                } else {
+                    SAFE_EXTERNAL_STREAM_ERROR_EVENT
+                }
+                .to_string(),
+            );
         }
         if capture.raw_upstream_error.is_none() {
             capture.raw_upstream_error = Some(RawUpstreamError::from_bytes(
@@ -16870,6 +17274,9 @@ fn maybe_mask_external_stream_error_event(
         error_class = "external_stream_error_event",
         "external pool stream error event masked"
     );
+    if let Some(refusal) = authoritative_refusal {
+        return Some(refusal.sse(&mask.request_id, &mask.error_id));
+    }
 
     let message = envelope::public_message_with_error_id(
         envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,

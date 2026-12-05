@@ -24645,3 +24645,658 @@ async fn external_pool_typed_pre_output_read_error_keeps_other_error_contracts()
     let (body, _) = read_response_body_text_allow_error(response).await;
     assert!(!body.contains("upstream_stream_read_error"));
 }
+
+fn authoritative_session_refusal_fixture() -> serde_json::Value {
+    json!({
+        "type":"error",
+        "error":{
+            "type":"content_filtered",
+            "code":"session_cannot_continue",
+            "message":"上游风控明确拒绝此会话。PRIVATE_ACCOUNT_291 /private/upstream/path"
+        }
+    })
+}
+
+fn assert_authoritative_session_refusal_public(value: &serde_json::Value) {
+    assert_eq!(value["type"], "error");
+    assert_eq!(value["error"]["type"], "invalid_request_error");
+    assert_eq!(value["error"]["code"], "session_cannot_continue");
+    assert_eq!(value["error"]["source"], "upstream");
+    assert_eq!(value["error"]["status"], 400);
+    let message = value["error"]["message"].as_str().unwrap();
+    assert!(!message.trim().is_empty());
+    assert!(!message.contains(envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE));
+    assert!(!message.contains("PRIVATE_ACCOUNT_291"));
+    assert!(!message.contains("/private/upstream/path"));
+    assert!(!value.to_string().contains("local_interception"));
+    assert!(!value.to_string().contains("policy:request_stopped"));
+    assert!(!value.to_string().contains("policy:non_retryable_request"));
+}
+
+#[test]
+fn authoritative_session_refusal_requires_the_exact_trusted_error_pair() {
+    let original = authoritative_session_refusal_fixture();
+    for value in [original.clone(), json!({"error":original["error"]})] {
+        let refusal = ExternalAuthoritativeRefusal::from_upstream_error_json(&value).unwrap();
+        assert_authoritative_session_refusal_public(
+            &refusal.error_value("req_exact_pair", "err_exact_pair"),
+        );
+        let error = refusal.upstream_error(
+            StatusCode::OK,
+            RawUpstreamError::from_text(
+                "external_pool",
+                Some(200),
+                Some("application/json"),
+                &value.to_string(),
+            ),
+        );
+        assert_eq!(error.status, Some(StatusCode::OK));
+        assert!(!error.retryable);
+        assert!(error.auto_disable_reason.is_none());
+        assert!(error.cooldown.is_none());
+        assert!(!external_error_affects_pool_quality(&error));
+        let config = external_stream_config_for_test();
+        assert!(!should_retry_external_cross_pool(&config, &error));
+        assert!(!retry_pipeline::should_retry_same_pool(&config, &error));
+    }
+    for value in [
+        json!({"type":"error","error":{"type":"api_error","code":"session_cannot_continue"}}),
+        json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue_example"}}),
+        json!({"type":"error","error":{"type":"content_filtered","message":"session_cannot_continue"}}),
+        json!({"type":"error","error":{"code":"session_cannot_continue"}}),
+        json!({"type":"message","error":original["error"]}),
+        json!({"type":"message_delta","error":original["error"]}),
+        json!({"content":[{"type":"text","text":original.to_string()}],"error":original["error"]}),
+        json!({"choices":[{"message":{"content":"hello"}}],"error":original["error"]}),
+        json!({"output":[],"error":original["error"]}),
+        json!({"role":"assistant","error":original["error"]}),
+        json!({"source":"local","error":original["error"]}),
+        json!({"type":"error","error":{"source":"local","type":"content_filtered","code":"session_cannot_continue"}}),
+        json!({"type":"error","error":{"type":"local_session_blocked","code":"session_cannot_continue"}}),
+        json!({"type":"error","error":{"message":original.to_string()}}),
+        json!({"nested":{"error":original["error"]}}),
+        json!({"message":"上游风控 session_cannot_continue content_filtered"}),
+    ] {
+        assert!(
+            ExternalAuthoritativeRefusal::from_upstream_error_json(&value).is_none(),
+            "{value}"
+        );
+    }
+}
+
+async fn assert_authoritative_session_refusal_audit(
+    postgres: &PostgresStore,
+    pool_id: u64,
+    budget: &InferenceAttemptBudget,
+    record: &UsageRecord,
+    upstream_status: u16,
+) {
+    assert_ne!(record.status, UsageRecordStatus::Success);
+    assert_ne!(record.status, UsageRecordStatus::ClientDropped);
+    assert_eq!(record.public_error_status_code, Some(400));
+    assert_eq!(
+        record.public_error_type.as_deref(),
+        Some("invalid_request_error")
+    );
+    assert_eq!(record.error_status_code, Some(upstream_status));
+    assert_eq!(record.external_attempts.len(), 1);
+    assert_eq!(record.external_attempts[0].status, Some(upstream_status));
+    assert_eq!(budget.snapshot().external_attempts, 1);
+    assert!(
+        !budget.policy_stopped(),
+        "all-off projection must not enable local policy actions"
+    );
+    assert!(budget.risk_error().is_none());
+    assert!(budget.protection().is_none());
+    let raw = record
+        .raw_upstream_error
+        .as_ref()
+        .expect("raw authoritative refusal is retained");
+    assert_eq!(raw.status_code, Some(upstream_status));
+    assert!(raw.body.contains("session_cannot_continue"));
+    assert!(raw.body.contains("PRIVATE_ACCOUNT_291"));
+    let pool = postgres
+        .get_external_pool(pool_id, false)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(pool.enabled);
+    assert!(!pool.auto_disabled);
+    assert!(pool.auto_disabled_reason.is_none());
+    assert!(postgres.load_credentials().await.unwrap().is_empty());
+    assert!(
+        crate::storage::screening::list(postgres.pool(), 50, None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        record
+            .error_metadata
+            .as_ref()
+            .unwrap()
+            .get("upstreamTokenSurcharge")
+            .is_none()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authoritative_session_refusal_all_off_stream_modes_preserve_reason_and_make_one_send() {
+    for mode in [
+        ExternalPoolStreamRetryMode::Disabled,
+        ExternalPoolStreamRetryMode::Enabled,
+        ExternalPoolStreamRetryMode::EarlyCommit,
+    ] {
+        for stage in 0..3 {
+            let Some((manager, postgres)) = test_external_pool_manager().await else {
+                return;
+            };
+            let mut steps = Vec::new();
+            if stage > 0 {
+                steps.push(ExternalStreamFakeStep::chunk(external_sse_message_start(
+                    "msg_authoritative_session",
+                    111,
+                )));
+                steps.push(ExternalStreamFakeStep::chunk(external_sse_ping()));
+            }
+            if stage == 2 {
+                steps.push(ExternalStreamFakeStep::chunk(external_sse_text_start()));
+                steps.push(ExternalStreamFakeStep::chunk(external_sse_text_delta(
+                    "preserved partial response",
+                )));
+            }
+            steps.push(ExternalStreamFakeStep::chunk(external_sse_event(
+                "error",
+                authoritative_session_refusal_fixture(),
+            )));
+            let upstream = ExternalStreamFakeServer::start(steps).await;
+            let unused = ExternalStreamFakeServer::start(external_stream_success_steps(
+                "msg_must_not_replay",
+                "must-not-replay-session-refusal",
+                10,
+                4,
+            ))
+            .await;
+            let mut request = create_pool_request("authoritative-session-primary", 1, true);
+            request.base_url = upstream.base_url.clone();
+            request.supported_models = vec!["claude-sonnet-4-6".into()];
+            request.pre_output_stream_retry_mode = mode;
+            let pool = postgres.create_external_pool(request).await.unwrap();
+            create_messages_pool(
+                &postgres,
+                "authoritative-session-unused",
+                10,
+                &unused.base_url,
+            )
+            .await;
+            let request_id = format!("req_authoritative_{mode:?}_{stage}");
+            let (route, recorder) = external_stream_route(&request_id, "err_authoritative_session");
+            let budget = route.inference_attempt_budget.clone();
+            let response = match timeout(
+                Duration::from_secs(8),
+                manager.forward_with_failover_result(external_stream_config_for_test(), route),
+            )
+            .await
+            .unwrap()
+            {
+                ExternalPoolForwardOutcome::Response(response) => {
+                    assert_eq!(response.status(), StatusCode::OK);
+                    response
+                }
+                ExternalPoolForwardOutcome::FinalError(error) => {
+                    assert!(!error.retryable);
+                    assert_eq!(
+                        error.status,
+                        StatusCode::OK,
+                        "upstream HTTP status remains evidence"
+                    );
+                    assert_eq!(error.route_error_type, "upstream_session_cannot_continue");
+                    assert_eq!(error.public_status(), StatusCode::BAD_REQUEST);
+                    error.into_response(&request_id)
+                }
+            };
+            let response_status = response.status();
+            let (body, raw_error) = timeout(
+                Duration::from_secs(8),
+                read_response_body_text_allow_error(response),
+            )
+            .await
+            .unwrap();
+            assert_eq!(raw_error, None);
+            let error = if response_status == StatusCode::OK {
+                let events = parse_downstream_sse(&body);
+                let errors = downstream_events_named(&events, "error");
+                assert_eq!(errors.len(), 1, "{mode:?} stage={stage}: {body}");
+                assert!(downstream_events_named(&events, "message_stop").is_empty());
+                errors[0].clone()
+            } else {
+                assert_eq!(response_status, StatusCode::BAD_REQUEST);
+                serde_json::from_str(&body).unwrap()
+            };
+            assert_authoritative_session_refusal_public(&error);
+            assert_eq!(body.contains("preserved partial response"), stage == 2);
+            assert!(!body.contains("must-not-replay-session-refusal"));
+            assert_eq!(upstream.snapshot(), 1);
+            assert_eq!(unused.snapshot(), 0);
+            let record = wait_for_usage_record(&recorder, &request_id).await;
+            assert_authoritative_session_refusal_audit(&postgres, pool.id, &budget, &record, 200)
+                .await;
+            assert_eq!(record.output_tokens > 0, stage == 2);
+            drop(manager);
+            postgres.drop_test_schema().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authoritative_session_refusal_http_error_and_success_json_keep_original_status() {
+    for upstream_status in [StatusCode::BAD_REQUEST, StatusCode::OK] {
+        for stream in [false, true] {
+            let Some((manager, postgres)) = test_external_pool_manager().await else {
+                return;
+            };
+            let upstream = ExternalMessagesFakeServer::start(
+                upstream_status,
+                authoritative_session_refusal_fixture(),
+            )
+            .await;
+            let unused = ExternalMessagesFakeServer::start(StatusCode::OK, json!({"type":"message","content":[{"type":"text","text":"must-not-replay-json-session"}],"usage":{"input_tokens":1,"output_tokens":1}})).await;
+            let pool = create_messages_pool(
+                &postgres,
+                "authoritative-json-primary",
+                1,
+                &upstream.base_url,
+            )
+            .await;
+            create_messages_pool(&postgres, "authoritative-json-unused", 10, &unused.base_url)
+                .await;
+            let request_id = format!(
+                "req_authoritative_json_{}_{}",
+                upstream_status.as_u16(),
+                stream
+            );
+            let (mut route, recorder) =
+                external_stream_route(&request_id, "err_authoritative_json");
+            payload_mut(&mut route).stream = stream;
+            refresh_test_route_derived_state(&mut route);
+            let budget = route.inference_attempt_budget.clone();
+            let error = match timeout(
+                Duration::from_secs(8),
+                manager.forward_with_failover_result(external_stream_config_for_test(), route),
+            )
+            .await
+            .unwrap()
+            {
+                ExternalPoolForwardOutcome::FinalError(error) => error,
+                ExternalPoolForwardOutcome::Response(_) => {
+                    panic!("authoritative JSON refusal must be an uncommitted request error")
+                }
+            };
+            assert_eq!(error.status, upstream_status);
+            assert!(!error.retryable);
+            assert_eq!(error.public_status(), StatusCode::BAD_REQUEST);
+            let response = error.into_response(&request_id);
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            assert_eq!(
+                response
+                    .headers()
+                    .get("x-should-retry")
+                    .and_then(|v| v.to_str().ok()),
+                Some("false")
+            );
+            let (body, raw_error) = read_response_body_text_allow_error(response).await;
+            assert_eq!(raw_error, None);
+            assert_authoritative_session_refusal_public(&serde_json::from_str(&body).unwrap());
+            assert_eq!(upstream.snapshot(), 1);
+            assert_eq!(unused.snapshot(), 0);
+            let record = wait_for_usage_record(&recorder, &request_id).await;
+            assert_authoritative_session_refusal_audit(
+                &postgres,
+                pool.id,
+                &budget,
+                &record,
+                upstream_status.as_u16(),
+            )
+            .await;
+            assert_eq!(record.output_tokens, 0);
+            drop(manager);
+            postgres.drop_test_schema().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authoritative_session_refusal_survives_late_transport_failure_or_client_terminal_drop() {
+    for drop_at_terminal in [false, true] {
+        let Some((manager, postgres)) = test_external_pool_manager().await else {
+            return;
+        };
+        let chunks = vec![
+            external_sse_message_start("msg_authoritative_tail", 111),
+            external_sse_text_start(),
+            external_sse_text_delta("preserved partial response"),
+            external_sse_event("error", authoritative_session_refusal_fixture()),
+        ];
+        let (base_url, hits, server) =
+            spawn_truncated_external_sse_for_read_error(chunks, true).await;
+        let mut request = create_pool_request("authoritative-tail-primary", 1, true);
+        request.base_url = base_url;
+        request.supported_models = vec!["claude-sonnet-4-6".into()];
+        request.pre_output_stream_retry_mode = ExternalPoolStreamRetryMode::Disabled;
+        let pool = postgres.create_external_pool(request).await.unwrap();
+        let (route, recorder) =
+            external_stream_route("req_authoritative_tail", "err_authoritative_tail");
+        let budget = route.inference_attempt_budget.clone();
+        let response = match manager
+            .forward_with_failover_result(external_stream_config_for_test(), route)
+            .await
+        {
+            ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::FinalError(error) => {
+                panic!("partial stream must remain committed: {error:?}")
+            }
+        };
+        let body = if drop_at_terminal {
+            let mut source = response.into_body().into_data_stream();
+            let mut body = Vec::new();
+            loop {
+                let chunk = timeout(Duration::from_secs(5), source.next())
+                    .await
+                    .unwrap()
+                    .expect("expected upstream error terminal")
+                    .unwrap();
+                body.extend_from_slice(&chunk);
+                if String::from_utf8_lossy(&body).contains("event: error") {
+                    break;
+                }
+            }
+            drop(source);
+            String::from_utf8(body).unwrap()
+        } else {
+            let (body, raw_error) = timeout(
+                Duration::from_secs(5),
+                read_response_body_text_allow_error(response),
+            )
+            .await
+            .unwrap();
+            assert_eq!(raw_error, None, "no second raw transport error");
+            body
+        };
+        let events = parse_downstream_sse(&body);
+        let errors = downstream_events_named(&events, "error");
+        assert_eq!(errors.len(), 1);
+        assert_authoritative_session_refusal_public(errors[0]);
+        assert!(!body.contains("upstream_stream_read_error"));
+        assert!(downstream_events_named(&events, "message_stop").is_empty());
+        assert!(body.contains("preserved partial response"));
+        assert_eq!(hits.load(Ordering::Acquire), 1);
+        let record = wait_for_usage_record(&recorder, "req_authoritative_tail").await;
+        assert_authoritative_session_refusal_audit(&postgres, pool.id, &budget, &record, 200).await;
+        assert!(record.output_tokens > 0);
+        server.await.unwrap();
+        drop(manager);
+        postgres.drop_test_schema().await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authoritative_session_refusal_fee_uses_only_original_enabled_positive_matching_markers() {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+    for (enabled, tokens, marker) in [
+        (false, 1234, "session_cannot_continue"),
+        (true, 0, "session_cannot_continue"),
+        (true, 1234, "CONTENT_FILTERED"),
+        (true, 1234, "session_cannot_continue"),
+    ] {
+        let Some((manager, postgres)) = test_external_pool_manager().await else {
+            return;
+        };
+        let upstream = ExternalStreamFakeServer::start(vec![
+            ExternalStreamFakeStep::chunk(external_sse_message_start("msg_authoritative_fee", 111)),
+            ExternalStreamFakeStep::chunk(external_sse_text_start()),
+            ExternalStreamFakeStep::chunk(external_sse_event(
+                "error",
+                authoritative_session_refusal_fixture(),
+            )),
+        ])
+        .await;
+        let mut request = create_pool_request("authoritative-fee-primary", 1, true);
+        request.base_url = upstream.base_url.clone();
+        request.supported_models = vec!["claude-sonnet-4-6".into()];
+        request.pre_output_stream_retry_mode = ExternalPoolStreamRetryMode::Disabled;
+        let pool = postgres.create_external_pool(request).await.unwrap();
+        let (route, recorder) =
+            external_stream_route("req_authoritative_fee", "err_authoritative_fee");
+        let fee = Arc::new(HandlingFeeState::new(
+            UpstreamHandlingFeeConfig {
+                enabled,
+                mode: UpstreamHandlingFeeMode::OutputTokens,
+                output_tokens: tokens,
+                ..Default::default()
+            },
+            vec![marker.into()],
+        ));
+        let budget = route.inference_attempt_budget.clone();
+        budget.set_handling_fee(fee.clone());
+        let pricing = route.pricing_catalog.clone();
+        let response = match manager
+            .forward_with_failover_result(external_stream_config_for_test(), route)
+            .await
+        {
+            ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::FinalError(error) => panic!("committed fixture: {error:?}"),
+        };
+        let response = crate::anthropic::handling_fee_delivery::deliver(
+            response,
+            fee.clone(),
+            pricing,
+            "claude-sonnet-4-6".into(),
+            true,
+        )
+        .await;
+        let (body, raw_error) = read_response_body_text_allow_error(response).await;
+        assert_eq!(raw_error, None);
+        let matched = enabled && tokens > 0 && marker == "session_cannot_continue";
+        let record = wait_for_usage_record(&recorder, "req_authoritative_fee").await;
+        assert_eq!(upstream.snapshot(), 1);
+        assert_eq!(budget.policy_stopped(), matched);
+        assert_eq!(fee.matched(), matched);
+        if matched {
+            assert!(!body.contains("event: error"));
+            assert!(body.contains("refused"));
+            assert!(body.contains("session_cannot_continue"));
+            assert!(body.contains("content filtering"));
+            assert!(!body.contains("configured_upstream_risk_marker"));
+            assert_eq!(body.matches("event: message_stop").count(), 1);
+            assert_eq!(record.output_tokens, 1234);
+            assert_eq!(fee.audit().unwrap()["addedOutputTokens"], 1234);
+            assert_eq!(
+                fee.audit().unwrap()["reasonCode"],
+                "session_cannot_continue"
+            );
+            assert_eq!(
+                record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"]["addedOutputTokens"],
+                1234
+            );
+        } else {
+            let events = parse_downstream_sse(&body);
+            let errors = downstream_events_named(&events, "error");
+            assert_eq!(errors.len(), 1);
+            assert_authoritative_session_refusal_public(errors[0]);
+            assert_eq!(record.output_tokens, 0);
+            assert!(fee.audit().is_none());
+            assert_authoritative_session_refusal_audit(&postgres, pool.id, &budget, &record, 200)
+                .await;
+        }
+        let persisted = postgres
+            .get_external_pool(pool.id, false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(persisted.enabled && !persisted.auto_disabled);
+        assert!(
+            crate::storage::screening::list(postgres.pool(), 50, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        drop(manager);
+        postgres.drop_test_schema().await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authoritative_session_refusal_quoted_assistant_output_stays_normal_and_unbilled() {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let quoted = authoritative_session_refusal_fixture().to_string();
+    let upstream = ExternalStreamFakeServer::start(external_stream_success_steps(
+        "msg_quoted_refusal",
+        &quoted,
+        10,
+        9,
+    ))
+    .await;
+    create_messages_pool(&postgres, "quoted-refusal-normal", 1, &upstream.base_url).await;
+    let (route, recorder) = external_stream_route("req_quoted_refusal", "err_quoted_refusal");
+    let budget = route.inference_attempt_budget.clone();
+    let fee = Arc::new(HandlingFeeState::new(
+        UpstreamHandlingFeeConfig {
+            enabled: true,
+            mode: UpstreamHandlingFeeMode::OutputTokens,
+            output_tokens: 1234,
+            ..Default::default()
+        },
+        vec!["session_cannot_continue".into()],
+    ));
+    budget.set_handling_fee(fee.clone());
+    let response = match manager
+        .forward_with_failover_result(external_stream_config_for_test(), route)
+        .await
+    {
+        ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::FinalError(error) => {
+            panic!("ordinary quoted output: {error:?}")
+        }
+    };
+    assert_eq!(response.status(), StatusCode::OK);
+    let (body, raw_error) = read_response_body_text_allow_error(response).await;
+    assert_eq!(raw_error, None);
+    let events = parse_downstream_sse(&body);
+    assert!(downstream_events_named(&events, "error").is_empty());
+    assert_eq!(downstream_events_named(&events, "message_stop").len(), 1);
+    let texts = downstream_events_named(&events, "content_block_delta")
+        .into_iter()
+        .filter_map(|value| value["delta"]["text"].as_str().map(str::to_string))
+        .collect::<String>();
+    assert_eq!(texts, quoted);
+    assert!(!budget.policy_stopped());
+    assert!(budget.risk_error().is_none());
+    assert!(fee.audit().is_none());
+    let record = wait_for_usage_record(&recorder, "req_quoted_refusal").await;
+    assert_eq!(record.status, UsageRecordStatus::Success);
+    assert!(record.public_error_status_code.is_none());
+    assert!(record.raw_upstream_error.is_none());
+    assert!(record.output_tokens < 1234);
+    assert_eq!(upstream.snapshot(), 1);
+    drop(manager);
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn authoritative_session_refusal_json_probe_replays_unknown_chunks_headers_and_read_errors() {
+    use tokio::io::AsyncWriteExt;
+    for (body, truncated) in [
+        (
+            r#"{"type":"message","content":[{"type":"text","text":"normal JSON response"}]}"#,
+            false,
+        ),
+        (
+            r#"{"type":"error","error":{"type":"api_error","code":"unknown_json_error","message":"ordinary unknown failure"}}"#,
+            false,
+        ),
+        (
+            r#"{"type":"error","error":{"type":"content_filtered","code":"session_cannot"#,
+            true,
+        ),
+    ] {
+        let Some((manager, postgres)) = test_external_pool_manager().await else {
+            return;
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            read_full_test_http_request(&mut socket).await;
+            let length = body.len() + if truncated { 32 } else { 0 };
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+            );
+            socket.write_all(headers.as_bytes()).await.unwrap();
+            socket.write_all(&body.as_bytes()[..13]).await.unwrap();
+            socket.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            socket.write_all(&body.as_bytes()[13..]).await.unwrap();
+            socket.flush().await.unwrap();
+            let _ = socket.shutdown().await;
+        });
+        let mut pool_request = create_pool_request("authoritative-json-probe-negative", 1, true);
+        pool_request.base_url = format!("http://{address}");
+        pool_request.supported_models = vec!["claude-sonnet-4-6".into()];
+        pool_request.pre_output_stream_retry_mode = ExternalPoolStreamRetryMode::Disabled;
+        let pool = postgres.create_external_pool(pool_request).await.unwrap();
+        let (route, recorder) = external_stream_route(
+            "req_authoritative_json_negative",
+            "err_authoritative_json_negative",
+        );
+        let budget = route.inference_attempt_budget.clone();
+        let response = match timeout(
+            Duration::from_secs(5),
+            manager.forward_with_failover_result(external_stream_config_for_test(), route),
+        )
+        .await
+        .unwrap()
+        {
+            ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::FinalError(error) => {
+                panic!("unknown JSON preserves original streaming path: {error:?}")
+            }
+        };
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response.headers()[header::CONTENT_TYPE],
+            "application/json; charset=utf-8"
+        );
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let (delivered, read_error) = timeout(
+            Duration::from_secs(5),
+            read_response_body_text_allow_error(response),
+        )
+        .await
+        .unwrap();
+        assert_eq!(read_error.is_some(), truncated);
+        if !truncated {
+            assert_eq!(delivered, body);
+        }
+        assert!(!delivered.contains("upstream:session_cannot_continue"));
+        let record = wait_for_usage_record(&recorder, "req_authoritative_json_negative").await;
+        assert_ne!(record.public_error_status_code, Some(400));
+        assert!(record.raw_upstream_error.is_none());
+        assert!(!budget.policy_stopped());
+        assert!(budget.risk_error().is_none());
+        assert_eq!(budget.snapshot().external_attempts, 1);
+        let persisted = postgres
+            .get_external_pool(pool.id, false)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(persisted.enabled && !persisted.auto_disabled);
+        server.await.unwrap();
+        drop(manager);
+        postgres.drop_test_schema().await.unwrap();
+    }
+}
