@@ -6,6 +6,205 @@ use std::sync::Arc;
 
 const SONNET_MODEL: &str = "claude-sonnet-4.5";
 
+#[tokio::test]
+async fn credential_membership_stale_reload_preserves_new_disabled_account() {
+    let mut first = api_key_credential("membership-first");
+    first.id = Some(1);
+    let manager =
+        MultiTokenManager::new(Config::default(), vec![first], None, None, false).unwrap();
+
+    // Pause the reload after it read an old membership snapshot, then complete a real import.
+    let epoch = manager.credential_membership_epoch.load(Ordering::Acquire);
+    let old_snapshot = manager
+        .entries
+        .lock()
+        .iter()
+        .map(|entry| entry.credentials.clone())
+        .collect();
+    let mut staged = api_key_credential("membership-staged-disabled");
+    staged.disabled = true;
+    let added_id = manager.add_credential(staged).await.unwrap();
+    let refresh_state = manager.refresh_state_for_credential(added_id);
+    manager.pending_stats_deltas.lock().insert(
+        added_id,
+        CredentialStatsDeltaRow {
+            selection_delta: 1,
+            ..Default::default()
+        },
+    );
+
+    assert_eq!(
+        manager.apply_loaded_credentials_snapshot(
+            epoch,
+            old_snapshot,
+            HashMap::new(),
+            HashMap::new(),
+        ),
+        None,
+        "snapshot predates import and must be discarded before any removal/cleanup"
+    );
+    assert!(manager.pending_stats_deltas.lock().contains_key(&added_id));
+    assert!(Arc::ptr_eq(
+        &refresh_state,
+        &manager.refresh_state_for_credential(added_id)
+    ));
+    {
+        let entries = manager.entries.lock();
+        let added = entries.iter().find(|entry| entry.id == added_id).unwrap();
+        assert!(added.disabled && added.credentials.disabled);
+        assert_eq!(added.disabled_reason, Some(DisabledReason::Manual));
+        assert_eq!(added.failure_count, 0);
+        assert_eq!(added.refresh_failure_count, 0);
+        assert_eq!(
+            entries.iter().filter(|entry| entry.id == added_id).count(),
+            1
+        );
+    }
+    // Admin metadata access must still work while the imported account is staged disabled.
+    let context = manager
+        .acquire_context_for_credential(added_id)
+        .await
+        .unwrap();
+    assert_eq!(context.id, added_id);
+    assert!(context.credentials.disabled);
+}
+
+#[test]
+fn credential_membership_stale_reload_cannot_resurrect_deleted_account() {
+    let mut first = api_key_credential("membership-delete-first");
+    first.id = Some(1);
+    let mut removed = api_key_credential("membership-delete-removed");
+    removed.id = Some(2);
+    let manager =
+        MultiTokenManager::new(Config::default(), vec![first, removed], None, None, false).unwrap();
+    let epoch = manager.credential_membership_epoch.load(Ordering::Acquire);
+    let old_snapshot = manager
+        .entries
+        .lock()
+        .iter()
+        .map(|entry| entry.credentials.clone())
+        .collect();
+
+    // Deterministically finish deletion between reading and applying the full snapshot.
+    manager.delete_credential(2).unwrap();
+    assert_eq!(
+        manager.apply_loaded_credentials_snapshot(
+            epoch,
+            old_snapshot,
+            HashMap::new(),
+            HashMap::new(),
+        ),
+        None,
+        "a pre-delete snapshot must not reintroduce a deleted credential"
+    );
+    assert!(!manager.entries.lock().iter().any(|entry| entry.id == 2));
+    assert_eq!(manager.current_id(), 1);
+    assert_eq!(manager.entries.lock().len(), 1);
+}
+
+#[test]
+fn credential_membership_reload_before_import_registration_keeps_one_id_and_live_state() {
+    let mut first = api_key_credential("membership-registration-first");
+    first.id = Some(1);
+    let mut committed = api_key_credential("membership-registration-new");
+    committed.id = Some(2);
+    committed.disabled = true;
+    committed.storage_revision = 2;
+    let manager =
+        MultiTokenManager::new(Config::default(), vec![first.clone()], None, None, false).unwrap();
+    let epoch = manager.credential_membership_epoch.load(Ordering::Acquire);
+    // The row is committed in PgSQL, so a reload may register it before the importing task.
+    assert_eq!(
+        manager.apply_loaded_credentials_snapshot(
+            epoch,
+            vec![first, committed.clone()],
+            HashMap::new(),
+            HashMap::new(),
+        ),
+        Some(true)
+    );
+    {
+        let mut entries = manager.entries.lock();
+        let entry = entries.iter_mut().find(|entry| entry.id == 2).unwrap();
+        entry.success_count = 17;
+        entry.in_flight_requests = 2;
+    }
+    let mut importing = committed;
+    importing.storage_revision = 3;
+    importing.supported_models = vec!["qwen3-coder-next".to_string()];
+    let fixture =
+        MultiTokenManager::new(Config::default(), vec![importing], None, None, false).unwrap();
+    let imported_entry = fixture.entries.lock().pop().unwrap();
+    manager.register_added_credential_entry(imported_entry, None);
+
+    let entries = manager.entries.lock();
+    assert_eq!(entries.iter().filter(|entry| entry.id == 2).count(), 1);
+    let entry = entries.iter().find(|entry| entry.id == 2).unwrap();
+    assert_eq!(entry.credentials.storage_revision, 3);
+    assert_eq!(entry.credentials.supported_models, ["qwen3-coder-next"]);
+    assert!(entry.disabled && entry.credentials.disabled);
+    assert_eq!(entry.success_count, 17);
+    assert_eq!(entry.in_flight_requests, 2);
+}
+
+#[test]
+fn credential_membership_fresh_reload_applies_remote_delete_and_fences_older_reload() {
+    let mut first = api_key_credential("membership-fresh-first");
+    first.id = Some(1);
+    let mut removed = api_key_credential("membership-fresh-removed");
+    removed.id = Some(2);
+    let manager = MultiTokenManager::new(
+        Config::default(),
+        vec![first.clone(), removed],
+        None,
+        None,
+        false,
+    )
+    .unwrap();
+    let epoch = manager.credential_membership_epoch.load(Ordering::Acquire);
+    let older_snapshot = manager
+        .entries
+        .lock()
+        .iter()
+        .map(|entry| entry.credentials.clone())
+        .collect();
+    manager.pending_stats_deltas.lock().insert(
+        2,
+        CredentialStatsDeltaRow {
+            selection_delta: 1,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        manager.apply_loaded_credentials_snapshot(
+            epoch,
+            vec![first],
+            HashMap::new(),
+            HashMap::new(),
+        ),
+        Some(true)
+    );
+    assert!(!manager.pending_stats_deltas.lock().contains_key(&2));
+    assert_eq!(
+        manager.apply_loaded_credentials_snapshot(
+            epoch,
+            older_snapshot,
+            HashMap::new(),
+            HashMap::new(),
+        ),
+        None
+    );
+    assert_eq!(
+        manager
+            .entries
+            .lock()
+            .iter()
+            .map(|entry| entry.id)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+}
+
 #[test]
 fn automatic_recovery_revision_fence_accepts_metadata_only_advance_and_rejects_regression() {
     for round in 1..=5 {

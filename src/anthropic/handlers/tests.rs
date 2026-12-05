@@ -1,4 +1,23 @@
 use super::*;
+
+#[test]
+fn request_runtime_pre_output_hold_accepts_extended_window_and_clamps_overflow() {
+    let historical: Config = serde_json::from_str("{}").unwrap();
+    assert_eq!(
+        RequestRuntimeConfig::from_config(&historical).stream_pre_output_hold_secs,
+        15
+    );
+    for (configured, expected) in [(0, 0), (60, 60), (180, 180), (181, 180), (u64::MAX, 180)] {
+        let mut config = Config::default();
+        config.stream_pre_output_hold_secs = configured;
+        let runtime = RequestRuntimeConfig::from_config(&config);
+        assert_eq!(runtime.stream_pre_output_hold_secs, expected);
+        assert_eq!(
+            runtime.external_stream_pre_output_hold(),
+            (expected > 0).then(|| Duration::from_secs(expected))
+        );
+    }
+}
 use crate::anthropic::cache::{self, CacheUsage};
 use crate::anthropic::model_capabilities::ModelCapabilitiesCatalog;
 use crate::anthropic::pricing::PricingCatalog;
@@ -4502,6 +4521,9 @@ enum HandlerEventStreamFault {
     CompleteToolWithoutStatus,
     UnavailableToolThenNormal,
     UnavailableToolEveryAttempt,
+    UnavailableToolUntilPlaceholderRemoved,
+    UnavailableToolThenUsageOnlyThenNormal,
+    UnavailableToolFirstThirteenAttempts,
     UnavailableToolWithText,
     UnavailableToolWithReasoning,
     UnavailableToolAfterDispatchDeadline,
@@ -4751,7 +4773,39 @@ async fn handler_eventstream_fault_upstream(
         .bodies
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .push(request);
+        .push(request.clone());
+    if matches!(
+        state.fault,
+        HandlerEventStreamFault::UnavailableToolUntilPlaceholderRemoved
+    ) {
+        let advertised = request["conversationState"]["currentMessage"]["userInputMessage"]["userInputMessageContext"]["tools"]
+            .as_array().is_some_and(|tools| tools.iter().any(|tool| tool["toolSpecification"]["name"] == "exec_command"));
+        return handler_eventstream_bytes_response(if advertised {
+            handler_eventstream_unavailable_tool_body(false, false)
+        } else {
+            handler_eventstream_normal_body()
+        });
+    }
+    if matches!(
+        state.fault,
+        HandlerEventStreamFault::UnavailableToolFirstThirteenAttempts
+    ) {
+        return handler_eventstream_bytes_response(if hit <= 13 {
+            handler_eventstream_unavailable_tool_body(false, false)
+        } else {
+            handler_eventstream_normal_body()
+        });
+    }
+    if matches!(
+        state.fault,
+        HandlerEventStreamFault::UnavailableToolThenUsageOnlyThenNormal
+    ) {
+        return handler_eventstream_bytes_response(match hit {
+            1 => handler_eventstream_unavailable_tool_body(false, false),
+            2 => handler_eventstream_usage_only_body(),
+            _ => handler_eventstream_normal_body(),
+        });
+    }
     if hit > 1 {
         return match state.fault {
             HandlerEventStreamFault::SignatureInvalidThenJsonLabeledEventStreamSuccess => {
@@ -5131,6 +5185,9 @@ async fn handler_eventstream_fault_upstream(
         }
         HandlerEventStreamFault::UnavailableToolThenNormal
         | HandlerEventStreamFault::UnavailableToolEveryAttempt
+        | HandlerEventStreamFault::UnavailableToolUntilPlaceholderRemoved
+        | HandlerEventStreamFault::UnavailableToolThenUsageOnlyThenNormal
+        | HandlerEventStreamFault::UnavailableToolFirstThirteenAttempts
         | HandlerEventStreamFault::UnavailableToolWithText
         | HandlerEventStreamFault::UnavailableToolWithReasoning
         | HandlerEventStreamFault::UnavailableToolAfterDispatchDeadline => {
@@ -13929,6 +13986,35 @@ async fn provider_error_response_exposes_matching_public_error_id() {
     assert_public_error_message_is_normalized(message);
 }
 
+#[tokio::test]
+async fn structured_malformed_upstream_diagnostic_keeps_public_400_without_account_details() {
+    let response = map_provider_error(
+        anyhow::anyhow!(
+            "upstream_failure class=invalid_request upstream_status=400 public_status=400 body_bytes=134 retry_after_secs=unknown content_type=other reason=malformed_request"
+        ),
+        Some("req_structured_malformed"),
+        Some("err_structured_malformed"),
+        None,
+        None,
+    );
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let value: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(value["error"]["type"], "invalid_request_error");
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains(envelope::PUBLIC_INVALID_REQUEST_MESSAGE)
+    );
+    assert!(!String::from_utf8_lossy(&body).contains("body_bytes"));
+    assert!(!is_upstream_improperly_formed_error(
+        "upstream_failure class=server_error upstream_status=500 reason=malformed_request"
+    ));
+}
+
 fn assert_public_error_message_is_normalized(message: &str) {
     let lower = message.to_ascii_lowercase();
     for forbidden in [
@@ -21807,7 +21893,7 @@ fn filtered_tool_output_http_contract_and_bounded_account_retry() {
                     let budget = if scenario == "budget" { 1 } else { 4 };
                     let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
                         &upstream.base_url,
-                        3,
+                        if scenario == "retry_cap" { 4 } else { 3 },
                         1,
                         |config| configure_filtered_tool_fixture(config, rule, budget),
                         None,
@@ -21832,7 +21918,9 @@ fn filtered_tool_output_http_contract_and_bounded_account_retry() {
                         },
                         "{label}: {body}"
                     );
-                    let hits = if matches!(scenario, "error" | "budget" | "return_empty") {
+                    let hits = if scenario == "retry_cap" {
+                        4 // Existing shared budget, rather than a hidden one-retry cap.
+                    } else if matches!(scenario, "error" | "budget" | "return_empty") {
                         1
                     } else {
                         2
@@ -21880,7 +21968,7 @@ fn filtered_tool_output_http_contract_and_bounded_account_retry() {
                         );
                         assert_eq!(record.public_error_status_code, Some(502));
                     }
-                    if hits == 2 {
+                    if hits >= 2 {
                         let ids: HashSet<_> = record
                             .credential_attempts
                             .iter()
@@ -21888,8 +21976,8 @@ fn filtered_tool_output_http_contract_and_bounded_account_retry() {
                             .collect();
                         assert_eq!(
                             ids.len(),
-                            2,
-                            "{label}: the second send must use another credential"
+                            hits,
+                            "{label}: retries must use distinct eligible credentials"
                         );
                         let metadata = record.error_metadata.as_ref().unwrap();
                         assert_eq!(
@@ -22093,6 +22181,165 @@ fn filtered_tool_output_keeps_available_tools_text_and_visible_thinking() {
                 assert!(record.output_tokens > 0);
                 assert!(manager.export_credentials().iter().all(|c| !c.disabled));
             }
+        }
+    });
+}
+
+#[test]
+fn filtered_tool_output_repairs_history_and_retains_it_across_usage_only_retries() {
+    run_handler_fixture_on_large_stack_thread("filtered-tool-repair", || async {
+        for stream in [false, true] {
+            for mixed in [false, true] {
+                let upstream = HandlerEventStreamFaultUpstream::start(if mixed {
+                    HandlerEventStreamFault::UnavailableToolThenUsageOnlyThenNormal
+                } else {
+                    HandlerEventStreamFault::UnavailableToolUntilPlaceholderRemoved
+                })
+                .await;
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                    &upstream.base_url,
+                    4,
+                    1,
+                    |config| {
+                        configure_filtered_tool_fixture(config, EmptyResponseRule::retry(3), 4);
+                        config.kiro_upstream_usage_only_retry_max_attempts = 4;
+                        config.empty_response_policy.scenarios.insert(
+                            EmptyResponseScenario::UsageOnly,
+                            EmptyResponseRule::retry(3),
+                        );
+                    },
+                    None,
+                );
+                let response = app
+                    .oneshot(filtered_tool_fixture_request(stream, false, true))
+                    .await
+                    .unwrap();
+                let id = response_request_id(&response);
+                let status = response.status();
+                let body = axum::body::to_bytes(response.into_body(), 256 * 1024)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "stream={stream} mixed={mixed}: {}",
+                    String::from_utf8_lossy(&body)
+                );
+                assert!(String::from_utf8_lossy(&body).contains("recovered-ok"));
+                assert_eq!(upstream.hits(), if mixed { 3 } else { 2 });
+                let requests = upstream.bodies_snapshot();
+                assert!(!requests[0]["conversationState"]["currentMessage"]["userInputMessage"]["userInputMessageContext"]["tools"].as_array().unwrap().is_empty());
+                for retry in &requests[1..] {
+                    let state = &retry["conversationState"];
+                    assert!(
+                        state["currentMessage"]["userInputMessage"]["userInputMessageContext"]
+                            .get("tools")
+                            .is_none()
+                    );
+                    for message in state["history"].as_array().unwrap() {
+                        if let Some(assistant) = message.get("assistantResponseMessage") {
+                            assert!(assistant.get("toolUses").is_none(), "{retry}");
+                        }
+                    }
+                    assert!(retry.to_string().contains("history result"));
+                }
+                let record = usage_record_for_request(&recorder, &id);
+                assert_eq!(record.status, UsageRecordStatus::Success);
+                assert_eq!(record.output_tokens, 4, "only delivered output billed");
+                assert!(
+                    record
+                        .error_metadata
+                        .as_ref()
+                        .unwrap()
+                        .get("toolRetryRepair")
+                        .is_some()
+                );
+                assert!(
+                    manager
+                        .export_credentials()
+                        .iter()
+                        .all(|credential| !credential.disabled)
+                );
+                if !mixed {
+                    assert!(cooled_down_credentials(&manager).is_empty());
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn filtered_tool_output_respects_fast_priority_and_configured_thirteen_failures_then_normal() {
+    run_handler_fixture_on_large_stack_thread("filtered-tool-fast-tier-budget", || async {
+        for stream in [false, true] {
+            let upstream = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::UnavailableToolFirstThirteenAttempts,
+            )
+            .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                &upstream.base_url,
+                15,
+                1,
+                |config| configure_filtered_tool_fixture(config, EmptyResponseRule::retry(13), 16),
+                None,
+            );
+            let mut ids = manager
+                .export_credentials()
+                .iter()
+                .filter_map(|credential| credential.id)
+                .collect::<Vec<_>>();
+            ids.sort_unstable();
+            let fast_ids: HashSet<_> = ids.iter().take(13).copied().collect();
+            for identifier in &fast_ids {
+                manager.set_credential_fast(*identifier, 3).unwrap();
+            }
+            let response = app
+                .oneshot(filtered_tool_fixture_request(stream, false, true))
+                .await
+                .unwrap();
+            let id = response_request_id(&response);
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024)
+                .await
+                .unwrap();
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "stream={stream}: {}",
+                String::from_utf8_lossy(&bytes)
+            );
+            assert!(String::from_utf8_lossy(&bytes).contains("recovered-ok"));
+            assert_eq!(upstream.hits(), 14);
+            let record = usage_record_for_request(&recorder, &id);
+            let attempted = record
+                .credential_attempts
+                .iter()
+                .map(|attempt| attempt.credential_id)
+                .collect::<Vec<_>>();
+            assert_eq!(attempted.len(), 14);
+            assert_eq!(
+                attempted[..13].iter().copied().collect::<HashSet<_>>(),
+                fast_ids
+            );
+            assert!(
+                !fast_ids.contains(&attempted[13]),
+                "ordinary account is tried only after every Fast failed"
+            );
+            assert_eq!(record.output_tokens, 4);
+            assert_eq!(
+                record.error_metadata.as_ref().unwrap()["upstreamRetryAttempts"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                13
+            );
+            assert!(
+                manager
+                    .export_credentials()
+                    .iter()
+                    .all(|credential| !credential.disabled)
+            );
+            assert!(cooled_down_credentials(&manager).is_empty());
         }
     });
 }

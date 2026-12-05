@@ -15997,14 +15997,14 @@ impl KiroProvider {
         }
         if let Some(budget) = inference_attempt_budget {
             let preserve_attempts = u32::from(preserve_external_attempt);
-            // 狂暴模式豁免请求级发送预算（默认 clamp 在 1..=10），否则 20 个账号
+            // 狂暴模式豁免请求级发送预算（常规 clamp 在 1..=32），否则更多账号
             // 根本轮不完就被静默截断。豁免后仍由 max_retries 硬封顶，且下游一旦
             // 提交就立即停止重试，不会重复吐字节。
             if berserk_plan.active()
                 && let Some(budget) = inference_attempt_budget
             {
                 // 仅放宽 max_retries 是不够的：每次发送前还要过 `budget.reserve`，
-                // 那里以预算自身的上限为准，狂暴模式会被静默截断在 10 次。
+                // 那里以预算自身的上限为准，狂暴模式会被常规上限静默截断。
                 budget.raise_max_attempts_for_berserk(
                     max_retries.saturating_add(preserve_attempts as usize) as u32,
                 );

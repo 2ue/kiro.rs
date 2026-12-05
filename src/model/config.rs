@@ -4503,6 +4503,9 @@ impl ExternalPoolStreamResponseMode {
     }
 }
 
+pub(crate) const MIN_LOCAL_RETRY_HANDOFF_AFTER_FAILURES: u32 = 1;
+pub(crate) const MAX_LOCAL_RETRY_HANDOFF_AFTER_FAILURES: u32 = 32;
+
 fn default_local_retry_handoff_after_failures() -> u32 {
     2
 }
@@ -4662,7 +4665,7 @@ pub struct ExternalPoolsConfig {
     pub fallback_on_unsupported_model: bool,
     #[serde(default = "default_true")]
     pub local_pool_preflight_enabled: bool,
-    /// 连续瞬态失败后为健康外部池提前交接；首发调度不变。阈值钳制在 1–10。
+    /// 连续瞬态失败后为健康外部池提前交接；首发调度不变。阈值钳制在 1–32。
     #[serde(default = "default_true")]
     pub local_retry_handoff_enabled: bool,
     #[serde(default = "default_local_retry_handoff_after_failures")]
@@ -6419,7 +6422,7 @@ fn default_kiro_upstream_stream_max_duration_secs() -> u64 {
     DEFAULT_KIRO_UPSTREAM_STREAM_MAX_DURATION_SECS
 }
 
-pub const STREAM_PRE_OUTPUT_HOLD_MAX_SECS: u64 = 60;
+pub const STREAM_PRE_OUTPUT_HOLD_MAX_SECS: u64 = 180;
 pub const STREAM_FIRST_OUTPUT_TIMEOUT_MAX_SECS: u64 = 3600;
 
 fn default_credential_auto_heal_min_interval_secs() -> u64 {

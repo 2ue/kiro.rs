@@ -57,8 +57,8 @@ use crate::anthropic::request_key_limits::{
 };
 use crate::anthropic::{
     inference_attempt_budget::{
-        MAX_AUXILIARY_UPSTREAM_MAX_CONCURRENT_REQUESTS,
-        MIN_AUXILIARY_UPSTREAM_MAX_CONCURRENT_REQUESTS,
+        MAX_AUXILIARY_UPSTREAM_MAX_CONCURRENT_REQUESTS, MAX_INFERENCE_UPSTREAM_MAX_ATTEMPTS,
+        MIN_AUXILIARY_UPSTREAM_MAX_CONCURRENT_REQUESTS, MIN_INFERENCE_UPSTREAM_MAX_ATTEMPTS,
     },
     model_capabilities::{
         MANUAL_SOURCE, ModelCapabilitiesCatalog, ModelCapabilitiesStatus, ModelCapabilityItem,
@@ -102,8 +102,9 @@ use crate::kiro::token_manager::{
 };
 use crate::model::config::{
     Config, ExternalPoolsConfig, MAX_LOCAL_BERSERK_ROUND_DELAY_MS, MAX_LOCAL_BERSERK_ROUNDS,
-    MAX_TOKEN_REFRESH_BACKGROUND_INTERVAL_SECS, MAX_TOKEN_REFRESH_BACKGROUND_LEAD_SECS,
-    MAX_TOKEN_REFRESH_BURST, MAX_TOKEN_REFRESH_MAX_RPM, MIN_TOKEN_REFRESH_BACKGROUND_INTERVAL_SECS,
+    MAX_LOCAL_RETRY_HANDOFF_AFTER_FAILURES, MAX_TOKEN_REFRESH_BACKGROUND_INTERVAL_SECS,
+    MAX_TOKEN_REFRESH_BACKGROUND_LEAD_SECS, MAX_TOKEN_REFRESH_BURST, MAX_TOKEN_REFRESH_MAX_RPM,
+    MIN_LOCAL_RETRY_HANDOFF_AFTER_FAILURES, MIN_TOKEN_REFRESH_BACKGROUND_INTERVAL_SECS,
     MIN_TOKEN_REFRESH_BACKGROUND_LEAD_SECS, MIN_TOKEN_REFRESH_BURST, MIN_TOKEN_REFRESH_MAX_RPM,
     RequestAdmissionConfig, RequestApiKeyPolicy, normalize_defined_cache_routes,
 };
@@ -8188,11 +8189,7 @@ impl AdminService {
                 MIN_CREDENTIAL_INFO_REFRESH_CONCURRENCY, MAX_CREDENTIAL_INFO_REFRESH_CONCURRENCY
             )));
         }
-        if !(1..=10).contains(&inference_upstream_max_attempts) {
-            return Err(AdminServiceError::InvalidCredential(
-                "inferenceUpstreamMaxAttempts 必须在 1 到 10 之间".to_string(),
-            ));
-        }
+        validate_inference_upstream_max_attempts(inference_upstream_max_attempts)?;
         if inference_first_output_timeout_secs
             > crate::model::config::STREAM_FIRST_OUTPUT_TIMEOUT_MAX_SECS
         {
@@ -8303,12 +8300,7 @@ impl AdminService {
                 crate::model::config::STREAM_KEEPALIVE_INTERVAL_MAX_SECS
             )));
         }
-        if stream_pre_output_hold_secs > crate::model::config::STREAM_PRE_OUTPUT_HOLD_MAX_SECS {
-            return Err(AdminServiceError::InvalidCredential(format!(
-                "streamPreOutputHoldSecs 不能大于 {}",
-                crate::model::config::STREAM_PRE_OUTPUT_HOLD_MAX_SECS
-            )));
-        }
+        validate_stream_pre_output_hold_secs(stream_pre_output_hold_secs)?;
         if stream_first_output_timeout_secs
             > crate::model::config::STREAM_FIRST_OUTPUT_TIMEOUT_MAX_SECS
         {
@@ -9400,6 +9392,28 @@ fn proxy_test_preview(body: &str) -> Option<String> {
     (!preview.is_empty()).then_some(preview)
 }
 
+fn validate_stream_pre_output_hold_secs(seconds: u64) -> Result<(), AdminServiceError> {
+    if seconds > crate::model::config::STREAM_PRE_OUTPUT_HOLD_MAX_SECS {
+        return Err(AdminServiceError::InvalidCredential(format!(
+            "streamPreOutputHoldSecs 不能大于 {}",
+            crate::model::config::STREAM_PRE_OUTPUT_HOLD_MAX_SECS
+        )));
+    }
+    Ok(())
+}
+
+fn validate_inference_upstream_max_attempts(attempts: u32) -> Result<(), AdminServiceError> {
+    if !(MIN_INFERENCE_UPSTREAM_MAX_ATTEMPTS..=MAX_INFERENCE_UPSTREAM_MAX_ATTEMPTS)
+        .contains(&attempts)
+    {
+        return Err(AdminServiceError::InvalidCredential(format!(
+            "inferenceUpstreamMaxAttempts 必须在 {} 到 {} 之间",
+            MIN_INFERENCE_UPSTREAM_MAX_ATTEMPTS, MAX_INFERENCE_UPSTREAM_MAX_ATTEMPTS
+        )));
+    }
+    Ok(())
+}
+
 fn validate_runtime_cooldown_settings(
     transient_cooldown_secs: u64,
     max_cooldown_secs: u64,
@@ -9512,8 +9526,13 @@ fn validate_external_pools_config(config: &ExternalPoolsConfig) -> Result<(), St
     if config.external_pool_retry_status_codes.len() > 100 {
         return Err("externalPoolRetryStatusCodes 不能超过 100 个".to_string());
     }
-    if !(1..=10).contains(&config.local_retry_handoff_after_failures) {
-        return Err("localRetryHandoffAfterFailures 必须在 1 到 10 之间".to_string());
+    if !(MIN_LOCAL_RETRY_HANDOFF_AFTER_FAILURES..=MAX_LOCAL_RETRY_HANDOFF_AFTER_FAILURES)
+        .contains(&config.local_retry_handoff_after_failures)
+    {
+        return Err(format!(
+            "localRetryHandoffAfterFailures 必须在 {} 到 {} 之间",
+            MIN_LOCAL_RETRY_HANDOFF_AFTER_FAILURES, MAX_LOCAL_RETRY_HANDOFF_AFTER_FAILURES
+        ));
     }
     if config.external_pool_same_pool_retry_count > 10 {
         return Err("externalPoolSamePoolRetryCount 不能大于 10".to_string());

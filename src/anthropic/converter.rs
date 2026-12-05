@@ -69,12 +69,13 @@ use tool_pairing::{
     remove_orphaned_tool_uses, sanitize_history_tool_results, validate_tool_pairing,
 };
 #[cfg(test)]
-use tools::{TOOL_HASH_MARKER, TOOL_NAME_MAX_LEN, map_tool_name, shorten_tool_name};
 use tools::{
-    collect_history_tool_names, convert_tools, create_placeholder_tool,
-    create_unavailable_placeholder_tool, generate_tool_choice_turn_reminder,
-    max_response_tool_uses, required_response_tool_use, summarize_tool_name_mapping,
-    tools_unavailable_this_turn,
+    TOOL_HASH_MARKER, TOOL_NAME_MAX_LEN, create_placeholder_tool, map_tool_name, shorten_tool_name,
+};
+use tools::{
+    collect_history_tool_names, convert_tools, create_unavailable_placeholder_tool,
+    generate_tool_choice_turn_reminder, max_response_tool_uses, required_response_tool_use,
+    summarize_tool_name_mapping, tools_unavailable_this_turn,
 };
 
 pub(crate) fn deterministic_mapped_tool_name(name: &str) -> String {
@@ -602,18 +603,16 @@ fn convert_request_with_model_id(
                     )));
                 }
                 known_tool_names.insert(tool_name.clone());
-                if tools_unavailable {
-                    response_tool_policy.block_tool(&tool_name);
-                    if let Some(original_name) = tool_name_map.get(&tool_name) {
-                        response_tool_policy.block_tool(original_name);
-                    }
-                    tools.push(create_unavailable_placeholder_tool(
-                        &tool_name,
-                        options.clone(),
-                    ));
-                } else {
-                    tools.push(create_placeholder_tool(&tool_name, options.clone()));
+                // A definition retained for history pairing is not a tool the
+                // client offered this turn, even when other live tools exist.
+                response_tool_policy.block_tool(&tool_name);
+                if let Some(original_name) = tool_name_map.get(&tool_name) {
+                    response_tool_policy.block_tool(original_name);
                 }
+                tools.push(create_unavailable_placeholder_tool(
+                    &tool_name,
+                    options.clone(),
+                ));
                 existing_tool_names.insert(tool_name_lower);
             }
         }
@@ -5369,7 +5368,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_tool_choice_keeps_regular_history_placeholder_without_blocking() {
+    fn auto_tool_choice_preserves_live_tools_but_blocks_history_only_placeholder() {
         let req = history_bash_request(Some(vec![test_tool("Read")]), None);
 
         let result = convert_request_with_options(&req, ConverterOptions::default()).unwrap();
@@ -5384,11 +5383,14 @@ mod tests {
             .iter()
             .find(|tool| tool.tool_specification.name == "Bash")
             .expect("history placeholder");
-        assert_eq!(
-            placeholder.tool_specification.description,
-            "Tool used in conversation history"
+        assert!(
+            placeholder
+                .tool_specification
+                .description
+                .contains("NOT available in this turn")
         );
-        assert!(!result.response_tool_policy.is_unavailable("Bash"));
+        assert!(result.response_tool_policy.is_unavailable("Bash"));
+        assert!(!result.response_tool_policy.is_unavailable("Read"));
         assert!(!history_has_tool_choice_none_prompt(&result));
     }
 

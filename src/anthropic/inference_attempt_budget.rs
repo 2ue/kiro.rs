@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) const DEFAULT_INFERENCE_UPSTREAM_MAX_ATTEMPTS: u32 = 4;
 pub(crate) const MIN_INFERENCE_UPSTREAM_MAX_ATTEMPTS: u32 = 1;
-pub(crate) const MAX_INFERENCE_UPSTREAM_MAX_ATTEMPTS: u32 = 10;
+pub(crate) const MAX_INFERENCE_UPSTREAM_MAX_ATTEMPTS: u32 = 32;
 pub(crate) const DEFAULT_AUXILIARY_UPSTREAM_MAX_ATTEMPTS: u32 = 2;
 pub(crate) const MIN_AUXILIARY_UPSTREAM_MAX_ATTEMPTS: u32 = 1;
 pub(crate) const MAX_AUXILIARY_UPSTREAM_MAX_ATTEMPTS: u32 = 10;
@@ -198,7 +198,7 @@ pub(crate) struct InferenceAttemptBudget {
     pub(crate) usage_recorded: Arc<AtomicBool>,
     /// 请求级发送上限。
     ///
-    /// 常规路径构造后即固定在 `1..=10`；狂暴模式会通过
+    /// 常规路径构造后即固定在 `1..=32`；狂暴模式会通过
     /// [`raise_max_attempts_for_berserk`] 一次性抬高到 `账号×端点×轮数`，
     /// 因此这里必须是原子的。抬高只放宽计数上限，`reserve` 的
     /// 「下游已提交」「为 fallback 预留」两条语义完全不受影响。
@@ -439,7 +439,7 @@ impl InferenceAttemptBudget {
 
     /// 狂暴模式抬高请求级发送上限到 `账号数 × 端点数 × 轮数`。
     ///
-    /// 常规上限硬 clamp 在 `1..=10`，而狂暴模式的整个意义就是把所有账号在所有
+    /// 常规上限硬 clamp 在 `1..=32`，而狂暴模式的整个意义就是把所有账号在所有
     /// 端点上轮一遍：20 个账号根本轮不完就会被这个上限静默截断。这里只放宽计数
     /// 上限，`reserve` 仍然逐次预留，「下游已提交后立即停止」的保护不受影响。
     ///
@@ -646,6 +646,27 @@ fn nonzero_ms(target: &AtomicU64) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn configured_inference_budget_supports_thirty_two_real_sends_and_clamps_overflow() {
+        use super::*;
+
+        for (configured, expected) in [(0, 1), (1, 1), (32, 32), (33, 32), (u32::MAX, 32)] {
+            let budget = InferenceAttemptBudget::new(configured);
+            assert_eq!(budget.snapshot().max_attempts, expected);
+            for attempt in 1..=expected {
+                assert_eq!(
+                    budget.reserve(InferenceAttemptKind::LocalCredential, 0),
+                    Ok(attempt)
+                );
+            }
+            assert_eq!(
+                budget.reserve(InferenceAttemptKind::ExternalPool, 0),
+                Err(InferenceAttemptRejection::Exhausted)
+            );
+            assert_eq!(budget.snapshot().consumed, expected);
+        }
+    }
+
+    #[test]
     fn first_output_deadline_survives_retries_and_downstream_ping_commitment() {
         use super::*;
 
@@ -838,7 +859,7 @@ mod tests {
 
     #[test]
     fn concurrent_reservations_never_cross_hard_limit_for_five_rounds() {
-        for max_attempts in [1, 4, 10] {
+        for max_attempts in [1, 4, 10, 32] {
             for _ in 0..5 {
                 let budget = Arc::new(InferenceAttemptBudget::new(max_attempts));
                 let mut threads = Vec::new();

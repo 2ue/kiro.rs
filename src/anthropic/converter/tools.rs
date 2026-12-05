@@ -21,6 +21,7 @@ use crate::model::prompt_injection::catalog::{
 
 const EMPTY_TOOL_DESCRIPTION_PLACEHOLDER: &str = "Tool available to the assistant.";
 
+#[cfg(test)]
 const PLACEHOLDER_TOOL_DESCRIPTION: &str = "Tool used in conversation history";
 
 const UNAVAILABLE_PLACEHOLDER_TOOL_DESCRIPTION: &str =
@@ -57,6 +58,7 @@ pub(super) fn collect_history_tool_names(history: &[Message]) -> Vec<String> {
 
 /// 为历史中使用但不在 tools 列表中的工具创建占位符定义
 /// Kiro API 要求：历史消息中引用的工具必须在 currentMessage.tools 中有定义
+#[cfg(test)]
 pub(super) fn create_placeholder_tool(name: &str, options: ConverterOptions) -> Tool {
     placeholder_tool_with_description(name, PLACEHOLDER_TOOL_DESCRIPTION, options)
 }

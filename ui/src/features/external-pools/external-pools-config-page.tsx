@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, Save } from 'lucide-react'
 import { toast } from 'sonner'
 import { updateRuntimeConfig, getRouteScenarioOptions } from '@/api/credentials'
-import { defaultExternalPoolsConfig } from '@/lib/runtime-config-defaults'
+import { MAX_LOCAL_RETRY_HANDOFF_FAILURES, defaultExternalPoolsConfig } from '@/lib/runtime-config-defaults'
 import { useRuntimeConfig } from '@/hooks/use-credentials'
 import { extractErrorMessage, cn } from '@/lib/utils'
 import type { ExternalPoolsConfig } from '@/types/api'
@@ -254,8 +254,8 @@ export function ExternalPoolsConfigPage() {
                   <ToggleRow disabled={!externalEnabled || directPolicyActive} label="本地临时错误过多时使用外部账号" checked={configDraft.fallbackOnLocalTransientExhausted} onChange={(v) => setConfigDraft((p) => ({ ...p, fallbackOnLocalTransientExhausted: v }))} />
                   <ToggleRow disabled={!externalEnabled || directPolicyActive} label="连续失败提前交接" checked={configDraft.localRetryHandoffEnabled} onChange={(v) => setConfigDraft((p) => ({ ...p, localRetryHandoffEnabled: v }))} />
                   <label className="space-y-1 text-sm">本地连续失败交接阈值
-                    <Input type="number" min={1} max={10} value={configDraft.localRetryHandoffAfterFailures}
-                      onChange={(event) => setConfigDraft((p) => ({ ...p, localRetryHandoffAfterFailures: Math.max(1, Math.min(10, Number(event.target.value) || 2)) }))} />
+                    <Input type="number" min={1} max={MAX_LOCAL_RETRY_HANDOFF_FAILURES} value={configDraft.localRetryHandoffAfterFailures}
+                      onChange={(event) => setConfigDraft((p) => ({ ...p, localRetryHandoffAfterFailures: Math.max(1, Math.min(MAX_LOCAL_RETRY_HANDOFF_FAILURES, Number(event.target.value) || 2)) }))} />
                   </label>
                   <ToggleRow disabled={!externalEnabled || directPolicyActive} label="模型不支持时使用外部账号" checked={configDraft.fallbackOnUnsupportedModel} onChange={(v) => setConfigDraft((p) => ({ ...p, fallbackOnUnsupportedModel: v }))} />
                 </div>
