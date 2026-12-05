@@ -1,0 +1,27 @@
+{
+  "total": 235,
+  "accountChecksWithUpstreamOutcome": 73,
+  "pendingAfterEndpointSecurityBlock": 162,
+  "categories": {
+    "upstream_auth_rejected": 73,
+    "not_checked_service_blocked": 162
+  },
+  "note": "The endpoint-security block stopped the test service. Connection failures after index 72 do not establish invalid credentials. No attempt to relocate or relaunch the blocked executable.",
+  "date": "2026-12-04",
+  "sourceFile": "kiro-credentials-2026-09-16T12-11-07-416Z.json",
+  "sourceSha256": "4f8c943b8a669b1a81ae23d3c7d8fc688db5cd0bab69973d367b88f3334cd9b6",
+  "checkedSourceIndexRange": [
+    0,
+    72
+  ],
+  "pendingSourceIndexRange": [
+    73,
+    234
+  ],
+  "uiExistingRegression": {
+    "tests": 24,
+    "pass": 24,
+    "fail": 0,
+    "logSha256": "3a5c0e46ca0381607a082c57756bcfb2ee80d3f7100b9060f9db9fae2dbe976c"
+  }
+}

@@ -1,5 +1,7 @@
 # Roadmap
 
+2026-12-04 已本地实现：[forced 多模型目标](topics/forced-multi-model-targets.md)，全局可配置目标选择及非 Claude ID 保留；Rust 109、UI 115、构建和 mock 浏览器通过，真实 CLI/上游未验证。
+
 Last reviewed: 2026-11-28 Asia/Shanghai
 
 ## 当前追加

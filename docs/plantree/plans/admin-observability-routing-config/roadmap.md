@@ -2,6 +2,8 @@
 
 ## Done
 
+- [三分支模型目录治理与身份统一](topics/model-catalog-governance.md)：main `v0.0.286`、claude-main `claude-v1.0.23`、forced-main `forced-v0.0.298` 已发布，三线完整质量门、双架构镜像与 OCI 版本/提交均核验。三个健康 Free 账号的官方目录验证七个目标，最终 forced 候选普通/流式14次及真实 Claude CLI 成功；87出口对照与清理已记录。Haiku5.5/GLM4不在本轮Free目录，不声明实际权限。[发布记录](../../../../feature/evidence/model-identity-governance-20261204/releases.json)与[转换验收合同](topics/model-identity-validation-contract.md)。
+
 - [额度恢复展示修正](topics/credential-classification.md#额度恢复展示修正2026-12-04)：2026-12-04 main 完成有效新额度快照清除当前耗尽标识，保留原禁用与调度；Rust 管理模块 170 项、前端 110 项及生产构建通过，子代理已发布 main `v0.0.283`；完整 CI 与双架构镜像发布成功，GHCR latest 一致，未部署生产。
 
 - [库存快捷推送与推送进度](topics/inventory-quick-push.md)：2026-12-02 main、forced-main 完成默认 200、数量与参数记忆、快捷入口先加载并确认、弹窗可改数量、逐账号进度、默认串行与可选按代理并发。前端构建、107 项测试、mock 浏览器和定向 Rust 调度测试通过；完整 Cargo 验证受磁盘门槛阻塞，未提交/推送。

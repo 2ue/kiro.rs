@@ -13405,7 +13405,7 @@ impl MultiTokenManager {
                     entry.model_cooldowns.insert(
                         key,
                         CredentialModelCooldown {
-                            model: model.to_string(),
+                            model: model_state_key(model),
                             until,
                             reason: Some(reason.clone()),
                         },

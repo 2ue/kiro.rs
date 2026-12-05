@@ -410,7 +410,7 @@ export function ExternalPoolFormModal({
               <div className="space-y-3">
                 <TextAreaBox
                   label="映射规则"
-                  description="每行一条：claude-sonnet-4-5-20250929 -> claude-sonnet-4.5"
+                  description="每行一条：claude-sonnet-4-5-20250929 -> claude-sonnet-4-5"
                   value={draft.modelMappingRulesText}
                   disabled={saving}
                   action={<Button type="button" variant="ghost" size="xs" onClick={addAllMappingPresets} disabled={saving || !mappingPresets.length}>全部添加</Button>}

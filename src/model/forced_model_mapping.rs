@@ -56,6 +56,15 @@ fn default_target() -> String {
     DEFAULT_FORCED_HAIKU_TARGET.to_string()
 }
 
+fn normalize_target(model: &str) -> String {
+    let model = model.trim().to_ascii_lowercase();
+    if model.starts_with("claude-") {
+        model.replace('.', "-")
+    } else {
+        model
+    }
+}
+
 fn default_rules() -> Vec<ForcedModelRule> {
     Vec::new()
 }
@@ -380,7 +389,7 @@ impl ForcedModelMappingConfig {
             .rules
             .into_iter()
             .filter_map(|mut rule| {
-                rule.target = rule.target.trim().to_ascii_lowercase();
+                rule.target = normalize_target(&rule.target);
                 rule.families = rule
                     .families
                     .into_iter()
@@ -391,7 +400,7 @@ impl ForcedModelMappingConfig {
                 (!rule.target.is_empty() && !rule.families.is_empty()).then_some(rule)
             })
             .collect();
-        self.default_target = self.default_target.trim().to_ascii_lowercase();
+        self.default_target = normalize_target(&self.default_target);
         if self.default_target.is_empty() {
             self.default_target = default_target();
         }
@@ -422,7 +431,7 @@ impl ForcedModelMappingConfig {
             .into_iter()
             .filter_map(|(model, target)| {
                 let model = model.trim().to_ascii_lowercase().replace('.', "-");
-                let target = target.trim().to_ascii_lowercase().replace('.', "-");
+                let target = normalize_target(&target);
                 (!model.is_empty() && !target.is_empty()).then_some((model, target))
             })
             .collect();
@@ -686,6 +695,37 @@ mod tests {
         assert_eq!(config.knowledge[0].topics, vec!["opus 5.5"]);
         assert_eq!(config.knowledge[0].locale.as_deref(), Some("en"));
         assert_eq!(config.knowledge[0].fact, "fact");
+    }
+
+    #[test]
+    fn non_claude_target_ids_survive_all_config_paths_and_json_round_trips() {
+        for target in [
+            "qwen3-coder-next",
+            "claude-haiku-5-5",
+            "deepseek-3.2",
+            "minimax-m2.5",
+            "minimax-m2.1",
+            "glm-4",
+            "glm-5",
+        ] {
+            let config = ForcedModelMappingConfig {
+                default_target: format!(" {} ", target.to_ascii_uppercase()),
+                rules: vec![ForcedModelRule {
+                    families: vec!["sonnet".into()],
+                    target: target.into(),
+                }],
+                model_overrides: BTreeMap::from([("claude-opus-5.5".into(), target.into())]),
+                ..Default::default()
+            }
+            .normalized();
+            assert_eq!(config.default_target, target);
+            assert_eq!(config.rules[0].target, target);
+            assert_eq!(config.model_overrides["claude-opus-5-5"], target);
+            assert_eq!(config.targets(), vec![target.to_string()]);
+            let restored: ForcedModelMappingConfig =
+                serde_json::from_value(serde_json::to_value(&config).unwrap()).unwrap();
+            assert_eq!(restored.normalized(), config);
+        }
     }
 
     #[test]

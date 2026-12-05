@@ -2983,6 +2983,8 @@ export interface ModelPricingStatus {
 }
 
 export interface ModelCapabilityItem {
+  listed?: boolean
+  wireModelId?: string
   model: string
   displayName: string
   description?: string
@@ -3615,7 +3617,16 @@ export interface PublicPoolResponse {
 
 // ============ 订阅等级模型列表 ============
 
+export interface SubscriptionModelMetadata {
+  wireModelId?: string
+  rateMultiplier?: string
+  rateUnit?: string
+  maxInputTokens?: number
+}
+
 export interface SubscriptionModelListItem {
+  metadata?: Record<string, SubscriptionModelMetadata>
+  credentials?: { id: number; disabled: boolean }[]
   tier: string
   label: string
   /** 未设置列表时为空（不限制）。 */
@@ -3639,6 +3650,7 @@ export type ScreeningScope = 'system' | 'current_user' | 'user_history' | 'tool_
 export interface ScreeningRule {
   id: string; name: string; category: string; action: ScreeningAction; matchType: ScreeningMatch
   scopes: ScreeningScope[]; keywordGroups: string[][]; patterns: string[]; exclusions: string[]
+  requiredUserPatterns?: string[]
   routes: string[]; exemptKeyIds: string[]; ignoreQuoted: boolean; ignoreNegated: boolean
   ignoreDiscussion: boolean; windowChars: number; minChars: number; maxOutputTokens: number | null
   maxMessages: number | null; requireNoTools: boolean; requireEmptySystem: boolean

@@ -1,0 +1,1065 @@
+{
+  "backendSource": "f12bb6a855c1a915191fe2a8a3c3375d63fff02f",
+  "binarySha256": "9625abf0f227a27e4d5f690b81c464a5955f78ed52261c358ab037846ef127a2",
+  "binaryScope": "backend validation only; package version cached0.0.293 and embedded frontend5e1; official release rebuilt from final tag",
+  "manualCatalogFixtures": true,
+  "realInferenceSuccess": false,
+  "backendCases": 21,
+  "fakeSuccessfulCases": 14,
+  "realUpstream403": 7,
+  "claudeCliVersion": "2.1.280",
+  "fakeUpstreamCliPassed": true,
+  "records": [
+    {
+      "phase": "real",
+      "target": "qwen3-coder-next",
+      "stream": false,
+      "httpStatus": 502,
+      "requestId": "req_01pQVo3LFK81mYmgQzwqb7B8",
+      "responseBytes": 198,
+      "responseSha256": "b0c06311f7de51099db8f81d5f3f87f8cfc3f9fd5ab99e178424647aba156f54",
+      "usage": [
+        {
+          "id": "req_01pQVo3LFK81mYmgQzwqb7B8",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "qwen3-coder-next",
+          "externalOutboundModel": null,
+          "status": "error",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 0,
+          "totalInputTokens": 1326,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [],
+      "observedUpstreamStatus": 403
+    },
+    {
+      "phase": "real",
+      "target": "deepseek-3.2",
+      "stream": false,
+      "httpStatus": 502,
+      "requestId": "req_01WYp4So7BAU83uR3qH4rtLt",
+      "responseBytes": 198,
+      "responseSha256": "ab862e8ac96f590333a11cccd443c99ee7a303276dce8686c3525332a55ed827",
+      "usage": [
+        {
+          "id": "req_01WYp4So7BAU83uR3qH4rtLt",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "deepseek-3.2",
+          "externalOutboundModel": null,
+          "status": "error",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 0,
+          "totalInputTokens": 1326,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [],
+      "observedUpstreamStatus": 403
+    },
+    {
+      "phase": "real",
+      "target": "minimax-m2.5",
+      "stream": false,
+      "httpStatus": 502,
+      "requestId": "req_016DQy9Gd7QpH6xNAbZv87QX",
+      "responseBytes": 198,
+      "responseSha256": "f5e9fb45633a15f127e8a635c1275f4c07310af3abb3d191740b564af159655e",
+      "usage": [
+        {
+          "id": "req_016DQy9Gd7QpH6xNAbZv87QX",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "minimax-m2.5",
+          "externalOutboundModel": null,
+          "status": "error",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 0,
+          "totalInputTokens": 1326,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [],
+      "observedUpstreamStatus": 403
+    },
+    {
+      "phase": "real",
+      "target": "minimax-m2.1",
+      "stream": false,
+      "httpStatus": 502,
+      "requestId": "req_01UsHDs8C2p5WhZHcEVB7ZH5",
+      "responseBytes": 198,
+      "responseSha256": "942d70cf2030285b8d493fd4fdf2f495d23aee18b344ef0a9f0381fccd101fdb",
+      "usage": [
+        {
+          "id": "req_01UsHDs8C2p5WhZHcEVB7ZH5",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "minimax-m2.1",
+          "externalOutboundModel": null,
+          "status": "error",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 0,
+          "totalInputTokens": 1326,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [],
+      "observedUpstreamStatus": 403
+    },
+    {
+      "phase": "real",
+      "target": "glm-5",
+      "stream": false,
+      "httpStatus": 502,
+      "requestId": "req_01oiKJa8MbNbVjVYJZAoUe8k",
+      "responseBytes": 198,
+      "responseSha256": "25f5e7ef7be2f8adb969e805a4966529387e9158a74a580753f050096ed710c9",
+      "usage": [
+        {
+          "id": "req_01oiKJa8MbNbVjVYJZAoUe8k",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "glm-5",
+          "externalOutboundModel": null,
+          "status": "error",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 0,
+          "totalInputTokens": 1326,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [],
+      "observedUpstreamStatus": 403
+    },
+    {
+      "phase": "real",
+      "target": "claude-haiku-5-5",
+      "stream": false,
+      "httpStatus": 502,
+      "requestId": "req_017BfDy8cc12pc4duauM3Luc",
+      "responseBytes": 198,
+      "responseSha256": "a8aa077e1bfe20bc5953390301a148a23ffbf4f975030eb183b142814fed8a35",
+      "usage": [
+        {
+          "id": "req_017BfDy8cc12pc4duauM3Luc",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "claude-haiku-5-5",
+          "externalOutboundModel": null,
+          "status": "error",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 0,
+          "totalInputTokens": 1326,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [],
+      "observedUpstreamStatus": 403
+    },
+    {
+      "phase": "real",
+      "target": "glm-4",
+      "stream": false,
+      "httpStatus": 502,
+      "requestId": "req_01a1L4HiPLuacqud2gL8mLkw",
+      "responseBytes": 198,
+      "responseSha256": "9b0e2927e5df9f489b9857704b5ce96a5febe20be814c7871a079dd9a14c86a6",
+      "usage": [
+        {
+          "id": "req_01a1L4HiPLuacqud2gL8mLkw",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "glm-4",
+          "externalOutboundModel": null,
+          "status": "error",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 0,
+          "totalInputTokens": 1326,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [],
+      "observedUpstreamStatus": 403
+    },
+    {
+      "phase": "fake",
+      "target": "qwen3-coder-next",
+      "stream": false,
+      "httpStatus": 200,
+      "requestId": "req_01HUyJhAo5af714b8UnaG4g2",
+      "responseBytes": 463,
+      "responseSha256": "b7e9876ab59738a54c49926ce86aaee73345df1ac3db318e70b3478bcd3ed71a",
+      "usage": [
+        {
+          "id": "req_01HUyJhAo5af714b8UnaG4g2",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "qwen3-coder-next",
+          "externalOutboundModel": null,
+          "status": "success",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 8,
+          "totalInputTokens": 24,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [
+        {
+          "modelId": "qwen3-coder-next",
+          "historyModelIds": [
+            "qwen3-coder-next",
+            "qwen3-coder-next"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": "fake",
+      "target": "qwen3-coder-next",
+      "stream": true,
+      "httpStatus": 200,
+      "requestId": "req_01ieGteHkJyi7AcMdE77WKEv",
+      "responseBytes": 1036,
+      "responseSha256": "8ab44597097dc15023efd0c61ec1f7e82a78cae7ac934d3dbc11af5ff4a555e5",
+      "usage": [
+        {
+          "id": "req_01ieGteHkJyi7AcMdE77WKEv",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "qwen3-coder-next",
+          "externalOutboundModel": null,
+          "status": "success",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 8,
+          "totalInputTokens": 24,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [
+        {
+          "modelId": "qwen3-coder-next",
+          "historyModelIds": [
+            "qwen3-coder-next",
+            "qwen3-coder-next"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": "fake",
+      "target": "deepseek-3.2",
+      "stream": false,
+      "httpStatus": 200,
+      "requestId": "req_01KSWNqMgmaS3dqE3BTmwDzy",
+      "responseBytes": 383,
+      "responseSha256": "5c3ae8ca1c568287e5c857cf79fc6ea711c572c59861a5ea6b50deece844c059",
+      "usage": [
+        {
+          "id": "req_01KSWNqMgmaS3dqE3BTmwDzy",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "deepseek-3.2",
+          "externalOutboundModel": null,
+          "status": "success",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 8,
+          "totalInputTokens": 24,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [
+        {
+          "modelId": "deepseek-3.2",
+          "historyModelIds": [
+            "deepseek-3.2",
+            "deepseek-3.2"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": "fake",
+      "target": "deepseek-3.2",
+      "stream": true,
+      "httpStatus": 200,
+      "requestId": "req_01cZGn2fX8tbXHymZFBXxrTc",
+      "responseBytes": 1037,
+      "responseSha256": "5d35ba4c59af9942611ff681aa6b6627d8e96850f1cc719911d78699f487464d",
+      "usage": [
+        {
+          "id": "req_01cZGn2fX8tbXHymZFBXxrTc",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "deepseek-3.2",
+          "externalOutboundModel": null,
+          "status": "success",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 8,
+          "totalInputTokens": 24,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [
+        {
+          "modelId": "deepseek-3.2",
+          "historyModelIds": [
+            "deepseek-3.2",
+            "deepseek-3.2"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": "fake",
+      "target": "minimax-m2.5",
+      "stream": false,
+      "httpStatus": 200,
+      "requestId": "req_01pcoAHH7hPV9aqSWo6nKHsX",
+      "responseBytes": 384,
+      "responseSha256": "6abf2dd26317e486ed3c713ccb375be4a7c9643807496d58083cd4675f5ab469",
+      "usage": [
+        {
+          "id": "req_01pcoAHH7hPV9aqSWo6nKHsX",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "minimax-m2.5",
+          "externalOutboundModel": null,
+          "status": "success",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 8,
+          "totalInputTokens": 24,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [
+        {
+          "modelId": "minimax-m2.5",
+          "historyModelIds": [
+            "minimax-m2.5",
+            "minimax-m2.5"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": "fake",
+      "target": "minimax-m2.5",
+      "stream": true,
+      "httpStatus": 200,
+      "requestId": "req_01AoAkkAkucBar2KfQwtE7C3",
+      "responseBytes": 1037,
+      "responseSha256": "3c662f5b2f8a585d7932c6dbdc64f2e07fa4a0596f0da6623b55a967e19e29ef",
+      "usage": [
+        {
+          "id": "req_01AoAkkAkucBar2KfQwtE7C3",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "minimax-m2.5",
+          "externalOutboundModel": null,
+          "status": "success",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 8,
+          "totalInputTokens": 24,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [
+        {
+          "modelId": "minimax-m2.5",
+          "historyModelIds": [
+            "minimax-m2.5",
+            "minimax-m2.5"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": "fake",
+      "target": "minimax-m2.1",
+      "stream": false,
+      "httpStatus": 200,
+      "requestId": "req_01RKvif5pvWgZnsQUuReSagp",
+      "responseBytes": 383,
+      "responseSha256": "6d05ba97dd9c002fd43403983a166d2bde7004c951e053c31249afa9f4b53c7b",
+      "usage": [
+        {
+          "id": "req_01RKvif5pvWgZnsQUuReSagp",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "minimax-m2.1",
+          "externalOutboundModel": null,
+          "status": "success",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 8,
+          "totalInputTokens": 24,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [
+        {
+          "modelId": "minimax-m2.1",
+          "historyModelIds": [
+            "minimax-m2.1",
+            "minimax-m2.1"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": "fake",
+      "target": "minimax-m2.1",
+      "stream": true,
+      "httpStatus": 200,
+      "requestId": "req_01DobUu193FceXBRg1ReU9Sg",
+      "responseBytes": 1036,
+      "responseSha256": "178636d5d210dd4a98ea6e02ef7f29e750dbadc76fcd4fe19afff7d6a4d784bf",
+      "usage": [
+        {
+          "id": "req_01DobUu193FceXBRg1ReU9Sg",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "minimax-m2.1",
+          "externalOutboundModel": null,
+          "status": "success",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 8,
+          "totalInputTokens": 24,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [
+        {
+          "modelId": "minimax-m2.1",
+          "historyModelIds": [
+            "minimax-m2.1",
+            "minimax-m2.1"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": "fake",
+      "target": "glm-5",
+      "stream": false,
+      "httpStatus": 200,
+      "requestId": "req_01d5ENnnXssfMKzdPfXZymJK",
+      "responseBytes": 383,
+      "responseSha256": "d311878a868d8b965b1203ddd7833d31fad580bad09300081bec59efea01a872",
+      "usage": [
+        {
+          "id": "req_01d5ENnnXssfMKzdPfXZymJK",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "glm-5",
+          "externalOutboundModel": null,
+          "status": "success",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 8,
+          "totalInputTokens": 24,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [
+        {
+          "modelId": "glm-5",
+          "historyModelIds": [
+            "glm-5",
+            "glm-5"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": "fake",
+      "target": "glm-5",
+      "stream": true,
+      "httpStatus": 200,
+      "requestId": "req_014XH2zmsW68DD23T6wdjEtL",
+      "responseBytes": 1036,
+      "responseSha256": "9762faee140dbc022bed097f23605fe076ab7ea874eaee45c9bbb268284c8f96",
+      "usage": [
+        {
+          "id": "req_014XH2zmsW68DD23T6wdjEtL",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "glm-5",
+          "externalOutboundModel": null,
+          "status": "success",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 8,
+          "totalInputTokens": 24,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [
+        {
+          "modelId": "glm-5",
+          "historyModelIds": [
+            "glm-5",
+            "glm-5"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": "fake",
+      "target": "claude-haiku-5-5",
+      "stream": false,
+      "httpStatus": 200,
+      "requestId": "req_01xmHEjopu6n4LBW5xqyVGYq",
+      "responseBytes": 381,
+      "responseSha256": "0644efd0046b433146ac4bdc9c68fe9add797363bea7828dd4eecfea116df93f",
+      "usage": [
+        {
+          "id": "req_01xmHEjopu6n4LBW5xqyVGYq",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "claude-haiku-5-5",
+          "externalOutboundModel": null,
+          "status": "success",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 8,
+          "totalInputTokens": 24,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [
+        {
+          "modelId": "claude-haiku-5.5",
+          "historyModelIds": [
+            "claude-haiku-5.5",
+            "claude-haiku-5.5"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": "fake",
+      "target": "claude-haiku-5-5",
+      "stream": true,
+      "httpStatus": 200,
+      "requestId": "req_01hKAsRRCSJb2YQDe96WT3ft",
+      "responseBytes": 1036,
+      "responseSha256": "9617e451e89914888de66a24dd7b18e8f05fb38340bf7f5bdd960d64f8778512",
+      "usage": [
+        {
+          "id": "req_01hKAsRRCSJb2YQDe96WT3ft",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "claude-haiku-5-5",
+          "externalOutboundModel": null,
+          "status": "success",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 8,
+          "totalInputTokens": 24,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [
+        {
+          "modelId": "claude-haiku-5.5",
+          "historyModelIds": [
+            "claude-haiku-5.5",
+            "claude-haiku-5.5"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": "fake",
+      "target": "glm-4",
+      "stream": false,
+      "httpStatus": 200,
+      "requestId": "req_01x1YBw2WB1VByNUXd2GCKMz",
+      "responseBytes": 383,
+      "responseSha256": "b43cb62d17b498c245fcafb672d83e987a99ba7e2356bb58159e88cae309dcdf",
+      "usage": [
+        {
+          "id": "req_01x1YBw2WB1VByNUXd2GCKMz",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "glm-4",
+          "externalOutboundModel": null,
+          "status": "success",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 8,
+          "totalInputTokens": 24,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [
+        {
+          "modelId": "glm-4",
+          "historyModelIds": [
+            "glm-4",
+            "glm-4"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": "fake",
+      "target": "glm-4",
+      "stream": true,
+      "httpStatus": 200,
+      "requestId": "req_0131iDyiFd13ar4TURNheYNg",
+      "responseBytes": 1037,
+      "responseSha256": "0151f3f72854b351950a7026c840004d92798214e6be248c4880ce784e4ccad9",
+      "usage": [
+        {
+          "id": "req_0131iDyiFd13ar4TURNheYNg",
+          "model": "claude-sonnet-4-5",
+          "upstreamModel": "glm-4",
+          "externalOutboundModel": null,
+          "status": "success",
+          "routeKind": "local_credential",
+          "localAttempted": true,
+          "outputTokens": 8,
+          "totalInputTokens": 24,
+          "errorMetadata": {
+            "thinkingPolicy": {
+              "budgetTokens": null,
+              "computationSource": "official_or_compatibility_default",
+              "defaults": {
+                "budgetTokens": "official",
+                "computation": "official",
+                "display": "official"
+              },
+              "display": null,
+              "displaySource": "official_default",
+              "overrides": {
+                "display": "follow_user",
+                "mode": "follow_user"
+              },
+              "ruleId": null,
+              "thinkingPresent": false,
+              "type": null
+            }
+          }
+        }
+      ],
+      "wire": [
+        {
+          "modelId": "glm-4",
+          "historyModelIds": [
+            "glm-4",
+            "glm-4"
+          ]
+        }
+      ]
+    },
+    {
+      "phase": "fake-cli",
+      "target": "qwen3-coder-next",
+      "exitCode": 0,
+      "success": true,
+      "stdoutBytes": 3997,
+      "stdoutSha256": "34921d5febd0d9827358406e942573a52401d985f5e72bd79a5a048992b91192",
+      "durationMs": 1146
+    }
+  ],
+  "cleanup": {
+    "880086": 200,
+    "880087": 200,
+    "880088": 200,
+    "880089": 200,
+    "880090": 200,
+    "880091": 200,
+    "880092": 200,
+    "880093": 200,
+    "880094": 200,
+    "880095": 200,
+    "880096": 200,
+    "880097": 200,
+    "880098": 200,
+    "880099": 200,
+    "880100": 200,
+    "restoredInstancePid": 17101,
+    "remainingAccounts": 0
+  },
+  "newAccountValidation": "User supplied two fresh account sources after this completed; continue real tests before forced release"
+}

@@ -2929,10 +2929,20 @@ mod tests {
 
 // ============ 订阅等级模型列表 ============
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionModelCredential {
+    pub id: u64,
+    pub disabled: bool,
+}
+
 /// 一个订阅等级的模型列表与账号统计。
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionModelListItem {
+    pub metadata:
+        std::collections::BTreeMap<String, crate::model::config::SubscriptionModelMetadata>,
+    pub credentials: Vec<SubscriptionModelCredential>,
     pub tier: String,
     pub label: String,
     /// 未设置列表时为空。
@@ -2957,6 +2967,9 @@ pub struct SubscriptionModelListsResponse {
 #[serde(rename_all = "camelCase")]
 pub struct SetSubscriptionModelListRequest {
     pub models: Vec<String>,
+    #[serde(default)]
+    pub metadata:
+        std::collections::BTreeMap<String, crate::model::config::SubscriptionModelMetadata>,
 }
 
 /// 从该等级的一个账号重新获取模型列表；不指定账号时自动选一个可用账号。

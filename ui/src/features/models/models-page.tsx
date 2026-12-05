@@ -1,3 +1,6 @@
+import { officialCreditRateLabel } from '@/lib/official-model-rates'
+import officialCatalog from '@/data/kiro-official-models.json'
+import { canonicalModelId, modelQuerySpellings } from '@/lib/model-identity'
 import { useEffect, useMemo, useState } from 'react'
 import {
   Pencil,
@@ -46,6 +49,7 @@ import {
   useDeleteManualModel,
   useDeleteManualModelPrice,
   useModelCapabilities,
+  useSetModelListed,
   useModelPricing,
   useSyncModelCapabilities,
   useSyncModelPricing,
@@ -89,27 +93,7 @@ function sourceTone(source?: string): 'neutral' | 'primary' | 'secondary' | 'suc
   return 'neutral'
 }
 
-function addModelKeyAliases(model: string, target: Set<string>) {
-  const normalized = model.trim().toLowerCase()
-  if (!normalized) return
-  target.add(normalized)
-  for (const value of Array.from(target)) {
-    const dotVersion = value.match(/^(claude-(?:opus|sonnet|haiku|fable|mythos)-\d+)-(\d+)(-.+)?$/)
-    if (dotVersion) {
-      target.add(`${dotVersion[1]}.${dotVersion[2]}${dotVersion[3] ?? ''}`)
-    }
-    const dashVersion = value.match(/^(claude-(?:opus|sonnet|haiku|fable|mythos)-\d+)\.(\d+)(-.+)?$/)
-    if (dashVersion) {
-      target.add(`${dashVersion[1]}-${dashVersion[2]}${dashVersion[3] ?? ''}`)
-    }
-  }
-}
-
-function modelKeyAliases(model: string): string[] {
-  const aliases = new Set<string>()
-  addModelKeyAliases(model, aliases)
-  return Array.from(aliases)
-}
+function modelKeyAliases(model: string): string[] { return modelQuerySpellings(model) }
 
 function pricingIndex(items: ModelPriceItem[]): Map<string, ModelPriceItem> {
   const map = new Map<string, ModelPriceItem>(items.map((item) => [item.model.trim().toLowerCase(), item]))
@@ -421,6 +405,7 @@ function SyncCapabilitiesDialog({ open, onClose }: { open: boolean; onClose: () 
 // ─── ModelsPage ───────────────────────────────────────────────────────────────
 
 export function ModelsPage() {
+  const listed = useSetModelListed()
   const capabilities = useModelCapabilities()
   const pricing = useModelPricing()
   const syncCap = useSyncModelCapabilities()
@@ -436,14 +421,24 @@ export function ModelsPage() {
   const [priceDialogModel, setPriceDialogModel] = useState<string | null>(null)
 
   const [priceSearch, setPriceSearch] = useState('')
+  const [priceView, setPriceView] = useState<'official' | 'all'>('official')
   const [priceLimit, setPriceLimit] = useState(100)
 
   const models = capabilities.data?.models ?? []
   const priceIndex = useMemo(() => pricingIndex(pricing.data?.models ?? []), [pricing.data?.models])
   const filteredPrices = useMemo(() => {
     const query = priceSearch.trim().toLowerCase()
-    return (pricing.data?.models ?? []).filter((item) => item.model.toLowerCase().includes(query))
-  }, [pricing.data?.models, priceSearch])
+    const rows: { model: string; pricing?: ModelPricing; source?: string; creditRate?: string; context?: string; officialName?: string }[] = priceView === 'official'
+      ? officialCatalog.models.map((item) => ({
+        model: item.model ? canonicalModelId(item.model) : item.name,
+        officialName: item.name,
+        pricing: item.model ? findPricing(priceIndex, item.model)?.pricing : undefined,
+        source: item.model ? findPricing(priceIndex, item.model)?.source : undefined,
+        creditRate: officialCreditRateLabel(item.creditRate, 'creditRateBands' in item ? item.creditRateBands : undefined), context: item.context,
+      }))
+      : pricing.data?.models ?? []
+    return rows.filter((item) => `${item.model} ${item.officialName || ''}`.toLowerCase().includes(query))
+  }, [pricing.data?.models, priceSearch, priceView, priceIndex])
 
   const handleDelete = async (item: ModelCapabilityItem) => {
     const ok = await confirm({
@@ -581,6 +576,9 @@ export function ModelsPage() {
         noPadding
       >
         <div className="space-y-2 border-b p-4">
+          <div className="flex gap-2"><Button size="xs" variant={priceView === 'official' ? 'default' : 'outline'} onClick={() => { setPriceView('official'); setPriceLimit(100) }}>Kiro 官方支持</Button><Button size="xs" variant={priceView === 'all' ? 'default' : 'outline'} onClick={() => { setPriceView('all'); setPriceLimit(100) }}>完整价格库</Button></div>
+          {priceView === 'official' && <p className="text-xs text-muted-foreground">官方目录快照：{officialCatalog.fetchedOn} · <a href={officialCatalog.sourceUrl} target="_blank" rel="noreferrer" className="underline">来源</a>。积分倍率与美元 Token 单价独立；缺少单价显示未定价。{officialCatalog.creditRateNotice}</p>}
+          {priceView === 'official' && pricing.error && <p role="status" className="text-xs text-amber-600">价格加载失败：{extractErrorMessage(pricing.error)}。官方目录仍可查看，单价以最近成功数据为准。</p>}
           <div className="relative">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
             <Input
@@ -593,11 +591,11 @@ export function ModelsPage() {
           </div>
           {pricing.data?.sourceUrl && <p className="break-all text-xs text-muted-foreground">来源：{pricing.data.sourceUrl}</p>}
         </div>
-        {pricing.isLoading ? (
+        {priceView === 'all' && pricing.isLoading ? (
           <LoadingState text="加载价格目录..." className="py-8" />
-        ) : pricing.error ? (
+        ) : priceView === 'all' && pricing.error ? (
           <ErrorState message={extractErrorMessage(pricing.error)} />
-        ) : !pricing.data?.models.length ? (
+        ) : priceView === 'all' && !pricing.data?.models.length ? (
           <EmptyState title="暂无价格数据" description="点击「同步价格」获取模型价格目录" />
         ) : !filteredPrices.length ? (
           <EmptyState title="没有匹配的价格" description="尝试其它型号或供应商前缀" />
@@ -608,6 +606,7 @@ export function ModelsPage() {
                 <TableRow>
                   <TableHead>模型 ID</TableHead>
                   <TableHead>来源</TableHead>
+                  {priceView === 'official' && <><TableHead className="text-right">官方积分倍率</TableHead><TableHead className="text-right">窗口</TableHead></>}
                   <TableHead className="text-right">输入价格/M</TableHead>
                   <TableHead className="text-right">输出价格/M</TableHead>
                   <TableHead className="text-right">缓存写入 5 分钟/M</TableHead>
@@ -620,16 +619,17 @@ export function ModelsPage() {
                 {filteredPrices.slice(0, priceLimit).map((item) => (
                   <TableRow key={item.model}>
                     <TableCell className="font-mono text-xs max-w-[260px]">
-                      <div className="truncate" title={item.model}>{item.model}</div>
+                      <div className="truncate" title={item.model}>{item.officialName && !officialCatalog.models.some((model) => model.model === item.model) ? item.officialName : canonicalModelId(item.model)}</div>
                     </TableCell>
                     <TableCell>
-                      <Badge tone={sourceTone(item.source)}>{sourceLabel(item.source)}</Badge>
+                      <Badge tone={item.pricing ? sourceTone(item.source) : 'warning'}>{item.pricing ? sourceLabel(item.source) : '未定价'}</Badge>
                     </TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.inputCostPerToken)}</TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.outputCostPerToken)}</TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.cacheCreationInputTokenCost)}</TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.cacheCreation1hInputTokenCost)}</TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.cacheReadInputTokenCost)}</TableCell>
+                    {priceView === 'official' && <><TableCell className="text-right font-mono text-xs tabular-nums">{item.creditRate}</TableCell><TableCell className="text-right font-mono text-xs tabular-nums">{item.context}</TableCell></>}
+                    <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing?.inputCostPerToken)}</TableCell>
+                    <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing?.outputCostPerToken)}</TableCell>
+                    <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing?.cacheCreationInputTokenCost)}</TableCell>
+                    <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing?.cacheCreation1hInputTokenCost)}</TableCell>
+                    <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing?.cacheReadInputTokenCost)}</TableCell>
                     <TableCell>
                       <div className="flex items-center justify-end gap-1">
                         <Button variant="ghost" size="xs" title="编辑价格" onClick={() => setPriceDialogModel(item.model)}>
@@ -642,7 +642,7 @@ export function ModelsPage() {
                             className="text-destructive hover:text-destructive"
                             title="删除手动价格"
                             disabled={deletePrice.isPending}
-                            onClick={() => void handleDeletePrice(item)}
+                            onClick={() => { if (item.pricing) void handleDeletePrice({ ...item, pricing: item.pricing }) }}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </Button>
@@ -665,7 +665,7 @@ export function ModelsPage() {
 
       <SectionCard
         title="模型清单"
-        description="系统同步的模型不可删除，手动添加的可编辑或删除；价格列会按模型名兼容匹配当前价格目录"
+        description="对外列出仅控制 /v1/models 可发现性，不改变调用权限或计价；手动模型可编辑或删除"
         noPadding
       >
         {capabilities.isLoading ? (
@@ -688,6 +688,7 @@ export function ModelsPage() {
               <TableHeader>
                 <TableRow>
                   <TableHead>模型 ID</TableHead>
+                  <TableHead>对外列出</TableHead>
                   <TableHead>显示名称</TableHead>
                   <TableHead className="text-right">最大输入</TableHead>
                   <TableHead className="text-right">最大输出</TableHead>
@@ -710,8 +711,9 @@ export function ModelsPage() {
                   return (
                     <TableRow key={item.model}>
                       <TableCell className="font-mono text-xs max-w-[180px]">
-                        <div className="truncate" title={item.model}>{item.model}</div>
+                        <div className="truncate" title={item.model}>{canonicalModelId(item.model)}</div>
                       </TableCell>
+                      <TableCell><Switch checked={item.listed !== false} disabled={listed.isPending} aria-label={`列出 ${item.model}`} onCheckedChange={(value) => listed.mutate({ model: item.model, listed: value }, { onError: (error) => toast.error(extractErrorMessage(error)) })} /></TableCell>
                       <TableCell className="text-sm text-muted-foreground max-w-[140px]">
                         <div className="truncate">{item.displayName || '—'}</div>
                       </TableCell>

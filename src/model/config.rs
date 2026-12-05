@@ -4302,8 +4302,8 @@ pub struct ModelMappingRule {
 
 impl ModelMappingRule {
     pub fn normalized(mut self) -> Option<Self> {
-        self.source = self.source.trim().to_ascii_lowercase();
-        self.target = self.target.trim().to_ascii_lowercase();
+        self.source = crate::model::model_identity::canonical_model_id(&self.source);
+        self.target = crate::model::model_identity::canonical_model_id(&self.target);
         self.note = self
             .note
             .and_then(|value| (!value.trim().is_empty()).then(|| value.trim().to_string()));
@@ -7388,11 +7388,45 @@ fn normalize_request_api_keys(keys: impl IntoIterator<Item = impl AsRef<str>>) -
 /// 订阅等级 → 允许模型列表。
 pub type SubscriptionModelLists = BTreeMap<String, SubscriptionModelList>;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionModelMetadata {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wire_model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_multiplier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_unit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_input_tokens: Option<i32>,
+}
+
+impl SubscriptionModelMetadata {
+    pub fn from_kiro(model: &crate::kiro::model::available_models::KiroAvailableModel) -> Self {
+        Self {
+            wire_model_id: Some(model.model_id.trim().to_string()),
+            rate_multiplier: model
+                .rate_multiplier
+                .filter(|rate| rate.is_finite() && *rate >= 0.0)
+                .map(|rate| rate.to_string()),
+            rate_unit: model.rate_unit.clone(),
+            max_input_tokens: model
+                .token_limits
+                .as_ref()
+                .and_then(|limits| limits.max_input_tokens)
+                .filter(|tokens| *tokens > 0),
+        }
+    }
+}
+
 /// 一个订阅等级允许的模型列表。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionModelList {
+    #[serde(deserialize_with = "deserialize_model_ids")]
     pub models: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub metadata: BTreeMap<String, SubscriptionModelMetadata>,
     /// `auto`：从该等级的账号自动获取；`manual`：在管理页手动设置或手动同步。
     #[serde(default)]
     pub source: String,
@@ -7401,6 +7435,16 @@ pub struct SubscriptionModelList {
     /// 自动获取时用的账号。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_credential_id: Option<u64>,
+}
+
+fn deserialize_model_ids<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let models = Vec::<String>::deserialize(deserializer)?;
+    Ok(crate::model::model_support::normalize_supported_models(
+        models,
+    ))
 }
 
 impl Default for Config {

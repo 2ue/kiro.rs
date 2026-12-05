@@ -7477,9 +7477,14 @@ fn usage_record_matches_query(record: &UsageRecord, query: &UsageRecordQuery) ->
         }
     }
     if let Some(model) = query.model.as_deref() {
-        if record.model != model
-            && record.upstream_model.as_deref() != Some(model)
-            && record.external_outbound_model.as_deref() != Some(model)
+        if ![
+            Some(record.model.as_str()),
+            record.upstream_model.as_deref(),
+            record.external_outbound_model.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|value| crate::model::model_identity::exact_model_identity_matches(value, model))
         {
             return false;
         }
@@ -7622,7 +7627,7 @@ fn scheduler_health_key(credential_id: u64) -> String {
 
 fn scheduler_model_hash(model: &str) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(model.trim().to_ascii_lowercase().as_bytes());
+    hasher.update(crate::model::model_identity::canonical_model_id(model).as_bytes());
     format!("{:x}", hasher.finalize())
 }
 
@@ -8201,6 +8206,35 @@ mod tests {
                 .values()
                 .all(|state| state.in_flight_leases.is_empty())
         );
+    }
+
+    #[test]
+    fn model_identity_redis_query_matcher_retains_exact_historical_aliases() {
+        let mut record = usage_record(
+            "model-identity",
+            UsageRecordStatus::Success,
+            UsageSource::UpstreamMetadata,
+            0,
+            0.0,
+            1,
+        );
+        record.model = "claude-opus-4.5".to_string();
+        for model in ["claude-opus-4-5", "claude-opus-4.5"] {
+            assert!(usage_record_matches_query(
+                &record,
+                &UsageRecordQuery {
+                    model: Some(model.to_string()),
+                    ..Default::default()
+                }
+            ));
+        }
+        assert!(!usage_record_matches_query(
+            &record,
+            &UsageRecordQuery {
+                model: Some("claude-opus-4-6".to_string()),
+                ..Default::default()
+            }
+        ));
     }
 
     fn test_config() -> Option<Config> {

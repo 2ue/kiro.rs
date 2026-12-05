@@ -1187,7 +1187,7 @@ mod tests {
             creds.supported_models,
             vec![
                 "claude-sonnet-4".to_string(),
-                "claude-haiku-4.5".to_string()
+                "claude-haiku-4-5".to_string()
             ]
         );
         assert!(creds.supports_model(&[Some("Claude-Sonnet-4")]));

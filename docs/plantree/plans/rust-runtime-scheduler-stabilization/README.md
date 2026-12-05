@@ -19,6 +19,7 @@ Authority:
 1. [Roadmap](roadmap.md)
 2. [Implementation status](implementation-status.md)
 3. Topics:
+   - [forced 多模型目标](topics/forced-multi-model-targets.md)
    - [独立于账号库存的价格目录](topics/account-independent-pricing.md)
    - [同账号模型目录对比诊断](topics/model-access-diagnostics.md)
    - [请求筛查转移、审计与统一思考策略](topics/screening-routing-and-thinking-policy.md)

@@ -1,5 +1,7 @@
 [build]
-target-dir = "/tmp/kiro-rs-rust-analyzer-target"
+# Keep build artifacts on the checkout filesystem. /tmp can be a small tmpfs
+# shared with container-runtime exec files and operational monitoring.
+target-dir = "target"
 
 [target.aarch64-apple-darwin]
 linker = "/usr/bin/cc"

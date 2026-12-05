@@ -1,0 +1,88 @@
+{
+  "date": "2026-12-05",
+  "base": "e2a6f898",
+  "branch": "feat/model-identity-governance",
+  "rustDirectedRuns": [
+    6,
+    51,
+    16,
+    6,
+    8,
+    12,
+    1
+  ],
+  "rustDirectedFailures": 0,
+  "storageRun": {
+    "identityTests": 8,
+    "capabilityTests": 51,
+    "failed": 0,
+    "postgres": "real, UUID-isolated schema, cleaned",
+    "redis": "real PostgreSQL and Redis required by exact candidate and release full CI; all passed"
+  },
+  "frontend": {
+    "tests": 116,
+    "failed": 0,
+    "productionBuild": "passed final62e4fe3f",
+    "mockBrowser": {
+      "officialRowsWithoutPrices": 29,
+      "manualCredentialPayload": {
+        "credentialId": 12
+      },
+      "listedPayload": {
+        "listed": false
+      },
+      "tsvSaveModels": [
+        "claude-opus-4-5",
+        "minimax-m2.5",
+        "claude-sonnet-4-5"
+      ],
+      "tsvMetadata": "preserved rate and context; dots retained for MiniMax",
+      "viewport": "browser minimum actual width 500; no document overflow; 390 not proven"
+    },
+    "mockBrowserFollowup": {
+      "desktop": "catalog-ui-price-failure-browser.json",
+      "mobile": "catalog-ui-price-failure-mobile-browser.json",
+      "actualWidths": [
+        1440,
+        390
+      ],
+      "officialRows": 29,
+      "priceApi503": "official snapshot remains visible with error notice",
+      "manualRate": "9.9x preserved",
+      "bareModelRate": "0.25x fallback",
+      "segmentedRate": "Haiku 5.5 two bands shown",
+      "pageErrors": 0
+    }
+  },
+  "realUpstream": "passed fresh Free account run: 7 targets x normal/stream =14 successful200; real Claude CLI via Qwen success. Old root235 failures remain historical.",
+  "release": "main v0.0.286, claude-v1.0.23 and forced-v0.0.298 published; full CI, two architecture manifests and OCI labels verified; see releases.json",
+  "remaining": [],
+  "branches": {
+    "main": "93a890b4 / v0.0.286",
+    "forced": "347273db / forced-v0.0.298; exact final integrated code89166990 full CI passed; immutable backendf12 real14+CLI passed",
+    "claude": "c2e3a9b8 / claude-v1.0.23; independent port; exact full and release CI passed"
+  },
+  "wireAndCooldownFollowup": {
+    "identity": 9,
+    "modelCooldown": 1,
+    "degrade": 44,
+    "ignored": 1,
+    "failures": 0
+  },
+  "officialCreditBands": "Haiku 5.5 / GPT / Grok official footnotes included; UI helper6 passed and build passed",
+  "testInstance": "sequentially reused19023; original runtime restored key-for-key; original catalog identities restored, then normal background sync updated timestamps; owned6 fresh accounts removed, other77 states restored",
+  "freeScreeningEvidence": "full-free-screening-20261205.json",
+  "artifactInventory": {
+    "result": "pass",
+    "targets": 0,
+    "reservations": 0,
+    "targetProcesses": 0,
+    "blockers": 0,
+    "processInspection": "complete",
+    "docker": "timed out; manual-only information"
+  },
+  "freshRealEvidence": "fresh-real-validation-20261205.json",
+  "forcedProtocolEvidence": "forced-runtime-validation-20261205.json",
+  "releaseEvidence": "releases.json",
+  "permissionBoundary": "Haiku5.5 and GLM4 not listed in this Free pool; no claim of real call permission"
+}

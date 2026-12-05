@@ -2984,6 +2984,13 @@ impl UsageRecorder {
             return UsageRecordOutcome::RejectedShuttingDown;
         }
         let mut record = normalize_error_diagnostics(record);
+        record.model = crate::model::model_identity::canonical_model_id(&record.model);
+        record.upstream_model = record
+            .upstream_model
+            .map(|model| crate::model::model_identity::canonical_model_id(&model));
+        record.external_outbound_model = record
+            .external_outbound_model
+            .map(|model| crate::model::model_identity::canonical_model_id(&model));
         record.settle_key_credits();
         crate::diagnostics::capture::record("request_summary", Some(&record.id), || {
             serde_json::to_value(&record).unwrap_or(Value::Null)
@@ -4697,9 +4704,14 @@ fn record_matches(record: &UsageRecord, query: &UsageRecordQuery) -> bool {
         }
     }
     if let Some(model) = &query.model {
-        if &record.model != model
-            && record.upstream_model.as_ref() != Some(model)
-            && record.external_outbound_model.as_ref() != Some(model)
+        if ![
+            Some(record.model.as_str()),
+            record.upstream_model.as_deref(),
+            record.external_outbound_model.as_deref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|value| crate::model::model_identity::exact_model_identity_matches(value, model))
         {
             return false;
         }

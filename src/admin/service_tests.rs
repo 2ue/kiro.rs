@@ -694,7 +694,7 @@ fn external_pool_supported_models_preserve_upstream_identifiers() {
         ]),
         vec![
             "claude-sonnet-4-5-20250929",
-            "claude-haiku-4.5",
+            "claude-haiku-4-5",
             "claude-opus-4-6-thinking",
             "claude-fable-5-1",
             "claude-3-5-sonnet-20241022",

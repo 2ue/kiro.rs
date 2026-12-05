@@ -39,6 +39,9 @@ pub struct ScreeningRule {
     pub scopes: Vec<ScreeningScope>,
     pub keyword_groups: Vec<Vec<String>>,
     pub patterns: Vec<String>,
+    /// Optional extra AND condition: at least one active user turn must match.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub required_user_patterns: Vec<String>,
     pub exclusions: Vec<String>,
     pub routes: Vec<String>,
     pub exempt_key_ids: Vec<String>,
@@ -65,6 +68,7 @@ impl Default for ScreeningRule {
             scopes: vec![ScreeningScope::System, ScreeningScope::CurrentUser],
             keyword_groups: vec![],
             patterns: vec![],
+            required_user_patterns: vec![],
             exclusions: vec![],
             routes: vec![],
             exempt_key_ids: vec![],
@@ -220,8 +224,23 @@ impl RequestScreeningConfig {
             return Err("请求筛查最多64条规则".into());
         }
         let mut ids = std::collections::HashSet::new();
-        if self.rules.iter().map(|r| r.patterns.len()).sum::<usize>() > 64 {
+        if self
+            .rules
+            .iter()
+            .map(|rule| rule.patterns.len())
+            .sum::<usize>()
+            > 64
+        {
             return Err("最多64条正则表达式".into());
+        }
+        if self
+            .rules
+            .iter()
+            .map(|r| r.patterns.len() + r.required_user_patterns.len())
+            .sum::<usize>()
+            > 96
+        {
+            return Err("匹配及用户前置条件合计最多96条正则表达式".into());
         }
         let mut bytes = 0;
         if self
@@ -273,6 +292,7 @@ impl RequestScreeningConfig {
             }
             if r.keyword_groups.len() > 16
                 || r.patterns.len() > 8
+                || r.required_user_patterns.len() > 4
                 || r.exclusions.len() > 64
                 || r.routes.len() > 32
                 || r.exempt_key_ids.len() > 128
@@ -296,6 +316,7 @@ impl RequestScreeningConfig {
                 .flatten()
                 .chain(r.exclusions.iter())
                 .chain(r.patterns.iter())
+                .chain(r.required_user_patterns.iter())
                 .chain(r.routes.iter())
                 .chain(r.exempt_key_ids.iter())
             {
@@ -309,7 +330,7 @@ impl RequestScreeningConfig {
                     return Err(format!("规则 {} 路由前缀必须以/开头", r.id));
                 }
             }
-            for pattern in &r.patterns {
+            for pattern in r.patterns.iter().chain(r.required_user_patterns.iter()) {
                 regex::RegexBuilder::new(pattern)
                     .case_insensitive(true)
                     .size_limit(512 * 1024)

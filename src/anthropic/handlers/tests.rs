@@ -9596,6 +9596,7 @@ fn runtime_config_for_payload_guard(
     max_bytes: usize,
 ) -> RequestRuntimeConfig {
     RequestRuntimeConfig {
+        subscription_model_lists: Default::default(),
         empty_response_policy: Default::default(),
         extract_thinking: true,
         force_hide_thinking: false,
@@ -16484,12 +16485,17 @@ fn known_models_move_to_usable_same_family_catalog_and_unknown_models_stay_for_f
             );
             assert_eq!(
                 result.upstream_model.as_deref(),
-                Some(expected),
+                Some(normalize_model_id(expected).as_str()),
                 "round {round}: {requested}"
             );
             assert_eq!(result.source, ModelResolutionSource::FamilyNormalized);
-            assert_eq!(result.requested_model, requested);
-            assert!(result.note.unwrap().contains(upstream));
+            assert_eq!(result.requested_model, normalize_model_id(requested));
+            assert!(
+                result
+                    .note
+                    .unwrap()
+                    .contains(normalize_model_id(upstream).as_str())
+            );
         }
 
         // Completely unknown models are left for the upstream (and the 404 mapping).
@@ -16509,7 +16515,7 @@ fn known_models_move_to_usable_same_family_catalog_and_unknown_models_stay_for_f
             &runtime_config,
             "/cc/v1/messages",
         );
-        assert_eq!(served.upstream_model.as_deref(), Some("claude-sonnet-4.6"));
+        assert_eq!(served.upstream_model.as_deref(), Some("claude-sonnet-4-6"));
         assert_eq!(served.source, ModelResolutionSource::Alias);
 
         // Unknown-catalog credentials might serve it, so the resolution is kept.
@@ -20700,8 +20706,10 @@ fn screening_upstream_independent_options_stop_retries_and_persist_conversation_
                     usize::from(disable)
                 );
                 let flush = flush_worker.shutdown(Duration::from_secs(10)).await;
-                assert!(flush.flushed && !flush.timed_out && !flush.task_failed,
-                    "runtime mutation persistence worker must drain: {flush:?} stream={stream} disable={disable}");
+                assert!(
+                    flush.flushed && !flush.timed_out && !flush.task_failed,
+                    "runtime mutation persistence worker must drain: {flush:?} stream={stream} disable={disable}"
+                );
                 tokio::time::timeout(Duration::from_secs(5), async {
                     loop {
                         let persisted = store.load_credentials().await.unwrap();
