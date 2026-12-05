@@ -4541,6 +4541,26 @@ impl StreamContext {
         let abnormal = self.has_stream_error() || self.upstream_content_filter_refusal.is_some();
         let events = self.generate_final_events_unfiltered(usage_mapper);
         let mut events = self.apply_output_filters(events);
+        // Wait until the output filters have flushed their pending text/thinking.
+        // Raw upstream tool events do not prove that any permitted output reached
+        // the client. An admitted (even still pending) tool must never be replayed.
+        if self.stream_error_detail().is_none()
+            && self.upstream_content_filter_refusal.is_none()
+            && self
+                .response_tool_gate
+                .discarded_all_output(self.delivery.has_answer())
+        {
+            self.record_stream_error(
+                "api_error",
+                super::tool_use_policy::FILTERED_TOOL_OUTPUT_DETAIL,
+            );
+            events
+                .retain(|event| !matches!(event.event.as_str(), "message_delta" | "message_stop"));
+            events.push(SseEvent::new(
+                "error",
+                json!({"type":"error", "error":super::tool_use_policy::filtered_tool_output_error(), "request_id":self.stream_error_id}),
+            ));
+        }
         let abnormal = abnormal || self.last_stream_error.is_some();
         let usage = self.delivery.settle(
             self.final_reported_usage
@@ -4670,6 +4690,13 @@ impl StreamContext {
             }
             if let Some(risk) = super::risk_error::RiskError::from_detail(&raw_message) {
                 events.push(SseEvent::new("error",serde_json::json!({"type":"error","error":risk.public_error(),"request_id":self.stream_error_id})));
+                return events;
+            }
+            if raw_message == super::tool_use_policy::FILTERED_TOOL_OUTPUT_DETAIL {
+                events.push(SseEvent::new(
+                    "error",
+                    json!({"type":"error", "error":super::tool_use_policy::filtered_tool_output_error(), "request_id":self.stream_error_id}),
+                ));
                 return events;
             }
             let message = self.public_stream_error_message(&error_type, raw_message);
@@ -10330,6 +10357,56 @@ mod tests {
         );
         assert_eq!(final_stop_reason(&events).as_deref(), Some("end_turn"));
         assert_eq!(ctx.response_tool_gate().dropped_count(), 1);
+    }
+
+    #[test]
+    fn filtered_tool_output_is_checked_after_pending_thinking_and_display_filters() {
+        for visible_thinking in [false, true] {
+            for hide in [false, true] {
+                let mut policy = ResponseToolPolicy::default();
+                policy.block_tool("exec_command");
+                let mut ctx = StreamContext::new_with_thinking_with_known_tools(
+                    "claude-opus-5-5",
+                    100,
+                    true,
+                    HashMap::new(),
+                    HashSet::from(["exec_command".to_string()]),
+                );
+                ctx.set_response_tool_policy(&policy);
+                ctx.set_force_hide_thinking(hide);
+                ctx.set_omit_thinking_display(hide, false);
+                let mut events = ctx.generate_initial_events();
+                events.extend(ctx.process_kiro_event(&tool_use_fragment(
+                    "toolu_blocked",
+                    "exec_command",
+                    "{}",
+                    true,
+                )));
+                if visible_thinking {
+                    // This remains buffered until finalization. Checking before
+                    // the flush would falsely classify a valid thinking answer.
+                    events.extend(ctx.process_kiro_event(&Event::AssistantResponse(
+                        assistant_response_event("<thinking>pending visible thought", None),
+                    )));
+                }
+                events.extend(ctx.generate_final_events());
+                let errors: Vec<_> = events.iter().filter(|e| e.event == "error").collect();
+                if visible_thinking && !hide {
+                    assert!(errors.is_empty(), "{events:?}");
+                    assert!(ctx.has_delivered_answer());
+                } else {
+                    assert_eq!(errors.len(), 1, "{events:?}");
+                    assert_eq!(
+                        errors[0].data["error"]["code"],
+                        "local_tool_output_filtered"
+                    );
+                    assert!(!events.iter().any(|e| e.event == "message_stop"));
+                    assert!(!ctx.has_delivered_answer());
+                    assert_eq!(ctx.final_reported_usage().unwrap().output_tokens, 0);
+                }
+                assert!(tool_use_start_names(&events).is_empty());
+            }
+        }
     }
 
     #[test]

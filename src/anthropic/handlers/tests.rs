@@ -3988,6 +3988,12 @@ enum HandlerEventStreamFault {
     /// 第一次：工具参数截断且无法修复；之后正常回答（用来验证非流式换号重试）。
     BrokenToolInputThenNormal,
     CompleteToolWithoutStatus,
+    UnavailableToolThenNormal,
+    UnavailableToolEveryAttempt,
+    UnavailableToolWithText,
+    UnavailableToolWithReasoning,
+    UnavailableToolAfterDispatchDeadline,
+    UnavailableToolAfterHold,
     /// Completed call to the Claude Code `StructuredOutput` client tool.
     StructuredOutputToolUse,
     /// Completed call to the proxy-internal tool serving an explicit `output_config.format`.
@@ -4128,6 +4134,40 @@ fn handler_eventstream_bytes_response(bytes: Vec<u8>) -> Response {
         .expect("build EventStream bytes response")
 }
 
+fn handler_eventstream_unavailable_tool_body(text: bool, thinking: bool) -> Vec<u8> {
+    let mut body = eventstream_test_frame("assistantResponseEvent", json!({"content":""}));
+    if thinking {
+        body.extend(eventstream_test_frame(
+            "reasoningContentEvent",
+            json!({"text":"visible fixture reasoning"}),
+        ));
+    }
+    body.extend(eventstream_test_frame(
+        "toolUseEvent",
+        json!({
+            "name":"exec_command", "toolUseId":"toolu_filtered_fixture",
+            "input":"{\"cmd\":\"fixture-only-never-executed\"}", "stop":true,
+        }),
+    ));
+    if text {
+        body.extend(eventstream_test_frame(
+            "assistantResponseEvent",
+            json!({"content":"retained answer"}),
+        ));
+    }
+    body.extend(eventstream_test_frame(
+        "metadataEvent",
+        json!({
+            "tokenUsage":{"uncachedInputTokens":123,"outputTokens":7,"totalTokens":130}
+        }),
+    ));
+    body.extend(eventstream_test_frame(
+        "meteringEvent",
+        json!({"usage":0.24}),
+    ));
+    body
+}
+
 fn handler_eventstream_json_labeled_bytes_response(bytes: Vec<u8>) -> Response {
     Response::builder()
         .status(StatusCode::OK)
@@ -4238,6 +4278,11 @@ async fn handler_eventstream_fault_upstream(
             }
             HandlerEventStreamFault::EmptyJsonBodyEveryAttempt => {
                 handler_eventstream_json_labeled_bytes_response(Vec::new())
+            }
+            HandlerEventStreamFault::UnavailableToolEveryAttempt => {
+                handler_eventstream_bytes_response(handler_eventstream_unavailable_tool_body(
+                    false, false,
+                ))
             }
             _ => handler_eventstream_bytes_response(handler_eventstream_normal_body()),
         };
@@ -4567,6 +4612,23 @@ async fn handler_eventstream_fault_upstream(
                 }),
             ))
         }
+        HandlerEventStreamFault::UnavailableToolThenNormal
+        | HandlerEventStreamFault::UnavailableToolEveryAttempt
+        | HandlerEventStreamFault::UnavailableToolWithText
+        | HandlerEventStreamFault::UnavailableToolWithReasoning
+        | HandlerEventStreamFault::UnavailableToolAfterDispatchDeadline => {
+            if matches!(state.fault, HandlerEventStreamFault::UnavailableToolAfterDispatchDeadline) {
+                tokio::time::sleep(Duration::from_secs(11)).await;
+            }
+            handler_eventstream_bytes_response(handler_eventstream_unavailable_tool_body(
+                matches!(state.fault, HandlerEventStreamFault::UnavailableToolWithText),
+                matches!(state.fault, HandlerEventStreamFault::UnavailableToolWithReasoning),
+            ))
+        }
+        HandlerEventStreamFault::UnavailableToolAfterHold => handler_eventstream_chunked_response(vec![(
+            Duration::from_secs(2),
+            Ok(Bytes::from(handler_eventstream_unavailable_tool_body(false, false))),
+        )]),
         HandlerEventStreamFault::StructuredOutputToolUse => {
             handler_eventstream_bytes_response(eventstream_test_frame(
                 "toolUseEvent",
@@ -4966,6 +5028,7 @@ fn handler_eventstream_fault_router_with_store(
     let credentials = (1..=credential_count)
         .map(|id| KiroCredentials {
             id: Some(id),
+            email: Some(format!("fixture-account-{id}")),
             access_token: Some(format!("handler-eventstream-fault-token-{id}")),
             profile_arn: Some(format!(
                 "arn:aws:codewhisperer:us-east-1:123456789012:profile/HANDLER_FAULT_{id}"
@@ -4996,6 +5059,19 @@ fn handler_eventstream_fault_router_with_store(
         "ide".to_string(),
     ));
     let usage_recorder = Arc::new(UsageRecorder::new(1_000));
+    let model_capabilities = Arc::new(ModelCapabilitiesCatalog::new());
+    if config.forced_model_mapping.enabled
+        && config.forced_model_mapping.default_target == "qwen3-coder-next"
+    {
+        model_capabilities.sync_from_kiro_models(vec![
+            serde_json::from_value(json!({
+                "modelId":"qwen3-coder-next", "modelName":"Qwen fixture",
+                "supportedInputTypes":["TEXT"], "maxInputTokens":256000,
+                "maxOutputTokens":64000,
+            }))
+            .unwrap(),
+        ]);
+    }
     let router = create_router_with_provider(
         AnthropicRouterDependencies {
             request_api_keys: Arc::new(RequestApiKeyStore::new(["b07-handler-key"])),
@@ -5007,7 +5083,7 @@ fn handler_eventstream_fault_router_with_store(
             prompt_cache: Arc::new(PromptCacheTracker::default()),
             prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
             pricing_catalog: Arc::new(PricingCatalog::new()),
-            model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
+            model_capabilities,
             external_pool_manager,
         },
         AnthropicRouterConfig::from_runtime_config(&config),
@@ -20593,6 +20669,377 @@ fn handling_fee_e2e_local_screening_never_creates_a_surcharge() {
             }
         }
         store.drop_test_schema().await.unwrap();
+    });
+}
+
+fn filtered_tool_fixture_request(stream: bool, available: bool, no_tools: bool) -> Request<Body> {
+    let mut body = json!({
+        "model":"claude-opus-5-5", "max_tokens":8192, "stream":stream,
+        "thinking":{"type":"enabled", "budget_tokens":4096, "display":"omitted"},
+        "messages":[
+            {"role":"user","content":"Read the fixture."},
+            {"role":"assistant","content":[{"type":"tool_use","id":"toolu_history", "name":"exec_command", "input":{"cmd":"historical fixture"}}]},
+            {"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_history","content":"history result"},{"type":"text","text":"Return the final result."}]}
+        ],
+    });
+    if !no_tools {
+        body["tools"] = json!([{"name":"exec_command", "description":"Fixture tool", "input_schema":{"type":"object","properties":{"cmd":{"type":"string"}}}}]);
+        body["tool_choice"] = json!({"type":if available { "auto" } else { "none" }});
+    }
+    multimodal_handler_request("/v1/messages", body.to_string())
+}
+
+fn configure_filtered_tool_fixture(config: &mut Config, rule: EmptyResponseRule, budget: u32) {
+    config.inference_upstream_max_attempts = budget;
+    config.credential_warmup_requests = 0;
+    config.credential_transient_cooldown_secs = 0;
+    // These are the current F1/F5 thinking settings. The fixture still dispatches
+    // to the real forced Qwen model id, but its upstream is localhost only.
+    config.thinking_policy = serde_json::from_value(json!({
+        "defaults":{"computation":"preserve","display":"preserve","budgetTokens":"preserve"},
+        "overrides":{"mode":"follow_user","display":"force_show"},"rules":[]
+    }))
+    .unwrap();
+    config.extract_thinking = true;
+    config.force_hide_thinking = false;
+    config.forced_model_mapping.enabled = true;
+    config.forced_model_mapping.default_target = "qwen3-coder-next".into();
+    config.empty_response_policy.enabled = true;
+    config
+        .empty_response_policy
+        .scenarios
+        .insert(EmptyResponseScenario::FilteredOutput, rule);
+    // A tool-output violation must not trigger the account fault switches.
+    config.credential_upstream_failure_cooldown_enabled = true;
+    config.credential_empty_turn_cooldown_enabled = true;
+}
+
+#[test]
+fn filtered_tool_output_http_contract_and_bounded_account_retry() {
+    run_handler_fixture_on_large_stack_thread("filtered-tool-http", || async {
+        for stream in [false, true] {
+            for no_tools in [false, true] {
+                for scenario in [
+                    "error",
+                    "recover",
+                    "exhausted",
+                    "budget",
+                    "return_empty",
+                    "retry_cap",
+                    "exhausted_return_empty",
+                ] {
+                    let label = format!("stream={stream} no_tools={no_tools} {scenario}");
+                    let every = matches!(
+                        scenario,
+                        "exhausted" | "retry_cap" | "exhausted_return_empty"
+                    );
+                    let upstream = HandlerEventStreamFaultUpstream::start(if every {
+                        HandlerEventStreamFault::UnavailableToolEveryAttempt
+                    } else {
+                        HandlerEventStreamFault::UnavailableToolThenNormal
+                    })
+                    .await;
+                    let mut rule =
+                        EmptyResponseRule::retry(if scenario == "retry_cap" { 5 } else { 1 });
+                    if scenario == "error" {
+                        rule.action = EmptyResponseAction::Error;
+                    }
+                    if scenario == "return_empty" {
+                        rule.action = EmptyResponseAction::ReturnEmpty;
+                    }
+                    if scenario == "exhausted_return_empty" {
+                        rule.on_exhausted = EmptyResponseAction::ReturnEmpty;
+                    }
+                    let budget = if scenario == "budget" { 1 } else { 4 };
+                    let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                        &upstream.base_url,
+                        3,
+                        1,
+                        |config| configure_filtered_tool_fixture(config, rule, budget),
+                        None,
+                    );
+                    let response = app
+                        .oneshot(filtered_tool_fixture_request(stream, false, no_tools))
+                        .await
+                        .unwrap();
+                    let status = response.status();
+                    let request_id = response_request_id(&response);
+                    let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024)
+                        .await
+                        .unwrap();
+                    let body = std::str::from_utf8(&bytes).unwrap();
+                    let recovered = scenario == "recover";
+                    assert_eq!(
+                        status,
+                        if recovered {
+                            StatusCode::OK
+                        } else {
+                            StatusCode::BAD_GATEWAY
+                        },
+                        "{label}: {body}"
+                    );
+                    let hits = if matches!(scenario, "error" | "budget" | "return_empty") {
+                        1
+                    } else {
+                        2
+                    };
+                    assert_eq!(upstream.hits(), hits, "{label}: {body}");
+                    assert!(
+                        !body.contains("fixture-only-never-executed"),
+                        "{label}: forbidden tool input leaked"
+                    );
+                    let record = usage_record_for_request(&recorder, &request_id);
+                    assert_ne!(
+                        record.error_type.as_deref(),
+                        Some("empty_response"),
+                        "{label}"
+                    );
+                    assert_eq!(record.upstream_model.as_deref(), Some("qwen3-coder-next"));
+                    if recovered {
+                        assert!(body.contains("recovered-ok"), "{label}: {body}");
+                        assert_eq!(record.status, UsageRecordStatus::Success);
+                        assert_eq!(
+                            record.output_tokens, 4,
+                            "{label}: only final delivered output is billed"
+                        );
+                    } else {
+                        let error: Value = serde_json::from_slice(&bytes).unwrap();
+                        assert_eq!(
+                            error["error"]["code"], "local_tool_output_filtered",
+                            "{label}"
+                        );
+                        assert_eq!(error["error"]["source"], "local");
+                        assert_eq!(error["error"]["status"], 502);
+                        assert!(
+                            error["error"]["message"]
+                                .as_str()
+                                .unwrap()
+                                .contains("unavailable for this request")
+                        );
+                        assert!(!error["error"]["tags"].as_array().unwrap().is_empty());
+                        assert_eq!(record.output_tokens, 0);
+                        assert_eq!(record.billable_input_tokens, 0);
+                        assert_eq!(record.estimated_cost_usd, 0.0);
+                        assert_eq!(
+                            record.error_metadata.as_ref().unwrap()["toolOutputFiltering"]["code"],
+                            "local_tool_output_filtered"
+                        );
+                        assert_eq!(record.public_error_status_code, Some(502));
+                    }
+                    if hits == 2 {
+                        let ids: HashSet<_> = record
+                            .credential_attempts
+                            .iter()
+                            .map(|a| a.credential_id)
+                            .collect();
+                        assert_eq!(
+                            ids.len(),
+                            2,
+                            "{label}: the second send must use another credential"
+                        );
+                        let metadata = record.error_metadata.as_ref().unwrap();
+                        assert_eq!(
+                            metadata["upstreamRetryAttempts"][0]["reason"],
+                            FILTERED_TOOL_OUTPUT_DETAIL
+                        );
+                        assert_eq!(metadata["upstreamRetryAttempts"][0]["metering"], 0.24);
+                    }
+                    let trace =
+                        serde_json::to_value(record.latency_trace.as_ref().unwrap()).unwrap();
+                    assert_eq!(
+                        trace["inferenceAttempts"]["consumed"], hits as u64,
+                        "{label}"
+                    );
+                    assert!(
+                        manager.export_credentials().iter().all(|c| !c.disabled),
+                        "{label}"
+                    );
+                    assert!(
+                        cooled_down_credentials(&manager).is_empty(),
+                        "{label}: output violation must not cool accounts"
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn filtered_tool_output_after_slow_upstream_retries_an_immediately_ready_account() {
+    run_handler_fixture_on_large_stack_thread("filtered-tool-dispatch-deadline", || async {
+        let upstream = HandlerEventStreamFaultUpstream::start(
+            HandlerEventStreamFault::UnavailableToolAfterDispatchDeadline,
+        )
+        .await;
+        let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+            &upstream.base_url,
+            3,
+            1,
+            |config| {
+                configure_filtered_tool_fixture(config, EmptyResponseRule::retry(1), 4);
+                config.credential_dispatch_max_wait_secs = 10;
+                config.external_pools.external_pool_dispatch_max_wait_secs = 10;
+                config
+                    .external_pools
+                    .external_pool_local_rescue_max_wait_secs = 0;
+                config.kiro_upstream_response_timeout_secs = 20;
+                config.kiro_upstream_stream_idle_timeout_secs = 20;
+                config.stream_pre_output_hold_secs = 30;
+            },
+            None,
+        );
+        let response = app
+            .oneshot(filtered_tool_fixture_request(true, false, false))
+            .await
+            .unwrap();
+        let status = response.status();
+        let id = response_request_id(&response);
+        let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024)
+            .await
+            .unwrap();
+        let record = usage_record_for_request(&recorder, &id);
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
+        assert!(String::from_utf8_lossy(&bytes).contains("recovered-ok"));
+        assert_eq!(
+            upstream.hits(),
+            2,
+            "an immediately ready account needs no queue wait even after the existing ten-second dispatch deadline"
+        );
+        let metadata = record.error_metadata.as_ref().unwrap();
+        assert!(metadata.get("emptyResponseRetryDispatchError").is_none());
+        assert_eq!(
+            metadata["upstreamRetryAttempts"][0]["reason"],
+            FILTERED_TOOL_OUTPUT_DETAIL
+        );
+        assert_eq!(record.output_tokens, 4);
+        assert!(
+            record
+                .latency_trace
+                .as_ref()
+                .unwrap()
+                .upstream_header_ms
+                .unwrap()
+                >= 10_000
+        );
+        let ids: HashSet<_> = record
+            .credential_attempts
+            .iter()
+            .map(|a| a.credential_id)
+            .collect();
+        assert_eq!(ids.len(), 2);
+        let trace = serde_json::to_value(record.latency_trace.as_ref().unwrap()).unwrap();
+        assert_eq!(trace["inferenceAttempts"]["consumed"], 2);
+        assert!(manager.export_credentials().iter().all(|c| !c.disabled));
+        assert!(cooled_down_credentials(&manager).is_empty());
+    });
+}
+
+#[test]
+fn filtered_tool_output_after_headers_has_one_error_and_never_replays() {
+    run_handler_fixture_on_large_stack_thread("filtered-tool-committed", || async {
+        let upstream = HandlerEventStreamFaultUpstream::start(
+            HandlerEventStreamFault::UnavailableToolAfterHold,
+        )
+        .await;
+        let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+            &upstream.base_url,
+            3,
+            1,
+            |config| {
+                configure_filtered_tool_fixture(config, EmptyResponseRule::retry(1), 4);
+                config.stream_pre_output_hold_secs = 1;
+                config.stream_keepalive_interval_secs = 1;
+                config.kiro_upstream_stream_idle_timeout_secs = 10;
+            },
+            None,
+        );
+        let response = app
+            .oneshot(filtered_tool_fixture_request(true, false, false))
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "headers are committed by keepalive"
+        );
+        let id = response_request_id(&response);
+        let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&bytes);
+        assert_eq!(body.matches("event: error").count(), 1, "{body}");
+        assert!(body.contains("local_tool_output_filtered"));
+        assert!(!body.contains("event: message_stop"));
+        assert!(!body.contains("fixture-only-never-executed"));
+        assert_eq!(upstream.hits(), 1);
+        let record = usage_record_for_request(&recorder, &id);
+        assert_eq!(record.status, UsageRecordStatus::StreamError);
+        assert_eq!(record.output_tokens, 0);
+        assert_ne!(record.error_type.as_deref(), Some("empty_response"));
+        assert!(manager.export_credentials().iter().all(|c| !c.disabled));
+        assert!(cooled_down_credentials(&manager).is_empty());
+    });
+}
+
+#[test]
+fn filtered_tool_output_keeps_available_tools_text_and_visible_thinking() {
+    run_handler_fixture_on_large_stack_thread("filtered-tool-controls", || async {
+        for stream in [false, true] {
+            for (fault, available, expected) in [
+                (
+                    HandlerEventStreamFault::UnavailableToolEveryAttempt,
+                    true,
+                    "tool_use",
+                ),
+                (
+                    HandlerEventStreamFault::UnavailableToolWithText,
+                    false,
+                    "retained answer",
+                ),
+                (
+                    HandlerEventStreamFault::UnavailableToolWithReasoning,
+                    false,
+                    "visible fixture reasoning",
+                ),
+            ] {
+                let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                    &upstream.base_url,
+                    3,
+                    1,
+                    |config| {
+                        configure_filtered_tool_fixture(config, EmptyResponseRule::retry(1), 4)
+                    },
+                    None,
+                );
+                let response = app
+                    .oneshot(filtered_tool_fixture_request(stream, available, false))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    response.status(),
+                    StatusCode::OK,
+                    "stream={stream} {fault:?}"
+                );
+                let id = response_request_id(&response);
+                let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024)
+                    .await
+                    .unwrap();
+                let body = std::str::from_utf8(&bytes).unwrap();
+                assert!(body.contains(expected), "stream={stream} {fault:?}: {body}");
+                assert!(!body.contains("event: error"));
+                assert_eq!(upstream.hits(), 1, "delivered output must not replay");
+                let record = usage_record_for_request(&recorder, &id);
+                assert_eq!(record.status, UsageRecordStatus::Success);
+                assert!(record.output_tokens > 0);
+                assert!(manager.export_credentials().iter().all(|c| !c.disabled));
+            }
+        }
     });
 }
 

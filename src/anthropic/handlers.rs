@@ -89,6 +89,7 @@ use super::request_facts::{
 use super::stream::{SseEvent, StreamContext};
 use super::tool_format_debug::{ToolFormatDebugEvent, ToolFormatDebugRecorder};
 use super::tool_schema_keys::ToolSchemaKeyMap;
+use super::tool_use_policy::{FILTERED_TOOL_OUTPUT_DETAIL, FILTERED_TOOL_OUTPUT_MESSAGE};
 use super::tool_use_policy::{ResponseToolGate, ResponseToolPolicy};
 use super::transcript_sanitizer::RESPONSE_PROTOCOL_CONTAMINATION_DETAIL;
 #[cfg(test)]
@@ -222,10 +223,23 @@ impl LocalStreamRetryConfig {
         } else {
             self.legacy_rule(reason)
         };
-        match scenario {
+        let mut rule = match scenario {
             Some(scenario) => self.empty_response_policy.resolve(scenario, legacy),
             None => legacy,
+        };
+        if detail == FILTERED_TOOL_OUTPUT_DETAIL {
+            // This protocol correction is bounded even when the general
+            // filtered-output policy permits many retries. Never label a
+            // request whose every tool was forbidden as an empty success.
+            rule.max_retries = rule.max_retries.min(1);
+            if rule.action == EmptyResponseAction::ReturnEmpty {
+                rule.action = EmptyResponseAction::Error;
+            }
+            if rule.on_exhausted == EmptyResponseAction::ReturnEmpty {
+                rule.on_exhausted = EmptyResponseAction::Error;
+            }
         }
+        rule
     }
 
     fn max_attempts_for(&self, reason: StreamRetryReason) -> u32 {
@@ -3846,6 +3860,13 @@ impl RequestUsageContext {
         }
     }
 
+    fn mark_filtered_tool_output_failure(&self, gate: &ResponseToolGate) {
+        self.mark_response_tool_gate(gate);
+        let mut error = super::tool_use_policy::filtered_tool_output_error();
+        error["droppedToolUses"] = json!(gate.dropped_summaries());
+        self.merge_error_metadata(Some(json!({"toolOutputFiltering":error})));
+    }
+
     fn mark_suppressed_tool_context_leak(&self, blocks: u32, chars: usize, kinds: Vec<String>) {
         if blocks == 0 {
             return;
@@ -5469,6 +5490,7 @@ impl CredentialUsageContext {
             "invalid_request_error" => envelope::PUBLIC_INVALID_REQUEST_MESSAGE,
             "rate_limit_error" => envelope::PUBLIC_RATE_LIMIT_MESSAGE,
             _ if empty_turn => envelope::PUBLIC_EMPTY_RESPONSE_MESSAGE,
+            _ if error_message == FILTERED_TOOL_OUTPUT_DETAIL => FILTERED_TOOL_OUTPUT_MESSAGE,
             _ => envelope::PUBLIC_PROCESSING_FAILED_MESSAGE,
         };
         // 首个字节发出之前失败时，对外实际返回的是 5xx JSON，不是 200 流。
@@ -11160,6 +11182,9 @@ fn precommit_stream_error_response(
     if let Some(risk) = super::risk_error::RiskError::from_detail(&failure.detail) {
         return risk.response(StatusCode::FORBIDDEN, request_id);
     }
+    if failure.detail == FILTERED_TOOL_OUTPUT_DETAIL {
+        return filtered_tool_output_response(request_id);
+    }
     if failure.empty_turn {
         return empty_turn_error_response(config, request_id);
     }
@@ -12278,6 +12303,28 @@ fn non_stream_events_have_incomplete_tool_input(events: &[Event]) -> bool {
     })
 }
 
+/// A pending permitted call is not a reason to replay the request. Continuation
+/// fragments may omit the name, so resolve names per id before checking policy.
+fn non_stream_has_permitted_tool_event(
+    events: &[Event],
+    policy: &ResponseToolPolicy,
+    names: &HashMap<String, String>,
+) -> bool {
+    let mut calls: HashMap<&str, &str> = HashMap::new();
+    for event in events {
+        if let Event::ToolUse(tool) = event {
+            let name = calls.entry(&tool.tool_use_id).or_default();
+            if !tool.name.is_empty() {
+                *name = &tool.name;
+            }
+        }
+    }
+    calls.values().any(|name| {
+        name.is_empty()
+            || !policy.is_unavailable(names.get(*name).map(String::as_str).unwrap_or(name))
+    })
+}
+
 fn non_stream_has_filtered_protocol_output(
     events: &[Event],
     known_tool_names: &HashSet<String>,
@@ -12689,7 +12736,9 @@ async fn retry_non_stream_empty_turn(
     let config = retry.stream_retry_config;
     let reason = if detail == super::stream::UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL {
         StreamRetryReason::UsageOnly
-    } else if detail == RESPONSE_PROTOCOL_CONTAMINATION_DETAIL {
+    } else if detail == RESPONSE_PROTOCOL_CONTAMINATION_DETAIL
+        || detail == FILTERED_TOOL_OUTPUT_DETAIL
+    {
         StreamRetryReason::ProtocolContamination
     } else if detail.starts_with("upstream stream read error:") {
         StreamRetryReason::ReadError
@@ -12716,6 +12765,8 @@ async fn retry_non_stream_empty_turn(
     }
     if is_empty_turn_detail(detail) {
         completion.report_empty_turn(detail);
+    } else if detail == FILTERED_TOOL_OUTPUT_DETAIL {
+        completion.release();
     } else {
         completion.report_upstream_body_status_failure(detail);
     }
@@ -12770,6 +12821,24 @@ fn empty_turn_error_response(config: &Config, request_id: &str) -> Response {
         envelope::public_message_with_error_id(envelope::PUBLIC_EMPTY_RESPONSE_MESSAGE, request_id),
         request_id,
     )
+}
+
+fn filtered_tool_output_response(request_id: &str) -> Response {
+    let mut response = envelope::json_response_with_id(
+        StatusCode::BAD_GATEWAY,
+        json!({"type":"error", "error":super::tool_use_policy::filtered_tool_output_error(), "request_id":request_id}),
+        request_id,
+        None,
+    );
+    response.headers_mut().insert(
+        "x-error-source",
+        axum::http::HeaderValue::from_static("local"),
+    );
+    response.headers_mut().insert(
+        "x-error-code",
+        axum::http::HeaderValue::from_static("local_tool_output_filtered"),
+    );
+    response
 }
 
 fn empty_response_terminal_response(
@@ -12862,15 +12931,20 @@ async fn retry_stream_before_downstream_commit_inner(
         return StreamRetryOutcome::NotRetried(state);
     }
 
+    let mut snapshot = json!({
+        "credentialId": state.completion.credential_id(), "attempt": state.attempt_number,
+        "reason": if detail == FILTERED_TOOL_OUTPUT_DETAIL { detail.as_str() } else { reason.as_str() }, "tokenUsage": state.ctx.metadata_usage(),
+        "metering": state.ctx.kiro_metering_usage(),
+    });
+    if detail == FILTERED_TOOL_OUTPUT_DETAIL {
+        snapshot["credentialLabel"] = json!(state.usage_guard.context().credential_label);
+        snapshot["droppedToolUses"] = json!(state.ctx.response_tool_gate().dropped_summaries());
+    }
     state
         .usage_guard
         .context()
         .request
-        .record_upstream_attempt_snapshot(json!({
-            "credentialId": state.completion.credential_id(), "attempt": state.attempt_number,
-            "reason": reason.as_str(), "tokenUsage": state.ctx.metadata_usage(),
-            "metering": state.ctx.kiro_metering_usage(),
-        }));
+        .record_upstream_attempt_snapshot(snapshot);
     let next_attempt = state.attempt_number.saturating_add(1);
     tracing::warn!(
         request_id = %plan.request_id,
@@ -12896,7 +12970,9 @@ async fn retry_stream_before_downstream_commit_inner(
     {
         // 空回：本请求内排除该账号换号；是否冷却由全局开关决定（默认不冷却）。
         state.completion.report_empty_turn(detail.clone());
-    } else if super::stream::is_tool_input_failure_detail(&detail) {
+    } else if super::stream::is_tool_input_failure_detail(&detail)
+        || detail == FILTERED_TOOL_OUTPUT_DETAIL
+    {
         // 工具参数问题出在本轮输出，与账号无关：不冷却账号、不记会话失败；只在本请求内
         // 排除该账号，换号重试时不再选回它。
         state.completion.report_content_failure();
@@ -13901,6 +13977,25 @@ fn create_sse_stream(
                                     },
                                 )
                             };
+                            if state.ctx.stream_error_detail().is_some_and(|(_, detail)| detail == FILTERED_TOOL_OUTPUT_DETAIL) {
+                                if !state.downstream_committed {
+                                    match retry_stream_before_downstream_commit(
+                                        state,
+                                        StreamRetryReason::ProtocolContamination,
+                                        FILTERED_TOOL_OUTPUT_DETAIL.to_string(),
+                                    ).await {
+                                        StreamRetryOutcome::Retried(state) => {
+                                            let bytes: Vec<Result<Bytes, Infallible>> = Vec::new();
+                                            return Some((stream::iter(bytes), state));
+                                        }
+                                        StreamRetryOutcome::NotRetried(next_state) => state = next_state,
+                                    }
+                                }
+                                state.usage_guard.context().request.mark_filtered_tool_output_failure(state.ctx.response_tool_gate());
+                                state.completion.report_content_failure();
+                                let bytes = finish_stream_error(&mut state, UsageRecordStatus::StreamError, StreamTerminalReason::ProtocolContamination);
+                                return Some((stream::iter(bytes), state));
+                            }
                             let protocol_contamination =
                                 state.ctx.response_protocol_contamination_detected();
                             if protocol_contamination && !state.downstream_committed {
@@ -14935,7 +15030,7 @@ async fn handle_non_stream_request(
         }
     };
     let mut non_stream_status_retry_attempt = 1_u32;
-    let (credential_usage, completion, upstream_events) = loop {
+    loop {
         usage_context.mark_upstream_header();
         let credential_attempts = merge_credential_attempts(
             retry_attempt_prefix.clone(),
@@ -15809,327 +15904,313 @@ async fn handle_non_stream_request(
             }
         }
 
-        break (credential_usage, completion, upstream_events);
-    };
+        let mut text_content = String::new();
+        let mut tool_uses: Vec<serde_json::Value> = Vec::new();
+        let mut has_tool_use = false;
+        let mut stop_reason = "end_turn".to_string();
+        // 从 contextUsageEvent 计算的实际输入 tokens
+        let mut context_input_tokens: Option<i32> = None;
+        let mut metadata_usage: Option<crate::kiro::model::events::MetadataTokenUsage> = None;
+        let mut kiro_metering_usage: Option<f64> = None;
+        let mut native_thinking_content = String::new();
+        let mut native_thinking_signature: Option<String> = None;
+        let mut redacted_thinking: Option<String> = None;
+        let mut seen_tool_sigs: HashSet<String> = HashSet::new();
+        // Structured tool_use blocks are deduplicated by id only: two identical calls (for example
+        // two parallel reads of the same file) are both legitimate and each gets its own tool_result.
+        // Signatures still suppress a leaked textual invoke that duplicates a structured call.
+        let mut structured_tool_sigs: HashSet<String> = HashSet::new();
+        let mut seen_tool_ids: HashSet<String> = HashSet::new();
+        let mut transcript_sanitizer = super::transcript_sanitizer::ToolTranscriptSanitizer::new(
+            known_tool_names.iter().cloned(),
+        );
+        let mut thinking_transcript_sanitizer =
+            super::transcript_sanitizer::ToolTranscriptSanitizer::new(
+                known_tool_names.iter().cloned(),
+            );
+        let mut upstream_message_status: Option<String> = None;
+        let mut saw_meaningful_upstream_response = false;
+        let mut content_filter_refusal: Option<String> = None;
+        let mut saw_upstream_metadata = false;
+        let mut saw_upstream_context_usage = false;
+        let mut saw_upstream_metering = false;
+        let mut saw_completed_tool_use = false;
 
-    let mut text_content = String::new();
-    let mut tool_uses: Vec<serde_json::Value> = Vec::new();
-    let mut has_tool_use = false;
-    let mut stop_reason = "end_turn".to_string();
-    // 从 contextUsageEvent 计算的实际输入 tokens
-    let mut context_input_tokens: Option<i32> = None;
-    let mut metadata_usage: Option<crate::kiro::model::events::MetadataTokenUsage> = None;
-    let mut kiro_metering_usage: Option<f64> = None;
-    let mut native_thinking_content = String::new();
-    let mut native_thinking_signature: Option<String> = None;
-    let mut redacted_thinking: Option<String> = None;
-    let mut seen_tool_sigs: HashSet<String> = HashSet::new();
-    // Structured tool_use blocks are deduplicated by id only: two identical calls (for example
-    // two parallel reads of the same file) are both legitimate and each gets its own tool_result.
-    // Signatures still suppress a leaked textual invoke that duplicates a structured call.
-    let mut structured_tool_sigs: HashSet<String> = HashSet::new();
-    let mut seen_tool_ids: HashSet<String> = HashSet::new();
-    let mut transcript_sanitizer =
-        super::transcript_sanitizer::ToolTranscriptSanitizer::new(known_tool_names.iter().cloned());
-    let mut thinking_transcript_sanitizer =
-        super::transcript_sanitizer::ToolTranscriptSanitizer::new(known_tool_names.iter().cloned());
-    let mut upstream_message_status: Option<String> = None;
-    let mut saw_meaningful_upstream_response = false;
-    let mut content_filter_refusal: Option<String> = None;
-    let mut saw_upstream_metadata = false;
-    let mut saw_upstream_context_usage = false;
-    let mut saw_upstream_metering = false;
-    let mut saw_completed_tool_use = false;
+        // 收集工具调用的增量 JSON
+        let mut tool_json_buffers: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        let mut tool_json_names: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
 
-    // 收集工具调用的增量 JSON
-    let mut tool_json_buffers: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
-    let mut tool_json_names: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
-
-    for event in upstream_events {
-        match event {
-            Event::AssistantResponse(resp) => {
-                saw_meaningful_upstream_response |= !resp.content.is_empty();
-                if let Some(status) = resp
-                    .message_status
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|status| !status.is_empty())
-                {
-                    upstream_message_status = Some(status.chars().take(128).collect::<String>());
-                }
-                text_content.push_str(&transcript_sanitizer.push(&resp.content));
-            }
-            Event::Code(code) => {
-                saw_meaningful_upstream_response |= !code.content.is_empty();
-                text_content.push_str(&transcript_sanitizer.push(&code.content));
-            }
-            Event::ReasoningContent(reasoning) => {
-                saw_meaningful_upstream_response |= !reasoning.text.is_empty()
-                    || reasoning
-                        .signature
+        let has_permitted_tool_event = non_stream_has_permitted_tool_event(
+            &upstream_events,
+            &response_tool_policy,
+            &tool_name_map,
+        );
+        for event in upstream_events {
+            match event {
+                Event::AssistantResponse(resp) => {
+                    saw_meaningful_upstream_response |= !resp.content.is_empty();
+                    if let Some(status) = resp
+                        .message_status
                         .as_deref()
-                        .is_some_and(|value| !value.is_empty())
-                    || reasoning
-                        .redacted_content
-                        .as_deref()
-                        .is_some_and(|value| !value.is_empty());
-                text_content.push_str(&transcript_sanitizer.structured_tool_boundary());
-                if let Some(redacted) = reasoning
-                    .redacted_content
-                    .filter(|redacted| !redacted.is_empty())
-                {
-                    redacted_thinking = Some(redacted);
-                }
-                if !reasoning.text.is_empty() {
-                    let _ = super::stream::merge_native_reasoning_text(
-                        &mut native_thinking_content,
-                        &reasoning.text,
-                    );
-                }
-                if reasoning.signature.is_some() {
-                    native_thinking_signature = reasoning.signature;
-                }
-            }
-            Event::ToolUse(tool_use) => {
-                let tool_use = &crate::kiro::model::events::ToolUseEvent {
-                    tool_use_id: envelope::public_tool_use_id(&tool_use.tool_use_id),
-                    ..tool_use.clone()
-                };
-                saw_meaningful_upstream_response = true;
-                text_content.push_str(&transcript_sanitizer.structured_tool_boundary());
-                has_tool_use = true;
-
-                // 累积工具的 JSON 输入
-                tool_json_buffers
-                    .entry(tool_use.tool_use_id.clone())
-                    .or_default()
-                    .push_str(&tool_use.input);
-                tool_json_names.insert(tool_use.tool_use_id.clone(), tool_use.name.clone());
-
-                // 如果是完整的工具调用，添加到列表
-                if tool_use.stop {
-                    saw_completed_tool_use = true;
-                    let buffer = tool_json_buffers
-                        .remove(&tool_use.tool_use_id)
-                        .unwrap_or_default();
-                    tool_json_names.remove(&tool_use.tool_use_id);
-                    let input: serde_json::Value = if buffer.is_empty() {
-                        serde_json::json!({})
-                    } else {
-                        match parse_non_stream_tool_input(&buffer) {
-                            Ok(input) => input,
-                            Err(error) => {
-                                tracing::warn!(
-                                        error = %error,
-                                        tool_use_id = %tool_use.tool_use_id,
-                                        "非流式工具输入 JSON 解析失败"
-                                );
-                                credential_usage.record_failure(
-                                    UsageRecordStatus::Error,
-                                    "api_error",
-                                    format!(
-                                        "upstream tool input JSON parse error for {}: {}",
-                                        tool_use.tool_use_id, error
-                                    ),
-                                );
-                                completion.release();
-                                return envelope::error_response_with_id(
-                                    StatusCode::BAD_GATEWAY,
-                                    "api_error",
-                                    envelope::PUBLIC_PROCESSING_FAILED_MESSAGE,
-                                    &credential_usage.request.request_id,
-                                );
-                            }
-                        }
-                    };
-
-                    let resolved = super::tool_name_restore::resolve_response_tool_name(
-                        &tool_name_map,
-                        &known_tool_names,
-                        &tool_use.name,
-                    );
-                    let original_name = resolved.original;
-                    let input = tool_schema_key_map.reverse_tool_input(&resolved.upstream, input);
-                    let input = crate::anthropic::stream::repair_tool_use_input_for_cli(
-                        &original_name,
-                        input,
-                    );
-                    let sig = crate::anthropic::stream::tool_use_signature(&original_name, &input);
-                    let duplicates_leaked_invoke =
-                        seen_tool_sigs.contains(&sig) && !structured_tool_sigs.contains(&sig);
-                    seen_tool_sigs.insert(sig.clone());
-                    structured_tool_sigs.insert(sig);
-                    if !duplicates_leaked_invoke
-                        && seen_tool_ids.insert(tool_use.tool_use_id.clone())
+                        .map(str::trim)
+                        .filter(|status| !status.is_empty())
                     {
-                        tool_uses.push(json!({
-                            "type": "tool_use",
-                            "id": tool_use.tool_use_id,
-                            "name": original_name,
-                            "input": input
-                        }));
-                    } else {
-                        tracing::debug!(
-                            tool = %original_name,
-                            tool_use_id = %tool_use.tool_use_id,
-                            "重复的结构化 tool_use 已跳过"
+                        upstream_message_status =
+                            Some(status.chars().take(128).collect::<String>());
+                    }
+                    text_content.push_str(&transcript_sanitizer.push(&resp.content));
+                }
+                Event::Code(code) => {
+                    saw_meaningful_upstream_response |= !code.content.is_empty();
+                    text_content.push_str(&transcript_sanitizer.push(&code.content));
+                }
+                Event::ReasoningContent(reasoning) => {
+                    saw_meaningful_upstream_response |= !reasoning.text.is_empty()
+                        || reasoning
+                            .signature
+                            .as_deref()
+                            .is_some_and(|value| !value.is_empty())
+                        || reasoning
+                            .redacted_content
+                            .as_deref()
+                            .is_some_and(|value| !value.is_empty());
+                    text_content.push_str(&transcript_sanitizer.structured_tool_boundary());
+                    if let Some(redacted) = reasoning
+                        .redacted_content
+                        .filter(|redacted| !redacted.is_empty())
+                    {
+                        redacted_thinking = Some(redacted);
+                    }
+                    if !reasoning.text.is_empty() {
+                        let _ = super::stream::merge_native_reasoning_text(
+                            &mut native_thinking_content,
+                            &reasoning.text,
                         );
                     }
+                    if reasoning.signature.is_some() {
+                        native_thinking_signature = reasoning.signature;
+                    }
                 }
-            }
-            Event::ContextUsage(context_usage) => {
-                saw_upstream_context_usage |= context_usage.context_usage_percentage.is_finite();
-                // 从上下文使用百分比计算实际的 input_tokens
-                let window_size = credential_usage.request.context_window_tokens;
-                let percentage = context_usage.context_usage_percentage;
-                let actual_input_tokens = if percentage.is_finite() && percentage > 0.0 {
-                    (percentage * (window_size as f64) / 100.0) as i32
-                } else {
-                    0
-                };
-                if actual_input_tokens > 0 {
-                    context_input_tokens = Some(actual_input_tokens);
-                }
-                // 上下文使用量达到 100% 时，设置 stop_reason 为 model_context_window_exceeded
-                if percentage.is_finite() && percentage >= 100.0 && content_filter_refusal.is_none()
-                {
-                    stop_reason = "model_context_window_exceeded".to_string();
-                }
-                tracing::debug!(
-                    "收到 contextUsageEvent: {}%, 计算 input_tokens: {}",
-                    context_usage.context_usage_percentage,
-                    actual_input_tokens
-                );
-            }
-            Event::Metadata(metadata) => {
-                saw_upstream_metadata = true;
-                if let Some(refusal) = metadata.content_filter_refusal() {
-                    completion.report_refusal(
-                        &credential_usage.request.request_id,
-                        json!(metadata),
-                        metadata.model_access_restricted(),
-                    );
-                    credential_usage
-                        .request
-                        .record_upstream_screening_incident(
-                            completion.credential_id(),
-                            credential_usage.credential_label.clone(),
-                            &metadata,
-                        )
-                        .await;
-                    tracing::warn!(refusal = %refusal, "非流式响应上游内容过滤拒答，按 stop_reason=refusal 结束");
-                    stop_reason = super::stream::REFUSAL_STOP_REASON.to_string();
+                Event::ToolUse(tool_use) => {
+                    let tool_use = &crate::kiro::model::events::ToolUseEvent {
+                        tool_use_id: envelope::public_tool_use_id(&tool_use.tool_use_id),
+                        ..tool_use.clone()
+                    };
                     saw_meaningful_upstream_response = true;
-                    content_filter_refusal.get_or_insert(refusal);
+                    text_content.push_str(&transcript_sanitizer.structured_tool_boundary());
+                    has_tool_use = true;
+
+                    // 累积工具的 JSON 输入
+                    tool_json_buffers
+                        .entry(tool_use.tool_use_id.clone())
+                        .or_default()
+                        .push_str(&tool_use.input);
+                    tool_json_names.insert(tool_use.tool_use_id.clone(), tool_use.name.clone());
+
+                    // 如果是完整的工具调用，添加到列表
+                    if tool_use.stop {
+                        saw_completed_tool_use = true;
+                        let buffer = tool_json_buffers
+                            .remove(&tool_use.tool_use_id)
+                            .unwrap_or_default();
+                        tool_json_names.remove(&tool_use.tool_use_id);
+                        let input: serde_json::Value = if buffer.is_empty() {
+                            serde_json::json!({})
+                        } else {
+                            match parse_non_stream_tool_input(&buffer) {
+                                Ok(input) => input,
+                                Err(error) => {
+                                    tracing::warn!(
+                                            error = %error,
+                                            tool_use_id = %tool_use.tool_use_id,
+                                            "非流式工具输入 JSON 解析失败"
+                                    );
+                                    credential_usage.record_failure(
+                                        UsageRecordStatus::Error,
+                                        "api_error",
+                                        format!(
+                                            "upstream tool input JSON parse error for {}: {}",
+                                            tool_use.tool_use_id, error
+                                        ),
+                                    );
+                                    completion.release();
+                                    return envelope::error_response_with_id(
+                                        StatusCode::BAD_GATEWAY,
+                                        "api_error",
+                                        envelope::PUBLIC_PROCESSING_FAILED_MESSAGE,
+                                        &credential_usage.request.request_id,
+                                    );
+                                }
+                            }
+                        };
+
+                        let resolved = super::tool_name_restore::resolve_response_tool_name(
+                            &tool_name_map,
+                            &known_tool_names,
+                            &tool_use.name,
+                        );
+                        let original_name = resolved.original;
+                        let input =
+                            tool_schema_key_map.reverse_tool_input(&resolved.upstream, input);
+                        let input = crate::anthropic::stream::repair_tool_use_input_for_cli(
+                            &original_name,
+                            input,
+                        );
+                        let sig =
+                            crate::anthropic::stream::tool_use_signature(&original_name, &input);
+                        let duplicates_leaked_invoke =
+                            seen_tool_sigs.contains(&sig) && !structured_tool_sigs.contains(&sig);
+                        seen_tool_sigs.insert(sig.clone());
+                        structured_tool_sigs.insert(sig);
+                        if !duplicates_leaked_invoke
+                            && seen_tool_ids.insert(tool_use.tool_use_id.clone())
+                        {
+                            tool_uses.push(json!({
+                                "type": "tool_use",
+                                "id": tool_use.tool_use_id,
+                                "name": original_name,
+                                "input": input
+                            }));
+                        } else {
+                            tracing::debug!(
+                                tool = %original_name,
+                                tool_use_id = %tool_use.tool_use_id,
+                                "重复的结构化 tool_use 已跳过"
+                            );
+                        }
+                    }
                 }
-                if let Some(token_usage) = metadata.token_usage {
+                Event::ContextUsage(context_usage) => {
+                    saw_upstream_context_usage |=
+                        context_usage.context_usage_percentage.is_finite();
+                    // 从上下文使用百分比计算实际的 input_tokens
+                    let window_size = credential_usage.request.context_window_tokens;
+                    let percentage = context_usage.context_usage_percentage;
+                    let actual_input_tokens = if percentage.is_finite() && percentage > 0.0 {
+                        (percentage * (window_size as f64) / 100.0) as i32
+                    } else {
+                        0
+                    };
+                    if actual_input_tokens > 0 {
+                        context_input_tokens = Some(actual_input_tokens);
+                    }
+                    // 上下文使用量达到 100% 时，设置 stop_reason 为 model_context_window_exceeded
+                    if percentage.is_finite()
+                        && percentage >= 100.0
+                        && content_filter_refusal.is_none()
+                    {
+                        stop_reason = "model_context_window_exceeded".to_string();
+                    }
                     tracing::debug!(
-                        input_tokens = token_usage.input_tokens(),
-                        output_tokens = token_usage.output_tokens,
-                        cache_read_input_tokens = token_usage.cache_read_input_tokens,
-                        cache_write_input_tokens = token_usage.cache_write_input_tokens,
-                        "非流式响应收到 metadataEvent token usage"
+                        "收到 contextUsageEvent: {}%, 计算 input_tokens: {}",
+                        context_usage.context_usage_percentage,
+                        actual_input_tokens
                     );
-                    metadata_usage
-                        .get_or_insert_with(Default::default)
-                        .merge_positive_from(&token_usage);
                 }
-            }
-            Event::MessageMetadata(metadata) => {
-                saw_upstream_metadata = true;
-                if let Some(token_usage) = metadata.token_usage {
+                Event::Metadata(metadata) => {
+                    saw_upstream_metadata = true;
+                    if let Some(refusal) = metadata.content_filter_refusal() {
+                        completion.report_refusal(
+                            &credential_usage.request.request_id,
+                            json!(metadata),
+                            metadata.model_access_restricted(),
+                        );
+                        credential_usage
+                            .request
+                            .record_upstream_screening_incident(
+                                completion.credential_id(),
+                                credential_usage.credential_label.clone(),
+                                &metadata,
+                            )
+                            .await;
+                        tracing::warn!(refusal = %refusal, "非流式响应上游内容过滤拒答，按 stop_reason=refusal 结束");
+                        stop_reason = super::stream::REFUSAL_STOP_REASON.to_string();
+                        saw_meaningful_upstream_response = true;
+                        content_filter_refusal.get_or_insert(refusal);
+                    }
+                    if let Some(token_usage) = metadata.token_usage {
+                        tracing::debug!(
+                            input_tokens = token_usage.input_tokens(),
+                            output_tokens = token_usage.output_tokens,
+                            cache_read_input_tokens = token_usage.cache_read_input_tokens,
+                            cache_write_input_tokens = token_usage.cache_write_input_tokens,
+                            "非流式响应收到 metadataEvent token usage"
+                        );
+                        metadata_usage
+                            .get_or_insert_with(Default::default)
+                            .merge_positive_from(&token_usage);
+                    }
+                }
+                Event::MessageMetadata(metadata) => {
+                    saw_upstream_metadata = true;
+                    if let Some(token_usage) = metadata.token_usage {
+                        tracing::debug!(
+                            conversation_id = ?metadata.conversation_id,
+                            utterance_id = ?metadata.utterance_id,
+                            input_tokens = token_usage.input_tokens(),
+                            output_tokens = token_usage.output_tokens,
+                            cache_read_input_tokens = token_usage.cache_read_input_tokens,
+                            cache_write_input_tokens = token_usage.cache_write_input_tokens,
+                            "非流式响应收到 messageMetadataEvent token usage"
+                        );
+                        metadata_usage
+                            .get_or_insert_with(Default::default)
+                            .merge_positive_from(&token_usage);
+                    }
+                }
+                Event::Metering(metering) => {
+                    if metering.usage.is_finite() {
+                        kiro_metering_usage = Some(metering.usage);
+                        saw_upstream_metering = true;
+                    }
+                    if metadata_usage
+                        .as_ref()
+                        .is_none_or(|usage| !super::cache::metadata_usage_has_signal(usage))
+                        && (metering.input_tokens > 0 || metering.output_tokens > 0)
+                    {
+                        let merged_usage = metadata_usage.get_or_insert_with(Default::default);
+                        if metering.input_tokens > 0 {
+                            merged_usage.uncached_input_tokens = metering.input_tokens;
+                        }
+                        if metering.output_tokens > 0 {
+                            merged_usage.output_tokens = metering.output_tokens;
+                        }
+                    }
                     tracing::debug!(
-                        conversation_id = ?metadata.conversation_id,
-                        utterance_id = ?metadata.utterance_id,
-                        input_tokens = token_usage.input_tokens(),
-                        output_tokens = token_usage.output_tokens,
-                        cache_read_input_tokens = token_usage.cache_read_input_tokens,
-                        cache_write_input_tokens = token_usage.cache_write_input_tokens,
-                        "非流式响应收到 messageMetadataEvent token usage"
+                        usage = metering.usage,
+                        input_tokens = metering.input_tokens,
+                        output_tokens = metering.output_tokens,
+                        "非流式响应收到 meteringEvent"
                     );
-                    metadata_usage
-                        .get_or_insert_with(Default::default)
-                        .merge_positive_from(&token_usage);
                 }
-            }
-            Event::Metering(metering) => {
-                if metering.usage.is_finite() {
-                    kiro_metering_usage = Some(metering.usage);
-                    saw_upstream_metering = true;
+                Event::InvalidState(invalid) => {
+                    let message = invalid.error_text();
+                    tracing::warn!(
+                        reason = %invalid.reason,
+                        message = %message,
+                        "非流式响应收到 invalidStateEvent"
+                    );
+                    credential_usage.record_failure(
+                        UsageRecordStatus::Error,
+                        "invalid_request_error",
+                        message.clone(),
+                    );
+                    completion.release();
+                    return envelope::error_response_with_id(
+                        StatusCode::BAD_REQUEST,
+                        "invalid_request_error",
+                        UPSTREAM_INVALID_REQUEST_MESSAGE,
+                        &credential_usage.request.request_id,
+                    );
                 }
-                if metadata_usage
-                    .as_ref()
-                    .is_none_or(|usage| !super::cache::metadata_usage_has_signal(usage))
-                    && (metering.input_tokens > 0 || metering.output_tokens > 0)
-                {
-                    let merged_usage = metadata_usage.get_or_insert_with(Default::default);
-                    if metering.input_tokens > 0 {
-                        merged_usage.uncached_input_tokens = metering.input_tokens;
-                    }
-                    if metering.output_tokens > 0 {
-                        merged_usage.output_tokens = metering.output_tokens;
-                    }
-                }
-                tracing::debug!(
-                    usage = metering.usage,
-                    input_tokens = metering.input_tokens,
-                    output_tokens = metering.output_tokens,
-                    "非流式响应收到 meteringEvent"
-                );
-            }
-            Event::InvalidState(invalid) => {
-                let message = invalid.error_text();
-                tracing::warn!(
-                    reason = %invalid.reason,
-                    message = %message,
-                    "非流式响应收到 invalidStateEvent"
-                );
-                credential_usage.record_failure(
-                    UsageRecordStatus::Error,
-                    "invalid_request_error",
-                    message.clone(),
-                );
-                completion.release();
-                return envelope::error_response_with_id(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_request_error",
-                    UPSTREAM_INVALID_REQUEST_MESSAGE,
-                    &credential_usage.request.request_id,
-                );
-            }
-            Event::Error {
-                error_code,
-                error_message,
-            } => {
-                let detail = format!("upstream error event {}: {}", error_code, error_message);
-                tracing::warn!(error = %detail, "非流式响应收到 error 事件");
-                credential_usage.record_failure(
-                    UsageRecordStatus::Error,
-                    "api_error",
-                    detail.clone(),
-                );
-                completion.report_upstream_body_status_failure(detail);
-                return envelope::error_response_with_id(
-                    StatusCode::BAD_GATEWAY,
-                    "api_error",
-                    envelope::PUBLIC_PROCESSING_FAILED_MESSAGE,
-                    &credential_usage.request.request_id,
-                );
-            }
-            Event::Exception {
-                exception_type,
-                message,
-            } => {
-                if exception_type == "ContentLengthExceededException" {
-                    if content_filter_refusal.is_none() {
-                        stop_reason = "max_tokens".to_string();
-                    }
-                } else {
-                    let detail =
-                        format!("upstream exception event {}: {}", exception_type, message);
-                    tracing::warn!(error = %detail, "非流式响应收到异常事件");
+                Event::Error {
+                    error_code,
+                    error_message,
+                } => {
+                    let detail = format!("upstream error event {}: {}", error_code, error_message);
+                    tracing::warn!(error = %detail, "非流式响应收到 error 事件");
                     credential_usage.record_failure(
                         UsageRecordStatus::Error,
                         "api_error",
@@ -16143,63 +16224,24 @@ async fn handle_non_stream_request(
                         &credential_usage.request.request_id,
                     );
                 }
-            }
-            _ => {}
-        }
-    }
-    let missing_explicit_status = upstream_message_status.is_none();
-    if let Some(status) = upstream_message_status
-        .as_deref()
-        .filter(|status| !status.eq_ignore_ascii_case("COMPLETED"))
-    {
-        let detail = format!(
-            "upstream eventstream ended with incomplete messageStatus={}",
-            status
-        );
-        tracing::warn!(error = %detail, "非流式响应未完成");
-        credential_usage.record_failure(UsageRecordStatus::Error, "api_error", detail);
-        completion.release();
-        return envelope::error_response_with_id(
-            StatusCode::BAD_GATEWAY,
-            "api_error",
-            envelope::PUBLIC_PROCESSING_FAILED_MESSAGE,
-            &credential_usage.request.request_id,
-        );
-    }
-    if content_filter_refusal.is_some() {
-        // A refusal can cut a tool call off mid-input. Never complete or report those calls.
-        tool_json_buffers.clear();
-    }
-    if !tool_json_buffers.is_empty() {
-        for (tool_use_id, buffer) in std::mem::take(&mut tool_json_buffers) {
-            let upstream_name = tool_json_names.remove(&tool_use_id).unwrap_or_default();
-            let resolved = super::tool_name_restore::resolve_response_tool_name(
-                &tool_name_map,
-                &known_tool_names,
-                &upstream_name,
-            );
-            let upstream_name = resolved.upstream;
-            let original_name = resolved.original;
-            let input: serde_json::Value = if buffer.is_empty() {
-                serde_json::json!({})
-            } else {
-                match parse_non_stream_tool_input(&buffer) {
-                    Ok(input) => input,
-                    Err(error) => {
-                        tracing::warn!(
-                            error = %error,
-                            tool_use_id = %tool_use_id,
-                            "非流式 EOF flush 工具输入 JSON 解析失败"
-                        );
+                Event::Exception {
+                    exception_type,
+                    message,
+                } => {
+                    if exception_type == "ContentLengthExceededException" {
+                        if content_filter_refusal.is_none() {
+                            stop_reason = "max_tokens".to_string();
+                        }
+                    } else {
+                        let detail =
+                            format!("upstream exception event {}: {}", exception_type, message);
+                        tracing::warn!(error = %detail, "非流式响应收到异常事件");
                         credential_usage.record_failure(
                             UsageRecordStatus::Error,
                             "api_error",
-                            format!(
-                                "upstream tool input JSON parse error for {}: {}",
-                                tool_use_id, error
-                            ),
+                            detail.clone(),
                         );
-                        completion.release();
+                        completion.report_upstream_body_status_failure(detail);
                         return envelope::error_response_with_id(
                             StatusCode::BAD_GATEWAY,
                             "api_error",
@@ -16208,90 +16250,104 @@ async fn handle_non_stream_request(
                         );
                     }
                 }
-            };
-            let input = tool_schema_key_map.reverse_tool_input(&upstream_name, input);
-            let input =
-                crate::anthropic::stream::repair_tool_use_input_for_cli(&original_name, input);
-            let sig = crate::anthropic::stream::tool_use_signature(&original_name, &input);
-            let duplicates_leaked_invoke =
-                seen_tool_sigs.contains(&sig) && !structured_tool_sigs.contains(&sig);
-            seen_tool_sigs.insert(sig.clone());
-            structured_tool_sigs.insert(sig);
-            if !duplicates_leaked_invoke && seen_tool_ids.insert(tool_use_id.clone()) {
-                tool_uses.push(json!({
-                    "type": "tool_use",
-                    "id": tool_use_id,
-                    "name": original_name,
-                    "input": input
-                }));
-                has_tool_use = true;
-                saw_completed_tool_use = true;
+                _ => {}
             }
         }
-    }
-    let accept_empty_usage = stream_retry_config
-        .rule_for(StreamRetryReason::UsageOnly, "")
-        .final_action(non_stream_status_retry_attempt)
-        == EmptyResponseAction::ReturnEmpty;
-    // 上游报了 COMPLETED 但整条响应没有任何文本、推理或工具调用：仍是空回，不能当成功计费。
-    if !missing_explicit_status && !saw_meaningful_upstream_response && !accept_empty_usage {
-        let detail = super::stream::UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL;
-        tracing::warn!(
-            error = detail,
-            "非流式响应上游报完成但没有任何输出，按空回失败"
-        );
-        record_usage_only_capture(&credential_usage, non_stream_status_retry_attempt);
-        completion.report_empty_turn(detail);
-        credential_usage.record_stream_failure_from_context(
-            UsageRecordStatus::Error,
-            None,
-            Some(("api_error".into(), detail.into())),
-            metadata_usage.as_ref(),
-            context_input_tokens,
-            kiro_metering_usage,
-        );
-        return empty_turn_error_response(
-            &provider.runtime_config_snapshot(),
-            &credential_usage.request.request_id,
-        );
-    }
-    if missing_explicit_status && (saw_meaningful_upstream_response || !accept_empty_usage) {
-        let has_trusted_upstream_completion_signal =
-            saw_upstream_metadata || saw_upstream_context_usage || saw_upstream_metering;
-        // 与流式一致：仅有 usage/metadata 侧信道事件而无任何输出时必须失败，
-        // 不能伪装成已完成的空 end_turn。
-        let terminal_failure = if !saw_meaningful_upstream_response {
-            if has_trusted_upstream_completion_signal {
-                Some(super::stream::UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL)
-            } else {
-                Some(
-                    "upstream eventstream ended without a meaningful assistant, reasoning, or tool event",
-                )
-            }
-        } else if !saw_completed_tool_use && !has_trusted_upstream_completion_signal {
-            Some("upstream eventstream ended without a trusted completion signal")
-        } else {
-            None
-        };
-        if let Some(detail) = terminal_failure {
-            tracing::warn!(error = detail, "非流式响应缺少可信完成信号");
-            if detail == super::stream::UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL {
-                record_usage_only_capture(&credential_usage, non_stream_status_retry_attempt);
-                completion.report_empty_turn(detail);
-                credential_usage.record_stream_failure_from_context(
-                    UsageRecordStatus::Error,
-                    None,
-                    Some(("api_error".into(), detail.into())),
-                    metadata_usage.as_ref(),
-                    context_input_tokens,
-                    kiro_metering_usage,
-                );
-                return empty_turn_error_response(
-                    &provider.runtime_config_snapshot(),
-                    &credential_usage.request.request_id,
-                );
-            }
+        let missing_explicit_status = upstream_message_status.is_none();
+        if let Some(status) = upstream_message_status
+            .as_deref()
+            .filter(|status| !status.eq_ignore_ascii_case("COMPLETED"))
+        {
+            let detail = format!(
+                "upstream eventstream ended with incomplete messageStatus={}",
+                status
+            );
+            tracing::warn!(error = %detail, "非流式响应未完成");
+            credential_usage.record_failure(UsageRecordStatus::Error, "api_error", detail);
             completion.release();
+            return envelope::error_response_with_id(
+                StatusCode::BAD_GATEWAY,
+                "api_error",
+                envelope::PUBLIC_PROCESSING_FAILED_MESSAGE,
+                &credential_usage.request.request_id,
+            );
+        }
+        if content_filter_refusal.is_some() {
+            // A refusal can cut a tool call off mid-input. Never complete or report those calls.
+            tool_json_buffers.clear();
+        }
+        if !tool_json_buffers.is_empty() {
+            for (tool_use_id, buffer) in std::mem::take(&mut tool_json_buffers) {
+                let upstream_name = tool_json_names.remove(&tool_use_id).unwrap_or_default();
+                let resolved = super::tool_name_restore::resolve_response_tool_name(
+                    &tool_name_map,
+                    &known_tool_names,
+                    &upstream_name,
+                );
+                let upstream_name = resolved.upstream;
+                let original_name = resolved.original;
+                let input: serde_json::Value = if buffer.is_empty() {
+                    serde_json::json!({})
+                } else {
+                    match parse_non_stream_tool_input(&buffer) {
+                        Ok(input) => input,
+                        Err(error) => {
+                            tracing::warn!(
+                                error = %error,
+                                tool_use_id = %tool_use_id,
+                                "非流式 EOF flush 工具输入 JSON 解析失败"
+                            );
+                            credential_usage.record_failure(
+                                UsageRecordStatus::Error,
+                                "api_error",
+                                format!(
+                                    "upstream tool input JSON parse error for {}: {}",
+                                    tool_use_id, error
+                                ),
+                            );
+                            completion.release();
+                            return envelope::error_response_with_id(
+                                StatusCode::BAD_GATEWAY,
+                                "api_error",
+                                envelope::PUBLIC_PROCESSING_FAILED_MESSAGE,
+                                &credential_usage.request.request_id,
+                            );
+                        }
+                    }
+                };
+                let input = tool_schema_key_map.reverse_tool_input(&upstream_name, input);
+                let input =
+                    crate::anthropic::stream::repair_tool_use_input_for_cli(&original_name, input);
+                let sig = crate::anthropic::stream::tool_use_signature(&original_name, &input);
+                let duplicates_leaked_invoke =
+                    seen_tool_sigs.contains(&sig) && !structured_tool_sigs.contains(&sig);
+                seen_tool_sigs.insert(sig.clone());
+                structured_tool_sigs.insert(sig);
+                if !duplicates_leaked_invoke && seen_tool_ids.insert(tool_use_id.clone()) {
+                    tool_uses.push(json!({
+                        "type": "tool_use",
+                        "id": tool_use_id,
+                        "name": original_name,
+                        "input": input
+                    }));
+                    has_tool_use = true;
+                    saw_completed_tool_use = true;
+                }
+            }
+        }
+        let accept_empty_usage = stream_retry_config
+            .rule_for(StreamRetryReason::UsageOnly, "")
+            .final_action(non_stream_status_retry_attempt)
+            == EmptyResponseAction::ReturnEmpty;
+        // 上游报了 COMPLETED 但整条响应没有任何文本、推理或工具调用：仍是空回，不能当成功计费。
+        if !missing_explicit_status && !saw_meaningful_upstream_response && !accept_empty_usage {
+            let detail = super::stream::UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL;
+            tracing::warn!(
+                error = detail,
+                "非流式响应上游报完成但没有任何输出，按空回失败"
+            );
+            record_usage_only_capture(&credential_usage, non_stream_status_retry_attempt);
+            completion.report_empty_turn(detail);
             credential_usage.record_stream_failure_from_context(
                 UsageRecordStatus::Error,
                 None,
@@ -16300,15 +16356,110 @@ async fn handle_non_stream_request(
                 context_input_tokens,
                 kiro_metering_usage,
             );
-            if !saw_meaningful_upstream_response {
-                return empty_response_terminal_response(
-                    &provider.runtime_config_snapshot(),
-                    &request_id,
-                    model,
-                    EmptyResponseScenario::NonStreamMissingCompletion,
-                    non_stream_status_retry_attempt,
+            return empty_turn_error_response(
+                &provider.runtime_config_snapshot(),
+                &credential_usage.request.request_id,
+            );
+        }
+        if missing_explicit_status && (saw_meaningful_upstream_response || !accept_empty_usage) {
+            let has_trusted_upstream_completion_signal =
+                saw_upstream_metadata || saw_upstream_context_usage || saw_upstream_metering;
+            // 与流式一致：仅有 usage/metadata 侧信道事件而无任何输出时必须失败，
+            // 不能伪装成已完成的空 end_turn。
+            let terminal_failure = if !saw_meaningful_upstream_response {
+                if has_trusted_upstream_completion_signal {
+                    Some(super::stream::UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL)
+                } else {
+                    Some(
+                        "upstream eventstream ended without a meaningful assistant, reasoning, or tool event",
+                    )
+                }
+            } else if !saw_completed_tool_use && !has_trusted_upstream_completion_signal {
+                Some("upstream eventstream ended without a trusted completion signal")
+            } else {
+                None
+            };
+            if let Some(detail) = terminal_failure {
+                tracing::warn!(error = detail, "非流式响应缺少可信完成信号");
+                if detail == super::stream::UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL {
+                    record_usage_only_capture(&credential_usage, non_stream_status_retry_attempt);
+                    completion.report_empty_turn(detail);
+                    credential_usage.record_stream_failure_from_context(
+                        UsageRecordStatus::Error,
+                        None,
+                        Some(("api_error".into(), detail.into())),
+                        metadata_usage.as_ref(),
+                        context_input_tokens,
+                        kiro_metering_usage,
+                    );
+                    return empty_turn_error_response(
+                        &provider.runtime_config_snapshot(),
+                        &credential_usage.request.request_id,
+                    );
+                }
+                completion.release();
+                credential_usage.record_stream_failure_from_context(
+                    UsageRecordStatus::Error,
+                    None,
+                    Some(("api_error".into(), detail.into())),
+                    metadata_usage.as_ref(),
+                    context_input_tokens,
+                    kiro_metering_usage,
+                );
+                if !saw_meaningful_upstream_response {
+                    return empty_response_terminal_response(
+                        &provider.runtime_config_snapshot(),
+                        &request_id,
+                        model,
+                        EmptyResponseScenario::NonStreamMissingCompletion,
+                        non_stream_status_retry_attempt,
+                    );
+                }
+                return envelope::error_response_with_id(
+                    StatusCode::BAD_GATEWAY,
+                    "api_error",
+                    envelope::PUBLIC_PROCESSING_FAILED_MESSAGE,
+                    &credential_usage.request.request_id,
                 );
             }
+        }
+        text_content.push_str(&transcript_sanitizer.finish());
+
+        // 确定 stop_reason
+        if has_tool_use
+            && (stop_reason == "end_turn" || stop_reason == "model_context_window_exceeded")
+        {
+            stop_reason = "tool_use".to_string();
+        }
+
+        // 构建响应内容
+        let mut content: Vec<serde_json::Value> = Vec::new();
+        if let Err(detail) = append_non_stream_reasoning_and_text_with_options(
+            &mut content,
+            native_reasoning_enabled,
+            extract_xml_thinking,
+            synthetic_thinking_signatures,
+            redacted_thinking.as_deref(),
+            &native_thinking_content,
+            native_thinking_signature.as_deref(),
+            &text_content,
+            &known_tool_names,
+            &tool_name_map,
+            &tool_schema_key_map,
+            &mut seen_tool_sigs,
+            &mut thinking_transcript_sanitizer,
+        ) {
+            tracing::warn!(
+                redacted_thinking_encoded_bytes = redacted_thinking.as_ref().map(String::len),
+                reason = detail,
+                "rejected invalid opaque non-stream redacted reasoning block"
+            );
+            credential_usage.record_failure(
+                UsageRecordStatus::Error,
+                "api_error",
+                detail.to_string(),
+            );
+            completion.release();
             return envelope::error_response_with_id(
                 StatusCode::BAD_GATEWAY,
                 "api_error",
@@ -16316,294 +16467,325 @@ async fn handle_non_stream_request(
                 &credential_usage.request.request_id,
             );
         }
-    }
-    text_content.push_str(&transcript_sanitizer.finish());
 
-    // 确定 stop_reason
-    if has_tool_use && (stop_reason == "end_turn" || stop_reason == "model_context_window_exceeded")
-    {
-        stop_reason = "tool_use".to_string();
-    }
-
-    // 构建响应内容
-    let mut content: Vec<serde_json::Value> = Vec::new();
-    if let Err(detail) = append_non_stream_reasoning_and_text_with_options(
-        &mut content,
-        native_reasoning_enabled,
-        extract_xml_thinking,
-        synthetic_thinking_signatures,
-        redacted_thinking.as_deref(),
-        &native_thinking_content,
-        native_thinking_signature.as_deref(),
-        &text_content,
-        &known_tool_names,
-        &tool_name_map,
-        &tool_schema_key_map,
-        &mut seen_tool_sigs,
-        &mut thinking_transcript_sanitizer,
-    ) {
-        tracing::warn!(
-            redacted_thinking_encoded_bytes = redacted_thinking.as_ref().map(String::len),
-            reason = detail,
-            "rejected invalid opaque non-stream redacted reasoning block"
-        );
-        credential_usage.record_failure(UsageRecordStatus::Error, "api_error", detail.to_string());
-        completion.release();
-        return envelope::error_response_with_id(
-            StatusCode::BAD_GATEWAY,
-            "api_error",
-            envelope::PUBLIC_PROCESSING_FAILED_MESSAGE,
-            &credential_usage.request.request_id,
-        );
-    }
-
-    let suppressed_tool_context_leak_blocks = transcript_sanitizer
-        .suppressed_blocks()
-        .saturating_add(thinking_transcript_sanitizer.suppressed_blocks());
-    let suppressed_tool_context_leak_chars = transcript_sanitizer
-        .suppressed_chars()
-        .saturating_add(thinking_transcript_sanitizer.suppressed_chars());
-    let mut suppressed_tool_context_leak_kinds = transcript_sanitizer
-        .matched_kinds()
-        .into_iter()
-        .chain(thinking_transcript_sanitizer.matched_kinds())
-        .map(str::to_string)
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    suppressed_tool_context_leak_kinds.sort_unstable();
-    if suppressed_tool_context_leak_blocks > 0 {
-        tracing::warn!(
-            suppressed_tool_context_leak_blocks,
-            suppressed_tool_context_leak_chars,
-            suppressed_tool_context_leak_kinds = ?suppressed_tool_context_leak_kinds,
-            "suppressed internal tool transcript from non-streaming assistant response"
-        );
-        credential_usage.request.mark_suppressed_tool_context_leak(
-            suppressed_tool_context_leak_blocks,
-            suppressed_tool_context_leak_chars,
-            suppressed_tool_context_leak_kinds.clone(),
-        );
-        let allow_empty = !super::response_delivery::Delivery::from_content(&content).has_answer()
-            && tool_uses.is_empty()
-            && stream_retry_config
-                .rule_for(
-                    StreamRetryReason::ProtocolContamination,
-                    RESPONSE_PROTOCOL_CONTAMINATION_DETAIL,
-                )
-                .final_action(non_stream_status_retry_attempt)
-                == EmptyResponseAction::ReturnEmpty;
-        credential_usage.record_stream_failure_from_context(
-            UsageRecordStatus::Error,
-            None,
-            Some((
-                "api_error".into(),
-                RESPONSE_PROTOCOL_CONTAMINATION_DETAIL.into(),
-            )),
-            metadata_usage.as_ref(),
-            context_input_tokens,
-            kiro_metering_usage,
-        );
-        if allow_empty {
+        let suppressed_tool_context_leak_blocks = transcript_sanitizer
+            .suppressed_blocks()
+            .saturating_add(thinking_transcript_sanitizer.suppressed_blocks());
+        let suppressed_tool_context_leak_chars = transcript_sanitizer
+            .suppressed_chars()
+            .saturating_add(thinking_transcript_sanitizer.suppressed_chars());
+        let mut suppressed_tool_context_leak_kinds = transcript_sanitizer
+            .matched_kinds()
+            .into_iter()
+            .chain(thinking_transcript_sanitizer.matched_kinds())
+            .map(str::to_string)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        suppressed_tool_context_leak_kinds.sort_unstable();
+        if suppressed_tool_context_leak_blocks > 0 {
+            tracing::warn!(
+                suppressed_tool_context_leak_blocks,
+                suppressed_tool_context_leak_chars,
+                suppressed_tool_context_leak_kinds = ?suppressed_tool_context_leak_kinds,
+                "suppressed internal tool transcript from non-streaming assistant response"
+            );
+            credential_usage.request.mark_suppressed_tool_context_leak(
+                suppressed_tool_context_leak_blocks,
+                suppressed_tool_context_leak_chars,
+                suppressed_tool_context_leak_kinds.clone(),
+            );
+            let allow_empty = !super::response_delivery::Delivery::from_content(&content)
+                .has_answer()
+                && tool_uses.is_empty()
+                && stream_retry_config
+                    .rule_for(
+                        StreamRetryReason::ProtocolContamination,
+                        RESPONSE_PROTOCOL_CONTAMINATION_DETAIL,
+                    )
+                    .final_action(non_stream_status_retry_attempt)
+                    == EmptyResponseAction::ReturnEmpty;
+            credential_usage.record_stream_failure_from_context(
+                UsageRecordStatus::Error,
+                None,
+                Some((
+                    "api_error".into(),
+                    RESPONSE_PROTOCOL_CONTAMINATION_DETAIL.into(),
+                )),
+                metadata_usage.as_ref(),
+                context_input_tokens,
+                kiro_metering_usage,
+            );
+            if allow_empty {
+                completion.release();
+                return empty_response_terminal_response(
+                    &provider.runtime_config_snapshot(),
+                    &request_id,
+                    model,
+                    EmptyResponseScenario::FilteredOutput,
+                    non_stream_status_retry_attempt,
+                );
+            }
             completion.release();
-            return empty_response_terminal_response(
-                &provider.runtime_config_snapshot(),
-                &request_id,
-                model,
-                EmptyResponseScenario::FilteredOutput,
-                non_stream_status_retry_attempt,
+            return envelope::error_response_with_id(
+                StatusCode::BAD_GATEWAY,
+                "api_error",
+                envelope::PUBLIC_PROCESSING_FAILED_MESSAGE,
+                &credential_usage.request.request_id,
             );
         }
-        completion.release();
-        return envelope::error_response_with_id(
-            StatusCode::BAD_GATEWAY,
-            "api_error",
-            envelope::PUBLIC_PROCESSING_FAILED_MESSAGE,
-            &credential_usage.request.request_id,
-        );
-    }
 
-    content.extend(tool_uses);
-    // Kiro 无法表达 tool_choice=none 等约束，这里丢弃不允许的调用；被丢弃的调用不会下发，
-    // 因而也不会产生需要配对的 tool_result。必须先于代码执行，与流式一致：被拦截的调用不执行。
-    let mut response_tool_gate = response_tool_policy.gate();
-    if response_tool_gate.retain_admitted_tool_use_blocks(&mut content) > 0 {
-        has_tool_use = content
-            .iter()
-            .any(|block| block.get("type").and_then(Value::as_str) == Some("tool_use"));
-        if !has_tool_use && stop_reason == "tool_use" {
-            stop_reason = "end_turn".to_string();
+        content.extend(tool_uses);
+        // Kiro 无法表达 tool_choice=none 等约束，这里丢弃不允许的调用；被丢弃的调用不会下发，
+        // 因而也不会产生需要配对的 tool_result。必须先于代码执行，与流式一致：被拦截的调用不执行。
+        let mut response_tool_gate = response_tool_policy.gate();
+        if response_tool_gate.retain_admitted_tool_use_blocks(&mut content) > 0 {
+            has_tool_use = content
+                .iter()
+                .any(|block| block.get("type").and_then(Value::as_str) == Some("tool_use"));
+            if !has_tool_use && stop_reason == "tool_use" {
+                stop_reason = "end_turn".to_string();
+            }
         }
-    }
-    credential_usage
-        .request
-        .mark_response_tool_gate(&response_tool_gate);
-    let code_execution_handled = match code_execution.as_ref() {
-        Some(config) => super::code_execution::rewrite_blocks(&mut content, config).await,
-        None => 0,
-    };
-    if code_execution_handled > 0 {
-        stop_reason = "end_turn".to_string();
-    }
-    if let Some(target) = response_tool_policy.structured_output()
-        && let Some(reason) = super::structured_output::rewrite_content(&mut content, target)
-    {
-        stop_reason = reason.to_string();
-    }
-
-    if credential_usage.request.strip_injected_control_blocks {
-        super::control_block_cleaner::strip_control_blocks_in_content(&mut content);
-    }
-    if credential_usage.request.identity_output_guard {
-        super::identity_guard::scrub_content(&mut content, IDENTITY_GUARD_FALLBACK);
-    }
-    // 正文里复述的 Hash 映射工具名还原为原名，下游不应看到代理内部名称。
-    super::tool_name_restore::restore_tool_names_in_content(&tool_name_map, &mut content);
-
-    if credential_usage.request.force_hide_thinking {
-        super::thinking_display::force_hide_thinking_in_content(&mut content);
-    } else if credential_usage.request.omit_thinking_display {
-        super::thinking_display::omit_thinking_text_in_content(&mut content);
-    }
-
-    let matched_stop_sequence = super::stop_sequence::truncate_content_at_stop_sequence(
-        &mut content,
-        &credential_usage.request.stop_sequences,
-    );
-    if matched_stop_sequence.is_some() {
-        tracing::debug!(
-            stop_sequence = ?matched_stop_sequence,
-            "stop sequence matched in non-streaming response; truncating output"
-        );
-    }
-
-    // 估算输出 tokens
-    let estimated_content_output_tokens = if content.is_empty() {
-        0
-    } else {
-        token::estimate_output_tokens(&content)
-    };
-    let output_tokens = metadata_usage
-        .as_ref()
-        .map(|usage| usage.output_tokens)
-        .filter(|tokens| *tokens > 0)
-        .unwrap_or(estimated_content_output_tokens);
-    // 有可见内容（文本或工具调用）时输出不能记为 0。
-    let output_tokens = if output_tokens <= 0 && !content.is_empty() {
-        1
-    } else {
-        output_tokens
-    };
-    // 与流式一致：内容完整时不按 token 数推断 max_tokens（Kiro 上游不按 max_tokens 截断），
-    // 避免 Claude Code 误判截断后自动续写。
-    if matched_stop_sequence.is_some() {
-        stop_reason = super::stop_sequence::STOP_SEQUENCE_STOP_REASON.to_string();
-    }
-    credential_usage
-        .request
-        .set_downstream_stop_reason(stop_reason.clone());
-    if let Some(capture) = credential_usage
-        .request
-        .request_capture
-        .as_ref()
-        .filter(|capture| capture.wants_tool_choice())
-    {
-        let reply = super::request_capture::reply_from_content(&content, capture.max_reply_bytes());
-        credential_usage.request.capture_tool_choice_reply(
-            &reply,
-            Some(&stop_reason),
-            &response_tool_gate,
-        );
-    }
-
-    // Metadata fields are resolved independently below. Keep the local/context
-    // estimate as the fallback for missing upstream input fields.
-    let estimated_input_tokens = context_input_tokens
-        .filter(|tokens| *tokens > 0)
-        .unwrap_or(input_tokens);
-    let build_local_prompt_cache_usage = should_build_local_prompt_cache_usage(
-        credential_usage.request.prompt_cache_strategy_type,
-        credential_usage.request.simulation_mode,
-    );
-    let usage_input_tokens = if build_local_prompt_cache_usage {
-        estimated_input_tokens.max(credential_usage.request.input_tokens)
-    } else {
-        estimated_input_tokens
-    };
-
-    let usage = super::cache::build_usage_with_simulation_policy(
-        metadata_usage.as_ref(),
-        usage_input_tokens,
-        output_tokens,
-        credential_usage.request.simulated_usage,
-        build_local_prompt_cache_usage,
-    );
-    let has_metadata = metadata_usage
-        .as_ref()
-        .is_some_and(super::cache::metadata_usage_has_signal);
-    let context_estimated = !has_metadata && context_input_tokens.is_some_and(|tokens| tokens > 0);
-    let raw_usage = raw_usage_from_metadata_or_estimate(
-        metadata_usage.as_ref(),
-        estimated_input_tokens,
-        output_tokens,
-    );
-    let usage_source =
-        credential_usage.usage_source(&usage, metadata_usage.as_ref(), context_estimated);
-    let reported_usage = credential_usage.canonical_reported_usage_for_success_with_raw(
-        usage,
-        usage_source,
-        raw_usage,
-    );
-    let delivery = super::response_delivery::Delivery::from_content(&content);
-    let reported_usage = delivery.settle(reported_usage, content_filter_refusal.is_some());
-    *credential_usage.request.delivered.lock() = delivery;
-    *credential_usage.request.billing_override.lock() = Some(reported_usage);
-    if content_filter_refusal.is_some() && reported_usage.output_tokens > 0 {
         credential_usage
             .request
-            .error_metadata
-            .lock()
-            .get_or_insert_with(|| json!({}))["deliveryBilling"] = json!({"partialDelivery": true});
-    }
+            .mark_response_tool_gate(&response_tool_gate);
+        let code_execution_handled = match code_execution.as_ref() {
+            Some(config) => super::code_execution::rewrite_blocks(&mut content, config).await,
+            None => 0,
+        };
+        if code_execution_handled > 0 {
+            stop_reason = "end_turn".to_string();
+        }
+        if let Some(target) = response_tool_policy.structured_output()
+            && let Some(reason) = super::structured_output::rewrite_content(&mut content, target)
+        {
+            stop_reason = reason.to_string();
+        }
 
-    credential_usage
-        .request
-        .latency
-        .inference_attempt_budget
-        .mark_downstream_committed();
-    credential_usage.record_success_reported_with_metering(
-        reported_usage,
-        usage_source,
-        Some(raw_usage),
-        kiro_metering_usage,
-    );
-    completion.report_success();
+        if credential_usage.request.strip_injected_control_blocks {
+            super::control_block_cleaner::strip_control_blocks_in_content(&mut content);
+        }
+        if credential_usage.request.identity_output_guard {
+            super::identity_guard::scrub_content(&mut content, IDENTITY_GUARD_FALLBACK);
+        }
+        // 正文里复述的 Hash 映射工具名还原为原名，下游不应看到代理内部名称。
+        super::tool_name_restore::restore_tool_names_in_content(&tool_name_map, &mut content);
 
-    // 构建 Anthropic 响应
-    let usage_json = reported_usage.to_anthropic_usage_json_with_thinking_tokens(
-        if content_filter_refusal.is_some() || reported_usage.output_tokens <= 0 {
-            None
+        if credential_usage.request.force_hide_thinking {
+            super::thinking_display::force_hide_thinking_in_content(&mut content);
+        } else if credential_usage.request.omit_thinking_display {
+            super::thinking_display::omit_thinking_text_in_content(&mut content);
+        }
+
+        let matched_stop_sequence = super::stop_sequence::truncate_content_at_stop_sequence(
+            &mut content,
+            &credential_usage.request.stop_sequences,
+        );
+        if matched_stop_sequence.is_some() {
+            tracing::debug!(
+                stop_sequence = ?matched_stop_sequence,
+                "stop sequence matched in non-streaming response; truncating output"
+            );
+        }
+
+        // All conversion and display filters have now run. A raw tool event which
+        // this request forbids is not an answer, and must not bypass filtered_output.
+        if content_filter_refusal.is_none()
+            && !has_permitted_tool_event
+            && response_tool_gate.discarded_all_output(
+                super::response_delivery::Delivery::from_content(&content).has_answer(),
+            )
+        {
+            if stream_retry_config.can_retry(
+                StreamRetryReason::ProtocolContamination,
+                FILTERED_TOOL_OUTPUT_DETAIL,
+                non_stream_status_retry_attempt,
+            ) {
+                usage_context.record_upstream_attempt_snapshot(json!({
+                "credentialId":completion.credential_id(), "credentialLabel":credential_usage.credential_label, "attempt":non_stream_status_retry_attempt,
+                "reason":FILTERED_TOOL_OUTPUT_DETAIL, "tokenUsage":metadata_usage,
+                "metering":kiro_metering_usage, "droppedToolUses":response_tool_gate.dropped_summaries(),
+            }));
+                if let Some(response) = retry_non_stream_empty_turn(
+                    NonStreamEmptyTurnRetry {
+                        provider: &provider,
+                        request_body,
+                        kiro_request,
+                        request_id: &request_id,
+                        external_fallback: external_fallback.as_ref(),
+                        capacity_weight_units,
+                        model: preflight_model,
+                        stream_retry_config: &stream_retry_config,
+                        attempt: non_stream_status_retry_attempt,
+                        usage_context: &usage_context,
+                    },
+                    &completion,
+                    FILTERED_TOOL_OUTPUT_DETAIL,
+                )
+                .await
+                {
+                    retry_attempt_prefix = merge_credential_attempts(
+                        retry_attempt_prefix,
+                        completion.attempts().to_vec(),
+                    );
+                    api_response = match response {
+                        NonStreamRetryOutcome::Upstream(response) => *response,
+                        NonStreamRetryOutcome::Rerouted(response) => return response,
+                    };
+                    non_stream_status_retry_attempt =
+                        non_stream_status_retry_attempt.saturating_add(1);
+                    continue;
+                }
+            }
+            credential_usage
+                .request
+                .mark_filtered_tool_output_failure(&response_tool_gate);
+            *credential_usage.request.billing_override.lock() =
+                Some(super::response_delivery::zero_usage());
+            credential_usage.record_stream_failure_from_context(
+                UsageRecordStatus::Error,
+                None,
+                Some(("api_error".into(), FILTERED_TOOL_OUTPUT_DETAIL.into())),
+                metadata_usage.as_ref(),
+                context_input_tokens,
+                kiro_metering_usage,
+            );
+            completion.release();
+            return filtered_tool_output_response(&request_id);
+        }
+
+        // 估算输出 tokens
+        let estimated_content_output_tokens = if content.is_empty() {
+            0
         } else {
-            thinking_tokens_from_content(&content, reported_usage.output_tokens)
-        },
-    );
-    let response_body = json!({
-        "id": envelope::message_id(),
-        "type": "message",
-        "role": "assistant",
-        "content": content,
-        "model": model,
-        "stop_reason": stop_reason,
-        "stop_sequence": matched_stop_sequence,
-        "usage": usage_json
-    });
+            token::estimate_output_tokens(&content)
+        };
+        let output_tokens = metadata_usage
+            .as_ref()
+            .map(|usage| usage.output_tokens)
+            .filter(|tokens| *tokens > 0)
+            .unwrap_or(estimated_content_output_tokens);
+        // 有可见内容（文本或工具调用）时输出不能记为 0。
+        let output_tokens = if output_tokens <= 0 && !content.is_empty() {
+            1
+        } else {
+            output_tokens
+        };
+        // 与流式一致：内容完整时不按 token 数推断 max_tokens（Kiro 上游不按 max_tokens 截断），
+        // 避免 Claude Code 误判截断后自动续写。
+        if matched_stop_sequence.is_some() {
+            stop_reason = super::stop_sequence::STOP_SEQUENCE_STOP_REASON.to_string();
+        }
+        credential_usage
+            .request
+            .set_downstream_stop_reason(stop_reason.clone());
+        if let Some(capture) = credential_usage
+            .request
+            .request_capture
+            .as_ref()
+            .filter(|capture| capture.wants_tool_choice())
+        {
+            let reply =
+                super::request_capture::reply_from_content(&content, capture.max_reply_bytes());
+            credential_usage.request.capture_tool_choice_reply(
+                &reply,
+                Some(&stop_reason),
+                &response_tool_gate,
+            );
+        }
 
-    envelope::json_response_with_id(
-        StatusCode::OK,
-        response_body,
-        &credential_usage.request.request_id,
-        warnings_header,
-    )
+        // Metadata fields are resolved independently below. Keep the local/context
+        // estimate as the fallback for missing upstream input fields.
+        let estimated_input_tokens = context_input_tokens
+            .filter(|tokens| *tokens > 0)
+            .unwrap_or(input_tokens);
+        let build_local_prompt_cache_usage = should_build_local_prompt_cache_usage(
+            credential_usage.request.prompt_cache_strategy_type,
+            credential_usage.request.simulation_mode,
+        );
+        let usage_input_tokens = if build_local_prompt_cache_usage {
+            estimated_input_tokens.max(credential_usage.request.input_tokens)
+        } else {
+            estimated_input_tokens
+        };
+
+        let usage = super::cache::build_usage_with_simulation_policy(
+            metadata_usage.as_ref(),
+            usage_input_tokens,
+            output_tokens,
+            credential_usage.request.simulated_usage,
+            build_local_prompt_cache_usage,
+        );
+        let has_metadata = metadata_usage
+            .as_ref()
+            .is_some_and(super::cache::metadata_usage_has_signal);
+        let context_estimated =
+            !has_metadata && context_input_tokens.is_some_and(|tokens| tokens > 0);
+        let raw_usage = raw_usage_from_metadata_or_estimate(
+            metadata_usage.as_ref(),
+            estimated_input_tokens,
+            output_tokens,
+        );
+        let usage_source =
+            credential_usage.usage_source(&usage, metadata_usage.as_ref(), context_estimated);
+        let reported_usage = credential_usage.canonical_reported_usage_for_success_with_raw(
+            usage,
+            usage_source,
+            raw_usage,
+        );
+        let delivery = super::response_delivery::Delivery::from_content(&content);
+        let reported_usage = delivery.settle(reported_usage, content_filter_refusal.is_some());
+        *credential_usage.request.delivered.lock() = delivery;
+        *credential_usage.request.billing_override.lock() = Some(reported_usage);
+        if content_filter_refusal.is_some() && reported_usage.output_tokens > 0 {
+            credential_usage
+                .request
+                .error_metadata
+                .lock()
+                .get_or_insert_with(|| json!({}))["deliveryBilling"] =
+                json!({"partialDelivery": true});
+        }
+
+        credential_usage
+            .request
+            .latency
+            .inference_attempt_budget
+            .mark_downstream_committed();
+        credential_usage.record_success_reported_with_metering(
+            reported_usage,
+            usage_source,
+            Some(raw_usage),
+            kiro_metering_usage,
+        );
+        completion.report_success();
+
+        // 构建 Anthropic 响应
+        let usage_json = reported_usage.to_anthropic_usage_json_with_thinking_tokens(
+            if content_filter_refusal.is_some() || reported_usage.output_tokens <= 0 {
+                None
+            } else {
+                thinking_tokens_from_content(&content, reported_usage.output_tokens)
+            },
+        );
+        let response_body = json!({
+            "id": envelope::message_id(),
+            "type": "message",
+            "role": "assistant",
+            "content": content,
+            "model": model,
+            "stop_reason": stop_reason,
+            "stop_sequence": matched_stop_sequence,
+            "usage": usage_json
+        });
+
+        return envelope::json_response_with_id(
+            StatusCode::OK,
+            response_body,
+            &credential_usage.request.request_id,
+            warnings_header,
+        );
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
