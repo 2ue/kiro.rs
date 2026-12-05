@@ -31,3 +31,12 @@
 OpenAI Chat Completions 流遵循原 `stream_options.include_usage` 约定，只有请求用量的调用方才会收到流末尾的 `usage`；接入该端点并按流用量结算时应启用该选项。Messages 和 Responses 没有这一额外条件。
 
 旧聚合网关可能在 SSE 中忽略 `error.status`，把 `permission_error` 再归为 403；这类已提交流无法靠 Kiro 的 HTTP 状态回溯改写。`nonRetryableUpstreamRefusal` 对尚未提交响应的明确拒绝提供 HTTP 400；它不能保证第三方旧 SSE 解析器停止换号。发现的 5 次同内容跨账号调用均为非流式、6 秒内拒绝，本项能覆盖这批实际链路；不能据此声称所有流式接入都已修复。
+
+
+## Tool output filtering and local retry admission
+
+When the upstream sends only tools that this request does not permit, the final output filters can remove every tool call. The gateway now checks the delivered response after all text, thinking and tool filters have flushed. With no delivered answer and no permitted or pending tool call, this becomes `local_tool_output_filtered`, a local output protocol error with HTTP 502 before response commitment or an explicit SSE error afterwards. It is separate from content refusal and account access restrictions; it does not disable accounts or mark their models unavailable.
+
+The existing `filtered_output` policy controls retries. This correction permits at most one retry, respects the shared inference attempt budget and the configured requirement to use a different credential, and preserves raw usage/metering from failed attempts as diagnostic snapshots. Delivered content is never replayed; text, visible thinking and permitted tools continue normally. A request containing only forbidden output cannot be converted into an empty success by `return_empty`.
+
+The shared dispatch deadline bounds additional capacity waiting. Once it expires, a ready credential can still take an already permitted retry immediately; capacity waits fail immediately. A slow upstream timeout no longer lowers `localRetryHandoffAfterFailures` from its configured threshold. Physical send limits, the independent first-output deadline and account constraints still apply. This is a change to retry admission, not a conversion of the wall-clock deadline to accumulated queue time.
