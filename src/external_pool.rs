@@ -60,6 +60,7 @@ use crate::{
             collect_known_tool_names_from_request, sanitize_response_content,
         },
         types::MessagesRequest,
+        upstream_timeout::UpstreamTimeoutKind,
         usage::{
             ExternalPoolAttempt, ExternalPoolBilling, ExternalPoolUsageSnapshot, UsageLatencyTrace,
             UsagePublicError, UsageRecord, UsageRecordStatus, UsageRouteKind, UsageRouteSubtype,
@@ -1687,32 +1688,40 @@ fn external_response_body_read_error(
     max_bytes: usize,
     outbound_model: Option<String>,
 ) -> ExternalForwardError {
-    let (message, retryable) = match err {
+    let (message, retryable, timed_out) = match err {
         HttpSendError::ResponseBodyTooLarge { .. } => (
             format!("model endpoint response body exceeds {max_bytes} bytes"),
+            false,
             false,
         ),
         HttpSendError::ResponseBodyTimeout { timeout_secs } => (
             format!("model endpoint response body timeout after {timeout_secs} seconds"),
             true,
+            true,
         ),
         HttpSendError::ResponseHeaderTimeout { timeout_secs } => (
             format!("model endpoint response header timeout after {timeout_secs} seconds"),
+            true,
             true,
         ),
         HttpSendError::Request(err) => (
             sanitized_external_network_error("response read failed", &err),
             true,
+            err.is_timeout(),
         ),
     };
     ExternalForwardError::new(
         ExternalPoolError {
-            status: Some(status),
+            status: Some(if timed_out {
+                StatusCode::GATEWAY_TIMEOUT
+            } else {
+                status
+            }),
             message,
             retryable,
             auto_disable_reason: None,
             cooldown: None,
-            protocol_error: None,
+            protocol_error: timed_out.then_some("response_timeout"),
             raw_upstream_error: None,
         },
         outbound_model,
@@ -1751,6 +1760,21 @@ struct ExternalStreamErrorMask {
     error_id: String,
     pool_id: u64,
     pool_name: String,
+    inference_budget: Option<Arc<InferenceAttemptBudget>>,
+}
+
+fn observe_external_policy_fee(budget: &InferenceAttemptBudget, value: &serde_json::Value) -> bool {
+    let Some(fee) = budget.handling_fee() else {
+        return false;
+    };
+    if !fee.observe_upstream_error_json(value) {
+        return false;
+    }
+    if let Some(risk) = fee.public_refusal() {
+        budget.set_risk_error(risk);
+    }
+    budget.stop_for_policy();
+    true
 }
 
 pub enum ExternalPoolForwardOutcome {
@@ -1799,6 +1823,13 @@ impl ExternalPoolFinalError {
             external_message = %self.message,
             "external pool final error"
         );
+        if let Some(kind) = self.timeout_kind() {
+            let mut response = kind.response(request_id);
+            if let Ok(value) = HeaderValue::from_str(&self.error_id) {
+                response.headers_mut().insert("x-error-id", value);
+            }
+            return response;
+        }
         envelope::error_response_with_id_and_headers(
             public_status,
             public_error_type,
@@ -1809,6 +1840,15 @@ impl ExternalPoolFinalError {
     }
 
     fn public_status(&self) -> StatusCode {
+        // A known upstream timeout must remain a gateway timeout. Converting
+        // it to 502 makes receiving gateways treat model latency as an ingress
+        // transport failure and can quarantine every shared ingress account.
+        if matches!(
+            self.status,
+            StatusCode::REQUEST_TIMEOUT | StatusCode::GATEWAY_TIMEOUT
+        ) {
+            return StatusCode::GATEWAY_TIMEOUT;
+        }
         if self.is_rate_limit() {
             return StatusCode::TOO_MANY_REQUESTS;
         }
@@ -1832,7 +1872,9 @@ impl ExternalPoolFinalError {
     }
 
     fn public_message(&self, external_error_id: &str) -> String {
-        let message = if self.is_rate_limit() {
+        let message = if let Some(kind) = self.timeout_kind() {
+            kind.message()
+        } else if self.is_rate_limit() {
             envelope::PUBLIC_RATE_LIMIT_MESSAGE
         } else if self.is_external_image_too_large() {
             envelope::PUBLIC_IMAGE_TOO_LARGE_MESSAGE
@@ -1846,6 +1888,18 @@ impl ExternalPoolFinalError {
             envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE
         };
         envelope::public_message_with_error_id(message, external_error_id)
+    }
+
+    fn timeout_kind(&self) -> Option<UpstreamTimeoutKind> {
+        match self.route_error_type.as_str() {
+            "first_output_timeout" => Some(UpstreamTimeoutKind::FirstOutput),
+            "idle_timeout" => Some(UpstreamTimeoutKind::Idle),
+            "response_timeout" => Some(UpstreamTimeoutKind::Response),
+            // A literal upstream HTTP 408/504 keeps its actual public status,
+            // but must not be relabelled as a locally enforced timer. Only the
+            // timer-selected route reason carries source=local.
+            _ => None,
+        }
     }
 
     pub fn is_public_invalid_request(&self) -> bool {
@@ -1934,6 +1988,7 @@ struct ExternalUsageCapture {
     usage_candidate_path: Option<String>,
     body_usage_projection_applied: bool,
     stream_error_message: Option<String>,
+    local_timeout_kind: Option<UpstreamTimeoutKind>,
     raw_upstream_error: Option<RawUpstreamError>,
     stream_response_mode: Option<ExternalPoolStreamResponseMode>,
     /// 上游 usage 输入或输出为 0 时的估算修复；外部池透传上游 usage 或路由关闭时为 `None`。
@@ -6538,9 +6593,15 @@ impl ExternalPoolManager {
                             attempts = err.attempts.len(),
                             "external pool early-commit request failed after committing the stream; ending with an SSE error event"
                         );
-                        task_downstream
-                            .send_terminal_error(&task_error_id, &task_request_id)
-                            .await;
+                        if let Some(kind) = err.timeout_kind() {
+                            task_downstream
+                                .send_timeout_error(kind, &task_request_id)
+                                .await;
+                        } else {
+                            task_downstream
+                                .send_terminal_error(&task_error_id, &task_request_id)
+                                .await;
+                        }
                     } else {
                         let _ = task_downstream.fail_before_response_commit(err.clone());
                     }
@@ -7157,7 +7218,8 @@ impl ExternalPoolManager {
                     send_attempt_index = send_attempt_index.saturating_add(1);
                     let outbound_model = forward_err.outbound_model;
                     let err = forward_err.err;
-                    let cross_pool_retry = should_retry_external_cross_pool(&config, &err);
+                    let cross_pool_retry = !route.inference_attempt_budget.policy_stopped()
+                        && should_retry_external_cross_pool(&config, &err);
                     let action = if cross_pool_retry {
                         "retry_next"
                     } else {
@@ -7209,7 +7271,8 @@ impl ExternalPoolManager {
                     let same_pool_retry_count = same_pool_retry_counts.entry(pool_id).or_insert(0);
                     let same_pool_retry_limit =
                         retry_pipeline::same_pool_retry_limit(&config, &err);
-                    if *same_pool_retry_count < same_pool_retry_limit
+                    if !route.inference_attempt_budget.policy_stopped()
+                        && *same_pool_retry_count < same_pool_retry_limit
                         && route.inference_attempt_budget.available_attempts(0) > 0
                     {
                         *same_pool_retry_count = (*same_pool_retry_count).saturating_add(1);
@@ -7501,6 +7564,18 @@ impl ExternalPoolManager {
             known_tool_names,
             response_body_timeout_secs,
         } = prepared;
+        if external_shared_first_output_expired(&route.inference_attempt_budget) {
+            let mut error = external_output_timeout_error(
+                UpstreamTimeoutKind::FirstOutput,
+                "business-request first-output deadline expired before external send",
+                config,
+                outbound_model,
+                true,
+            );
+            // No upstream send happened, so this cannot be a pool-health event.
+            error.err.cooldown = None;
+            return Err(error);
+        }
         if let Err(rejection) = route
             .inference_attempt_budget
             .reserve(InferenceAttemptKind::ExternalPool, 0)
@@ -7549,7 +7624,20 @@ impl ExternalPoolManager {
             }
         }
         let upstream_header_started_at = Instant::now();
+        let shared_output_deadline =
+            external_shared_first_output_deadline(&route.inference_attempt_budget);
         let response = tokio::select! {
+            biased;
+            _ = external_pool_stream_pre_output_hold_deadline(shared_output_deadline) => {
+                route.inference_attempt_budget.record_upstream_header_wait(upstream_header_started_at.elapsed());
+                return Err(external_output_timeout_error(
+                    UpstreamTimeoutKind::FirstOutput,
+                    "business-request first-output deadline expired while waiting for external response headers",
+                    config,
+                    outbound_model.clone(),
+                    true,
+                ));
+            }
             response = request.send() => {
                 route.inference_attempt_budget.record_upstream_header_wait(
                     upstream_header_started_at.elapsed(),
@@ -7564,7 +7652,7 @@ impl ExternalPoolManager {
                     );
                     ExternalForwardError::new(
                         ExternalPoolError {
-                            status: None,
+                            status: err.is_timeout().then_some(StatusCode::GATEWAY_TIMEOUT),
                             message: sanitized_external_network_error("request send failed", &err),
                             retryable: true,
                             auto_disable_reason: None,
@@ -7574,7 +7662,7 @@ impl ExternalPoolManager {
                                 ),
                                 "network_error".to_string(),
                             )),
-                            protocol_error: None,
+                            protocol_error: err.is_timeout().then_some("response_timeout"),
                             raw_upstream_error: None,
                         },
                         outbound_model.clone(),
@@ -7611,6 +7699,16 @@ impl ExternalPoolManager {
         if !status.is_success() {
             let headers = response.headers().clone();
             let body = tokio::select! {
+                biased;
+                _ = external_pool_stream_pre_output_hold_deadline(external_shared_first_output_deadline(&route.inference_attempt_budget)) => {
+                    return Err(external_output_timeout_error(
+                        UpstreamTimeoutKind::FirstOutput,
+                        "business-request first-output deadline expired while reading external error response",
+                        config,
+                        outbound_model.clone(),
+                        true,
+                    ));
+                }
                 body = response_bytes_with_limit_and_body_timeout(
                     response,
                     response_body_timeout_secs,
@@ -7637,6 +7735,9 @@ impl ExternalPoolManager {
                     })
                 },
             );
+            if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) {
+                observe_external_policy_fee(&route.inference_attempt_budget, &value);
+            }
             return Err(ExternalForwardError::new(
                 classify_external_error(status, body, headers, config),
                 outbound_model.clone(),
@@ -7658,6 +7759,24 @@ impl ExternalPoolManager {
                 ));
             }
             route.latency_trace.mark_upstream_header(route.started_at);
+            // Legacy early-commit mode explicitly permits slow first content
+            // while heartbeats are flowing. Preserve that default when the
+            // new request-wide deadline is disabled; opt-in shared protection
+            // bounds both clocks before a receiving gateway times out.
+            let first_output_timeout_secs = if route.early_commit.is_some()
+                && route
+                    .inference_attempt_budget
+                    .first_output_deadline()
+                    .is_none()
+            {
+                0
+            } else {
+                config.external_pool_stream_first_output_timeout_secs
+            };
+            let first_output_clock = Arc::new(ExternalFirstOutputClock::new(
+                route.inference_attempt_budget.clone(),
+                first_output_timeout_secs,
+            ));
             let mut body_stream = response.bytes_stream();
             let upstream_chunk_index =
                 crate::diagnostics::capture::is_active().then(|| Arc::new(AtomicU64::new(0)));
@@ -7694,6 +7813,7 @@ impl ExternalPoolManager {
                 error_id: route.error_id.clone(),
                 pool_id: pool.id,
                 pool_name: pool.name.clone(),
+                inference_budget: Some(route.inference_attempt_budget.clone()),
             });
             let transcript_state = Arc::new(SyncMutex::new(
                 ExternalAnthropicTranscriptState::new_with_error_context(
@@ -7728,6 +7848,7 @@ impl ExternalPoolManager {
                     stream_error_mask.as_ref(),
                     &transcript_state,
                     stream_idle_timeout,
+                    &first_output_clock,
                     &outbound_model,
                     upstream_chunk_index.as_deref(),
                 ))
@@ -7760,6 +7881,7 @@ impl ExternalPoolManager {
                     stream_error_mask.as_ref(),
                     &transcript_state,
                     stream_idle_timeout,
+                    &first_output_clock,
                     &outbound_model,
                     upstream_chunk_index.as_deref(),
                 )
@@ -7800,12 +7922,14 @@ impl ExternalPoolManager {
                     let early_commit_downstream = early_commit_downstream.clone();
                     let upstream_chunk_index = upstream_chunk_index.clone();
                     let capture_request_id = capture_request_id.clone();
+                    let first_output_clock = first_output_clock.clone();
                     async move {
                         if finished {
                             return None;
                         }
                         if let Some(prefix_chunk) = prefix.take().filter(|chunk| !chunk.is_empty())
                         {
+                            first_output_clock.observe_output(&prefix_chunk);
                             last_keepalive_at = Instant::now();
                             return Some((
                                 Ok(Bytes::from(prefix_chunk)),
@@ -7832,6 +7956,7 @@ impl ExternalPoolManager {
                                 client_model.as_deref(),
                             );
                             if !projected.is_empty() {
+                                first_output_clock.observe_output(&projected);
                                 last_keepalive_at = Instant::now();
                                 return Some((
                                     Ok(Bytes::from(projected)),
@@ -7848,6 +7973,18 @@ impl ExternalPoolManager {
                             }
                             tokio::select! {
                                 biased;
+                                _ = first_output_clock.wait() => {
+                                    drop(lease);
+                                    let error = external_timeout_sse_bytes(
+                                        UpstreamTimeoutKind::FirstOutput,
+                                        &usage_capture,
+                                        &stream_error_mask.request_id,
+                                    );
+                                    return Some((
+                                        Ok(error),
+                                        (body_stream, None, Vec::new(), None, last_chunk_at, last_keepalive_at, true),
+                                    ));
+                                }
                                 chunk = body_stream.next() => {
                                     match chunk {
                                         Some(Ok(chunk)) => {
@@ -7872,6 +8009,7 @@ impl ExternalPoolManager {
                                                 client_model.as_deref(),
                                             );
                                             if !projected.is_empty() {
+                                                first_output_clock.observe_output(&projected);
                                                 last_keepalive_at = Instant::now();
                                                 return Some((
                                                     Ok(Bytes::from(projected)),
@@ -8004,14 +8142,13 @@ impl ExternalPoolManager {
                                 }
                                 _ = external_pool_stream_idle_deadline(last_chunk_at, stream_idle_timeout) => {
                                     drop(lease);
-                                    let seconds = stream_idle_timeout
-                                        .map(|timeout| timeout.as_secs())
-                                        .unwrap_or_default();
+                                    let error = external_timeout_sse_bytes(
+                                        UpstreamTimeoutKind::Idle,
+                                        &usage_capture,
+                                        &stream_error_mask.request_id,
+                                    );
                                     return Some((
-                                        Err(std::io::Error::other(format!(
-                                            "model endpoint stream idle timeout after {} seconds",
-                                            seconds
-                                        ))),
+                                        Ok(error),
                                         (
                                             body_stream,
                                             None,
@@ -8078,6 +8215,16 @@ impl ExternalPoolManager {
             })
         } else {
             let bytes = tokio::select! {
+                biased;
+                _ = external_pool_stream_pre_output_hold_deadline(external_shared_first_output_deadline(&route.inference_attempt_budget)) => {
+                    return Err(external_output_timeout_error(
+                        UpstreamTimeoutKind::FirstOutput,
+                        "business-request first-output deadline expired while reading external response",
+                        config,
+                        outbound_model.clone(),
+                        true,
+                    ));
+                }
                 body = response_bytes_with_limit_and_body_timeout(
                     response,
                     response_body_timeout_secs,
@@ -8117,6 +8264,9 @@ impl ExternalPoolManager {
                 ));
             }
             if success_response_looks_like_error_body(&bytes) {
+                if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    observe_external_policy_fee(&route.inference_attempt_budget, &value);
+                }
                 return Err(ExternalForwardError::new(
                     success_error_body_protocol_error(&bytes, config),
                     outbound_model.clone(),
@@ -10383,20 +10533,20 @@ impl ExternalPoolManager {
         );
         let compat_input_tokens = standard_usage.input_tokens;
         let billable_input_tokens = standard_usage.billable_input_tokens;
-        let output_tokens = standard_usage.output_tokens;
+        let mut output_tokens = standard_usage.output_tokens;
         let cache_read_input_tokens = standard_usage.cache_read_input_tokens;
         let cache_creation_input_tokens = standard_usage.cache_creation_input_tokens;
         let cache_creation_5m_input_tokens = standard_usage.cache_creation_5m_input_tokens;
         let cache_creation_1h_input_tokens = standard_usage.cache_creation_1h_input_tokens;
-        let pricing_available = billing
+        let mut pricing_available = billing
             .as_ref()
             .is_some_and(|billing| billing.pricing_available);
-        let estimated_cost_usd = billing
+        let mut estimated_cost_usd = billing
             .as_ref()
             .filter(|billing| billing.pricing_available)
             .map(|billing| billing.billable_cost_usd)
             .unwrap_or(0.0);
-        let pricing_model = billing
+        let mut pricing_model = billing
             .as_ref()
             .and_then(|billing| billing.pricing_model.clone());
         let usage_source = external_record_usage_source(billing.as_ref(), usage.is_some());
@@ -10406,6 +10556,30 @@ impl ExternalPoolManager {
             .rev()
             .find_map(|attempt| attempt.outbound_model.clone());
         let latency_trace = external_usage_latency_trace(route);
+        let mut error_metadata = error_diagnostics.metadata;
+        if let Some(fee) = route.inference_attempt_budget.handling_fee() {
+            match fee.charge(
+                &route.pricing_catalog,
+                &route.requested_model(),
+                output_tokens,
+            ) {
+                Ok(Some(charge)) => {
+                    output_tokens = charge.billable_output_tokens;
+                    if let Some(price) = charge.output_cost_per_token {
+                        estimated_cost_usd += f64::from(charge.added_output_tokens) * price;
+                        pricing_available = true;
+                        pricing_model = Some(charge.pricing_model.clone());
+                    }
+                    error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
+                        charge.audit_json();
+                }
+                Err(error) => {
+                    error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
+                        json!({"applied":false,"reason":error.to_string()});
+                }
+                Ok(None) => {}
+            }
+        }
         route.recorder.record(UsageRecord {
             id: route.request_id.clone(),
             created_at: Utc::now().to_rfc3339(),
@@ -10480,7 +10654,7 @@ impl ExternalPoolManager {
             error_id: error_diagnostics.error_id,
             error_metadata: route
                 .inference_attempt_budget
-                .merge_screening_metadata(error_diagnostics.metadata),
+                .merge_screening_metadata(error_metadata),
             raw_upstream_error: error_diagnostics.raw_upstream_error,
             public_error_status_code: error_diagnostics
                 .public_error
@@ -10643,6 +10817,16 @@ impl ExternalStreamUsageGuard {
         if !self.terminal_event_forwarded && external_stream_chunk_has_terminal_event(chunk) {
             self.terminal_event_forwarded = true;
         }
+        // A receiving gateway normally closes immediately after an SSE error.
+        // Keep the locally classified timeout rather than recording that normal
+        // close as a separate client cancellation.
+        if self
+            .usage_capture
+            .as_ref()
+            .is_some_and(|capture| capture.lock().local_timeout_kind.is_some())
+        {
+            self.terminal_event_forwarded = true;
+        }
     }
 
     fn mark_first_token_if_output(&mut self, chunk: &Bytes) {
@@ -10690,11 +10874,20 @@ impl ExternalStreamUsageGuard {
             .as_ref()
             .and_then(|capture| capture.lock().stream_error_message.clone());
         if let Some(message) = stream_error_message {
+            let timeout_kind = self
+                .usage_capture
+                .as_ref()
+                .and_then(|capture| capture.lock().local_timeout_kind);
+            let failure_status = if timeout_kind.is_some() {
+                UsageRecordStatus::UpstreamTimeout
+            } else {
+                UsageRecordStatus::StreamError
+            };
             record_external_stream_end(
                 &self.route,
                 &self.pool,
                 &self.attempts,
-                "upstream_status_error",
+                timeout_kind.map_or("upstream_status_error", UpstreamTimeoutKind::code),
                 Some(&message),
                 self.downstream_chunks_forwarded,
                 self.downstream_bytes_forwarded,
@@ -10709,7 +10902,7 @@ impl ExternalStreamUsageGuard {
                 route: &self.route,
                 pool: &self.pool,
                 outbound_model: self.outbound_model.as_deref(),
-                status: UsageRecordStatus::StreamError,
+                status: failure_status,
                 response_status: self.response_status,
                 response_content_type: self.response_content_type.as_deref(),
                 outbound_body: &self.outbound_body,
@@ -10723,7 +10916,7 @@ impl ExternalStreamUsageGuard {
                 route: &self.route,
                 pool: &self.pool,
                 outbound_model: self.outbound_model.as_deref(),
-                status: UsageRecordStatus::StreamError,
+                status: failure_status,
                 response_status: self.response_status,
                 response_content_type: self.response_content_type.as_deref(),
                 outbound_body: &self.outbound_body,
@@ -10736,19 +10929,23 @@ impl ExternalStreamUsageGuard {
                 &self.route,
                 Some(&self.pool),
                 self.attempts.clone(),
-                UsageRecordStatus::StreamError,
-                Some("stream_error".to_string()),
+                failure_status,
+                Some(timeout_kind.map_or("stream_error", UpstreamTimeoutKind::code).to_string()),
                 Some(message.clone()),
                 Some(format!("stream_error: {}", message)),
                 UsageErrorDiagnostics {
-                    status_code: Some(StatusCode::OK.as_u16()),
+                    status_code: Some(if timeout_kind.is_some() { 504 } else { StatusCode::OK.as_u16() }),
                     source: Some("external_account_stream".to_string()),
                     error_id: Some(self.route.error_id.clone()),
-                    metadata: Some(json!({ "streamErrorEvent": true })),
-                    public_error: Some(external_stream_public_error(
-                        "api_error",
-                        &self.route.error_id,
-                    )),
+                    metadata: Some(json!({ "streamErrorEvent": true, "localTimeout": timeout_kind.map(UpstreamTimeoutKind::code) })),
+                    public_error: Some(match timeout_kind {
+                        Some(kind) => UsagePublicError {
+                            status_code: 504,
+                            error_type: "overloaded_error".into(),
+                            message: envelope::public_message_with_error_id(kind.message(), &self.route.request_id),
+                        },
+                        None => external_stream_public_error("api_error", &self.route.error_id),
+                    }),
                     raw_upstream_error: self
                         .usage_capture
                         .as_ref()
@@ -11126,25 +11323,80 @@ fn external_sse_data_has_first_output(value: &serde_json::Value) -> bool {
                 _ => false,
             }
         }
-        Some("content_block_start") => value
-            .get("content_block")
-            .and_then(|value| value.get("type"))
-            .and_then(|value| value.as_str())
-            .is_some_and(|block_type| {
-                matches!(
-                    block_type,
-                    "tool_use" | "server_tool_use" | "redacted_thinking"
-                )
-            }),
-        _ => false,
+        Some("content_block_start") => value.get("content_block").is_some_and(|block| match block
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+        {
+            Some("tool_use" | "server_tool_use") => true,
+            Some("text") => block
+                .get("text")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|text| !text.is_empty()),
+            Some("thinking") => block
+                .get("thinking")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|thinking| !thinking.is_empty()),
+            Some("redacted_thinking") => block
+                .get("data")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|data| !data.is_empty()),
+            _ => false,
+        }),
+        _ => openai_stream_data_has_semantic_output(value),
     }
+}
+
+fn openai_stream_data_has_semantic_output(value: &serde_json::Value) -> bool {
+    value
+        .get("choices")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|choices| {
+            choices.iter().any(|choice| {
+                [
+                    "/message/content",
+                    "/delta/content",
+                    "/text",
+                    "/delta/reasoning_content",
+                    "/delta/reasoning",
+                ]
+                .iter()
+                .filter_map(|pointer| choice.pointer(pointer))
+                .any(|value| match value {
+                    serde_json::Value::String(text) => !text.is_empty(),
+                    serde_json::Value::Array(items) => content_items_have_external_output(items),
+                    _ => false,
+                }) || ["/delta/tool_calls", "/message/tool_calls"]
+                    .iter()
+                    .filter_map(|pointer| {
+                        choice
+                            .pointer(pointer)
+                            .and_then(serde_json::Value::as_array)
+                    })
+                    .flatten()
+                    .any(|tool| {
+                        ["/id", "/function/name", "/function/arguments"]
+                            .iter()
+                            .filter_map(|pointer| {
+                                tool.pointer(pointer).and_then(serde_json::Value::as_str)
+                            })
+                            .any(|text| !text.is_empty())
+                    })
+            })
+        })
 }
 
 impl Drop for ExternalStreamUsageGuard {
     fn drop(&mut self) {
+        // A caller may close as soon as it receives an explicit upstream error
+        // (including the billable-refusal adapter). Keep that known failure and
+        // its original evidence rather than relabelling it as a client drop.
+        let known_upstream_error = self
+            .usage_capture
+            .as_ref()
+            .is_some_and(|capture| capture.lock().stream_error_message.is_some());
         // 下游已经收到终止事件后才关连接（例如 sub2api 读到 message_stop 就 Close，不等上游 EOF），
         // 这次响应是完整的：按成功落账并保留 usage，只是比上游 EOF 早了一步。
-        if !self.completed && self.terminal_event_forwarded {
+        if !self.completed && (self.terminal_event_forwarded || known_upstream_error) {
             self.record_success();
             return;
         }
@@ -11925,6 +12177,114 @@ fn external_pre_output_stream_network_error(
     )
 }
 
+/// A typed timer failure. A shared business-request deadline never permits
+/// another pool send; a shorter per-pool timer may still use the existing retry
+/// budget. Neither path changes the configured account cooldown policy.
+fn external_output_timeout_error(
+    kind: UpstreamTimeoutKind,
+    message: impl Into<String>,
+    config: &ExternalPoolsConfig,
+    outbound_model: Option<String>,
+    shared_deadline_expired: bool,
+) -> ExternalForwardError {
+    ExternalForwardError::new(
+        ExternalPoolError {
+            status: Some(StatusCode::GATEWAY_TIMEOUT),
+            message: message.into(),
+            retryable: !shared_deadline_expired,
+            auto_disable_reason: None,
+            cooldown: Some((
+                Duration::from_secs(config.external_pool_network_error_cooldown_secs.max(1)),
+                "network_error".to_string(),
+            )),
+            protocol_error: Some(match kind {
+                UpstreamTimeoutKind::FirstOutput => "stream_pre_output_first_output_timeout",
+                UpstreamTimeoutKind::Idle => "stream_pre_output_idle_timeout",
+                UpstreamTimeoutKind::Response => "response_timeout",
+            }),
+            raw_upstream_error: None,
+        },
+        outbound_model,
+    )
+}
+
+fn external_shared_first_output_deadline(budget: &InferenceAttemptBudget) -> Option<Instant> {
+    budget.first_output_deadline().map(Instant::from_std)
+}
+
+fn external_shared_first_output_expired(budget: &InferenceAttemptBudget) -> bool {
+    budget
+        .remaining_first_output_timeout()
+        .is_some_and(|remaining| remaining.is_zero())
+}
+
+/// Per-pool and request clocks share a semantic-output latch. Releasing
+/// message_start, empty text blocks and pings does not satisfy either clock.
+struct ExternalFirstOutputClock {
+    budget: Arc<InferenceAttemptBudget>,
+    attempt_deadline: Option<Instant>,
+    semantic_output_seen: AtomicBool,
+}
+
+impl ExternalFirstOutputClock {
+    fn new(budget: Arc<InferenceAttemptBudget>, timeout_secs: u64) -> Self {
+        Self {
+            budget,
+            attempt_deadline: (timeout_secs > 0)
+                .then(|| Instant::now() + Duration::from_secs(timeout_secs)),
+            semantic_output_seen: AtomicBool::new(false),
+        }
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        if self.semantic_output_seen.load(Ordering::Acquire) {
+            return None;
+        }
+        match (
+            self.attempt_deadline,
+            external_shared_first_output_deadline(&self.budget),
+        ) {
+            (Some(attempt), Some(shared)) => Some(attempt.min(shared)),
+            (attempt, shared) => attempt.or(shared),
+        }
+    }
+
+    fn observe_output(&self, bytes: &[u8]) {
+        if self.semantic_output_seen.load(Ordering::Acquire) {
+            return;
+        }
+        let mut offset = 0;
+        while let Some((index, delimiter_len)) = find_sse_event_delimiter(&bytes[offset..]) {
+            let end = offset + index + delimiter_len;
+            if std::str::from_utf8(&bytes[offset..end])
+                .ok()
+                .is_some_and(external_sse_event_has_first_output)
+            {
+                self.semantic_output_seen.store(true, Ordering::Release);
+                self.budget.mark_semantic_output();
+                return;
+            }
+            offset = end;
+        }
+    }
+
+    async fn wait(&self) {
+        external_pool_stream_pre_output_hold_deadline(self.deadline()).await;
+    }
+}
+
+fn external_timeout_sse_bytes(
+    kind: UpstreamTimeoutKind,
+    usage_capture: &Arc<SyncMutex<ExternalUsageCapture>>,
+    request_id: &str,
+) -> Bytes {
+    let mut capture = usage_capture.lock();
+    capture.local_timeout_kind = Some(kind);
+    capture.stream_error_message = Some(kind.code().to_string());
+    drop(capture);
+    Bytes::from(kind.sse_event(Some(request_id)).to_sse_string())
+}
+
 fn external_sse_event_name(event: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(event).ok()?;
     text.lines().find_map(|line| {
@@ -12070,6 +12430,7 @@ async fn pre_read_external_stream_before_commit<S>(
     stream_error_mask: &ExternalStreamErrorMask,
     transcript_state: &Arc<SyncMutex<ExternalAnthropicTranscriptState>>,
     stream_idle_timeout: Option<Duration>,
+    first_output_clock: &ExternalFirstOutputClock,
     outbound_model: &Option<String>,
     upstream_chunk_index: Option<&AtomicU64>,
 ) -> Result<Instant, ExternalForwardError>
@@ -12085,14 +12446,9 @@ where
     // the local rescue path. Without it the hold window commits the buffered prefix and the
     // request can no longer fail over (production 2026-10-21: 451 external requests ended with
     // no output after 144–261 seconds).
-    // Measured per attempt: a failover pool gets its own full window.
-    let attempt_started_at = Instant::now();
-    let first_output_deadline =
-        (config.external_pool_stream_first_output_timeout_secs > 0).then(|| {
-            attempt_started_at
-                + Duration::from_secs(config.external_pool_stream_first_output_timeout_secs)
-        });
-    let hold_deadline = hold_deadline.filter(|_| first_output_deadline.is_none());
+    // The per-pool clock may restart on failover. The shared request clock does
+    // not; it also remains active after an empty start or heartbeat is released.
+    let hold_deadline = hold_deadline.filter(|_| first_output_clock.deadline().is_none());
     loop {
         while let Some((idx, delimiter_len)) = find_sse_event_delimiter(buffer) {
             let end = idx + delimiter_len;
@@ -12141,6 +12497,7 @@ where
                 ));
             }
             if commits_downstream {
+                first_output_clock.observe_output(prefix);
                 return Ok(last_chunk_at);
             }
         }
@@ -12164,6 +12521,16 @@ where
         }
 
         tokio::select! {
+            biased;
+            _ = first_output_clock.wait() => {
+                return Err(external_output_timeout_error(
+                    UpstreamTimeoutKind::FirstOutput,
+                    "external model produced no semantic output before the first-output deadline",
+                    config,
+                    outbound_model.clone(),
+                    external_shared_first_output_expired(&route.inference_attempt_budget),
+                ));
+            }
             chunk = body_stream.next() => {
                 match chunk {
                     Some(Ok(chunk)) => {
@@ -12226,26 +12593,6 @@ where
                 );
                 return Ok(last_chunk_at);
             }
-            _ = external_pool_stream_pre_output_hold_deadline(first_output_deadline) => {
-                let seconds = config.external_pool_stream_first_output_timeout_secs;
-                tracing::warn!(
-                    request_id = %route.request_id,
-                    error_id = %route.error_id,
-                    pool_id = pool.id,
-                    pool_name = %pool.name,
-                    first_output_timeout_secs = seconds,
-                    buffered_prefix_bytes = prefix.len(),
-                    "external pool stream produced no semantic output before the first-output timeout; failing over"
-                );
-                return Err(external_pre_output_stream_network_error(
-                    format!(
-                        "model endpoint produced no semantic output within {} seconds",
-                        seconds
-                    ),
-                    config,
-                    outbound_model.clone(),
-                ));
-            }
             _ = external_pool_stream_idle_deadline(last_chunk_at, stream_idle_timeout) => {
                 let seconds = stream_idle_timeout
                     .map(|timeout| timeout.as_secs())
@@ -12258,13 +12605,15 @@ where
                     idle_timeout_secs = seconds,
                     "external pool stream idled before downstream semantic output"
                 );
-                return Err(external_pre_output_stream_network_error(
+                return Err(external_output_timeout_error(
+                    UpstreamTimeoutKind::Idle,
                     format!(
                         "model endpoint stream idle timeout before semantic output after {} seconds",
                         seconds
                     ),
                     config,
                     outbound_model.clone(),
+                    external_shared_first_output_expired(&route.inference_attempt_budget),
                 ));
             }
         }
@@ -14196,6 +14545,12 @@ fn auto_disable_reason_enabled(config: &ExternalPoolsConfig, reason: &str) -> bo
 }
 
 fn error_type_for_external_error(err: &ExternalPoolError) -> String {
+    match err.protocol_error {
+        Some("stream_pre_output_first_output_timeout") => return "first_output_timeout".into(),
+        Some("stream_pre_output_idle_timeout") => return "idle_timeout".into(),
+        Some("response_timeout") => return "response_timeout".into(),
+        _ => {}
+    }
     if let Some(reason) = err.auto_disable_reason.as_deref() {
         return reason.to_string();
     }
@@ -16314,6 +16669,9 @@ fn maybe_mask_external_stream_error_event(
             continue;
         };
         if external_stream_payload_is_error(explicit_error_event, &value) {
+            if let Some(budget) = mask.inference_budget.as_ref() {
+                observe_external_policy_fee(budget, &value);
+            }
             has_error_payload = true;
             break;
         }

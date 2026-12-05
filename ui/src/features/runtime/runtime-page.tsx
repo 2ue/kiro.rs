@@ -410,6 +410,7 @@ function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
     kiroUpstreamStreamRetryMaxAttempts: toWhole(draft.kiroUpstreamStreamRetryMaxAttempts, 1, 100),
     kiroUpstreamUsageOnlyRetryMaxAttempts: toWhole(draft.kiroUpstreamUsageOnlyRetryMaxAttempts, 1, 100),
     inferenceUpstreamMaxAttempts: toWhole(draft.inferenceUpstreamMaxAttempts, 1, 10),
+    inferenceFirstOutputTimeoutSecs: toWhole(draft.inferenceFirstOutputTimeoutSecs, 0, 3600),
     auxiliaryUpstreamMaxAttempts: toWhole(draft.auxiliaryUpstreamMaxAttempts, 1, 10),
     auxiliaryUpstreamMaxConcurrentRequests: toWhole(draft.auxiliaryUpstreamMaxConcurrentRequests, 1, 256),
     tokenRefreshMaxRpm: toWhole(draft.tokenRefreshMaxRpm, 1, 6000),
@@ -953,7 +954,8 @@ export function RuntimePage() {
                 <NumField label="单次响应总时长上限" desc="一次上游响应最多持续多久；上游持续慢慢输出、一直不结束时，到点结束本次响应并释放账号并发。0 表示不限制；默认 3600 秒。" value={draft.kiroUpstreamStreamMaxDurationSecs} min={0} max={86400} suffix="秒" onChange={set('kiroUpstreamStreamMaxDurationSecs')} />
                 <NumField label="流式保活间隔" desc="上游暂时没有新内容时，每隔多久向客户端发一次保活心跳，防止客户端或中间代理因空闲断开；默认 5 秒。" value={draft.streamKeepaliveIntervalSecs} min={1} max={300} suffix="秒" onChange={set('streamKeepaliveIntervalSecs')} />
                 <NumField label="首输出前静默保留" desc="上游还没有输出时，最多多少秒内不向客户端写入，以便失败时无感换号；超过后开始下发并保活，不再换号。0 表示一直保留到首个输出；默认 15 秒。" value={draft.streamPreOutputHoldSecs} min={0} max={60} suffix="秒" onChange={set('streamPreOutputHoldSecs')} />
-                <NumField label="首输出等待上限" desc="上游返回响应头后最多等待多少秒出现首个内容；超时断开上游并释放账号，未写入时换号重试，已写入时返回过载错误让客户端重试。0 表示关闭（默认）。开启时应大于慢模型的首输出耗时，建议不低于 300 秒。" value={draft.streamFirstOutputTimeoutSecs} min={0} max={3600} suffix="秒" onChange={set('streamFirstOutputTimeoutSecs')} />
+                <NumField label="单次首输出等待上限" desc="每次上游返回响应头后等待首个内容的上限；可在单请求总期限内换号重试。0 关闭此单次上限。" value={draft.streamFirstOutputTimeoutSecs} min={0} max={3600} suffix="秒" onChange={set('streamFirstOutputTimeoutSecs')} />
+                <NumField label="单请求首内容总期限" desc="从请求进入开始计算，涵盖账号排队、响应头等待、重试和渠道切换；只有实际文字、思考或工具调用才能结束等待。ping 不重置期限。超时明确返回 504；若接入网关有首内容超时，请设置为比其更短的值。0 关闭（默认）。" value={draft.inferenceFirstOutputTimeoutSecs} min={0} max={3600} suffix="秒" onChange={set('inferenceFirstOutputTimeoutSecs')} />
                 <TogField label="非空回通用协议错误重试" desc="仅控制未归类为空回的上游状态/协议错误；空回恢复统一在「冷却与空回策略」配置。" checked={draft.kiroUpstreamStreamRetryEnabled} onChange={set('kiroUpstreamStreamRetryEnabled')} />
                 <NumField label="首输出前普通错误最多尝试" desc="仅用于未归类为空回的通用状态/协议错误，包含第一次；空回场景使用统一策略次数。" value={draft.kiroUpstreamStreamRetryMaxAttempts} min={1} max={100} suffix="次" disabled={!draft.kiroUpstreamStreamRetryEnabled} onChange={set('kiroUpstreamStreamRetryMaxAttempts')} />
                 <NumField label="单请求推理发送硬上限" desc="本地换号、首输出前重试、请求体重试、外部池故障转移和本地救援共享；默认 4，与账号数量无关。" value={draft.inferenceUpstreamMaxAttempts} min={1} max={10} suffix="次" onChange={set('inferenceUpstreamMaxAttempts')} />

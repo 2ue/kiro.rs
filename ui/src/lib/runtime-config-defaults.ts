@@ -596,6 +596,7 @@ export const emptyRuntimeConfig: RuntimeConfig = {
   kiroUpstreamStreamRetryMaxAttempts: 6,
   kiroUpstreamUsageOnlyRetryMaxAttempts: 2,
   inferenceUpstreamMaxAttempts: 4,
+  inferenceFirstOutputTimeoutSecs: 0,
   auxiliaryUpstreamMaxAttempts: 2,
   auxiliaryUpstreamMaxConcurrentRequests: 16,
   tokenRefreshMaxRpm: 60,

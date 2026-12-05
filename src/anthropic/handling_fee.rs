@@ -1,7 +1,14 @@
-//! Read-only fee receipts for an explicitly opted-in receiving gateway.
-//! The inference response remains an error/refusal and its token counts remain real.
-use super::{envelope, middleware::AppState};
-use crate::common::auth::RequestApiKeyIdentity;
+//! Optional risk handling charge expressed as additional billable output tokens.
+//! Trusted upstream metadata is the only trigger; raw tokens and the one-request
+//! additive projection are retained in a private audit, never in refusal text.
+use super::{envelope, middleware::AppState, pricing::PricingCatalog};
+use crate::{
+    common::auth::RequestApiKeyIdentity,
+    kiro::model::events::{
+        MetadataEvent, MetadataRefusal, MetadataStopDetails, MetadataUpstreamError,
+    },
+    model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode},
+};
 use axum::{
     Extension, Json,
     extract::{Path, Request, State},
@@ -9,7 +16,408 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use serde_json::json;
+use parking_lot::Mutex;
+use serde::Serialize;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct HandlingFeeError {
+    pub code: &'static str,
+    pub message: &'static str,
+}
+impl std::fmt::Display for HandlingFeeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+impl std::error::Error for HandlingFeeError {}
+fn invalid(code: &'static str, message: &'static str) -> HandlingFeeError {
+    HandlingFeeError { code, message }
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HandlingFeeCharge {
+    pub raw_output_tokens: i32,
+    pub added_output_tokens: i32,
+    pub billable_output_tokens: i32,
+    pub pricing_model: String,
+    pub output_cost_per_token: Option<f64>,
+    pub matched_markers: Vec<String>,
+    pub reason_code: String,
+    pub configured_amount_units: u64,
+    pub mode: UpstreamHandlingFeeMode,
+}
+impl HandlingFeeCharge {
+    /// Internal diagnostics only; the normal usage contains just billable tokens.
+    pub(crate) fn audit_json(&self) -> Value {
+        json!({"version":2,"settlement":"billable_output_tokens","mode":self.mode,
+            "configuredAmountUnits":self.configured_amount_units,"currency":"USD","scale":8,
+            "pricingModel":self.pricing_model,"outputCostPerToken":self.output_cost_per_token,
+            "matchedMarkers":self.matched_markers,"reasonCode":self.reason_code,
+            "rawOutputTokens":self.raw_output_tokens,"addedOutputTokens":self.added_output_tokens,
+            "billableOutputTokens":self.billable_output_tokens,"rawTokenUsageUnchanged":true,
+            "oncePerRequest":true,"applied":true})
+    }
+}
+
+#[derive(Debug, Default)]
+struct FeeObservation {
+    matched_markers: BTreeSet<String>,
+    reason_code: Option<String>,
+    public_refusal: Option<super::risk_error::RiskError>,
+    charge: Option<HandlingFeeCharge>,
+    error: Option<HandlingFeeError>,
+}
+
+/// One instance belongs to the shared inference budget, not to a credential attempt.
+#[derive(Debug)]
+pub(crate) struct HandlingFeeState {
+    config: UpstreamHandlingFeeConfig,
+    markers: Vec<String>,
+    inner: Mutex<FeeObservation>,
+}
+impl HandlingFeeState {
+    pub(crate) fn new(config: UpstreamHandlingFeeConfig, markers: Vec<String>) -> Self {
+        Self {
+            config,
+            markers,
+            inner: Mutex::new(FeeObservation::default()),
+        }
+    }
+    /// Call only for a parsed authoritative upstream error/metadata event. Neither
+    /// prompt text nor locally generated session/rule refusals enter this API.
+    pub(crate) fn observe_trusted(&self, metadata: &MetadataEvent) -> bool {
+        if !self.config.configured_positive() {
+            return false;
+        }
+        let matched = metadata.matching_error_markers(&self.markers);
+        if matched.is_empty() {
+            return false;
+        }
+        let mut effective = metadata.clone();
+        effective.matched_error_markers = matched.clone();
+        let mut state = self.inner.lock();
+        state.matched_markers.extend(matched);
+        let risk = super::risk_error::RiskError::from_metadata(&effective);
+        state.reason_code.get_or_insert_with(|| risk.code.clone());
+        state
+            .public_refusal
+            .get_or_insert_with(|| risk.with_policy_stop(true));
+        true
+    }
+    pub(crate) fn public_refusal(&self) -> Option<super::risk_error::RiskError> {
+        self.inner.lock().public_refusal.clone()
+    }
+    /// Inspect only an actual upstream HTTP-error body or SSE `error` frame.
+    /// The caller establishes transport provenance; this parser never visits
+    /// content, choices, output, tool payloads or arbitrary nested JSON strings.
+    pub(crate) fn observe_upstream_error_json(&self, value: &Value) -> bool {
+        let Some(object) = value.as_object() else {
+            return false;
+        };
+        if [
+            "content",
+            "choices",
+            "output",
+            "messages",
+            "role",
+            "completion",
+        ]
+        .iter()
+        .any(|key| object.contains_key(*key))
+        {
+            return false;
+        }
+        let top_error = object.get("type").and_then(Value::as_str) == Some("error");
+        let Some(error) = object
+            .get("error")
+            .filter(|error| error.is_object() || error.is_string())
+            .or_else(|| top_error.then_some(value))
+        else {
+            return false;
+        };
+        if object
+            .get("type")
+            .and_then(Value::as_str)
+            .is_some_and(|kind| kind != "error")
+        {
+            return false;
+        }
+        if [error.get("source"), object.get("source")]
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .any(|source| source.eq_ignore_ascii_case("local"))
+        {
+            return false;
+        }
+        let code = error
+            .get("code")
+            .and_then(Value::as_str)
+            .or_else(|| error.get("type").and_then(Value::as_str))
+            .unwrap_or_default();
+        if code.to_ascii_lowercase().starts_with("local_") {
+            return false;
+        }
+        let message = error
+            .get("message")
+            .and_then(Value::as_str)
+            .or_else(|| error.as_str())
+            .unwrap_or_default();
+        let string = |camel: &str, snake: &str| {
+            error
+                .get(camel)
+                .or_else(|| error.get(snake))
+                .or_else(|| object.get(camel))
+                .or_else(|| object.get(snake))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        };
+        let details = error
+            .get("stopDetails")
+            .or_else(|| error.get("stop_details"))
+            .or_else(|| object.get("stopDetails"))
+            .or_else(|| object.get("stop_details"));
+        let refusal = details.and_then(|details| details.get("refusal"));
+        let stop_details = refusal
+            .and_then(Value::as_object)
+            .map(|refusal| MetadataStopDetails {
+                refusal: Some(MetadataRefusal {
+                    category: refusal
+                        .get("category")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    explanation: refusal
+                        .get("explanation")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                }),
+            });
+        self.observe_trusted(&MetadataEvent {
+            stop_reason: string("stopReason", "stop_reason"),
+            stop_details,
+            upstream_error: Some(MetadataUpstreamError {
+                event_type: "error".into(),
+                code: code.into(),
+                message: message.into(),
+            }),
+            ..Default::default()
+        })
+    }
+    pub(crate) fn matched(&self) -> bool {
+        self.config.configured_positive() && !self.inner.lock().matched_markers.is_empty()
+    }
+    pub(crate) fn assessment(&self) -> Option<Value> {
+        let state = self.inner.lock();
+        if state.matched_markers.is_empty() {
+            return None;
+        }
+        Some(
+            json!({"version":2,"settlement":"billable_output_tokens","mode":self.config.mode,
+            "configuredAmountUnits":self.config.amount_units().unwrap_or(0),"scale":8,"currency":"USD",
+            "configuredOutputTokens":self.config.output_tokens,"matchedMarkers":state.matched_markers,
+            "reasonCode":state.reason_code,"rawTokenUsageUnchanged":true,"oncePerRequest":true,
+            "applied":state.charge.is_some(),"calculationError":state.error.as_ref().map(|e|e.code)}),
+        )
+    }
+    /// Select the additive amount once at the final public model's output price.
+    /// The first terminal caller supplies canonical unadjusted raw tokens. That
+    /// finalization is immutable: all later protocol/record projections receive
+    /// the identical charge even if they pass a different or already-billable
+    /// value. Original upstream raw-usage details remain on the usage record.
+    pub(crate) fn charge(
+        &self,
+        pricing: &PricingCatalog,
+        model: &str,
+        raw_output_tokens: i32,
+    ) -> Result<Option<HandlingFeeCharge>, HandlingFeeError> {
+        if !self.config.configured_positive() {
+            return Ok(None);
+        }
+        let mut state = self.inner.lock();
+        if state.matched_markers.is_empty() {
+            return Ok(None);
+        }
+        if let Some(previous) = state.charge.as_ref() {
+            return Ok(Some(previous.clone()));
+        }
+        if raw_output_tokens < 0 {
+            let error = invalid(
+                "handling_fee_invalid_raw_output",
+                "Raw output tokens must be nonnegative.",
+            );
+            state.error = Some(error.clone());
+            return Err(error);
+        }
+        let amount = match self.config.amount_units() {
+            Ok(amount) => amount,
+            Err(_) => {
+                let error = invalid(
+                    "handling_fee_invalid_amount",
+                    "Configured handling amount is invalid.",
+                );
+                state.error = Some(error.clone());
+                return Err(error);
+            }
+        };
+        let price = pricing
+            .model_pricing(model)
+            .map(|p| p.output_cost_per_token);
+        let added = match self.config.mode {
+            UpstreamHandlingFeeMode::OutputTokens => self.config.output_tokens,
+            UpstreamHandlingFeeMode::Usd => match price {
+                Some(price) => match usd_units_to_output_tokens(amount, price) {
+                    Ok(value) => value,
+                    Err(error) => {
+                        state.error = Some(error.clone());
+                        return Err(error);
+                    }
+                },
+                None => {
+                    let error = invalid(
+                        "handling_fee_output_price_unavailable",
+                        "No output-token price is available for the final response model.",
+                    );
+                    state.error = Some(error.clone());
+                    return Err(error);
+                }
+            },
+        };
+        let added = match i32::try_from(added) {
+            Ok(tokens) => tokens,
+            Err(_) => {
+                let error = invalid(
+                    "handling_fee_output_overflow",
+                    "Configured handling output tokens exceed the supported signed 32-bit range.",
+                );
+                state.error = Some(error.clone());
+                return Err(error);
+            }
+        };
+        let billable = match raw_output_tokens.checked_add(added) {
+            Some(tokens) => tokens,
+            None => {
+                let error = invalid(
+                    "handling_fee_output_overflow",
+                    "Billable output tokens exceed the supported signed 32-bit range.",
+                );
+                state.error = Some(error.clone());
+                return Err(error);
+            }
+        };
+        let charge = HandlingFeeCharge {
+            raw_output_tokens,
+            added_output_tokens: added,
+            billable_output_tokens: billable,
+            pricing_model: model.to_string(),
+            output_cost_per_token: price.filter(|p| p.is_finite() && *p > 0.0),
+            matched_markers: state.matched_markers.iter().cloned().collect(),
+            reason_code: state.reason_code.clone().unwrap_or_default(),
+            configured_amount_units: amount,
+            mode: self.config.mode,
+        };
+        state.error = None;
+        state.charge = Some(charge.clone());
+        Ok(Some(charge))
+    }
+    #[cfg(test)]
+    pub(crate) fn audit(&self) -> Option<Value> {
+        let state = self.inner.lock();
+        if let Some(charge) = &state.charge {
+            return Some(charge.audit_json());
+        }
+        drop(state);
+        self.assessment()
+    }
+}
+
+/// Ceiling of configured decimal USD / configured decimal output price. Parsing
+/// the finite f64's canonical decimal avoids float rounding at exact boundaries.
+fn usd_units_to_output_tokens(
+    amount_units: u64,
+    output_price: f64,
+) -> Result<u64, HandlingFeeError> {
+    if !output_price.is_finite() || output_price <= 0.0 {
+        return Err(invalid(
+            "handling_fee_output_price_unavailable",
+            "The final model's output price must be finite and positive.",
+        ));
+    }
+    let text = output_price.to_string();
+    let (mantissa, exponent) = text
+        .split_once(['e', 'E'])
+        .map_or((text.as_str(), 0), |(m, e)| {
+            (m, e.parse::<i32>().unwrap_or(i32::MIN))
+        });
+    let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    let digits = format!("{whole}{fraction}");
+    let numerator = digits.parse::<u128>().map_err(|_| {
+        invalid(
+            "handling_fee_price_precision",
+            "Output price exceeds supported exact decimal precision.",
+        )
+    })?;
+    let scale = (fraction.len() as i32)
+        .checked_sub(exponent)
+        .ok_or_else(|| {
+            invalid(
+                "handling_fee_price_precision",
+                "Output price exponent is unsupported.",
+            )
+        })?;
+    let (price_numerator, price_denominator) = if scale >= 0 {
+        (numerator, 10u128.checked_pow(scale as u32))
+    } else {
+        (
+            numerator
+                .checked_mul(10u128.checked_pow(scale.unsigned_abs()).ok_or_else(|| {
+                    invalid(
+                        "handling_fee_price_precision",
+                        "Output price exponent is unsupported.",
+                    )
+                })?)
+                .ok_or_else(|| {
+                    invalid(
+                        "handling_fee_price_precision",
+                        "Output price exponent is unsupported.",
+                    )
+                })?,
+            Some(1),
+        )
+    };
+    let price_denominator = price_denominator.ok_or_else(|| {
+        invalid(
+            "handling_fee_price_precision",
+            "Output price exponent is unsupported.",
+        )
+    })?;
+    let numerator = (amount_units as u128)
+        .checked_mul(price_denominator)
+        .ok_or_else(|| {
+            invalid(
+                "handling_fee_output_overflow",
+                "Handling output token conversion overflowed.",
+            )
+        })?;
+    let denominator = 100_000_000u128
+        .checked_mul(price_numerator)
+        .filter(|d| *d > 0)
+        .ok_or_else(|| {
+            invalid(
+                "handling_fee_price_precision",
+                "Output price exceeds supported exact decimal precision.",
+            )
+        })?;
+    let value = numerator / denominator + u128::from(numerator % denominator != 0);
+    u64::try_from(value).map_err(|_| {
+        invalid(
+            "handling_fee_output_overflow",
+            "Handling output token conversion overflowed.",
+        )
+    })
+}
 
 async fn receipt(
     pool: &sqlx::PgPool,
@@ -80,41 +488,79 @@ pub(crate) async fn lookup_receipt(
     response
 }
 
+/// Legacy receipt hints are intentionally no longer emitted. Billing is carried
+/// by the normal protocol usage emitted by the request finalizer.
 pub(crate) async fn receipt_hint(
-    State(state): State<AppState>,
+    State(_state): State<AppState>,
     request: Request,
     next: Next,
 ) -> Response {
-    let inference = request.method() == axum::http::Method::POST
-        && ["/messages", "/chat/completions", "/responses"]
-            .iter()
-            .any(|suffix| request.uri().path().ends_with(suffix));
-    let enabled = inference
-        && state.kiro_provider.as_ref().is_some_and(|provider| {
-            let config = provider.runtime_config_snapshot();
-            let fee = &config.request_screening.session_protection.handling_fee;
-            fee.enabled && fee.amount_units().is_ok_and(|amount| amount > 0)
-        });
-    let mut response = next.run(request).await;
-    if enabled {
-        response
-            .headers_mut()
-            .insert("x-policy-fee-lookup", HeaderValue::from_static("v1"));
-    }
-    response
+    next.run(request).await
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::pricing::ModelPricing;
     use super::*;
-    use crate::{
-        anthropic::session_protection::ProtectionContext, kiro::model::events::MetadataEvent,
-        model::request_screening::SessionProtectionConfig,
-    };
+    use crate::kiro::model::events::{MetadataRefusal, MetadataStopDetails};
+    use std::sync::Arc;
+
+    fn configuration(mode: UpstreamHandlingFeeMode) -> UpstreamHandlingFeeConfig {
+        UpstreamHandlingFeeConfig {
+            enabled: true,
+            amount_usd: "0.05".into(),
+            mode,
+            output_tokens: 19,
+        }
+    }
+    fn metadata() -> MetadataEvent {
+        MetadataEvent {
+            stop_reason: Some("CONTENT_FILTERED".into()),
+            stop_details: Some(MetadataStopDetails {
+                refusal: Some(MetadataRefusal {
+                    category: Some("CYBER".into()),
+                    explanation: Some(
+                        "The selected model cannot continue this conversation.".into(),
+                    ),
+                }),
+            }),
+            ..Default::default()
+        }
+    }
+    fn state(config: UpstreamHandlingFeeConfig) -> HandlingFeeState {
+        HandlingFeeState::new(config, vec!["CONTENT_FILTERED".into(), "CYBER".into()])
+    }
+
+    #[test]
+    fn handling_fee_default_serialization_keeps_existing_off_config_hash() {
+        assert_eq!(
+            serde_json::to_value(UpstreamHandlingFeeConfig::default()).unwrap(),
+            json!({"enabled":false,"amountUsd":"0"})
+        );
+        let old: UpstreamHandlingFeeConfig =
+            serde_json::from_value(json!({"enabled":true,"amountUsd":"0.05"})).unwrap();
+        assert_eq!(old.mode, UpstreamHandlingFeeMode::Usd);
+        assert_eq!(old.output_tokens, 0);
+        assert_eq!(
+            serde_json::to_value(old).unwrap(),
+            json!({"enabled":true,"amountUsd":"0.05"})
+        );
+        assert!(
+            serde_json::from_value::<UpstreamHandlingFeeConfig>(json!({"outputTokens":-1}))
+                .is_err()
+        );
+        assert!(
+            serde_json::from_value::<UpstreamHandlingFeeConfig>(json!({"mode":"unknown"})).is_err()
+        );
+        let bad = UpstreamHandlingFeeConfig {
+            output_tokens: i32::MAX as u64 + 1,
+            ..Default::default()
+        };
+        assert!(bad.validate().is_err());
+    }
 
     #[test]
     fn handling_fee_amounts_use_fixed_precision_and_reject_invalid_values() {
-        use crate::model::request_screening::UpstreamHandlingFeeConfig as Fee;
         for (text, expected) in [
             ("0", 0),
             ("0.00000001", 1),
@@ -123,9 +569,9 @@ mod tests {
             ("1000", 100_000_000_000),
         ] {
             assert_eq!(
-                Fee {
-                    enabled: true,
-                    amount_usd: text.into()
+                UpstreamHandlingFeeConfig {
+                    amount_usd: text.into(),
+                    ..Default::default()
                 }
                 .amount_units()
                 .unwrap(),
@@ -142,87 +588,269 @@ mod tests {
             "美元1",
         ] {
             assert!(
-                Fee {
-                    enabled: true,
-                    amount_usd: text.into()
+                UpstreamHandlingFeeConfig {
+                    amount_usd: text.into(),
+                    ..Default::default()
                 }
                 .amount_units()
                 .is_err()
             );
         }
-        assert!(!Fee::default().enabled);
     }
 
-    #[tokio::test]
-    async fn handling_fee_receipt_is_independent_key_scoped_and_coalesces_account_retries() {
-        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
-            return;
-        };
-        let mut config = crate::model::config::Config::default();
-        config.postgres.url = Some(url);
-        let store = crate::storage::postgres::PostgresStore::connect_test(&config)
-            .await
-            .unwrap();
-        let mut policy = SessionProtectionConfig {
-            enabled: false,
+    #[test]
+    fn handling_fee_usd_conversion_is_exact_ceiling_at_model_price_boundaries() {
+        for (units, price, expected) in [
+            (5_000_000, 0.000025, 2000),
+            (5_000_000, 0.000015, 3334),
+            (1, 0.000015, 1),
+            (3, 0.00000001, 3),
+            (100_000_000, 0.5, 2),
+            (100_000_001, 0.5, 3),
+            (100_000_000, 10.0, 1),
+        ] {
+            assert_eq!(
+                usd_units_to_output_tokens(units, price).unwrap(),
+                expected,
+                "{units}/{price}"
+            );
+        }
+        for price in [0.0, -0.000015, f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+            assert!(usd_units_to_output_tokens(5_000_000, price).is_err());
+        }
+        assert!(usd_units_to_output_tokens(u64::MAX, 1e-300).is_err());
+    }
+
+    #[test]
+    fn handling_fee_off_zero_and_unmatched_metadata_leave_output_unchanged() {
+        let pricing = PricingCatalog::new();
+        for config in [
+            UpstreamHandlingFeeConfig::default(),
+            UpstreamHandlingFeeConfig {
+                enabled: true,
+                ..Default::default()
+            },
+            UpstreamHandlingFeeConfig {
+                enabled: true,
+                mode: UpstreamHandlingFeeMode::OutputTokens,
+                ..Default::default()
+            },
+        ] {
+            let state = state(config);
+            assert!(!state.observe_trusted(&metadata()));
+            assert!(!state.matched());
+            assert!(
+                state
+                    .charge(&pricing, "claude-sonnet-5", 27)
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(state.audit().is_none());
+        }
+        let state = state(configuration(UpstreamHandlingFeeMode::OutputTokens));
+        // A prepopulated `matched_error_markers` vector is not authoritative input.
+        let injected = MetadataEvent {
+            matched_error_markers: vec!["CYBER".into()],
             ..Default::default()
         };
-        policy.handling_fee.enabled = true;
-        policy.handling_fee.amount_usd = "0.05".into();
-        policy.upstream_error_markers = vec!["model_access_restricted".into()];
-        let body = bytes::Bytes::from_static(
-            br#"{"messages":[{"role":"user","content":"ordinary request"}]}"#,
-        );
-        let context = ProtectionContext::new(
-            store.pool().clone(),
-            policy,
-            &axum::http::HeaderMap::new(),
-            body,
-            "/v1/messages".into(),
-            Some("payer-a".into()),
-            Some("测试渠道".into()),
-            None,
-            &json!({}),
-        )
-        .unwrap();
-        let metadata = MetadataEvent::from_upstream_error(
-            "error",
-            "model_access_restricted",
-            "model_access_restricted",
-        )
-        .unwrap();
-        for credential in [10, 11, 10] {
-            context
-                .upstream(
-                    "req_feetest",
-                    credential,
-                    Some(format!("账号{credential}")),
-                    &metadata,
-                )
-                .await
-                .unwrap();
-        }
-        assert!(context.existing_block().await.unwrap().is_none());
-        let first = receipt(store.pool(), "req_feetest", "payer-a")
-            .await
-            .unwrap()
+        assert!(!state.observe_trusted(&injected));
+        assert!(!state.matched());
+        assert!(state.charge(&pricing, "unknown", 10).unwrap().is_none());
+    }
+
+    #[test]
+    fn handling_fee_final_model_price_controls_conversion_and_audit_separates_raw() {
+        let pricing = PricingCatalog::new();
+        pricing
+            .upsert_manual_price(
+                "manual-final",
+                ModelPricing {
+                    input_cost_per_token: 0.000001,
+                    output_cost_per_token: 0.000025,
+                    ..Default::default()
+                },
+            )
             .unwrap();
-        assert_eq!(first["fee"]["amountUnits"], 5_000_000);
-        assert_eq!(first["fee"]["rawTokenUsageUnchanged"], true);
-        assert!(
-            receipt(store.pool(), "req_feetest", "payer-b")
-                .await
-                .unwrap()
-                .is_none()
+        let state = state(configuration(UpstreamHandlingFeeMode::Usd));
+        assert!(state.observe_trusted(&metadata()));
+        let charge = state.charge(&pricing, "manual-final", 7).unwrap().unwrap();
+        assert_eq!(
+            (
+                charge.raw_output_tokens,
+                charge.added_output_tokens,
+                charge.billable_output_tokens
+            ),
+            (7, 2000, 2007)
         );
-        let again = receipt(store.pool(), "req_feetest", "payer-a")
-            .await
+        assert_eq!(charge.pricing_model, "manual-final");
+        let audit = charge.audit_json();
+        assert_eq!(audit["rawOutputTokens"], 7);
+        assert_eq!(audit["addedOutputTokens"], 2000);
+        assert_eq!(audit["rawTokenUsageUnchanged"], true);
+        assert_eq!(audit["settlement"], "billable_output_tokens");
+        // Later catalogue/model changes cannot charge the request again.
+        pricing
+            .upsert_manual_price(
+                "manual-final",
+                ModelPricing {
+                    input_cost_per_token: 0.000001,
+                    output_cost_per_token: 0.000001,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            state.charge(&pricing, "other-model", 7).unwrap().unwrap(),
+            charge
+        );
+    }
+
+    #[test]
+    fn handling_fee_direct_token_mode_does_not_require_a_known_model_price() {
+        let state = state(configuration(UpstreamHandlingFeeMode::OutputTokens));
+        state.observe_trusted(&metadata());
+        let pricing = PricingCatalog::new();
+        let charge = state
+            .charge(&pricing, "definitely-unknown-unpriced-model", 4)
             .unwrap()
             .unwrap();
         assert_eq!(
-            first, again,
-            "multiple account incidents yield one stable receipt"
+            (
+                charge.raw_output_tokens,
+                charge.added_output_tokens,
+                charge.billable_output_tokens
+            ),
+            (4, 19, 23)
         );
-        assert!(!first.to_string().contains("ordinary request"));
+        assert_eq!(charge.output_cost_per_token, None);
+    }
+
+    #[test]
+    fn handling_fee_once_state_coalesces_multiple_markers_retries_and_concurrent_finalizers() {
+        let state = Arc::new(state(configuration(UpstreamHandlingFeeMode::OutputTokens)));
+        let pricing = Arc::new(PricingCatalog::new());
+        for _attempt in 0..4 {
+            assert!(state.observe_trusted(&metadata()));
+        }
+        let workers = (0..12)
+            .map(|_| {
+                let s = state.clone();
+                let p = pricing.clone();
+                std::thread::spawn(move || s.charge(&p, "claude-sonnet-5", 10).unwrap().unwrap())
+            })
+            .collect::<Vec<_>>();
+        let charges = workers
+            .into_iter()
+            .map(|w| w.join().unwrap())
+            .collect::<Vec<_>>();
+        assert!(
+            charges
+                .iter()
+                .all(|c| c.added_output_tokens == 19 && c.billable_output_tokens == 29)
+        );
+        assert_eq!(
+            state
+                .charge(&pricing, "claude-opus-5", 29)
+                .unwrap()
+                .unwrap()
+                .billable_output_tokens,
+            29
+        );
+        let projected = state
+            .charge(&pricing, "claude-opus-5", 15)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (
+                projected.raw_output_tokens,
+                projected.added_output_tokens,
+                projected.billable_output_tokens
+            ),
+            (10, 19, 29)
+        );
+        assert_eq!(projected.matched_markers.len(), 2);
+    }
+
+    #[test]
+    fn handling_fee_overflow_negative_and_missing_price_fail_explicitly() {
+        let pricing = PricingCatalog::new();
+        let usd = state(configuration(UpstreamHandlingFeeMode::Usd));
+        usd.observe_trusted(&metadata());
+        assert_eq!(
+            usd.charge(&pricing, "definitely-unknown-unpriced-model", 0)
+                .unwrap_err()
+                .code,
+            "handling_fee_output_price_unavailable"
+        );
+        let direct = state(configuration(UpstreamHandlingFeeMode::OutputTokens));
+        direct.observe_trusted(&metadata());
+        assert_eq!(
+            direct.charge(&pricing, "m", -1).unwrap_err().code,
+            "handling_fee_invalid_raw_output"
+        );
+        assert_eq!(
+            direct.charge(&pricing, "m", i32::MAX).unwrap_err().code,
+            "handling_fee_output_overflow"
+        );
+        assert!(
+            direct
+                .audit()
+                .unwrap()
+                .get("billableOutputTokens")
+                .is_none()
+        );
+    }
+    #[test]
+    fn handling_fee_error_envelope_parser_only_uses_trusted_public_error_fields() {
+        let pricing = PricingCatalog::new();
+        for envelope in [
+            json!({"error":{"code":"model_access_restricted","message":"Your access to this model is restricted."}}),
+            json!({"type":"error","error":{"type":"permission_error","message":"model_access_restricted"}}),
+            json!({"type":"error","code":"model_access_restricted","message":"not allowed"}),
+            json!({"type":"error","error":{"type":"api_error","message":"stop","stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER"}}}}),
+        ] {
+            let state = HandlingFeeState::new(
+                configuration(UpstreamHandlingFeeMode::OutputTokens),
+                vec![
+                    "model_access_restricted".into(),
+                    "CONTENT_FILTERED".into(),
+                    "CYBER".into(),
+                ],
+            );
+            assert!(state.observe_upstream_error_json(&envelope), "{envelope}");
+            assert!(
+                state
+                    .public_refusal()
+                    .unwrap()
+                    .tags
+                    .iter()
+                    .any(|tag| tag == "policy:request_stopped")
+            );
+            assert_eq!(
+                state
+                    .charge(&pricing, "unknown", 0)
+                    .unwrap()
+                    .unwrap()
+                    .added_output_tokens,
+                19
+            );
+        }
+        for body in [
+            json!({"type":"message","content":[{"type":"text","text":"model_access_restricted"}]}),
+            json!({"choices":[{"message":{"content":"model_access_restricted"}}],"error":{"code":"model_access_restricted"}}),
+            json!({"content":"model_access_restricted","error":{"message":"model_access_restricted"}}),
+            json!({"error":{"message":"no result","content":{"message":"model_access_restricted"}}}),
+            json!({"error":{"source":"local","code":"model_access_restricted","message":"model_access_restricted"}}),
+            json!({"type":"error","error":{"code":"local_session_blocked","message":"model_access_restricted"}}),
+            json!({"type":"message_delta","error":{"code":"model_access_restricted"}}),
+            json!({"message":"model_access_restricted"}),
+        ] {
+            let state = HandlingFeeState::new(
+                configuration(UpstreamHandlingFeeMode::OutputTokens),
+                vec!["model_access_restricted".into()],
+            );
+            assert!(!state.observe_upstream_error_json(&body), "{body}");
+            assert!(state.public_refusal().is_none());
+        }
     }
 }

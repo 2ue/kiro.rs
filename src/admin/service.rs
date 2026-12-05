@@ -7274,6 +7274,7 @@ impl AdminService {
             kiro_upstream_usage_only_retry_max_attempts: config
                 .kiro_upstream_usage_only_retry_max_attempts,
             inference_upstream_max_attempts: config.inference_upstream_max_attempts,
+            inference_first_output_timeout_secs: config.inference_first_output_timeout_secs,
             auxiliary_upstream_max_attempts: config.auxiliary_upstream_max_attempts,
             auxiliary_upstream_max_concurrent_requests: config
                 .auxiliary_upstream_max_concurrent_requests,
@@ -7492,6 +7493,9 @@ impl AdminService {
         let inference_upstream_max_attempts = req
             .inference_upstream_max_attempts
             .unwrap_or(current_config.inference_upstream_max_attempts);
+        let inference_first_output_timeout_secs = req
+            .inference_first_output_timeout_secs
+            .unwrap_or(current_config.inference_first_output_timeout_secs);
         let auxiliary_upstream_max_attempts = req
             .auxiliary_upstream_max_attempts
             .unwrap_or(current_config.auxiliary_upstream_max_attempts);
@@ -7948,6 +7952,14 @@ impl AdminService {
                 "inferenceUpstreamMaxAttempts 必须在 1 到 10 之间".to_string(),
             ));
         }
+        if inference_first_output_timeout_secs
+            > crate::model::config::STREAM_FIRST_OUTPUT_TIMEOUT_MAX_SECS
+        {
+            return Err(AdminServiceError::InvalidCredential(format!(
+                "inferenceFirstOutputTimeoutSecs 不能大于 {}",
+                crate::model::config::STREAM_FIRST_OUTPUT_TIMEOUT_MAX_SECS
+            )));
+        }
         if !(1..=10).contains(&auxiliary_upstream_max_attempts) {
             return Err(AdminServiceError::InvalidCredential(
                 "auxiliaryUpstreamMaxAttempts 必须在 1 到 10 之间".to_string(),
@@ -8301,6 +8313,7 @@ impl AdminService {
                 config.kiro_upstream_usage_only_retry_max_attempts =
                     kiro_upstream_usage_only_retry_max_attempts;
                 config.inference_upstream_max_attempts = inference_upstream_max_attempts;
+                config.inference_first_output_timeout_secs = inference_first_output_timeout_secs;
                 config.auxiliary_upstream_max_attempts = auxiliary_upstream_max_attempts;
                 config.auxiliary_upstream_max_concurrent_requests =
                     auxiliary_upstream_max_concurrent_requests;

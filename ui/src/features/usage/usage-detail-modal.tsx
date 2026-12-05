@@ -253,7 +253,7 @@ function UsageMetadataDetails({ record }: { record: UsageRecord }) {
   const diagnostic: Record<string, unknown> = {}
   if (typeof metadata === 'object' && !Array.isArray(metadata)) {
     for (const [key, value] of Object.entries(metadata)) {
-      (['deliveryBilling', 'reportedUsage', 'usageProjection', 'riskFee', 'handlingFeeAssessment'].includes(key) ? billing : diagnostic)[key] = value
+      (['deliveryBilling', 'reportedUsage', 'usageProjection', 'riskFee', 'handlingFeeAssessment', 'upstreamTokenSurcharge'].includes(key) ? billing : diagnostic)[key] = value
     }
   } else {
     diagnostic.metadata = metadata
