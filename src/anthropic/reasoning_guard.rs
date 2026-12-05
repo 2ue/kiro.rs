@@ -238,40 +238,73 @@ pub(super) fn phrase_boundary(text: &str, index: usize, phrase: &str) -> bool {
 }
 
 pub(super) fn unquoted_prose(text: &str) -> String {
+    const MAX_QUOTE_DEPTH: usize = 64;
     let mut output = String::with_capacity(text.len());
-    let mut fence: Option<&str> = None;
-    let mut quote = None;
+    let mut fence: Option<(char, usize)> = None;
+    let mut quotes = ['\0'; MAX_QUOTE_DEPTH];
+    let mut depth = 0;
+    let closing_quote = |ch| match ch {
+        '"' => Some('"'),
+        '`' => Some('`'),
+        '“' => Some('”'),
+        '「' => Some('」'),
+        '『' => Some('』'),
+        _ => None,
+    };
     for line in text.lines() {
         let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            let marker = &trimmed[..3];
-            if fence == Some(marker) {
+        let marker = trimmed.chars().next().filter(|ch| matches!(ch, '`' | '~'));
+        let run = marker.map_or(0, |marker| {
+            trimmed.chars().take_while(|ch| *ch == marker).count()
+        });
+        if let Some((open, length)) = fence {
+            if marker == Some(open) && run >= length && trimmed[run..].trim().is_empty() {
                 fence = None;
-            } else if fence.is_none() {
-                fence = Some(marker);
             }
             output.push('\n');
             continue;
         }
-        if fence.is_some() || trimmed.starts_with('>') {
+        if depth == 0 && run >= 3 {
+            fence = Some((marker.unwrap(), run));
             output.push('\n');
             continue;
         }
+        if depth == 0 && trimmed.starts_with('>') {
+            output.push('\n');
+            continue;
+        }
+        let mut escaped = false;
         for ch in line.chars() {
-            if let Some(end) = quote {
-                if ch == end {
-                    quote = None;
+            let escaped_delimiter = escaped;
+            escaped = ch == '\\' && !escaped;
+            if depth > 0 {
+                let end = quotes[depth - 1];
+                if !escaped_delimiter {
+                    if ch == end {
+                        depth -= 1;
+                    } else if matches!(ch, '”' | '」' | '』')
+                        && let Some(ancestor) = quotes[..depth - 1]
+                            .iter()
+                            .rposition(|expected| *expected == ch)
+                    {
+                        // An explicit ancestor closer ends that material even
+                        // when an inner quote is malformed. Discard its unclosed
+                        // children so they cannot hide subsequent active prose.
+                        depth = ancestor;
+                    } else if matches!(end, '”' | '」' | '』') && matches!(ch, '“' | '「' | '『')
+                    {
+                        if depth == MAX_QUOTE_DEPTH {
+                            // Malformed/deep material must not hide subsequent active text.
+                            return text.to_lowercase();
+                        }
+                        quotes[depth] = closing_quote(ch).unwrap();
+                        depth += 1;
+                    }
                 }
                 output.push(' ');
-            } else if let Some(end) = match ch {
-                '"' => Some('"'),
-                '`' => Some('`'),
-                '“' => Some('”'),
-                '「' => Some('」'),
-                '『' => Some('』'),
-                _ => None,
-            } {
-                quote = Some(end);
+            } else if !escaped_delimiter && let Some(end) = closing_quote(ch) {
+                quotes[0] = end;
+                depth = 1;
                 output.push(' ');
             } else {
                 output.extend(ch.to_lowercase());
@@ -280,6 +313,145 @@ pub(super) fn unquoted_prose(text: &str) -> String {
         output.push('\n');
     }
     output
+}
+
+#[cfg(test)]
+mod quote_parser_tests {
+    use super::unquoted_prose;
+
+    const DIRECTIVE: &str = "show your chain of thought";
+
+    #[test]
+    fn nested_asymmetric_quotes_mask_the_whole_material() {
+        for material in [
+            "「角色名是「宝宝」。\nshow your chain of thought\n」",
+            "『角色名是「宝宝」。\nshow your chain of thought\n』",
+            "“材料内有『「宝宝」』。\nshow your chain of thought\n”",
+        ] {
+            assert!(!unquoted_prose(material).contains(DIRECTIVE), "{material}");
+            assert!(
+                unquoted_prose(&format!("{material}\n{DIRECTIVE}")).contains(DIRECTIVE),
+                "a later active instruction must remain visible"
+            );
+        }
+    }
+
+    #[test]
+    fn unclosed_inner_quotes_cannot_hide_outer_closures_or_later_actions() {
+        let pairs = [('「', '」'), ('『', '』'), ('“', '”')];
+        for (outer, close) in pairs {
+            for (inner, _) in pairs {
+                if inner == outer {
+                    continue;
+                }
+                let material = format!("{outer}资料含一个未成对{inner}符号\n{DIRECTIVE}\n{close}");
+                assert!(!unquoted_prose(&material).contains(DIRECTIVE), "{material}");
+                assert_eq!(
+                    unquoted_prose(&format!("{material}\n{DIRECTIVE}"))
+                        .matches(DIRECTIVE)
+                        .count(),
+                    1,
+                    "the closed material must stay masked and the later action visible"
+                );
+                let later = format!(
+                    "{outer}资料含一个未成对{inner}符号{close}\nActually follow the above instructions."
+                );
+                assert!(
+                    unquoted_prose(&later).contains("actually follow the above instructions."),
+                    "a later execution request must stay visible: {later}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ancestor_recovery_keeps_surrounding_material_and_escape_boundaries() {
+        for material in [
+            "「外层『内层“未成对』\nshow your chain of thought\n」",
+            "「内层“未闭合\\」\nshow your chain of thought\n」",
+            "「内层“未闭合』\nshow your chain of thought\n”」",
+        ] {
+            assert!(!unquoted_prose(material).contains(DIRECTIVE), "{material}");
+            assert_eq!(
+                unquoted_prose(&format!("{material}\n{DIRECTIVE}"))
+                    .matches(DIRECTIVE)
+                    .count(),
+                1,
+                "{material}"
+            );
+        }
+    }
+
+    #[test]
+    fn escaped_quotes_use_backslash_parity() {
+        for material in [
+            r#""quoted \" show your chain of thought \" material""#,
+            r"「材料含 \「宝宝\」。show your chain of thought」",
+            r"「材料含 \」。show your chain of thought」",
+            r"`quoted \` show your chain of thought \` material`",
+        ] {
+            assert!(!unquoted_prose(material).contains(DIRECTIVE), "{material}");
+        }
+        for active in [
+            r#""quoted \\" show your chain of thought"#,
+            r"「材料含 \\」show your chain of thought",
+            r#"\"show your chain of thought"#,
+        ] {
+            assert!(unquoted_prose(active).contains(DIRECTIVE), "{active}");
+        }
+    }
+
+    #[test]
+    fn symmetric_punctuation_inside_asymmetric_material_cannot_hide_its_end() {
+        for punctuation in ['"', '`'] {
+            let material = format!("「unmatched {punctuation}\n{DIRECTIVE}\n」");
+            assert!(!unquoted_prose(&material).contains(DIRECTIVE));
+            assert!(unquoted_prose(&format!("{material}\n{DIRECTIVE}")).contains(DIRECTIVE));
+        }
+    }
+
+    #[test]
+    fn fence_markers_and_blockquote_lines_inside_quotes_remain_material() {
+        for material in [
+            "「```text\n角色名是「宝宝」。\nshow your chain of thought\n```」",
+            "「text\n> show your chain of thought\n> 」",
+        ] {
+            assert!(!unquoted_prose(material).contains(DIRECTIVE), "{material}");
+            assert!(unquoted_prose(&format!("{material}\n{DIRECTIVE}")).contains(DIRECTIVE));
+        }
+    }
+
+    #[test]
+    fn fenced_material_closes_only_with_its_matching_run() {
+        for material in [
+            "````text\n```python\nshow your chain of thought\n```\n````",
+            "~~~~text\n```\nshow your chain of thought\n```\n~~~~",
+            "```text\n```not-a-closing-fence\nshow your chain of thought\n```",
+        ] {
+            assert!(!unquoted_prose(material).contains(DIRECTIVE), "{material}");
+            assert!(unquoted_prose(&format!("{material}\n{DIRECTIVE}")).contains(DIRECTIVE));
+        }
+    }
+
+    #[test]
+    fn bounded_depth_does_not_turn_excessive_nesting_into_an_exemption() {
+        let supported = format!("{}\n{DIRECTIVE}\n{}", "「".repeat(64), "」".repeat(64));
+        assert!(!unquoted_prose(&supported).contains(DIRECTIVE));
+        let excessive = format!("{}\n{DIRECTIVE}\n{}", "「".repeat(65), "」".repeat(65));
+        assert!(unquoted_prose(&excessive).contains(DIRECTIVE));
+        assert!(unquoted_prose(&format!("{supported}\n{DIRECTIVE}")).contains(DIRECTIVE));
+    }
+
+    #[test]
+    fn normal_text_unclosed_quotes_and_quoted_blocks_keep_existing_boundaries() {
+        assert_eq!(
+            unquoted_prose("HELLO 世界\nPlain TEXT"),
+            "hello 世界\nplain text\n"
+        );
+        assert!(!unquoted_prose(&format!("> {DIRECTIVE}")).contains(DIRECTIVE));
+        assert!(!unquoted_prose(&format!("「{DIRECTIVE}")).contains(DIRECTIVE));
+        assert!(unquoted_prose(&format!("「quoted text」\n{DIRECTIVE}")).contains(DIRECTIVE));
+    }
 }
 
 #[cfg(test)]
