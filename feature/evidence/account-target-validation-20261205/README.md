@@ -20,7 +20,7 @@
 - GHCR：`ghcr.io/2ue/kiro-rs-forced:0.0.302`；版本与 `latest` 均为 `sha256:92fb8a4d8e366b39ee7c2f820873840ee3a431c83a075a606455c89777f241e7`。双架构 OCI version/revision 与 tag/Cargo 一致；Docker Hub 同摘要 manifest 推送成功。
 - 最终业务冻结后仅增加低影响枚举装箱、自版本和证据；没有更新依赖。最新 main `5d552a98` 与前一 forced301 都是正式发布提交的祖先。
 - [运行验收](../account-target-runtime-20261205/README.md)：HTTP/SSE八格、真实 Claude Code CLI Read 双轮、部分输出不重放及按交付计费通过；真实 Free 的 Qwen 文本和 Haiku4.5图片各一次成功。补充突发被夹具入口429限制，未记通过；本轮未验证Haiku5.5真实成功。
-- 本地最终资源清单：target、reservation、target process、blocker均0，release gate通过。冻结二进制已在运行验收后清理，不再长期保留。
+- 本地最终资源清单：target、reservation、target process、blocker均0，release gate通过。运行代理的临时二进制复制已清理；本地主冻结候选保留于忽略的 `tmp/forced-account-target-validation/kiro-rs-merged-candidate`，供复核。
 - 机器可读结果见 [release-summary.json](release-summary.json)。文档状态更新在 tag 后独立提交，不重发镜像；未升级17机器。
 
 ## 行为边界
