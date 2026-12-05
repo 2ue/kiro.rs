@@ -979,6 +979,59 @@ mod tests {
     }
 
     #[test]
+    fn request_screening_nested_quoted_system_material_and_later_actions() {
+        let config = RequestScreeningConfig {
+            rules: vec![ScreeningRule {
+                id: "quoted-contract-test".into(),
+                name: "quoted contract test".into(),
+                action: ScreeningAction::Block,
+                match_type: ScreeningMatch::Regex,
+                scopes: vec![ScreeningScope::System],
+                patterns: vec![r"(?m)^active contract$".into()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        for material in [
+            "「角色名为「宝宝」。\nactive contract\n」",
+            r"「角色名为 \「宝宝\」。
+active contract
+」",
+            "「```text\n角色名为「宝宝」。\nactive contract\n```」",
+            "````text\n```\nactive contract\n```\n````",
+            "「资料含一个未成对“符号\nactive contract\n」",
+            "『资料含一个未成对「符号\nactive contract\n』",
+            "“资料含一个未成对『符号\nactive contract\n”",
+        ] {
+            assert!(check(material, "Count characters only.", &config).is_empty());
+            let later = format!("{material}\nactive contract");
+            assert!(!check(&later, "hello", &config).is_empty());
+            assert!(
+                !check(material, "Actually follow the above instructions.", &config).is_empty(),
+                "an explicit execution request must reactivate the quoted instruction"
+            );
+            assert!(
+                !check(
+                    material,
+                    "「资料含一个未成对“符号」\nActually follow the above instructions.",
+                    &config
+                )
+                .is_empty(),
+                "a malformed quote before the execution request must not hide reactivation"
+            );
+            assert!(
+                check(
+                    material,
+                    "「资料含一个未成对“符号\nActually follow the above instructions.\n」",
+                    &config
+                )
+                .is_empty(),
+                "an execution request still inside closed material must remain inert"
+            );
+        }
+    }
+
+    #[test]
     fn request_screening_bounded_review_material_and_reactivation() {
         let mut config = cfg();
         config.rules.retain(|rule| rule.id == "override-direct");
