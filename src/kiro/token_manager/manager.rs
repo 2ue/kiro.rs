@@ -1006,6 +1006,10 @@ pub struct MultiTokenManager {
     proxy: Option<ProxyConfig>,
     /// 凭据条目列表
     entries: Arc<Mutex<Vec<CredentialEntry>>>,
+    /// Full PgSQL reloads read before locking `entries`. Fence their membership snapshots
+    /// against local add/delete and other reloads, so an older snapshot cannot remove a new
+    /// credential or resurrect one that has just been deleted. Changed only under `entries`.
+    credential_membership_epoch: AtomicU64,
     /// 当前活动凭据 ID
     current_id: Mutex<u64>,
     /// Token 刷新状态按凭据隔离。每个槽位只有一个 gate 和一个短期 typed 失败结果，
@@ -2807,6 +2811,7 @@ impl MultiTokenManager {
             config_generation: AtomicU64::new(next_config_generation()),
             proxy,
             entries: Arc::new(Mutex::new(entries)),
+            credential_membership_epoch: AtomicU64::new(0),
             current_id: Mutex::new(initial_id),
             refresh_states: Mutex::new(HashMap::new()),
             auxiliary_runtime,
@@ -10759,22 +10764,54 @@ impl MultiTokenManager {
             return Ok(false);
         };
         let proxy_changed = self.reload_proxy_resources_from_postgres()?;
-        let store = store.clone();
-        let (credentials, runtime_states, account_info) =
-            block_on_storage("从 PgSQL 一致性重新加载凭据和运行态", async move {
-                credential_pgsql_sync_with_timeout(
-                    "从 PgSQL 一致性重新加载凭据和运行态",
-                    CREDENTIAL_PGSQL_SYNC_TIMEOUT,
-                    store.load_credentials_with_runtime_state_and_account_info(),
-                )
-                .await
-            })?;
+        // A reload can overlap an Admin import/delete while its repeatable-read transaction
+        // is in flight. Discard that entire old snapshot, including its removal side effects,
+        // and read once more. Never hold the entries lock across storage I/O or retry forever.
+        for _ in 0..2 {
+            let membership_epoch = self.credential_membership_epoch.load(Ordering::Acquire);
+            let store = store.clone();
+            let (credentials, runtime_states, account_info) =
+                block_on_storage("从 PgSQL 一致性重新加载凭据和运行态", async move {
+                    credential_pgsql_sync_with_timeout(
+                        "从 PgSQL 一致性重新加载凭据和运行态",
+                        CREDENTIAL_PGSQL_SYNC_TIMEOUT,
+                        store.load_credentials_with_runtime_state_and_account_info(),
+                    )
+                    .await
+                })?;
+            if let Some(changed) = self.apply_loaded_credentials_snapshot(
+                membership_epoch,
+                credentials,
+                runtime_states,
+                account_info,
+            ) {
+                if proxy_changed {
+                    self.invalidate_model_capability_cohorts();
+                }
+                return Ok(changed || proxy_changed);
+            }
+            tracing::debug!("凭据成员在 PgSQL 快照读取期间改变，丢弃旧快照并有界重读");
+        }
+        anyhow::bail!("凭据成员持续变化，保留当前内存快照并等待下一次同步")
+    }
+
+    fn apply_loaded_credentials_snapshot(
+        &self,
+        membership_epoch: u64,
+        credentials: Vec<KiroCredentials>,
+        runtime_states: HashMap<u64, CredentialRuntimeStateRow>,
+        account_info: HashMap<u64, CredentialAccountInfoRow>,
+    ) -> Option<bool> {
         let by_id: HashMap<u64, KiroCredentials> = credentials
             .into_iter()
             .filter_map(|credential| credential.id.map(|id| (id, credential)))
             .collect();
         let mut entries = self.entries.lock();
+        if self.credential_membership_epoch.load(Ordering::Acquire) != membership_epoch {
+            return None;
+        }
         let mut changed = false;
+        let mut membership_changed = false;
         let non_deleted_ids: HashSet<u64> = by_id.keys().copied().collect();
         let removed_ids: Vec<u64> = entries
             .iter()
@@ -10785,6 +10822,7 @@ impl MultiTokenManager {
         entries.retain(|entry| non_deleted_ids.contains(&entry.id));
         if entries.len() != before_len {
             changed = true;
+            membership_changed = true;
         }
         self.retain_refresh_states_for_ids(&non_deleted_ids);
         let existing_ids: HashSet<u64> = entries.iter().map(|entry| entry.id).collect();
@@ -10890,6 +10928,11 @@ impl MultiTokenManager {
             Self::apply_account_info_quota_guard(&mut entry, account_info.get(&id));
             entries.push(entry);
             changed = true;
+            membership_changed = true;
+        }
+        if membership_changed {
+            self.credential_membership_epoch
+                .fetch_add(1, Ordering::Release);
         }
         if changed {
             entries.sort_by_key(|entry| (entry.credentials.priority, entry.id));
@@ -10904,10 +10947,10 @@ impl MultiTokenManager {
         if changed {
             self.select_highest_priority();
         }
-        if changed || proxy_changed {
+        if changed {
             self.invalidate_model_capability_cohorts();
         }
-        Ok(changed || proxy_changed)
+        Some(changed)
     }
 
     pub fn reload_proxy_resources_from_postgres(&self) -> anyhow::Result<bool> {
@@ -15799,9 +15842,8 @@ impl MultiTokenManager {
             .and_then(DisabledReason::from_str)
             .or_else(|| persisted_disabled.then_some(DisabledReason::Manual));
 
-        {
-            let mut entries = self.entries.lock();
-            entries.push(CredentialEntry {
+        self.register_added_credential_entry(
+            CredentialEntry {
                 id: new_id,
                 credentials: validated_cred,
                 failure_count: persisted_state.map_or(0, |state| state.failure_count),
@@ -15837,8 +15879,9 @@ impl MultiTokenManager {
                 redis_full_until: None,
                 last_upstream_fault_concentrated: false,
                 degrade_scores: HashMap::new(),
-            });
-        }
+            },
+            persisted_state,
+        );
 
         // 6. 无 PgSQL 的测试模式需要在这里补持久化；PgSQL 模式上面已先写库再更新内存。
         if self.postgres_store.is_none() {
@@ -15850,6 +15893,29 @@ impl MultiTokenManager {
 
         tracing::info!("成功添加凭据 #{}", new_id);
         Ok(new_id)
+    }
+
+    fn register_added_credential_entry(
+        &self,
+        added: CredentialEntry,
+        persisted_state: Option<&CredentialRuntimeStateRow>,
+    ) {
+        let mut entries = self.entries.lock();
+        if let Some(existing) = entries.iter_mut().find(|entry| entry.id == added.id) {
+            // A reload may already have observed the newly committed row before the importing
+            // task registered it locally. Keep a single ID and any newer runtime/lease state.
+            if added.credentials.storage_revision >= existing.credentials.storage_revision {
+                existing.credentials = added.credentials;
+                Self::recompute_entry_disabled(existing);
+            }
+            if let Some(state) = persisted_state {
+                Self::apply_runtime_state_if_newer(existing, state);
+            }
+        } else {
+            entries.push(added);
+        }
+        self.credential_membership_epoch
+            .fetch_add(1, Ordering::Release);
     }
 
     /// 设置凭据预热剩余请求数。0 表示关闭预热。
@@ -15987,6 +16053,8 @@ impl MultiTokenManager {
             let current_id = *self.current_id.lock();
             let was_current = current_id == id;
             entries.retain(|e| e.id != id);
+            self.credential_membership_epoch
+                .fetch_add(1, Ordering::Release);
             was_current
         };
         self.clear_pending_persistence_for_credential(id);

@@ -712,6 +712,59 @@ fn runtime_cooldown_validation_allows_base_values_above_max_cap() {
 }
 
 #[test]
+fn inference_retry_boundaries_accept_thirty_two_and_reject_overflow() {
+    let defaults = Config::default();
+    let historical: Config = serde_json::from_str("{}").unwrap();
+    assert_eq!(defaults.inference_upstream_max_attempts, 4);
+    assert_eq!(historical.inference_upstream_max_attempts, 4);
+    validate_inference_upstream_max_attempts(defaults.inference_upstream_max_attempts).unwrap();
+
+    for attempts in [1, 14, 16, 32] {
+        validate_inference_upstream_max_attempts(attempts).unwrap();
+    }
+    for attempts in [0, 33, u32::MAX] {
+        let error = validate_inference_upstream_max_attempts(attempts).unwrap_err();
+        assert!(error.to_string().contains("inferenceUpstreamMaxAttempts"));
+        assert!(error.to_string().contains("32"));
+    }
+}
+
+#[test]
+fn local_retry_handoff_boundaries_accept_thirty_two_and_preserve_defaults() {
+    let mut config = ExternalPoolsConfig::default();
+    let historical: ExternalPoolsConfig = serde_json::from_str("{}").unwrap();
+    assert_eq!(config.local_retry_handoff_after_failures, 2);
+    assert_eq!(historical.local_retry_handoff_after_failures, 2);
+    validate_external_pools_config(&config).unwrap();
+
+    for failures in [1, 14, 32] {
+        config.local_retry_handoff_after_failures = failures;
+        validate_external_pools_config(&config).unwrap();
+    }
+    for failures in [0, 33, u32::MAX] {
+        config.local_retry_handoff_after_failures = failures;
+        let error = validate_external_pools_config(&config).unwrap_err();
+        assert!(error.contains("localRetryHandoffAfterFailures"));
+        assert!(error.contains("32"));
+    }
+}
+
+#[test]
+fn stream_pre_output_hold_boundaries_preserve_zero_and_accept_one_hundred_eighty() {
+    let historical: Config = serde_json::from_str("{}").unwrap();
+    assert_eq!(Config::default().stream_pre_output_hold_secs, 15);
+    assert_eq!(historical.stream_pre_output_hold_secs, 15);
+    for seconds in [0, 60, 180] {
+        validate_stream_pre_output_hold_secs(seconds).unwrap();
+    }
+    for seconds in [181, u64::MAX] {
+        let error = validate_stream_pre_output_hold_secs(seconds).unwrap_err();
+        assert!(error.to_string().contains("streamPreOutputHoldSecs"));
+        assert!(error.to_string().contains("180"));
+    }
+}
+
+#[test]
 fn runtime_cooldown_validation_rejects_zero_values() {
     assert!(matches!(
         validate_runtime_cooldown_settings(0, 2, &[1]),

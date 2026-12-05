@@ -20,7 +20,8 @@ use crate::kiro::parser::decoder::EventStreamDecoder;
 use crate::model::config::{
     BodyConversionConfig, CacheBoundsPolicy, CachePointPolicy, CachePolicyConfig, CacheRoutePolicy,
     CacheSimulationPolicy, CodeExecutionConfig, CompatProfile, Config, ExternalPoolsConfig,
-    ImageProcessingConfig, KiroRsToolCachePolicy, MissingMaxTokensConfig, MissingMaxTokensPolicy,
+    ImageProcessingConfig, KiroRsToolCachePolicy, MAX_LOCAL_RETRY_HANDOFF_AFTER_FAILURES,
+    MIN_LOCAL_RETRY_HANDOFF_AFTER_FAILURES, MissingMaxTokensConfig, MissingMaxTokensPolicy,
     ModelMappingConfig, ModelResolutionMode, PayloadGuardMode, PayloadShapingConfig,
     PromptCacheCreationControlConfig, PromptCacheSimulationMode, PromptCacheStrategyType,
     PromptInjectionConfig, ReportedUsageConfig, ReportedUsagePathPolicy, ResolvedCacheRoutePolicy,
@@ -55,7 +56,8 @@ use super::converter::{
 use super::envelope;
 use super::inference_attempt_budget::{
     DEFAULT_AUXILIARY_UPSTREAM_MAX_ATTEMPTS, DEFAULT_INFERENCE_UPSTREAM_MAX_ATTEMPTS,
-    InferenceAttemptBudget,
+    InferenceAttemptBudget, MAX_INFERENCE_UPSTREAM_MAX_ATTEMPTS,
+    MIN_INFERENCE_UPSTREAM_MAX_ATTEMPTS,
 };
 use super::middleware::AppState;
 use super::model_capabilities::{
@@ -228,10 +230,10 @@ impl LocalStreamRetryConfig {
             None => legacy,
         };
         if detail == FILTERED_TOOL_OUTPUT_DETAIL {
-            // This protocol correction is bounded even when the general
-            // filtered-output policy permits many retries. Never label a
-            // request whose every tool was forbidden as an empty success.
-            rule.max_retries = rule.max_retries.min(1);
+            // Use the configured retry count and the request's shared send
+            // budget. A hidden one-retry cap prevents a larger Fast tier from
+            // ever reaching a normal account. Never turn forbidden output into
+            // an empty success, regardless of the exhaustion configuration.
             if rule.action == EmptyResponseAction::ReturnEmpty {
                 rule.action = EmptyResponseAction::Error;
             }
@@ -1315,7 +1317,10 @@ impl RequestRuntimeConfig {
             kiro_upstream_usage_only_retry_max_attempts: config
                 .kiro_upstream_usage_only_retry_max_attempts
                 .clamp(1, 100),
-            inference_upstream_max_attempts: config.inference_upstream_max_attempts.clamp(1, 10),
+            inference_upstream_max_attempts: config.inference_upstream_max_attempts.clamp(
+                MIN_INFERENCE_UPSTREAM_MAX_ATTEMPTS,
+                MAX_INFERENCE_UPSTREAM_MAX_ATTEMPTS,
+            ),
             inference_first_output_timeout_secs: config
                 .inference_first_output_timeout_secs
                 .min(crate::model::config::STREAM_FIRST_OUTPUT_TIMEOUT_MAX_SECS),
@@ -2371,7 +2376,10 @@ impl ExternalFallbackContext {
         let endpoint = self.endpoint.clone();
         let model = self.payload.model.clone();
         budget.configure_local_retry_handoff(
-            config.local_retry_handoff_after_failures.clamp(1, 10),
+            config.local_retry_handoff_after_failures.clamp(
+                MIN_LOCAL_RETRY_HANDOFF_AFTER_FAILURES,
+                MAX_LOCAL_RETRY_HANDOFF_AFTER_FAILURES,
+            ),
             Arc::new(move || {
                 let manager = manager.clone();
                 let config = config.clone();
@@ -7626,6 +7634,15 @@ fn is_upstream_improperly_formed_error(value: &str) -> bool {
         || value
             .to_ascii_lowercase()
             .contains("improperly formed request")
+        || value
+            .split_whitespace()
+            .any(|part| part == "upstream_failure")
+            && value
+                .split_whitespace()
+                .any(|part| part == "upstream_status=400")
+            && value
+                .split_whitespace()
+                .any(|part| part == "reason=malformed_request")
 }
 
 fn is_upstream_tool_use_format_error(value: &str) -> bool {
@@ -12922,13 +12939,38 @@ async fn retry_stream_before_downstream_commit_inner(
         return StreamRetryOutcome::NotRetried(state);
     }
 
-    let Some(plan) = state.retry_plan.clone() else {
+    let Some(mut plan) = state.retry_plan.clone() else {
         return StreamRetryOutcome::NotRetried(state);
     };
     let rule = plan.config.rule_for(reason, &detail);
     let max_attempts = rule.max_retries.saturating_add(1);
     if !plan.config.can_retry(reason, &detail, state.attempt_number) {
         return StreamRetryOutcome::NotRetried(state);
+    }
+
+    if detail == FILTERED_TOOL_OUTPUT_DETAIL {
+        let request = plan
+            .kiro_request
+            .as_deref()
+            .cloned()
+            .or_else(|| serde_json::from_str::<KiroRequest>(&plan.request_body).ok());
+        if let Some(mut request) = request {
+            if let Some(repair) = plan
+                .context_template
+                .response_tool_policy
+                .repair_filtered_tool_retry(&mut request)
+            {
+                if let Ok(body) = serialize_kiro_request(&request) {
+                    plan.request_body = Arc::<str>::from(body);
+                    plan.kiro_request = Some(Arc::new(request));
+                    plan.base_usage_context
+                        .merge_error_metadata(Some(json!({"toolRetryRepair":repair})));
+                    // A later read/usage-only retry must not resurrect the
+                    // original placeholder definitions after this repair.
+                    state.retry_plan = Some(plan.clone());
+                }
+            }
+        }
     }
 
     let mut snapshot = json!({
@@ -13064,7 +13106,7 @@ async fn retry_stream_before_downstream_commit_inner(
                     Ok(body) => {
                         let mut updated = plan.clone();
                         updated.request_body = Arc::<str>::from(body);
-                        updated.kiro_request = None;
+                        updated.kiro_request = Some(Arc::new(request));
                         Some(updated)
                     }
                     Err(_) => {
@@ -15030,7 +15072,12 @@ async fn handle_non_stream_request(
         }
     };
     let mut non_stream_status_retry_attempt = 1_u32;
+    let mut effective_retry_request: Option<(String, KiroRequest)> = None;
     loop {
+        let (request_body, kiro_request) = effective_retry_request
+            .as_ref()
+            .map(|(body, request)| (body.as_str(), request))
+            .unwrap_or((request_body, kiro_request));
         usage_context.mark_upstream_header();
         let credential_attempts = merge_credential_attempts(
             retry_attempt_prefix.clone(),
@@ -15710,6 +15757,7 @@ async fn handle_non_stream_request(
                 match retry_dispatch {
                     Ok(response) => {
                         api_response = response;
+                        effective_retry_request = Some((retry_body, retry_request));
                         non_stream_status_retry_attempt = next_attempt;
                         continue;
                     }
@@ -16602,6 +16650,21 @@ async fn handle_non_stream_request(
                 FILTERED_TOOL_OUTPUT_DETAIL,
                 non_stream_status_retry_attempt,
             ) {
+                let mut filtered_retry_request = kiro_request.clone();
+                let filtered_retry = response_tool_policy
+                    .repair_filtered_tool_retry(&mut filtered_retry_request)
+                    .and_then(|repair| {
+                        serialize_kiro_request(&filtered_retry_request)
+                            .ok()
+                            .map(|body| (body, repair))
+                    });
+                let (filtered_retry_body, filtered_retry_typed) = match filtered_retry.as_ref() {
+                    Some((body, repair)) => {
+                        usage_context.merge_error_metadata(Some(json!({"toolRetryRepair":repair})));
+                        (body.as_str(), &filtered_retry_request)
+                    }
+                    None => (request_body, kiro_request),
+                };
                 usage_context.record_upstream_attempt_snapshot(json!({
                 "credentialId":completion.credential_id(), "credentialLabel":credential_usage.credential_label, "attempt":non_stream_status_retry_attempt,
                 "reason":FILTERED_TOOL_OUTPUT_DETAIL, "tokenUsage":metadata_usage,
@@ -16610,8 +16673,8 @@ async fn handle_non_stream_request(
                 if let Some(response) = retry_non_stream_empty_turn(
                     NonStreamEmptyTurnRetry {
                         provider: &provider,
-                        request_body,
-                        kiro_request,
+                        request_body: filtered_retry_body,
+                        kiro_request: filtered_retry_typed,
                         request_id: &request_id,
                         external_fallback: external_fallback.as_ref(),
                         capacity_weight_units,
@@ -16632,6 +16695,9 @@ async fn handle_non_stream_request(
                     api_response = response;
                     non_stream_status_retry_attempt =
                         non_stream_status_retry_attempt.saturating_add(1);
+                    if let Some((body, _)) = filtered_retry {
+                        effective_retry_request = Some((body, filtered_retry_request));
+                    }
                     continue;
                 }
             }

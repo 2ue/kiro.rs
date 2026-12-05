@@ -10,6 +10,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
+use crate::kiro::model::requests::{KiroRequest, conversation::Message};
+
 /// No usable response remains after enforcing this request's tool permissions.
 /// This is an output protocol failure, not an account or content-policy refusal.
 pub(crate) const FILTERED_TOOL_OUTPUT_DETAIL: &str = "upstream_tool_output_filtered";
@@ -48,7 +50,154 @@ pub(crate) struct ResponseToolPolicy {
     structured_output: Option<super::structured_output::StructuredOutputTarget>,
 }
 
+/// A pre-output retry can stop advertising history-only tools while retaining
+/// their complete call/result data as explicitly labelled historical text.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct FilteredToolRetryRepair {
+    removed_definitions: usize,
+    history_calls_as_text: usize,
+    results_as_text: usize,
+}
+
 impl ResponseToolPolicy {
+    /// Only used after an upstream violated this turn's permissions. It never
+    /// admits a forbidden tool or changes the live tool set, thinking policy,
+    /// account settings or retry budget. The first request remains unchanged.
+    pub(crate) fn repair_filtered_tool_retry(
+        &self,
+        request: &mut KiroRequest,
+    ) -> Option<FilteredToolRetryRepair> {
+        if self.unavailable_tool_names.is_empty() {
+            return None;
+        }
+        let unavailable_ids: HashSet<String> = request
+            .conversation_state
+            .history
+            .iter()
+            .filter_map(|message| match message {
+                Message::Assistant(assistant) => {
+                    assistant.assistant_response_message.tool_uses.as_ref()
+                }
+                Message::User(_) => None,
+            })
+            .flatten()
+            .filter(|tool| self.is_unavailable(&tool.name))
+            .map(|tool| tool.tool_use_id.clone())
+            .collect();
+        // A malformed duplicate id must not erase a result belonging to a live
+        // tool. Leave that request to the existing protocol error handling.
+        if request
+            .conversation_state
+            .history
+            .iter()
+            .any(|message| match message {
+                Message::Assistant(assistant) => assistant
+                    .assistant_response_message
+                    .tool_uses
+                    .as_ref()
+                    .is_some_and(|tools| {
+                        tools.iter().any(|tool| {
+                            !self.is_unavailable(&tool.name)
+                                && unavailable_ids.contains(&tool.tool_use_id)
+                        })
+                    }),
+                Message::User(_) => false,
+            })
+        {
+            return None;
+        }
+        let mut report = FilteredToolRetryRepair::default();
+        for message in &mut request.conversation_state.history {
+            match message {
+                Message::Assistant(assistant) => {
+                    let response = &mut assistant.assistant_response_message;
+                    let Some(tools) = response.tool_uses.take() else {
+                        continue;
+                    };
+                    let mut retained = Vec::new();
+                    for tool in tools {
+                        if self.is_unavailable(&tool.name) {
+                            append_historical_text(
+                                &mut response.content,
+                                "tool call; unavailable this turn",
+                                &tool,
+                            );
+                            report.history_calls_as_text += 1;
+                        } else {
+                            retained.push(tool);
+                        }
+                    }
+                    response.tool_uses = (!retained.is_empty()).then_some(retained);
+                }
+                Message::User(user) => {
+                    self.repair_historical_tool_context(
+                        &mut user.user_input_message.content,
+                        &mut user.user_input_message.user_input_message_context,
+                        &unavailable_ids,
+                        &mut report,
+                    );
+                }
+            }
+        }
+        self.repair_historical_tool_context(
+            &mut request
+                .conversation_state
+                .current_message
+                .user_input_message
+                .content,
+            &mut request
+                .conversation_state
+                .current_message
+                .user_input_message
+                .user_input_message_context,
+            &unavailable_ids,
+            &mut report,
+        );
+        if report.removed_definitions + report.history_calls_as_text + report.results_as_text == 0 {
+            return None;
+        }
+        // The indices refer to the first send's tools. Do not insert a cache
+        // marker at a different tool after removing its historical predecessor.
+        if report.removed_definitions > 0 {
+            request.tool_cache_point_insert_after.clear();
+        }
+        Some(report)
+    }
+
+    fn repair_historical_tool_context(
+        &self,
+        content: &mut String,
+        context: &mut crate::kiro::model::requests::conversation::UserInputMessageContext,
+        unavailable_ids: &HashSet<String>,
+        report: &mut FilteredToolRetryRepair,
+    ) {
+        let count_before = context.tools.len();
+        context
+            .tools
+            .retain(|tool| !self.is_unavailable(&tool.tool_specification.name));
+        report.removed_definitions += count_before - context.tools.len();
+        let mut historical_results = String::new();
+        context.tool_results.retain(|result| {
+            if unavailable_ids.contains(&result.tool_use_id) {
+                append_historical_text(
+                    &mut historical_results,
+                    "tool result; context only",
+                    result,
+                );
+                report.results_as_text += 1;
+                false
+            } else {
+                true
+            }
+        });
+        if !historical_results.is_empty() {
+            historical_results.push('\n');
+            historical_results.push_str(content);
+            *content = historical_results;
+        }
+    }
+
     pub(crate) fn block_tool(&mut self, name: &str) {
         let name = name.trim();
         if !name.is_empty() {
@@ -98,6 +247,146 @@ impl ResponseToolPolicy {
             policy: self.clone(),
             ..ResponseToolGate::default()
         }
+    }
+}
+
+fn append_historical_text(content: &mut String, kind: &str, value: &impl serde::Serialize) {
+    if !content.is_empty() && !content.ends_with('\n') {
+        content.push('\n');
+    }
+    content.push_str("[Historical ");
+    content.push_str(kind);
+    content.push_str("]: ");
+    // These are already validated request structs. Serialize all fields,
+    // including non-text result data and error status, rather than dropping it.
+    content.push_str(&serde_json::to_string(value).expect("tool request fields serialize"));
+}
+
+#[cfg(test)]
+mod filtered_retry_tests {
+    use super::*;
+    use serde_json::json;
+
+    fn request() -> KiroRequest {
+        serde_json::from_value(json!({
+            "conversationState": {
+                "conversationId":"kept-identity",
+                "currentMessage":{"userInputMessage":{
+                    "content":"current user instruction", "modelId":"qwen3-coder-next",
+                    "userInputMessageContext":{
+                        "tools":[
+                            {"toolSpecification":{"name":"OLD", "description":"history placeholder", "inputSchema":{"json":{"type":"object"}}}},
+                            {"toolSpecification":{"name":"Live", "description":"actual live tool", "inputSchema":{"json":{"type":"object"}}}}
+                        ],
+                        "toolResults":[{"toolUseId":"old-current", "content":[{"text":"latest historical result"}], "status":"error", "isError":true},
+                            {"toolUseId":"live-current", "content":[{"text":"live result"}],"status":"success"}]
+                    }
+                }},
+                "history":[
+                    {"assistantResponseMessage":{"content":"earlier response", "reasoningContent":{"reasoningText":{"text":"preserved reasoning", "signature":"signature"}},
+                        "toolUses":[{"toolUseId":"old-history","name":"Old","input":{"secretFreeExample":[1,2]}},
+                            {"toolUseId":"live-history","name":"Live","input":{"path":"kept"}}]}},
+                    {"userInputMessage":{"content":"earlier instruction", "modelId":"qwen3-coder-next", "userInputMessageContext":{
+                        "toolResults":[{"toolUseId":"old-history","content":[{"text":"unicode中文"},{"json":{"deep":[1,true]}}],"status":"error","isError":true},
+                            {"toolUseId":"live-history","content":[{"text":"valid live result"}],"status":"success"}]}}},
+                    {"assistantResponseMessage":{"content":"latest response", "toolUses":[
+                        {"toolUseId":"old-current","name":"Old","input":{"x":1}},
+                        {"toolUseId":"live-current","name":"Live","input":{"x":2}}]}}
+                ]
+            },
+            "additionalModelRequestFields":{"thinking":{"type":"adaptive","display":"summarized"}}
+        })).unwrap()
+    }
+
+    #[test]
+    fn filtered_retry_keeps_live_tools_reasoning_and_complete_historical_results() {
+        let mut policy = ResponseToolPolicy::default();
+        policy.block_tool("old");
+        let mut req = request();
+        let before = serde_json::to_value(&req).unwrap();
+        req.tool_cache_point_insert_after = vec![0, 1];
+        let report = policy.repair_filtered_tool_retry(&mut req).unwrap();
+        assert_eq!(
+            report,
+            FilteredToolRetryRepair {
+                removed_definitions: 1,
+                history_calls_as_text: 2,
+                results_as_text: 2
+            }
+        );
+        let after = serde_json::to_value(&req).unwrap();
+        assert_eq!(
+            after["additionalModelRequestFields"],
+            before["additionalModelRequestFields"]
+        );
+        assert_eq!(
+            after["conversationState"]["history"][0]["assistantResponseMessage"]["reasoningContent"],
+            before["conversationState"]["history"][0]["assistantResponseMessage"]["reasoningContent"]
+        );
+        let current = &after["conversationState"]["currentMessage"]["userInputMessage"];
+        assert_eq!(
+            current["userInputMessageContext"]["tools"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            current["userInputMessageContext"]["tools"][0]["toolSpecification"]["name"],
+            "Live"
+        );
+        assert_eq!(
+            current["userInputMessageContext"]["toolResults"][0]["toolUseId"],
+            "live-current"
+        );
+        assert!(
+            current["content"]
+                .as_str()
+                .unwrap()
+                .ends_with("current user instruction")
+        );
+        let historical = after["conversationState"]["history"][1]["userInputMessage"]["content"]
+            .as_str()
+            .unwrap();
+        assert!(
+            historical.contains("unicode中文")
+                && historical.contains("\"deep\":[1,true]")
+                && historical.contains("\"isError\":true")
+        );
+        assert_eq!(
+            after["conversationState"]["history"][0]["assistantResponseMessage"]["toolUses"][0],
+            before["conversationState"]["history"][0]["assistantResponseMessage"]["toolUses"][1]
+        );
+        assert!(req.tool_cache_point_insert_after.is_empty());
+        let once = serde_json::to_value(&req).unwrap();
+        assert!(policy.repair_filtered_tool_retry(&mut req).is_none());
+        assert_eq!(
+            serde_json::to_value(&req).unwrap(),
+            once,
+            "idempotent across retries"
+        );
+    }
+
+    #[test]
+    fn filtered_retry_does_not_change_requests_without_unavailable_tools() {
+        let policy = ResponseToolPolicy::default();
+        let mut req = request();
+        let before = serde_json::to_value(&req).unwrap();
+        assert!(policy.repair_filtered_tool_retry(&mut req).is_none());
+        assert_eq!(serde_json::to_value(&req).unwrap(), before);
+    }
+
+    #[test]
+    fn filtered_retry_rejects_ambiguous_live_and_unavailable_result_ids_without_mutation() {
+        let mut policy = ResponseToolPolicy::default();
+        policy.block_tool("old");
+        let mut raw = serde_json::to_value(request()).unwrap();
+        raw["conversationState"]["history"][0]["assistantResponseMessage"]["toolUses"][1]["toolUseId"] =
+            json!("old-history");
+        let mut req: KiroRequest = serde_json::from_value(raw).unwrap();
+        let before = serde_json::to_value(&req).unwrap();
+        assert!(policy.repair_filtered_tool_retry(&mut req).is_none());
+        assert_eq!(serde_json::to_value(&req).unwrap(), before);
     }
 }
 

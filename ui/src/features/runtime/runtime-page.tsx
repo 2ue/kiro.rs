@@ -32,6 +32,9 @@ import {
 } from '@/components/ui'
 import { extractErrorMessage } from '@/lib/utils'
 import {
+  MAX_INFERENCE_UPSTREAM_ATTEMPTS,
+  MAX_LOCAL_RETRY_HANDOFF_FAILURES,
+  MAX_STREAM_PRE_OUTPUT_HOLD_SECS,
   defaultImageProcessing,
   defaultEmptyResponsePolicy,
   defaultBodyConversion,
@@ -404,12 +407,12 @@ function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
     kiroUpstreamStreamIdleTimeoutSecs: toWhole(draft.kiroUpstreamStreamIdleTimeoutSecs),
     kiroUpstreamStreamMaxDurationSecs: toWhole(draft.kiroUpstreamStreamMaxDurationSecs, 0, 86400),
     streamKeepaliveIntervalSecs: toWhole(draft.streamKeepaliveIntervalSecs, 1, 300),
-    streamPreOutputHoldSecs: toWhole(draft.streamPreOutputHoldSecs, 0, 60),
+    streamPreOutputHoldSecs: toWhole(draft.streamPreOutputHoldSecs, 0, MAX_STREAM_PRE_OUTPUT_HOLD_SECS),
     streamFirstOutputTimeoutSecs: toWhole(draft.streamFirstOutputTimeoutSecs, 0, 3600),
     kiroUpstreamStreamRetryEnabled: Boolean(draft.kiroUpstreamStreamRetryEnabled),
     kiroUpstreamStreamRetryMaxAttempts: toWhole(draft.kiroUpstreamStreamRetryMaxAttempts, 1, 100),
     kiroUpstreamUsageOnlyRetryMaxAttempts: toWhole(draft.kiroUpstreamUsageOnlyRetryMaxAttempts, 1, 100),
-    inferenceUpstreamMaxAttempts: toWhole(draft.inferenceUpstreamMaxAttempts, 1, 10),
+    inferenceUpstreamMaxAttempts: toWhole(draft.inferenceUpstreamMaxAttempts, 1, MAX_INFERENCE_UPSTREAM_ATTEMPTS),
     inferenceFirstOutputTimeoutSecs: toWhole(draft.inferenceFirstOutputTimeoutSecs, 0, 3600),
     auxiliaryUpstreamMaxAttempts: toWhole(draft.auxiliaryUpstreamMaxAttempts, 1, 10),
     auxiliaryUpstreamMaxConcurrentRequests: toWhole(draft.auxiliaryUpstreamMaxConcurrentRequests, 1, 256),
@@ -953,12 +956,12 @@ export function RuntimePage() {
                 <NumField label="流式静默超时" desc="流式响应长时间没有新内容时，结束本次请求。" value={draft.kiroUpstreamStreamIdleTimeoutSecs} min={0} suffix="秒" onChange={set('kiroUpstreamStreamIdleTimeoutSecs')} />
                 <NumField label="单次响应总时长上限" desc="一次上游响应最多持续多久；上游持续慢慢输出、一直不结束时，到点结束本次响应并释放账号并发。0 表示不限制；默认 3600 秒。" value={draft.kiroUpstreamStreamMaxDurationSecs} min={0} max={86400} suffix="秒" onChange={set('kiroUpstreamStreamMaxDurationSecs')} />
                 <NumField label="流式保活间隔" desc="上游暂时没有新内容时，每隔多久向客户端发一次保活心跳，防止客户端或中间代理因空闲断开；默认 5 秒。" value={draft.streamKeepaliveIntervalSecs} min={1} max={300} suffix="秒" onChange={set('streamKeepaliveIntervalSecs')} />
-                <NumField label="首输出前静默保留" desc="上游还没有输出时，最多多少秒内不向客户端写入，以便失败时无感换号；超过后开始下发并保活，不再换号。0 表示一直保留到首个输出；默认 15 秒。" value={draft.streamPreOutputHoldSecs} min={0} max={60} suffix="秒" onChange={set('streamPreOutputHoldSecs')} />
+                <NumField label="首输出前静默保留" desc="上游还没有输出时，最多多少秒内不向客户端写入，以便失败时无感换号；超过后开始下发并保活，不再换号。0 表示一直保留到首个输出；默认 15 秒。" value={draft.streamPreOutputHoldSecs} min={0} max={MAX_STREAM_PRE_OUTPUT_HOLD_SECS} suffix="秒" onChange={set('streamPreOutputHoldSecs')} />
                 <NumField label="单次首输出等待上限" desc="每次上游返回响应头后等待首个内容的上限；可在单请求总期限内换号重试。0 关闭此单次上限。" value={draft.streamFirstOutputTimeoutSecs} min={0} max={3600} suffix="秒" onChange={set('streamFirstOutputTimeoutSecs')} />
                 <NumField label="单请求首内容总期限" desc="从请求进入开始计算，涵盖账号排队、响应头等待、重试和渠道切换；只有实际文字、思考或工具调用才能结束等待。ping 不重置期限。超时明确返回 504；若接入网关有首内容超时，请设置为比其更短的值。0 关闭（默认）。" value={draft.inferenceFirstOutputTimeoutSecs} min={0} max={3600} suffix="秒" onChange={set('inferenceFirstOutputTimeoutSecs')} />
                 <TogField label="非空回通用协议错误重试" desc="仅控制未归类为空回的上游状态/协议错误；空回恢复统一在「冷却与空回策略」配置。" checked={draft.kiroUpstreamStreamRetryEnabled} onChange={set('kiroUpstreamStreamRetryEnabled')} />
                 <NumField label="首输出前普通错误最多尝试" desc="仅用于未归类为空回的通用状态/协议错误，包含第一次；空回场景使用统一策略次数。" value={draft.kiroUpstreamStreamRetryMaxAttempts} min={1} max={100} suffix="次" disabled={!draft.kiroUpstreamStreamRetryEnabled} onChange={set('kiroUpstreamStreamRetryMaxAttempts')} />
-                <NumField label="单请求推理发送硬上限" desc="本地换号、首输出前重试、请求体重试、外部池故障转移和本地救援共享；默认 4，与账号数量无关。" value={draft.inferenceUpstreamMaxAttempts} min={1} max={10} suffix="次" onChange={set('inferenceUpstreamMaxAttempts')} />
+                <NumField label="单请求推理发送硬上限" desc="本地换号、首输出前重试、请求体重试、外部池故障转移和本地救援共享；默认 4，与账号数量无关。" value={draft.inferenceUpstreamMaxAttempts} min={1} max={MAX_INFERENCE_UPSTREAM_ATTEMPTS} suffix="次" onChange={set('inferenceUpstreamMaxAttempts')} />
                 <NumField label="单请求辅助发送硬上限" desc="Token 刷新与企业 Profile 探测共享；默认 2，与账号数量无关，不计入推理发送次数。" value={draft.auxiliaryUpstreamMaxAttempts} min={1} max={10} suffix="次" onChange={set('auxiliaryUpstreamMaxAttempts')} />
                 <NumField label="单实例辅助并发上限" desc="限制同时进行的 Token 刷新、Profile 探测和模型目录请求；饱和时立即拒绝，不进入无界等待队列。" value={draft.auxiliaryUpstreamMaxConcurrentRequests} min={1} max={256} suffix="路" onChange={set('auxiliaryUpstreamMaxConcurrentRequests')} />
                 <NumField label="Token 刷新 RPM 上限" desc="Redis 可用时为跨实例共享上限；未配置 Redis 时为单进程上限。" value={draft.tokenRefreshMaxRpm} min={1} max={6000} suffix="RPM" onChange={set('tokenRefreshMaxRpm')} />
@@ -1014,8 +1017,8 @@ export function RuntimePage() {
                   />
                   <label className="space-y-1.5 text-sm">
                     <span className="text-muted-foreground">本地连续失败交接阈值</span>
-                    <Input type="number" min={1} max={10} value={draft.externalPools.localRetryHandoffAfterFailures}
-                      onChange={(event) => setExternalPools('localRetryHandoffAfterFailures')(Math.max(1, Math.min(10, Number(event.target.value) || 2)))} />
+                    <Input type="number" min={1} max={MAX_LOCAL_RETRY_HANDOFF_FAILURES} value={draft.externalPools.localRetryHandoffAfterFailures}
+                      onChange={(event) => setExternalPools('localRetryHandoffAfterFailures')(Math.max(1, Math.min(MAX_LOCAL_RETRY_HANDOFF_FAILURES, Number(event.target.value) || 2)))} />
                   </label>
                   <TogField
                     label="外部池失败后本地救援"
