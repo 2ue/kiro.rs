@@ -87,6 +87,28 @@ pub struct ForcedImageRoutingConfig {
     pub target: String,
     #[serde(default = "default_true")]
     pub only_when_unsupported: bool,
+    /// 空列表沿用单目标配置；候选顺序完全由管理员指定。
+    #[serde(default)]
+    pub candidates: Vec<ForcedImageCandidate>,
+    /// 仅这些明确配置的模型被视作纯文本；未配置不限制输入类型。
+    #[serde(default)]
+    pub text_only_models: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ForcedImageCandidate {
+    pub model: String,
+    /// 默认不要求账号目录；启用后只使用明确支持该模型的账号。
+    #[serde(default)]
+    pub require_explicit_support: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ForcedCredentialTarget {
+    pub model: String,
+    pub rank: usize,
+    pub require_explicit_support: bool,
 }
 
 impl Default for ForcedImageRoutingConfig {
@@ -95,6 +117,8 @@ impl Default for ForcedImageRoutingConfig {
             enabled: false,
             target: default_target(),
             only_when_unsupported: true,
+            candidates: Vec::new(),
+            text_only_models: Vec::new(),
         }
     }
 }
@@ -407,6 +431,22 @@ impl ForcedModelMappingConfig {
         if self.image_routing.target.is_empty() {
             self.image_routing.target = default_target();
         }
+        self.image_routing.text_only_models =
+            crate::model::model_support::normalize_supported_models(
+                self.image_routing.text_only_models,
+            );
+        let mut seen_candidates = std::collections::BTreeSet::new();
+        self.image_routing.candidates = self
+            .image_routing
+            .candidates
+            .into_iter()
+            .filter_map(|mut candidate| {
+                candidate.model = candidate.model.trim().to_ascii_lowercase();
+                (!candidate.model.is_empty() && seen_candidates.insert(candidate.model.clone()))
+                    .then_some(candidate)
+            })
+            .take(16)
+            .collect();
         self.knowledge = self
             .knowledge
             .into_iter()
@@ -444,9 +484,15 @@ impl ForcedModelMappingConfig {
             .chain(self.model_overrides.values().cloned())
             .chain(std::iter::once(self.default_target.clone()))
             .chain(
-                self.image_routing
-                    .enabled
+                (self.image_routing.enabled && self.image_routing.candidates.is_empty())
                     .then(|| self.image_routing.target.clone()),
+            )
+            .chain(
+                self.image_routing
+                    .candidates
+                    .iter()
+                    .filter(|_| self.image_routing.enabled)
+                    .map(|candidate| candidate.model.clone()),
             )
             .collect();
         targets.sort();

@@ -173,6 +173,7 @@ export interface CredentialStatusItem {
   lastErrorKind?: string
   lastErrorReason?: string
   lastErrorAtMs?: number | null
+  forcedTargetModel?: string
   supportedModels?: string[]
   modelFilterMode?: ModelFilterMode
   tags?: string[]
@@ -233,6 +234,7 @@ export type CredentialListItem = Pick<
   | 'rpmOverride'
   | 'rateLimitAutoDisableEnabled'
   | 'warmupRemaining'
+  | 'forcedTargetModel'
   | 'supportedModels'
   | 'tags'
 >
@@ -264,6 +266,7 @@ export type CredentialRuntimeItem = Pick<
   | 'lastErrorKind'
   | 'lastErrorReason'
   | 'lastErrorAtMs'
+  | 'forcedTargetModel'
   | 'supportedModels'
   | 'inProbation'
   | 'probationRemainingSecs'
@@ -609,6 +612,7 @@ export interface BatchUpdateCredentialsRequest {
   /** Proxy resources assigned in turn in the order of `ids`; replaces `proxy` when non-empty. */
   proxyResourceIds?: number[]
   modelFilter?: SetSupportedModelsRequest
+  forcedTargetModel?: { target?: string | null }
 }
 
 export interface BatchUpdateCredentialItem {
@@ -625,6 +629,7 @@ export interface BatchUpdateCredentialsResponse {
 }
 
 export interface AddCredentialRequest {
+  forcedTargetModel?: string
   accessToken?: string
   expiresAt?: string
   refreshToken?: string
@@ -1859,6 +1864,8 @@ export interface ForcedModelMappingConfig {
     enabled: boolean
     target: string
     onlyWhenUnsupported: boolean
+    candidates: Array<{ model: string; requireExplicitSupport: boolean }>
+    textOnlyModels: string[]
   }
   contextBackoff: ForcedContextBackoffConfig
   interleavedTextAsThinking: boolean
@@ -3138,6 +3145,7 @@ export interface RouteScenarioAccountOption extends RoutePolicy {
 
 /** Scheduling defaults applied server-side when accounts are imported into the pool. */
 export interface BatchCredentialImportDefaults {
+  forcedTargetModel?: string
   disabled?: boolean
   priority?: number
   fast?: number

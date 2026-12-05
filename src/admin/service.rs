@@ -971,17 +971,6 @@ impl AdminService {
                 .upstream_model
                 .as_deref()
                 .is_some_and(|model| self.model_capabilities.contains_model(model));
-            if config.image_routing.enabled
-                && target == config.image_routing.target
-                && resolution.upstream_model.as_deref().and_then(|model| {
-                    self.model_capabilities
-                        .supports_input_type_for(model, "IMAGE")
-                }) == Some(false)
-            {
-                return Err(AdminServiceError::InvalidCredential(format!(
-                    "图片路由目标不支持图片输入: {target}"
-                )));
-            }
             if !served {
                 return Err(AdminServiceError::InvalidCredential(format!(
                     "强制模型收敛的目标模型在上游模型目录中不存在: {target}"
@@ -2139,6 +2128,7 @@ impl AdminService {
             verified_model_catalog: None,
             verified_model_catalog_expires_at_ms: None,
             model_filter_mode: req.model_filter_mode,
+            forced_target_model: req.forced_target_model,
             proxy_url: req.proxy_url,
             proxy_username: req.proxy_username,
             proxy_password: req.proxy_password,
@@ -5138,6 +5128,7 @@ impl AdminService {
             && req.proxy.is_none()
             && req.proxy_resource_ids.is_empty()
             && req.model_filter.is_none()
+            && req.forced_target_model.is_none()
         {
             return Err(AdminServiceError::InvalidCredential(
                 "没有选择任何要修改的账号字段".to_string(),
@@ -5204,6 +5195,18 @@ impl AdminService {
                     filter.supported_models.clone(),
                 ) {
                     Ok(_) => model_filter_changed = true,
+                    Err(err) => error = Some(err.to_string()),
+                }
+            }
+
+            if error.is_none()
+                && let Some(target) = &req.forced_target_model
+            {
+                match self
+                    .token_manager
+                    .set_forced_target_model_deferred(id, target.target.clone())
+                {
+                    Ok(()) => model_filter_changed = true,
                     Err(err) => error = Some(err.to_string()),
                 }
             }
@@ -5355,6 +5358,7 @@ impl AdminService {
                 "concurrency": concurrency.is_some(),
                 "rpm": rpm.is_some(),
                 "modelFilter": model_filter.is_some(),
+                "forcedTargetModel": req.forced_target_model.as_ref().map(|value| &value.target),
                 "rateLimitAutoDisable": rate_limit_auto_disable.is_some(),
                 "proxy": proxy.is_some() || !rotation.is_empty(),
                 "proxyRotation": rotation,
@@ -9713,6 +9717,9 @@ fn apply_batch_import_defaults(
             credential.model_filter_mode = defaults.model_filter_mode.unwrap_or_default();
         }
     }
+    if credential.forced_target_model.is_none() {
+        credential.forced_target_model = defaults.forced_target_model.clone();
+    }
     if credential.tags.is_empty() {
         credential.tags = defaults.tags.clone();
     }
@@ -9905,6 +9912,7 @@ fn credential_status_item_from_snapshot(
         last_used_at: entry.last_used_at,
         supported_models: entry.supported_models,
         model_filter_mode: entry.model_filter_mode,
+        forced_target_model: entry.forced_target_model,
         has_proxy: entry.has_proxy,
         proxy_url: entry.proxy_url,
         proxy_username: entry.proxy_username,
@@ -9985,6 +9993,7 @@ fn credential_list_item_from_base(
         tags: credential.tags,
         supported_models: credential.supported_models,
         model_filter_mode: credential.model_filter_mode,
+        forced_target_model: credential.forced_target_model,
         has_proxy: credential.has_proxy,
         proxy_url: credential.proxy_url,
         proxy_username: credential.proxy_username,
@@ -10054,6 +10063,7 @@ fn credential_runtime_item_from_snapshot(
         scheduler_score: credential.scheduler_score,
         supported_models: credential.supported_models,
         model_filter_mode: credential.model_filter_mode,
+        forced_target_model: credential.forced_target_model,
     }
 }
 

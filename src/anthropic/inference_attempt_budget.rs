@@ -194,6 +194,8 @@ impl std::fmt::Debug for LocalRetryHandoffPolicy {
 
 #[derive(Debug)]
 pub(crate) struct InferenceAttemptBudget {
+    pub(crate) forced_dispatch: OnceLock<Arc<super::forced_dispatch::ForcedDispatchState>>,
+    pub(crate) usage_recorded: Arc<AtomicBool>,
     /// 请求级发送上限。
     ///
     /// 常规路径构造后即固定在 `1..=10`；狂暴模式会通过
@@ -247,6 +249,8 @@ impl InferenceAttemptBudget {
                 MIN_INFERENCE_UPSTREAM_MAX_ATTEMPTS,
                 MAX_INFERENCE_UPSTREAM_MAX_ATTEMPTS,
             )),
+            forced_dispatch: OnceLock::new(),
+            usage_recorded: Arc::new(AtomicBool::new(false)),
             state: AtomicU32::new(0),
             local_attempts: AtomicU32::new(0),
             external_attempts: AtomicU32::new(0),

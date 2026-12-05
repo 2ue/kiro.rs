@@ -11348,6 +11348,27 @@ impl KiroProvider {
         self.token_manager.usable_explicit_model_catalog()
     }
 
+    pub(crate) fn forced_target_overrides(&self) -> HashMap<u64, Option<String>> {
+        self.token_manager.forced_target_overrides()
+    }
+
+    pub(crate) fn select_forced_target(
+        &self,
+        targets: &HashMap<u64, crate::model::forced_model_mapping::ForcedCredentialTarget>,
+        failed_models: &HashSet<String>,
+        route: &str,
+        session_id: Option<&str>,
+        only_dispatchable: bool,
+    ) -> Option<(String, HashSet<u64>)> {
+        self.token_manager.select_forced_target(
+            targets,
+            failed_models,
+            route,
+            session_id,
+            only_dispatchable,
+        )
+    }
+
     pub fn local_pool_route_state_fresh_for_route(
         &self,
         model: Option<&str>,
@@ -15719,6 +15740,20 @@ impl KiroProvider {
         let mut rotation_cursor = RotationCursor::new(&berserk_plan);
         // 仅在跨轮次推进时置位一次，用于在下一次重试前做轮次间隔退避。
         let mut berserk_round_delay: Option<Duration> = None;
+        let max_sends = if let Some(budget) = inference_attempt_budget
+            && budget
+                .forced_dispatch
+                .get()
+                .is_some_and(|plan| plan.has_alternatives.load(Ordering::Acquire))
+        {
+            let cap = budget
+                .available_attempts(u32::from(preserve_external_attempt))
+                .saturating_sub(1)
+                .max(1) as usize;
+            Some(max_sends.map_or(cap, |existing| existing.min(cap)))
+        } else {
+            max_sends
+        };
         let mut max_retries = Self::max_retry_attempts(total_credentials, &initial_config);
         if let Some(berserk_budget) = berserk_plan.attempt_budget(total_credentials) {
             // 狂暴模式接管尝试预算：账号数 × 轮数。
@@ -15726,6 +15761,19 @@ impl KiroProvider {
         }
         if let Some(max_sends) = max_sends {
             max_retries = max_retries.min(max_sends);
+        }
+        if let Some(budget) = inference_attempt_budget
+            && budget
+                .forced_dispatch
+                .get()
+                .is_some_and(|plan| plan.has_alternatives.load(Ordering::Acquire))
+        {
+            max_retries = max_retries.min(
+                budget
+                    .available_attempts(u32::from(preserve_external_attempt))
+                    .saturating_sub(1)
+                    .max(1) as usize,
+            );
         }
         if let Some(budget) = inference_attempt_budget {
             let preserve_attempts = u32::from(preserve_external_attempt);
@@ -15774,6 +15822,16 @@ impl KiroProvider {
         // up front keeps every later retry, sticky and alternate check route-aware.
         let mut excluded_ids: HashSet<u64> =
             self.route_excluded_credential_ids(inference_attempt_budget);
+        if let Some(plan) = inference_attempt_budget.and_then(|budget| budget.forced_dispatch.get())
+        {
+            excluded_ids.extend(
+                self.token_manager
+                    .forced_target_overrides()
+                    .keys()
+                    .copied()
+                    .filter(|id| !plan.allows_credential(*id)),
+            );
+        }
         // Replaced after an attempt the upstream had already started processing, so the retry
         // carries a fresh request identity (see `refresh_kiro_request_identity`). Starts without
         // the historical reasoning this conversation already had rejected for its signature.

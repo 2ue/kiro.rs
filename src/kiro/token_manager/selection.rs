@@ -144,6 +144,53 @@ pub(super) fn select_retry_candidate<'a>(
     order_by_mode(mode, &available, model, now_ms, config, bound_sessions)
 }
 
+pub(super) fn select_mapped_candidate<'a, 'm>(
+    mode: LoadBalancingMode,
+    mut available: Vec<&'a CredentialEntry>,
+    model_for: impl Fn(&CredentialEntry) -> Option<&'m str>,
+    now_ms: i64,
+    config: &Config,
+    bound_sessions: &HashMap<u64, u32>,
+) -> Option<&'a CredentialEntry> {
+    let resume_score = (config.credential_degrade_suspend_score
+        * config.credential_degrade_resume_ratio.clamp(0.0, 1.0))
+    .max(0.0);
+    let degraded = |entry: &CredentialEntry| {
+        config.credential_degrade_enabled
+            && resume_score > 0.0
+            && is_suspended(
+                &entry.degrade_scores,
+                model_for(entry),
+                now_ms,
+                (config.credential_degrade_half_life_secs.max(1) as f64) * 1000.0,
+                resume_score,
+            )
+    };
+    if available.iter().any(|entry| !degraded(entry))
+        && (config.credential_degrade_probe_percent == 0
+            || fastrand::u32(0..100) >= config.credential_degrade_probe_percent.min(100))
+    {
+        available.retain(|entry| !degraded(entry));
+    }
+    retain_warmup_quota(&mut available, config);
+    retain_top_fast_tier(&mut available);
+    if mode.fills_priority_tiers_in_order() {
+        retain_preferred_priority_tier(&mut available);
+    }
+    if mode.uses_scores() {
+        return super::strategy::select_health_weighted_for_models(
+            &available, model_for, now_ms, config,
+        );
+    }
+    available.into_iter().min_by_key(|entry| {
+        spread_key(
+            entry,
+            config.credential_max_concurrent_requests,
+            bound_sessions.get(&entry.id).copied().unwrap_or(0),
+        )
+    })
+}
+
 /// Retry uses the same model health observations as scored scheduling. Healthy first sends
 /// retain the configured policy; long successful streams do not count as a failure.
 pub(super) fn retain_retry_healthy(

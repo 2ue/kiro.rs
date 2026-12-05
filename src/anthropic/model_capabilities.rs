@@ -595,20 +595,6 @@ impl ModelCapabilitiesCatalog {
         self.inner.read().models.contains_key(&model)
     }
 
-    pub(crate) fn supports_input_type_for(&self, model: &str, input_type: &str) -> Option<bool> {
-        let model = normalize_model_id(model);
-        let state = self.inner.read();
-        let item = state.models.get(&model)?;
-        if item.supported_input_types.is_empty() {
-            return None;
-        }
-        Some(
-            item.supported_input_types
-                .iter()
-                .any(|kind| kind.eq_ignore_ascii_case(input_type)),
-        )
-    }
-
     pub fn max_input_tokens_for(&self, model: &str) -> Option<i32> {
         let model = normalize_model_id(model);
         self.inner

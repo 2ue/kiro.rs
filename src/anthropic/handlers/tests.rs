@@ -111,6 +111,7 @@ fn eventstream_test_raw_frame(
 struct MultimodalHandlerUpstreamState {
     hits: Arc<AtomicUsize>,
     bodies: Arc<StdMutex<Vec<String>>>,
+    rejected_models: Arc<StdMutex<HashSet<String>>>,
 }
 
 struct MultimodalHandlerUpstream {
@@ -635,6 +636,17 @@ async fn multimodal_handler_upstream(
         .lock()
         .expect("upstream bodies lock")
         .push(String::from_utf8_lossy(&body).to_string());
+    let request: Value = serde_json::from_slice(&body).unwrap();
+    let model = request["conversationState"]["currentMessage"]["userInputMessage"]["modelId"]
+        .as_str()
+        .unwrap_or_default();
+    if state.rejected_models.lock().unwrap().contains(model) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({"message":"rate limited", "reason":"USER_REQUEST_RATE_EXCEEDED"})),
+        )
+            .into_response();
+    }
     let mut body = eventstream_test_frame(
         "assistantResponseEvent",
         json!({"content":"inline-ok","messageStatus":"COMPLETED"}),
@@ -671,6 +683,13 @@ fn multimodal_handler_test_provider(config: Config) -> Arc<KiroProvider> {
         rate_limit_auto_disable_enabled: Some(false),
         ..Default::default()
     }];
+    multimodal_handler_test_provider_with_accounts(config, credentials)
+}
+
+fn multimodal_handler_test_provider_with_accounts(
+    config: Config,
+    credentials: Vec<KiroCredentials>,
+) -> Arc<KiroProvider> {
     let manager = Arc::new(
         MultiTokenManager::new(config, credentials, None, None, false)
             .expect("build multimodal handler token manager"),
@@ -707,6 +726,14 @@ fn multimodal_handler_test_router_with_catalog(
     model_capabilities: Arc<ModelCapabilitiesCatalog>,
 ) -> (Router, Arc<UsageRecorder>) {
     let provider = multimodal_handler_test_provider(config.clone());
+    multimodal_handler_test_router_with_provider(config, model_capabilities, provider)
+}
+
+fn multimodal_handler_test_router_with_provider(
+    config: Config,
+    model_capabilities: Arc<ModelCapabilitiesCatalog>,
+    provider: Arc<KiroProvider>,
+) -> (Router, Arc<UsageRecorder>) {
     let usage_recorder = Arc::new(UsageRecorder::new(1_000));
     let router = create_router_with_provider(
         AnthropicRouterDependencies {
@@ -725,6 +752,187 @@ fn multimodal_handler_test_router_with_catalog(
         AnthropicRouterConfig::from_runtime_config(&config),
     );
     (router, usage_recorder)
+}
+
+#[test]
+fn forced_account_target_and_ordered_vision_candidates_use_real_dispatch_and_usage() {
+    run_handler_fixture_on_large_stack_thread("forced-account-target-matrix", || async {
+        use crate::kiro::model::available_models::KiroAvailableModel;
+        use crate::model::forced_model_mapping::ForcedImageCandidate;
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        for stream in [false, true] {
+            for scenario in [
+                "account",
+                "inherit",
+                "known_first",
+                "unknown_fallback",
+                "missing_first",
+                "unsupported",
+                "unknown_capability",
+                "reroute",
+            ] {
+                eprintln!("account-target-case {scenario} stream={stream}");
+                let upstream = MultimodalHandlerUpstream::start().await;
+                let catalog = Arc::new(ModelCapabilitiesCatalog::new());
+                catalog.sync_from_kiro_models(
+                    [
+                        ("qwen3-coder-next", vec!["TEXT"]),
+                        ("claude-haiku-4.5", vec!["TEXT", "IMAGE"]),
+                        ("claude-haiku-5.5", vec!["TEXT", "IMAGE"]),
+                    ]
+                    .into_iter()
+                    .map(|(model, types)| {
+                        serde_json::from_value::<KiroAvailableModel>(
+                            json!({"modelId":model,"modelName":model,"supportedInputTypes":types}),
+                        )
+                        .unwrap()
+                    })
+                    .collect(),
+                );
+                let mut config = Config::default();
+                config.kiro_upstream_base_url = Some(upstream.base_url.clone());
+                config.credential_warmup_requests = 0;
+                config.credential_retry_max_attempts = 1;
+                config.inference_upstream_max_attempts = 4;
+                config.forced_model_mapping.enabled = true;
+                config.forced_model_mapping.default_target = "claude-haiku-4-5".into();
+                config.forced_model_mapping.image_routing.enabled =
+                    !matches!(scenario, "account" | "inherit" | "reroute");
+                config.forced_model_mapping.image_routing.text_only_models =
+                    vec!["qwen3-coder-next".into()];
+                config.forced_model_mapping.image_routing.candidates = vec![
+                    ForcedImageCandidate {
+                        model: "claude-haiku-5-5".into(),
+                        require_explicit_support: true,
+                    },
+                    ForcedImageCandidate {
+                        model: "claude-haiku-4-5".into(),
+                        require_explicit_support: false,
+                    },
+                ];
+                let credential = |id, fast, target: &str, models: Vec<&str>| KiroCredentials {
+                    id: Some(id),
+                    fast,
+                    access_token: Some(format!("account-target-fixture-{id}")),
+                    profile_arn: Some(
+                        "arn:aws:codewhisperer:us-east-1:123456789012:profile/HANDLER_TEST".into(),
+                    ),
+                    expires_at: Some((Utc::now() + chrono::Duration::hours(1)).to_rfc3339()),
+                    auth_method: Some("social".into()),
+                    forced_target_model: Some(target.into()),
+                    supported_models: models.into_iter().map(str::to_string).collect(),
+                    rate_limit_auto_disable_enabled: Some(false),
+                    ..Default::default()
+                };
+                let mut accounts = vec![
+                    credential(1, 10, "qwen3-coder-next", vec![]),
+                    credential(2, 0, "claude-haiku-4-5", vec![]),
+                ];
+                match scenario {
+                    "inherit" => accounts[0].forced_target_model = None,
+                    "known_first" => {
+                        accounts[1].supported_models =
+                            vec!["claude-haiku-5.5".into(), "claude-haiku-4.5".into()]
+                    }
+                    "missing_first" => {
+                        accounts[1].supported_models = vec!["claude-haiku-4.5".into()]
+                    }
+                    "unsupported" => {
+                        accounts.truncate(1);
+                        accounts[0].supported_models = vec!["qwen3-coder-next".into()];
+                    }
+                    "unknown_capability" => config
+                        .forced_model_mapping
+                        .image_routing
+                        .text_only_models
+                        .clear(),
+                    "reroute" => {
+                        upstream
+                            .state
+                            .rejected_models
+                            .lock()
+                            .unwrap()
+                            .insert("qwen3-coder-next".into());
+                    }
+                    _ => {}
+                }
+                // All image candidates follow the configured order, independent of account Fast.
+                if matches!(
+                    scenario,
+                    "known_first" | "unknown_fallback" | "missing_first" | "unsupported"
+                ) {
+                    config
+                        .forced_model_mapping
+                        .image_routing
+                        .only_when_unsupported = false;
+                }
+                let provider =
+                    multimodal_handler_test_provider_with_accounts(config.clone(), accounts);
+                let (app, recorder) =
+                    multimodal_handler_test_router_with_provider(config, catalog, provider);
+                let content = if matches!(scenario, "account" | "inherit" | "reroute") {
+                    json!("Reply inline-ok")
+                } else {
+                    json!([{"type":"text","text":"describe"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":PNG}}])
+                };
+                let response = app.oneshot(multimodal_handler_request("/cc/v1/messages", json!({"model":"claude-opus-4-5","max_tokens":100,"stream":stream,"messages":[{"role":"user","content":content}]}).to_string())).await.unwrap();
+                let status = response.status();
+                let request_id = response_request_id(&response);
+                let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap();
+                if scenario == "unsupported" {
+                    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+                    assert_eq!(upstream.hits(), 0);
+                    continue;
+                }
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "{scenario} {stream}: {}",
+                    String::from_utf8_lossy(&bytes)
+                );
+                assert!(
+                    String::from_utf8_lossy(&bytes).contains("inline-ok"),
+                    "{scenario} {stream}: {}",
+                    String::from_utf8_lossy(&bytes)
+                );
+                let expected = match scenario {
+                    "account" | "unknown_capability" => "qwen3-coder-next",
+                    "known_first" => "claude-haiku-5.5",
+                    _ => "claude-haiku-4.5",
+                };
+                let bodies = upstream.bodies_snapshot();
+                let last: Value = serde_json::from_str(bodies.last().unwrap()).unwrap();
+                assert_eq!(
+                    last["conversationState"]["currentMessage"]["userInputMessage"]["modelId"],
+                    expected,
+                    "{scenario}"
+                );
+                assert_eq!(
+                    upstream.hits(),
+                    if scenario == "reroute" { 2 } else { 1 },
+                    "{scenario}"
+                );
+                let usage = usage_record_for_request(&recorder, &request_id);
+                assert_eq!(
+                    usage.upstream_model.as_deref(),
+                    Some(expected),
+                    "{scenario}"
+                );
+                assert_eq!(usage.model, "claude-opus-4-5");
+                assert!(usage.output_tokens > 0);
+                if scenario == "reroute" {
+                    assert!(
+                        usage
+                            .credential_attempts
+                            .iter()
+                            .any(|attempt| attempt.model.as_deref() == Some("qwen3-coder-next"))
+                    );
+                }
+            }
+        }
+    });
 }
 
 #[test]
@@ -762,6 +970,8 @@ fn forced_image_routing_preserves_images_stream_and_actual_model_attribution() {
                     }
                     .into();
                 config.forced_model_mapping.image_routing.enabled = scenario != "disabled";
+                config.forced_model_mapping.image_routing.text_only_models =
+                    vec!["deepseek-3.2".into()];
                 config
                     .forced_model_mapping
                     .image_routing
@@ -800,7 +1010,7 @@ fn forced_image_routing_preserves_images_stream_and_actual_model_attribution() {
                     .await
                     .unwrap();
                 if scenario == "invalid_target" {
-                    assert_eq!(status, StatusCode::BAD_REQUEST, "{scenario}");
+                    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{scenario}");
                     assert_eq!(upstream.hits(), 0);
                     continue;
                 }

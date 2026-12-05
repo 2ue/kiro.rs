@@ -217,6 +217,8 @@ pub struct CredentialRuntimeItem {
     pub recent_scheduler_selection_count_5m: u32,
     pub scheduler_selection_pressure: f64,
     pub scheduler_score: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forced_target_model: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supported_models: Vec<String>,
     #[serde(default)]
@@ -418,6 +420,8 @@ pub struct CredentialListItem {
     /// 429 临时风控是否自动禁用账号。
     pub rate_limit_auto_disable_enabled: bool,
     pub warmup_remaining: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forced_target_model: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supported_models: Vec<String>,
     #[serde(default)]
@@ -609,6 +613,8 @@ pub struct CredentialStatusItem {
     /// 预热剩余请求数。
     pub warmup_remaining: u32,
     /// 凭据支持的模型列表。空列表表示不限制模型调度。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forced_target_model: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supported_models: Vec<String>,
     #[serde(default)]
@@ -1075,6 +1081,8 @@ pub struct AddCredentialRequest {
     pub enable_overage_after_import: Option<bool>,
 
     /// 凭据支持的模型列表。空列表表示不限制模型调度。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forced_target_model: Option<String>,
     #[serde(default)]
     pub supported_models: Vec<String>,
     #[serde(default)]
@@ -1267,6 +1275,8 @@ pub struct BatchCredentialImportDefaults {
     pub warmup_remaining: Option<u32>,
     #[serde(default)]
     pub enable_overage_after_import: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forced_target_model: Option<String>,
     #[serde(default)]
     pub supported_models: Option<Vec<String>>,
     #[serde(default)]
@@ -1543,6 +1553,16 @@ pub struct BatchUpdateCredentialsRequest {
     pub proxy_resource_ids: Vec<u64>,
     #[serde(default)]
     pub model_filter: Option<SetSupportedModelsRequest>,
+    #[serde(default)]
+    pub forced_target_model: Option<SetForcedTargetModelRequest>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetForcedTargetModelRequest {
+    /// 空字符串或 null 清除覆盖，恢复继承全局。
+    #[serde(default)]
+    pub target: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

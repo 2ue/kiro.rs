@@ -2,6 +2,44 @@
 
 状态：调研；账号优先/模型优先的默认策略待决定。独立工作树 `kiro.rs-forced-account-target`，基线 forced-main `8278a552`。本文件不表示运行时代码已实现或已发布。
 
+## 2026-12-05 最新已确认契约（取代下文早期方案）
+
+状态：实施中。两功能只进 forced-main；思考策略独立双线已发布 main285/forced295。
+
+- 核心是账号直接设置 `forcedTargetModel`，未设继承全局精确覆盖→族规则→defaultTarget。不是从账号支持列表自动猜目标，不增加账号/模型优先模式。
+- 普通请求在真实账号目标组合上先检查权限/route/health/RPM/concurrency，再保持现有Fast/priority/负载；实际model贯穿转换、窗口、缓存和usage。
+- 图片整轮切换。`imageRouting.candidates` 为人工有序列表，每项可配置 `requireExplicitSupport`，默认false；顺序不读取价格。候选内继续账号调度，前项没有当前可调度账号就看后项；所有暂忙时才走原有有界排队。
+- `imageRouting.textOnlyModels` 明确列出只支持文本的模型，未设置能力限制视为支持全部输入。`onlyWhenUnsupported=true` 时只有账号实际目标被标成text-only才走视觉候选；false时含图始终按候选列表选择。
+- 账号模型限制未设置时按原有不限制规则处理；只有明确支持模式才要求白名单/有效verified目录。已知缺失、黑名单、套餐及有效验证权限继续过滤。全局能力目录不能单独证明账号权限。
+- 没有任何Claude但仍有Qcoder等模型的账号，在forced服务中保留；完整目录为空才可按既有策略禁用，不能把有效文本账号误禁。
+- 跨模型失败重试复用原始语义请求，完整重新准备，保留共享发送/时间预算和单条最终usage；有备选时预留一次发送，防首模型耗光总预算。部分输出不重放，图片不删除。
+- 当前/历史/tool_result图片都检测；检测发生在服务端上下文裁剪前，不能声称裁掉旧图的同一轮会自动回普通模型。
+
+示意：
+
+```json
+{
+  "forcedTargetModel": "qwen3-coder-next",
+  "forcedModelMapping": {
+    "imageRouting": {
+      "enabled": true,
+      "onlyWhenUnsupported": false,
+      "textOnlyModels": ["qwen3-coder-next", "deepseek-3.2", "glm-5"],
+      "candidates": [
+        { "model": "claude-haiku-5-5", "requireExplicitSupport": true },
+        { "model": "claude-haiku-4-5", "requireExplicitSupport": false }
+      ]
+    }
+  }
+}
+```
+
+上例账号字段与全局字段分别归账号编辑和运行配置，不是一个API请求。型号只为例子，无型号特判、无价格排序。
+
+真实Free参考证据见 [目录与真实CLI](../../feature/evidence/free-model-vision-20261205/README.md)：77个成功同步目录中65普通、11无Claude、1有5.5；旧候选真实Qwen文本/4.5图片及CLI Read通过，5.5两次429，不能记为5.5视觉已验收。最终新实现仍需定向矩阵、真实CLI和发布门禁。
+
+## 以下为已被替代的早期调研与取舍记录
+
 ## 两种兜底如何共存
 
 `defaultTarget` 继续处理外显模型没有命中精确覆盖或模型族规则的情况。新增 `accountFallback` 处理规则目标已确定之后，某个账号明确不允许该目标的情况。两种触发条件分别记录，不能共用一个含糊的 fallback 开关。
