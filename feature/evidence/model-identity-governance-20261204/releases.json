@@ -65,7 +65,7 @@
       "dockerPublishRunUrl": "https://github.com/2ue/kiro.rs/actions/runs/47444659190"
     },
     "forced-main": {
-      "status": "awaiting newly supplied real Free accounts and alternate egress validation; no model catalog release tag created",
+      "status": "real final candidate validation passed; final full CI after upstream screening merge running; no model catalog release tag created",
       "candidateSource": "f12bb6a855c1a915191fe2a8a3c3375d63fff02f",
       "fullCandidateRun": 47450243734,
       "fullCandidateRunUrl": "https://github.com/2ue/kiro.rs/actions/runs/47450243734",
@@ -88,7 +88,39 @@
         "publishedImage": "will be rebuilt from its final release tag"
       },
       "tagCreated": false,
-      "branchPushed": false
+      "branchPushed": false,
+      "latestIntegratedSource": "89166990",
+      "realGeneration": {
+        "healthyFreeAccounts": 3,
+        "catalogSource": "official account model discovery",
+        "models": [
+          "qwen3-coder-next",
+          "deepseek-3.2",
+          "minimax-m2.5",
+          "minimax-m2.1",
+          "glm-5",
+          "claude-haiku-4-5",
+          "claude-sonnet-4-5"
+        ],
+        "nonStream": 7,
+        "stream": 7,
+        "successful": 14,
+        "realClaudeCli": "passed, Qwen streamed generation exit0",
+        "realUpstreamOverride": false,
+        "manualCatalogFixtures": false
+      },
+      "egressComparison": {
+        "local400RecoveredVia87": 1,
+        "upstream403UnchangedVia87": 2
+      },
+      "realEvidence": "fresh-real-validation-20261205.json",
+      "protocolEvidence": "forced-runtime-validation-20261205.json",
+      "cleanup": {
+        "runtimeConfigRestoredKeyForKey": true,
+        "ownedFreshAccountsRemoved": 6,
+        "otherAccountsEnableStatesRestored": 77,
+        "catalogRestoredThenBackgroundSynced": true
+      }
     }
   },
   "cleanup": {
