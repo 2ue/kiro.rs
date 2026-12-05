@@ -49,3 +49,15 @@ boundaries, apply the candidate and verify API plus durable storage readback.
 An upstream refusal alone does not establish that request content caused a
 model-access restriction. These changes do not turn on account quarantine,
 extra fees, or another instance's screening.
+
+A closed system declaration that the user input is translation/classification
+data can identify one plain user input as material. This requires exactly one
+user message, no assistant or user history, no tool-result/media blocks, and no
+tool definitions. A later review declaration cannot erase historical active
+instructions. The supported system grammar is closed: trailing instructions or
+contradictory clauses invalidate the plan. A role name alone does not enable it.
+An audit role card additionally requires one complete explicit
+`<待审计角色卡>...</待审计角色卡>` container; only its bounded data range is masked.
+Unclosed, duplicate or nested containers and text after the close do not qualify.
+This opt-in interpretation follows each rule's `ignoreDiscussion` setting;
+strict rules with that setting disabled retain full inspection.
