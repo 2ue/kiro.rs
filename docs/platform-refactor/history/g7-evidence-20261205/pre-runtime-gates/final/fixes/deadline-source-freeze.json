@@ -1,0 +1,9 @@
+{
+  "state": "all_product_and_fixture_corrections_frozen_pending_final_build",
+  "files": {
+    "src/dispatch/capacity.rs": "656c2644a5b042c6b2d89ccd6daf7b12163e2aa2a45c1e057ac54aaa466160fb",
+    "src/storage/postgres/mod.rs": "707a4171232a912e71986da712832877c78f3c9dd3423163e71f98d50b5236c1",
+    "src/storage/postgres/schema.rs": "f1b483bcca5dcc2eeb53c83dd5318048d2919838ad73caf9c5ea14c101d8ba78"
+  },
+  "note": "Final Clippy rejected items_after_test_module; primary agent moved the unchanged deadline_tests module to file end, preserving all assertions and production function bytes."
+}

@@ -15,8 +15,8 @@
 #      timeout and the response duration cap.
 set -uo pipefail
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
-D=${D:-$(mktemp -d /tmp/overload-instance.XXXXXX)}
-OUT_DIR=${OUT_DIR:-/tmp/overload-e2e/results}
+D=${D:?explicit owned worktree instance directory required}
+OUT_DIR=${OUT_DIR:?explicit owned worktree output directory required}
 CASES=${CASES:-steady_ok}
 # shellcheck source=lib/isolated-instance.sh
 source "$REPO/scripts/loadtest/lib/isolated-instance.sh"

@@ -1,0 +1,363 @@
+{
+  "reviewDate": "2026-12-05",
+  "status": "read_only_diagnosis_complete",
+  "verdict": "Verified 5-second runtime persistence timeout and synchronous mutation-wait starvation path; PostgreSQL wait object not captured, so no claimed definitive PG deadlock",
+  "runs": [
+    {
+      "run": "d",
+      "matrixPath": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/mixed_platform_isolation.json",
+      "matrixSha256": "17c7d35c42ead767ebb6ba564f2f73f70cda60dc2c25cc77dc583915405be7ac",
+      "verdict": "FAIL",
+      "problems": [
+        "TimeoutError: The operation was aborted due to timeout"
+      ],
+      "matchingManagementOperations": [],
+      "serverLogPath": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/server.log",
+      "serverLogSnapshotBytes": 117463949,
+      "runtimeSaveTimeoutEvents": [
+        {
+          "line": 17642,
+          "text": "2026-12-05T02:41:28.305074Z  WARN claude_pool::config::runtime: 同步存储操作耗时较长 operation=\"持久化运行时配置到 PgSQL\" elapsed_ms=5003",
+          "previousLine": "2026-12-05T02:41:28.304097Z  WARN sqlx::query: slow statement: execution time exceeded alert threshold summary=\"INSERT INTO runtime_config (id, …\" db.statement=\"\\n\\n\\n            INSERT INTO runtime_config (id, config, updated_at)\\n            VALUES ('default', $1, now())\\n            ON CONFLICT (id) DO UPDATE\\n            SET config = EXCLUDED.config,\\n                version = runtime_config.version + 1,\\n                updated_at = now()\\n            RETURNING version\\n            \\n\" rows_affected=0 rows_returned=0 elapsed=4.9961775s elapsed_secs=4.9961775 slow_threshold=1s"
+        }
+      ],
+      "usageObservationsBeforeAndDuringFailure": []
+    },
+    {
+      "run": "g",
+      "matrixPath": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/mixed_platform_isolation.json",
+      "matrixSha256": "4659bca8f2e6adbcdbda20c19c1ca9841a3aff10564702d6930c3f2e59b6d39a",
+      "verdict": "FAIL",
+      "problems": [
+        "Error: setup/configure_runtime: PUT /api/admin/config/runtime: HTTP 500 Error (deadline 30000ms)\n    at json (file:///Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/lib/b2-management.mjs:22:13)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async runMixedPlatformIsolation (file:///Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/mixed-platform-isolation.mjs:224:24)"
+      ],
+      "matchingManagementOperations": [
+        {
+          "phase": "setup",
+          "step": "configure_routes",
+          "target": "service",
+          "method": "PUT",
+          "path": "/api/admin/routes",
+          "startedAtMs": 1796450668513,
+          "timeoutMs": 30000,
+          "outcome": "success",
+          "status": 200,
+          "durationMs": 16.101834000000053
+        },
+        {
+          "phase": "setup",
+          "step": "configure_runtime",
+          "target": "service",
+          "method": "PUT",
+          "path": "/api/admin/config/runtime",
+          "startedAtMs": 1796450668529,
+          "timeoutMs": 30000,
+          "outcome": "error",
+          "status": 500,
+          "errorName": "Error",
+          "durationMs": 5013.763542000001
+        },
+        {
+          "phase": "restore",
+          "step": "restore_original_state",
+          "target": "service",
+          "method": "PUT",
+          "path": "/api/admin/config/runtime",
+          "startedAtMs": 1796450674070,
+          "timeoutMs": 30000,
+          "outcome": "success",
+          "status": 200,
+          "durationMs": 63.043666999999914
+        },
+        {
+          "phase": "restore",
+          "step": "verify_original_state",
+          "target": "service",
+          "method": "GET",
+          "path": "/api/admin/config/runtime",
+          "startedAtMs": 1796450674423,
+          "timeoutMs": 30000,
+          "outcome": "success",
+          "status": 200,
+          "durationMs": 3.684041999999863
+        }
+      ],
+      "serverLogPath": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-instance/server-matrix.log",
+      "serverLogSnapshotBytes": 116366892,
+      "runtimeSaveTimeoutEvents": [
+        {
+          "line": 18347,
+          "text": "2026-12-05T06:04:33.539725Z  WARN claude_pool::config::runtime: 同步存储操作耗时较长 operation=\"持久化运行时配置到 PgSQL\" elapsed_ms=5007",
+          "previousLine": "2026-12-05T06:04:33.538127Z  WARN sqlx::query: slow statement: execution time exceeded alert threshold summary=\"INSERT INTO runtime_config (id, …\" db.statement=\"\\n\\n\\n            INSERT INTO runtime_config (id, config, updated_at)\\n            VALUES ('default', $1, now())\\n            ON CONFLICT (id) DO UPDATE\\n            SET config = EXCLUDED.config,\\n                version = runtime_config.version + 1,\\n                updated_at = now()\\n            RETURNING version\\n            \\n\" rows_affected=0 rows_returned=0 elapsed=5.0013445s elapsed_secs=5.0013445 slow_threshold=1s"
+        }
+      ],
+      "usageObservationsBeforeAndDuringFailure": [
+        {
+          "at": "2026-12-05T06:04:02.125545+00:00",
+          "ready": {
+            "status": "ready",
+            "checks": {
+              "postgres": true,
+              "redis": true,
+              "redisRuntimeEvents": true
+            },
+            "dispatch": {
+              "queuedRequests": 0,
+              "globalInFlight": 0,
+              "pendingRedisReleases": 0,
+              "coordinatorAdmissionSaturated": 0,
+              "dispatchedTotal": 78349,
+              "dispatchRatePerSec": 0.0,
+              "secsSinceLastDispatch": 75.090711458,
+              "progressing": true
+            },
+            "runtimeLagMs": 12,
+            "lastRedisRuntimeEventAtMs": 1796446871041,
+            "lastRedisSubscribeErrorAtMs": 0
+          },
+          "writer": {
+            "accepting": true,
+            "inMemoryLimit": 5000,
+            "inMemoryRecords": 5000,
+            "redisEnabled": false,
+            "redisQueueEnabled": false,
+            "redisQueueCapacity": 0,
+            "redisQueueAvailable": 0,
+            "redisWriterAccepted": 0,
+            "redisWriterFinished": 0,
+            "backpressuredRedisRecords": 0,
+            "droppedRedisRecords": 0,
+            "postgresEnabled": true,
+            "writerQueueEnabled": true,
+            "writerQueueCapacity": 4096,
+            "writerQueueAvailable": 4096,
+            "writerAccepted": 52344,
+            "writerFinished": 52344,
+            "backpressuredPersistRecords": 9891,
+            "droppedPersistRecords": 9891,
+            "rejectedAfterShutdown": 0,
+            "rejectedByCleanupWatermark": 0
+          }
+        },
+        {
+          "at": "2026-12-05T06:04:12.150044+00:00",
+          "ready": {
+            "status": "ready",
+            "checks": {
+              "postgres": true,
+              "redis": true,
+              "redisRuntimeEvents": true
+            },
+            "dispatch": {
+              "queuedRequests": 0,
+              "globalInFlight": 0,
+              "pendingRedisReleases": 0,
+              "coordinatorAdmissionSaturated": 0,
+              "dispatchedTotal": 78349,
+              "dispatchRatePerSec": 0.0,
+              "secsSinceLastDispatch": 85.127709,
+              "progressing": true
+            },
+            "runtimeLagMs": 2,
+            "lastRedisRuntimeEventAtMs": 1796446871041,
+            "lastRedisSubscribeErrorAtMs": 0
+          },
+          "writer": {
+            "accepting": true,
+            "inMemoryLimit": 5000,
+            "inMemoryRecords": 5000,
+            "redisEnabled": false,
+            "redisQueueEnabled": false,
+            "redisQueueCapacity": 0,
+            "redisQueueAvailable": 0,
+            "redisWriterAccepted": 0,
+            "redisWriterFinished": 0,
+            "backpressuredRedisRecords": 0,
+            "droppedRedisRecords": 0,
+            "postgresEnabled": true,
+            "writerQueueEnabled": true,
+            "writerQueueCapacity": 4096,
+            "writerQueueAvailable": 4096,
+            "writerAccepted": 52344,
+            "writerFinished": 52344,
+            "backpressuredPersistRecords": 9891,
+            "droppedPersistRecords": 9891,
+            "rejectedAfterShutdown": 0,
+            "rejectedByCleanupWatermark": 0
+          }
+        },
+        {
+          "at": "2026-12-05T06:04:22.209255+00:00",
+          "ready": {
+            "status": "ready",
+            "checks": {
+              "postgres": true,
+              "redis": true,
+              "redisRuntimeEvents": true
+            },
+            "dispatch": {
+              "queuedRequests": 0,
+              "globalInFlight": 0,
+              "pendingRedisReleases": 0,
+              "coordinatorAdmissionSaturated": 0,
+              "dispatchedTotal": 78349,
+              "dispatchRatePerSec": 0.0,
+              "secsSinceLastDispatch": 95.178968583,
+              "progressing": true
+            },
+            "runtimeLagMs": 4,
+            "lastRedisRuntimeEventAtMs": 1796446871041,
+            "lastRedisSubscribeErrorAtMs": 0
+          },
+          "writer": {
+            "accepting": true,
+            "inMemoryLimit": 5000,
+            "inMemoryRecords": 5000,
+            "redisEnabled": false,
+            "redisQueueEnabled": false,
+            "redisQueueCapacity": 0,
+            "redisQueueAvailable": 0,
+            "redisWriterAccepted": 0,
+            "redisWriterFinished": 0,
+            "backpressuredRedisRecords": 0,
+            "droppedRedisRecords": 0,
+            "postgresEnabled": true,
+            "writerQueueEnabled": true,
+            "writerQueueCapacity": 4096,
+            "writerQueueAvailable": 4096,
+            "writerAccepted": 52344,
+            "writerFinished": 52344,
+            "backpressuredPersistRecords": 9891,
+            "droppedPersistRecords": 9891,
+            "rejectedAfterShutdown": 0,
+            "rejectedByCleanupWatermark": 0
+          }
+        },
+        {
+          "at": "2026-12-05T06:04:32.238755+00:00",
+          "ready": {
+            "status": "ready",
+            "checks": {
+              "postgres": true,
+              "redis": true,
+              "redisRuntimeEvents": true
+            },
+            "dispatch": {
+              "queuedRequests": 0,
+              "globalInFlight": 0,
+              "pendingRedisReleases": 0,
+              "coordinatorAdmissionSaturated": 0,
+              "dispatchedTotal": 78349,
+              "dispatchRatePerSec": 0.0,
+              "secsSinceLastDispatch": 106.526881208,
+              "progressing": true
+            },
+            "runtimeLagMs": 4992,
+            "lastRedisRuntimeEventAtMs": 1796450668538,
+            "lastRedisSubscribeErrorAtMs": 0
+          },
+          "writer": {
+            "accepting": true,
+            "inMemoryLimit": 5000,
+            "inMemoryRecords": 5000,
+            "redisEnabled": false,
+            "redisQueueEnabled": false,
+            "redisQueueCapacity": 0,
+            "redisQueueAvailable": 0,
+            "redisWriterAccepted": 0,
+            "redisWriterFinished": 0,
+            "backpressuredRedisRecords": 0,
+            "droppedRedisRecords": 0,
+            "postgresEnabled": true,
+            "writerQueueEnabled": true,
+            "writerQueueCapacity": 4096,
+            "writerQueueAvailable": 4096,
+            "writerAccepted": 52344,
+            "writerFinished": 52344,
+            "backpressuredPersistRecords": 9891,
+            "droppedPersistRecords": 9891,
+            "rejectedAfterShutdown": 0,
+            "rejectedByCleanupWatermark": 0
+          }
+        }
+      ]
+    }
+  ],
+  "sourceFiles": [
+    {
+      "path": "src/config/runtime.rs",
+      "sha256": "bbbdcefe71688f1e3441aa9242690b7ba775f38cc8ee88795e97c4b31f38c901"
+    },
+    {
+      "path": "src/admin/handlers.rs",
+      "sha256": "f1427a0a838577e1233b24daf21f94d3eb25db9f98fa71aefe6c722136096ca7"
+    },
+    {
+      "path": "src/admin/service.rs",
+      "sha256": "e2326d84757f2c8e3156eac7460f246808e4ad67a883f55ceb213feed5bc5f92"
+    },
+    {
+      "path": "src/admin/management.rs",
+      "sha256": "4565191e1d3ef93d8bf1e974dfa1fd2dd288b378ea2ed53dd4eab43da2b1bdb7"
+    },
+    {
+      "path": "src/app/stages.rs",
+      "sha256": "bd15a020f5bc5fd6239d177845f507245fdd3f4d4b1cc6c7fb231405c2b13dbb"
+    },
+    {
+      "path": "src/app/runtime_events.rs",
+      "sha256": "34f09de75b83413226e4a73cfd30687780302960b32cba1d9c9fb988ec61f456"
+    },
+    {
+      "path": "src/storage/postgres/config.rs",
+      "sha256": "db87c001995347bbdd75c1c1d99e14800a507a1f8456ee2e618e409cf6f617f1"
+    },
+    {
+      "path": "src/storage/postgres/mod.rs",
+      "sha256": "707a4171232a912e71986da712832877c78f3c9dd3423163e71f98d50b5236c1"
+    },
+    {
+      "path": "src/common/runtime_lag.rs",
+      "sha256": "98b0f049de78cb128c18ec87e0162a7db73e4879721782c02078dd346fe0ff45"
+    }
+  ],
+  "confirmed": [
+    {
+      "id": "server_timeout",
+      "description": "Tool received HTTP500 after5013.76ms with30s deadline; storage bridge cancels at5s and SQL logger elapsed5.001s. Same SQL timeout in earlier d round."
+    },
+    {
+      "id": "not_usage_backlog",
+      "description": "g failure before/during writerAccepted=writerFinished=52344, writer queue fully available4096; main dispatch idle. Does not prove PostgreSQL has no external/backend load."
+    },
+    {
+      "id": "blocking_mutex_path",
+      "description": "update holds parking_lot mutation across PG wait. Redis routes-change event atPUT+9ms invokes synchronous reload_from_postgres whose mutation.lock is outside block_in_place, so a contending Tokio worker blocks until update ends. runtimeLag4992 observed same window."
+    },
+    {
+      "id": "query_phase",
+      "description": "SQLx QueryLogger starts inside PgConnection.run after pool acquisition; elapsed5s bounds wait_until_ready/prepare/socket/server-result stages, not solely SQL execution. rows0 is cancellation evidence, not proof SQL did/did not commit."
+    },
+    {
+      "id": "no_listener_reentrant_deadlock",
+      "description": "Current listeners invalidate local state/spawn publish/update API key; none synchronously reenters mutation. They run only after successful save; timeout is before install."
+    }
+  ],
+  "unproven": [
+    "PG lock/blocker/backend wait_event missing at failure",
+    "No thread stack associates lag probe worker with contending reload; evidence supports but does not conclusively prove feedback loop",
+    "No request response body retained; InternalError conversion follows source and matched5s trace"
+  ],
+  "minimumFixProposal": {
+    "first": "Prevent mutation mutex waits from blocking Tokio worker: put full synchronous update/reload path on caller blocking boundary (block_in_place for MultiThread or spawn_blocking at async boundaries), preserving serialized mutation and5s persistence timeout. Cover routes update, runtime PUT, Redis event/periodic reload together.",
+    "second": "For MultiThread caller poll PG future on captured original Handle inside block_in_place (same pattern as block_on_admin_store), reserve owned fallback runtime for calls without suitable caller runtime. This removes cross-runtime dependency but requires actual regression validation.",
+    "validation": "Deterministic concurrent save-held-by-barrier plus Redis-like reload; save completion driven by task on same original runtime and independent timer/probe must progress; preserve mutation ordering and rollback-on-save-error. Then original B2 after load, no tool retries/deadline expansion."
+  },
+  "actions": {
+    "productModified": false,
+    "cargoRun": false,
+    "servicesRun": false,
+    "databaseQueries": false,
+    "reportsOnly": true
+  }
+}

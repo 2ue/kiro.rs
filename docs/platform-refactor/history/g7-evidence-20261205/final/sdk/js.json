@@ -1,0 +1,339 @@
+{
+  "client": "@google/genai",
+  "sdk": {
+    "name": "@google/genai",
+    "version": "3.7.0",
+    "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/js-sdk-review/runtime-3.7.0/node_modules/@google/genai",
+    "packageSha256": "4670ad19f1ff2d7adcc88254d6a097191decab19cf286a831c149bce377a551d",
+    "entrySha256": "83e678e7c7bf1451369ddec93890deac7e02f25b9343889a874e305d74f0b1bd"
+  },
+  "source": "platform-refactor-g7-sdk-synthetic-v1",
+  "caseCount": 16,
+  "counts": {
+    "PASS": 16
+  },
+  "cases": [
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "normal",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 1,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "stream",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "tool",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 2,
+      "requestOutcomes": {
+        "tool-call": 1,
+        "tool-response-valid": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": [
+        {
+          "paired": true,
+          "valid": true,
+          "name": "synthetic_weather",
+          "id": "g7-call-1"
+        }
+      ]
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "countTokens",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 0,
+      "requestOutcomes": {},
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "models",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 0,
+      "requestOutcomes": {},
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "failover",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 4,
+      "requestOutcomes": {
+        "pre-output-503": 1,
+        "failover-success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "heartbeat",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": {
+        "keepalivePolicy": "disabled",
+        "upstreamCommentObserved": true,
+        "downstreamCommentObserved": false,
+        "terminalUsage": {
+          "input": 320,
+          "output": 20
+        }
+      },
+      "upstreamEventCount": 5,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "posterror",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": {
+        "name": "ApiError",
+        "message": "got status: UNAVAILABLE. {\"error\":{\"code\":503,\"message\":\"The model service did not respond in time. Please try again. (error id: req_01g5PfwFLNKnpeqj6RuEiPss)\",\"status\":\"UNAVAILABLE\"}}",
+        "status": 503
+      },
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "post-output-error": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "normal",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 1,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "stream",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "tool",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 2,
+      "requestOutcomes": {
+        "tool-call": 1,
+        "tool-response-valid": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": [
+        {
+          "paired": true,
+          "valid": true,
+          "name": "synthetic_weather",
+          "id": "g7-call-1"
+        }
+      ]
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "countTokens",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 0,
+      "requestOutcomes": {},
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "models",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 0,
+      "requestOutcomes": {},
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "failover",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 4,
+      "requestOutcomes": {
+        "pre-output-503": 1,
+        "failover-success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "heartbeat",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": {
+        "keepalivePolicy": "disabled",
+        "upstreamCommentObserved": true,
+        "downstreamCommentObserved": false,
+        "terminalUsage": {
+          "input": 320,
+          "output": 20
+        }
+      },
+      "upstreamEventCount": 5,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "posterror",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": {
+        "name": "ApiError",
+        "message": "got status: UNAVAILABLE. {\"error\":{\"code\":503,\"message\":\"The model service did not respond in time. Please try again. (error id: req_0157QnYnqwykG4NJ44N1AShV)\",\"status\":\"UNAVAILABLE\"}}",
+        "status": 503
+      },
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "post-output-error": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    }
+  ]
+}

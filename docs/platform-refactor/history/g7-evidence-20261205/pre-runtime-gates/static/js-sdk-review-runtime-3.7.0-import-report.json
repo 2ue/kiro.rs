@@ -1,0 +1,14 @@
+{
+  "nodeVersion": "v24.21.0",
+  "sdkVersion": "3.7.0",
+  "moduleEntry": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/js-sdk-review/runtime-3.7.0/node_modules/@google/genai/dist/node/index.mjs",
+  "moduleSha256": "83e678e7c7bf1451369ddec93890deac7e02f25b9343889a874e305d74f0b1bd",
+  "exports": [
+    "GoogleGenAI",
+    "ApiError"
+  ],
+  "importPass": true,
+  "networkAttempts": 0,
+  "requestsExecuted": false,
+  "servicesStarted": false
+}

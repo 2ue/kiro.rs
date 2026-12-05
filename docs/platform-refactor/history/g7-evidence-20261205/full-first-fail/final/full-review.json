@@ -1,0 +1,2509 @@
+{
+  "status": "FULL_FAIL_ORIGINAL_VERDICTS_RETAINED",
+  "run": "runtime/full-final_20261205_d-results",
+  "population": {
+    "expected": 38,
+    "actual": 38,
+    "unique": true,
+    "scheduler": {
+      "PASS": 20,
+      "FAIL": 1
+    },
+    "overload": {
+      "PASS": 14,
+      "FAIL": 3
+    },
+    "total": {
+      "PASS": 34,
+      "FAIL": 4
+    }
+  },
+  "cases": [
+    {
+      "case": "normal",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 1,
+      "resources": {
+        "start": {
+          "rssMb": 51.0625,
+          "fd": 42,
+          "fdByKind": {
+            "total": 42,
+            "downstream": 1,
+            "upstream": 0,
+            "db": 11,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 78.125,
+          "fd": 59
+        },
+        "end": {
+          "rssMb": 39.53125,
+          "fd": 52,
+          "fdByKind": {
+            "total": 52,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 15,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "sudden_burst",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 3,
+      "resources": {
+        "start": {
+          "rssMb": 39.140625,
+          "fd": 52,
+          "fdByKind": {
+            "total": 52,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 15,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 73.296875,
+          "fd": 150
+        },
+        "end": {
+          "rssMb": 43.5,
+          "fd": 89,
+          "fdByKind": {
+            "total": 89,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 18,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "sustained_overload",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 2,
+      "resources": {
+        "start": {
+          "rssMb": 43.8125,
+          "fd": 89,
+          "fdByKind": {
+            "total": 89,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 18,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 77.1875,
+          "fd": 150
+        },
+        "end": {
+          "rssMb": 55.84375,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "burst_with_errors_recovering",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 55.28125,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 93.296875,
+          "fd": 129
+        },
+        "end": {
+          "rssMb": 46.3125,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "burst_with_short_outage",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 42.765625,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 84.859375,
+          "fd": 119
+        },
+        "end": {
+          "rssMb": 59.359375,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "burst_with_long_outage",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 3,
+      "resources": {
+        "start": {
+          "rssMb": 59.34375,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 74.0625,
+          "fd": 119
+        },
+        "end": {
+          "rssMb": 45.5625,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "single_account_failing",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 2,
+      "resources": {
+        "start": {
+          "rssMb": 45.5625,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 73.96875,
+          "fd": 101
+        },
+        "end": {
+          "rssMb": 34.96875,
+          "fd": 78,
+          "fdByKind": {
+            "total": 78,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "connection_resets",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 2,
+      "resources": {
+        "start": {
+          "rssMb": 34.96875,
+          "fd": 78,
+          "fdByKind": {
+            "total": 78,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 77.265625,
+          "fd": 91
+        },
+        "end": {
+          "rssMb": 55.15625,
+          "fd": 61,
+          "fdByKind": {
+            "total": 61,
+            "downstream": 1,
+            "upstream": 13,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "long_stream_burst",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 2,
+      "resources": {
+        "start": {
+          "rssMb": 53.765625,
+          "fd": 61,
+          "fdByKind": {
+            "total": 61,
+            "downstream": 1,
+            "upstream": 13,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 66.390625,
+          "fd": 109
+        },
+        "end": {
+          "rssMb": 37.3125,
+          "fd": 78,
+          "fdByKind": {
+            "total": 78,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "mid_stream_resets",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 2,
+      "resources": {
+        "start": {
+          "rssMb": 37.25,
+          "fd": 78,
+          "fdByKind": {
+            "total": 78,
+            "downstream": 1,
+            "upstream": 30,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 64.46875,
+          "fd": 89
+        },
+        "end": {
+          "rssMb": 41.984375,
+          "fd": 61,
+          "fdByKind": {
+            "total": 61,
+            "downstream": 1,
+            "upstream": 13,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "client_timeouts",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 2,
+      "resources": {
+        "start": {
+          "rssMb": 41.984375,
+          "fd": 61,
+          "fdByKind": {
+            "total": 61,
+            "downstream": 1,
+            "upstream": 13,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 63.453125,
+          "fd": 73
+        },
+        "end": {
+          "rssMb": 48.28125,
+          "fd": 54,
+          "fdByKind": {
+            "total": 54,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "burst_errors_then_recover",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 46.765625,
+          "fd": 54,
+          "fdByKind": {
+            "total": 54,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 90.765625,
+          "fd": 149
+        },
+        "end": {
+          "rssMb": 49.4375,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "burst_errors_never_recover",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 3,
+      "resources": {
+        "start": {
+          "rssMb": 49.546875,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 85.109375,
+          "fd": 149
+        },
+        "end": {
+          "rssMb": 63.78125,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "sudden_burst_sustained",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 3,
+      "resources": {
+        "start": {
+          "rssMb": 63.421875,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 112.828125,
+          "fd": 169
+        },
+        "end": {
+          "rssMb": 53.625,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "heterogeneous_accounts",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 52.0625,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 88.65625,
+          "fd": 113
+        },
+        "end": {
+          "rssMb": 35.40625,
+          "fd": 72,
+          "fdByKind": {
+            "total": 72,
+            "downstream": 1,
+            "upstream": 24,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "accounts_suspended_then_restored",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 35.390625,
+          "fd": 72,
+          "fdByKind": {
+            "total": 72,
+            "downstream": 1,
+            "upstream": 24,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 81.875,
+          "fd": 90
+        },
+        "end": {
+          "rssMb": 53.015625,
+          "fd": 68,
+          "fdByKind": {
+            "total": 68,
+            "downstream": 1,
+            "upstream": 20,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "long_streams_hold_slots",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 3,
+      "resources": {
+        "start": {
+          "rssMb": 46.484375,
+          "fd": 68,
+          "fdByKind": {
+            "total": 68,
+            "downstream": 1,
+            "upstream": 20,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 90.921875,
+          "fd": 139
+        },
+        "end": {
+          "rssMb": 42.15625,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "long_stream_sessions",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 1,
+      "resources": {
+        "start": {
+          "rssMb": 39.234375,
+          "fd": 88,
+          "fdByKind": {
+            "total": 88,
+            "downstream": 1,
+            "upstream": 40,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 65.125,
+          "fd": 90
+        },
+        "end": {
+          "rssMb": 35.0625,
+          "fd": 64,
+          "fdByKind": {
+            "total": 64,
+            "downstream": 1,
+            "upstream": 17,
+            "db": 16,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "mixed_chaos_soak",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 10,
+      "resources": {
+        "start": {
+          "rssMb": 35.046875,
+          "fd": 64,
+          "fdByKind": {
+            "total": 64,
+            "downstream": 1,
+            "upstream": 17,
+            "db": 16,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 84.828125,
+          "fd": 130
+        },
+        "end": {
+          "rssMb": 34.671875,
+          "fd": 54,
+          "fdByKind": {
+            "total": 54,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "everything_at_once",
+      "group": "scheduler",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 3,
+      "resources": {
+        "start": {
+          "rssMb": 34.671875,
+          "fd": 54,
+          "fdByKind": {
+            "total": 54,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 17,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 69.328125,
+          "fd": 130
+        },
+        "end": {
+          "rssMb": 35.421875,
+          "fd": 51,
+          "fdByKind": {
+            "total": 51,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 14,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "mixed_platform_isolation",
+      "group": "scheduler",
+      "verdict": "FAIL",
+      "problems": [
+        "TimeoutError: The operation was aborted due to timeout"
+      ],
+      "phases": 0,
+      "resources": {
+        "start": {
+          "rssMb": 35.421875,
+          "fd": 51,
+          "fdByKind": {
+            "total": 51,
+            "downstream": 1,
+            "upstream": 6,
+            "db": 14,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 54.296875,
+          "fd": 54
+        },
+        "end": {
+          "rssMb": 54.296875,
+          "fd": 54,
+          "fdByKind": {
+            "total": 54,
+            "downstream": 4,
+            "upstream": 6,
+            "db": 14,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": null,
+      "unfinishedArrivals": null,
+      "tailFiveQueued": null,
+      "usageDroppedAtScenarioFirstSample": null,
+      "usageDroppedAtScenarioLastSample": null,
+      "maxUsageBacklog": null
+    },
+    {
+      "case": "steady_ok",
+      "group": "overload",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 2,
+      "resources": {
+        "start": {
+          "rssMb": 54.71875,
+          "fd": 51,
+          "fdByKind": {
+            "total": 51,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 21,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 65.75,
+          "fd": 83
+        },
+        "end": {
+          "rssMb": 53.71875,
+          "fd": 83,
+          "fdByKind": {
+            "total": 83,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 53,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 4417,
+      "usageDroppedAtScenarioLastSample": 4417,
+      "maxUsageBacklog": 11
+    },
+    {
+      "case": "spike_sub2api",
+      "group": "overload",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 45.046875,
+          "fd": 63,
+          "fdByKind": {
+            "total": 63,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 33,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 137.1875,
+          "fd": 388
+        },
+        "end": {
+          "rssMb": 64.875,
+          "fd": 387,
+          "fdByKind": {
+            "total": 387,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 357,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 4417,
+      "usageDroppedAtScenarioLastSample": 17430,
+      "maxUsageBacklog": 4160
+    },
+    {
+      "case": "storm_5xx",
+      "group": "overload",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 75.375,
+          "fd": 85,
+          "fdByKind": {
+            "total": 85,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 55,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 80.125,
+          "fd": 103
+        },
+        "end": {
+          "rssMb": 47.859375,
+          "fd": 103,
+          "fdByKind": {
+            "total": 103,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 73,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 17430,
+      "usageDroppedAtScenarioLastSample": 17430,
+      "maxUsageBacklog": 66
+    },
+    {
+      "case": "storm_429",
+      "group": "overload",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 45.453125,
+          "fd": 72,
+          "fdByKind": {
+            "total": 72,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 42,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 79.640625,
+          "fd": 198
+        },
+        "end": {
+          "rssMb": 43.765625,
+          "fd": 197,
+          "fdByKind": {
+            "total": 197,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 167,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 17430,
+      "usageDroppedAtScenarioLastSample": 17430,
+      "maxUsageBacklog": 40
+    },
+    {
+      "case": "queue_overflow",
+      "group": "overload",
+      "verdict": "FAIL",
+      "problems": [
+        "drain left inFlightTotal=39 queuedRequests=8",
+        "266 requests still open after the drain",
+        "queue still not empty at the end"
+      ],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 39.625,
+          "fd": 83,
+          "fdByKind": {
+            "total": 83,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 53,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 129.546875,
+          "fd": 391
+        },
+        "end": {
+          "rssMb": 115.609375,
+          "fd": 387,
+          "fdByKind": {
+            "total": 387,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 357,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 1,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 39,
+        "globalInFlight": 39,
+        "queuedRequests": 8
+      },
+      "unfinishedArrivals": 266,
+      "tailFiveQueued": [
+        8,
+        8,
+        8,
+        8,
+        8
+      ],
+      "usageDroppedAtScenarioFirstSample": 17430,
+      "usageDroppedAtScenarioLastSample": 57183,
+      "maxUsageBacklog": 4160
+    },
+    {
+      "case": "sustained_sub2api",
+      "group": "overload",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 35.984375,
+          "fd": 45,
+          "fdByKind": {
+            "total": 45,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 15,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 142.953125,
+          "fd": 388
+        },
+        "end": {
+          "rssMb": 82.796875,
+          "fd": 387,
+          "fdByKind": {
+            "total": 387,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 357,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 57774,
+      "usageDroppedAtScenarioLastSample": 160153,
+      "maxUsageBacklog": 4160
+    },
+    {
+      "case": "long_spike",
+      "group": "overload",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 76.015625,
+          "fd": 85,
+          "fdByKind": {
+            "total": 85,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 55,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 76.015625,
+          "fd": 195
+        },
+        "end": {
+          "rssMb": 44.390625,
+          "fd": 191,
+          "fdByKind": {
+            "total": 191,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 161,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 160153,
+      "usageDroppedAtScenarioLastSample": 160153,
+      "maxUsageBacklog": 981
+    },
+    {
+      "case": "square_sub2api",
+      "group": "overload",
+      "verdict": "FAIL",
+      "problems": [
+        "queue still not empty at the end"
+      ],
+      "phases": 3,
+      "resources": {
+        "start": {
+          "rssMb": 40.640625,
+          "fd": 82,
+          "fdByKind": {
+            "total": 82,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 52,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 117.765625,
+          "fd": 387
+        },
+        "end": {
+          "rssMb": 51.984375,
+          "fd": 387,
+          "fdByKind": {
+            "total": 387,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 357,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        7,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 160153,
+      "usageDroppedAtScenarioLastSample": 161677,
+      "maxUsageBacklog": 4160
+    },
+    {
+      "case": "storm_reset",
+      "group": "overload",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 60.15625,
+          "fd": 85,
+          "fdByKind": {
+            "total": 85,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 55,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 68.765625,
+          "fd": 105
+        },
+        "end": {
+          "rssMb": 40.453125,
+          "fd": 92,
+          "fdByKind": {
+            "total": 92,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 62,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 161677,
+      "usageDroppedAtScenarioLastSample": 161677,
+      "maxUsageBacklog": 2621
+    },
+    {
+      "case": "storm_midstream",
+      "group": "overload",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 32.171875,
+          "fd": 64,
+          "fdByKind": {
+            "total": 64,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 34,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 61.515625,
+          "fd": 106
+        },
+        "end": {
+          "rssMb": 40.0625,
+          "fd": 100,
+          "fdByKind": {
+            "total": 100,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 70,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 161741,
+      "usageDroppedAtScenarioLastSample": 161741,
+      "maxUsageBacklog": 72
+    },
+    {
+      "case": "spike_with_errors",
+      "group": "overload",
+      "verdict": "FAIL",
+      "problems": [
+        "queue still not empty at the end"
+      ],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 40.765625,
+          "fd": 62,
+          "fdByKind": {
+            "total": 62,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 32,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 110.59375,
+          "fd": 388
+        },
+        "end": {
+          "rssMb": 47.03125,
+          "fd": 386,
+          "fdByKind": {
+            "total": 386,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 356,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        28,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 161741,
+      "usageDroppedAtScenarioLastSample": 164021,
+      "maxUsageBacklog": 4160
+    },
+    {
+      "case": "slow_wave",
+      "group": "overload",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 37.015625,
+          "fd": 84,
+          "fdByKind": {
+            "total": 84,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 54,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 93.140625,
+          "fd": 265
+        },
+        "end": {
+          "rssMb": 48.453125,
+          "fd": 265,
+          "fdByKind": {
+            "total": 265,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 235,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 164085,
+      "usageDroppedAtScenarioLastSample": 164149,
+      "maxUsageBacklog": 3860
+    },
+    {
+      "case": "slow_accounts_spike",
+      "group": "overload",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 50.09375,
+          "fd": 85,
+          "fdByKind": {
+            "total": 85,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 55,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 132.1875,
+          "fd": 388
+        },
+        "end": {
+          "rssMb": 100.3125,
+          "fd": 388,
+          "fdByKind": {
+            "total": 388,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 358,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 164213,
+      "usageDroppedAtScenarioLastSample": 164341,
+      "maxUsageBacklog": 4137
+    },
+    {
+      "case": "spike_impatient",
+      "group": "overload",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 4,
+      "resources": {
+        "start": {
+          "rssMb": 81.703125,
+          "fd": 86,
+          "fdByKind": {
+            "total": 86,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 56,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 113.859375,
+          "fd": 337
+        },
+        "end": {
+          "rssMb": 57.59375,
+          "fd": 178,
+          "fdByKind": {
+            "total": 178,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 148,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 164341,
+      "usageDroppedAtScenarioLastSample": 164341,
+      "maxUsageBacklog": 1781
+    },
+    {
+      "case": "long_overload",
+      "group": "overload",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 3,
+      "resources": {
+        "start": {
+          "rssMb": 54.296875,
+          "fd": 80,
+          "fdByKind": {
+            "total": 80,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 50,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 135.484375,
+          "fd": 388
+        },
+        "end": {
+          "rssMb": 60.078125,
+          "fd": 388,
+          "fdByKind": {
+            "total": 388,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 358,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 164341,
+      "usageDroppedAtScenarioLastSample": 218599,
+      "maxUsageBacklog": 4160
+    },
+    {
+      "case": "pool_hang",
+      "group": "overload",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 3,
+      "resources": {
+        "start": {
+          "rssMb": 61.140625,
+          "fd": 86,
+          "fdByKind": {
+            "total": 86,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 56,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 70.984375,
+          "fd": 105
+        },
+        "end": {
+          "rssMb": 48.390625,
+          "fd": 79,
+          "fdByKind": {
+            "total": 79,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 49,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 218599,
+      "usageDroppedAtScenarioLastSample": 218599,
+      "maxUsageBacklog": 255
+    },
+    {
+      "case": "pool_trickle",
+      "group": "overload",
+      "verdict": "PASS",
+      "problems": [],
+      "phases": 3,
+      "resources": {
+        "start": {
+          "rssMb": 43.5,
+          "fd": 58,
+          "fdByKind": {
+            "total": 58,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 28,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        },
+        "peak": {
+          "rssMb": 56.609375,
+          "fd": 132
+        },
+        "end": {
+          "rssMb": 41.125,
+          "fd": 99,
+          "fdByKind": {
+            "total": 99,
+            "downstream": 0,
+            "upstream": 0,
+            "db": 69,
+            "other": 30
+          },
+          "alive": true,
+          "sampled": true
+        }
+      },
+      "accountsSummary": {
+        "total": 10,
+        "enabled": 10,
+        "dispatchable": 10,
+        "inCooldown": 0,
+        "autoDisabled": 0,
+        "inFlightTotal": 0,
+        "globalInFlight": 0,
+        "queuedRequests": 0
+      },
+      "unfinishedArrivals": 0,
+      "tailFiveQueued": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "usageDroppedAtScenarioFirstSample": 218599,
+      "usageDroppedAtScenarioLastSample": 218599,
+      "maxUsageBacklog": 2
+    }
+  ],
+  "schedulerInterpretation": {
+    "existingTwentyPass": true,
+    "embeddedB2SetupFail": true,
+    "separateB2FinalCRemainsPass": true,
+    "overloadDrainFailures": [
+      "queue_overflow",
+      "square_sub2api",
+      "spike_with_errors"
+    ]
+  },
+  "usagePersistenceInterpretation": {
+    "zeroDropGatePassed": false,
+    "observedDroppedPersist": 218599,
+    "sampledWindowDropIncrease": 218535,
+    "notSameAsRejectionSamplerCounter": true,
+    "cannotClassifyDroppedRowsAsBillableOrUnbillableFromAggregateSamples": true,
+    "finalAcceptedFinishedEqualDoesNotUndoDrops": true
+  },
+  "observer": {
+    "samples": 710,
+    "valid": 709,
+    "terminalErrors": [
+      {
+        "at": "2026-12-05T03:45:30.907799+00:00",
+        "ready": {
+          "errorType": "URLError"
+        },
+        "writer": {
+          "errorType": "URLError"
+        }
+      }
+    ],
+    "first": {
+      "at": "2026-12-05T01:46:25.682719+00:00",
+      "ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 26,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 0,
+          "dispatchedTotal": 18238,
+          "dispatchRatePerSec": 82.2,
+          "secsSinceLastDispatch": 0.009230708,
+          "progressing": true
+        },
+        "runtimeLagMs": 21,
+        "lastRedisRuntimeEventAtMs": 1796434676151,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 5000,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 2652,
+        "writerAccepted": 11883,
+        "writerFinished": 10375,
+        "backpressuredPersistRecords": 0,
+        "droppedPersistRecords": 64,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0
+      }
+    },
+    "lastValid": {
+      "at": "2026-12-05T03:45:20.838758+00:00",
+      "ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 12,
+          "dispatchedTotal": 88126,
+          "dispatchRatePerSec": 0.0,
+          "secsSinceLastDispatch": 12.217841958,
+          "progressing": true
+        },
+        "runtimeLagMs": 5,
+        "lastRedisRuntimeEventAtMs": 1796442125260,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 5000,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 4096,
+        "writerAccepted": 105223,
+        "writerFinished": 105223,
+        "backpressuredPersistRecords": 216538,
+        "droppedPersistRecords": 218599,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0
+      }
+    },
+    "writerCounterRanges": {
+      "writerAccepted": {
+        "first": 11883,
+        "last": 105223,
+        "min": 11883,
+        "max": 105223
+      },
+      "writerFinished": {
+        "first": 10375,
+        "last": 105223,
+        "min": 10375,
+        "max": 105223
+      },
+      "backpressuredPersistRecords": {
+        "first": 0,
+        "last": 216538,
+        "min": 0,
+        "max": 216538
+      },
+      "droppedPersistRecords": {
+        "first": 64,
+        "last": 218599,
+        "min": 64,
+        "max": 218599
+      },
+      "droppedRedisRecords": {
+        "first": 0,
+        "last": 0,
+        "min": 0,
+        "max": 0
+      },
+      "redisWriterAccepted": {
+        "first": 0,
+        "last": 0,
+        "min": 0,
+        "max": 0
+      },
+      "redisWriterFinished": {
+        "first": 0,
+        "last": 0,
+        "min": 0,
+        "max": 0
+      },
+      "writerQueueAvailable": {
+        "first": 2652,
+        "last": 4096,
+        "min": 0,
+        "max": 4096
+      }
+    },
+    "queueFullSamples": 62,
+    "maxAcceptedMinusFinished": 4160,
+    "nullQueuedTimestamps": [
+      "2026-12-05T02:52:04.594693+00:00"
+    ],
+    "dispatchMax": {
+      "globalInFlight": 58,
+      "queuedRequests": 200,
+      "pendingRedisReleases": 10,
+      "coordinatorAdmissionSaturated": 12
+    },
+    "runtimeLagMsMax": 250
+  },
+  "resources": {
+    "allStartEndAliveSampled": true,
+    "rssPeakMb": 142.953125,
+    "fdPeak": 391,
+    "fdEndMax": 388,
+    "resourceSnapshotsDoNotProveNoLeaks": true
+  },
+  "lifecycle": {
+    "mode": "full",
+    "startedAt": "2026-12-05T01:37:49.195499+00:00",
+    "seconds": 7663.737128209,
+    "exitCode": 1,
+    "candidate": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/candidate/claude-pool",
+    "sha256": "96d8ac0fc0b53b1fbbf3e4da556fda650556db5cb8a199a0058d1361ee1a46b7",
+    "cleanup": {
+      "noListener19381": true,
+      "noListener39181": true,
+      "databaseAbsent": true,
+      "redis13Empty": true,
+      "instanceAbsent": true,
+      "candidateUnchanged": true
+    },
+    "cleanupAllPass": true,
+    "output": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results"
+  },
+  "auditChecks": 411,
+  "sources": [
+    {
+      "path": "scripts/loadtest/run-acceptance-matrix.sh",
+      "bytes": 5665,
+      "sha256": "81a3453ee3778f71d95d988a97bad9a631d8465d8fac8d8685d8cf6c03bf2743",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/SUMMARY.md",
+      "bytes": 15375,
+      "sha256": "ef0ec648e7c8045a03a06787e2d9cef5e000eeb61b8818fa7f23356ee4ce2fc0",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/normal.json",
+      "bytes": 7885,
+      "sha256": "d71321bbed00dc415d7eba5c5c4d25028c6cfee7b256c1cb4660ef6f342adb73",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/sudden_burst.json",
+      "bytes": 21468,
+      "sha256": "1a108a320ac8d7d968cc3a3e2eaccc831725e7cfd964ea2a4c57a9bee9c88185",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/sustained_overload.json",
+      "bytes": 25457,
+      "sha256": "d6348d0843aa3e1008f9f481c13f829de89cd4633972386e81574461b8492eb5",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/burst_with_errors_recovering.json",
+      "bytes": 29533,
+      "sha256": "9e776daf5879c50fc9419c7d87b29abd7dfc41aec5cb961d116e87dd61d0667b",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/burst_with_short_outage.json",
+      "bytes": 25200,
+      "sha256": "b49d03eb8042ce37d376b3b18af94fdf27907e5180c9419676891416b5f733f2",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/burst_with_long_outage.json",
+      "bytes": 32038,
+      "sha256": "cf353dcf4d954863204b621fcc00e863f23a35049878ce99cf66032fb797b8e4",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/single_account_failing.json",
+      "bytes": 16289,
+      "sha256": "788eb659950fb6beb6c42e2e432c73edecc3f9535c9e2cb8f4c415c799316150",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/connection_resets.json",
+      "bytes": 15092,
+      "sha256": "51a733ef4068086302c1e38a8b3d65addbc000908f5fd592d8fd6395cc525e74",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/long_stream_burst.json",
+      "bytes": 20324,
+      "sha256": "61c0036e3e6cae4af5dae7cd7975ac13d8507d765f2af13fb342f063e3411ad0",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/mid_stream_resets.json",
+      "bytes": 14893,
+      "sha256": "1fae8cfd4855082f21cd6d5610466b7728da45a991478eba1c5aa3480d589f09",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/client_timeouts.json",
+      "bytes": 13022,
+      "sha256": "e142d6beac5e81d93865a8959362e7f33a5e79157e9f261fd621e4b99cf31bf3",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/burst_errors_then_recover.json",
+      "bytes": 42062,
+      "sha256": "ae5aeb1176a4c543b1a08d13de35526dc663cfbbddc1c90c78f6c6374867d0e0",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/burst_errors_never_recover.json",
+      "bytes": 67378,
+      "sha256": "f81fcad75043eb22551ce3595b753ec087d9ef136804c8f1189aaf63fbd0024e",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/sudden_burst_sustained.json",
+      "bytes": 48615,
+      "sha256": "20afe9dc2d9b99f0165e6a54c4d80dac242572ef76ff1343d0d4dc97d9254f16",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/heterogeneous_accounts.json",
+      "bytes": 47044,
+      "sha256": "f5c4e591e80b7bf4e6be54363579801f57e77950bb763628fc49e10fe9bcca59",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/accounts_suspended_then_restored.json",
+      "bytes": 42292,
+      "sha256": "0e4429b3be1e2cbdc4c88f1bd7ecbc28b674c95c2d52b8c2f3101403623f272e",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/long_streams_hold_slots.json",
+      "bytes": 36854,
+      "sha256": "7fbd426f12a86f96ef03b8093ea4ced637a3b2d4fc739bc5d073ccfe36b44fec",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/long_stream_sessions.json",
+      "bytes": 223800,
+      "sha256": "1e34b8c4db26eb7787838ba69a12b9eddf4957c539d8649e636395f59c6d5de6",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/mixed_chaos_soak.json",
+      "bytes": 286654,
+      "sha256": "ad2bc701064f861b57ea564487f68c6c8196f799f12d2902be6995b495fc59f4",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/everything_at_once.json",
+      "bytes": 229642,
+      "sha256": "aab7654051519d6d596518b915117baec1d999710d687215e39a14be9f2afbc2",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/mixed_platform_isolation.json",
+      "bytes": 7451,
+      "sha256": "17c7d35c42ead767ebb6ba564f2f73f70cda60dc2c25cc77dc583915405be7ac",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/steady_ok.json",
+      "bytes": 84969,
+      "sha256": "9189b2e0253b086fa5394a8e041a7b478000300e562099ea1488928b61d32661",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/spike_sub2api.json",
+      "bytes": 183263,
+      "sha256": "5aa48b121de70fc19ace8428cfa0a9bb0c290e779e7345b6010c68e32a6ae478",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/storm_5xx.json",
+      "bytes": 110713,
+      "sha256": "5eddc375748df86f16ff45cb7c2b4a009b8d32eb490cf54bc4c89b9cb7c757e0",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/storm_429.json",
+      "bytes": 106235,
+      "sha256": "ca4d3e9e1875469e54ac3300bc609d8179c77bb1bd9e1f64c202be92c2529e6d",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/queue_overflow.json",
+      "bytes": 140111,
+      "sha256": "7b08d494c8a1efc48d4fb808306e035fa1c4b5635413f0f73ad52131cc5866f6",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/sustained_sub2api.json",
+      "bytes": 287883,
+      "sha256": "fccfc1dd39de687609e62be78d9c72bdeb3593b3437fab0cee908f4a859c8a64",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/long_spike.json",
+      "bytes": 215018,
+      "sha256": "72aec791a536f7f904f31ec0041e3b9b272130f909e39698b2c1b75b4975fd8d",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/square_sub2api.json",
+      "bytes": 125664,
+      "sha256": "cfc1843dfa5b3a795abfbd15d0346b4dadf717876170016b60533dd3d472284d",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/storm_reset.json",
+      "bytes": 65538,
+      "sha256": "f0866bcb7261fa613d28a2639ac6b1e49590072730b18eb253be7b8bb0cbba83",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/storm_midstream.json",
+      "bytes": 64725,
+      "sha256": "55b01a9d7ee40dab8fbbc714a5b5ed79a8db2c235bec345171a200fd7fd70abc",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/spike_with_errors.json",
+      "bytes": 74367,
+      "sha256": "8c54bedbe028183cc8fce47467cb166920f45efea7a228d63823e6f0e2a27d32",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/slow_wave.json",
+      "bytes": 87301,
+      "sha256": "5723f62011fe3b112a53f59a40f9cd5468b4f481dacc6e22a6693a2d9df467a0",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/slow_accounts_spike.json",
+      "bytes": 73775,
+      "sha256": "c325ff43d99d0257388007b5ffd63fa72c3012ee8c99d78d5a6b4db867844cbf",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/spike_impatient.json",
+      "bytes": 76856,
+      "sha256": "568a5414c583fd60f285d609f3ce118d03b274fc4ff25938179dffc88fdb5998",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/long_overload.json",
+      "bytes": 188609,
+      "sha256": "085f2ff42d9ecf7d923d2a068c4a010a02fb0044243359081e0dbb2ef0ebcb6a",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/pool_hang.json",
+      "bytes": 150282,
+      "sha256": "bcdcc90f9b2ea80e0003e327edac20274e49c47bb88cc70e738580f1c98df420",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/pool_trickle.json",
+      "bytes": 105978,
+      "sha256": "a63682b28419674b13222b94f40bdcfedc6982a6221338878cef18b1be2f5480",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/overload-verdict.log",
+      "bytes": 1149,
+      "sha256": "3d49fb53f8009957e29d0081e7b42085df5ba2827a51777e7a655c83db71184d",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/usage-observations.jsonl",
+      "bytes": 751467,
+      "sha256": "8b5839660ab47022b050fa2153071666b1a4972c878c7309aee097cd67816379",
+      "contentArchived": true
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/lifecycle.json",
+      "bytes": 714,
+      "sha256": "6cb5d5fc95fbebbce9068d7c6d1139fa43d0c9c86f9caefa5c753fc0f3b5db2c",
+      "contentArchived": true
+    },
+    {
+      "path": "observe-final-load.py",
+      "bytes": 975,
+      "sha256": "c3a43ac5d202cb1b560078ba685b616a81ee46729121051564c0ad2c328b4633",
+      "contentArchived": true
+    },
+    {
+      "path": "scripts/loadtest/overload-verdict.py",
+      "bytes": 7403,
+      "sha256": "73c466f3e05cacec8357e097cb22a9da5b31925ca7ff425dcde51009825044e2",
+      "contentArchived": true
+    },
+    {
+      "path": "src/usage/recorder.rs",
+      "bytes": 87036,
+      "sha256": "7ac5876a70077e1f568dab573fcacc71fbaae274da201323a7922225ecca9c56",
+      "contentArchived": false
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/server.log",
+      "bytes": 117463949,
+      "sha256": "b041ccf516d0a6585ac25c1f2359b8cd17a7af85eb6971c0c1cff899bfb2ff33",
+      "contentArchived": false
+    }
+  ],
+  "boundaries": [
+    "Existing completed files only; original summaries and verdicts are unchanged; no CLI/Cargo/service/DB/network execution.",
+    "No root-cause diagnosis of the three overload failures; other agents own that work.",
+    "Scheduler acceptance and usage persistence completeness are separate. No aggregate observation proves every billable request persisted.",
+    "droppedPersistRecords is distinct from internal sampled_out_rejection_records. Sampling counter is not exposed by this writer DTO.",
+    "Observer started after full began; first sample already has64drops. Ten-second periodic samples do not locate every loss or prove full-run totals at shutdown.",
+    "Last successful sample has drained writer; final URLError alone cannot distinguish shutdown timing from endpoint failure.",
+    "One queuedRequests=null sample is retained as unavailable telemetry, not converted to zero.",
+    "Resources retain fdByKind; high DB FD snapshots are not classified as leaks by this audit.",
+    "server.log is hash/size only; its content and credentials are excluded from archives.",
+    "defaults and quick remain pending and are excluded. B15 remains42PASS/2FAIL; full remainsFAIL."
+  ]
+}

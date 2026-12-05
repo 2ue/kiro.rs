@@ -1,0 +1,30 @@
+{
+  "scope": "size and streamingSHA only; raw logs may contain credentials, content not emitted or archived",
+  "candidateSha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87",
+  "files": [
+    {
+      "path": "runtime/mixed-runtime_fix_20261205_h-results/server.log",
+      "bytes": 27244,
+      "sha256": "0c690e7af77555214fdec7b2a683e7fcd6f9aaf5562219076cbaa44325e99e42",
+      "contentArchived": false
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/server.log",
+      "bytes": 144674747,
+      "sha256": "f0394f8ceccbb6bb7d3d47a1532691eb478040f66d41ccdc339cb22833e49e6d",
+      "contentArchived": false
+    },
+    {
+      "path": "runtime/defaults-runtime_fix_20261205_l-results/server.log",
+      "bytes": 230547,
+      "sha256": "4d85316b51d425a1fda997d1398f02c19ae236226811bb512a139441bd62c1a7",
+      "contentArchived": false
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/server.log",
+      "bytes": 51414570,
+      "sha256": "ecb5d9b65d7f79a33c8d3e0b7dadbbdee920dd7a84f7afbf9c43b049d25d7528",
+      "contentArchived": false
+    }
+  ]
+}

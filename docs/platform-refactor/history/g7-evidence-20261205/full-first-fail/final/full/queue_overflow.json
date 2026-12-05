@@ -1,0 +1,181 @@
+{
+  "scenario": null,
+  "case": null,
+  "verdict": "FAIL",
+  "phases": [
+    {
+      "segment": "steady:3.50877:20",
+      "secs": 16,
+      "arrivals": 56,
+      "attempts": 46,
+      "byStatus": {
+        "200": 46
+      },
+      "ok": 46,
+      "rejected": 0,
+      "rejectKinds": {},
+      "other": 0,
+      "otherKinds": {},
+      "finalFail": 0,
+      "okPerSecMin": 1,
+      "okPerSecAvg": 2.9,
+      "upstreamInFlightMax": 15,
+      "slotUseWhileWaiting": null,
+      "freeWhileWaiting": null,
+      "queuedMax": 0,
+      "okP95Max": 5325,
+      "rejectP95Max": 0,
+      "readyMsMax": 168,
+      "runtimeLagMsMax": 34,
+      "usageBacklogMax": 7,
+      "stallSecs": 0,
+      "idleWhileWaitingSecs": 0,
+      "slowRejectSecs": 0,
+      "usageLagSecs": 0,
+      "notReadySecs": 0
+    },
+    {
+      "segment": "steady:52.6316:40",
+      "secs": 24,
+      "arrivals": 1445,
+      "attempts": 6834,
+      "byStatus": {
+        "200": 250,
+        "529": 6584
+      },
+      "ok": 250,
+      "rejected": 6584,
+      "rejectKinds": {
+        "overloaded_error": 6584
+      },
+      "other": 0,
+      "otherKinds": {},
+      "finalFail": 0,
+      "okPerSecMin": 4,
+      "okPerSecAvg": 10.4,
+      "upstreamInFlightMax": 40,
+      "slotUseWhileWaiting": 0.932,
+      "freeWhileWaiting": 0.068,
+      "queuedMax": 8,
+      "okP95Max": 23711,
+      "rejectP95Max": 8375,
+      "readyMsMax": 1563,
+      "runtimeLagMsMax": 152,
+      "usageBacklogMax": 4160,
+      "stallSecs": 0,
+      "idleWhileWaitingSecs": 6,
+      "slowRejectSecs": 12,
+      "usageLagSecs": 18,
+      "notReadySecs": 0
+    },
+    {
+      "segment": "steady:3.50877:60",
+      "secs": 34,
+      "arrivals": 150,
+      "attempts": 6650,
+      "byStatus": {
+        "200": 352,
+        "529": 6298
+      },
+      "ok": 352,
+      "rejected": 6298,
+      "rejectKinds": {
+        "overloaded_error": 6298
+      },
+      "other": 0,
+      "otherKinds": {},
+      "finalFail": 0,
+      "okPerSecMin": 0,
+      "okPerSecAvg": 10.4,
+      "upstreamInFlightMax": 40,
+      "slotUseWhileWaiting": 0.91,
+      "freeWhileWaiting": 0.09,
+      "queuedMax": 8,
+      "okP95Max": 28422,
+      "rejectP95Max": 10287,
+      "readyMsMax": 816,
+      "runtimeLagMsMax": 186,
+      "usageBacklogMax": 4160,
+      "stallSecs": 0,
+      "idleWhileWaitingSecs": 8,
+      "slowRejectSecs": 31,
+      "usageLagSecs": 34,
+      "notReadySecs": 0
+    },
+    {
+      "segment": "drain",
+      "secs": 61,
+      "arrivals": 1,
+      "attempts": 18421,
+      "byStatus": {
+        "200": 627,
+        "529": 17794
+      },
+      "ok": 627,
+      "rejected": 17794,
+      "rejectKinds": {
+        "overloaded_error": 17794
+      },
+      "other": 0,
+      "otherKinds": {},
+      "finalFail": 77,
+      "okPerSecMin": 3,
+      "okPerSecAvg": 10.3,
+      "upstreamInFlightMax": 40,
+      "slotUseWhileWaiting": 0.928,
+      "freeWhileWaiting": 0.072,
+      "queuedMax": 8,
+      "okP95Max": 39486,
+      "rejectP95Max": 10074,
+      "readyMsMax": 732,
+      "runtimeLagMsMax": 548,
+      "usageBacklogMax": 4160,
+      "stallSecs": 0,
+      "idleWhileWaitingSecs": 14,
+      "slowRejectSecs": 47,
+      "usageLagSecs": 61,
+      "notReadySecs": 0
+    }
+  ],
+  "resources": {
+    "start": {
+      "rssMb": 39.625,
+      "fd": 83,
+      "fdByKind": {
+        "total": 83,
+        "downstream": 0,
+        "upstream": 0,
+        "db": 53,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    },
+    "peak": {
+      "rssMb": 129.546875,
+      "fd": 391
+    },
+    "end": {
+      "rssMb": 115.609375,
+      "fd": 387,
+      "fdByKind": {
+        "total": 387,
+        "downstream": 0,
+        "upstream": 0,
+        "db": 357,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    }
+  },
+  "problems": [
+    "drain left inFlightTotal=39 queuedRequests=8",
+    "266 requests still open after the drain",
+    "queue still not empty at the end"
+  ],
+  "cleanup": null,
+  "policy": null,
+  "requestCount": 0,
+  "timelineCount": 135
+}

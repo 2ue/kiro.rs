@@ -68,3 +68,5 @@ G1平台数据层本地完成，双完整1406/0/13、123项完整副本与HTTP�
 G2路由平台入口与容量分区本地完成，双完整1449/0/13、HTTP378检查及六清理通过，见[验收](history/g2-verification-20261204.md)；继续G3 synthetic样本与G4完整适配器。
 
 G3本地synthetic样本基础已接入，真实两账号录制仍待验，见[样本边界](history/g3-synthetic-fixtures-20261204.md)；继续G4实现。
+
+G4–G6本地实现已提交；G7本地实施与验证已完成：最终5804候选双完整1686/0/13、最终时序8/8、B2双向六阶段、full38/defaults8/quick21和Claude六场语义对照均通过。B15 Python/官方JS全部通过，原版Gemini CLI两个流中错误仍静默成功；真实录制、官方seed及发布未完成。补修、原失败、测试源码边界与用量丢弃见[G7记录](history/g7-verification-20261205.md)及[证据入口](history/g7-evidence-20261205/README.md)，不将本地通过称为全部G7完成。

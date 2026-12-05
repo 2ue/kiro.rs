@@ -92,6 +92,10 @@ impl RuntimeConfigStore {
     }
 
     pub fn update(&self, mutate: impl FnOnce(&mut Config)) -> anyhow::Result<Option<i64>> {
+        run_config_mutation(|| self.update_inner(mutate))
+    }
+
+    fn update_inner(&self, mutate: impl FnOnce(&mut Config)) -> anyhow::Result<Option<i64>> {
         let _mutation = self.mutation.lock();
         let previous = self.snapshot();
         let mut updated = previous.as_ref().clone();
@@ -113,6 +117,10 @@ impl RuntimeConfigStore {
     }
 
     pub fn reload_from_postgres(&self) -> anyhow::Result<bool> {
+        run_config_mutation(|| self.reload_from_postgres_inner())
+    }
+
+    fn reload_from_postgres_inner(&self) -> anyhow::Result<bool> {
         let Some(store) = self.postgres.clone() else {
             return Ok(false);
         };
@@ -173,6 +181,17 @@ impl RuntimeConfigStore {
     }
 }
 
+fn run_config_mutation<T>(mutate: impl FnOnce() -> T) -> T {
+    if Handle::try_current()
+        .is_ok_and(|handle| handle.runtime_flavor() == RuntimeFlavor::MultiThread)
+    {
+        // A contending mutation must release its Tokio worker before waiting for the lock.
+        tokio::task::block_in_place(mutate)
+    } else {
+        mutate()
+    }
+}
+
 fn block_on_runtime_pgsql<T: Send>(
     operation: &'static str,
     future: impl Future<Output = anyhow::Result<T>> + Send,
@@ -197,9 +216,7 @@ fn block_on_runtime_pgsql<T: Send>(
     };
     let result = if let Ok(handle) = Handle::try_current() {
         match handle.runtime_flavor() {
-            RuntimeFlavor::MultiThread => {
-                tokio::task::block_in_place(|| runtime().block_on(future))
-            }
+            RuntimeFlavor::MultiThread => handle.block_on(future),
             _ => std::thread::scope(|scope| {
                 scope
                     .spawn(move || runtime().block_on(future))
@@ -310,5 +327,146 @@ mod tests {
         let generations = generations.lock();
         assert_eq!(generations.len(), 160);
         assert!(generations.windows(2).all(|pair| pair[0] < pair[1]));
+    }
+
+    #[derive(Default)]
+    struct TestPersistence {
+        saved: Mutex<Option<Config>>,
+        save_started: tokio::sync::Notify,
+        save_release: Option<tokio::sync::Semaphore>,
+        runtime_workers: Mutex<Vec<Option<String>>>,
+        fail_save: bool,
+    }
+
+    impl RuntimeConfigPersistence for TestPersistence {
+        fn load(&self) -> BoxFuture<'_, anyhow::Result<Option<Config>>> {
+            Box::pin(async move {
+                let worker =
+                    tokio::spawn(async { std::thread::current().name().map(str::to_string) })
+                        .await?;
+                self.runtime_workers.lock().push(worker);
+                tokio::task::yield_now().await;
+                Ok(self.saved.lock().clone())
+            })
+        }
+
+        fn save(&self, config: Config) -> BoxFuture<'_, anyhow::Result<i64>> {
+            Box::pin(async move {
+                let worker =
+                    tokio::spawn(async { std::thread::current().name().map(str::to_string) })
+                        .await?;
+                self.runtime_workers.lock().push(worker);
+                self.save_started.notify_one();
+                if let Some(release) = &self.save_release {
+                    release.acquire().await.unwrap().forget();
+                }
+                tokio::task::yield_now().await;
+                anyhow::ensure!(!self.fail_save, "synthetic persistence failure");
+                *self.saved.lock() = Some(config);
+                Ok(1)
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn concurrent_reload_does_not_block_runtime_while_update_waits_for_persistence() {
+        let persistence = Arc::new(TestPersistence {
+            save_release: Some(tokio::sync::Semaphore::new(0)),
+            ..Default::default()
+        });
+        let store = RuntimeConfigStore::new(Config::default(), Some(persistence.clone()));
+        let changes = Arc::new(Mutex::new(Vec::new()));
+        let observed = changes.clone();
+        store.subscribe(Arc::new(move |_previous, current, reason| {
+            observed.lock().push((current.port, reason));
+        }));
+        let caller_worker =
+            tokio::spawn(async { std::thread::current().name().map(str::to_string) })
+                .await
+                .unwrap();
+        let update_store = store.clone();
+        let update = tokio::spawn(async move { update_store.update(|config| config.port = 19023) });
+        tokio::time::timeout(Duration::from_secs(1), async {
+            persistence.save_started.notified().await;
+            let reload_store = store.clone();
+            let reload_entered = Arc::new(tokio::sync::Notify::new());
+            let entered = reload_entered.clone();
+            let reload = tokio::spawn(async move {
+                entered.notify_one();
+                reload_store.reload_from_postgres()
+            });
+            reload_entered.notified().await;
+            let heartbeat = tokio::spawn(async {
+                for _ in 0..4 {
+                    tokio::task::yield_now().await;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            });
+            heartbeat.await.unwrap();
+            assert!(
+                !update.is_finished(),
+                "save remains held until heartbeat runs"
+            );
+            assert!(!reload.is_finished(), "reload must serialize after update");
+            persistence.save_release.as_ref().unwrap().add_permits(1);
+            assert_eq!(update.await.unwrap().unwrap(), Some(1));
+            assert!(reload.await.unwrap().unwrap());
+        })
+        .await
+        .expect("one-worker runtime must progress while reload waits for mutation");
+        assert_eq!(store.snapshot().port, 19023);
+        assert_eq!(
+            *changes.lock(),
+            vec![
+                (19023, RuntimeConfigChangeReason::Updated),
+                (19023, RuntimeConfigChangeReason::Reloaded),
+            ]
+        );
+        assert_eq!(*persistence.runtime_workers.lock(), vec![caller_worker; 2]);
+    }
+
+    #[test]
+    fn synchronous_persistence_without_caller_runtime_preserves_roundtrip_and_failed_update() {
+        let persistence = Arc::new(TestPersistence::default());
+        let store = RuntimeConfigStore::new(Config::default(), Some(persistence.clone()));
+        assert_eq!(store.update(|config| config.port = 19023).unwrap(), Some(1));
+        assert!(store.reload_from_postgres().unwrap());
+        assert_eq!(store.snapshot().port, 19023);
+        assert_eq!(
+            *persistence.runtime_workers.lock(),
+            vec![Some("runtime-config-storage".into()); 2]
+        );
+
+        let failing = Arc::new(TestPersistence {
+            fail_save: true,
+            ..Default::default()
+        });
+        let store = RuntimeConfigStore::new(Config::default(), Some(failing));
+        let (original, generation) = store.snapshot_with_generation();
+        let notifications = Arc::new(AtomicU64::new(0));
+        let notified = notifications.clone();
+        store.subscribe(Arc::new(move |_, _, _| {
+            notified.fetch_add(1, Ordering::SeqCst);
+        }));
+        assert!(store.update(|config| config.port = 19023).is_err());
+        assert!(Arc::ptr_eq(&original, &store.snapshot()));
+        assert_eq!(store.generation(), generation);
+        assert_eq!(notifications.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn current_thread_persistence_keeps_independent_future_fallback() {
+        let persistence = Arc::new(TestPersistence::default());
+        let store = RuntimeConfigStore::new(Config::default(), Some(persistence.clone()));
+        assert_eq!(store.update(|config| config.port = 19023).unwrap(), Some(1));
+        assert!(store.reload_from_postgres().unwrap());
+        assert_eq!(store.snapshot().port, 19023);
+        assert!(
+            persistence
+                .runtime_workers
+                .lock()
+                .iter()
+                .all(|name| name.as_deref() == Some("runtime-config-storage"))
+        );
     }
 }

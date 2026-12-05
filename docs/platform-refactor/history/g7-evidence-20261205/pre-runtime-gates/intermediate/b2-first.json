@@ -1,0 +1,74 @@
+{
+  "scenario": "mixed_platform_isolation",
+  "runId": "47ca415520f24f26",
+  "verdict": "FAIL",
+  "policy": {
+    "source": "B2 isolation policy v1: existing scheduler normal ok_rate_min=0.99; latency comparison adds 150ms local mock budget plus 2x baseline host jitter allowance",
+    "globalMax": 1,
+    "queueMax": 2,
+    "requestsPerPhase": 20,
+    "warmupRequests": 3,
+    "okRateMin": 0.99,
+    "maxOkRateDrop": 0.01,
+    "p95Ratio": 2,
+    "p95SlackMs": 150,
+    "pollMs": 100,
+    "saturationSamples": 3,
+    "observationTimeoutMs": 10000,
+    "requestTimeoutMs": 15000,
+    "drainTimeoutMs": 10000
+  },
+  "sources": {
+    "service": "real candidate",
+    "storage": "real isolated PostgreSQL and Redis required by matrix",
+    "upstream": "local controlled protocol mock",
+    "schedulingLatency": "same-host client Date.now() to upstream mock arrival; includes gateway and loopback HTTP, excludes mock response delay"
+  },
+  "storage": null,
+  "config": null,
+  "problems": [
+    "Error: B2 requires real enabled PostgreSQL and Redis\n    at runMixedPlatformIsolation (file:///Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/mixed-platform-isolation.mjs:149:82)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)",
+    "drain: Cannot read properties of undefined (reading 'id')"
+  ],
+  "cleanup": {
+    "partitionDrain": false,
+    "restored": true,
+    "errors": []
+  },
+  "resources": {
+    "start": {
+      "rssMb": 40.5625,
+      "fd": 39,
+      "fdByKind": {
+        "total": 39,
+        "downstream": 1,
+        "upstream": 0,
+        "db": 11,
+        "other": 27
+      },
+      "alive": true,
+      "sampled": true
+    },
+    "peak": {
+      "rssMb": 42.125,
+      "fd": 43
+    },
+    "end": {
+      "rssMb": 42.125,
+      "fd": 43,
+      "fdByKind": {
+        "total": 43,
+        "downstream": 4,
+        "upstream": 0,
+        "db": 12,
+        "other": 27
+      },
+      "alive": true,
+      "sampled": true
+    }
+  },
+  "phaseCount": 0,
+  "requestCount": 0,
+  "observationCount": 0,
+  "phases": []
+}

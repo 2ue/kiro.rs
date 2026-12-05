@@ -1,0 +1,29 @@
+{
+  "scope": "Tool snapshot during full g; execution inputs frozen by tool-lifecycle-fix-freeze before launch. The ready mock test fixture changed afterwards and is not runtime input.",
+  "files": {
+    "scripts/loadtest/acceptance-summary.py": "6a40497020a7878affa2878aba1c14e715cc5ec7280a9921b362d580ede52595",
+    "scripts/loadtest/acceptance-tools.test.mjs": "f8f95434fb9b4ec9de50a20fbe5aa71fbcb7790b2e2dd2b359855b5969d2bd2d",
+    "scripts/loadtest/anthropic-mock-upstream.mjs": "a6b99ab5db475f88f88a645562cfe6926de89b9ca664310f8a9781bfe58e544a",
+    "scripts/loadtest/capacity-probe.mjs": "f9fd41498cf167144751184dc56b6d57ea1bca287b32b97b07bb7208e1610822",
+    "scripts/loadtest/external-pool-mock.mjs": "70ba38bcb335fc88b3bcadbf02b1d15f32c7bba7e67b415e9f74e06ff3d38cee",
+    "scripts/loadtest/lib/b2-management.mjs": "f8c5104fd676c3911631b1787e040e57f5ac1f0238290328c3dd9e3e23d9e1f0",
+    "scripts/loadtest/lib/isolated-instance.sh": "291414432546cba7157118343032fedd6faf1c67d8686eae59afacbff372ebb7",
+    "scripts/loadtest/lib/mixed-platform-contract.mjs": "f67aa29330813edd71fa77e31f1d64d4399564f6536588da6b835cfa529365ee",
+    "scripts/loadtest/lib/mixed-platform-mock.mjs": "94916e669da4f57e94d004c6ef98de7991b63ecf6a9a10a0c16e6fbd895f1c37",
+    "scripts/loadtest/lib/overload-drain.mjs": "f5788c5d6ea7f4a5253f695f288e2ed9ca8ddb0b9842f0cd16c095cf65bffb39",
+    "scripts/loadtest/lib/process-sample.mjs": "98d0a233593b377ffef2640c41a2b149df0ac27576708ce5073c52f98d8854b7",
+    "scripts/loadtest/mixed-platform-contract.test.mjs": "b1005d2f1a9f372835f13c1f2bc5d98a12e07aba3f76ecb948516d59833268d5",
+    "scripts/loadtest/mixed-platform-isolation.mjs": "e76daf921b6d016631afcb842a2bd99510b976814ce6c4e343e648ce45b5c218",
+    "scripts/loadtest/overload-probe.mjs": "89788a4f09998cab18345795bc6b36d4fe7be0ec0be461a3b495b7c6a4d7eadd",
+    "scripts/loadtest/overload-run.sh": "df42e24add2ba4216241e4840ecebc637d758bf475782f08199cb8038e72441a",
+    "scripts/loadtest/overload-verdict.py": "73c466f3e05cacec8357e097cb22a9da5b31925ca7ff425dcde51009825044e2",
+    "scripts/loadtest/pool-conversation-load-runner.mjs": "e64bb1488c268b57342e0f17734471baab042686c7296a9a1a4c3a24baddfda1",
+    "scripts/loadtest/pool-load-runner.mjs": "6e55e006ea1470de16ad0e465574f1703f8ad45b25be8dd5ec0bbd7791963751",
+    "scripts/loadtest/run-acceptance-matrix.sh": "81a3453ee3778f71d95d988a97bad9a631d8465d8fac8d8685d8cf6c03bf2743",
+    "scripts/loadtest/scale-profile.py": "7252c89bc8b2ffa0a86892d7ed25bf624f4ebca1002a7a03f5acc3e772fe3cbc",
+    "scripts/loadtest/scheduler-scenarios.mjs": "af5e7c050e17078f8cb4445c7f1f22fd383bb468a48bcc8b2daaca75365c205e",
+    "scripts/loadtest/tool-lifecycle.test.mjs": "b361c1638000ce03f50dedb9d57e5068ee55cc9bc75fb7f1e56ffc9513ec374c",
+    "scripts/loadtest/validation-target.mjs": "5a122c0506843da6d56160ee9af30a01e3aac25534da6b0a0a9d0f9eca5d6dd0",
+    "scripts/loadtest/validation-target.test.mjs": "31a984aedac2ca6cf867dba79020da1ab9d48d998d6e4ee459ddd74bf4f1e3e5"
+  }
+}

@@ -1,0 +1,180 @@
+{
+  "results": [
+    {
+      "version": "2.28.0",
+      "published": "2026-10-07T22:06:19.843Z",
+      "source": "https://registry.npmjs.org/@google/genai/-/genai-2.28.0.tgz",
+      "integrity": "sha512-hyNAJj+ywu3L46qlZod6KO/JvcT3QONz6VCiPevC/FWOjAD+LQb7DMLUoV8vzoLpt61Q0ruQX99iqbxEjPJWmw==",
+      "integrityVerified": true,
+      "sha1Verified": true,
+      "tarballSha256": "625c0b3c992bf9b964956739553f2b15e74bb75605fdbac795c4bc9e453e068b",
+      "postSseErrorCheck": false,
+      "sourceMatches": []
+    },
+    {
+      "version": "2.32.0",
+      "published": "2026-10-29T06:40:53.230Z",
+      "source": "https://registry.npmjs.org/@google/genai/-/genai-2.32.0.tgz",
+      "integrity": "sha512-60c79uXpR0a47bmGqDxbXEBuQUalNmwo5mx5kqb91jIW4FoqpsLSt86DeVhRhtH5+s/16Wqxt3sXzFQn2U1OHQ==",
+      "integrityVerified": true,
+      "sha1Verified": true,
+      "tarballSha256": "93ba5d4d2ec28df2b00dc925637cb4d86a118eccfd9d3dca470f2908c58ea052",
+      "postSseErrorCheck": true,
+      "sourceMatches": [
+        {
+          "line": 14022,
+          "text": "throwIfStreamErrorChunk(chunkString);"
+        },
+        {
+          "line": 14047,
+          "text": "throwIfStreamErrorChunk(processedChunkString);"
+        },
+        {
+          "line": 14269,
+          "text": "function throwIfStreamErrorChunk(chunkString) {"
+        }
+      ]
+    },
+    {
+      "version": "3.0.0",
+      "published": "2026-11-06T04:34:38.221Z",
+      "source": "https://registry.npmjs.org/@google/genai/-/genai-3.0.0.tgz",
+      "integrity": "sha512-0o2uBXPWBNUu0jWg2Id5iBtCnsd7lnxKPQfnijKvNublG/zj40CToERvz/eyfNjzzXt2kwuvxpouLUrRCZ2WUQ==",
+      "integrityVerified": true,
+      "sha1Verified": true,
+      "tarballSha256": "0761a0508982648997d6305f12f2458918743c25647abb09a323a60c2b7e9489",
+      "postSseErrorCheck": true,
+      "sourceMatches": [
+        {
+          "line": 13800,
+          "text": "throwIfStreamErrorChunk(chunkString);"
+        },
+        {
+          "line": 13825,
+          "text": "throwIfStreamErrorChunk(processedChunkString);"
+        },
+        {
+          "line": 14037,
+          "text": "function throwIfStreamErrorChunk(chunkString) {"
+        }
+      ]
+    },
+    {
+      "version": "3.6.1",
+      "published": "2026-11-18T22:24:12.732Z",
+      "source": "https://registry.npmjs.org/@google/genai/-/genai-3.6.1.tgz",
+      "integrity": "sha512-DQIkZkl+VoZc+RUSaJ41vRuywjQDpP0t/oUf5/ddQhNW6JsPjVULW2EgHmuJ1mrr6ACtrmUdPlqtNXF1yfKySg==",
+      "integrityVerified": true,
+      "sha1Verified": true,
+      "tarballSha256": "eb9ceeb55a32365b596e3c0aa6ed0c91704a107cd907ee499e35c48ec536e9b9",
+      "postSseErrorCheck": true,
+      "sourceMatches": [
+        {
+          "line": 24188,
+          "text": "throwIfStreamErrorChunk(chunkString);"
+        },
+        {
+          "line": 24213,
+          "text": "throwIfStreamErrorChunk(processedChunkString);"
+        },
+        {
+          "line": 24425,
+          "text": "function throwIfStreamErrorChunk(chunkString) {"
+        }
+      ]
+    },
+    {
+      "version": "2.29.0",
+      "published": "2026-10-13T05:11:13.088Z",
+      "source": "https://registry.npmjs.org/@google/genai/-/genai-2.29.0.tgz",
+      "integrity": "sha512-jrgU07sEkMFX/K/gtEydDx+SH7NDbY5hdg8eLwDtfqHcJqPhsH68btd9QPrN7KqkrlURzSk49wVQYMKVJRy2Hw==",
+      "integrityVerified": true,
+      "sha1Verified": true,
+      "tarballSha256": "b4ccda4532ae5199f8b2577eb869adb366628a88139ce8fd37a4a6b6f5fb39c4",
+      "postSseErrorCheck": false,
+      "sourceMatches": []
+    },
+    {
+      "version": "2.29.1",
+      "published": "2026-10-13T15:26:26.676Z",
+      "source": "https://registry.npmjs.org/@google/genai/-/genai-2.29.1.tgz",
+      "integrity": "sha512-keU+JsY11fT4ykdFA6Q8iQHBgOAAVssFLxPtXRjCIEr5Zt2GzE75c22bBmq87XbhgtpuKaObnSgsrG60rj0ZMA==",
+      "integrityVerified": true,
+      "sha1Verified": true,
+      "tarballSha256": "ab2a997e901527c594a3334eda8bd8567d430d0a059b030fb8f44f920c53f95c",
+      "postSseErrorCheck": false,
+      "sourceMatches": []
+    },
+    {
+      "version": "2.30.0",
+      "published": "2026-10-15T00:06:41.128Z",
+      "source": "https://registry.npmjs.org/@google/genai/-/genai-2.30.0.tgz",
+      "integrity": "sha512-Gkv1ix8iZey/V3WF4lHaRS8C71P533jenDT/lA+fdPTCfXYfmCVHvo+0H5jTgzonqsmROQG7QpzLJkpoP/x7bg==",
+      "integrityVerified": true,
+      "sha1Verified": true,
+      "tarballSha256": "76188cbc3b49c49759c9d69d73194d47fa1149847fe03a35c6b6ffb72a897914",
+      "postSseErrorCheck": false,
+      "sourceMatches": [],
+      "nodeEntrySha256": "b6e2b472732b3aa5cc21833488cb121976869132ac1be020cefc55b3c5327def",
+      "errorChecksInStreamMethod": 0,
+      "inlineOldRawNetworkChunkErrorCheck": true,
+      "decodedSseErrorCheck": false
+    },
+    {
+      "version": "2.31.0",
+      "published": "2026-10-23T00:40:52.721Z",
+      "source": "https://registry.npmjs.org/@google/genai/-/genai-2.31.0.tgz",
+      "integrity": "sha512-u1fw0qEiuWwNcjZixJFRfQF0awQnHb/rBBQUeiYGF+nmTXQCvcgpR2UMhKU9KNdnZdYhahY5jwS6nJ2V2tGtDA==",
+      "integrityVerified": true,
+      "sha1Verified": true,
+      "tarballSha256": "dfc7a74e63005b9d5024d4508af69905ef39038d11247fab2c12e3399baed6c5",
+      "postSseErrorCheck": true,
+      "sourceMatches": [
+        {
+          "line": 13848,
+          "text": "throwIfStreamErrorChunk(chunkString);"
+        },
+        {
+          "line": 13873,
+          "text": "throwIfStreamErrorChunk(processedChunkString);"
+        },
+        {
+          "line": 14095,
+          "text": "function throwIfStreamErrorChunk(chunkString) {"
+        }
+      ],
+      "nodeEntrySha256": "2f656f2728a14188539e234179244d1a278d133e50b4ad5345863bc6a6e8d353",
+      "errorChecksInStreamMethod": 2,
+      "inlineOldRawNetworkChunkErrorCheck": false,
+      "decodedSseErrorCheck": true
+    },
+    {
+      "version": "3.7.0",
+      "published": "2026-12-03T00:38:21.457Z",
+      "source": "https://registry.npmjs.org/@google/genai/-/genai-3.7.0.tgz",
+      "integrityVerified": true,
+      "sha1Verified": true,
+      "postSseErrorCheck": true,
+      "nodeEntrySha256": "83e678e7c7bf1451369ddec93890deac7e02f25b9343889a874e305d74f0b1bd",
+      "sourceMatches": [
+        {
+          "line": 24984,
+          "text": "throwIfStreamErrorChunk(chunkString);"
+        },
+        {
+          "line": 25009,
+          "text": "throwIfStreamErrorChunk(processedChunkString);"
+        },
+        {
+          "line": 25221,
+          "text": "function throwIfStreamErrorChunk(chunkString) {"
+        }
+      ]
+    }
+  ],
+  "firstFixedStableAfter227": "2.31.0",
+  "firstFixedPublished": "2026-10-23T00:40:52.721Z",
+  "previousStable": "2.30.0",
+  "registryAdjacentStableVersionsVerified": true,
+  "scope": "Source-verified stable-version boundary after observed 2.27.0 failure; not a dynamic request test"
+}

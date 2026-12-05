@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared lifecycle for disposable load-test instances. Source from the repository scripts.
 REPO=${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)}
-BIN=${BIN:-/tmp/kiro-rs-rust-analyzer-target/release/claude-pool}
+BIN=${BIN:?explicit immutable binary required}
 PG_CONTAINER=${PG_CONTAINER:-kiro-rs-postgres-local}
 REDIS_CONTAINER=${REDIS_CONTAINER:-kiro-rs-redis-local}
 PG_USER=${PG_USER:-kiro_rs}

@@ -387,6 +387,30 @@ impl PostgresStore {
     }
 
     #[cfg(test)]
+    pub(super) async fn retire_platform_detail_views_for_legacy_test_schema(
+        &self,
+    ) -> anyhow::Result<()> {
+        let schema = self
+            .test_schema
+            .as_deref()
+            .ok_or_else(|| anyhow::anyhow!("legacy fixture requires an owned test schema"))?;
+        let quoted_schema = format!("\"{}\"", schema.replace('"', "\"\""));
+        let mut tx = self.pool.begin().await?;
+        for view in ["usage_records_p_claude", "usage_records_p_gemini"] {
+            sqlx::query(&format!("DROP VIEW IF EXISTS {quoted_schema}.{view}"))
+                .execute(&mut *tx)
+                .await?;
+        }
+        sqlx::query(&format!(
+            "DELETE FROM {quoted_schema}.schema_migrations WHERE version='usage-platform-rollups-v1'"
+        ))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    #[cfg(test)]
     pub async fn drop_test_schema(&self) -> anyhow::Result<()> {
         let Some(schema) = &self.test_schema else {
             self.pool.close().await;
@@ -1103,6 +1127,10 @@ mod tests {
         };
         let store = PostgresStore::connect_test(&config).await.unwrap();
         clean(&store).await;
+        store
+            .retire_platform_detail_views_for_legacy_test_schema()
+            .await
+            .unwrap();
 
         for statement in [
             "ALTER TABLE usage_records DROP COLUMN pricing_available",

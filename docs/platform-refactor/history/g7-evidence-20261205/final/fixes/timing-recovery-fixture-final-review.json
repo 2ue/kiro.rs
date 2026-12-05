@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-12-05T10:25:37.529401+00:00",
+  "verdict": "PASS for fixture exact and timing gates; numerical diagnostic stdout not captured in preserved successful logs",
+  "scope": "Read-only source/log/hash audit; report files only; no Cargo, test execution, services or full i resource access",
+  "tests": [
+    {
+      "path": "target/platform-refactor-validation/g7/runtime-fix-gates/timing-after-fixture-exact.log",
+      "sha256": "9bc5ed1d297d4bcffdf781090f383ee0eeb4a50ebcd6c8cd4504b4533c03759e",
+      "summary": [
+        "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 1698 filtered out; finished in 38.24s"
+      ],
+      "targetTestPassed": true,
+      "diagnosticRowsShown": 0,
+      "mtimeUtc": "2026-12-05T09:47:08.519953+00:00"
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/runtime-fix-gates/timing-after-fixture-full.log",
+      "sha256": "0b772e0fb219edb8f43c2d61e3bada232160fb968f24ac438e6dbaf72f847c59",
+      "summary": [
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 1691 filtered out; finished in 73.94s"
+      ],
+      "targetTestPassed": true,
+      "diagnosticRowsShown": 0,
+      "mtimeUtc": "2026-12-05T09:48:26.445190+00:00"
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/runtime-fix-gates/full-default.log",
+      "sha256": "85d93c56b68665314c494b733658e657a6a4fe0a0465b34c7d23d77e0c819110",
+      "summary": [
+        "test result: ok. 1686 passed; 0 failed; 13 ignored; 0 measured; 0 filtered out; finished in 1022.26s"
+      ],
+      "targetTestPassed": false,
+      "diagnosticRowsShown": 0,
+      "mtimeUtc": "2026-12-05T08:05:52.014156+00:00"
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/runtime-fix-gates/full-no-default.log",
+      "sha256": "f3edfd37b806d670eaf54e9921af0755c0368b6fc2581a1853d4c916b0289134",
+      "summary": [
+        "test result: ok. 1686 passed; 0 failed; 13 ignored; 0 measured; 0 filtered out; finished in 1270.37s"
+      ],
+      "targetTestPassed": false,
+      "diagnosticRowsShown": 0,
+      "mtimeUtc": "2026-12-05T08:59:43.471355+00:00"
+    }
+  ],
+  "assertionEvidence": {
+    "existingAssertionsPreserved": 12,
+    "newAssertionCount": 15,
+    "onlyTargetFunctionChanged": true,
+    "ttl80x500msByteIdentical": true,
+    "failureBudget64BeforeRecovery": "Explicit equality assertion executes before TTL loop; both successful completed tests prove it was satisfied. They do not reveal whether extra setup waves were needed.",
+    "samplingFence": "All32 existing accepted quality/probation semaphore permits acquired under5s timeout; both test completions prove it did not time out. Overflow drops are allowed; no synthetic samples or exact-all-hits claim.",
+    "leaseFence": "Each helper returns only after both inFlight/global0 and dispatch queueSome0/pending0; completed tests prove each invoked boundary passed. Raw boundary numbers not printed by harness.",
+    "recoveryThreeWaves": "0..3, each L2_WAVE_SIZE256 and original all-success assertion retained. Each wave also asserts mock injected failures_after==before, so zero new injected failures in each completed wave.",
+    "fairShare": "Original final both-pools>0 and0.25..=0.75 assertions retained. Since256 and counts integer, final recovered hits are64..192 inclusive. Actual hits for each wave unavailable.",
+    "noSilentStorageBypass": "If test_account_manager returned None before fixture assertions, pass alone could bypass. Existing cargo-env explicitly requires storage tests, integration_test_url panics when required env is missing, and observed38.24s includes original natural TTL path; no skip message in logs. Invocation environment provenance is source+parent run context, not stdout env dump."
+  },
+  "diagnosticLimit": {
+    "shownRows": 0,
+    "reason": "Both successful test invocations use default libtest capture; eprintln rows are suppressed on success. No --nocapture/--show-output data found in gate logs.",
+    "actualSetupWaves": null,
+    "actualPerWaveHitAllocation": null,
+    "actualSampleCounts": null,
+    "rerunByReviewer": false,
+    "doNotInfer": "Do not invent[128,128] shares or claim exact failure/lease snapshots were independently observed. Claims are successful executable-assertion evidence."
+  },
+  "sourceIdentity": {
+    "finalFreeze": "target/platform-refactor-validation/g7/runtime-fix-gates/final-source-hashes.json",
+    "files": 335,
+    "currentDrift": [],
+    "changedSinceDualFull": [
+      "src/dispatch/tests/health.rs"
+    ],
+    "fixtureSha256": "57a5a4b4f3830017f6e8e116fc27d300323a3fd2bf22001989d67bc9c9d65ce5",
+    "candidateSha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87",
+    "productionBytesUnchanged": true
+  },
+  "verificationBoundary": {
+    "beforeFixtureChange": "Both default/no-default configurations passed1686/0/13 with prior setup. The timing test was ignored in those full suites.",
+    "afterFixtureChange": "Target exact1PASS38.24s and timing8PASS73.94s, same production bytes and frozen candidate; no complete suite at identical final test source is claimed.",
+    "oldFailures": "Original7/1 and exact0/1 logs remain preserved, not reclassified.",
+    "fullI": "Not audited by this task; no final full result inferred.",
+    "clippyAfterFixture": "Parent-owned serial work; reviewer did not run or infer it."
+  },
+  "hashes": {
+    "src/dispatch/tests/health.rs": "57a5a4b4f3830017f6e8e116fc27d300323a3fd2bf22001989d67bc9c9d65ce5",
+    "target/platform-refactor-validation/g7/runtime-fix-gates/source-hashes.json": "ac55ea164f917a765fe9a22e6a636e8b721154394f0116210552e6855f5834e8",
+    "target/platform-refactor-validation/g7/runtime-fix-gates/final-source-hashes.json": "b66ec0383435871e87640868a7061041705f442b9007db015665301a22e63bcd",
+    "target/platform-refactor-validation/g7/timing-recovery-fixture-fix-freeze.json": "208973d221dfde25c889674e606b07b1315d001ee0e4a3ab2be44c51273144d9",
+    "target/platform-refactor-validation/g7/runtime-fix-gates/timing.log": "87810e8db354978157eb4841bd33dd592179f0783f108fa976526a70ec1342a9",
+    "target/platform-refactor-validation/g7/runtime-fix-gates/timing-failed-exact-recheck.log": "3f49f220c09975a6c3f0579992716f81bf745cb919a9787d046e5fa750917c38",
+    "src/dispatch/health.rs": "1024f100fb342cf11929ab37721f4492d85067e17917973f70ff9814b370bfe7",
+    "src/dispatch/selection.rs": "5b5ae70f3079c6d769697beba31e131c63be6fdf84dcd124d2ff9835e25dcbac",
+    "src/storage/redis/coordination.rs": "156263072ea049236cb9dd6404afbb2b9bbbae8fcdb849109c29f3a6631b7bf5",
+    "scripts/ci/run-timing-sensitive-tests.mjs": "28f13073c603a25e3415ea42d0bce7122875603fc41eec44514195e3fc75ee2e"
+  }
+}

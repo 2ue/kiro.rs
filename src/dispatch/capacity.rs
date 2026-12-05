@@ -221,6 +221,55 @@ pub(super) enum ExternalCapacityDecision {
     FinalError(AccountFinalError),
 }
 
+#[derive(Clone, Copy)]
+struct CapacityWaitDeadline {
+    deadline: Instant,
+    dispatch_limited: bool,
+    configured_wait: Duration,
+}
+
+impl CapacityWaitDeadline {
+    fn new(
+        started: Instant,
+        configured_wait: Duration,
+        dispatch_deadline: Option<Instant>,
+    ) -> Self {
+        let queue_deadline = started + configured_wait;
+        let dispatch_limited = dispatch_deadline.is_some_and(|deadline| deadline <= queue_deadline);
+        Self {
+            deadline: dispatch_deadline
+                .filter(|_| dispatch_limited)
+                .unwrap_or(queue_deadline),
+            dispatch_limited,
+            configured_wait,
+        }
+    }
+
+    fn remaining(self, now: Instant) -> Duration {
+        self.deadline.saturating_duration_since(now)
+    }
+
+    fn expiration(self, now: Instant) -> Option<(&'static str, String)> {
+        if now < self.deadline {
+            return None;
+        }
+        Some(if self.dispatch_limited {
+            (
+                "account_deadline_exceeded",
+                "Request dispatch deadline exceeded".to_string(),
+            )
+        } else {
+            (
+                "account_wait_timeout",
+                format!(
+                    "Request capacity wait timed out after {} seconds",
+                    self.configured_wait.as_secs()
+                ),
+            )
+        })
+    }
+}
+
 impl DispatchManager {
     pub(super) async fn handle_capacity_unavailable(
         &self,
@@ -262,12 +311,9 @@ impl DispatchManager {
 
             let started = *wait_started_at.get_or_insert_with(Instant::now);
             let configured_wait = Duration::from_secs(config.effective_dispatch_max_wait_secs());
-            let max_wait = dispatch_deadline
-                .map(|deadline| {
-                    configured_wait.min(deadline.saturating_duration_since(Instant::now()))
-                })
-                .unwrap_or(configured_wait);
-            if max_wait.is_zero() || started.elapsed() >= max_wait {
+            let wait_deadline =
+                CapacityWaitDeadline::new(started, configured_wait, dispatch_deadline);
+            if wait_deadline.remaining(Instant::now()).is_zero() {
                 let (error_type, message) = external_capacity_error(reason);
                 self.record_external_failure(
                     route,
@@ -299,7 +345,7 @@ impl DispatchManager {
             let mut wakeup = wait_for
                 .unwrap_or_else(|| Duration::from_millis(100))
                 .min(Duration::from_secs(1));
-            let remaining = max_wait.saturating_sub(started.elapsed());
+            let remaining = wait_deadline.remaining(Instant::now());
             if remaining.is_zero() {
                 let (error_type, message) = external_capacity_error(reason);
                 self.record_external_failure(
@@ -356,42 +402,15 @@ impl DispatchManager {
 
         let started = *wait_started_at.get_or_insert_with(Instant::now);
         let configured_wait = Duration::from_secs(config.effective_dispatch_max_wait_secs());
-        let max_wait = dispatch_deadline
-            .map(|deadline| configured_wait.min(deadline.saturating_duration_since(Instant::now())))
-            .unwrap_or(configured_wait);
-        if max_wait.is_zero() {
-            let message = "Request dispatch deadline exceeded";
+        let wait_deadline = CapacityWaitDeadline::new(started, configured_wait, dispatch_deadline);
+        let now = Instant::now();
+        let remaining = wait_deadline.remaining(now);
+        if let Some((error_type, message)) = wait_deadline.expiration(now) {
             self.record_external_failure(
                 route,
                 None,
                 attempts,
-                "account_deadline_exceeded",
-                message,
-                synthetic_external_capacity_error_diagnostics(
-                    route,
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "external_dispatch",
-                    config,
-                    Some(&context),
-                ),
-            );
-            return ExternalCapacityDecision::FinalError(external_capacity_final_error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "account_deadline_exceeded",
-                message,
-                &route.ctx.error_id,
-            ));
-        }
-        if started.elapsed() >= max_wait {
-            let message = format!(
-                "Request capacity wait timed out after {} seconds",
-                max_wait.as_secs()
-            );
-            self.record_external_failure(
-                route,
-                None,
-                attempts,
-                "account_wait_timeout",
+                error_type,
                 &message,
                 synthetic_external_capacity_error_diagnostics(
                     route,
@@ -403,7 +422,7 @@ impl DispatchManager {
             );
             return ExternalCapacityDecision::FinalError(external_capacity_final_error(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "account_wait_timeout",
+                error_type,
                 message,
                 &route.ctx.error_id,
             ));
@@ -414,7 +433,7 @@ impl DispatchManager {
                 .enter_account_queue(
                     route.ctx.facts.platform,
                     config.effective_max_queued_requests(route.ctx.facts.platform),
-                    max_wait,
+                    remaining,
                 )
                 .await
             {
@@ -501,17 +520,14 @@ impl DispatchManager {
         let mut wakeup = wait_for
             .unwrap_or_else(|| Duration::from_secs(1))
             .min(Duration::from_secs(1));
-        let remaining = max_wait.saturating_sub(started.elapsed());
-        if remaining.is_zero() {
-            let message = format!(
-                "Request capacity wait timed out after {} seconds",
-                max_wait.as_secs()
-            );
+        let now = Instant::now();
+        let remaining = wait_deadline.remaining(now);
+        if let Some((error_type, message)) = wait_deadline.expiration(now) {
             self.record_external_failure(
                 route,
                 None,
                 attempts,
-                "account_wait_timeout",
+                error_type,
                 &message,
                 synthetic_external_capacity_error_diagnostics(
                     route,
@@ -523,7 +539,7 @@ impl DispatchManager {
             );
             return ExternalCapacityDecision::FinalError(external_capacity_final_error(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "account_wait_timeout",
+                error_type,
                 message,
                 &route.ctx.error_id,
             ));
@@ -566,6 +582,80 @@ impl DispatchManager {
         } else {
             guard.disarm();
             Ok(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[test]
+    fn repeated_early_wakeups_preserve_the_shared_deadline() {
+        let started = Instant::now();
+        let shared_deadline = started + Duration::from_millis(50);
+        for elapsed_ms in [0, 10, 25, 40, 49] {
+            let deadline =
+                CapacityWaitDeadline::new(started, Duration::from_secs(60), Some(shared_deadline));
+            let now = started + Duration::from_millis(elapsed_ms);
+            assert!(
+                deadline.expiration(now).is_none(),
+                "wakeup at {elapsed_ms}ms"
+            );
+            assert_eq!(
+                deadline.remaining(now),
+                Duration::from_millis(50 - elapsed_ms),
+                "wakeup must not deduct previously waited time twice"
+            );
+        }
+        let deadline =
+            CapacityWaitDeadline::new(started, Duration::from_secs(60), Some(shared_deadline));
+        let (code, _) = deadline.expiration(shared_deadline).unwrap();
+        assert_eq!(code, "account_deadline_exceeded");
+        assert!(deadline.remaining(shared_deadline).is_zero());
+        assert!(
+            !external_capacity_final_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                code,
+                "expired",
+                "test"
+            )
+            .retryable
+        );
+    }
+
+    #[test]
+    fn capacity_timeout_classification_follows_the_first_deadline() {
+        let started = Instant::now();
+        let configured_wait = Duration::from_secs(2);
+        let queue_deadline = started + configured_wait;
+        for shared_deadline in [None, Some(queue_deadline + Duration::from_secs(1))] {
+            let deadline = CapacityWaitDeadline::new(started, configured_wait, shared_deadline);
+            assert!(
+                deadline
+                    .expiration(queue_deadline - Duration::from_millis(1))
+                    .is_none()
+            );
+            let (code, message) = deadline.expiration(queue_deadline).unwrap();
+            assert_eq!(code, "account_wait_timeout");
+            assert_eq!(message, "Request capacity wait timed out after 2 seconds");
+            assert!(
+                external_capacity_final_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    code,
+                    message,
+                    "test"
+                )
+                .retryable
+            );
+        }
+        for shared_deadline in [queue_deadline - Duration::from_secs(1), queue_deadline] {
+            let deadline =
+                CapacityWaitDeadline::new(started, configured_wait, Some(shared_deadline));
+            assert_eq!(
+                deadline.expiration(shared_deadline).unwrap().0,
+                "account_deadline_exceeded"
+            );
         }
     }
 }

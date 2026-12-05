@@ -1,0 +1,12 @@
+{
+  "files": {
+    "scripts/loadtest/lib/overload-drain.mjs": "f5788c5d6ea7f4a5253f695f288e2ed9ca8ddb0b9842f0cd16c095cf65bffb39",
+    "scripts/loadtest/lib/b2-management.mjs": "f8c5104fd676c3911631b1787e040e57f5ac1f0238290328c3dd9e3e23d9e1f0",
+    "scripts/loadtest/overload-probe.mjs": "89788a4f09998cab18345795bc6b36d4fe7be0ec0be461a3b495b7c6a4d7eadd",
+    "scripts/loadtest/mixed-platform-isolation.mjs": "e76daf921b6d016631afcb842a2bd99510b976814ce6c4e343e648ce45b5c218",
+    "scripts/loadtest/acceptance-tools.test.mjs": "f8f95434fb9b4ec9de50a20fbe5aa71fbcb7790b2e2dd2b359855b5969d2bd2d",
+    "scripts/loadtest/tool-lifecycle.test.mjs": "b361c1638000ce03f50dedb9d57e5068ee55cc9bc75fb7f1e56ffc9513ec374c"
+  },
+  "productCandidateSha256": "96d8ac0fc0b53b1fbbf3e4da556fda650556db5cb8a199a0058d1361ee1a46b7",
+  "productUnchanged": true
+}

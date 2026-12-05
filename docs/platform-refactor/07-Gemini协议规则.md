@@ -143,7 +143,9 @@ Gemini 适配器的 `ingress_routes()` 声明以下路径（相对路由前缀 `
 - 首输出前事件缓冲在内存，首输出出现后一次性下发并进入透传。
 - 首输出前出现错误事件、断流、空闲超时、首输出超时 → 按账号 `preOutputStreamRetryMode` 换号。
 - 首输出后出现错误事件 → 转发第 8.3 节格式的错误事件并结束，不换号。
-- 下游 SSE 模式下，保活发送注释帧 `: keepalive\n\n`，间隔规则与 Claude 相同（`clamp(streamIdleTimeoutSecs / 2, 1, 5)` 秒）。下游 JSON 数组模式下不发保活。
+- Gemini 下游保活默认关闭，SSE 与 JSON 数组模式都不发送网关定时保活。B15 实测 google-genai Python 1.75.0 将上游注释帧 `: g7 synthetic keepalive` 当作 JSON 解析并抛出 `UnknownApiResponseError`，按第10章的客户端兼容门禁关闭保活。
+- Gemini SSE 下游同时过滤上游的注释行及纯注释事件，避免兼容中转发来的保活仍触发客户端解析错误；正常 data、event、id、retry 字段与 data 内容中的冒号不受影响。JSON 数组模式继续忽略注释。此规则只作用于 Gemini；Claude 既有保活策略保持。
+- 上游 EOF 时丢弃尚未以空行结束的 SSE 残片；终态判断仅依据完整事件，缺少终态时追加第 8.3 节的固定公开错误。残片不得与错误帧拼接，以免未结束的注释吞掉错误。SSE 下游仅移除流首 UTF-8 BOM。
 
 ### 6.3 提前提交
 

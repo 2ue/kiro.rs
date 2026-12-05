@@ -483,6 +483,162 @@ async fn gemini_router_stream_sse_and_array_use_real_encoder_with_terminal_usage
 }
 
 #[tokio::test]
+async fn gemini_router_suppresses_upstream_comments_without_changing_text_usage_or_public_error() {
+    let Some((manager, postgres)) = test_account_manager().await else {
+        return;
+    };
+    for alt in ["", "&alt=sse"] {
+        for fail in [false, true] {
+            let text = text_delta("visible");
+            let last = if fail {
+                serde_json::json!({"error":{"code":403,"message":"private failure"}})
+            } else {
+                success("done")
+            };
+            let mut reply = Reply::sse(Vec::new());
+            reply.chunks = vec![
+                (
+                    Duration::ZERO,
+                    Bytes::from_static(b": g7 synthetic keepalive\r\n\r\n"),
+                ),
+                (
+                    Duration::ZERO,
+                    Bytes::from(format!(": attached comment\ndata: {text}\n\n")),
+                ),
+                (Duration::ZERO, Bytes::from_static(b": between\n\n")),
+                (
+                    Duration::from_millis(20),
+                    Bytes::from(format!(": final comment\ndata: {last}\n\n")),
+                ),
+            ];
+            let upstream = MockUpstream::start(reply).await;
+            let pool = create_gemini_pool(
+                &postgres,
+                &format!("g7-no-comments-{fail}-{alt}"),
+                &upstream,
+                1,
+                AccountAuthType::XGoogApiKey,
+                "up-key",
+            )
+            .await;
+            manager.invalidate_static_pool_snapshot();
+            let recorder = Arc::new(UsageRecorder::new(16));
+            let path = format!(
+                "/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
+            );
+            let (status, headers, body) = send_stream_with_body_deadline(
+                router(
+                    manager.clone(),
+                    recorder.clone(),
+                    Arc::new(crate::billing::catalog::PricingCatalog::new()),
+                ),
+                &path,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            let rendered = std::str::from_utf8(&body).unwrap();
+            assert!(!rendered.lines().any(|line| line.starts_with(':')));
+            assert!(!rendered.contains("synthetic keepalive"));
+            assert!(!rendered.contains("attached comment"));
+            let request_id = headers["request-id"].to_str().unwrap();
+            let mut expected_text = text.clone();
+            expected_text["modelVersion"] = serde_json::json!("gemini-test");
+            let expected_last = if fail {
+                expected_public_stream_error(request_id)
+            } else {
+                let mut value = last;
+                value["modelVersion"] = serde_json::json!("gemini-test");
+                value
+            };
+            assert_eq!(
+                stream_values(&body, alt),
+                vec![expected_text, expected_last]
+            );
+            let usage = wait_for_usage_record(&recorder, request_id).await;
+            if fail {
+                assert_eq!(usage.status, UsageRecordStatus::StreamError);
+                assert_eq!(usage.public_error_status_code, Some(503));
+            } else {
+                assert_eq!(usage.status, UsageRecordStatus::Success);
+                assert_eq!(usage.billable_input_tokens, 16);
+                assert_eq!(usage.cache_read_input_tokens, 4);
+                assert_eq!(usage.cache_creation_input_tokens, 0);
+                assert_eq!(usage.output_tokens, 3);
+            }
+            assert_released_stream(&manager, pool.id, &upstream).await;
+            postgres.soft_delete_account(pool.id).await.unwrap();
+        }
+    }
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test]
+async fn gemini_router_incomplete_eof_fragments_cannot_swallow_the_fixed_public_error() {
+    let Some((manager, postgres)) = test_account_manager().await else {
+        return;
+    };
+    for alt in ["", "&alt=sse"] {
+        for (index, fragment) in [
+            &b": tail"[..],
+            &b": tail\r"[..],
+            &b": tail\n"[..],
+            &b"data: {\"candidates\":["[..],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let mut reply = Reply::sse(vec![(Duration::ZERO, text_delta("visible"))]);
+            reply
+                .chunks
+                .push((Duration::from_millis(20), Bytes::copy_from_slice(fragment)));
+            let upstream = MockUpstream::start(reply).await;
+            let pool = create_gemini_pool(
+                &postgres,
+                &format!("g7-eof-fragment-{index}-{alt}"),
+                &upstream,
+                1,
+                AccountAuthType::XGoogApiKey,
+                "up-key",
+            )
+            .await;
+            manager.invalidate_static_pool_snapshot();
+            let recorder = Arc::new(UsageRecorder::new(16));
+            let path = format!(
+                "/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
+            );
+            let (status, headers, body) = send_stream_with_body_deadline(
+                router(
+                    manager.clone(),
+                    recorder.clone(),
+                    Arc::new(crate::billing::catalog::PricingCatalog::new()),
+                ),
+                &path,
+            )
+            .await;
+            assert_eq!(status, StatusCode::OK);
+            let request_id = headers["request-id"].to_str().unwrap();
+            let mut expected_text = text_delta("visible");
+            expected_text["modelVersion"] = serde_json::json!("gemini-test");
+            assert_eq!(
+                stream_values(&body, alt),
+                vec![expected_text, expected_public_stream_error(request_id)],
+                "framing {alt}, EOF fragment {fragment:?}"
+            );
+            let rendered = std::str::from_utf8(&body).unwrap();
+            assert!(!rendered.contains(": tail"));
+            assert!(!rendered.lines().any(|line| line.starts_with(':')));
+            let usage = wait_for_usage_record(&recorder, request_id).await;
+            assert_eq!(usage.status, UsageRecordStatus::StreamError);
+            assert_eq!(usage.public_error_status_code, Some(503));
+            assert_eq!(usage.external_attempts.len(), 1);
+            assert_released_stream(&manager, pool.id, &upstream).await;
+            postgres.soft_delete_account(pool.id).await.unwrap();
+        }
+    }
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test]
 async fn gemini_router_preoutput_error_or_eof_fails_over_without_leaking_prefix() {
     let Some((manager, postgres)) = test_account_manager().await else {
         return;

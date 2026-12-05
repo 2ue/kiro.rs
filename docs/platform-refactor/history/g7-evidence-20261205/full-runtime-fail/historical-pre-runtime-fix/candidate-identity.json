@@ -1,0 +1,15 @@
+{
+  "status": "HISTORICAL_PRE_RUNTIME_WORKER_LOCK_FIX_CANDIDATE",
+  "candidateSha256": "96d8ac0fc0b53b1fbbf3e4da556fda650556db5cb8a199a0058d1361ee1a46b7",
+  "appliesTo": "All prior96d8 local/runtime/SDK/CLI evidence including full d/g defaults quick and B2/B16",
+  "currentProductValidationProven": false,
+  "originalSourceFreezeSha256": "04a7c020cf082c2c2b5ff4e532fc36d923b8609acd5f85b1132d81deb50d8bab",
+  "observedSourceDriftSnapshot": [
+    {
+      "path": "src/config/runtime.rs",
+      "preFixSha256": "bbbdcefe71688f1e3441aa9242690b7ba775f38cc8ee88795e97c4b31f38c901",
+      "currentSha256": "bb321654253a9dd5cf03b80d0be47483301ea0333e2d120bf38a9857fbe50524"
+    }
+  ],
+  "note": "The product agent is changing runtime.rs. Preserve old PASS/FAIL results within this pre-fix identity; require a new candidate and new evidence for modified product source."
+}

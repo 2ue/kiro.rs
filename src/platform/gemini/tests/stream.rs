@@ -154,3 +154,47 @@ fn byte_helpers_count_complete_frames_and_ignore_partial_tail() {
             .is_terminal_event(b"data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\xff\n\n")
     );
 }
+
+#[test]
+fn gemini_disables_keepalive_for_sse_and_array_while_claude_keeps_its_policy() {
+    use std::sync::Arc;
+    let body = Bytes::from_static(br#"{"contents":[{"parts":[{"text":"hello"}]}]}"#);
+    for suffix in ["", "?alt=sse"] {
+        let uri = format!("/cc/v1beta/models/gemini-test:streamGenerateContent{suffix}")
+            .parse()
+            .unwrap();
+        let facts = Arc::new(
+            crate::platform::gemini::request_cache::from_body_and_uri(
+                &body,
+                &axum::http::Method::POST,
+                &uri,
+            )
+            .unwrap(),
+        )
+        .facts();
+        assert!(!GEMINI_STREAM_SEMANTICS.allows_keepalive(&facts));
+        assert!(!GEMINI_STREAM_SEMANTICS.allows_incomplete_eof_event());
+        let encoder = GEMINI_STREAM_SEMANTICS.downstream_encoder(&facts).unwrap();
+        assert_eq!(
+            encoder.content_type(),
+            if suffix.is_empty() {
+                "application/json"
+            } else {
+                "text/event-stream"
+            }
+        );
+        let claude = crate::platform::adapter(crate::platform::Platform::Claude);
+        assert!(claude.stream_semantics().allows_keepalive(&facts));
+        assert!(claude.stream_semantics().allows_incomplete_eof_event());
+        assert!(
+            claude
+                .stream_semantics()
+                .downstream_encoder(&facts)
+                .is_none()
+        );
+        assert_eq!(
+            claude.early_commit_protocol().keepalive_event(),
+            b"event: ping\ndata: {\"type\": \"ping\"}\n\n"
+        );
+    }
+}

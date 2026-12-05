@@ -4,12 +4,15 @@
 set -uo pipefail
 MODE=${1:-quick}
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
-OUT_DIR=${OUT_DIR:-/tmp/claude-pool-acceptance/$(date +%Y%m%d-%H%M%S)-$MODE}
-D=${D:-$(mktemp -d /tmp/claude-pool-acceptance-instance.XXXXXX)}
+OUT_DIR=${OUT_DIR:?explicit owned worktree output directory required}
+D=${D:?explicit owned worktree instance directory required}
 DB=${DB:-claude_pool_acceptance}
 PORT=${PORT:-19381}
 MOCK_PORT=${MOCK_PORT:-39181}
 REDIS_DB=${REDIS_DB:-13}
+G7_RUNTIME_ROOT=${G7_RUNTIME_ROOT:-"$REPO/target/platform-refactor-validation/g7/runtime"}
+case "$OUT_DIR" in "$G7_RUNTIME_ROOT"/*) ;; *) echo "OUT_DIR must be under worktree G7 runtime" >&2; exit 2 ;; esac
+case "$D" in "$G7_RUNTIME_ROOT"/*) ;; *) echo "D must be under worktree G7 runtime" >&2; exit 2 ;; esac
 source "$REPO/scripts/loadtest/lib/isolated-instance.sh"
 case "$MODE" in
   scenarios)
@@ -24,7 +27,7 @@ case "$MODE" in
     SCHEDULER_CASES='normal sudden_burst sustained_overload burst_with_errors_recovering burst_with_short_outage burst_with_long_outage single_account_failing connection_resets long_stream_burst mid_stream_resets client_timeouts burst_errors_then_recover burst_errors_never_recover sudden_burst_sustained heterogeneous_accounts accounts_suspended_then_restored'
     OVERLOAD_CASES='steady_ok spike_sub2api storm_5xx storm_429 queue_overflow'
     if [ "$MODE" = full ]; then
-      SCHEDULER_CASES="$SCHEDULER_CASES long_streams_hold_slots long_stream_sessions mixed_chaos_soak everything_at_once"
+      SCHEDULER_CASES="$SCHEDULER_CASES long_streams_hold_slots long_stream_sessions mixed_chaos_soak everything_at_once mixed_platform_isolation"
       OVERLOAD_CASES="$OVERLOAD_CASES sustained_sub2api long_spike square_sub2api storm_reset storm_midstream spike_with_errors slow_wave slow_accounts_spike spike_impatient long_overload pool_hang pool_trickle"
     fi ;;
   defaults)
@@ -51,7 +54,7 @@ PY
 for name in $SCHEDULER_CASES; do
   echo "== scheduler $name"
   $NODE "$REPO/scripts/loadtest/scheduler-scenarios.mjs" --base-url "http://127.0.0.1:$PORT" \
-    --api-key "$API_KEY" --pool-mock "http://127.0.0.1:$MOCK_PORT" --scenario "$name" \
+    --api-key "$API_KEY" --admin-key "$ADMIN_KEY" --pool-mock "http://127.0.0.1:$MOCK_PORT" --scenario "$name" \
     --target-pid "$SERVER_PID" --dispatch-max-wait-secs "$WAIT_SECS" --accounts "$ACCOUNTS" \
     --upstream-socket-cap "$UPSTREAM_SOCKET_CAP" --db-socket-cap "$DB_SOCKET_CAP" \
     --out "$OUT_DIR/$name.json" > "$OUT_DIR/$name.log" 2>&1 || FAILED=1

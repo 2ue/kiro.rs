@@ -1,0 +1,284 @@
+{
+  "scenario": "connection_resets",
+  "case": null,
+  "verdict": "PASS",
+  "phases": [
+    {
+      "phase": "resets",
+      "concurrency": 20,
+      "durationMs": 13345,
+      "expect": {
+        "ok_rate_min": 0,
+        "max_stall_secs": 2,
+        "require_terminal": false
+      },
+      "total": 569,
+      "byStatus": {
+        "200": 562,
+        "502": 7
+      },
+      "errorTypes": {
+        "502:api_error": 7
+      },
+      "okRate": 98.8,
+      "okP50": 336,
+      "okP95": 787,
+      "p95": 907,
+      "rejectP50": null,
+      "retryAfters": {},
+      "stallSecs": 0,
+      "verdict": "PASS",
+      "problems": [],
+      "upstream": {
+        "requests": 711,
+        "failed": 149,
+        "ok": 562,
+        "midStreamResets": 0,
+        "hangs": 0,
+        "trickles": 0,
+        "byToken": {
+          "mock-access-7006": 102,
+          "mock-access-7004": 70,
+          "mock-access-7005": 51,
+          "mock-access-7002": 82,
+          "mock-access-7003": 78,
+          "mock-access-7010": 55,
+          "mock-access-7007": 51,
+          "mock-access-7009": 72,
+          "mock-access-7008": 66,
+          "mock-access-7001": 84
+        },
+        "inFlight": 0,
+        "maxInFlight": 20,
+        "loopLagMaxMs": 121,
+        "perToken": {
+          "mock-access-7010": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 100,
+            "maxPerMinute": 100,
+            "calls": 55
+          },
+          "mock-access-7009": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 140,
+            "maxPerMinute": 140,
+            "calls": 72
+          },
+          "mock-access-7003": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 137,
+            "maxPerMinute": 137,
+            "calls": 78
+          },
+          "mock-access-7007": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 118,
+            "maxPerMinute": 118,
+            "calls": 51
+          },
+          "mock-access-7005": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 322,
+            "maxPerMinute": 331,
+            "calls": 51
+          },
+          "mock-access-7004": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 110,
+            "maxPerMinute": 110,
+            "calls": 70
+          },
+          "mock-access-7006": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 168,
+            "maxPerMinute": 168,
+            "calls": 102
+          },
+          "mock-access-7002": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 273,
+            "maxPerMinute": 258,
+            "calls": 82
+          },
+          "mock-access-7008": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 105,
+            "maxPerMinute": 105,
+            "calls": 66
+          },
+          "mock-access-7001": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 86,
+            "maxPerMinute": 86,
+            "calls": 84
+          }
+        }
+      },
+      "retryIdentity": {
+        "failedCalls": 117,
+        "callsReusingAnEarlierConversationId": 142
+      }
+    },
+    {
+      "phase": "after",
+      "concurrency": 6,
+      "durationMs": 6712,
+      "expect": {
+        "ok_rate_min": 0.9,
+        "max_stall_secs": 2,
+        "require_terminal": false
+      },
+      "total": 113,
+      "byStatus": {
+        "200": 113
+      },
+      "errorTypes": {},
+      "okRate": 100,
+      "okP50": 331,
+      "okP95": 360,
+      "p95": 360,
+      "rejectP50": null,
+      "retryAfters": {},
+      "stallSecs": 0,
+      "verdict": "PASS",
+      "problems": [],
+      "upstream": {
+        "requests": 113,
+        "failed": 0,
+        "ok": 113,
+        "midStreamResets": 0,
+        "hangs": 0,
+        "trickles": 0,
+        "byToken": {
+          "mock-access-7001": 71,
+          "mock-access-7003": 13,
+          "mock-access-7010": 17,
+          "mock-access-7006": 12
+        },
+        "inFlight": 0,
+        "maxInFlight": 6,
+        "loopLagMaxMs": 121,
+        "perToken": {
+          "mock-access-7010": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 117,
+            "maxPerMinute": 117,
+            "calls": 17
+          },
+          "mock-access-7009": {
+            "inFlight": 0,
+            "maxInFlight": 0,
+            "lastMinute": 140,
+            "maxPerMinute": 0,
+            "calls": 0
+          },
+          "mock-access-7003": {
+            "inFlight": 0,
+            "maxInFlight": 2,
+            "lastMinute": 150,
+            "maxPerMinute": 150,
+            "calls": 13
+          },
+          "mock-access-7007": {
+            "inFlight": 0,
+            "maxInFlight": 0,
+            "lastMinute": 118,
+            "maxPerMinute": 0,
+            "calls": 0
+          },
+          "mock-access-7005": {
+            "inFlight": 0,
+            "maxInFlight": 0,
+            "lastMinute": 242,
+            "maxPerMinute": 0,
+            "calls": 0
+          },
+          "mock-access-7004": {
+            "inFlight": 0,
+            "maxInFlight": 0,
+            "lastMinute": 110,
+            "maxPerMinute": 0,
+            "calls": 0
+          },
+          "mock-access-7006": {
+            "inFlight": 0,
+            "maxInFlight": 3,
+            "lastMinute": 180,
+            "maxPerMinute": 180,
+            "calls": 12
+          },
+          "mock-access-7002": {
+            "inFlight": 0,
+            "maxInFlight": 0,
+            "lastMinute": 233,
+            "maxPerMinute": 0,
+            "calls": 0
+          },
+          "mock-access-7008": {
+            "inFlight": 0,
+            "maxInFlight": 0,
+            "lastMinute": 105,
+            "maxPerMinute": 0,
+            "calls": 0
+          },
+          "mock-access-7001": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 157,
+            "maxPerMinute": 157,
+            "calls": 71
+          }
+        }
+      },
+      "retryIdentity": null
+    }
+  ],
+  "resources": {
+    "start": {
+      "rssMb": 34.96875,
+      "fd": 78,
+      "fdByKind": {
+        "total": 78,
+        "downstream": 1,
+        "upstream": 30,
+        "db": 17,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    },
+    "peak": {
+      "rssMb": 77.265625,
+      "fd": 91
+    },
+    "end": {
+      "rssMb": 55.15625,
+      "fd": 61,
+      "fdByKind": {
+        "total": 61,
+        "downstream": 1,
+        "upstream": 13,
+        "db": 17,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    }
+  },
+  "problems": [],
+  "cleanup": null,
+  "policy": null,
+  "requestCount": 0,
+  "timelineCount": 18
+}

@@ -1,0 +1,66 @@
+{
+  "mode": "pure Node tests/syntax/metadata only; no services/DB/Cargo",
+  "b2Tests": {
+    "tests": 7,
+    "passed": 7,
+    "failed": 0,
+    "log": "mixed/b2-dto-fix-tests.log"
+  },
+  "jsSdkPathSelfcheck": {
+    "mode": "offline metadata/path passthrough only; no SDK requests/services/Cargo",
+    "old": {
+      "name": "@google/genai",
+      "version": "2.27.0",
+      "path": "/Users/yuanfeijie/.volta/tools/image/packages/@enderfga/claw-orchestrator/lib/node_modules/@enderfga/claw-orchestrator/node_modules/@google/genai",
+      "packageSha256": "36d0519991127f1461cccd645dc570c70dc68e674d57825382147a74ff16cd37",
+      "entrySha256": "bea92457cc922ef683c556000e4f35c39b4bc2f1899c1cbcd29026cc184e5c2e"
+    },
+    "newer": {
+      "name": "@google/genai",
+      "version": "3.7.0",
+      "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/js-sdk-review/runtime-3.7.0/node_modules/@google/genai",
+      "packageSha256": "4670ad19f1ff2d7adcc88254d6a097191decab19cf286a831c149bce377a551d",
+      "entrySha256": "83e678e7c7bf1451369ddec93890deac7e02f25b9343889a874e305d74f0b1bd"
+    },
+    "envOverride": true,
+    "explicitMatrixArg": true,
+    "childSdkArg": true,
+    "resultSdkMetadata": true,
+    "strictPosterrorPreserved": true,
+    "syntax": 3,
+    "errors": 0
+  },
+  "changesFrozen": true,
+  "files": [
+    {
+      "path": "scripts/loadtest/mixed-platform-isolation.mjs",
+      "bytes": 20872,
+      "sha256": "fec1bbda8bda99a3b34a1ec38c41d55b82cda9bd879d8d40ed6caefe63c76a50"
+    },
+    {
+      "path": "scripts/loadtest/mixed-platform-contract.test.mjs",
+      "bytes": 8128,
+      "sha256": "432592ed3e87c3e986fdaff4034a3b27585a0f4c13fce0c26bf7b2f2f7634260"
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/sdk/common.mjs",
+      "bytes": 5384,
+      "sha256": "30ab8993db650c0d6b45b1cc6b7297c83ac2c7afb6c738e108c23dbb1c660065"
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/sdk/matrix.mjs",
+      "bytes": 2572,
+      "sha256": "6841bba91e09f96dccc3f09a871c659cd52b34595997f40895cf448969754949"
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/sdk/js-matrix.mjs",
+      "bytes": 6107,
+      "sha256": "f820bea6aaf482c48ea9769aa2a9eee7ce4b22085bb888e3a8e94d3d1e92f898"
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/current-run-commands.md",
+      "bytes": 5774,
+      "sha256": "2dabdbb4d57d2fa7856def9199b531c99a785404ad1f4983ff7a69b006c6f195"
+    }
+  ]
+}

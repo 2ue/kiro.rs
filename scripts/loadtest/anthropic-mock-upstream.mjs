@@ -3,6 +3,9 @@
 import http from "node:http";
 import { URL } from "node:url";
 import { createHash } from "node:crypto";
+import { createMixedPlatformMock, mixedMarker } from "./lib/mixed-platform-mock.mjs";
+
+const mixed = createMixedPlatformMock();
 
 const DEFAULT_PORT = Number.parseInt(process.env.PORT || process.env.CLAUDE_POOL_MOCK_PORT || "39090", 10);
 const DEFAULT_HOST = process.env.HOST || "127.0.0.1";
@@ -437,6 +440,27 @@ const server = http.createServer(async (req, res) => {
   res.setHeader("x-mock-upstream", "pool-loadtest");
 
   try {
+    if (url.pathname === "/__mixed_control") {
+      if (req.method === "POST") {
+        const { json: patch } = await parseJsonBody(req);
+        mixed.json(res, mixed.patch(patch || {}));
+      } else {
+        mixed.json(res, mixed.snapshot());
+      }
+      return;
+    }
+
+    const gemini = url.pathname.match(/^\/(v1|v1beta)\/models\/([^/]+):(generateContent|streamGenerateContent|countTokens)$/);
+    if (req.method === "POST" && gemini) {
+      const { json: body } = await parseJsonBody(req);
+      if (!mixedMarker(body) || gemini[3] !== "generateContent") {
+        json(res, 400, { error: { code: 400, status: "INVALID_ARGUMENT", message: "B2 mock accepts marked non-stream generateContent only" } });
+        return;
+      }
+      await mixed.respond(req, res, body, "gemini", decodeURIComponent(gemini[2]));
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/v1/models") {
       handleListModels(req, res, url, scenario);
       return;
@@ -445,6 +469,10 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && url.pathname === "/v1/messages") {
       const { raw, json: body } = await parseJsonBody(req);
       logRequest(req, url, scenario, raw, body);
+      if (mixedMarker(body)) {
+        await mixed.respond(req, res, body, "claude", body.model);
+        return;
+      }
       await handleMessages(req, res, url, scenario, body);
       return;
     }

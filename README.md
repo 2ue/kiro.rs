@@ -1,10 +1,13 @@
 # claude-pool
 
-Claude Code 协议（Anthropic Messages）账号池调度网关。账号通过 `baseUrl + key` 接入，路由决定账号范围、模型限制、usage 整形和可选请求处理策略。
+支持 Claude（Anthropic Messages）与 Gemini（GenerateContent）协议的账号池调度网关。账号通过 `platform + baseUrl + key` 接入，路由决定各平台入口、账号范围、模型限制、usage 整形和可选请求处理策略。请求入口决定平台，调度、容量和排队按平台隔离；下游密钥与额度跨平台共用。
+
+平台化与 Gemini 接入的设计及本地验收状态见 [平台重构实施文档](docs/platform-refactor/README.md) 和 [实施进度](docs/platform-refactor/PROGRESS.md)。真实上游录制与客户端验收分别记录，不将合成 mock 结果视为真实上游验收。
 
 ## 功能特性
 
 - **账号池调度**：优先级、并发 lease、容量排队、失败换号、首输出前重试、冷却、自动禁用与可选质量评分。
+- **双平台入口**：同一路由可分别启用 Claude / Gemini，账号创建后平台固定；Gemini 入口缺省关闭。
 - **统一路由**：最长前缀匹配；路由和账号双向放行；路由策略与账号传输覆盖分层配置。
 - **六种 usage 策略**：`no_cache`、`current_high_cache`、`prefix_tool`、`stable_segment_cache`、`prefix_tool_plus`、`bounded_high_cache`；记录 raw / shaped / reported 用量与成本。
 - **模型限制与映射**：目录管理、账号模型发现、路由模型规则、账号映射；模型目录只展示 `listed` 且路由可用的条目。
@@ -81,7 +84,24 @@ curl --fail-with-body http://127.0.0.1:8990/api/admin/accounts \
   }'
 ```
 
-`baseUrl` 末尾是 `/v1` 时追加 `/messages`，否则追加 `/v1/messages`。支持 `bearer` 和 `x_api_key` 鉴权；按上游要求选择。账号保存在数据库中，`config.json` 的 `accounts` 对象是调度默认值。
+Claude 账号的 `baseUrl` 末尾是 `/v1` 时追加 `/messages`，否则追加 `/v1/messages`。支持 `bearer` 和 `x_api_key` 鉴权；未传 `platform` 的旧账号请求仍按 Claude 处理。账号保存在数据库中，`config.json` 的 `accounts` 对象是调度默认值。
+
+Gemini 账号设置 `platform: "gemini"`，支持 `x_goog_api_key`、`query_key`、`bearer`，Header profile 使用 `generic`。例如：
+
+```json
+{
+  "name": "gemini-primary",
+  "platform": "gemini",
+  "baseUrl": "https://generativelanguage.googleapis.com",
+  "apiKey": "replace-with-upstream-key",
+  "authType": "x_goog_api_key",
+  "headerProfile": "generic",
+  "supportedModels": ["gemini-2.5-flash"],
+  "maxConcurrentRequests": 10
+}
+```
+
+在路由编辑页开启 Gemini 入口后，使用该路由下的 `/v1beta/models/{model}:generateContent` 或 `:streamGenerateContent`；也支持 `/v1`。`baseUrl` 可包含版本与兼容中转前缀，拼接规则见 [Gemini 上游 URL](docs/platform-refactor/07-Gemini协议规则.md#3-上游-url)。本期支持 API key 上游，不支持 Vertex AI / OAuth。
 
 ### 验证
 
@@ -154,7 +174,7 @@ tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Car
 
 ### 账号
 
-一个 `baseUrl + apiKey` 上游接入点，账号记录保存在 PostgreSQL。
+一个固定平台的 `baseUrl + apiKey` 上游接入点，账号记录保存在 PostgreSQL。创建后不能修改平台；复制到另一平台时重置认证、Header profile、beta 参数与模型规则。
 账号保存优先级、并发上限、模型白名单或黑名单和允许路由。每个账号只启用一种模型筛选模式，缺省白名单；空列表不限制。
 `overrides` 中的超时与 usage 放大参数覆盖全局账号默认值，未设置的字段继承全局。
 
@@ -163,18 +183,21 @@ tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Car
 一个入口前缀与其完整行为配置，例如 `/cc` 或 `/dfcache/team`。
 请求按最长前缀匹配，未知自定义前缀返回 404。
 路由 `accountRule` 和账号 `routeRules` 都放行，账号才进入候选；模型限制同时生效。
+`platforms.claude` 与 `platforms.gemini` 分别配置入口开关和平台模型规则。旧配置保持 Claude 开启、Gemini 关闭；显式平台模型规则覆盖通用模型规则。
 
 ### 策略
 
 路由的 `cachePolicy` 和 `reportedUsage` 决定用量模拟、字段整形、写入频次、TTL 与上下限。
 全局保存六种策略模板，路由选择模板并设置参数。
 账号 `usageProjectionMode=pass_through` 可跳过整形；需要严格上下限时使用 `bounded_high_cache`。
+Gemini 没有缓存写入能力，缓存写入恒为 0；内部产生的写入量并回 input。写入专用整形参数及 TTL 不生效，成本下限只补 input 与 cacheRead。Gemini 的输出计数包含 candidates 与 thoughts，具体读写规则见 [平台 usage](docs/platform-refactor/08-平台维度.md#3-usage-整形)。
 
 ### 路由功能
 
 `features` 控制补 `max_tokens`、reasoning 兼容、thinking 名称/触发、历史清洗、payload 和图片处理。
 这些请求处理默认关闭，按需在全局默认值或单条路由中显式开启。
 全局默认位于 `routeFeatures.defaults`，路由通过 `routes[].features` 覆盖对应字段。
+Gemini 当前支持 `returnRequestModel`，回写 `modelVersion`；其余 Claude 专用处理不作用于 Gemini。
 
 ### 下游密钥
 
@@ -182,7 +205,7 @@ tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Car
 密钥只控制鉴权、准入、额度和 `allowedRoutes`，限制逐层收紧。
 密钥不携带 usage 策略或请求改写配置；这些行为由命中的路由决定。
 
-完整字段与配置合并规则见 [03 领域模型与配置分层](docs/claude-pool-refactor/03-领域模型与配置分层.md)。
+完整字段与配置合并规则见 [平台维度](docs/platform-refactor/08-平台维度.md)；Claude 既有配置分层背景见 [03 领域模型与配置分层](docs/claude-pool-refactor/03-领域模型与配置分层.md)。
 
 ## 配置
 
@@ -281,7 +304,7 @@ tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Car
 
 ## API 端点
 
-`{prefix}` 表示空字符串、`/cc`、`/ha`、`/na` 或已配置的路由前缀。推理与模型接口支持 `x-api-key` 或 `Authorization: Bearer` 下游鉴权。
+`{prefix}` 表示空字符串、`/cc`、`/ha`、`/na` 或已配置的路由前缀。Claude 接口支持 `x-api-key` 或 `Authorization: Bearer`；Gemini 接口支持 `x-goog-api-key`、`?key=` 或 `Authorization: Bearer` 下游鉴权。Gemini 入口须在对应路由启用。
 
 | 方法 | 路径 | 作用 |
 |---|---|---|
@@ -289,6 +312,10 @@ tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Car
 | POST | `{prefix}/v1/messages/count_tokens` | 本地 token 估算，按该路由的注入项与图片处理配置计算；不占账号额度 |
 | GET | `{prefix}/v1/models` | 返回目录与该路由可用账号模型的交集 |
 | GET | `{prefix}/v1/models/{model_id}` | 单个模型详情 |
+| POST | `{prefix}/{v1beta\|v1}/models/{model}:generateContent` | Gemini 非流式生成 |
+| POST | `{prefix}/{v1beta\|v1}/models/{model}:streamGenerateContent` | Gemini 流式生成；`alt=sse` 返回 SSE，省略时返回 JSON 数组 |
+| POST | `{prefix}/{v1beta\|v1}/models/{model}:countTokens` | Gemini 本地 token 估算 |
+| GET | `{prefix}/v1beta/models`、`{prefix}/v1beta/models/{model}` | Gemini 模型目录与单模型详情；`/v1/models*` 的平台分派见协议规则 |
 | GET / HEAD | `/api/hello`、`/cc/api/hello`、`/ha/api/hello`、`/na/api/hello`、`/dfcache/{name}/api/hello` | 无需鉴权的 Claude Code 预连接探测 |
 | GET | `/healthz` | 进程存活检查 |
 | GET | `/readyz` | PostgreSQL、Redis、事件订阅与调度就绪检查 |

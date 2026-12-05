@@ -1,0 +1,187 @@
+{
+  "scenario": "long_stream_sessions",
+  "case": null,
+  "verdict": "PASS",
+  "phases": [
+    {
+      "phase": "sessions",
+      "concurrency": 20,
+      "durationMs": 922165,
+      "expect": {
+        "ok_rate_min": 1,
+        "max_stall_secs": 2,
+        "require_terminal": true,
+        "require_rounds": 30
+      },
+      "total": 600,
+      "byStatus": {
+        "200": 600
+      },
+      "errorTypes": {},
+      "okRate": 100,
+      "okP50": 30560,
+      "okP95": 31849,
+      "p95": 31849,
+      "rejectP50": null,
+      "retryAfters": {},
+      "stallSecs": 0,
+      "rounds": [
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30,
+        30
+      ],
+      "verdict": "PASS",
+      "problems": [],
+      "upstream": {
+        "requests": 600,
+        "failed": 0,
+        "ok": 600,
+        "midStreamResets": 0,
+        "hangs": 0,
+        "trickles": 0,
+        "byToken": {
+          "mock-access-7002": 57,
+          "mock-access-7007": 66,
+          "mock-access-7008": 60,
+          "mock-access-7003": 59,
+          "mock-access-7006": 64,
+          "mock-access-7010": 66,
+          "mock-access-7004": 51,
+          "mock-access-7009": 64,
+          "mock-access-7001": 52,
+          "mock-access-7005": 61
+        },
+        "inFlight": 0,
+        "maxInFlight": 20,
+        "loopLagMaxMs": 336,
+        "perToken": {
+          "mock-access-7010": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 4,
+            "maxPerMinute": 8,
+            "calls": 66
+          },
+          "mock-access-7009": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 1,
+            "maxPerMinute": 8,
+            "calls": 64
+          },
+          "mock-access-7003": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 3,
+            "maxPerMinute": 7,
+            "calls": 59
+          },
+          "mock-access-7007": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 1,
+            "maxPerMinute": 8,
+            "calls": 66
+          },
+          "mock-access-7005": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 1,
+            "maxPerMinute": 7,
+            "calls": 61
+          },
+          "mock-access-7004": {
+            "inFlight": 0,
+            "maxInFlight": 3,
+            "lastMinute": 1,
+            "maxPerMinute": 6,
+            "calls": 51
+          },
+          "mock-access-7006": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 2,
+            "maxPerMinute": 7,
+            "calls": 64
+          },
+          "mock-access-7002": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 2,
+            "maxPerMinute": 6,
+            "calls": 57
+          },
+          "mock-access-7008": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 3,
+            "maxPerMinute": 6,
+            "calls": 60
+          },
+          "mock-access-7001": {
+            "inFlight": 0,
+            "maxInFlight": 4,
+            "lastMinute": 2,
+            "maxPerMinute": 7,
+            "calls": 52
+          }
+        }
+      },
+      "retryIdentity": null
+    }
+  ],
+  "resources": {
+    "start": {
+      "rssMb": 39.234375,
+      "fd": 88,
+      "fdByKind": {
+        "total": 88,
+        "downstream": 1,
+        "upstream": 40,
+        "db": 17,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    },
+    "peak": {
+      "rssMb": 65.125,
+      "fd": 90
+    },
+    "end": {
+      "rssMb": 35.0625,
+      "fd": 64,
+      "fdByKind": {
+        "total": 64,
+        "downstream": 1,
+        "upstream": 17,
+        "db": 16,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    }
+  },
+  "problems": [],
+  "cleanup": null,
+  "policy": null,
+  "requestCount": 0,
+  "timelineCount": 472
+}

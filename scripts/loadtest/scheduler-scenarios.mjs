@@ -422,6 +422,11 @@ async function upstreamSummary() {
 }
 
 async function main() {
+  if (args.scenario === "mixed_platform_isolation") {
+    agent.destroy();
+    const { runMixedPlatformIsolation } = await import("./mixed-platform-isolation.mjs");
+    return runMixedPlatformIsolation(args);
+  }
   const phases = SCENARIOS[args.scenario];
   if (!phases) throw new Error(`unknown scenario ${args.scenario}; known: ${Object.keys(SCENARIOS).join(", ")}`);
   const startedAt = Date.now();

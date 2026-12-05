@@ -1,0 +1,303 @@
+{
+  "status": "ORIGINAL_COMPARISON_FALSE_INPUT_PATH_LENGTH_EXPLAINS_EXACT_LOCAL_ESTIMATE_DELTAS",
+  "comparisonKeptFalse": true,
+  "differences": [
+    {
+      "case": "tools",
+      "fields": [
+        "proxy_usage"
+      ]
+    }
+  ],
+  "proxyUsageRowDifferences": [
+    {},
+    {
+      "totalInputTokens": {
+        "baseline": 487,
+        "current": 486
+      }
+    },
+    {
+      "totalInputTokens": {
+        "baseline": 582,
+        "current": 580
+      }
+    }
+  ],
+  "candidateSha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87",
+  "toolEvidence": {
+    "baseline_b": {
+      "fixtureDir": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/claude-baseline-final-20261205-b/g7-claude-owned-wbr_8kw8/cli/tools",
+      "fixtureDirChars": 178,
+      "runtimeRootNameChars": 32,
+      "filePathChars": 189,
+      "inputJson": "{\"file_path\":\"/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/claude-baseline-final-20261205-b/g7-claude-owned-wbr_8kw8/cli/tools/tool-1.txt\"}",
+      "inputJsonChars": 205,
+      "inputJsonLocalTokens": 76,
+      "nameAndIdTokens": 7,
+      "oneToolUseTokens": 83,
+      "totalInputTokens": [
+        392,
+        487,
+        582
+      ],
+      "perRoundIncrements": [
+        95,
+        95
+      ],
+      "perRoundOtherContribution": [
+        12,
+        12
+      ],
+      "terminalUsage": [
+        {
+          "input_tokens": 3702,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "output_tokens": 72,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 0,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "",
+          "iterations": [],
+          "speed": "standard"
+        }
+      ],
+      "upstreamInputHashes": [
+        "ea5e9ee6ad56484068ce30ad28f254188177a48459157224a870907192250345",
+        "07e92ee55cce7ff7662694ed6eb12900add0e1581113a0bc1dab653b0d325966",
+        "06cbd5f2d1b2ae65bf9aa7e62a614bda3cb8912d93a20877d1525106a0cc7ac0"
+      ],
+      "captureSha256": "503ea8ae255260ffe55054526557e28ef03a96faf29e0838c276c9283f319857"
+    },
+    "current_b": {
+      "fixtureDir": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/claude-current-final-20261205-b/g7-claude-owned-r1w0rnwx/cli/tools",
+      "fixtureDirChars": 177,
+      "runtimeRootNameChars": 31,
+      "filePathChars": 188,
+      "inputJson": "{\"file_path\":\"/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/claude-current-final-20261205-b/g7-claude-owned-r1w0rnwx/cli/tools/tool-1.txt\"}",
+      "inputJsonChars": 204,
+      "inputJsonLocalTokens": 76,
+      "nameAndIdTokens": 7,
+      "oneToolUseTokens": 83,
+      "totalInputTokens": [
+        392,
+        487,
+        582
+      ],
+      "perRoundIncrements": [
+        95,
+        95
+      ],
+      "perRoundOtherContribution": [
+        12,
+        12
+      ],
+      "terminalUsage": [
+        {
+          "input_tokens": 3702,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "output_tokens": 72,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 0,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "",
+          "iterations": [],
+          "speed": "standard"
+        }
+      ],
+      "upstreamInputHashes": [
+        "6be7fb76d2eed62247ecfdb1dd90ff95342fded98663f0891b413b26bbf4462e",
+        "8b587b6f5c72c1686f283a5fc7b5712488b8f99052cba8281c7b51887e3c733e",
+        "1f7a194c74be0b2b71bdd7ed77a05abe23bef9506f0c5b11e5ec324fbde436a2"
+      ],
+      "captureSha256": "3ae33de1f62055af2b897f0c16dd742898d7cfd0767f3b1a55a5836a3d098c0b"
+    },
+    "runtime_current_k": {
+      "fixtureDir": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/claude-runtime-fix-20261205-k/g7-claude-owned-x6y9hfea/cli/tools",
+      "fixtureDirChars": 175,
+      "runtimeRootNameChars": 29,
+      "filePathChars": 186,
+      "inputJson": "{\"file_path\":\"/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/claude-runtime-fix-20261205-k/g7-claude-owned-x6y9hfea/cli/tools/tool-1.txt\"}",
+      "inputJsonChars": 202,
+      "inputJsonLocalTokens": 75,
+      "nameAndIdTokens": 7,
+      "oneToolUseTokens": 82,
+      "totalInputTokens": [
+        392,
+        486,
+        580
+      ],
+      "perRoundIncrements": [
+        94,
+        94
+      ],
+      "perRoundOtherContribution": [
+        12,
+        12
+      ],
+      "terminalUsage": [
+        {
+          "input_tokens": 3702,
+          "cache_creation_input_tokens": 0,
+          "cache_read_input_tokens": 0,
+          "output_tokens": 72,
+          "output_tokens_details": {
+            "thinking_tokens": 0
+          },
+          "server_tool_use": {
+            "web_search_requests": 0,
+            "web_fetch_requests": 0
+          },
+          "service_tier": "standard",
+          "cache_creation": {
+            "ephemeral_1h_input_tokens": 0,
+            "ephemeral_5m_input_tokens": 0
+          },
+          "inference_geo": "",
+          "iterations": [],
+          "speed": "standard"
+        }
+      ],
+      "upstreamInputHashes": [
+        "b2a3c81f3a34fd1b70bb0c12e91a4011476cce2ff7172846053b35f41f7f0e0f",
+        "13a58cd2fae001964847488afea6d8ad5f86d3334ec30e67332b6191f6af4fc3",
+        "627dd454f03a4ffc0d112c9b559306f5b979849c7f5b51c7131408ef7f12192a"
+      ],
+      "captureSha256": "d9a0c059df8feb1f0a8a01f9665a09550540309d54a6d33ad205d9fec9fcfa62"
+    }
+  },
+  "fixtureContentSource": [
+    {
+      "filename": "tool-1.txt",
+      "bytesUtf8": 13,
+      "text": "A13_TOOL_ONE\n",
+      "sha256": "bbc4004a971e774ec7a61cb8e0a4e5e8a7fd94fb2618cf4b9e506f7a39bde996"
+    },
+    {
+      "filename": "tool-2.txt",
+      "bytesUtf8": 13,
+      "text": "A13_TOOL_TWO\n",
+      "sha256": "1ba3cd798c5dd7a4bd7e2b7f2094682b1eeb675e11029abed97fdfea6b9ee9fc"
+    }
+  ],
+  "confirmed": [
+    "Only tools.proxy_usage rows2/3 totalInputTokens differ; all billing and terminal fields remain equal.",
+    "Old baseline fixture178chars→toolinput JSON205→floor(205/4*1.5)=76; k175→202→75.",
+    "Each appended assistant tool_use input contributes one less local token. First request unaffected, next two deltas exactly1 and2.",
+    "ASCII random owned suffixes have fixed8chars; content identity is irrelevant to this estimator. Parent directory name length differs32vs29.",
+    "Both reports accepted real twoRead results and mock fixed marker checks; fixture-writing and mock source unchanged from frozen original archive."
+  ],
+  "rerunPlan": {
+    "runtimeRoot": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/claude-runtime-fix-20261205-kkkk",
+    "runtimeRootNameChars": 32,
+    "runtimeRootChars": 143,
+    "expectedFixtureDirChars": 178,
+    "expectedFilePathChars": 189,
+    "expectedInputJsonChars": 205,
+    "expectedInputJsonLocalTokens": 76,
+    "expectedToolsTotalInputTokens": [
+      392,
+      487,
+      582
+    ],
+    "action": "Main runs existing six-case current candidate under this new owned parent, then unchanged comparator vs old baseline. Preserve k false report.",
+    "oracleChangesRequired": false,
+    "normalizationRequired": false,
+    "randomRetryLoopRequired": false
+  },
+  "limits": [
+    "Raw captures and fixture files were cleaned; this audit does not claim to reconstruct full raw CLI requests or prove every tool_result byte.",
+    "Fixed file content is reconstructed from unchanged runner source; mock validates marker inclusion, successful pairing and path, not a byte-for-byte entire tool_result match.",
+    "The exact one/two-token delta is fully accounted by known tool_use.input path lengths; residual contribution12 per pair is observed, not a claimed raw tool_result reconstruction.",
+    "A real rerun must confirm predicted counts with original comparator; no report values were changed or normalized.",
+    "No Cargo, services, clients, network or oracle modification by this audit."
+  ],
+  "auditChecks": 35,
+  "sources": [
+    {
+      "path": "runtime/claude-baseline-final-20261205-b/g7-claude-evidence-frchmmyb/report.json",
+      "bytes": 104977,
+      "sha256": "b421c982e52586cd0ba8500345e6f6ff4c50392eb136642d8363ec0b35a9d9d6"
+    },
+    {
+      "path": "runtime/claude-current-final-20261205-b/g7-claude-evidence-bwxdk22g/report.json",
+      "bytes": 106375,
+      "sha256": "3561ff14819a222eb5554fb0cf55a8105cccc82282beb0588f8e67b83012d137"
+    },
+    {
+      "path": "runtime/claude-runtime-fix-20261205-k/g7-claude-evidence-otc_e5tz/report.json",
+      "bytes": 105565,
+      "sha256": "a5c2290de8d762ebea57db679ac0470582bea2df26b5d0f5a3d3cdf5a66bb005"
+    },
+    {
+      "path": "runtime/claude-runtime-fix-comparison-20261205-k.json",
+      "bytes": 26347,
+      "sha256": "d243000853876ac2a8ac95328039a8ee0b59c913ce35ac16fbed77c9987f023b"
+    },
+    {
+      "path": "claude/tools/run_cli_matrix.py",
+      "bytes": 16583,
+      "sha256": "b6b02036c73f30f436c1c6ec8a0c51ad77c3ed542054272064de7b6c7a85c66b"
+    },
+    {
+      "path": "claude/tools/cli-controlled-upstream.mjs",
+      "bytes": 7890,
+      "sha256": "506d3370b9e65518a9a7dba71f6331e77205247e16ce15300637cb7fc2255744"
+    },
+    {
+      "path": "claude/tools/compare_reports.py",
+      "bytes": 6059,
+      "sha256": "1268ba5544d8ab9a3873404a4dc0927455cd987f0a385cef16d5144443e228fd"
+    },
+    {
+      "path": "claude/tools/run_owned_instance.py",
+      "bytes": 37245,
+      "sha256": "e1cc43b8de52578d87350bde7ce0e4178ea2d65c7bfacd60aa403372004bf84e"
+    },
+    {
+      "path": "src/common/tokens.rs",
+      "bytes": 8209,
+      "sha256": "376e0187ed2d3b2758eec6130f709ac7c2c1bccf98ffb3058db666a93ecffab6"
+    },
+    {
+      "path": "src/platform/claude/tokens.rs",
+      "bytes": 12109,
+      "sha256": "d234b0c8f7fb07a228a703c37b53251c92f01410ab578e10ee4f7ce2bbf608d3"
+    },
+    {
+      "path": "src/dispatch/record.rs",
+      "bytes": 38841,
+      "sha256": "5742026a056dc96720565d67d1336a4e60113f37404af74a09002e149dcd1c27"
+    },
+    {
+      "path": "src/platform/claude/request_cache.rs",
+      "bytes": 22682,
+      "sha256": "70c7a35f6cd36c334d1d87089f66dddedd1cfc5d74de50d818c21b4d0fb9bb1f"
+    },
+    {
+      "path": "archive-completed-before-full-with-marker-20261205/manifest.json",
+      "bytes": 42682,
+      "sha256": "ffe49ca13f6b9379751eb89558a690c111cea292641e346f634f87c0b5c0aeaa"
+    }
+  ]
+}

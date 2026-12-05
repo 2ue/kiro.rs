@@ -1440,6 +1440,65 @@ async fn l2_all_pools_degraded_still_serves_traffic_without_emptying_candidates(
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 #[ignore = "timing-sensitive: flakes on loaded CI runners; run by the non-blocking 'Timing-sensitive tests' CI job"]
 async fn l2_failing_pool_is_probationed_then_recovers_and_regains_traffic() {
+    async fn settled_recovery_state(
+        manager: &DispatchManager,
+        pools: &[u64; 2],
+        mocks: [&PatternExternalMessagesFakeServer; 2],
+        phase: &str,
+    ) -> Vec<PoolRuntimeSnapshot> {
+        // 采样允许在 256 并发下丢弃超限任务；拿全许可只等待真实已接受的写入。
+        let quality_permits = timeout(
+            Duration::from_secs(5),
+            manager.quality_sample_semaphore.clone().acquire_many_owned(
+                crate::dispatch::health::ACCOUNT_QUALITY_SAMPLE_MAX_TASKS as u32,
+            ),
+        )
+        .await
+        .expect("恢复夹具必须等到已有质量与避让写入结束")
+        .expect("质量采样 semaphore 不应关闭");
+        let snapshots = timeout(Duration::from_secs(5), async {
+            loop {
+                let mut snapshots = Vec::new();
+                for id in pools {
+                    snapshots.push(
+                        manager
+                            .load_pool_runtime_snapshot(*id, &[])
+                            .await
+                            .expect("读取恢复夹具双方运行态"),
+                    );
+                }
+                let dispatch = manager.dispatch_status().await;
+                if snapshots
+                    .iter()
+                    .all(|state| state.in_flight == 0 && state.global_in_flight == 0)
+                    && dispatch.queued_requests == Some(0)
+                    && dispatch.pending_redis_releases == 0
+                {
+                    return snapshots;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("恢复夹具必须等到真实 queue、lease 与待释放工作归零");
+        for (mock, state) in mocks.into_iter().zip(&snapshots) {
+            let (hits, failures) = mock.snapshot();
+            let samples = state
+                .quality
+                .as_ref()
+                .map_or(0, |quality| quality.sample_count);
+            eprintln!(
+                "recovery phase={phase} hits={hits} failures={failures} settled_samples={samples} state={state:?}"
+            );
+            assert!(
+                samples > 0 && samples <= hits,
+                "恢复夹具样本必须来自实际上游命中：phase={phase} hits={hits} samples={samples}"
+            );
+        }
+        drop(quality_permits);
+        snapshots
+    }
+
     // D3 全轨迹：一个池先持续失败被降级，随后上游恢复，
     // 它必须靠探测流量拿回样本、走完恢复爬坡、重新承担流量。
     let Some((manager, postgres)) = test_account_manager().await else {
@@ -1552,6 +1611,41 @@ async fn l2_failing_pool_is_probationed_then_recovers_and_regains_traffic() {
         "被降级的池不应再承担主要流量，实际 {flaky_probe_delta}/{L2_WAVE_SIZE}"
     );
 
+    let recovery_pool_ids = [flaky_pool.id, healthy_pool.id];
+    settled_recovery_state(
+        &manager,
+        &recovery_pool_ids,
+        [&flaky, &healthy],
+        "after_probe",
+    )
+    .await;
+    for wave in 0..8 {
+        if flaky.snapshot().1 == FLAKY_FAILURE_BUDGET {
+            break;
+        }
+        let before = [flaky.snapshot(), healthy.snapshot()];
+        let outcomes = run_quality_wave(
+            &manager,
+            &config,
+            &format!("l2_recover_exhaust_failures_{wave}"),
+            L2_WAVE_SIZE,
+        )
+        .await;
+        let failed_outcomes = L2_WAVE_SIZE - count_successes(&outcomes);
+        drop(outcomes);
+        let phase = format!("exhaust_failures_{wave}");
+        settled_recovery_state(&manager, &recovery_pool_ids, [&flaky, &healthy], &phase).await;
+        eprintln!(
+            "recovery phase={phase} before={before:?} after={:?} failed_outcomes={failed_outcomes}",
+            [flaky.snapshot(), healthy.snapshot()]
+        );
+    }
+    assert_eq!(
+        flaky.snapshot().1,
+        FLAKY_FAILURE_BUDGET,
+        "恢复前必须通过真实调度耗尽注入失败，不能把仍在失败的上游当作已恢复"
+    );
+
     // 阶段三：等到池真正重新具备承接主流量的资格。
     //
     // 这里必须等**两个独立的窗口**都过去，不能只等避让窗口：
@@ -1586,6 +1680,14 @@ async fn l2_failing_pool_is_probationed_then_recovers_and_regains_traffic() {
     let mut recovery_deltas = Vec::new();
     for wave in 0..3 {
         let before = flaky.snapshot().0;
+        let failures_before = [flaky.snapshot().1, healthy.snapshot().1];
+        let states_before = settled_recovery_state(
+            &manager,
+            &recovery_pool_ids,
+            [&flaky, &healthy],
+            &format!("before_recovery_{wave}"),
+        )
+        .await;
         let outcomes = run_quality_wave(
             &manager,
             &config,
@@ -1593,10 +1695,27 @@ async fn l2_failing_pool_is_probationed_then_recovers_and_regains_traffic() {
             L2_WAVE_SIZE,
         )
         .await;
+        let failed_outcomes = L2_WAVE_SIZE - count_successes(&outcomes);
+        let failures_after = [flaky.snapshot().1, healthy.snapshot().1];
+        eprintln!(
+            "recovery wave={wave} failures_before={failures_before:?} failures_after={failures_after:?} failed_outcomes={failed_outcomes} states_before={states_before:?}"
+        );
         assert_eq!(
             count_successes(&outcomes),
             L2_WAVE_SIZE,
             "上游恢复后全部请求应成功"
+        );
+        drop(outcomes);
+        let states_after = settled_recovery_state(
+            &manager,
+            &recovery_pool_ids,
+            [&flaky, &healthy],
+            &format!("after_recovery_{wave}"),
+        )
+        .await;
+        assert_eq!(
+            failures_after, failures_before,
+            "恢复波不能再消耗注入失败预算：wave={wave} states_after={states_after:?}"
         );
         recovery_deltas.push(flaky.snapshot().0 - before);
     }
@@ -1605,8 +1724,7 @@ async fn l2_failing_pool_is_probationed_then_recovers_and_regains_traffic() {
     //
     // 实测三轮份额形如 [137, 123, 130]/256——池在第一轮就已恢复到 ~50% 并在
     // 平价附近抖动。单调上升断言在这里必然 flaky：没有上升空间了。
-    // 之所以恢复得这么快，是因为上面等待连击过期的 30 秒里，
-    // 探测流量已经在持续用成功样本压低失败率 EWMA。
+    // 恢复波开始前已确认注入失败耗尽、后台采样收敛与连击自然过期。
     //
     // 同理刻意**不**拿"探测期份额"当基准：探测期是 probe_share_percent 的
     // 固定配额（20% × 256 ≈ 51），与恢复中挣到的份额量级相撞，

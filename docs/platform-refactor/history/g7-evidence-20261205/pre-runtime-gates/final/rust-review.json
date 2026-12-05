@@ -1,0 +1,251 @@
+{
+  "status": "COMPLETED_LOCAL_GATES_PASS_G7_OVERALL_NOT_INFERRED",
+  "finalMarker": "2026-12-05T02:00:58Z",
+  "tests": {
+    "default": {
+      "path": "full-default-final.log",
+      "passed": 1683,
+      "failed": 0,
+      "ignored": 13,
+      "filtered": 0,
+      "seconds": 1184.64
+    },
+    "noDefault": {
+      "path": "full-no-default-final.log",
+      "passed": 1683,
+      "failed": 0,
+      "ignored": 13,
+      "filtered": 0,
+      "seconds": 1635.87
+    },
+    "timing": {
+      "path": "timing-final.log",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 1688,
+      "seconds": 97.29
+    },
+    "gemini": {
+      "path": "gemini-final-targeted.log",
+      "passed": 178,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 1518,
+      "seconds": 32.82
+    },
+    "deadlinePure": {
+      "path": "capacity-deadline-final.log",
+      "passed": 2,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 1694,
+      "seconds": 0.0
+    },
+    "deadline-final-recheck.log": {
+      "path": "deadline-final-recheck.log",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 1695,
+      "seconds": 4.73
+    },
+    "model-retry-final-recheck.log": {
+      "path": "model-retry-final-recheck.log",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 1695,
+      "seconds": 3.01
+    },
+    "platform-migration-final-recheck.log": {
+      "path": "platform-migration-final-recheck.log",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 1695,
+      "seconds": 5.78
+    },
+    "dashboard-migration-final-recheck.log": {
+      "path": "dashboard-migration-final-recheck.log",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 1695,
+      "seconds": 5.91
+    }
+  },
+  "fullSuitePopulationsEqual": true,
+  "originalFourFailuresNowPassInExactAndBothFull": true,
+  "clippy": {
+    "warnings": 549,
+    "baselineAllowed": 573,
+    "passed": true
+  },
+  "loadtestPure": {
+    "passed": 15,
+    "failed": 0
+  },
+  "sourceFreeze": {
+    "files": 335,
+    "drift": 0,
+    "finalCapacitySha256": "656c2644a5b042c6b2d89ccd6daf7b12163e2aa2a45c1e057ac54aaa466160fb",
+    "earlyCapacitySha256": "e9ff256bc5d6e355907858d35e5b13ce7317b46cac4c685c3098949bc8b6ea64",
+    "unchangedDeadlineTestModuleMovedToEnd": true
+  },
+  "checks": 3966,
+  "sources": [
+    {
+      "path": "full-default-final.log",
+      "bytes": 212268,
+      "sha256": "d5ed78c43b1ed80cfdcbc7edd49e842dc53cbfff56203e591347dd42cd07d1e8"
+    },
+    {
+      "path": "full-no-default-final.log",
+      "bytes": 212368,
+      "sha256": "eaae1bf05764fd0ec377eaefae858580dff237d8eb93fea0df8eb219dc3914bb"
+    },
+    {
+      "path": "timing-final.log",
+      "bytes": 19080,
+      "sha256": "238e5d371453e9b420944e8d6fff5b8b0cf35c2e6f2c21595a4d251278d386bb"
+    },
+    {
+      "path": "gemini-final-targeted.log",
+      "bytes": 38391,
+      "sha256": "6ca04926cabf452381ff183f5058e6981fa8741477f3cb313a26cdf0c56ff829"
+    },
+    {
+      "path": "capacity-deadline-final.log",
+      "bytes": 18015,
+      "sha256": "278d0b09e5c28a9b5fa900f68b03cfb7722da9061a785484332505bafc36adf3"
+    },
+    {
+      "path": "deadline-final-recheck.log",
+      "bytes": 17812,
+      "sha256": "20306b1bc4cc65575a947bd645a2d154647983e85676f0abdd9d23810d6574c3"
+    },
+    {
+      "path": "model-retry-final-recheck.log",
+      "bytes": 17821,
+      "sha256": "030b95e1cf017a082d5f7536613c2a49c73e1428a56f1bac729987ef1007113e"
+    },
+    {
+      "path": "platform-migration-final-recheck.log",
+      "bytes": 17854,
+      "sha256": "eab48ee2e543dd83959c0b965635835fae46813262fddf8e861903c82c89796f"
+    },
+    {
+      "path": "dashboard-migration-final-recheck.log",
+      "bytes": 17812,
+      "sha256": "ea02e00f0e07c27e00e4457fa75ce374a0fdd9aa719323906a004b6e2aac52b4"
+    },
+    {
+      "path": "clippy-final.log",
+      "bytes": 359,
+      "sha256": "7790b793c8039045ed55b5668698a2c33ae0f83ad73c9942dfb580e5358febc9"
+    },
+    {
+      "path": "check-no-default-final.log",
+      "bytes": 44123,
+      "sha256": "8ce4d66fc310368b4a3786ff67c30822d45d3477e56b67613f54816ab8794c89"
+    },
+    {
+      "path": "build-final.log",
+      "bytes": 44123,
+      "sha256": "90323255a39c97c9035fae24abdabf56cbe502d2cbbdcbfb34cbb927d17dff3e"
+    },
+    {
+      "path": "fmt-final.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "diff-final.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "module-deps-final.log",
+      "bytes": 39,
+      "sha256": "c57513c11c5bf0289a2ecb985e81c7c6e02583a7545e51544b6244fd09a0620e"
+    },
+    {
+      "path": "protocol-literals-final.log",
+      "bytes": 38,
+      "sha256": "e2c9a45b99454c76aee4dc303c11d7aa83b557c5dc1584884f77c6f18faa002b"
+    },
+    {
+      "path": "loadtest-final-tests.log",
+      "bytes": 1668,
+      "sha256": "cb02e5a2dfa27fff88146bef2df4ce813bf7e11866686c67297506adea23b4f9"
+    },
+    {
+      "path": "run-final-local-gates.sh",
+      "bytes": 3579,
+      "sha256": "5ab2f128e8c15cb08abab4abb2c9915f98942edd4f5e0b68334d48d2a189fd4c"
+    },
+    {
+      "path": "final-local-gates.PASS",
+      "bytes": 21,
+      "sha256": "be90b8f6c7df1cd6204920cd5107287ea81994cbe518b1981b2b0ad464d375b0"
+    },
+    {
+      "path": "final-local-gates.stdout",
+      "bytes": 28,
+      "sha256": "4b68784c767cc3474a0efb49afbfb1e27d494b0940d88d1b79b2321f0c871f73"
+    },
+    {
+      "path": "final-local-gates.stderr",
+      "bytes": 286,
+      "sha256": "e0c054eee975d62a3d1aba53db700d9fdef3491fdc8cda384f62415e57e51b82"
+    },
+    {
+      "path": "source-hashes-final.json",
+      "bytes": 34932,
+      "sha256": "04a7c020cf082c2c2b5ff4e532fc36d923b8609acd5f85b1132d81deb50d8bab"
+    },
+    {
+      "path": "final-corrections-source-freeze.json",
+      "bytes": 592,
+      "sha256": "3ba46192f4adb8b982998d21cb40361aae3fd5b6a398554c34d27078c1bde9e2"
+    },
+    {
+      "path": "failover-first-review-manifest.json",
+      "bytes": 829,
+      "sha256": "e72f0d2ac3b5a3ab73cd5622898eb7807fd032ea189a9c7fdadaa8ab705a83d1"
+    },
+    {
+      "path": "failover-first-review.md",
+      "bytes": 7571,
+      "sha256": "07cde3b9f73cb1090ac839443c1996a1095614ed16454af69a42a8049c87c4bb"
+    },
+    {
+      "path": "migration-fixture-fix.md",
+      "bytes": 1684,
+      "sha256": "fa703fe75af2a9f3214b6807095de9e4aa32873483d2f79f379d61aa27b5ba74"
+    },
+    {
+      "path": "migration-fixture-source-freeze.json",
+      "bytes": 795,
+      "sha256": "42666442fd08e034c9c12763e01730c7551e14fd1cb78756d7375175e79bdc55"
+    },
+    {
+      "path": "clippy-items-after-test-module-failure.log",
+      "bytes": 585,
+      "sha256": "2357dd0bb89f53298c21f49dad45a2565f5aeb4ba90989bc53f8ba3b91b0b482"
+    },
+    {
+      "path": "capacity-deadline-fix.diff",
+      "bytes": 10030,
+      "sha256": "15f4b7ae573198641be50e39b0d29d67ca10da282d18d98b998044d28609c89c"
+    }
+  ],
+  "boundaries": [
+    "Existing explicit files only; no test/client/service/DB/network execution by this audit.",
+    "Original failures remain original failures. The original 3s 404 case now passes; these logs do not establish its original root cause.",
+    "The exact case elapsed time includes fixture setup and is not the 3s timeout body duration.",
+    "Earlier markers retain their historical pending fields and hashes; final completion is proven by new logs and final-local-gates.PASS.",
+    "full/defaults/quick runtime matrix results are not archived while running or queued. B15 remains42PASS/2FAIL."
+  ]
+}

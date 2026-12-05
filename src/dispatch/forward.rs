@@ -869,7 +869,9 @@ impl DispatchManager {
                                             ));
                                         }
                                         None => {
-                                            let mut tail = if buffer.is_empty() {
+                                            let mut tail = if buffer.is_empty()
+                                                || !stream_plan.adapter().stream_semantics().allows_incomplete_eof_event()
+                                            {
                                                 crate::dispatch::stream::StreamBatch { events: Vec::new(), bytes: Vec::new() }
                                             } else {
                                                 process_parsed_sse_event_with_plan_and_transcript(

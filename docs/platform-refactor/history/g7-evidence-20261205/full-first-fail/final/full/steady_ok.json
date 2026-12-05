@@ -1,0 +1,106 @@
+{
+  "scenario": null,
+  "case": null,
+  "verdict": "PASS",
+  "phases": [
+    {
+      "segment": "steady:3.50877:90",
+      "secs": 82,
+      "arrivals": 287,
+      "attempts": 268,
+      "byStatus": {
+        "200": 268
+      },
+      "ok": 268,
+      "rejected": 0,
+      "rejectKinds": {},
+      "other": 0,
+      "otherKinds": {},
+      "finalFail": 0,
+      "okPerSecMin": 0,
+      "okPerSecAvg": 3.3,
+      "upstreamInFlightMax": 17,
+      "slotUseWhileWaiting": null,
+      "freeWhileWaiting": null,
+      "queuedMax": 0,
+      "okP95Max": 5346,
+      "rejectP95Max": 0,
+      "readyMsMax": 486,
+      "runtimeLagMsMax": 82,
+      "usageBacklogMax": 4,
+      "stallSecs": 0,
+      "idleWhileWaitingSecs": 0,
+      "slowRejectSecs": 0,
+      "usageLagSecs": 0,
+      "notReadySecs": 0
+    },
+    {
+      "segment": "drain",
+      "secs": 5,
+      "arrivals": 0,
+      "attempts": 9,
+      "byStatus": {
+        "200": 9
+      },
+      "ok": 9,
+      "rejected": 0,
+      "rejectKinds": {},
+      "other": 0,
+      "otherKinds": {},
+      "finalFail": 0,
+      "okPerSecMin": 0,
+      "okPerSecAvg": 1.8,
+      "upstreamInFlightMax": 4,
+      "slotUseWhileWaiting": null,
+      "freeWhileWaiting": null,
+      "queuedMax": 0,
+      "okP95Max": 6367,
+      "rejectP95Max": 0,
+      "readyMsMax": 416,
+      "runtimeLagMsMax": 91,
+      "usageBacklogMax": 11,
+      "stallSecs": 0,
+      "idleWhileWaitingSecs": 0,
+      "slowRejectSecs": 0,
+      "usageLagSecs": 0,
+      "notReadySecs": 0
+    }
+  ],
+  "resources": {
+    "start": {
+      "rssMb": 54.71875,
+      "fd": 51,
+      "fdByKind": {
+        "total": 51,
+        "downstream": 0,
+        "upstream": 0,
+        "db": 21,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    },
+    "peak": {
+      "rssMb": 65.75,
+      "fd": 83
+    },
+    "end": {
+      "rssMb": 53.71875,
+      "fd": 83,
+      "fdByKind": {
+        "total": 83,
+        "downstream": 0,
+        "upstream": 0,
+        "db": 53,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    }
+  },
+  "problems": [],
+  "cleanup": null,
+  "policy": null,
+  "requestCount": 0,
+  "timelineCount": 87
+}

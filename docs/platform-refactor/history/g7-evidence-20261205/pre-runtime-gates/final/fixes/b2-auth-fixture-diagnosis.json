@@ -1,0 +1,87 @@
+{
+  "status": "proven_tool_auth_defect_fixed_pending_dynamic_rerun",
+  "sourceReport": "target/platform-refactor-validation/g7/runtime/mixed-final_20261205_b-results/mixed_platform_isolation.json",
+  "sourceSha256": "3a28f201758cdf90ef492c47afcba02d8da8b6c3de61c4cc5af99e7dcc2496a5",
+  "failedHeldRequest": [
+    {
+      "marker": "B2_3427594565ae4574_gemini_claude_held_0",
+      "platform": "gemini",
+      "phase": "claude_held",
+      "startedAtMs": 1796432870255,
+      "totalMs": 1.2367080000003625,
+      "status": 401,
+      "ttfbMs": 1.0950000000002547,
+      "validBody": false,
+      "requestId": "req_01PwisWBN72n5UPdDLDpyXyv"
+    }
+  ],
+  "slotObservations": {
+    "count": 66,
+    "first": {
+      "atMs": 1796432870291,
+      "label": "gemini_slot_held",
+      "partitions": {
+        "claude": {
+          "globalInFlight": 0,
+          "queuedRequests": 0,
+          "inFlightTotal": 0,
+          "accountInFlight": 0
+        },
+        "gemini": {
+          "globalInFlight": 0,
+          "queuedRequests": 0,
+          "inFlightTotal": 0,
+          "accountInFlight": 0
+        }
+      },
+      "pendingRedisReleases": 0,
+      "upstreamActive": {
+        "claude": 0,
+        "gemini": 0
+      },
+      "held": 0
+    },
+    "last": {
+      "atMs": 1796432880236,
+      "label": "gemini_slot_held",
+      "partitions": {
+        "claude": {
+          "globalInFlight": 0,
+          "queuedRequests": 0,
+          "inFlightTotal": 0,
+          "accountInFlight": 0
+        },
+        "gemini": {
+          "globalInFlight": 0,
+          "queuedRequests": 0,
+          "inFlightTotal": 0,
+          "accountInFlight": 0
+        }
+      },
+      "pendingRedisReleases": 0,
+      "upstreamActive": {
+        "claude": 0,
+        "gemini": 0
+      },
+      "held": 0
+    },
+    "allGeminiInactive": true
+  },
+  "geminiUpstreamArrivals": [],
+  "originalCleanup": {
+    "drainMode": "configured_partitions",
+    "partitionDrain": true,
+    "restored": true,
+    "errors": []
+  },
+  "cause": "Gemini send incorrectly used x-api-key; Gemini only accepts x-goog-api-key, Bearer, or query key. Request rejected before dispatch.",
+  "fix": "b2RequestHeaders selects x-goog-api-key for Gemini and retains x-api-key for Claude",
+  "b2ThresholdsChanged": false,
+  "productionSourceChanged": false,
+  "pureTests": "8/8 PASS",
+  "dynamicRunByThisAgent": false,
+  "files": {
+    "scripts/loadtest/mixed-platform-isolation.mjs": "744ad840d0902e5f97ace1a8fc19c9feaf271a3f1e52747b2f2bb0a339945316",
+    "scripts/loadtest/mixed-platform-contract.test.mjs": "b1005d2f1a9f372835f13c1f2bc5d98a12e07aba3f76ecb948516d59833268d5"
+  }
+}

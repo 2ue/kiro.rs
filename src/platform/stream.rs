@@ -31,6 +31,9 @@ pub trait StreamSemantics: Send + Sync {
     fn requires_terminal_before_eof(&self) -> bool {
         false
     }
+    fn allows_incomplete_eof_event(&self) -> bool {
+        true
+    }
     fn uses_joined_data(&self) -> bool {
         false
     }

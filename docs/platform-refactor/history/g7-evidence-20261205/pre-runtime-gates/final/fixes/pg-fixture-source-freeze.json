@@ -1,0 +1,19 @@
+{
+  "status": "test_fixture_only_frozen_pending_compile",
+  "files": {
+    "src/storage/postgres/mod.rs": "707a4171232a912e71986da712832877c78f3c9dd3423163e71f98d50b5236c1",
+    "src/storage/postgres/schema.rs": "f1b483bcca5dcc2eeb53c83dd5318048d2919838ad73caf9c5ea14c101d8ba78"
+  },
+  "removedLines": 0,
+  "productionMigrationSqlChanged": false,
+  "tests": [
+    "storage::postgres::schema::platform_migration_tests::platform_column_migration_preserves_legacy_rows_json_and_rejects_unknown_accounts",
+    "storage::postgres::tests::postgres_startup_migration_repairs_usage_dashboard_upgrade_columns"
+  ],
+  "checks": [
+    "Rust 1.92.0 direct rustfmt check PASS",
+    "git diff --check PASS",
+    "only added setup/helper lines; existing assertions unchanged"
+  ],
+  "dynamicExecuted": false
+}

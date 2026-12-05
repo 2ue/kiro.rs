@@ -1,0 +1,24 @@
+{
+  "status": "LOCAL_ACTIONABLE_WORK_COMPLETE_ACCEPTANCE_LIMITS_RETAINED",
+  "candidateSha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87",
+  "pendingLocalRuns": [],
+  "quickM": {
+    "PASS": 21,
+    "FAIL": 0,
+    "cleanup": 6
+  },
+  "claudeMatched": {
+    "PASS": 6,
+    "cleanup": 6,
+    "originalComparisonEqual": true
+  },
+  "unmet": [
+    "B15 Gemini CLI two silent posterror FAIL",
+    "G3 real Gemini accounts/recordings not supplied",
+    "G4 official seed/real fixture directory acceptance not supplied",
+    "Publish/release gates not fulfilled",
+    "Full i aggregate persisted usage drops273338; no zero-loss claim"
+  ],
+  "priorPendingSupersededBy": "runtime-candidate-final-increment-review.json",
+  "oldKFalseRetained": true
+}

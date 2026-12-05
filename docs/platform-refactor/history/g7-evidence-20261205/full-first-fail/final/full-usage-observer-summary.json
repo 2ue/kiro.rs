@@ -1,0 +1,195 @@
+{
+  "status": "PERSISTED_USAGE_DROPS_OBSERVED",
+  "source": {
+    "path": "runtime/full-final_20261205_d-results/usage-observations.jsonl",
+    "bytes": 751467,
+    "sha256": "8b5839660ab47022b050fa2153071666b1a4972c878c7309aee097cd67816379",
+    "contentArchived": true
+  },
+  "observer": {
+    "samples": 710,
+    "valid": 709,
+    "terminalErrors": [
+      {
+        "at": "2026-12-05T03:45:30.907799+00:00",
+        "ready": {
+          "errorType": "URLError"
+        },
+        "writer": {
+          "errorType": "URLError"
+        }
+      }
+    ],
+    "first": {
+      "at": "2026-12-05T01:46:25.682719+00:00",
+      "ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 26,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 0,
+          "dispatchedTotal": 18238,
+          "dispatchRatePerSec": 82.2,
+          "secsSinceLastDispatch": 0.009230708,
+          "progressing": true
+        },
+        "runtimeLagMs": 21,
+        "lastRedisRuntimeEventAtMs": 1796434676151,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 5000,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 2652,
+        "writerAccepted": 11883,
+        "writerFinished": 10375,
+        "backpressuredPersistRecords": 0,
+        "droppedPersistRecords": 64,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0
+      }
+    },
+    "lastValid": {
+      "at": "2026-12-05T03:45:20.838758+00:00",
+      "ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 12,
+          "dispatchedTotal": 88126,
+          "dispatchRatePerSec": 0.0,
+          "secsSinceLastDispatch": 12.217841958,
+          "progressing": true
+        },
+        "runtimeLagMs": 5,
+        "lastRedisRuntimeEventAtMs": 1796442125260,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 5000,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 4096,
+        "writerAccepted": 105223,
+        "writerFinished": 105223,
+        "backpressuredPersistRecords": 216538,
+        "droppedPersistRecords": 218599,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0
+      }
+    },
+    "writerCounterRanges": {
+      "writerAccepted": {
+        "first": 11883,
+        "last": 105223,
+        "min": 11883,
+        "max": 105223
+      },
+      "writerFinished": {
+        "first": 10375,
+        "last": 105223,
+        "min": 10375,
+        "max": 105223
+      },
+      "backpressuredPersistRecords": {
+        "first": 0,
+        "last": 216538,
+        "min": 0,
+        "max": 216538
+      },
+      "droppedPersistRecords": {
+        "first": 64,
+        "last": 218599,
+        "min": 64,
+        "max": 218599
+      },
+      "droppedRedisRecords": {
+        "first": 0,
+        "last": 0,
+        "min": 0,
+        "max": 0
+      },
+      "redisWriterAccepted": {
+        "first": 0,
+        "last": 0,
+        "min": 0,
+        "max": 0
+      },
+      "redisWriterFinished": {
+        "first": 0,
+        "last": 0,
+        "min": 0,
+        "max": 0
+      },
+      "writerQueueAvailable": {
+        "first": 2652,
+        "last": 4096,
+        "min": 0,
+        "max": 4096
+      }
+    },
+    "queueFullSamples": 62,
+    "maxAcceptedMinusFinished": 4160,
+    "nullQueuedTimestamps": [
+      "2026-12-05T02:52:04.594693+00:00"
+    ],
+    "dispatchMax": {
+      "globalInFlight": 58,
+      "queuedRequests": 200,
+      "pendingRedisReleases": 10,
+      "coordinatorAdmissionSaturated": 12
+    },
+    "runtimeLagMsMax": 250
+  },
+  "interpretation": {
+    "zeroDropGatePassed": false,
+    "observedDroppedPersist": 218599,
+    "sampledWindowDropIncrease": 218535,
+    "notSameAsRejectionSamplerCounter": true,
+    "cannotClassifyDroppedRowsAsBillableOrUnbillableFromAggregateSamples": true,
+    "finalAcceptedFinishedEqualDoesNotUndoDrops": true
+  },
+  "boundaries": [
+    "Scheduler acceptance and usage persistence completeness are separate. No aggregate observation proves every billable request persisted.",
+    "droppedPersistRecords is distinct from internal sampled_out_rejection_records. Sampling counter is not exposed by this writer DTO.",
+    "Observer started after full began; first sample already has64drops. Ten-second periodic samples do not locate every loss or prove full-run totals at shutdown.",
+    "Last successful sample has drained writer; final URLError alone cannot distinguish shutdown timing from endpoint failure.",
+    "One queuedRequests=null sample is retained as unavailable telemetry, not converted to zero."
+  ]
+}

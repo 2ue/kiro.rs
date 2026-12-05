@@ -1,0 +1,41 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-12-05T09:39:11.801985+00:00",
+  "status": "fixture source frozen; pending main-agent unified compile/exact/timing verification",
+  "changedFile": "src/dispatch/tests/health.rs",
+  "sha256": "57a5a4b4f3830017f6e8e116fc27d300323a3fd2bf22001989d67bc9c9d65ce5",
+  "previousSha256": "3ff2eae45e2f0320124bd19a7f5b965e1e63ed0fa4c454e7ff82db82838c0dc6",
+  "scopeChecks": {
+    "onlyTargetFunctionChanged": true,
+    "existingAssertionsPreservedAsTokenSubsequence": true,
+    "oldAssertionCount": 12,
+    "newAssertionCount": 15,
+    "ttlWaitBlockByteIdentical": true,
+    "ttlWaitOriginal": "80 iterations x500ms, natural Redis expiration",
+    "threeRecoveryWaves256Preserved": true,
+    "fairnessBandPreserved": [
+      0.25,
+      0.75
+    ],
+    "failureBudgetPreserved": 64,
+    "productionAlgorithmChanged": false,
+    "allSourceDriftFromRuntimeGateFreeze": [
+      "src/dispatch/tests/health.rs"
+    ]
+  },
+  "newSetup": {
+    "budgetExhaustion": "After original probation/probe assertions and quiescence, at most8 actual256-request scheduler waves, stopping only when mock failures==64; explicit equality asserted before natural TTL wait. No direct mock calls or health key mutation.",
+    "acceptedSamplingFence": "Acquire all32 permits of existing quality/probation task semaphore under5s timeout; no synthetic sample writes. Best-effort overflow/drop remains permitted and visible.",
+    "leaseFence": "Read both actual runtime snapshots and dispatch status until pool/global inflight0,queueSome0,pendingRedisRelease0 under5s timeout; 20ms polling only after a nonempty observation.",
+    "evidence": "Per phase actual mock hits/failures, settled accepted sample counts, both full runtime snapshots; per recovery wave final failure outcomes and before/after injected failure counts.",
+    "postRecoveryGuard": "No new mock failures may appear in any recovery wave; original all-success and fairness assertions remain."
+  },
+  "validation": {
+    "rustfmtEdition2024": "PASS",
+    "gitDiffCheck": "PASS",
+    "cargoRun": false,
+    "testRun": false,
+    "serviceRun": false
+  },
+  "remainingRisk": "If budget not exhausted within8 authentic waves, setup fails explicitly. If setup succeeds but fair-share still fails, preserve diagnostics and investigate production cause; no statistical threshold was relaxed."
+}

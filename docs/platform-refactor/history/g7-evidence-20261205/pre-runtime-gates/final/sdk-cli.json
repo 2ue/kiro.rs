@@ -1,0 +1,262 @@
+{
+  "client": null,
+  "sdk": null,
+  "source": "platform-refactor-g7-sdk-synthetic-v1",
+  "caseCount": 12,
+  "counts": {
+    "PASS": 10,
+    "FAIL": 2
+  },
+  "cases": [
+    {
+      "client": "gemini-cli",
+      "version": "v1beta",
+      "scenario": "normal",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "gemini-cli",
+      "version": "v1beta",
+      "scenario": "stream",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "gemini-cli",
+      "version": "v1beta",
+      "scenario": "cli-tool",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 6,
+      "requestOutcomes": {
+        "cli-list-call": 1,
+        "cli-read-call": 1,
+        "cli-tool-response-valid": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": [
+        {
+          "name": "list_directory",
+          "paired": true,
+          "valid": true
+        },
+        {
+          "name": "read_file",
+          "paired": true,
+          "valid": true
+        }
+      ]
+    },
+    {
+      "client": "gemini-cli",
+      "version": "v1beta",
+      "scenario": "failover",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 4,
+      "requestOutcomes": {
+        "pre-output-503": 1,
+        "failover-success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "gemini-cli",
+      "version": "v1beta",
+      "scenario": "heartbeat",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": "disabled",
+      "exitCode": 0,
+      "timedOut": false,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 5,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "gemini-cli",
+      "version": "v1beta",
+      "scenario": "posterror",
+      "status": "FAIL",
+      "error": {
+        "name": "AssertionError",
+        "message": "SILENT_STREAM_ERROR: CLI returned success after Google error"
+      },
+      "keepalivePolicy": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "post-output-error": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "gemini-cli",
+      "version": "v1",
+      "scenario": "normal",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "gemini-cli",
+      "version": "v1",
+      "scenario": "stream",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "gemini-cli",
+      "version": "v1",
+      "scenario": "cli-tool",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 6,
+      "requestOutcomes": {
+        "cli-list-call": 1,
+        "cli-read-call": 1,
+        "cli-tool-response-valid": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": [
+        {
+          "name": "list_directory",
+          "paired": true,
+          "valid": true
+        },
+        {
+          "name": "read_file",
+          "paired": true,
+          "valid": true
+        }
+      ]
+    },
+    {
+      "client": "gemini-cli",
+      "version": "v1",
+      "scenario": "failover",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 4,
+      "requestOutcomes": {
+        "pre-output-503": 1,
+        "failover-success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "gemini-cli",
+      "version": "v1",
+      "scenario": "heartbeat",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": "disabled",
+      "exitCode": 0,
+      "timedOut": false,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 5,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "gemini-cli",
+      "version": "v1",
+      "scenario": "posterror",
+      "status": "FAIL",
+      "error": {
+        "name": "AssertionError",
+        "message": "SILENT_STREAM_ERROR: CLI returned success after Google error"
+      },
+      "keepalivePolicy": null,
+      "exitCode": 0,
+      "timedOut": false,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "post-output-error": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    }
+  ]
+}

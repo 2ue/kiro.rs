@@ -1,0 +1,129 @@
+{
+  "scenario": "mixed_platform_isolation",
+  "runId": "3427594565ae4574",
+  "verdict": "FAIL",
+  "policy": {
+    "source": "B2 isolation policy v1: existing scheduler normal ok_rate_min=0.99; latency comparison adds 150ms local mock budget plus 2x baseline host jitter allowance",
+    "globalMax": 1,
+    "queueMax": 2,
+    "requestsPerPhase": 20,
+    "warmupRequests": 3,
+    "okRateMin": 0.99,
+    "maxOkRateDrop": 0.01,
+    "p95Ratio": 2,
+    "p95SlackMs": 150,
+    "pollMs": 100,
+    "saturationSamples": 3,
+    "observationTimeoutMs": 10000,
+    "requestTimeoutMs": 15000,
+    "drainTimeoutMs": 10000
+  },
+  "sources": {
+    "service": "real candidate",
+    "storage": "real isolated PostgreSQL and Redis required by matrix",
+    "upstream": "local controlled protocol mock",
+    "schedulingLatency": "same-host client Date.now() to upstream mock arrival; includes gateway and loopback HTTP, excludes mock response delay"
+  },
+  "storage": {
+    "postgresEnabled": true,
+    "observabilityRedisEnabled": false,
+    "accepting": true,
+    "readinessChecks": {
+      "postgres": true,
+      "redis": true,
+      "redisRuntimeEvents": true
+    }
+  },
+  "config": {
+    "perAccountConcurrency": 1,
+    "platformGlobalMax": 1,
+    "platformQueueMax": 2,
+    "mockResponseDelayMs": 150,
+    "testedEndpoints": [
+      "/cc/v1/messages",
+      "/cc/v1beta/models/b2-gemini-synthetic:generateContent"
+    ]
+  },
+  "problems": [
+    "Error: gemini_slot_held: observation deadline exceeded\n    at waitFor (file:///Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/mixed-platform-isolation.mjs:94:11)\n    at async runMixedPlatformIsolation (file:///Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/scripts/loadtest/mixed-platform-isolation.mjs:241:7)"
+  ],
+  "cleanup": {
+    "drainMode": "configured_partitions",
+    "partitionDrain": true,
+    "restored": true,
+    "errors": []
+  },
+  "resources": {
+    "start": {
+      "rssMb": 76.765625,
+      "fd": 43,
+      "fdByKind": {
+        "total": 43,
+        "downstream": 1,
+        "upstream": 0,
+        "db": 12,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    },
+    "peak": {
+      "rssMb": 76.765625,
+      "fd": 48
+    },
+    "end": {
+      "rssMb": 74.421875,
+      "fd": 48,
+      "fdByKind": {
+        "total": 48,
+        "downstream": 4,
+        "upstream": 1,
+        "db": 13,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    }
+  },
+  "phaseCount": 1,
+  "requestCount": 24,
+  "observationCount": 101,
+  "phases": [
+    {
+      "phase": "claude_baseline",
+      "platform": "claude",
+      "concurrency": 1,
+      "durationMs": 3584,
+      "total": 20,
+      "byStatus": {
+        "200": 20
+      },
+      "okRate": 100,
+      "p95": 246.94279200000028,
+      "metrics": {
+        "total": 20,
+        "okRate": 1,
+        "byStatus": {
+          "200": 20
+        },
+        "arrivalMs": {
+          "p50": 14,
+          "p95": 28,
+          "p99": 93
+        },
+        "ttfbMs": {
+          "p50": 166.78108399999928,
+          "p95": 246.88316699999996,
+          "p99": 247.14525000000003
+        },
+        "totalMs": {
+          "p50": 166.8844169999993,
+          "p95": 246.94279200000028,
+          "p99": 247.24024999999983
+        }
+      },
+      "problems": [],
+      "verdict": "PASS"
+    }
+  ]
+}

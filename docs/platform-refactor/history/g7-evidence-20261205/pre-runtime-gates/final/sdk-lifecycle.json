@@ -1,0 +1,4264 @@
+{
+  "runId": "dedbf9a1bb52",
+  "schema": "g7_sdk_dedbf9a1bb52",
+  "binary": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/candidate/claude-pool",
+  "sha256": "96d8ac0fc0b53b1fbbf3e4da556fda650556db5cb8a199a0058d1361ee1a46b7",
+  "gateway": "http://127.0.0.1:39488",
+  "mock": "http://127.0.0.1:39487",
+  "output": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/sdk-official-final-20261205-b",
+  "mode": "real installed SDK/CLI against synthetic local upstream",
+  "cleanup": [
+    {
+      "resource": "matrix",
+      "passed": true
+    },
+    {
+      "resource": "gateway",
+      "passed": true
+    },
+    {
+      "resource": "mock",
+      "passed": true
+    },
+    {
+      "resource": "schema",
+      "passed": true
+    },
+    {
+      "resource": "observabilityNamespace",
+      "passed": true
+    },
+    {
+      "resource": "businessRedis",
+      "passed": true
+    },
+    {
+      "resource": "config",
+      "passed": true
+    },
+    {
+      "resource": "candidateIntegrity",
+      "passed": true
+    },
+    {
+      "resource": "port-39488",
+      "passed": true
+    },
+    {
+      "resource": "port-39487",
+      "passed": true
+    },
+    {
+      "resource": "port-36380",
+      "passed": true
+    }
+  ],
+  "matrixOracleUnchanged": true,
+  "dependencies": [
+    {
+      "container": "platform-refactor-test-pg",
+      "port": 35432,
+      "running": true
+    },
+    {
+      "container": "platform-refactor-test-redis",
+      "port": 36379,
+      "running": true
+    }
+  ],
+  "redisProcessesDistinct": true,
+  "mockPid": 885,
+  "gatewayPid": 887,
+  "mappedCandidateVerified": true,
+  "accounts": [
+    1,
+    2
+  ],
+  "matrixPid": 1483,
+  "matrixExit": 1,
+  "postflight": {
+    "source": "real dispatch through SDK matrix; no direct rollup writes",
+    "successfulSdkNormal": [
+      {
+        "client": "python",
+        "version": "v1beta"
+      },
+      {
+        "client": "python",
+        "version": "v1"
+      },
+      {
+        "client": "js",
+        "version": "v1beta"
+      },
+      {
+        "client": "js",
+        "version": "v1"
+      }
+    ],
+    "positiveCountsRequired": true,
+    "attempts": [
+      {
+        "snapshots": {
+          "geminiSummary": {
+            "totalRequests": 43,
+            "successRequests": 38,
+            "errorRequests": 5,
+            "highCacheRequests": 0,
+            "totalInputTokens": 98326,
+            "totalOutputTokens": 1064,
+            "totalCacheReadInputTokens": 4560,
+            "totalCacheCreationInputTokens": 0,
+            "totalEstimatedCostUsd": 0.01975999999999999,
+            "totalOriginalCostUsd": 0.01975999999999999,
+            "pricedRequests": 38,
+            "unpricedRequests": 5,
+            "localPromptCacheRequests": 0,
+            "localPromptCacheInputTokens": 0,
+            "localPromptCacheReadInputTokens": 0,
+            "localPromptCacheCreationInputTokens": 0,
+            "simulatedRequests": 0,
+            "upstreamMetadataRequests": 38,
+            "accountBilling": {
+              "requests": 43,
+              "pricedRequests": 38,
+              "unpricedRequests": 5,
+              "costFloorAppliedRequests": 0,
+              "rawCostUsd": 0.01975999999999999,
+              "shapedCostUsd": 0.01975999999999999,
+              "upliftedCostUsd": 0.01975999999999999,
+              "profitUsd": 0.0,
+              "reportedCostUsd": 0.01975999999999999,
+              "billableCostUsd": 0.01975999999999999,
+              "costFloorDeltaUsd": 0.0
+            },
+            "realtime": {
+              "windowSeconds": 60,
+              "requests": 43,
+              "successRequests": 38,
+              "errorRequests": 5,
+              "rpm": 43.0,
+              "successRpm": 38.0,
+              "errorRpm": 5.0,
+              "inputTpm": 98326.0,
+              "outputTpm": 1064.0,
+              "totalTpm": 99390.0,
+              "billableTpm": 8816.0
+            },
+            "topCredentials": [],
+            "topConversations": [
+              {
+                "key": "539d451f-c27e-55fc-a397-37d36f1d84f1",
+                "requests": 20,
+                "cacheReadInputTokens": 1920,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.008319999999999998,
+                "originalCostUsd": 0.008319999999999998
+              },
+              {
+                "key": "f6ea43dc-56fd-57a8-84e7-4c9d24b12d3c",
+                "requests": 4,
+                "cacheReadInputTokens": 480,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.00208,
+                "originalCostUsd": 0.00208
+              },
+              {
+                "key": "bd288fe3-f791-5daa-a4ab-55f8a5747401",
+                "requests": 4,
+                "cacheReadInputTokens": 480,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.00208,
+                "originalCostUsd": 0.00208
+              },
+              {
+                "key": "80584b59-87e8-5994-8a8a-a5a53e3395de",
+                "requests": 3,
+                "cacheReadInputTokens": 360,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0015599999999999998,
+                "originalCostUsd": 0.0015599999999999998
+              },
+              {
+                "key": "8f868836-1093-5102-be3e-08ab441847b3",
+                "requests": 3,
+                "cacheReadInputTokens": 360,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0015599999999999998,
+                "originalCostUsd": 0.0015599999999999998
+              },
+              {
+                "key": "4fe1aeb6-1bb5-5d5a-9c81-59640b12b9dc",
+                "requests": 1,
+                "cacheReadInputTokens": 120,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.00052,
+                "originalCostUsd": 0.00052
+              },
+              {
+                "key": "74082d42-96a2-50c0-8c51-58f34c843b21",
+                "requests": 1,
+                "cacheReadInputTokens": 120,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.00052,
+                "originalCostUsd": 0.00052
+              },
+              {
+                "key": "0f0a6d6d-fd99-56fd-a222-45f163f99047",
+                "requests": 1,
+                "cacheReadInputTokens": 120,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.00052,
+                "originalCostUsd": 0.00052
+              },
+              {
+                "key": "87937a5c-23db-5b10-aa38-2cc95386880c",
+                "requests": 1,
+                "cacheReadInputTokens": 120,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.00052,
+                "originalCostUsd": 0.00052
+              },
+              {
+                "key": "4fe64795-bd28-59d0-92a5-e3d7cf913060",
+                "requests": 1,
+                "cacheReadInputTokens": 120,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.00052,
+                "originalCostUsd": 0.00052
+              }
+            ],
+            "platform": "gemini",
+            "coverage": {
+              "platform": "gemini",
+              "generation": 1,
+              "totalsExact": true,
+              "exactFrom": "1970-01-01T00:00:00Z",
+              "detailAvailableFrom": "1970-01-01T00:00:00Z",
+              "r6SourceExact": true,
+              "source": "empty_authority"
+            }
+          },
+          "claudeSummary": {
+            "totalRequests": 0,
+            "successRequests": 0,
+            "errorRequests": 0,
+            "highCacheRequests": 0,
+            "totalInputTokens": 0,
+            "totalOutputTokens": 0,
+            "totalCacheReadInputTokens": 0,
+            "totalCacheCreationInputTokens": 0,
+            "totalEstimatedCostUsd": 0.0,
+            "totalOriginalCostUsd": 0.0,
+            "pricedRequests": 0,
+            "unpricedRequests": 0,
+            "localPromptCacheRequests": 0,
+            "localPromptCacheInputTokens": 0,
+            "localPromptCacheReadInputTokens": 0,
+            "localPromptCacheCreationInputTokens": 0,
+            "simulatedRequests": 0,
+            "upstreamMetadataRequests": 0,
+            "accountBilling": {
+              "requests": 0,
+              "pricedRequests": 0,
+              "unpricedRequests": 0,
+              "costFloorAppliedRequests": 0,
+              "rawCostUsd": 0.0,
+              "shapedCostUsd": 0.0,
+              "upliftedCostUsd": 0.0,
+              "profitUsd": 0.0,
+              "reportedCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "costFloorDeltaUsd": 0.0
+            },
+            "realtime": {
+              "windowSeconds": 60,
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "rpm": 0.0,
+              "successRpm": 0.0,
+              "errorRpm": 0.0,
+              "inputTpm": 0.0,
+              "outputTpm": 0.0,
+              "totalTpm": 0.0,
+              "billableTpm": 0.0
+            },
+            "topCredentials": [],
+            "topConversations": [],
+            "platform": "claude",
+            "coverage": {
+              "platform": "claude",
+              "generation": 1,
+              "totalsExact": true,
+              "exactFrom": "1970-01-01T00:00:00Z",
+              "detailAvailableFrom": "1970-01-01T00:00:00Z",
+              "r6SourceExact": true,
+              "source": "empty_authority"
+            }
+          },
+          "geminiOverview": {
+            "generatedAt": "2026-12-05T01:05:45.320825+00:00",
+            "timezone": "UTC",
+            "range": {
+              "key": "last24h",
+              "requestedFrom": "2026-12-04T01:05:45.132970+00:00",
+              "requestedTo": "2026-12-05T01:05:45.132970+00:00",
+              "from": "2026-12-04T01:00:00+00:00",
+              "to": "2026-12-05T02:00:00+00:00",
+              "dataThrough": "2026-12-05T01:05:45.132970+00:00",
+              "granularity": "hour"
+            },
+            "platform": "gemini",
+            "coverage": {
+              "platform": "gemini",
+              "generation": 1,
+              "totalsExact": true,
+              "exactFrom": "1970-01-01T00:00:00Z",
+              "detailAvailableFrom": "1970-01-01T00:00:00Z",
+              "r6SourceExact": true,
+              "source": "empty_authority"
+            },
+            "totals": {
+              "requests": 44,
+              "successRequests": 38,
+              "errorRequests": 6,
+              "errorRate": 0.13636363636363635,
+              "inputTokens": 104718,
+              "uncachedInputTokens": 7752,
+              "outputTokens": 1064,
+              "cacheReadInputTokens": 4560,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.01975999999999999,
+              "originalCostUsd": 0.01975999999999999,
+              "pricedRequests": 38,
+              "unpricedRequests": 6,
+              "averageDurationMs": 133.36363636363637
+            },
+            "billing": {
+              "rawCostUsd": 0.01975999999999999,
+              "shapedCostUsd": 0.01975999999999999,
+              "upliftedCostUsd": 0.01975999999999999,
+              "reportedCostUsd": 0.01975999999999999,
+              "billableCostUsd": 0.01975999999999999,
+              "profitUsd": 0.0,
+              "costFloorDeltaUsd": 0.0,
+              "costFloorAppliedRequests": 0,
+              "accountCostUsd": 0.01975999999999999,
+              "rawTokens": 13376,
+              "pools": [
+                {
+                  "poolId": 1,
+                  "poolName": "synthetic-g7-dedbf9a1bb52-a",
+                  "metrics": {
+                    "requests": 39,
+                    "successRequests": 34,
+                    "errorRequests": 5,
+                    "errorRate": 0.1282051282051282,
+                    "inputTokens": 85416,
+                    "uncachedInputTokens": 6936,
+                    "outputTokens": 952,
+                    "cacheReadInputTokens": 4080,
+                    "cacheCreationInputTokens": 0,
+                    "estimatedCostUsd": 0.01767999999999999,
+                    "originalCostUsd": 0.01767999999999999,
+                    "pricedRequests": 34,
+                    "unpricedRequests": 5,
+                    "averageDurationMs": 131.0
+                  },
+                  "rawCostUsd": 0.01767999999999999,
+                  "shapedCostUsd": 0.01767999999999999,
+                  "upliftedCostUsd": 0.01767999999999999,
+                  "reportedCostUsd": 0.01767999999999999,
+                  "billableCostUsd": 0.01767999999999999,
+                  "profitUsd": 0.0,
+                  "costFloorDeltaUsd": 0.0,
+                  "costFloorAppliedRequests": 0,
+                  "accountCostUsd": 0.01767999999999999,
+                  "attemptRequests": 40,
+                  "attemptErrorRequests": 6,
+                  "attemptErrorRate": 0.15,
+                  "attemptAverageDurationMs": 124.25
+                },
+                {
+                  "poolId": 2,
+                  "poolName": "synthetic-g7-dedbf9a1bb52-b",
+                  "metrics": {
+                    "requests": 5,
+                    "successRequests": 4,
+                    "errorRequests": 1,
+                    "errorRate": 0.2,
+                    "inputTokens": 19302,
+                    "uncachedInputTokens": 816,
+                    "outputTokens": 112,
+                    "cacheReadInputTokens": 480,
+                    "cacheCreationInputTokens": 0,
+                    "estimatedCostUsd": 0.00208,
+                    "originalCostUsd": 0.00208,
+                    "pricedRequests": 4,
+                    "unpricedRequests": 1,
+                    "averageDurationMs": 151.8
+                  },
+                  "rawCostUsd": 0.00208,
+                  "shapedCostUsd": 0.00208,
+                  "upliftedCostUsd": 0.00208,
+                  "reportedCostUsd": 0.00208,
+                  "billableCostUsd": 0.00208,
+                  "profitUsd": 0.0,
+                  "costFloorDeltaUsd": 0.0,
+                  "costFloorAppliedRequests": 0,
+                  "accountCostUsd": 0.00208,
+                  "attemptRequests": 10,
+                  "attemptErrorRequests": 6,
+                  "attemptErrorRate": 0.6,
+                  "attemptAverageDurationMs": 89.8
+                }
+              ]
+            },
+            "series": [
+              {
+                "bucketStart": "2026-12-04T01:00:00+00:00",
+                "label": "12-04 01:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T02:00:00+00:00",
+                "label": "12-04 02:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T03:00:00+00:00",
+                "label": "12-04 03:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T04:00:00+00:00",
+                "label": "12-04 04:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T05:00:00+00:00",
+                "label": "12-04 05:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T06:00:00+00:00",
+                "label": "12-04 06:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T07:00:00+00:00",
+                "label": "12-04 07:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T08:00:00+00:00",
+                "label": "12-04 08:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T09:00:00+00:00",
+                "label": "12-04 09:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T10:00:00+00:00",
+                "label": "12-04 10:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T11:00:00+00:00",
+                "label": "12-04 11:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T12:00:00+00:00",
+                "label": "12-04 12:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T13:00:00+00:00",
+                "label": "12-04 13:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T14:00:00+00:00",
+                "label": "12-04 14:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T15:00:00+00:00",
+                "label": "12-04 15:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T16:00:00+00:00",
+                "label": "12-04 16:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T17:00:00+00:00",
+                "label": "12-04 17:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T18:00:00+00:00",
+                "label": "12-04 18:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T19:00:00+00:00",
+                "label": "12-04 19:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T20:00:00+00:00",
+                "label": "12-04 20:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T21:00:00+00:00",
+                "label": "12-04 21:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T22:00:00+00:00",
+                "label": "12-04 22:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-04T23:00:00+00:00",
+                "label": "12-04 23:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-05T00:00:00+00:00",
+                "label": "12-05 00:00",
+                "metrics": {
+                  "requests": 0,
+                  "successRequests": 0,
+                  "errorRequests": 0,
+                  "averageDurationMs": 0.0,
+                  "inputTokens": 0,
+                  "uncachedInputTokens": 0,
+                  "outputTokens": 0,
+                  "cacheReadInputTokens": 0,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.0,
+                  "originalCostUsd": 0.0,
+                  "rawCostUsd": 0.0,
+                  "billableCostUsd": 0.0,
+                  "profitUsd": 0.0
+                }
+              },
+              {
+                "bucketStart": "2026-12-05T01:00:00+00:00",
+                "label": "12-05 01:00",
+                "metrics": {
+                  "requests": 44,
+                  "successRequests": 38,
+                  "errorRequests": 6,
+                  "averageDurationMs": 133.36363636363637,
+                  "inputTokens": 104718,
+                  "uncachedInputTokens": 7752,
+                  "outputTokens": 1064,
+                  "cacheReadInputTokens": 4560,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.01975999999999999,
+                  "originalCostUsd": 0.01975999999999999,
+                  "rawCostUsd": 0.01975999999999999,
+                  "billableCostUsd": 0.01975999999999999,
+                  "profitUsd": 0.0
+                }
+              }
+            ],
+            "topModels": [
+              {
+                "key": "gemini-g7-synthetic",
+                "label": "gemini-g7-synthetic",
+                "requests": 44,
+                "errorRequests": 6,
+                "estimatedCostUsd": 0.01975999999999999,
+                "successRequests": 38,
+                "cacheReadInputTokens": 4560,
+                "cacheCreationInputTokens": 0,
+                "uncachedInputTokens": 7752,
+                "originalCostUsd": 0.01975999999999999,
+                "accountCostUsd": 0.01975999999999999,
+                "averageDurationMs": 133.36363636363637
+              }
+            ],
+            "topAccounts": [
+              {
+                "key": "1",
+                "label": "synthetic-g7-dedbf9a1bb52-a",
+                "requests": 39,
+                "errorRequests": 5,
+                "estimatedCostUsd": 0.01767999999999999,
+                "successRequests": 34,
+                "cacheReadInputTokens": 4080,
+                "cacheCreationInputTokens": 0,
+                "uncachedInputTokens": 6936,
+                "originalCostUsd": 0.01767999999999999,
+                "accountCostUsd": 0.01767999999999999,
+                "averageDurationMs": 131.0
+              },
+              {
+                "key": "2",
+                "label": "synthetic-g7-dedbf9a1bb52-b",
+                "requests": 5,
+                "errorRequests": 1,
+                "estimatedCostUsd": 0.00208,
+                "successRequests": 4,
+                "cacheReadInputTokens": 480,
+                "cacheCreationInputTokens": 0,
+                "uncachedInputTokens": 816,
+                "originalCostUsd": 0.00208,
+                "accountCostUsd": 0.00208,
+                "averageDurationMs": 151.8
+              }
+            ],
+            "topKeys": [
+              {
+                "key": "788f246ce8153ab4c0d9d43ee6750ee05cc0b2ea9431d7aedeab641ba242147b",
+                "label": "788f246ce8153ab4c0d9d43ee6750ee05cc0b2ea9431d7aedeab641ba242147b",
+                "requests": 44,
+                "errorRequests": 6,
+                "estimatedCostUsd": 0.01975999999999999,
+                "successRequests": 38,
+                "cacheReadInputTokens": 4560,
+                "cacheCreationInputTokens": 0,
+                "uncachedInputTokens": 7752,
+                "originalCostUsd": 0.01975999999999999,
+                "accountCostUsd": 0.01975999999999999,
+                "averageDurationMs": 133.36363636363637
+              }
+            ],
+            "topPaths": [
+              {
+                "key": "/cc/v1/models/{model}:streamGenerateContent",
+                "label": "/cc/v1/models/{model}:streamGenerateContent",
+                "requests": 16,
+                "errorRequests": 3,
+                "estimatedCostUsd": 0.006759999999999999,
+                "successRequests": 13,
+                "cacheReadInputTokens": 1560,
+                "cacheCreationInputTokens": 0,
+                "uncachedInputTokens": 2652,
+                "originalCostUsd": 0.006759999999999999,
+                "accountCostUsd": 0.006759999999999999,
+                "averageDurationMs": 162.625
+              },
+              {
+                "key": "/cc/v1beta/models/{model}:streamGenerateContent",
+                "label": "/cc/v1beta/models/{model}:streamGenerateContent",
+                "requests": 16,
+                "errorRequests": 3,
+                "estimatedCostUsd": 0.006759999999999999,
+                "successRequests": 13,
+                "cacheReadInputTokens": 1560,
+                "cacheCreationInputTokens": 0,
+                "uncachedInputTokens": 2652,
+                "originalCostUsd": 0.006759999999999999,
+                "accountCostUsd": 0.006759999999999999,
+                "averageDurationMs": 149.4375
+              },
+              {
+                "key": "/cc/v1/models/{model}:generateContent",
+                "label": "/cc/v1/models/{model}:generateContent",
+                "requests": 6,
+                "errorRequests": 0,
+                "estimatedCostUsd": 0.0031199999999999995,
+                "successRequests": 6,
+                "cacheReadInputTokens": 720,
+                "cacheCreationInputTokens": 0,
+                "uncachedInputTokens": 1224,
+                "originalCostUsd": 0.0031199999999999995,
+                "accountCostUsd": 0.0031199999999999995,
+                "averageDurationMs": 80.83333333333333
+              },
+              {
+                "key": "/cc/v1beta/models/{model}:generateContent",
+                "label": "/cc/v1beta/models/{model}:generateContent",
+                "requests": 6,
+                "errorRequests": 0,
+                "estimatedCostUsd": 0.0031199999999999995,
+                "successRequests": 6,
+                "cacheReadInputTokens": 720,
+                "cacheCreationInputTokens": 0,
+                "uncachedInputTokens": 1224,
+                "originalCostUsd": 0.0031199999999999995,
+                "accountCostUsd": 0.0031199999999999995,
+                "averageDurationMs": 65.0
+              }
+            ],
+            "topErrors": [
+              {
+                "key": "stream_error",
+                "label": "external upstream emitted an error event",
+                "requests": 6,
+                "errorRequests": 6,
+                "estimatedCostUsd": 0.0,
+                "successRequests": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "uncachedInputTokens": 0,
+                "originalCostUsd": 0.0,
+                "accountCostUsd": 0.0,
+                "averageDurationMs": 131.33333333333334
+              }
+            ],
+            "routes": [
+              {
+                "route": "/cc",
+                "endpoints": [
+                  "/cc/v1/models/{model}:generateContent",
+                  "/cc/v1/models/{model}:streamGenerateContent",
+                  "/cc/v1beta/models/{model}:generateContent",
+                  "/cc/v1beta/models/{model}:streamGenerateContent"
+                ],
+                "metrics": {
+                  "requests": 44,
+                  "successRequests": 38,
+                  "errorRequests": 6,
+                  "errorRate": 0.13636363636363635,
+                  "inputTokens": 104718,
+                  "uncachedInputTokens": 7752,
+                  "outputTokens": 1064,
+                  "cacheReadInputTokens": 4560,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.019759999999999996,
+                  "originalCostUsd": 0.019759999999999996,
+                  "pricedRequests": 38,
+                  "unpricedRequests": 6,
+                  "averageDurationMs": 133.36363636363637
+                },
+                "rawCostUsd": 0.019759999999999996,
+                "shapedCostUsd": 0.019759999999999996,
+                "upliftedCostUsd": 0.019759999999999996,
+                "reportedCostUsd": 0.019759999999999996,
+                "billableCostUsd": 0.019759999999999996,
+                "profitUsd": 0.0,
+                "costFloorDeltaUsd": 0.0,
+                "costFloorAppliedRequests": 0,
+                "accountCostUsd": 0.019759999999999996
+              }
+            ],
+            "accountCostUsd": 0.01975999999999999,
+            "rawTokens": 13376
+          }
+        },
+        "httpErrors": {}
+      }
+    ],
+    "counts": {
+      "geminiSummaryRequests": 43,
+      "claudeSummaryRequests": 0,
+      "geminiOverviewRequests": 44
+    },
+    "passed": true
+  },
+  "matrixComplete": false,
+  "matrixCompletenessError": {
+    "errorType": "ValueError",
+    "error": "a real SDK/CLI runner failed"
+  },
+  "errorType": "ValueError",
+  "error": "SDK/CLI matrix failed; retain original client results and postflight",
+  "listenerPostflight": [
+    {
+      "port": 39488,
+      "listenerPids": []
+    },
+    {
+      "port": 39487,
+      "listenerPids": []
+    },
+    {
+      "port": 36380,
+      "listenerPids": []
+    }
+  ],
+  "httpPreparation": [
+    {
+      "method": "GET",
+      "path": "/__g7/events",
+      "status": 200,
+      "responseSha256": "0d30e5b2a7e90c12e49d33072acdb5b45e4da874f31c6bb6b95c9184c1583cd1",
+      "bytes": 117,
+      "response": {
+        "source": "platform-refactor-g7-sdk-synthetic-v1",
+        "synthetic": true,
+        "runId": "not-set",
+        "scenario": "normal",
+        "events": []
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/readyz",
+      "status": 200,
+      "responseSha256": "9a5dfd3849b0bcf25eb055b5bc854250513a16c4d632e1590ba7cafc1bc24bc7",
+      "bytes": 366,
+      "response": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 0,
+          "dispatchedTotal": 0,
+          "dispatchRatePerSec": 0.0,
+          "secsSinceLastDispatch": null,
+          "progressing": true
+        },
+        "runtimeLagMs": 5,
+        "lastRedisRuntimeEventAtMs": 0,
+        "lastRedisSubscribeErrorAtMs": 0
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts",
+      "status": 200,
+      "responseSha256": "919798139220bee8061d572bc4cff08f9bb53d63f62a6db587b593b28242474b",
+      "bytes": 1179,
+      "response": {
+        "platform": "gemini",
+        "tags": [],
+        "proxyUrl": null,
+        "costMultiplier": 1.0,
+        "overrides": {
+          "requestTimeoutSecs": 120,
+          "streamRequestTimeoutSecs": 120,
+          "streamIdleTimeoutSecs": 60,
+          "streamFirstOutputTimeoutSecs": 60,
+          "usageProjectionUpliftPercent": null,
+          "usageProjectionCostFloorEnabled": null,
+          "usageProjectionCostFloorMarginPercent": null,
+          "usageProjectionOutputUpliftMinTokens": null,
+          "usageProjectionOutputUpliftPercent": null
+        },
+        "id": 1,
+        "revision": 1,
+        "name": "synthetic-g7-dedbf9a1bb52-a",
+        "baseUrl": "http://127.0.0.1:39487",
+        "maskedApiKey": "[redacted]",
+        "authType": "x_goog_api_key",
+        "headerProfile": "generic",
+        "appendBetaQuery": false,
+        "headerOverrides": {},
+        "wireProfile": "default",
+        "tlsProfile": "default",
+        "enabled": true,
+        "priority": 0,
+        "maxConcurrentRequests": 8,
+        "usageProjectionMode": "pass_through",
+        "rawUsageSource": "upstream_last",
+        "autoDisablePolicy": "inherit",
+        "preOutputStreamRetryMode": "inherit",
+        "autoDisabled": false,
+        "modelMappingMode": "passthrough_mapping",
+        "modelMappingRequireMatch": false,
+        "modelMappingRules": [],
+        "supportedModels": [
+          "gemini-g7-synthetic"
+        ],
+        "modelFilterMode": "allowlist",
+        "routeMode": "allow_all",
+        "routeRules": [],
+        "createdAt": "2026-12-05T01:05:12.786414Z",
+        "updatedAt": "2026-12-05T01:05:12.786414Z"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/accounts",
+      "status": 200,
+      "responseSha256": "37043707a190746ec2818edf18af12654aec2a8dc634c213fc395ce046e612dc",
+      "bytes": 1179,
+      "response": {
+        "platform": "gemini",
+        "tags": [],
+        "proxyUrl": null,
+        "costMultiplier": 1.0,
+        "overrides": {
+          "requestTimeoutSecs": 120,
+          "streamRequestTimeoutSecs": 120,
+          "streamIdleTimeoutSecs": 60,
+          "streamFirstOutputTimeoutSecs": 60,
+          "usageProjectionUpliftPercent": null,
+          "usageProjectionCostFloorEnabled": null,
+          "usageProjectionCostFloorMarginPercent": null,
+          "usageProjectionOutputUpliftMinTokens": null,
+          "usageProjectionOutputUpliftPercent": null
+        },
+        "id": 2,
+        "revision": 1,
+        "name": "synthetic-g7-dedbf9a1bb52-b",
+        "baseUrl": "http://127.0.0.1:39487",
+        "maskedApiKey": "[redacted]",
+        "authType": "x_goog_api_key",
+        "headerProfile": "generic",
+        "appendBetaQuery": false,
+        "headerOverrides": {},
+        "wireProfile": "default",
+        "tlsProfile": "default",
+        "enabled": true,
+        "priority": 0,
+        "maxConcurrentRequests": 8,
+        "usageProjectionMode": "pass_through",
+        "rawUsageSource": "upstream_last",
+        "autoDisablePolicy": "inherit",
+        "preOutputStreamRetryMode": "inherit",
+        "autoDisabled": false,
+        "modelMappingMode": "passthrough_mapping",
+        "modelMappingRequireMatch": false,
+        "modelMappingRules": [],
+        "supportedModels": [
+          "gemini-g7-synthetic"
+        ],
+        "modelFilterMode": "allowlist",
+        "routeMode": "allow_all",
+        "routeRules": [],
+        "createdAt": "2026-12-05T01:05:12.974102Z",
+        "updatedAt": "2026-12-05T01:05:12.974102Z"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/accounts?platform=gemini",
+      "status": 200,
+      "responseSha256": "d031029ad18625f37619843b3c3870568050eb1fdef3a78c6fd7e59b16f3b34d",
+      "bytes": 2374,
+      "response": {
+        "accounts": [
+          {
+            "platform": "gemini",
+            "tags": [],
+            "proxyUrl": null,
+            "costMultiplier": 1.0,
+            "overrides": {
+              "requestTimeoutSecs": 120,
+              "streamRequestTimeoutSecs": 120,
+              "streamIdleTimeoutSecs": 60,
+              "streamFirstOutputTimeoutSecs": 60,
+              "usageProjectionUpliftPercent": null,
+              "usageProjectionCostFloorEnabled": null,
+              "usageProjectionCostFloorMarginPercent": null,
+              "usageProjectionOutputUpliftMinTokens": null,
+              "usageProjectionOutputUpliftPercent": null
+            },
+            "id": 1,
+            "revision": 1,
+            "name": "synthetic-g7-dedbf9a1bb52-a",
+            "baseUrl": "http://127.0.0.1:39487",
+            "maskedApiKey": "[redacted]",
+            "authType": "x_goog_api_key",
+            "headerProfile": "generic",
+            "appendBetaQuery": false,
+            "headerOverrides": {},
+            "wireProfile": "default",
+            "tlsProfile": "default",
+            "enabled": true,
+            "priority": 0,
+            "maxConcurrentRequests": 8,
+            "usageProjectionMode": "pass_through",
+            "rawUsageSource": "upstream_last",
+            "autoDisablePolicy": "inherit",
+            "preOutputStreamRetryMode": "inherit",
+            "autoDisabled": false,
+            "modelMappingMode": "passthrough_mapping",
+            "modelMappingRequireMatch": false,
+            "modelMappingRules": [],
+            "supportedModels": [
+              "gemini-g7-synthetic"
+            ],
+            "modelFilterMode": "allowlist",
+            "routeMode": "allow_all",
+            "routeRules": [],
+            "createdAt": "2026-12-05T01:05:12.786414Z",
+            "updatedAt": "2026-12-05T01:05:12.786414Z"
+          },
+          {
+            "platform": "gemini",
+            "tags": [],
+            "proxyUrl": null,
+            "costMultiplier": 1.0,
+            "overrides": {
+              "requestTimeoutSecs": 120,
+              "streamRequestTimeoutSecs": 120,
+              "streamIdleTimeoutSecs": 60,
+              "streamFirstOutputTimeoutSecs": 60,
+              "usageProjectionUpliftPercent": null,
+              "usageProjectionCostFloorEnabled": null,
+              "usageProjectionCostFloorMarginPercent": null,
+              "usageProjectionOutputUpliftMinTokens": null,
+              "usageProjectionOutputUpliftPercent": null
+            },
+            "id": 2,
+            "revision": 1,
+            "name": "synthetic-g7-dedbf9a1bb52-b",
+            "baseUrl": "http://127.0.0.1:39487",
+            "maskedApiKey": "[redacted]",
+            "authType": "x_goog_api_key",
+            "headerProfile": "generic",
+            "appendBetaQuery": false,
+            "headerOverrides": {},
+            "wireProfile": "default",
+            "tlsProfile": "default",
+            "enabled": true,
+            "priority": 0,
+            "maxConcurrentRequests": 8,
+            "usageProjectionMode": "pass_through",
+            "rawUsageSource": "upstream_last",
+            "autoDisablePolicy": "inherit",
+            "preOutputStreamRetryMode": "inherit",
+            "autoDisabled": false,
+            "modelMappingMode": "passthrough_mapping",
+            "modelMappingRequireMatch": false,
+            "modelMappingRules": [],
+            "supportedModels": [
+              "gemini-g7-synthetic"
+            ],
+            "modelFilterMode": "allowlist",
+            "routeMode": "allow_all",
+            "routeRules": [],
+            "createdAt": "2026-12-05T01:05:12.974102Z",
+            "updatedAt": "2026-12-05T01:05:12.974102Z"
+          }
+        ]
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/model-capabilities/manual",
+      "status": 200,
+      "responseSha256": "09f46e51fb78c5ce32a091f65a814f832ecd2b306732ddbafc3225c653137e54",
+      "bytes": 100,
+      "response": {
+        "platform": "gemini",
+        "success": true,
+        "message": "手动模型已保存",
+        "model": "gemini-g7-synthetic"
+      }
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/admin/model-capabilities/gemini-g7-synthetic/listed?platform=gemini",
+      "status": 200,
+      "responseSha256": "05a6bb890fbf8bbdb882a842290da5b19b3672aa8509e34c440a23abe729290f",
+      "bytes": 240,
+      "response": {
+        "platform": "gemini",
+        "listed": true,
+        "model": "gemini-g7-synthetic",
+        "displayName": "G7 Synthetic",
+        "description": null,
+        "maxInputTokens": 1000000,
+        "maxOutputTokens": 65536,
+        "supportsPromptCaching": true,
+        "supportedInputTypes": [
+          "TEXT"
+        ],
+        "source": "manual"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/model-capabilities?platform=gemini",
+      "status": 200,
+      "responseSha256": "b4500a4f01e736ddb3285e36fda5dfbd59224b15b67a6c1a9bae443e73342f2c",
+      "bytes": 641,
+      "response": {
+        "available": true,
+        "source": "gemini-seed",
+        "modelCount": 1,
+        "models": [
+          {
+            "platform": "gemini",
+            "listed": true,
+            "model": "gemini-g7-synthetic",
+            "displayName": "G7 Synthetic",
+            "description": null,
+            "maxInputTokens": 1000000,
+            "maxOutputTokens": 65536,
+            "supportsPromptCaching": true,
+            "supportedInputTypes": [
+              "TEXT"
+            ],
+            "source": "manual"
+          }
+        ],
+        "byPlatform": {
+          "gemini": {
+            "available": true,
+            "source": "gemini-seed",
+            "modelCount": 1,
+            "models": [
+              {
+                "platform": "gemini",
+                "listed": true,
+                "model": "gemini-g7-synthetic",
+                "displayName": "G7 Synthetic",
+                "description": null,
+                "maxInputTokens": 1000000,
+                "maxOutputTokens": 65536,
+                "supportsPromptCaching": true,
+                "supportedInputTypes": [
+                  "TEXT"
+                ],
+                "source": "manual"
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/config/runtime",
+      "status": 200,
+      "responseSha256": "cddc969b4e2966efe799ed13b633a14faebb1c3a8f5cbea3b17f1748e4d629e8",
+      "bytes": 6349,
+      "response": {
+        "requestAdmission": {
+          "rpm": 300,
+          "maxConcurrentRequests": 32,
+          "maxQueuedRequests": 64,
+          "queueTimeoutMs": 1000
+        },
+        "streamPreOutputHoldSecs": 15,
+        "inferenceUpstreamMaxAttempts": 4,
+        "promptInjection": {
+          "applyToCountTokens": true,
+          "defaults": {
+            "taskQuality": {
+              "enabled": false
+            },
+            "languageConstraint": {
+              "enabled": false
+            },
+            "custom": {
+              "enabled": false
+            },
+            "identityPrompt": {
+              "enabled": false
+            }
+          },
+          "texts": {}
+        },
+        "routeFeatures": {
+          "defaults": {
+            "missingMaxTokens": null,
+            "reasoningCompat": null,
+            "historySanitize": false,
+            "thinkingModelName": false,
+            "thinkingTrigger": "off",
+            "payloadGuard": null,
+            "payloadShaping": null,
+            "imageProcessing": null,
+            "returnRequestModel": true
+          }
+        },
+        "promptCacheTargetReadRatio": 0.98,
+        "promptCacheTokenScale": 1.6,
+        "promptCacheMaxSimulatedInputTokens": 300000,
+        "promptCacheCapJitterMinTokens": 12000,
+        "promptCacheCapJitterMaxTokens": 24000,
+        "promptCacheScaleMinInputTokens": 20000,
+        "promptCacheCreationControl": {
+          "enabled": true,
+          "scopeMode": "conversation_model",
+          "minSuccessfulRequestsBetweenCreation": 3,
+          "minCreationIntervalSecs": 60,
+          "minCreationDeltaTokens": 12000,
+          "maxCreationTokensPerEvent": 30000,
+          "creationBudgetWindowSecs": 300,
+          "maxCreationTokensPerWindow": 120000,
+          "expireAfterIdleSecs": 3600
+        },
+        "promptCacheMaxEntriesPerAccount": 200,
+        "promptCacheMaxEntriesGlobal": 20000,
+        "promptCacheEntryTtlSecs": 86400,
+        "promptCacheEstimatedBytesLimit": 268435456,
+        "reportedUsage": {
+          "default": {
+            "enabled": true,
+            "skipNonStreamUsageProjection": false,
+            "strictCacheEligibilityStream": false,
+            "strictCacheEligibilityNonStream": false,
+            "finalCacheReadMaxTokens": 700000,
+            "finalCacheReadJitterMinTokens": 0,
+            "finalCacheReadJitterMaxTokens": 0,
+            "finalCacheCreationMaxTokens": 400000,
+            "finalCacheCreationJitterMinTokens": 20000,
+            "finalCacheCreationJitterMaxTokens": 45000,
+            "finalOutputGuardEnabled": true,
+            "outputUpliftMinTokens": 1000,
+            "outputUpliftPercent": 50,
+            "finalOutputMaxTokens": 200000,
+            "finalOutputJitterMinTokens": 5000,
+            "finalOutputJitterMaxTokens": 12000,
+            "input": {
+              "mode": "raw",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "output": {
+              "mode": "raw",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheRead": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheCreation": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            }
+          }
+        },
+        "cachePolicy": {
+          "default": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "currentHighCache": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "prefixTool": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "stableSegmentCache": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "prefixToolPlus": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "boundedHighCache": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          }
+        },
+        "accounts": {
+          "enabled": true,
+          "globalMaxConcurrentRequests": 1024,
+          "maxQueuedRequests": 256,
+          "capacityMode": "wait",
+          "dispatchMaxWaitSecs": 60,
+          "retryMaxAttempts": 3,
+          "retryStatusCodes": [
+            404,
+            408,
+            425,
+            429,
+            500,
+            502,
+            503,
+            504,
+            529
+          ],
+          "retryOnNetworkError": true,
+          "retryOnProtocolError": true,
+          "samePoolRetryCount": 1,
+          "samePoolRetryStatusCodes": [
+            408,
+            425,
+            429,
+            500,
+            502,
+            503,
+            504,
+            529
+          ],
+          "samePoolRetryDelayMs": 500,
+          "transientFailurePriorityPenalty": 20,
+          "qualityAwareSchedulingEnabled": false,
+          "qualityEwmaAlpha": 0.2,
+          "qualitySampleTtlSecs": 600,
+          "qualityMinSamples": 5,
+          "qualityPriorityWeight": 1.0,
+          "qualityLoadWeight": 100.0,
+          "qualityErrorWeight": 100.0,
+          "qualityLatencyWeight": 10.0,
+          "qualityProbationWeight": 50.0,
+          "qualityTopK": 3,
+          "degradeWindowSecs": 120,
+          "degradeErrorRateThreshold": 0.5,
+          "degradeProbationSecs": 180,
+          "maxProbationSecs": 900,
+          "probeSharePercent": 5,
+          "recoveryRampSecs": 60,
+          "autoDisableEnabled": false,
+          "autoDisableOnAuthError": true,
+          "autoDisableOnSecurityLock": true,
+          "autoDisableOnQuotaExhausted": false,
+          "autoDisableOnMisconfiguredEndpoint": false,
+          "autoDisableFailureThreshold": 1,
+          "autoDisableWindowSecs": 60,
+          "autoDisableDurationSecs": 0,
+          "rateLimitCooldownSecs": 30,
+          "serverErrorCooldownSecs": 10,
+          "networkErrorCooldownSecs": 10,
+          "protocolErrorCooldownSecs": 10,
+          "modelUnavailableCooldownMode": "model",
+          "modelUnavailableCooldownSecs": 10,
+          "requestTimeoutSecs": 180,
+          "streamRequestTimeoutSecs": 0,
+          "streamIdleTimeoutSecs": 180,
+          "streamFirstOutputTimeoutSecs": 45,
+          "streamPreOutputRetryEnabled": true,
+          "autoDisableOnChannelDisabled": true,
+          "usageProjectionUpliftPercent": 25,
+          "usageProjectionCostFloorEnabled": true,
+          "usageProjectionCostFloorMarginPercent": 10,
+          "usageProjectionOutputUpliftMinTokens": 0,
+          "usageProjectionOutputUpliftPercent": 0,
+          "streamResponseMode": "event_passthrough",
+          "usageDebugEnabled": false,
+          "usageDebugDir": "/tmp/claude-pool/account-usage-debug",
+          "usageDebugMaxBodyBytes": 8192,
+          "usageDebugMaxFiles": 1000,
+          "wireDebugEnabled": false,
+          "wireDebugDir": "/tmp/claude-pool/account-wire-debug",
+          "wireDebugMaxBodyBytes": 8192,
+          "wireDebugMaxFiles": 1000
+        },
+        "highCacheThreshold": 10000,
+        "compatProfile": "claude-code",
+        "modelResolutionMode": "compatible",
+        "modelMapping": {
+          "enabled": true,
+          "autoGenerateRules": true,
+          "allowVersionFallback": true,
+          "allowCrossFamilyFallback": false,
+          "rules": []
+        },
+        "auditLogRetentionEnabled": false,
+        "auditLogRetentionDays": 3650,
+        "usageRecordRetentionEnabled": false,
+        "usageRecordRetentionDays": 3650,
+        "tlsBackend": "rustls",
+        "usageRecordLimit": 5000
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/config/runtime",
+      "status": 200,
+      "responseSha256": "80d98dbd5184b81e0a30f1fd24e644b481f47856456d8c95c236ae2761c27387",
+      "bytes": 6319,
+      "response": {
+        "requestAdmission": {
+          "rpm": 0,
+          "maxConcurrentRequests": 0,
+          "maxQueuedRequests": 0,
+          "queueTimeoutMs": 0
+        },
+        "streamPreOutputHoldSecs": 0,
+        "inferenceUpstreamMaxAttempts": 4,
+        "promptInjection": {
+          "applyToCountTokens": true,
+          "defaults": {
+            "taskQuality": {
+              "enabled": false
+            },
+            "languageConstraint": {
+              "enabled": false
+            },
+            "custom": {
+              "enabled": false
+            },
+            "identityPrompt": {
+              "enabled": false
+            }
+          },
+          "texts": {}
+        },
+        "routeFeatures": {
+          "defaults": {
+            "missingMaxTokens": null,
+            "reasoningCompat": null,
+            "historySanitize": false,
+            "thinkingModelName": false,
+            "thinkingTrigger": "off",
+            "payloadGuard": null,
+            "payloadShaping": null,
+            "imageProcessing": null,
+            "returnRequestModel": true
+          }
+        },
+        "promptCacheTargetReadRatio": 0.98,
+        "promptCacheTokenScale": 1.6,
+        "promptCacheMaxSimulatedInputTokens": 300000,
+        "promptCacheCapJitterMinTokens": 12000,
+        "promptCacheCapJitterMaxTokens": 24000,
+        "promptCacheScaleMinInputTokens": 20000,
+        "promptCacheCreationControl": {
+          "enabled": true,
+          "scopeMode": "conversation_model",
+          "minSuccessfulRequestsBetweenCreation": 3,
+          "minCreationIntervalSecs": 60,
+          "minCreationDeltaTokens": 12000,
+          "maxCreationTokensPerEvent": 30000,
+          "creationBudgetWindowSecs": 300,
+          "maxCreationTokensPerWindow": 120000,
+          "expireAfterIdleSecs": 3600
+        },
+        "promptCacheMaxEntriesPerAccount": 200,
+        "promptCacheMaxEntriesGlobal": 20000,
+        "promptCacheEntryTtlSecs": 86400,
+        "promptCacheEstimatedBytesLimit": 268435456,
+        "reportedUsage": {
+          "default": {
+            "enabled": true,
+            "skipNonStreamUsageProjection": false,
+            "strictCacheEligibilityStream": false,
+            "strictCacheEligibilityNonStream": false,
+            "finalCacheReadMaxTokens": 700000,
+            "finalCacheReadJitterMinTokens": 0,
+            "finalCacheReadJitterMaxTokens": 0,
+            "finalCacheCreationMaxTokens": 400000,
+            "finalCacheCreationJitterMinTokens": 20000,
+            "finalCacheCreationJitterMaxTokens": 45000,
+            "finalOutputGuardEnabled": true,
+            "outputUpliftMinTokens": 1000,
+            "outputUpliftPercent": 50,
+            "finalOutputMaxTokens": 200000,
+            "finalOutputJitterMinTokens": 5000,
+            "finalOutputJitterMaxTokens": 12000,
+            "input": {
+              "mode": "raw",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "output": {
+              "mode": "raw",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheRead": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheCreation": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            }
+          }
+        },
+        "cachePolicy": {
+          "default": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "currentHighCache": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "prefixTool": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "stableSegmentCache": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "prefixToolPlus": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "boundedHighCache": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          }
+        },
+        "accounts": {
+          "enabled": true,
+          "globalMaxConcurrentRequests": 32,
+          "maxQueuedRequests": 64,
+          "capacityMode": "wait",
+          "dispatchMaxWaitSecs": 60,
+          "retryMaxAttempts": 4,
+          "retryStatusCodes": [
+            500,
+            502,
+            503,
+            504
+          ],
+          "retryOnNetworkError": true,
+          "retryOnProtocolError": true,
+          "samePoolRetryCount": 0,
+          "samePoolRetryStatusCodes": [
+            408,
+            425,
+            429,
+            500,
+            502,
+            503,
+            504,
+            529
+          ],
+          "samePoolRetryDelayMs": 500,
+          "transientFailurePriorityPenalty": 20,
+          "qualityAwareSchedulingEnabled": false,
+          "qualityEwmaAlpha": 0.2,
+          "qualitySampleTtlSecs": 600,
+          "qualityMinSamples": 5,
+          "qualityPriorityWeight": 1.0,
+          "qualityLoadWeight": 100.0,
+          "qualityErrorWeight": 100.0,
+          "qualityLatencyWeight": 10.0,
+          "qualityProbationWeight": 50.0,
+          "qualityTopK": 3,
+          "degradeWindowSecs": 120,
+          "degradeErrorRateThreshold": 0.5,
+          "degradeProbationSecs": 180,
+          "maxProbationSecs": 900,
+          "probeSharePercent": 5,
+          "recoveryRampSecs": 60,
+          "autoDisableEnabled": false,
+          "autoDisableOnAuthError": true,
+          "autoDisableOnSecurityLock": true,
+          "autoDisableOnQuotaExhausted": false,
+          "autoDisableOnMisconfiguredEndpoint": false,
+          "autoDisableFailureThreshold": 1,
+          "autoDisableWindowSecs": 60,
+          "autoDisableDurationSecs": 0,
+          "rateLimitCooldownSecs": 30,
+          "serverErrorCooldownSecs": 10,
+          "networkErrorCooldownSecs": 10,
+          "protocolErrorCooldownSecs": 10,
+          "modelUnavailableCooldownMode": "model",
+          "modelUnavailableCooldownSecs": 10,
+          "requestTimeoutSecs": 120,
+          "streamRequestTimeoutSecs": 120,
+          "streamIdleTimeoutSecs": 60,
+          "streamFirstOutputTimeoutSecs": 60,
+          "streamPreOutputRetryEnabled": true,
+          "autoDisableOnChannelDisabled": true,
+          "usageProjectionUpliftPercent": 0,
+          "usageProjectionCostFloorEnabled": false,
+          "usageProjectionCostFloorMarginPercent": 10,
+          "usageProjectionOutputUpliftMinTokens": 0,
+          "usageProjectionOutputUpliftPercent": 0,
+          "streamResponseMode": "event_passthrough",
+          "usageDebugEnabled": false,
+          "usageDebugDir": "/tmp/claude-pool/account-usage-debug",
+          "usageDebugMaxBodyBytes": 8192,
+          "usageDebugMaxFiles": 1000,
+          "wireDebugEnabled": false,
+          "wireDebugDir": "/tmp/claude-pool/account-wire-debug",
+          "wireDebugMaxBodyBytes": 8192,
+          "wireDebugMaxFiles": 1000
+        },
+        "highCacheThreshold": 10000,
+        "compatProfile": "claude-code",
+        "modelResolutionMode": "compatible",
+        "modelMapping": {
+          "enabled": true,
+          "autoGenerateRules": true,
+          "allowVersionFallback": true,
+          "allowCrossFamilyFallback": false,
+          "rules": []
+        },
+        "auditLogRetentionEnabled": false,
+        "auditLogRetentionDays": 3650,
+        "usageRecordRetentionEnabled": false,
+        "usageRecordRetentionDays": 3650,
+        "tlsBackend": "rustls",
+        "usageRecordLimit": 5000
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/config/runtime",
+      "status": 200,
+      "responseSha256": "80d98dbd5184b81e0a30f1fd24e644b481f47856456d8c95c236ae2761c27387",
+      "bytes": 6319,
+      "response": {
+        "requestAdmission": {
+          "rpm": 0,
+          "maxConcurrentRequests": 0,
+          "maxQueuedRequests": 0,
+          "queueTimeoutMs": 0
+        },
+        "streamPreOutputHoldSecs": 0,
+        "inferenceUpstreamMaxAttempts": 4,
+        "promptInjection": {
+          "applyToCountTokens": true,
+          "defaults": {
+            "taskQuality": {
+              "enabled": false
+            },
+            "languageConstraint": {
+              "enabled": false
+            },
+            "custom": {
+              "enabled": false
+            },
+            "identityPrompt": {
+              "enabled": false
+            }
+          },
+          "texts": {}
+        },
+        "routeFeatures": {
+          "defaults": {
+            "missingMaxTokens": null,
+            "reasoningCompat": null,
+            "historySanitize": false,
+            "thinkingModelName": false,
+            "thinkingTrigger": "off",
+            "payloadGuard": null,
+            "payloadShaping": null,
+            "imageProcessing": null,
+            "returnRequestModel": true
+          }
+        },
+        "promptCacheTargetReadRatio": 0.98,
+        "promptCacheTokenScale": 1.6,
+        "promptCacheMaxSimulatedInputTokens": 300000,
+        "promptCacheCapJitterMinTokens": 12000,
+        "promptCacheCapJitterMaxTokens": 24000,
+        "promptCacheScaleMinInputTokens": 20000,
+        "promptCacheCreationControl": {
+          "enabled": true,
+          "scopeMode": "conversation_model",
+          "minSuccessfulRequestsBetweenCreation": 3,
+          "minCreationIntervalSecs": 60,
+          "minCreationDeltaTokens": 12000,
+          "maxCreationTokensPerEvent": 30000,
+          "creationBudgetWindowSecs": 300,
+          "maxCreationTokensPerWindow": 120000,
+          "expireAfterIdleSecs": 3600
+        },
+        "promptCacheMaxEntriesPerAccount": 200,
+        "promptCacheMaxEntriesGlobal": 20000,
+        "promptCacheEntryTtlSecs": 86400,
+        "promptCacheEstimatedBytesLimit": 268435456,
+        "reportedUsage": {
+          "default": {
+            "enabled": true,
+            "skipNonStreamUsageProjection": false,
+            "strictCacheEligibilityStream": false,
+            "strictCacheEligibilityNonStream": false,
+            "finalCacheReadMaxTokens": 700000,
+            "finalCacheReadJitterMinTokens": 0,
+            "finalCacheReadJitterMaxTokens": 0,
+            "finalCacheCreationMaxTokens": 400000,
+            "finalCacheCreationJitterMinTokens": 20000,
+            "finalCacheCreationJitterMaxTokens": 45000,
+            "finalOutputGuardEnabled": true,
+            "outputUpliftMinTokens": 1000,
+            "outputUpliftPercent": 50,
+            "finalOutputMaxTokens": 200000,
+            "finalOutputJitterMinTokens": 5000,
+            "finalOutputJitterMaxTokens": 12000,
+            "input": {
+              "mode": "raw",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "output": {
+              "mode": "raw",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheRead": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheCreation": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            }
+          }
+        },
+        "cachePolicy": {
+          "default": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "currentHighCache": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "prefixTool": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "stableSegmentCache": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "prefixToolPlus": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "boundedHighCache": {
+            "cacheType": null,
+            "routeNamespace": null,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          }
+        },
+        "accounts": {
+          "enabled": true,
+          "globalMaxConcurrentRequests": 32,
+          "maxQueuedRequests": 64,
+          "capacityMode": "wait",
+          "dispatchMaxWaitSecs": 60,
+          "retryMaxAttempts": 4,
+          "retryStatusCodes": [
+            500,
+            502,
+            503,
+            504
+          ],
+          "retryOnNetworkError": true,
+          "retryOnProtocolError": true,
+          "samePoolRetryCount": 0,
+          "samePoolRetryStatusCodes": [
+            408,
+            425,
+            429,
+            500,
+            502,
+            503,
+            504,
+            529
+          ],
+          "samePoolRetryDelayMs": 500,
+          "transientFailurePriorityPenalty": 20,
+          "qualityAwareSchedulingEnabled": false,
+          "qualityEwmaAlpha": 0.2,
+          "qualitySampleTtlSecs": 600,
+          "qualityMinSamples": 5,
+          "qualityPriorityWeight": 1.0,
+          "qualityLoadWeight": 100.0,
+          "qualityErrorWeight": 100.0,
+          "qualityLatencyWeight": 10.0,
+          "qualityProbationWeight": 50.0,
+          "qualityTopK": 3,
+          "degradeWindowSecs": 120,
+          "degradeErrorRateThreshold": 0.5,
+          "degradeProbationSecs": 180,
+          "maxProbationSecs": 900,
+          "probeSharePercent": 5,
+          "recoveryRampSecs": 60,
+          "autoDisableEnabled": false,
+          "autoDisableOnAuthError": true,
+          "autoDisableOnSecurityLock": true,
+          "autoDisableOnQuotaExhausted": false,
+          "autoDisableOnMisconfiguredEndpoint": false,
+          "autoDisableFailureThreshold": 1,
+          "autoDisableWindowSecs": 60,
+          "autoDisableDurationSecs": 0,
+          "rateLimitCooldownSecs": 30,
+          "serverErrorCooldownSecs": 10,
+          "networkErrorCooldownSecs": 10,
+          "protocolErrorCooldownSecs": 10,
+          "modelUnavailableCooldownMode": "model",
+          "modelUnavailableCooldownSecs": 10,
+          "requestTimeoutSecs": 120,
+          "streamRequestTimeoutSecs": 120,
+          "streamIdleTimeoutSecs": 60,
+          "streamFirstOutputTimeoutSecs": 60,
+          "streamPreOutputRetryEnabled": true,
+          "autoDisableOnChannelDisabled": true,
+          "usageProjectionUpliftPercent": 0,
+          "usageProjectionCostFloorEnabled": false,
+          "usageProjectionCostFloorMarginPercent": 10,
+          "usageProjectionOutputUpliftMinTokens": 0,
+          "usageProjectionOutputUpliftPercent": 0,
+          "streamResponseMode": "event_passthrough",
+          "usageDebugEnabled": false,
+          "usageDebugDir": "/tmp/claude-pool/account-usage-debug",
+          "usageDebugMaxBodyBytes": 8192,
+          "usageDebugMaxFiles": 1000,
+          "wireDebugEnabled": false,
+          "wireDebugDir": "/tmp/claude-pool/account-wire-debug",
+          "wireDebugMaxBodyBytes": 8192,
+          "wireDebugMaxFiles": 1000
+        },
+        "highCacheThreshold": 10000,
+        "compatProfile": "claude-code",
+        "modelResolutionMode": "compatible",
+        "modelMapping": {
+          "enabled": true,
+          "autoGenerateRules": true,
+          "allowVersionFallback": true,
+          "allowCrossFamilyFallback": false,
+          "rules": []
+        },
+        "auditLogRetentionEnabled": false,
+        "auditLogRetentionDays": 3650,
+        "usageRecordRetentionEnabled": false,
+        "usageRecordRetentionDays": 3650,
+        "tlsBackend": "rustls",
+        "usageRecordLimit": 5000
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/routes",
+      "status": 200,
+      "responseSha256": "35f05e7ff45c6885bfe10ba925a412f7f4c5095a4c3d74e6535b50459aab6196",
+      "bytes": 4325,
+      "response": [
+        {
+          "id": 1,
+          "prefix": "",
+          "name": "",
+          "enabled": true,
+          "cachePolicy": {
+            "cacheType": "current_high_cache",
+            "routeNamespace": false,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "reportedUsage": null,
+          "features": {
+            "historySanitize": null,
+            "thinkingModelName": null,
+            "thinkingTrigger": null,
+            "returnRequestModel": null
+          },
+          "promptInjection": {},
+          "accountRule": {
+            "mode": "allow_all",
+            "rules": []
+          },
+          "modelRule": {
+            "mode": "allow_all",
+            "rules": []
+          }
+        },
+        {
+          "id": 2,
+          "prefix": "/cc",
+          "name": "/cc",
+          "enabled": true,
+          "cachePolicy": {
+            "cacheType": "current_high_cache",
+            "routeNamespace": false,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "reportedUsage": {
+            "enabled": true,
+            "skipNonStreamUsageProjection": false,
+            "strictCacheEligibilityStream": false,
+            "strictCacheEligibilityNonStream": false,
+            "finalCacheReadMaxTokens": 700000,
+            "finalCacheReadJitterMinTokens": 0,
+            "finalCacheReadJitterMaxTokens": 0,
+            "finalCacheCreationMaxTokens": 400000,
+            "finalCacheCreationJitterMinTokens": 20000,
+            "finalCacheCreationJitterMaxTokens": 45000,
+            "finalOutputGuardEnabled": true,
+            "outputUpliftMinTokens": 1000,
+            "outputUpliftPercent": 50,
+            "finalOutputMaxTokens": 200000,
+            "finalOutputJitterMinTokens": 5000,
+            "finalOutputJitterMaxTokens": 12000,
+            "input": {
+              "mode": "sample-max",
+              "maxTokens": 96,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": true
+            },
+            "output": {
+              "mode": "raw",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheRead": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheCreation": {
+              "mode": "sample-target",
+              "maxTokens": 0,
+              "targetTokens": 3000,
+              "normalMaxMultiplier": 1.2,
+              "moveDeltaToCacheRead": false
+            }
+          },
+          "features": {
+            "historySanitize": null,
+            "thinkingModelName": null,
+            "thinkingTrigger": null,
+            "returnRequestModel": null
+          },
+          "promptInjection": {},
+          "accountRule": {
+            "mode": "allow_all",
+            "rules": []
+          },
+          "modelRule": {
+            "mode": "allow_all",
+            "rules": []
+          }
+        },
+        {
+          "id": 3,
+          "prefix": "/ha",
+          "name": "/ha",
+          "enabled": true,
+          "cachePolicy": {
+            "cacheType": "current_high_cache",
+            "routeNamespace": false,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "reportedUsage": {
+            "enabled": true,
+            "skipNonStreamUsageProjection": false,
+            "strictCacheEligibilityStream": false,
+            "strictCacheEligibilityNonStream": false,
+            "finalCacheReadMaxTokens": 700000,
+            "finalCacheReadJitterMinTokens": 0,
+            "finalCacheReadJitterMaxTokens": 0,
+            "finalCacheCreationMaxTokens": 400000,
+            "finalCacheCreationJitterMinTokens": 20000,
+            "finalCacheCreationJitterMaxTokens": 45000,
+            "finalOutputGuardEnabled": true,
+            "outputUpliftMinTokens": 1000,
+            "outputUpliftPercent": 50,
+            "finalOutputMaxTokens": 200000,
+            "finalOutputJitterMinTokens": 5000,
+            "finalOutputJitterMaxTokens": 12000,
+            "input": {
+              "mode": "sample-max",
+              "maxTokens": 96,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": true
+            },
+            "output": {
+              "mode": "raw",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheRead": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheCreation": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            }
+          },
+          "features": {
+            "historySanitize": null,
+            "thinkingModelName": null,
+            "thinkingTrigger": null,
+            "returnRequestModel": null
+          },
+          "promptInjection": {},
+          "accountRule": {
+            "mode": "allow_all",
+            "rules": []
+          },
+          "modelRule": {
+            "mode": "allow_all",
+            "rules": []
+          }
+        },
+        {
+          "id": 4,
+          "prefix": "/na",
+          "name": "/na",
+          "enabled": true,
+          "cachePolicy": {
+            "cacheType": "no_cache",
+            "routeNamespace": false,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "reportedUsage": null,
+          "features": {
+            "historySanitize": null,
+            "thinkingModelName": null,
+            "thinkingTrigger": null,
+            "returnRequestModel": null
+          },
+          "promptInjection": {},
+          "accountRule": {
+            "mode": "allow_all",
+            "rules": []
+          },
+          "modelRule": {
+            "mode": "allow_all",
+            "rules": []
+          }
+        }
+      ]
+    },
+    {
+      "method": "PUT",
+      "path": "/api/admin/routes",
+      "status": 200,
+      "responseSha256": "26030a70be975c483a0bbb2f49f4008e4c6de92963e10f59358f8b7db5530934",
+      "bytes": 5559,
+      "response": [
+        {
+          "id": 1,
+          "prefix": "",
+          "name": "",
+          "enabled": true,
+          "cachePolicy": {
+            "cacheType": "current_high_cache",
+            "routeNamespace": false,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "reportedUsage": null,
+          "features": {
+            "historySanitize": null,
+            "thinkingModelName": null,
+            "thinkingTrigger": null,
+            "returnRequestModel": null
+          },
+          "promptInjection": {},
+          "accountRule": {
+            "mode": "allow_all",
+            "rules": []
+          },
+          "modelRule": {
+            "mode": "allow_all",
+            "rules": []
+          }
+        },
+        {
+          "id": 2,
+          "prefix": "/cc",
+          "name": "/cc",
+          "enabled": true,
+          "platforms": {
+            "claude": {
+              "enabled": true
+            },
+            "gemini": {
+              "enabled": true,
+              "modelRule": {
+                "mode": "allow_all",
+                "rules": []
+              }
+            }
+          },
+          "cachePolicy": {
+            "cacheType": "no_cache",
+            "routeNamespace": false,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "reportedUsage": {
+            "enabled": false,
+            "skipNonStreamUsageProjection": false,
+            "strictCacheEligibilityStream": false,
+            "strictCacheEligibilityNonStream": false,
+            "finalCacheReadMaxTokens": 700000,
+            "finalCacheReadJitterMinTokens": 0,
+            "finalCacheReadJitterMaxTokens": 0,
+            "finalCacheCreationMaxTokens": 400000,
+            "finalCacheCreationJitterMinTokens": 20000,
+            "finalCacheCreationJitterMaxTokens": 45000,
+            "finalOutputGuardEnabled": true,
+            "outputUpliftMinTokens": 1000,
+            "outputUpliftPercent": 50,
+            "finalOutputMaxTokens": 200000,
+            "finalOutputJitterMinTokens": 5000,
+            "finalOutputJitterMaxTokens": 12000,
+            "input": {
+              "mode": "sample-max",
+              "maxTokens": 96,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": true
+            },
+            "output": {
+              "mode": "raw",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheRead": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheCreation": {
+              "mode": "sample-target",
+              "maxTokens": 0,
+              "targetTokens": 3000,
+              "normalMaxMultiplier": 1.2,
+              "moveDeltaToCacheRead": false
+            }
+          },
+          "features": {
+            "missingMaxTokens": null,
+            "reasoningCompat": null,
+            "historySanitize": false,
+            "thinkingModelName": false,
+            "thinkingTrigger": "off",
+            "payloadGuard": {
+              "enabled": false,
+              "mode": "on_too_long",
+              "maxBytes": 4194304,
+              "safetyMarginBytes": 65536,
+              "trimHistory": true,
+              "externalEnabled": true,
+              "tooLongHandling": "client_compaction"
+            },
+            "payloadShaping": {
+              "enabled": false,
+              "truncateHistoricalToolResults": true,
+              "historicalToolResultMaxChars": 8000,
+              "historicalToolResultHeadLines": 80,
+              "historicalToolResultTailLines": 40,
+              "discardHistoricalThinking": true,
+              "compressToolDefinitions": true,
+              "toolDefinitionsBudgetBytes": 20000,
+              "toolDescriptionMaxChars": 4000,
+              "toolSchemaAnnotationMaxChars": 1000,
+              "webFetchTrimEnabled": true,
+              "webFetchBodyMaxChars": 12000,
+              "fitCurrentPayloadToBudget": false,
+              "truncateCurrentToolResults": false,
+              "currentToolResultMaxChars": 80000,
+              "truncateCurrentUserContent": false,
+              "currentUserContentMaxChars": 120000,
+              "truncateCurrentDocuments": false,
+              "currentDocumentMaxChars": 80000,
+              "truncateCurrentImages": false,
+              "currentImagesMaxBytes": 180000,
+              "oversizedImageHandling": "drop-with-placeholder"
+            },
+            "imageProcessing": null,
+            "returnRequestModel": null
+          },
+          "promptInjection": {
+            "taskQuality": {
+              "enabled": false
+            },
+            "languageConstraint": {
+              "enabled": false
+            },
+            "custom": {
+              "enabled": false
+            },
+            "identityPrompt": {
+              "enabled": false
+            }
+          },
+          "accountRule": {
+            "mode": "allow_all",
+            "rules": []
+          },
+          "modelRule": {
+            "mode": "allow_all",
+            "rules": []
+          }
+        },
+        {
+          "id": 3,
+          "prefix": "/ha",
+          "name": "/ha",
+          "enabled": true,
+          "cachePolicy": {
+            "cacheType": "current_high_cache",
+            "routeNamespace": false,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "reportedUsage": {
+            "enabled": true,
+            "skipNonStreamUsageProjection": false,
+            "strictCacheEligibilityStream": false,
+            "strictCacheEligibilityNonStream": false,
+            "finalCacheReadMaxTokens": 700000,
+            "finalCacheReadJitterMinTokens": 0,
+            "finalCacheReadJitterMaxTokens": 0,
+            "finalCacheCreationMaxTokens": 400000,
+            "finalCacheCreationJitterMinTokens": 20000,
+            "finalCacheCreationJitterMaxTokens": 45000,
+            "finalOutputGuardEnabled": true,
+            "outputUpliftMinTokens": 1000,
+            "outputUpliftPercent": 50,
+            "finalOutputMaxTokens": 200000,
+            "finalOutputJitterMinTokens": 5000,
+            "finalOutputJitterMaxTokens": 12000,
+            "input": {
+              "mode": "sample-max",
+              "maxTokens": 96,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": true
+            },
+            "output": {
+              "mode": "raw",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheRead": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheCreation": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            }
+          },
+          "features": {
+            "historySanitize": null,
+            "thinkingModelName": null,
+            "thinkingTrigger": null,
+            "returnRequestModel": null
+          },
+          "promptInjection": {},
+          "accountRule": {
+            "mode": "allow_all",
+            "rules": []
+          },
+          "modelRule": {
+            "mode": "allow_all",
+            "rules": []
+          }
+        },
+        {
+          "id": 4,
+          "prefix": "/na",
+          "name": "/na",
+          "enabled": true,
+          "cachePolicy": {
+            "cacheType": "no_cache",
+            "routeNamespace": false,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "reportedUsage": null,
+          "features": {
+            "historySanitize": null,
+            "thinkingModelName": null,
+            "thinkingTrigger": null,
+            "returnRequestModel": null
+          },
+          "promptInjection": {},
+          "accountRule": {
+            "mode": "allow_all",
+            "rules": []
+          },
+          "modelRule": {
+            "mode": "allow_all",
+            "rules": []
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/routes",
+      "status": 200,
+      "responseSha256": "26030a70be975c483a0bbb2f49f4008e4c6de92963e10f59358f8b7db5530934",
+      "bytes": 5559,
+      "response": [
+        {
+          "id": 1,
+          "prefix": "",
+          "name": "",
+          "enabled": true,
+          "cachePolicy": {
+            "cacheType": "current_high_cache",
+            "routeNamespace": false,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "reportedUsage": null,
+          "features": {
+            "historySanitize": null,
+            "thinkingModelName": null,
+            "thinkingTrigger": null,
+            "returnRequestModel": null
+          },
+          "promptInjection": {},
+          "accountRule": {
+            "mode": "allow_all",
+            "rules": []
+          },
+          "modelRule": {
+            "mode": "allow_all",
+            "rules": []
+          }
+        },
+        {
+          "id": 2,
+          "prefix": "/cc",
+          "name": "/cc",
+          "enabled": true,
+          "platforms": {
+            "claude": {
+              "enabled": true
+            },
+            "gemini": {
+              "enabled": true,
+              "modelRule": {
+                "mode": "allow_all",
+                "rules": []
+              }
+            }
+          },
+          "cachePolicy": {
+            "cacheType": "no_cache",
+            "routeNamespace": false,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "reportedUsage": {
+            "enabled": false,
+            "skipNonStreamUsageProjection": false,
+            "strictCacheEligibilityStream": false,
+            "strictCacheEligibilityNonStream": false,
+            "finalCacheReadMaxTokens": 700000,
+            "finalCacheReadJitterMinTokens": 0,
+            "finalCacheReadJitterMaxTokens": 0,
+            "finalCacheCreationMaxTokens": 400000,
+            "finalCacheCreationJitterMinTokens": 20000,
+            "finalCacheCreationJitterMaxTokens": 45000,
+            "finalOutputGuardEnabled": true,
+            "outputUpliftMinTokens": 1000,
+            "outputUpliftPercent": 50,
+            "finalOutputMaxTokens": 200000,
+            "finalOutputJitterMinTokens": 5000,
+            "finalOutputJitterMaxTokens": 12000,
+            "input": {
+              "mode": "sample-max",
+              "maxTokens": 96,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": true
+            },
+            "output": {
+              "mode": "raw",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheRead": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheCreation": {
+              "mode": "sample-target",
+              "maxTokens": 0,
+              "targetTokens": 3000,
+              "normalMaxMultiplier": 1.2,
+              "moveDeltaToCacheRead": false
+            }
+          },
+          "features": {
+            "missingMaxTokens": null,
+            "reasoningCompat": null,
+            "historySanitize": false,
+            "thinkingModelName": false,
+            "thinkingTrigger": "off",
+            "payloadGuard": {
+              "enabled": false,
+              "mode": "on_too_long",
+              "maxBytes": 4194304,
+              "safetyMarginBytes": 65536,
+              "trimHistory": true,
+              "externalEnabled": true,
+              "tooLongHandling": "client_compaction"
+            },
+            "payloadShaping": {
+              "enabled": false,
+              "truncateHistoricalToolResults": true,
+              "historicalToolResultMaxChars": 8000,
+              "historicalToolResultHeadLines": 80,
+              "historicalToolResultTailLines": 40,
+              "discardHistoricalThinking": true,
+              "compressToolDefinitions": true,
+              "toolDefinitionsBudgetBytes": 20000,
+              "toolDescriptionMaxChars": 4000,
+              "toolSchemaAnnotationMaxChars": 1000,
+              "webFetchTrimEnabled": true,
+              "webFetchBodyMaxChars": 12000,
+              "fitCurrentPayloadToBudget": false,
+              "truncateCurrentToolResults": false,
+              "currentToolResultMaxChars": 80000,
+              "truncateCurrentUserContent": false,
+              "currentUserContentMaxChars": 120000,
+              "truncateCurrentDocuments": false,
+              "currentDocumentMaxChars": 80000,
+              "truncateCurrentImages": false,
+              "currentImagesMaxBytes": 180000,
+              "oversizedImageHandling": "drop-with-placeholder"
+            },
+            "imageProcessing": null,
+            "returnRequestModel": null
+          },
+          "promptInjection": {
+            "taskQuality": {
+              "enabled": false
+            },
+            "languageConstraint": {
+              "enabled": false
+            },
+            "custom": {
+              "enabled": false
+            },
+            "identityPrompt": {
+              "enabled": false
+            }
+          },
+          "accountRule": {
+            "mode": "allow_all",
+            "rules": []
+          },
+          "modelRule": {
+            "mode": "allow_all",
+            "rules": []
+          }
+        },
+        {
+          "id": 3,
+          "prefix": "/ha",
+          "name": "/ha",
+          "enabled": true,
+          "cachePolicy": {
+            "cacheType": "current_high_cache",
+            "routeNamespace": false,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "reportedUsage": {
+            "enabled": true,
+            "skipNonStreamUsageProjection": false,
+            "strictCacheEligibilityStream": false,
+            "strictCacheEligibilityNonStream": false,
+            "finalCacheReadMaxTokens": 700000,
+            "finalCacheReadJitterMinTokens": 0,
+            "finalCacheReadJitterMaxTokens": 0,
+            "finalCacheCreationMaxTokens": 400000,
+            "finalCacheCreationJitterMinTokens": 20000,
+            "finalCacheCreationJitterMaxTokens": 45000,
+            "finalOutputGuardEnabled": true,
+            "outputUpliftMinTokens": 1000,
+            "outputUpliftPercent": 50,
+            "finalOutputMaxTokens": 200000,
+            "finalOutputJitterMinTokens": 5000,
+            "finalOutputJitterMaxTokens": 12000,
+            "input": {
+              "mode": "sample-max",
+              "maxTokens": 96,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": true
+            },
+            "output": {
+              "mode": "raw",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheRead": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            },
+            "cacheCreation": {
+              "mode": "preserve",
+              "maxTokens": 0,
+              "targetTokens": 0,
+              "normalMaxMultiplier": 1.1,
+              "moveDeltaToCacheRead": false
+            }
+          },
+          "features": {
+            "historySanitize": null,
+            "thinkingModelName": null,
+            "thinkingTrigger": null,
+            "returnRequestModel": null
+          },
+          "promptInjection": {},
+          "accountRule": {
+            "mode": "allow_all",
+            "rules": []
+          },
+          "modelRule": {
+            "mode": "allow_all",
+            "rules": []
+          }
+        },
+        {
+          "id": 4,
+          "prefix": "/na",
+          "name": "/na",
+          "enabled": true,
+          "cachePolicy": {
+            "cacheType": "no_cache",
+            "routeNamespace": false,
+            "simulation": null,
+            "creationControl": null,
+            "reportedUsage": null,
+            "bounds": null,
+            "prefixTool": null,
+            "prefixToolPlus": null,
+            "stableSegment": null,
+            "hitShaping": null,
+            "coldRequestGuard": null,
+            "zeroUsageRepair": null,
+            "cacheTtl": null
+          },
+          "reportedUsage": null,
+          "features": {
+            "historySanitize": null,
+            "thinkingModelName": null,
+            "thinkingTrigger": null,
+            "returnRequestModel": null
+          },
+          "promptInjection": {},
+          "accountRule": {
+            "mode": "allow_all",
+            "rules": []
+          },
+          "modelRule": {
+            "mode": "allow_all",
+            "rules": []
+          }
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-summary?platform=gemini",
+      "status": 200,
+      "responseSha256": "4eda4083ba568f70c719563ddda25abfc2f49f590d9042cee9e859b7308326a8",
+      "bytes": 3078,
+      "response": {
+        "totalRequests": 43,
+        "successRequests": 38,
+        "errorRequests": 5,
+        "highCacheRequests": 0,
+        "totalInputTokens": 98326,
+        "totalOutputTokens": 1064,
+        "totalCacheReadInputTokens": 4560,
+        "totalCacheCreationInputTokens": 0,
+        "totalEstimatedCostUsd": 0.01975999999999999,
+        "totalOriginalCostUsd": 0.01975999999999999,
+        "pricedRequests": 38,
+        "unpricedRequests": 5,
+        "localPromptCacheRequests": 0,
+        "localPromptCacheInputTokens": 0,
+        "localPromptCacheReadInputTokens": 0,
+        "localPromptCacheCreationInputTokens": 0,
+        "simulatedRequests": 0,
+        "upstreamMetadataRequests": 38,
+        "accountBilling": {
+          "requests": 43,
+          "pricedRequests": 38,
+          "unpricedRequests": 5,
+          "costFloorAppliedRequests": 0,
+          "rawCostUsd": 0.01975999999999999,
+          "shapedCostUsd": 0.01975999999999999,
+          "upliftedCostUsd": 0.01975999999999999,
+          "profitUsd": 0.0,
+          "reportedCostUsd": 0.01975999999999999,
+          "billableCostUsd": 0.01975999999999999,
+          "costFloorDeltaUsd": 0.0
+        },
+        "realtime": {
+          "windowSeconds": 60,
+          "requests": 43,
+          "successRequests": 38,
+          "errorRequests": 5,
+          "rpm": 43.0,
+          "successRpm": 38.0,
+          "errorRpm": 5.0,
+          "inputTpm": 98326.0,
+          "outputTpm": 1064.0,
+          "totalTpm": 99390.0,
+          "billableTpm": 8816.0
+        },
+        "topCredentials": [],
+        "topConversations": [
+          {
+            "key": "539d451f-c27e-55fc-a397-37d36f1d84f1",
+            "requests": 20,
+            "cacheReadInputTokens": 1920,
+            "cacheCreationInputTokens": 0,
+            "estimatedCostUsd": 0.008319999999999998,
+            "originalCostUsd": 0.008319999999999998
+          },
+          {
+            "key": "f6ea43dc-56fd-57a8-84e7-4c9d24b12d3c",
+            "requests": 4,
+            "cacheReadInputTokens": 480,
+            "cacheCreationInputTokens": 0,
+            "estimatedCostUsd": 0.00208,
+            "originalCostUsd": 0.00208
+          },
+          {
+            "key": "bd288fe3-f791-5daa-a4ab-55f8a5747401",
+            "requests": 4,
+            "cacheReadInputTokens": 480,
+            "cacheCreationInputTokens": 0,
+            "estimatedCostUsd": 0.00208,
+            "originalCostUsd": 0.00208
+          },
+          {
+            "key": "80584b59-87e8-5994-8a8a-a5a53e3395de",
+            "requests": 3,
+            "cacheReadInputTokens": 360,
+            "cacheCreationInputTokens": 0,
+            "estimatedCostUsd": 0.0015599999999999998,
+            "originalCostUsd": 0.0015599999999999998
+          },
+          {
+            "key": "8f868836-1093-5102-be3e-08ab441847b3",
+            "requests": 3,
+            "cacheReadInputTokens": 360,
+            "cacheCreationInputTokens": 0,
+            "estimatedCostUsd": 0.0015599999999999998,
+            "originalCostUsd": 0.0015599999999999998
+          },
+          {
+            "key": "4fe1aeb6-1bb5-5d5a-9c81-59640b12b9dc",
+            "requests": 1,
+            "cacheReadInputTokens": 120,
+            "cacheCreationInputTokens": 0,
+            "estimatedCostUsd": 0.00052,
+            "originalCostUsd": 0.00052
+          },
+          {
+            "key": "74082d42-96a2-50c0-8c51-58f34c843b21",
+            "requests": 1,
+            "cacheReadInputTokens": 120,
+            "cacheCreationInputTokens": 0,
+            "estimatedCostUsd": 0.00052,
+            "originalCostUsd": 0.00052
+          },
+          {
+            "key": "0f0a6d6d-fd99-56fd-a222-45f163f99047",
+            "requests": 1,
+            "cacheReadInputTokens": 120,
+            "cacheCreationInputTokens": 0,
+            "estimatedCostUsd": 0.00052,
+            "originalCostUsd": 0.00052
+          },
+          {
+            "key": "87937a5c-23db-5b10-aa38-2cc95386880c",
+            "requests": 1,
+            "cacheReadInputTokens": 120,
+            "cacheCreationInputTokens": 0,
+            "estimatedCostUsd": 0.00052,
+            "originalCostUsd": 0.00052
+          },
+          {
+            "key": "4fe64795-bd28-59d0-92a5-e3d7cf913060",
+            "requests": 1,
+            "cacheReadInputTokens": 120,
+            "cacheCreationInputTokens": 0,
+            "estimatedCostUsd": 0.00052,
+            "originalCostUsd": 0.00052
+          }
+        ],
+        "platform": "gemini",
+        "coverage": {
+          "platform": "gemini",
+          "generation": 1,
+          "totalsExact": true,
+          "exactFrom": "1970-01-01T00:00:00Z",
+          "detailAvailableFrom": "1970-01-01T00:00:00Z",
+          "r6SourceExact": true,
+          "source": "empty_authority"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-summary?platform=claude",
+      "status": 200,
+      "responseSha256": "41ae0a5b36e64ebc72afe735ac9cda8e619364b6565c3b19869be61a73570461",
+      "bytes": 1159,
+      "response": {
+        "totalRequests": 0,
+        "successRequests": 0,
+        "errorRequests": 0,
+        "highCacheRequests": 0,
+        "totalInputTokens": 0,
+        "totalOutputTokens": 0,
+        "totalCacheReadInputTokens": 0,
+        "totalCacheCreationInputTokens": 0,
+        "totalEstimatedCostUsd": 0.0,
+        "totalOriginalCostUsd": 0.0,
+        "pricedRequests": 0,
+        "unpricedRequests": 0,
+        "localPromptCacheRequests": 0,
+        "localPromptCacheInputTokens": 0,
+        "localPromptCacheReadInputTokens": 0,
+        "localPromptCacheCreationInputTokens": 0,
+        "simulatedRequests": 0,
+        "upstreamMetadataRequests": 0,
+        "accountBilling": {
+          "requests": 0,
+          "pricedRequests": 0,
+          "unpricedRequests": 0,
+          "costFloorAppliedRequests": 0,
+          "rawCostUsd": 0.0,
+          "shapedCostUsd": 0.0,
+          "upliftedCostUsd": 0.0,
+          "profitUsd": 0.0,
+          "reportedCostUsd": 0.0,
+          "billableCostUsd": 0.0,
+          "costFloorDeltaUsd": 0.0
+        },
+        "realtime": {
+          "windowSeconds": 60,
+          "requests": 0,
+          "successRequests": 0,
+          "errorRequests": 0,
+          "rpm": 0.0,
+          "successRpm": 0.0,
+          "errorRpm": 0.0,
+          "inputTpm": 0.0,
+          "outputTpm": 0.0,
+          "totalTpm": 0.0,
+          "billableTpm": 0.0
+        },
+        "topCredentials": [],
+        "topConversations": [],
+        "platform": "claude",
+        "coverage": {
+          "platform": "claude",
+          "generation": 1,
+          "totalsExact": true,
+          "exactFrom": "1970-01-01T00:00:00Z",
+          "detailAvailableFrom": "1970-01-01T00:00:00Z",
+          "r6SourceExact": true,
+          "source": "empty_authority"
+        }
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/usage-dashboard/overview?timezone=UTC&range=last24h&platform=gemini",
+      "status": 200,
+      "responseSha256": "b958c0cf9ae514d7bd3c6c442950832256aa00314048c7f4eba1ac52def4f03d",
+      "bytes": 16253,
+      "response": {
+        "generatedAt": "2026-12-05T01:05:45.320825+00:00",
+        "timezone": "UTC",
+        "range": {
+          "key": "last24h",
+          "requestedFrom": "2026-12-04T01:05:45.132970+00:00",
+          "requestedTo": "2026-12-05T01:05:45.132970+00:00",
+          "from": "2026-12-04T01:00:00+00:00",
+          "to": "2026-12-05T02:00:00+00:00",
+          "dataThrough": "2026-12-05T01:05:45.132970+00:00",
+          "granularity": "hour"
+        },
+        "platform": "gemini",
+        "coverage": {
+          "platform": "gemini",
+          "generation": 1,
+          "totalsExact": true,
+          "exactFrom": "1970-01-01T00:00:00Z",
+          "detailAvailableFrom": "1970-01-01T00:00:00Z",
+          "r6SourceExact": true,
+          "source": "empty_authority"
+        },
+        "totals": {
+          "requests": 44,
+          "successRequests": 38,
+          "errorRequests": 6,
+          "errorRate": 0.13636363636363635,
+          "inputTokens": 104718,
+          "uncachedInputTokens": 7752,
+          "outputTokens": 1064,
+          "cacheReadInputTokens": 4560,
+          "cacheCreationInputTokens": 0,
+          "estimatedCostUsd": 0.01975999999999999,
+          "originalCostUsd": 0.01975999999999999,
+          "pricedRequests": 38,
+          "unpricedRequests": 6,
+          "averageDurationMs": 133.36363636363637
+        },
+        "billing": {
+          "rawCostUsd": 0.01975999999999999,
+          "shapedCostUsd": 0.01975999999999999,
+          "upliftedCostUsd": 0.01975999999999999,
+          "reportedCostUsd": 0.01975999999999999,
+          "billableCostUsd": 0.01975999999999999,
+          "profitUsd": 0.0,
+          "costFloorDeltaUsd": 0.0,
+          "costFloorAppliedRequests": 0,
+          "accountCostUsd": 0.01975999999999999,
+          "rawTokens": 13376,
+          "pools": [
+            {
+              "poolId": 1,
+              "poolName": "synthetic-g7-dedbf9a1bb52-a",
+              "metrics": {
+                "requests": 39,
+                "successRequests": 34,
+                "errorRequests": 5,
+                "errorRate": 0.1282051282051282,
+                "inputTokens": 85416,
+                "uncachedInputTokens": 6936,
+                "outputTokens": 952,
+                "cacheReadInputTokens": 4080,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.01767999999999999,
+                "originalCostUsd": 0.01767999999999999,
+                "pricedRequests": 34,
+                "unpricedRequests": 5,
+                "averageDurationMs": 131.0
+              },
+              "rawCostUsd": 0.01767999999999999,
+              "shapedCostUsd": 0.01767999999999999,
+              "upliftedCostUsd": 0.01767999999999999,
+              "reportedCostUsd": 0.01767999999999999,
+              "billableCostUsd": 0.01767999999999999,
+              "profitUsd": 0.0,
+              "costFloorDeltaUsd": 0.0,
+              "costFloorAppliedRequests": 0,
+              "accountCostUsd": 0.01767999999999999,
+              "attemptRequests": 40,
+              "attemptErrorRequests": 6,
+              "attemptErrorRate": 0.15,
+              "attemptAverageDurationMs": 124.25
+            },
+            {
+              "poolId": 2,
+              "poolName": "synthetic-g7-dedbf9a1bb52-b",
+              "metrics": {
+                "requests": 5,
+                "successRequests": 4,
+                "errorRequests": 1,
+                "errorRate": 0.2,
+                "inputTokens": 19302,
+                "uncachedInputTokens": 816,
+                "outputTokens": 112,
+                "cacheReadInputTokens": 480,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.00208,
+                "originalCostUsd": 0.00208,
+                "pricedRequests": 4,
+                "unpricedRequests": 1,
+                "averageDurationMs": 151.8
+              },
+              "rawCostUsd": 0.00208,
+              "shapedCostUsd": 0.00208,
+              "upliftedCostUsd": 0.00208,
+              "reportedCostUsd": 0.00208,
+              "billableCostUsd": 0.00208,
+              "profitUsd": 0.0,
+              "costFloorDeltaUsd": 0.0,
+              "costFloorAppliedRequests": 0,
+              "accountCostUsd": 0.00208,
+              "attemptRequests": 10,
+              "attemptErrorRequests": 6,
+              "attemptErrorRate": 0.6,
+              "attemptAverageDurationMs": 89.8
+            }
+          ]
+        },
+        "series": [
+          {
+            "bucketStart": "2026-12-04T01:00:00+00:00",
+            "label": "12-04 01:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T02:00:00+00:00",
+            "label": "12-04 02:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T03:00:00+00:00",
+            "label": "12-04 03:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T04:00:00+00:00",
+            "label": "12-04 04:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T05:00:00+00:00",
+            "label": "12-04 05:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T06:00:00+00:00",
+            "label": "12-04 06:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T07:00:00+00:00",
+            "label": "12-04 07:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T08:00:00+00:00",
+            "label": "12-04 08:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T09:00:00+00:00",
+            "label": "12-04 09:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T10:00:00+00:00",
+            "label": "12-04 10:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T11:00:00+00:00",
+            "label": "12-04 11:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T12:00:00+00:00",
+            "label": "12-04 12:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T13:00:00+00:00",
+            "label": "12-04 13:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T14:00:00+00:00",
+            "label": "12-04 14:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T15:00:00+00:00",
+            "label": "12-04 15:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T16:00:00+00:00",
+            "label": "12-04 16:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T17:00:00+00:00",
+            "label": "12-04 17:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T18:00:00+00:00",
+            "label": "12-04 18:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T19:00:00+00:00",
+            "label": "12-04 19:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T20:00:00+00:00",
+            "label": "12-04 20:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T21:00:00+00:00",
+            "label": "12-04 21:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T22:00:00+00:00",
+            "label": "12-04 22:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-04T23:00:00+00:00",
+            "label": "12-04 23:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-05T00:00:00+00:00",
+            "label": "12-05 00:00",
+            "metrics": {
+              "requests": 0,
+              "successRequests": 0,
+              "errorRequests": 0,
+              "averageDurationMs": 0.0,
+              "inputTokens": 0,
+              "uncachedInputTokens": 0,
+              "outputTokens": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0,
+              "originalCostUsd": 0.0,
+              "rawCostUsd": 0.0,
+              "billableCostUsd": 0.0,
+              "profitUsd": 0.0
+            }
+          },
+          {
+            "bucketStart": "2026-12-05T01:00:00+00:00",
+            "label": "12-05 01:00",
+            "metrics": {
+              "requests": 44,
+              "successRequests": 38,
+              "errorRequests": 6,
+              "averageDurationMs": 133.36363636363637,
+              "inputTokens": 104718,
+              "uncachedInputTokens": 7752,
+              "outputTokens": 1064,
+              "cacheReadInputTokens": 4560,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.01975999999999999,
+              "originalCostUsd": 0.01975999999999999,
+              "rawCostUsd": 0.01975999999999999,
+              "billableCostUsd": 0.01975999999999999,
+              "profitUsd": 0.0
+            }
+          }
+        ],
+        "topModels": [
+          {
+            "key": "gemini-g7-synthetic",
+            "label": "gemini-g7-synthetic",
+            "requests": 44,
+            "errorRequests": 6,
+            "estimatedCostUsd": 0.01975999999999999,
+            "successRequests": 38,
+            "cacheReadInputTokens": 4560,
+            "cacheCreationInputTokens": 0,
+            "uncachedInputTokens": 7752,
+            "originalCostUsd": 0.01975999999999999,
+            "accountCostUsd": 0.01975999999999999,
+            "averageDurationMs": 133.36363636363637
+          }
+        ],
+        "topAccounts": [
+          {
+            "key": "1",
+            "label": "synthetic-g7-dedbf9a1bb52-a",
+            "requests": 39,
+            "errorRequests": 5,
+            "estimatedCostUsd": 0.01767999999999999,
+            "successRequests": 34,
+            "cacheReadInputTokens": 4080,
+            "cacheCreationInputTokens": 0,
+            "uncachedInputTokens": 6936,
+            "originalCostUsd": 0.01767999999999999,
+            "accountCostUsd": 0.01767999999999999,
+            "averageDurationMs": 131.0
+          },
+          {
+            "key": "2",
+            "label": "synthetic-g7-dedbf9a1bb52-b",
+            "requests": 5,
+            "errorRequests": 1,
+            "estimatedCostUsd": 0.00208,
+            "successRequests": 4,
+            "cacheReadInputTokens": 480,
+            "cacheCreationInputTokens": 0,
+            "uncachedInputTokens": 816,
+            "originalCostUsd": 0.00208,
+            "accountCostUsd": 0.00208,
+            "averageDurationMs": 151.8
+          }
+        ],
+        "topKeys": [
+          {
+            "key": "788f246ce8153ab4c0d9d43ee6750ee05cc0b2ea9431d7aedeab641ba242147b",
+            "label": "788f246ce8153ab4c0d9d43ee6750ee05cc0b2ea9431d7aedeab641ba242147b",
+            "requests": 44,
+            "errorRequests": 6,
+            "estimatedCostUsd": 0.01975999999999999,
+            "successRequests": 38,
+            "cacheReadInputTokens": 4560,
+            "cacheCreationInputTokens": 0,
+            "uncachedInputTokens": 7752,
+            "originalCostUsd": 0.01975999999999999,
+            "accountCostUsd": 0.01975999999999999,
+            "averageDurationMs": 133.36363636363637
+          }
+        ],
+        "topPaths": [
+          {
+            "key": "/cc/v1/models/{model}:streamGenerateContent",
+            "label": "/cc/v1/models/{model}:streamGenerateContent",
+            "requests": 16,
+            "errorRequests": 3,
+            "estimatedCostUsd": 0.006759999999999999,
+            "successRequests": 13,
+            "cacheReadInputTokens": 1560,
+            "cacheCreationInputTokens": 0,
+            "uncachedInputTokens": 2652,
+            "originalCostUsd": 0.006759999999999999,
+            "accountCostUsd": 0.006759999999999999,
+            "averageDurationMs": 162.625
+          },
+          {
+            "key": "/cc/v1beta/models/{model}:streamGenerateContent",
+            "label": "/cc/v1beta/models/{model}:streamGenerateContent",
+            "requests": 16,
+            "errorRequests": 3,
+            "estimatedCostUsd": 0.006759999999999999,
+            "successRequests": 13,
+            "cacheReadInputTokens": 1560,
+            "cacheCreationInputTokens": 0,
+            "uncachedInputTokens": 2652,
+            "originalCostUsd": 0.006759999999999999,
+            "accountCostUsd": 0.006759999999999999,
+            "averageDurationMs": 149.4375
+          },
+          {
+            "key": "/cc/v1/models/{model}:generateContent",
+            "label": "/cc/v1/models/{model}:generateContent",
+            "requests": 6,
+            "errorRequests": 0,
+            "estimatedCostUsd": 0.0031199999999999995,
+            "successRequests": 6,
+            "cacheReadInputTokens": 720,
+            "cacheCreationInputTokens": 0,
+            "uncachedInputTokens": 1224,
+            "originalCostUsd": 0.0031199999999999995,
+            "accountCostUsd": 0.0031199999999999995,
+            "averageDurationMs": 80.83333333333333
+          },
+          {
+            "key": "/cc/v1beta/models/{model}:generateContent",
+            "label": "/cc/v1beta/models/{model}:generateContent",
+            "requests": 6,
+            "errorRequests": 0,
+            "estimatedCostUsd": 0.0031199999999999995,
+            "successRequests": 6,
+            "cacheReadInputTokens": 720,
+            "cacheCreationInputTokens": 0,
+            "uncachedInputTokens": 1224,
+            "originalCostUsd": 0.0031199999999999995,
+            "accountCostUsd": 0.0031199999999999995,
+            "averageDurationMs": 65.0
+          }
+        ],
+        "topErrors": [
+          {
+            "key": "stream_error",
+            "label": "external upstream emitted an error event",
+            "requests": 6,
+            "errorRequests": 6,
+            "estimatedCostUsd": 0.0,
+            "successRequests": 0,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "uncachedInputTokens": 0,
+            "originalCostUsd": 0.0,
+            "accountCostUsd": 0.0,
+            "averageDurationMs": 131.33333333333334
+          }
+        ],
+        "routes": [
+          {
+            "route": "/cc",
+            "endpoints": [
+              "/cc/v1/models/{model}:generateContent",
+              "/cc/v1/models/{model}:streamGenerateContent",
+              "/cc/v1beta/models/{model}:generateContent",
+              "/cc/v1beta/models/{model}:streamGenerateContent"
+            ],
+            "metrics": {
+              "requests": 44,
+              "successRequests": 38,
+              "errorRequests": 6,
+              "errorRate": 0.13636363636363635,
+              "inputTokens": 104718,
+              "uncachedInputTokens": 7752,
+              "outputTokens": 1064,
+              "cacheReadInputTokens": 4560,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.019759999999999996,
+              "originalCostUsd": 0.019759999999999996,
+              "pricedRequests": 38,
+              "unpricedRequests": 6,
+              "averageDurationMs": 133.36363636363637
+            },
+            "rawCostUsd": 0.019759999999999996,
+            "shapedCostUsd": 0.019759999999999996,
+            "upliftedCostUsd": 0.019759999999999996,
+            "reportedCostUsd": 0.019759999999999996,
+            "billableCostUsd": 0.019759999999999996,
+            "profitUsd": 0.0,
+            "costFloorDeltaUsd": 0.0,
+            "costFloorAppliedRequests": 0,
+            "accountCostUsd": 0.019759999999999996
+          }
+        ],
+        "accountCostUsd": 0.01975999999999999,
+        "rawTokens": 13376
+      }
+    }
+  ],
+  "cleanupAllPass": true,
+  "allRequestedCasesPass": false
+}

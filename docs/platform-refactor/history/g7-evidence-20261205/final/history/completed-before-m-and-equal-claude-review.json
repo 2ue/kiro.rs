@@ -1,0 +1,2218 @@
+{
+  "status": "5804_COMPLETED_EVIDENCE_READY_INCOMPLETE_ACCEPTANCE",
+  "candidateSha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87",
+  "rustTests": {
+    "default": {
+      "path": "full-default.log",
+      "passed": 1686,
+      "failed": 0,
+      "ignored": 13,
+      "filtered": 0,
+      "seconds": 1022.26
+    },
+    "noDefault": {
+      "path": "full-no-default.log",
+      "passed": 1686,
+      "failed": 0,
+      "ignored": 13,
+      "filtered": 0,
+      "seconds": 1270.37
+    },
+    "runtime": {
+      "path": "runtime-targeted.log",
+      "passed": 6,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 1693,
+      "seconds": 0.04
+    },
+    "timingAfterFixtureExact": {
+      "path": "timing-after-fixture-exact.log",
+      "passed": 1,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 1698,
+      "seconds": 38.24
+    },
+    "timingAfterFixtureFull": {
+      "path": "timing-after-fixture-full.log",
+      "passed": 8,
+      "failed": 0,
+      "ignored": 0,
+      "filtered": 1691,
+      "seconds": 73.94
+    }
+  },
+  "sourceBoundary": {
+    "files": 335,
+    "currentDrift": 0,
+    "changedAfterDualFull": [
+      "src/dispatch/tests/health.rs"
+    ],
+    "fullAtIdenticalFinalFixtureSourceClaimed": false,
+    "productionCandidateUnchanged": true
+  },
+  "b2": [
+    {
+      "run": "runtime/mixed-runtime_fix_20261205_h-results",
+      "phases": 6,
+      "measurementRequests": 120,
+      "verdict": "PASS"
+    },
+    {
+      "run": "runtime/full-runtime_fix_20261205_i-results",
+      "phases": 6,
+      "measurementRequests": 120,
+      "verdict": "PASS"
+    }
+  ],
+  "hLifecycle": {
+    "mode": "mixed",
+    "startedAt": "2026-12-05T08:00:01.752103+00:00",
+    "seconds": 47.149807167,
+    "exitCode": 0,
+    "candidate": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime-fix-candidate/claude-pool",
+    "sha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87",
+    "cleanup": {
+      "noListener19381": true,
+      "noListener39181": true,
+      "databaseAbsent": true,
+      "redis13Empty": true,
+      "instanceAbsent": true,
+      "candidateUnchanged": true
+    },
+    "cleanupAllPass": true,
+    "output": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/mixed-runtime_fix_20261205_h-results"
+  },
+  "fullI": {
+    "cases": [
+      {
+        "case": "normal",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 46.09375,
+            "fd": 38,
+            "fdByKind": {
+              "total": 38,
+              "downstream": 1,
+              "upstream": 0,
+              "db": 11,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 51.46875,
+            "fd": 55
+          },
+          "end": {
+            "rssMb": 35.125,
+            "fd": 48,
+            "fdByKind": {
+              "total": 48,
+              "downstream": 1,
+              "upstream": 6,
+              "db": 15,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "sudden_burst",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 34.609375,
+            "fd": 48,
+            "fdByKind": {
+              "total": 48,
+              "downstream": 1,
+              "upstream": 6,
+              "db": 15,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 76.9375,
+            "fd": 146
+          },
+          "end": {
+            "rssMb": 58.234375,
+            "fd": 85,
+            "fdByKind": {
+              "total": 85,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 18,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "sustained_overload",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 54.71875,
+            "fd": 85,
+            "fdByKind": {
+              "total": 85,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 18,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 78.703125,
+            "fd": 146
+          },
+          "end": {
+            "rssMb": 46.859375,
+            "fd": 84,
+            "fdByKind": {
+              "total": 84,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "burst_with_errors_recovering",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 43.875,
+            "fd": 84,
+            "fdByKind": {
+              "total": 84,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 96.546875,
+            "fd": 125
+          },
+          "end": {
+            "rssMb": 65.1875,
+            "fd": 84,
+            "fdByKind": {
+              "total": 84,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "burst_with_short_outage",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 61.40625,
+            "fd": 84,
+            "fdByKind": {
+              "total": 84,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 73.375,
+            "fd": 115
+          },
+          "end": {
+            "rssMb": 53.109375,
+            "fd": 84,
+            "fdByKind": {
+              "total": 84,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "burst_with_long_outage",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 52.5,
+            "fd": 84,
+            "fdByKind": {
+              "total": 84,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 70.5625,
+            "fd": 116
+          },
+          "end": {
+            "rssMb": 51.6875,
+            "fd": 74,
+            "fdByKind": {
+              "total": 74,
+              "downstream": 1,
+              "upstream": 30,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "single_account_failing",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 50.6875,
+            "fd": 74,
+            "fdByKind": {
+              "total": 74,
+              "downstream": 1,
+              "upstream": 30,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 70.34375,
+            "fd": 87
+          },
+          "end": {
+            "rssMb": 58.625,
+            "fd": 74,
+            "fdByKind": {
+              "total": 74,
+              "downstream": 1,
+              "upstream": 30,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "connection_resets",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 58.796875,
+            "fd": 74,
+            "fdByKind": {
+              "total": 74,
+              "downstream": 1,
+              "upstream": 30,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 73.328125,
+            "fd": 82
+          },
+          "end": {
+            "rssMb": 37.59375,
+            "fd": 58,
+            "fdByKind": {
+              "total": 58,
+              "downstream": 1,
+              "upstream": 14,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "long_stream_burst",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 34.546875,
+            "fd": 58,
+            "fdByKind": {
+              "total": 58,
+              "downstream": 1,
+              "upstream": 14,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 65.28125,
+            "fd": 105
+          },
+          "end": {
+            "rssMb": 36.78125,
+            "fd": 74,
+            "fdByKind": {
+              "total": 74,
+              "downstream": 1,
+              "upstream": 30,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "mid_stream_resets",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 36.75,
+            "fd": 74,
+            "fdByKind": {
+              "total": 74,
+              "downstream": 1,
+              "upstream": 30,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 64.90625,
+            "fd": 89
+          },
+          "end": {
+            "rssMb": 41.765625,
+            "fd": 58,
+            "fdByKind": {
+              "total": 58,
+              "downstream": 1,
+              "upstream": 14,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "client_timeouts",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 41.703125,
+            "fd": 58,
+            "fdByKind": {
+              "total": 58,
+              "downstream": 1,
+              "upstream": 14,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 65.59375,
+            "fd": 70
+          },
+          "end": {
+            "rssMb": 39.484375,
+            "fd": 50,
+            "fdByKind": {
+              "total": 50,
+              "downstream": 1,
+              "upstream": 6,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "burst_errors_then_recover",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 34.703125,
+            "fd": 50,
+            "fdByKind": {
+              "total": 50,
+              "downstream": 1,
+              "upstream": 6,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 91.546875,
+            "fd": 146
+          },
+          "end": {
+            "rssMb": 55.046875,
+            "fd": 84,
+            "fdByKind": {
+              "total": 84,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "burst_errors_never_recover",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 54.40625,
+            "fd": 84,
+            "fdByKind": {
+              "total": 84,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 84.96875,
+            "fd": 145
+          },
+          "end": {
+            "rssMb": 48.078125,
+            "fd": 84,
+            "fdByKind": {
+              "total": 84,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "sudden_burst_sustained",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 47.328125,
+            "fd": 84,
+            "fdByKind": {
+              "total": 84,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 103.203125,
+            "fd": 165
+          },
+          "end": {
+            "rssMb": 70.953125,
+            "fd": 84,
+            "fdByKind": {
+              "total": 84,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "heterogeneous_accounts",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 70.96875,
+            "fd": 84,
+            "fdByKind": {
+              "total": 84,
+              "downstream": 1,
+              "upstream": 40,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 88.6875,
+            "fd": 109
+          },
+          "end": {
+            "rssMb": 40.203125,
+            "fd": 68,
+            "fdByKind": {
+              "total": 68,
+              "downstream": 1,
+              "upstream": 24,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "accounts_suspended_then_restored",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 40.203125,
+            "fd": 68,
+            "fdByKind": {
+              "total": 68,
+              "downstream": 1,
+              "upstream": 24,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 88.296875,
+            "fd": 86
+          },
+          "end": {
+            "rssMb": 63.46875,
+            "fd": 64,
+            "fdByKind": {
+              "total": 64,
+              "downstream": 1,
+              "upstream": 20,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "long_streams_hold_slots",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 63.46875,
+            "fd": 64,
+            "fdByKind": {
+              "total": 64,
+              "downstream": 1,
+              "upstream": 20,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 96.1875,
+            "fd": 135
+          },
+          "end": {
+            "rssMb": 43.546875,
+            "fd": 44,
+            "fdByKind": {
+              "total": 44,
+              "downstream": 1,
+              "upstream": 0,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "long_stream_sessions",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 43.546875,
+            "fd": 44,
+            "fdByKind": {
+              "total": 44,
+              "downstream": 1,
+              "upstream": 0,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 64.140625,
+            "fd": 85
+          },
+          "end": {
+            "rssMb": 33.8125,
+            "fd": 61,
+            "fdByKind": {
+              "total": 61,
+              "downstream": 1,
+              "upstream": 20,
+              "db": 14,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "mixed_chaos_soak",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 32.84375,
+            "fd": 61,
+            "fdByKind": {
+              "total": 61,
+              "downstream": 1,
+              "upstream": 20,
+              "db": 14,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 80.390625,
+            "fd": 126
+          },
+          "end": {
+            "rssMb": 36.890625,
+            "fd": 44,
+            "fdByKind": {
+              "total": 44,
+              "downstream": 1,
+              "upstream": 0,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "everything_at_once",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 34.3125,
+            "fd": 44,
+            "fdByKind": {
+              "total": 44,
+              "downstream": 1,
+              "upstream": 0,
+              "db": 17,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 66.265625,
+            "fd": 125
+          },
+          "end": {
+            "rssMb": 36.28125,
+            "fd": 46,
+            "fdByKind": {
+              "total": 46,
+              "downstream": 1,
+              "upstream": 6,
+              "db": 13,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "mixed_platform_isolation",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 38.5625,
+            "fd": 46,
+            "fdByKind": {
+              "total": 46,
+              "downstream": 1,
+              "upstream": 6,
+              "db": 13,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 58,
+            "fd": 46
+          },
+          "end": {
+            "rssMb": 58,
+            "fd": 44,
+            "fdByKind": {
+              "total": 44,
+              "downstream": 4,
+              "upstream": 1,
+              "db": 13,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": null
+      },
+      {
+        "case": "steady_ok",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 39.890625,
+            "fd": 41,
+            "fdByKind": {
+              "total": 41,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 15,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 58.5,
+            "fd": 80
+          },
+          "end": {
+            "rssMb": 38.96875,
+            "fd": 80,
+            "fdByKind": {
+              "total": 80,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 54,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 90794.299625,
+          "deadlineAtMs": 180794.29962499999,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 105370.205584,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "spike_sub2api",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 43.046875,
+            "fd": 57,
+            "fdByKind": {
+              "total": 57,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 31,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 128.46875,
+            "fd": 382
+          },
+          "end": {
+            "rssMb": 42.09375,
+            "fd": 380,
+            "fdByKind": {
+              "total": 380,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 354,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 206189.170542,
+          "deadlineAtMs": 296189.170542,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 220428.986625,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "storm_5xx",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 55.859375,
+            "fd": 78,
+            "fdByKind": {
+              "total": 78,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 52,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 69.265625,
+            "fd": 99
+          },
+          "end": {
+            "rssMb": 41.96875,
+            "fd": 99,
+            "fdByKind": {
+              "total": 99,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 73,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 121035.153416,
+          "deadlineAtMs": 211035.15341600002,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 133204.766166,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "storm_429",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 43.796875,
+            "fd": 66,
+            "fdByKind": {
+              "total": 66,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 40,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 81.21875,
+            "fd": 184
+          },
+          "end": {
+            "rssMb": 46.421875,
+            "fd": 184,
+            "fdByKind": {
+              "total": 184,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 158,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 121679.113042,
+          "deadlineAtMs": 211679.11304199998,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 133186.002667,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "queue_overflow",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 47.234375,
+            "fd": 79,
+            "fdByKind": {
+              "total": 79,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 53,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 143.234375,
+            "fd": 383
+          },
+          "end": {
+            "rssMb": 56.53125,
+            "fd": 383,
+            "fdByKind": {
+              "total": 383,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 357,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 120706.696625,
+          "deadlineAtMs": 210706.69662499998,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 133885.619167,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "sustained_sub2api",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 56.390625,
+            "fd": 81,
+            "fdByKind": {
+              "total": 81,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 55,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 136.953125,
+            "fd": 383
+          },
+          "end": {
+            "rssMb": 60,
+            "fd": 383,
+            "fdByKind": {
+              "total": 383,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 357,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 330954.85875,
+          "deadlineAtMs": 420954.85875,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 343759.579708,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "long_spike",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 54.078125,
+            "fd": 81,
+            "fdByKind": {
+              "total": 81,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 55,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 74.59375,
+            "fd": 190
+          },
+          "end": {
+            "rssMb": 43.765625,
+            "fd": 190,
+            "fdByKind": {
+              "total": 190,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 164,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 251187.290542,
+          "deadlineAtMs": 341187.290542,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 301139.057042,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "square_sub2api",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 41.859375,
+            "fd": 81,
+            "fdByKind": {
+              "total": 81,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 55,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 127.328125,
+            "fd": 384
+          },
+          "end": {
+            "rssMb": 56.046875,
+            "fd": 382,
+            "fdByKind": {
+              "total": 382,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 356,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 221803.476209,
+          "deadlineAtMs": 311803.476209,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 234725.762875,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "storm_reset",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 62.8125,
+            "fd": 80,
+            "fdByKind": {
+              "total": 80,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 54,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 76.15625,
+            "fd": 99
+          },
+          "end": {
+            "rssMb": 40.3125,
+            "fd": 91,
+            "fdByKind": {
+              "total": 91,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 65,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 120857.096459,
+          "deadlineAtMs": 210857.096459,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 134153.360292,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "storm_midstream",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 43.625,
+            "fd": 64,
+            "fdByKind": {
+              "total": 64,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 38,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 61.15625,
+            "fd": 85
+          },
+          "end": {
+            "rssMb": 45.96875,
+            "fd": 79,
+            "fdByKind": {
+              "total": 79,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 53,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 120709.42675,
+          "deadlineAtMs": 210709.42674999998,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 130816.368792,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "spike_with_errors",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 40.296875,
+            "fd": 58,
+            "fdByKind": {
+              "total": 58,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 32,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 125.984375,
+            "fd": 382
+          },
+          "end": {
+            "rssMb": 53.953125,
+            "fd": 382,
+            "fdByKind": {
+              "total": 382,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 356,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 160190.452667,
+          "deadlineAtMs": 250190.452667,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 169550.932042,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "slow_wave",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 64.9375,
+            "fd": 80,
+            "fdByKind": {
+              "total": 80,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 54,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 88.453125,
+            "fd": 255
+          },
+          "end": {
+            "rssMb": 56.859375,
+            "fd": 252,
+            "fdByKind": {
+              "total": 252,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 226,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 180146.452375,
+          "deadlineAtMs": 270146.452375,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 189702.304459,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "slow_accounts_spike",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 50,
+            "fd": 77,
+            "fdByKind": {
+              "total": 77,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 51,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 129.53125,
+            "fd": 380
+          },
+          "end": {
+            "rssMb": 67.546875,
+            "fd": 379,
+            "fdByKind": {
+              "total": 379,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 353,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 130191.493625,
+          "deadlineAtMs": 220191.493625,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 140432.732792,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "spike_impatient",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 60.96875,
+            "fd": 77,
+            "fdByKind": {
+              "total": 77,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 51,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 98.828125,
+            "fd": 320
+          },
+          "end": {
+            "rssMb": 60.84375,
+            "fd": 178,
+            "fdByKind": {
+              "total": 178,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 152,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 120134.951292,
+          "deadlineAtMs": 210134.951292,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 128145.85425,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "long_overload",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 41.140625,
+            "fd": 75,
+            "fdByKind": {
+              "total": 75,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 49,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 134.578125,
+            "fd": 383
+          },
+          "end": {
+            "rssMb": 57.28125,
+            "fd": 382,
+            "fdByKind": {
+              "total": 382,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 356,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 330120.173958,
+          "deadlineAtMs": 420120.173958,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 340212.675583,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "pool_hang",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 57.40625,
+            "fd": 80,
+            "fdByKind": {
+              "total": 80,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 54,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 75,
+            "fd": 97
+          },
+          "end": {
+            "rssMb": 53.296875,
+            "fd": 72,
+            "fdByKind": {
+              "total": 72,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 46,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 260230.915209,
+          "deadlineAtMs": 460230.915209,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 270033.450584,
+          "completedWithinDeadline": true
+        }
+      },
+      {
+        "case": "pool_trickle",
+        "verdict": "PASS",
+        "resources": {
+          "start": {
+            "rssMb": 42.921875,
+            "fd": 52,
+            "fdByKind": {
+              "total": 52,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 26,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          },
+          "peak": {
+            "rssMb": 66.5625,
+            "fd": 128
+          },
+          "end": {
+            "rssMb": 42.125,
+            "fd": 90,
+            "fdByKind": {
+              "total": 90,
+              "downstream": 0,
+              "upstream": 0,
+              "db": 64,
+              "other": 26
+            },
+            "alive": true,
+            "sampled": true
+          }
+        },
+        "drainEvidence": {
+          "startedAtMs": 180148.762042,
+          "deadlineAtMs": 300148.76204199996,
+          "requiredSamples": 5,
+          "consecutiveEmpty": 5,
+          "completedAtMs": 187342.71,
+          "completedWithinDeadline": true
+        }
+      }
+    ],
+    "counts": {
+      "PASS": 38,
+      "FAIL": 0
+    },
+    "lifecycle": {
+      "mode": "full",
+      "startedAt": "2026-12-05T08:04:43.502071+00:00",
+      "seconds": 7412.249678333,
+      "exitCode": 0,
+      "candidate": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime-fix-candidate/claude-pool",
+      "sha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87",
+      "cleanup": {
+        "noListener19381": true,
+        "noListener39181": true,
+        "databaseAbsent": true,
+        "redis13Empty": true,
+        "instanceAbsent": true,
+        "candidateUnchanged": true
+      },
+      "cleanupAllPass": true,
+      "output": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/full-runtime_fix_20261205_i-results"
+    }
+  },
+  "usageObserverI": {
+    "samples": 718,
+    "validSamples": 717,
+    "first": {
+      "at": "2026-12-05T08:08:16.017306+00:00",
+      "ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 3,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 0,
+          "dispatchedTotal": 5452,
+          "dispatchRatePerSec": 6.6,
+          "secsSinceLastDispatch": 0.005113458,
+          "progressing": true
+        },
+        "runtimeLagMs": 10,
+        "lastRedisRuntimeEventAtMs": 1796457891847,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 4964,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 4028,
+        "writerAccepted": 4964,
+        "writerFinished": 4832,
+        "backpressuredPersistRecords": 0,
+        "droppedPersistRecords": 0,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0
+      }
+    },
+    "lastValid": {
+      "at": "2026-12-05T10:08:05.227182+00:00",
+      "ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 18,
+          "dispatchedTotal": 96247,
+          "dispatchRatePerSec": 0.0,
+          "secsSinceLastDispatch": 15.887251833,
+          "progressing": true
+        },
+        "runtimeLagMs": 30,
+        "lastRedisRuntimeEventAtMs": 1796465087459,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 5000,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 4096,
+        "writerAccepted": 118001,
+        "writerFinished": 118001,
+        "backpressuredPersistRecords": 273274,
+        "droppedPersistRecords": 273338,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0
+      }
+    },
+    "errors": [
+      {
+        "at": "2026-12-05T10:08:15.268948+00:00",
+        "ready": {
+          "errorType": "URLError"
+        },
+        "writer": {
+          "errorType": "URLError"
+        }
+      }
+    ],
+    "maxBacklog": 4160,
+    "queueFullSamples": 48,
+    "runtimeLagMsMax": 135
+  },
+  "usageZeroDropPassed": false,
+  "defaultsL": {
+    "cases": [
+      "normal",
+      "sudden_burst",
+      "sustained_overload",
+      "burst_with_errors_recovering",
+      "heterogeneous_accounts",
+      "long_streams_hold_slots",
+      "mid_stream_resets",
+      "sudden_burst_sustained"
+    ],
+    "counts": {
+      "PASS": 8,
+      "FAIL": 0
+    },
+    "lifecycle": {
+      "mode": "defaults",
+      "startedAt": "2026-12-05T10:46:03.095603+00:00",
+      "seconds": 797.799034458,
+      "exitCode": 0,
+      "candidate": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime-fix-candidate/claude-pool",
+      "sha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87",
+      "cleanup": {
+        "noListener19381": true,
+        "noListener39181": true,
+        "databaseAbsent": true,
+        "redis13Empty": true,
+        "instanceAbsent": true,
+        "candidateUnchanged": true
+      },
+      "cleanupAllPass": true,
+      "output": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/defaults-runtime_fix_20261205_l-results"
+    }
+  },
+  "sdkJ": {
+    "counts": {
+      "python": {
+        "PASS": 16
+      },
+      "js": {
+        "PASS": 16
+      },
+      "cli": {
+        "PASS": 10,
+        "FAIL": 2
+      }
+    },
+    "total": {
+      "PASS": 42,
+      "FAIL": 2
+    },
+    "cliFailures": [
+      {
+        "version": "v1beta",
+        "scenario": "posterror",
+        "wire503": true,
+        "exit": 0,
+        "verdict": "FAIL"
+      },
+      {
+        "version": "v1",
+        "scenario": "posterror",
+        "wire503": true,
+        "exit": 0,
+        "verdict": "FAIL"
+      }
+    ],
+    "cleanup": 11
+  },
+  "claudeK": {
+    "casesPASS": 6,
+    "cleanup": 6,
+    "comparisonEqual": false,
+    "originalFalseRetained": true
+  },
+  "pending": [
+    "quick m completion and cleanup",
+    "equal-length owned-parent Claude current rerun and unchanged comparator"
+  ],
+  "unmet": [
+    "Gemini CLI0.36 two silent posterror failures",
+    "Full i aggregate persisted usage drops273338; not zero-loss",
+    "Real upstream/real recorded fixture acceptance not supplied by local synthetic tests",
+    "Release/publish final gates not fulfilled"
+  ],
+  "auditChecks": 3629,
+  "gateSources": [
+    {
+      "path": "full-default.log",
+      "bytes": 212598,
+      "sha256": "85d93c56b68665314c494b733658e657a6a4fe0a0465b34c7d23d77e0c819110"
+    },
+    {
+      "path": "full-no-default.log",
+      "bytes": 212698,
+      "sha256": "f3edfd37b806d670eaf54e9921af0755c0368b6fc2581a1853d4c916b0289134"
+    },
+    {
+      "path": "runtime-targeted.log",
+      "bytes": 18436,
+      "sha256": "05ab7f54dbe939576cf8445cd4fd6ce2fdd40888d03936254e0fc239ba814e73"
+    },
+    {
+      "path": "timing-after-fixture-exact.log",
+      "bytes": 17910,
+      "sha256": "9bc5ed1d297d4bcffdf781090f383ee0eeb4a50ebcd6c8cd4504b4533c03759e"
+    },
+    {
+      "path": "timing-after-fixture-full.log",
+      "bytes": 19080,
+      "sha256": "0b772e0fb219edb8f43c2d61e3bada232160fb968f24ac438e6dbaf72f847c59"
+    },
+    {
+      "path": "source-hashes.json",
+      "bytes": 34932,
+      "sha256": "ac55ea164f917a765fe9a22e6a636e8b721154394f0116210552e6855f5834e8"
+    },
+    {
+      "path": "final-source-hashes.json",
+      "bytes": 35903,
+      "sha256": "b66ec0383435871e87640868a7061041705f442b9007db015665301a22e63bcd"
+    },
+    {
+      "path": "clippy-after-fixture.log",
+      "bytes": 359,
+      "sha256": "5e9d12e4de15b237494bebd1faa72342ea2b794f53809e4998a562f3f60d7bb0"
+    },
+    {
+      "path": "fmt-after-fixture.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "diff.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "path": "build.log",
+      "bytes": 44123,
+      "sha256": "1b8d91b279cf34c3293cadb7aee88ddc4bc38932e20fa83ed71506cf1cb0bb60"
+    },
+    {
+      "path": "check-no-default.log",
+      "bytes": 44122,
+      "sha256": "c64b3d2e028b2af99fe1bec1310847e93cc373e37c5bf24b01f4f9668d575b1a"
+    },
+    {
+      "path": "module-deps.log",
+      "bytes": 39,
+      "sha256": "c57513c11c5bf0289a2ecb985e81c7c6e02583a7545e51544b6244fd09a0620e"
+    },
+    {
+      "path": "protocol-literals.log",
+      "bytes": 38,
+      "sha256": "e2c9a45b99454c76aee4dc303c11d7aa83b557c5dc1584884f77c6f18faa002b"
+    }
+  ],
+  "sources": [
+    {
+      "path": "runtime/mixed-runtime_fix_20261205_h-results/mixed_platform_isolation.json",
+      "bytes": 355931,
+      "sha256": "f5be8d98c4084384a7e970b71e51aabf5d326da939e0609889c159d0a40f5f8b"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/mixed_platform_isolation.json",
+      "bytes": 345567,
+      "sha256": "38e5e3d5b55369a8129f3b701805cce0d1f854e79b5a7797343908e0942f0122"
+    },
+    {
+      "path": "runtime/mixed-runtime_fix_20261205_h-results/lifecycle.json",
+      "bytes": 732,
+      "sha256": "5448348ac44aa3daec3c73422305a8493c95edfcf80310b97a92c75f426a421f"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/SUMMARY.md",
+      "bytes": 15670,
+      "sha256": "97aaf561cf8cb0407ea5c8ecf2a5a0fc6629515c76778feb595641c658bf4585"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/normal.json",
+      "bytes": 6951,
+      "sha256": "180e99b341fda755ceb28821612738e11c1981a47cf724359bff94b803cb5783"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/sudden_burst.json",
+      "bytes": 18237,
+      "sha256": "afa29dd6ba442edff114b9ab25833814a5ef4c65aa3b3fecae155f8709abf6ae"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/sustained_overload.json",
+      "bytes": 21292,
+      "sha256": "bcefae8cb14be36efce5cdb57c3b39449a494944e864710c3fdb9d6c5f36f0fe"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/burst_with_errors_recovering.json",
+      "bytes": 24789,
+      "sha256": "f54206462c346ad7e206fe12570e7c713e751756bc85d8083495ca257b274fdd"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/burst_with_short_outage.json",
+      "bytes": 21466,
+      "sha256": "e9947a2658007198d7ae8d06a58f05198f315f4ea146dfc9eeaf052c74cfc85c"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/burst_with_long_outage.json",
+      "bytes": 24597,
+      "sha256": "e7a63d1b5f2fdfbfe1f607a8116da48c45b1b1cd49aa55e0a8b8f8cfe010ddd5"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/single_account_failing.json",
+      "bytes": 13451,
+      "sha256": "3a960ae8af937440a9ce75f58c94bdece591367b2edecabf2640583a32e7d2eb"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/connection_resets.json",
+      "bytes": 12362,
+      "sha256": "f9f310466b0563b78087f2e3d1ec7c35ec4b21a4e1d8982de9d2fe1e7a3fff51"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/long_stream_burst.json",
+      "bytes": 15630,
+      "sha256": "0b10e7d08d796e5d1cfcda04bff0df069f706e1ea1a85d55869dfc5a9a150407"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/mid_stream_resets.json",
+      "bytes": 11605,
+      "sha256": "22226cd49dc15cf4f4b825456f340c5686a19f514fd3582083ef4004f6e95d0d"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/client_timeouts.json",
+      "bytes": 11117,
+      "sha256": "23df954b773058e2a42208447d15c6d44829894e68c31563dbaa302249798d81"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/burst_errors_then_recover.json",
+      "bytes": 42053,
+      "sha256": "f6e78602e97a24e6db21e2630977b0cf74c98430343ba6b2d1c4cd316998e758"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/burst_errors_never_recover.json",
+      "bytes": 73951,
+      "sha256": "a68653c42bec8c854924c2b8171e3f497ca6ac09f514970fd012f92decb6c9b2"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/sudden_burst_sustained.json",
+      "bytes": 55713,
+      "sha256": "67cf2fe81bafcf1f496b710d2094917a0c7a2ef353f133da83dbaeccdeb48417"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/heterogeneous_accounts.json",
+      "bytes": 72462,
+      "sha256": "12d548e0d8e1b16616277b27aecd218056606cc0ecb28c0a61bac62576348f6f"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/accounts_suspended_then_restored.json",
+      "bytes": 63015,
+      "sha256": "af5d95aa65c8ab07a523224653e3870e4f01083bd9e391e797f685a3c91ea7af"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/long_streams_hold_slots.json",
+      "bytes": 57837,
+      "sha256": "79ebe66443baa41582bbdb47e23c6a9d2078fd43a1c137fd170a3dfb6f23f28a"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/long_stream_sessions.json",
+      "bytes": 387616,
+      "sha256": "e4b2435e6fe0cae486910673e78fdaa05d3eb3323efc1c23821097a4c6a90b5b"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/mixed_chaos_soak.json",
+      "bytes": 202472,
+      "sha256": "531c9ad4b0f7ee5f96129503d0e69c45a8efff5eed659a64e0f0db3ee54db7ba"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/everything_at_once.json",
+      "bytes": 164180,
+      "sha256": "ed3b72af70336733209025296193cdc2546912c6855afa8f9e83125fde89f306"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/mixed_platform_isolation.json",
+      "bytes": 345567,
+      "sha256": "38e5e3d5b55369a8129f3b701805cce0d1f854e79b5a7797343908e0942f0122"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/steady_ok.json",
+      "bytes": 66349,
+      "sha256": "4248f038c6e021c9b149874881c86c5cace5ec7fc99b2fc59ceeb1688d3f33ca"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/spike_sub2api.json",
+      "bytes": 187010,
+      "sha256": "34c6f1569d582a9315529e7aed913038688570ec543eebadfb2febdf4f96e8e4"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/storm_5xx.json",
+      "bytes": 88455,
+      "sha256": "3ef253840414baa700b8f01f6278db05dcd3e496bd97500ebbdaede7367898e4"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/storm_429.json",
+      "bytes": 84359,
+      "sha256": "fa2cf7a7b365aba26cce51b11d437d477afc1fb68d1101d9ba20335a67805e57"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/queue_overflow.json",
+      "bytes": 87450,
+      "sha256": "82cdc324265c84f0f2d03fea302958475ffe7ef577bb15e65d1aa0a42c74bf76"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/sustained_sub2api.json",
+      "bytes": 214448,
+      "sha256": "f08ed3e00819dad15c671e527756a1c4c52baa5890b4d5d6a9b4931fcef632be"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/long_spike.json",
+      "bytes": 192161,
+      "sha256": "f7fe115c94006c713da56a56f0e6d8bed5a4a41cbaefe60f0b52e1f0e8b11d81"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/square_sub2api.json",
+      "bytes": 147391,
+      "sha256": "dfd6a3a5acdfedfc65b61c085f542ced0ba011ed3d8c56bf3fd285130496be08"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/storm_reset.json",
+      "bytes": 85479,
+      "sha256": "f8bc063a53d6e47d7aa61c3ba4cfee6fef73bd0169a3466b922e766a1c3da0b0"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/storm_midstream.json",
+      "bytes": 90170,
+      "sha256": "c554b30e9049ce72558647339fae826b18c95c53341e3b72d548da91530bd288"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/spike_with_errors.json",
+      "bytes": 169762,
+      "sha256": "8c791914d5c830b7f7f2adf45a2fc2f24310fdd1d1b4f163c6b325e680f0e187"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/slow_wave.json",
+      "bytes": 185613,
+      "sha256": "f9016bb27dae51675c51a02ef239099395e9ae82c9a0d8cd54e5ff376a06881d"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/slow_accounts_spike.json",
+      "bytes": 143171,
+      "sha256": "dfef57e021003355d3d3058580928fb8ea8044f810c588584608409c13dbaf16"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/spike_impatient.json",
+      "bytes": 131303,
+      "sha256": "e63d8f83ea85087c2ef33c3265e2757ad9c75cfbbbe75f23250f966f110a03cb"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/long_overload.json",
+      "bytes": 317532,
+      "sha256": "1428d55bc013335af0acb74c4c5adf098b1343bd3bff930a7d8cbb326d6fbe39"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/pool_hang.json",
+      "bytes": 260857,
+      "sha256": "9bbba5e7dac1b845f705cbf962439de1728af57463223455214c930280758e2a"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/pool_trickle.json",
+      "bytes": 184986,
+      "sha256": "a67a5c70d5812a2799c93ebed2c135a96beeb1dc8506a427ddb90eb446b5ba86"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/lifecycle.json",
+      "bytes": 732,
+      "sha256": "0fbb2ecf29d64943bf67de926ee17fe9fdb1b0063b7f9790c0274010452c72d9"
+    },
+    {
+      "path": "runtime/full-runtime_fix_20261205_i-results/usage-observations.jsonl",
+      "bytes": 759543,
+      "sha256": "2f71e35d8b373f0f753c0e9d751eea519ad6d3365e747624dbec9a4d3b386bc6"
+    },
+    {
+      "path": "runtime/defaults-runtime_fix_20261205_l-results/SUMMARY.md",
+      "bytes": 2713,
+      "sha256": "ae422999903cf6aa14685bae3829219f4c31eb42fc03f625247f9c9204fca4a7"
+    },
+    {
+      "path": "runtime/defaults-runtime_fix_20261205_l-results/normal.json",
+      "bytes": 6964,
+      "sha256": "ea89e42892d07b3430e0910f6bd19b4831c1c252d21bb651e7c286cd9adfb198"
+    },
+    {
+      "path": "runtime/defaults-runtime_fix_20261205_l-results/sudden_burst.json",
+      "bytes": 19169,
+      "sha256": "6d2ef2b28be4465a36782d7b3dd9156d0218f06ba0fba6276ec11e518cd9f0d3"
+    },
+    {
+      "path": "runtime/defaults-runtime_fix_20261205_l-results/sustained_overload.json",
+      "bytes": 21281,
+      "sha256": "1263efcd628cc25a09e66c3d7e5f2d182fb1c0ac7959309c9ced3e6a803b2c97"
+    },
+    {
+      "path": "runtime/defaults-runtime_fix_20261205_l-results/burst_with_errors_recovering.json",
+      "bytes": 25745,
+      "sha256": "ee318b7c9c266e040ee53f80962c5ab808b0702a64dea7d04aedd2d4d275d00f"
+    },
+    {
+      "path": "runtime/defaults-runtime_fix_20261205_l-results/heterogeneous_accounts.json",
+      "bytes": 52126,
+      "sha256": "17b1a258a4904a02adc2545229f09bc64c3728f868cb63030070bd011c0b28d3"
+    },
+    {
+      "path": "runtime/defaults-runtime_fix_20261205_l-results/long_streams_hold_slots.json",
+      "bytes": 42020,
+      "sha256": "80cfc4868a1501008e4148d1ab2855b144ae73d9cac992516e54cc0950851e83"
+    },
+    {
+      "path": "runtime/defaults-runtime_fix_20261205_l-results/mid_stream_resets.json",
+      "bytes": 13021,
+      "sha256": "7bf9f4f4815bad573cea99535668ac6ae1332614b4d6487ed02c4b276ca6e3d2"
+    },
+    {
+      "path": "runtime/defaults-runtime_fix_20261205_l-results/sudden_burst_sustained.json",
+      "bytes": 38816,
+      "sha256": "6a0ad8bc1f2586e9f550a6b00d4c60ea38f5060cd6850273f25bad2000a9e3af"
+    },
+    {
+      "path": "runtime/defaults-runtime_fix_20261205_l-results/lifecycle.json",
+      "bytes": 739,
+      "sha256": "7bb190df54370603716d0fe3a0ff19d30b11c1274ee6cd1bebfca6ca1d7684e4"
+    },
+    {
+      "path": "runtime/sdk-runtime-fix-20261205-j/results/python-results.json",
+      "bytes": 85019,
+      "sha256": "548f517aaf2a8a4672c5f981d16f87b4f28caab5d28b1834cc0623b05cb04efc"
+    },
+    {
+      "path": "runtime/sdk-runtime-fix-20261205-j/results/js-results.json",
+      "bytes": 87451,
+      "sha256": "53c03b0586c2c27d38d4863d185c8165dfde12d5633ef60479b67c9e4fd8e46e"
+    },
+    {
+      "path": "runtime/sdk-runtime-fix-20261205-j/results/cli-results.json",
+      "bytes": 672173,
+      "sha256": "503baa79beff2688d5e046b3297939b87991f2d979af6fa4a89561b35b03d9e0"
+    },
+    {
+      "path": "runtime/sdk-runtime-fix-20261205-j/lifecycle.json",
+      "bytes": 146953,
+      "sha256": "a57ea5a4431d6914f03927136747974f03debd4ee4fd2b38957261025ee9d586"
+    },
+    {
+      "path": "runtime/claude-runtime-fix-20261205-k/g7-claude-evidence-otc_e5tz/report.json",
+      "bytes": 105565,
+      "sha256": "a5c2290de8d762ebea57db679ac0470582bea2df26b5d0f5a3d3cdf5a66bb005"
+    },
+    {
+      "path": "runtime/claude-runtime-fix-comparison-20261205-k.json",
+      "bytes": 26347,
+      "sha256": "d243000853876ac2a8ac95328039a8ee0b59c913ce35ac16fbed77c9987f023b"
+    }
+  ],
+  "boundaries": [
+    "Only5804 runtime-fix candidate results; historical96d8 evidence is not substituted.",
+    "Dual full1686/0/13 passed before timing testsetup-only change; final exact1/timing8 and Clippy/fmt/static passed after. Production source and binary unchanged.",
+    "Timing successful diagnostic stdout is captured; do not invent per-wave numerical snapshots.",
+    "Scenario PASS does not prove usage zero-loss or real upstream equivalence.",
+    "No CLI/Cargo/service/DB/network execution by this audit. Pending evidence is never inferred."
+  ]
+}

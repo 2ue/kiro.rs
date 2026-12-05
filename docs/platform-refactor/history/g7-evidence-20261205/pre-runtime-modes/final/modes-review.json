@@ -1,0 +1,1545 @@
+{
+  "status": "DEFAULTS8_QUICK21_PASS_ORIGINAL_FULL_FAIL_RETAINED",
+  "candidateSha256": "96d8ac0fc0b53b1fbbf3e4da556fda650556db5cb8a199a0058d1361ee1a46b7",
+  "actualCandidateHashChecked": true,
+  "sourceFreezeFiles": 335,
+  "sourceDrift": 0,
+  "modes": {
+    "defaults": {
+      "run": "runtime/defaults-final_20261205_e-results",
+      "caseCount": 8,
+      "counts": {
+        "PASS": 8,
+        "FAIL": 0
+      },
+      "lifecycle": {
+        "mode": "defaults",
+        "startedAt": "2026-12-05T03:45:40.671829+00:00",
+        "seconds": 784.771326917,
+        "exitCode": 0,
+        "candidate": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/candidate/claude-pool",
+        "sha256": "96d8ac0fc0b53b1fbbf3e4da556fda650556db5cb8a199a0058d1361ee1a46b7",
+        "cleanup": {
+          "noListener19381": true,
+          "noListener39181": true,
+          "databaseAbsent": true,
+          "redis13Empty": true,
+          "instanceAbsent": true,
+          "candidateUnchanged": true
+        },
+        "cleanupAllPass": true,
+        "output": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/defaults-final_20261205_e-results"
+      },
+      "cases": [
+        {
+          "case": "normal",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 1,
+          "resources": {
+            "start": {
+              "rssMb": 43.640625,
+              "fd": 39,
+              "fdByKind": {
+                "total": 39,
+                "downstream": 1,
+                "upstream": 0,
+                "db": 11,
+                "other": 27
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 85.984375,
+              "fd": 59
+            },
+            "end": {
+              "rssMb": 35.34375,
+              "fd": 52,
+              "fdByKind": {
+                "total": 52,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 15,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "sudden_burst",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 3,
+          "resources": {
+            "start": {
+              "rssMb": 34.734375,
+              "fd": 52,
+              "fdByKind": {
+                "total": 52,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 15,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 78.84375,
+              "fd": 150
+            },
+            "end": {
+              "rssMb": 52.109375,
+              "fd": 89,
+              "fdByKind": {
+                "total": 89,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 18,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "sustained_overload",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 2,
+          "resources": {
+            "start": {
+              "rssMb": 49.703125,
+              "fd": 89,
+              "fdByKind": {
+                "total": 89,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 18,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 75.578125,
+              "fd": 150
+            },
+            "end": {
+              "rssMb": 45.09375,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "burst_with_errors_recovering",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 4,
+          "resources": {
+            "start": {
+              "rssMb": 45.078125,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 72.375,
+              "fd": 129
+            },
+            "end": {
+              "rssMb": 49.015625,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "heterogeneous_accounts",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 4,
+          "resources": {
+            "start": {
+              "rssMb": 46.765625,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 81.984375,
+              "fd": 113
+            },
+            "end": {
+              "rssMb": 34.5,
+              "fd": 72,
+              "fdByKind": {
+                "total": 72,
+                "downstream": 1,
+                "upstream": 24,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "long_streams_hold_slots",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 3,
+          "resources": {
+            "start": {
+              "rssMb": 34.5,
+              "fd": 72,
+              "fdByKind": {
+                "total": 72,
+                "downstream": 1,
+                "upstream": 24,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 93.140625,
+              "fd": 139
+            },
+            "end": {
+              "rssMb": 35.546875,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "mid_stream_resets",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 2,
+          "resources": {
+            "start": {
+              "rssMb": 41.078125,
+              "fd": 48,
+              "fdByKind": {
+                "total": 48,
+                "downstream": 1,
+                "upstream": 0,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 68.90625,
+              "fd": 79
+            },
+            "end": {
+              "rssMb": 63,
+              "fd": 59,
+              "fdByKind": {
+                "total": 59,
+                "downstream": 1,
+                "upstream": 11,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "sudden_burst_sustained",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 3,
+          "resources": {
+            "start": {
+              "rssMb": 63,
+              "fd": 59,
+              "fdByKind": {
+                "total": 59,
+                "downstream": 1,
+                "upstream": 11,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 100.28125,
+              "fd": 169
+            },
+            "end": {
+              "rssMb": 59.40625,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        }
+      ]
+    },
+    "quick": {
+      "run": "runtime/quick-final_20261205_f-results",
+      "caseCount": 21,
+      "counts": {
+        "PASS": 21,
+        "FAIL": 0
+      },
+      "lifecycle": {
+        "mode": "quick",
+        "startedAt": "2026-12-05T03:58:46.367853+00:00",
+        "seconds": 1832.782664916,
+        "exitCode": 0,
+        "candidate": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/candidate/claude-pool",
+        "sha256": "96d8ac0fc0b53b1fbbf3e4da556fda650556db5cb8a199a0058d1361ee1a46b7",
+        "cleanup": {
+          "noListener19381": true,
+          "noListener39181": true,
+          "databaseAbsent": true,
+          "redis13Empty": true,
+          "instanceAbsent": true,
+          "candidateUnchanged": true
+        },
+        "cleanupAllPass": true,
+        "output": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results"
+      },
+      "cases": [
+        {
+          "case": "normal",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 1,
+          "resources": {
+            "start": {
+              "rssMb": 78.9375,
+              "fd": 42,
+              "fdByKind": {
+                "total": 42,
+                "downstream": 1,
+                "upstream": 0,
+                "db": 11,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 82.125,
+              "fd": 58
+            },
+            "end": {
+              "rssMb": 44,
+              "fd": 51,
+              "fdByKind": {
+                "total": 51,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 14,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "sudden_burst",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 3,
+          "resources": {
+            "start": {
+              "rssMb": 44,
+              "fd": 51,
+              "fdByKind": {
+                "total": 51,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 14,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 77.890625,
+              "fd": 150
+            },
+            "end": {
+              "rssMb": 59.453125,
+              "fd": 89,
+              "fdByKind": {
+                "total": 89,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 18,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "sustained_overload",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 2,
+          "resources": {
+            "start": {
+              "rssMb": 59.40625,
+              "fd": 89,
+              "fdByKind": {
+                "total": 89,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 18,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 82.859375,
+              "fd": 150
+            },
+            "end": {
+              "rssMb": 45.515625,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "burst_with_errors_recovering",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 4,
+          "resources": {
+            "start": {
+              "rssMb": 45.515625,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 94.40625,
+              "fd": 129
+            },
+            "end": {
+              "rssMb": 65.8125,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "burst_with_short_outage",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 4,
+          "resources": {
+            "start": {
+              "rssMb": 65.8125,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 81.59375,
+              "fd": 119
+            },
+            "end": {
+              "rssMb": 60.046875,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "burst_with_long_outage",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 3,
+          "resources": {
+            "start": {
+              "rssMb": 58.5,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 70.84375,
+              "fd": 119
+            },
+            "end": {
+              "rssMb": 68.9375,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "single_account_failing",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 2,
+          "resources": {
+            "start": {
+              "rssMb": 57.6875,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 76.359375,
+              "fd": 101
+            },
+            "end": {
+              "rssMb": 73.421875,
+              "fd": 78,
+              "fdByKind": {
+                "total": 78,
+                "downstream": 1,
+                "upstream": 30,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "connection_resets",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 2,
+          "resources": {
+            "start": {
+              "rssMb": 73.421875,
+              "fd": 78,
+              "fdByKind": {
+                "total": 78,
+                "downstream": 1,
+                "upstream": 30,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 78.703125,
+              "fd": 89
+            },
+            "end": {
+              "rssMb": 65.5,
+              "fd": 65,
+              "fdByKind": {
+                "total": 65,
+                "downstream": 1,
+                "upstream": 17,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "long_stream_burst",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 2,
+          "resources": {
+            "start": {
+              "rssMb": 65.5,
+              "fd": 65,
+              "fdByKind": {
+                "total": 65,
+                "downstream": 1,
+                "upstream": 17,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 70.578125,
+              "fd": 109
+            },
+            "end": {
+              "rssMb": 53.6875,
+              "fd": 78,
+              "fdByKind": {
+                "total": 78,
+                "downstream": 1,
+                "upstream": 30,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "mid_stream_resets",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 2,
+          "resources": {
+            "start": {
+              "rssMb": 53.640625,
+              "fd": 78,
+              "fdByKind": {
+                "total": 78,
+                "downstream": 1,
+                "upstream": 30,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 66.875,
+              "fd": 87
+            },
+            "end": {
+              "rssMb": 64.9375,
+              "fd": 58,
+              "fdByKind": {
+                "total": 58,
+                "downstream": 1,
+                "upstream": 10,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "client_timeouts",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 2,
+          "resources": {
+            "start": {
+              "rssMb": 64.9375,
+              "fd": 58,
+              "fdByKind": {
+                "total": 58,
+                "downstream": 1,
+                "upstream": 10,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 65.53125,
+              "fd": 73
+            },
+            "end": {
+              "rssMb": 48.578125,
+              "fd": 54,
+              "fdByKind": {
+                "total": 54,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "burst_errors_then_recover",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 4,
+          "resources": {
+            "start": {
+              "rssMb": 48.578125,
+              "fd": 54,
+              "fdByKind": {
+                "total": 54,
+                "downstream": 1,
+                "upstream": 6,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 91.5625,
+              "fd": 149
+            },
+            "end": {
+              "rssMb": 47.390625,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "burst_errors_never_recover",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 3,
+          "resources": {
+            "start": {
+              "rssMb": 44.40625,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 93.453125,
+              "fd": 149
+            },
+            "end": {
+              "rssMb": 55.28125,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "sudden_burst_sustained",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 3,
+          "resources": {
+            "start": {
+              "rssMb": 55.28125,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 106.90625,
+              "fd": 169
+            },
+            "end": {
+              "rssMb": 71.28125,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "heterogeneous_accounts",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 4,
+          "resources": {
+            "start": {
+              "rssMb": 70.03125,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 1,
+                "upstream": 40,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 93.046875,
+              "fd": 113
+            },
+            "end": {
+              "rssMb": 38.46875,
+              "fd": 72,
+              "fdByKind": {
+                "total": 72,
+                "downstream": 1,
+                "upstream": 24,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "accounts_suspended_then_restored",
+          "group": "scheduler",
+          "verdict": "PASS",
+          "phaseCount": 4,
+          "resources": {
+            "start": {
+              "rssMb": 38.46875,
+              "fd": 72,
+              "fdByKind": {
+                "total": 72,
+                "downstream": 1,
+                "upstream": 24,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 87.859375,
+              "fd": 89
+            },
+            "end": {
+              "rssMb": 48.578125,
+              "fd": 68,
+              "fdByKind": {
+                "total": 68,
+                "downstream": 1,
+                "upstream": 20,
+                "db": 17,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": null,
+          "unfinishedArrivals": null,
+          "tailFiveQueued": null
+        },
+        {
+          "case": "steady_ok",
+          "group": "overload",
+          "verdict": "PASS",
+          "phaseCount": 2,
+          "resources": {
+            "start": {
+              "rssMb": 40.09375,
+              "fd": 68,
+              "fdByKind": {
+                "total": 68,
+                "downstream": 0,
+                "upstream": 0,
+                "db": 38,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 60.828125,
+              "fd": 89
+            },
+            "end": {
+              "rssMb": 48.6875,
+              "fd": 87,
+              "fdByKind": {
+                "total": 87,
+                "downstream": 0,
+                "upstream": 0,
+                "db": 57,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": {
+            "total": 10,
+            "enabled": 10,
+            "dispatchable": 10,
+            "inCooldown": 0,
+            "autoDisabled": 0,
+            "inFlightTotal": 0,
+            "globalInFlight": 0,
+            "queuedRequests": 0
+          },
+          "unfinishedArrivals": 0,
+          "tailFiveQueued": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "case": "spike_sub2api",
+          "group": "overload",
+          "verdict": "PASS",
+          "phaseCount": 4,
+          "resources": {
+            "start": {
+              "rssMb": 50.109375,
+              "fd": 66,
+              "fdByKind": {
+                "total": 66,
+                "downstream": 0,
+                "upstream": 0,
+                "db": 36,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 128.328125,
+              "fd": 390
+            },
+            "end": {
+              "rssMb": 49.265625,
+              "fd": 390,
+              "fdByKind": {
+                "total": 390,
+                "downstream": 0,
+                "upstream": 0,
+                "db": 360,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": {
+            "total": 10,
+            "enabled": 10,
+            "dispatchable": 10,
+            "inCooldown": 0,
+            "autoDisabled": 0,
+            "inFlightTotal": 0,
+            "globalInFlight": 0,
+            "queuedRequests": 0
+          },
+          "unfinishedArrivals": 0,
+          "tailFiveQueued": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "case": "storm_5xx",
+          "group": "overload",
+          "verdict": "PASS",
+          "phaseCount": 4,
+          "resources": {
+            "start": {
+              "rssMb": 56.96875,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 0,
+                "upstream": 0,
+                "db": 58,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 67.46875,
+              "fd": 107
+            },
+            "end": {
+              "rssMb": 51.609375,
+              "fd": 106,
+              "fdByKind": {
+                "total": 106,
+                "downstream": 0,
+                "upstream": 0,
+                "db": 76,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": {
+            "total": 10,
+            "enabled": 10,
+            "dispatchable": 10,
+            "inCooldown": 0,
+            "autoDisabled": 0,
+            "inFlightTotal": 0,
+            "globalInFlight": 0,
+            "queuedRequests": 0
+          },
+          "unfinishedArrivals": 0,
+          "tailFiveQueued": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "case": "storm_429",
+          "group": "overload",
+          "verdict": "PASS",
+          "phaseCount": 4,
+          "resources": {
+            "start": {
+              "rssMb": 49.859375,
+              "fd": 75,
+              "fdByKind": {
+                "total": 75,
+                "downstream": 0,
+                "upstream": 0,
+                "db": 45,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 79.46875,
+              "fd": 201
+            },
+            "end": {
+              "rssMb": 48.765625,
+              "fd": 201,
+              "fdByKind": {
+                "total": 201,
+                "downstream": 0,
+                "upstream": 0,
+                "db": 171,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": {
+            "total": 10,
+            "enabled": 10,
+            "dispatchable": 10,
+            "inCooldown": 0,
+            "autoDisabled": 0,
+            "inFlightTotal": 0,
+            "globalInFlight": 0,
+            "queuedRequests": 0
+          },
+          "unfinishedArrivals": 0,
+          "tailFiveQueued": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "case": "queue_overflow",
+          "group": "overload",
+          "verdict": "PASS",
+          "phaseCount": 4,
+          "resources": {
+            "start": {
+              "rssMb": 51.34375,
+              "fd": 88,
+              "fdByKind": {
+                "total": 88,
+                "downstream": 0,
+                "upstream": 0,
+                "db": 58,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            },
+            "peak": {
+              "rssMb": 140.546875,
+              "fd": 390
+            },
+            "end": {
+              "rssMb": 59.125,
+              "fd": 384,
+              "fdByKind": {
+                "total": 384,
+                "downstream": 0,
+                "upstream": 0,
+                "db": 354,
+                "other": 30
+              },
+              "alive": true,
+              "sampled": true
+            }
+          },
+          "accountsSummary": {
+            "total": 10,
+            "enabled": 10,
+            "dispatchable": 10,
+            "inCooldown": 0,
+            "autoDisabled": 0,
+            "inFlightTotal": 0,
+            "globalInFlight": 0,
+            "queuedRequests": 0
+          },
+          "unfinishedArrivals": 0,
+          "tailFiveQueued": [
+            0,
+            0,
+            0,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  },
+  "quickQueueReview": {
+    "verdict": "PASS",
+    "sameCandidateAsOriginalFull": true,
+    "tailFiveQueued": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "inFlight": 0,
+    "queue": 0,
+    "unfinished": 0,
+    "doesNotReclassifyOriginalFullFail": true
+  },
+  "auditChecks": 189,
+  "sources": [
+    {
+      "path": "candidate/sha256.txt",
+      "bytes": 191,
+      "sha256": "cd5005af3440b0719646ab6cf361a3cec7a8e8fbc35a9377ddb57f9fd792c985"
+    },
+    {
+      "path": "source-hashes-final.json",
+      "bytes": 34932,
+      "sha256": "04a7c020cf082c2c2b5ff4e532fc36d923b8609acd5f85b1132d81deb50d8bab"
+    },
+    {
+      "path": "scripts/loadtest/run-acceptance-matrix.sh",
+      "bytes": 5665,
+      "sha256": "81a3453ee3778f71d95d988a97bad9a631d8465d8fac8d8685d8cf6c03bf2743"
+    },
+    {
+      "path": "runtime/defaults-final_20261205_e-results/SUMMARY.md",
+      "bytes": 2714,
+      "sha256": "c3074691bec3a1760bed5e58fd4f3eded57e3a89fbcd2b85bffc53042d926095"
+    },
+    {
+      "path": "runtime/defaults-final_20261205_e-results/lifecycle.json",
+      "bytes": 721,
+      "sha256": "928b4ed3a61ca0f2a61a801e2cc7aba742b71d1f2a7bb938e2a05e5dce7462ca"
+    },
+    {
+      "path": "runtime/defaults-final_20261205_e-results/normal.json",
+      "bytes": 6962,
+      "sha256": "769743da025360695515ef57ed441cb5b5d7c684a9ff3dd72aa69f0426edd71b"
+    },
+    {
+      "path": "runtime/defaults-final_20261205_e-results/sudden_burst.json",
+      "bytes": 19172,
+      "sha256": "1706cb032a999a217f41bac1ff8b859b93b6ee02ceff00fc65795db194cdca8d"
+    },
+    {
+      "path": "runtime/defaults-final_20261205_e-results/sustained_overload.json",
+      "bytes": 20358,
+      "sha256": "92a023f9d7b13243e845d79e393fa51f9db3dfe2b91ab057ee1903626a3375b1"
+    },
+    {
+      "path": "runtime/defaults-final_20261205_e-results/burst_with_errors_recovering.json",
+      "bytes": 21058,
+      "sha256": "c1b6eee0023ebce7f286bd62d8bd23714fde9c23514804dc51c5be22c64e8e88"
+    },
+    {
+      "path": "runtime/defaults-final_20261205_e-results/heterogeneous_accounts.json",
+      "bytes": 45093,
+      "sha256": "43fcd661c28ef757178ef3ba633d19d8b15c45a1d3f2e678b003d66be90c4315"
+    },
+    {
+      "path": "runtime/defaults-final_20261205_e-results/long_streams_hold_slots.json",
+      "bytes": 39157,
+      "sha256": "98ab7bbf653ed8ccbc9a415c95e0476d6da11241a952c0b14770e87a926fdb2c"
+    },
+    {
+      "path": "runtime/defaults-final_20261205_e-results/mid_stream_resets.json",
+      "bytes": 15366,
+      "sha256": "b8e80dff4297dfaaeb2dd867d05805774122591e7b1f17948d4ef3e331c6e90a"
+    },
+    {
+      "path": "runtime/defaults-final_20261205_e-results/sudden_burst_sustained.json",
+      "bytes": 54251,
+      "sha256": "d7c8ef835eda94600ddeef54bb6ed3f76d594c64a111ceba8c4ec3d3103e5c05"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/SUMMARY.md",
+      "bytes": 7468,
+      "sha256": "3053c82859e582b6312965c96b3968f0821d630d0c3a2100ded8d22af6844366"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/lifecycle.json",
+      "bytes": 716,
+      "sha256": "f6fc8d718f71f929d76efeb84a01821e76035c7a716209cfa9a89bf87998c6cd"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/normal.json",
+      "bytes": 7873,
+      "sha256": "c58612d774cee11d4d34168b8d1814b494b37982809de1ee6d5e6343c8ede344"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/sudden_burst.json",
+      "bytes": 22876,
+      "sha256": "503d9f41fef1d7522aa925eb45e703fab15c8b4386d72345f1c33dbabc9fdc33"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/sustained_overload.json",
+      "bytes": 28240,
+      "sha256": "360e3d03eadb6c20e7086f2f371bcad8f25141cce84712880df51bdaa7a03ba9"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/burst_with_errors_recovering.json",
+      "bytes": 30490,
+      "sha256": "6aad253b01c017309f43ff26c5fa4ac9092b58ffb94a6577681ca567c02fa68c"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/burst_with_short_outage.json",
+      "bytes": 25198,
+      "sha256": "37bbcb9208dce45d115d3b443a46cc0b5900cd1e8652cc49700eeada0bd62b71"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/burst_with_long_outage.json",
+      "bytes": 32014,
+      "sha256": "f71d7c85ac4211e46f924e33adab5d6fbf03642aec018e0847096eb758aff4b6"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/single_account_failing.json",
+      "bytes": 16291,
+      "sha256": "e952eef554422314f90bb73a6f5d867e926b1ad46b1f99a47814e48d6fbdd8bf"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/connection_resets.json",
+      "bytes": 15055,
+      "sha256": "0bc12ec7c05d1f2e8811eade77c4cd4baaa2a23a7eb6f3a495ca5984c8306fee"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/long_stream_burst.json",
+      "bytes": 19867,
+      "sha256": "b4901662662af020966fc234c6ea5d741423f05f4b59cb837410271617d31ada"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/mid_stream_resets.json",
+      "bytes": 14910,
+      "sha256": "084df7385135261eedd69b58a8e32259e6f0fbdf4cba4a3d8429d35be1d5ac60"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/client_timeouts.json",
+      "bytes": 13018,
+      "sha256": "cfe5d52b4a23a26bbabcc6266bfe962d9dd440efab57d88f0ff51f3e981189a5"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/burst_errors_then_recover.json",
+      "bytes": 41146,
+      "sha256": "d2e33902e9df0df2bff09517ad98cd284d7692554365b87c3329a502f1d7ae1e"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/burst_errors_never_recover.json",
+      "bytes": 72997,
+      "sha256": "69a2ca09325c145a8ad91625c81a01015ef8a895d7e6fcc0d2e3e3b30a17da76"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/sudden_burst_sustained.json",
+      "bytes": 55700,
+      "sha256": "2cea5528e0533b662dd5d7b1106d1efdceae8e4198ac55619db4f9664897cbac"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/heterogeneous_accounts.json",
+      "bytes": 71072,
+      "sha256": "7f3013dafdbc48d4a4670b40f4452d2b3fde5c45b7f3d21e253bed9b715c8ee4"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/accounts_suspended_then_restored.json",
+      "bytes": 63025,
+      "sha256": "bc1bdd395860a347c3f8d8da541dc849c1f0b6acca6eed3f19d6c8198d84c1c2"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/steady_ok.json",
+      "bytes": 87730,
+      "sha256": "89991b96218d265dfcebd843df59d583d880067977db3db9f6ce3f01752c24b9"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/spike_sub2api.json",
+      "bytes": 188866,
+      "sha256": "f6147215d9f2ef91a69c1c7a3aac7d1fdcf973048631c39a53b0b358a32f9eb5"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/storm_5xx.json",
+      "bytes": 114436,
+      "sha256": "29cbd249b6557a4710517d7b6c3eea6852d90a85bcbb131f5663673ea7317654"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/storm_429.json",
+      "bytes": 115905,
+      "sha256": "d52f4be7d76085b2b170df31ac6f925572f0c1aab17c7936e851d303035c10a4"
+    },
+    {
+      "path": "runtime/quick-final_20261205_f-results/queue_overflow.json",
+      "bytes": 116075,
+      "sha256": "a475d83028d30bc3e6e7fcadcf3b5c0a8bfe41ebdd76f12f02709d086f5c7aeb"
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/queue_overflow.json",
+      "bytes": 140111,
+      "sha256": "7b08d494c8a1efc48d4fb808306e035fa1c4b5635413f0f73ad52131cc5866f6"
+    },
+    {
+      "path": "runtime/full-final_20261205_d-results/lifecycle.json",
+      "bytes": 714,
+      "sha256": "6cb5d5fc95fbebbce9068d7c6d1139fa43d0c9c86f9caefa5c753fc0f3b5db2c"
+    }
+  ],
+  "boundaries": [
+    "Existing completed files only; no Cargo/client/service/DB/network execution and no original result changes.",
+    "Candidate hash is checked by reading the existing binary; it is not launched or packaged.",
+    "Original full run remains34PASS4FAIL and usage-drops observed. quick queuePASS is a separate run and does not erase the full failure.",
+    "Defaults runner declares USE_CODE_DEFAULTS=1; this audit checks the retained mode/results, not a fresh management API read.",
+    "No independent complete usage-persistence evidence is supplied by these mode reports.",
+    "Upcoming full rerun after tool observation corrections must use a distinct directory and evidence identity."
+  ]
+}

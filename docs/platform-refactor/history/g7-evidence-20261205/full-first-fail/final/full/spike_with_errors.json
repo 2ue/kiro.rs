@@ -1,0 +1,182 @@
+{
+  "scenario": null,
+  "case": null,
+  "verdict": "FAIL",
+  "phases": [
+    {
+      "segment": "steady:3.50877:30",
+      "secs": 15,
+      "arrivals": 72,
+      "attempts": 52,
+      "byStatus": {
+        "200": 52
+      },
+      "ok": 52,
+      "rejected": 0,
+      "rejectKinds": {},
+      "other": 0,
+      "otherKinds": {},
+      "finalFail": 0,
+      "okPerSecMin": 2,
+      "okPerSecAvg": 3.5,
+      "upstreamInFlightMax": 16,
+      "slotUseWhileWaiting": null,
+      "freeWhileWaiting": null,
+      "queuedMax": 0,
+      "okP95Max": 6249,
+      "rejectP95Max": 0,
+      "readyMsMax": 74,
+      "runtimeLagMsMax": 35,
+      "usageBacklogMax": 9,
+      "stallSecs": 0,
+      "idleWhileWaitingSecs": 0,
+      "slowRejectSecs": 0,
+      "usageLagSecs": 0,
+      "notReadySecs": 0
+    },
+    {
+      "segment": "steady:26.3158:40",
+      "secs": 13,
+      "arrivals": 806,
+      "attempts": 747,
+      "byStatus": {
+        "200": 250,
+        "502": 12,
+        "529": 485
+      },
+      "ok": 250,
+      "rejected": 485,
+      "rejectKinds": {
+        "overloaded_error": 485
+      },
+      "other": 12,
+      "otherKinds": {
+        "502": 12
+      },
+      "finalFail": 12,
+      "okPerSecMin": 14,
+      "okPerSecAvg": 19.2,
+      "upstreamInFlightMax": 40,
+      "slotUseWhileWaiting": 0.971,
+      "freeWhileWaiting": 0.029,
+      "queuedMax": 200,
+      "okP95Max": 33421,
+      "rejectP95Max": 5593,
+      "readyMsMax": 508,
+      "runtimeLagMsMax": 82,
+      "usageBacklogMax": 878,
+      "stallSecs": 0,
+      "idleWhileWaitingSecs": 1,
+      "slowRejectSecs": 9,
+      "usageLagSecs": 0,
+      "notReadySecs": 0
+    },
+    {
+      "segment": "steady:3.50877:90",
+      "secs": 38,
+      "arrivals": 241,
+      "attempts": 3597,
+      "byStatus": {
+        "200": 743,
+        "502": 10,
+        "529": 2844
+      },
+      "ok": 743,
+      "rejected": 2844,
+      "rejectKinds": {
+        "overloaded_error": 2844
+      },
+      "other": 10,
+      "otherKinds": {
+        "502": 10
+      },
+      "finalFail": 10,
+      "okPerSecMin": 9,
+      "okPerSecAvg": 19.6,
+      "upstreamInFlightMax": 40,
+      "slotUseWhileWaiting": 0.984,
+      "freeWhileWaiting": 0.016,
+      "queuedMax": 200,
+      "okP95Max": 64411,
+      "rejectP95Max": 61096,
+      "readyMsMax": 282,
+      "runtimeLagMsMax": 68,
+      "usageBacklogMax": 4160,
+      "stallSecs": 0,
+      "idleWhileWaitingSecs": 0,
+      "slowRejectSecs": 27,
+      "usageLagSecs": 32,
+      "notReadySecs": 0
+    },
+    {
+      "segment": "drain",
+      "secs": 4,
+      "arrivals": 0,
+      "attempts": 69,
+      "byStatus": {
+        "200": 69
+      },
+      "ok": 69,
+      "rejected": 0,
+      "rejectKinds": {},
+      "other": 0,
+      "otherKinds": {},
+      "finalFail": 0,
+      "okPerSecMin": 0,
+      "okPerSecAvg": 17.3,
+      "upstreamInFlightMax": 29,
+      "slotUseWhileWaiting": null,
+      "freeWhileWaiting": null,
+      "queuedMax": 0,
+      "okP95Max": 44928,
+      "rejectP95Max": 0,
+      "readyMsMax": 148,
+      "runtimeLagMsMax": 168,
+      "usageBacklogMax": 4160,
+      "stallSecs": 0,
+      "idleWhileWaitingSecs": 0,
+      "slowRejectSecs": 0,
+      "usageLagSecs": 4,
+      "notReadySecs": 0
+    }
+  ],
+  "resources": {
+    "start": {
+      "rssMb": 40.765625,
+      "fd": 62,
+      "fdByKind": {
+        "total": 62,
+        "downstream": 0,
+        "upstream": 0,
+        "db": 32,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    },
+    "peak": {
+      "rssMb": 110.59375,
+      "fd": 388
+    },
+    "end": {
+      "rssMb": 47.03125,
+      "fd": 386,
+      "fdByKind": {
+        "total": 386,
+        "downstream": 0,
+        "upstream": 0,
+        "db": 356,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    }
+  },
+  "problems": [
+    "queue still not empty at the end"
+  ],
+  "cleanup": null,
+  "policy": null,
+  "requestCount": 0,
+  "timelineCount": 70
+}

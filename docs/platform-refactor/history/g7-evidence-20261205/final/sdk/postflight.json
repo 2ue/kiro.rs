@@ -1,0 +1,1027 @@
+{
+  "source": "real dispatch through SDK matrix; no direct rollup writes",
+  "successfulSdkNormal": [
+    {
+      "client": "python",
+      "version": "v1beta"
+    },
+    {
+      "client": "python",
+      "version": "v1"
+    },
+    {
+      "client": "js",
+      "version": "v1beta"
+    },
+    {
+      "client": "js",
+      "version": "v1"
+    }
+  ],
+  "positiveCountsRequired": true,
+  "attempts": [
+    {
+      "snapshots": {
+        "geminiSummary": {
+          "totalRequests": 43,
+          "successRequests": 38,
+          "errorRequests": 5,
+          "highCacheRequests": 0,
+          "totalInputTokens": 98379,
+          "totalOutputTokens": 1064,
+          "totalCacheReadInputTokens": 4560,
+          "totalCacheCreationInputTokens": 0,
+          "totalEstimatedCostUsd": 0.01975999999999999,
+          "totalOriginalCostUsd": 0.01975999999999999,
+          "pricedRequests": 38,
+          "unpricedRequests": 5,
+          "localPromptCacheRequests": 0,
+          "localPromptCacheInputTokens": 0,
+          "localPromptCacheReadInputTokens": 0,
+          "localPromptCacheCreationInputTokens": 0,
+          "simulatedRequests": 0,
+          "upstreamMetadataRequests": 38,
+          "accountBilling": {
+            "requests": 43,
+            "pricedRequests": 38,
+            "unpricedRequests": 5,
+            "costFloorAppliedRequests": 0,
+            "rawCostUsd": 0.01975999999999999,
+            "shapedCostUsd": 0.01975999999999999,
+            "upliftedCostUsd": 0.01975999999999999,
+            "profitUsd": 0.0,
+            "reportedCostUsd": 0.01975999999999999,
+            "billableCostUsd": 0.01975999999999999,
+            "costFloorDeltaUsd": 0.0
+          },
+          "realtime": {
+            "windowSeconds": 60,
+            "requests": 43,
+            "successRequests": 38,
+            "errorRequests": 5,
+            "rpm": 43.0,
+            "successRpm": 38.0,
+            "errorRpm": 5.0,
+            "inputTpm": 98379.0,
+            "outputTpm": 1064.0,
+            "totalTpm": 99443.0,
+            "billableTpm": 8816.0
+          },
+          "topCredentials": [],
+          "topConversations": [
+            {
+              "key": "539d451f-c27e-55fc-a397-37d36f1d84f1",
+              "requests": 20,
+              "cacheReadInputTokens": 1920,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.008319999999999998,
+              "originalCostUsd": 0.008319999999999998
+            },
+            {
+              "key": "f6ea43dc-56fd-57a8-84e7-4c9d24b12d3c",
+              "requests": 4,
+              "cacheReadInputTokens": 480,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.00208,
+              "originalCostUsd": 0.00208
+            },
+            {
+              "key": "bd288fe3-f791-5daa-a4ab-55f8a5747401",
+              "requests": 4,
+              "cacheReadInputTokens": 480,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.00208,
+              "originalCostUsd": 0.00208
+            },
+            {
+              "key": "a9ecaf23-112b-537d-8583-33f71fd04ee2",
+              "requests": 3,
+              "cacheReadInputTokens": 360,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0015599999999999998,
+              "originalCostUsd": 0.0015599999999999998
+            },
+            {
+              "key": "0a0562f0-4c54-5a25-80d1-39bc70692d2b",
+              "requests": 3,
+              "cacheReadInputTokens": 360,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.0015599999999999998,
+              "originalCostUsd": 0.0015599999999999998
+            },
+            {
+              "key": "07e7a7dc-df25-554c-ac62-765686c54bcf",
+              "requests": 1,
+              "cacheReadInputTokens": 120,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.00052,
+              "originalCostUsd": 0.00052
+            },
+            {
+              "key": "e2b654cf-ef90-5771-8a2d-accef7d8e157",
+              "requests": 1,
+              "cacheReadInputTokens": 120,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.00052,
+              "originalCostUsd": 0.00052
+            },
+            {
+              "key": "eb32e03c-5afd-5043-b213-47d466b93819",
+              "requests": 1,
+              "cacheReadInputTokens": 120,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.00052,
+              "originalCostUsd": 0.00052
+            },
+            {
+              "key": "8b925e47-99ce-5b13-b0c7-dfcac3509cb7",
+              "requests": 1,
+              "cacheReadInputTokens": 120,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.00052,
+              "originalCostUsd": 0.00052
+            },
+            {
+              "key": "2cbb59bd-de30-5316-863f-dd3d02388e4f",
+              "requests": 1,
+              "cacheReadInputTokens": 120,
+              "cacheCreationInputTokens": 0,
+              "estimatedCostUsd": 0.00052,
+              "originalCostUsd": 0.00052
+            }
+          ],
+          "platform": "gemini",
+          "coverage": {
+            "platform": "gemini",
+            "generation": 1,
+            "totalsExact": true,
+            "exactFrom": "1970-01-01T00:00:00Z",
+            "detailAvailableFrom": "1970-01-01T00:00:00Z",
+            "r6SourceExact": true,
+            "source": "empty_authority"
+          }
+        },
+        "claudeSummary": {
+          "totalRequests": 0,
+          "successRequests": 0,
+          "errorRequests": 0,
+          "highCacheRequests": 0,
+          "totalInputTokens": 0,
+          "totalOutputTokens": 0,
+          "totalCacheReadInputTokens": 0,
+          "totalCacheCreationInputTokens": 0,
+          "totalEstimatedCostUsd": 0.0,
+          "totalOriginalCostUsd": 0.0,
+          "pricedRequests": 0,
+          "unpricedRequests": 0,
+          "localPromptCacheRequests": 0,
+          "localPromptCacheInputTokens": 0,
+          "localPromptCacheReadInputTokens": 0,
+          "localPromptCacheCreationInputTokens": 0,
+          "simulatedRequests": 0,
+          "upstreamMetadataRequests": 0,
+          "accountBilling": {
+            "requests": 0,
+            "pricedRequests": 0,
+            "unpricedRequests": 0,
+            "costFloorAppliedRequests": 0,
+            "rawCostUsd": 0.0,
+            "shapedCostUsd": 0.0,
+            "upliftedCostUsd": 0.0,
+            "profitUsd": 0.0,
+            "reportedCostUsd": 0.0,
+            "billableCostUsd": 0.0,
+            "costFloorDeltaUsd": 0.0
+          },
+          "realtime": {
+            "windowSeconds": 60,
+            "requests": 0,
+            "successRequests": 0,
+            "errorRequests": 0,
+            "rpm": 0.0,
+            "successRpm": 0.0,
+            "errorRpm": 0.0,
+            "inputTpm": 0.0,
+            "outputTpm": 0.0,
+            "totalTpm": 0.0,
+            "billableTpm": 0.0
+          },
+          "topCredentials": [],
+          "topConversations": [],
+          "platform": "claude",
+          "coverage": {
+            "platform": "claude",
+            "generation": 1,
+            "totalsExact": true,
+            "exactFrom": "1970-01-01T00:00:00Z",
+            "detailAvailableFrom": "1970-01-01T00:00:00Z",
+            "r6SourceExact": true,
+            "source": "empty_authority"
+          }
+        },
+        "geminiOverview": {
+          "generatedAt": "2026-12-05T10:08:49.136042+00:00",
+          "timezone": "UTC",
+          "range": {
+            "key": "last24h",
+            "requestedFrom": "2026-12-04T10:08:49.015980+00:00",
+            "requestedTo": "2026-12-05T10:08:49.015980+00:00",
+            "from": "2026-12-04T10:00:00+00:00",
+            "to": "2026-12-05T11:00:00+00:00",
+            "dataThrough": "2026-12-05T10:08:49.015980+00:00",
+            "granularity": "hour"
+          },
+          "platform": "gemini",
+          "coverage": {
+            "platform": "gemini",
+            "generation": 1,
+            "totalsExact": true,
+            "exactFrom": "1970-01-01T00:00:00Z",
+            "detailAvailableFrom": "1970-01-01T00:00:00Z",
+            "r6SourceExact": true,
+            "source": "empty_authority"
+          },
+          "totals": {
+            "requests": 44,
+            "successRequests": 38,
+            "errorRequests": 6,
+            "errorRate": 0.13636363636363635,
+            "inputTokens": 104768,
+            "uncachedInputTokens": 7752,
+            "outputTokens": 1064,
+            "cacheReadInputTokens": 4560,
+            "cacheCreationInputTokens": 0,
+            "estimatedCostUsd": 0.01975999999999999,
+            "originalCostUsd": 0.01975999999999999,
+            "pricedRequests": 38,
+            "unpricedRequests": 6,
+            "averageDurationMs": 68.5909090909091
+          },
+          "billing": {
+            "rawCostUsd": 0.019759999999999993,
+            "shapedCostUsd": 0.019759999999999993,
+            "upliftedCostUsd": 0.019759999999999993,
+            "reportedCostUsd": 0.019759999999999993,
+            "billableCostUsd": 0.019759999999999993,
+            "profitUsd": 0.0,
+            "costFloorDeltaUsd": 0.0,
+            "costFloorAppliedRequests": 0,
+            "accountCostUsd": 0.01975999999999999,
+            "rawTokens": 13376,
+            "pools": [
+              {
+                "poolId": 1,
+                "poolName": "synthetic-g7-2e0d4a6ac4cc-a",
+                "metrics": {
+                  "requests": 42,
+                  "successRequests": 36,
+                  "errorRequests": 6,
+                  "errorRate": 0.14285714285714285,
+                  "inputTokens": 104573,
+                  "uncachedInputTokens": 7344,
+                  "outputTokens": 1008,
+                  "cacheReadInputTokens": 4320,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.018719999999999994,
+                  "originalCostUsd": 0.018719999999999994,
+                  "pricedRequests": 36,
+                  "unpricedRequests": 6,
+                  "averageDurationMs": 70.5
+                },
+                "rawCostUsd": 0.018719999999999994,
+                "shapedCostUsd": 0.018719999999999994,
+                "upliftedCostUsd": 0.018719999999999994,
+                "reportedCostUsd": 0.018719999999999994,
+                "billableCostUsd": 0.018719999999999994,
+                "profitUsd": 0.0,
+                "costFloorDeltaUsd": 0.0,
+                "costFloorAppliedRequests": 0,
+                "accountCostUsd": 0.018719999999999994,
+                "attemptRequests": 42,
+                "attemptErrorRequests": 6,
+                "attemptErrorRate": 0.14285714285714285,
+                "attemptAverageDurationMs": 69.26190476190476
+              },
+              {
+                "poolId": 2,
+                "poolName": "synthetic-g7-2e0d4a6ac4cc-b",
+                "metrics": {
+                  "requests": 2,
+                  "successRequests": 2,
+                  "errorRequests": 0,
+                  "errorRate": 0.0,
+                  "inputTokens": 195,
+                  "uncachedInputTokens": 408,
+                  "outputTokens": 56,
+                  "cacheReadInputTokens": 240,
+                  "cacheCreationInputTokens": 0,
+                  "estimatedCostUsd": 0.00104,
+                  "originalCostUsd": 0.00104,
+                  "pricedRequests": 2,
+                  "unpricedRequests": 0,
+                  "averageDurationMs": 28.5
+                },
+                "rawCostUsd": 0.00104,
+                "shapedCostUsd": 0.00104,
+                "upliftedCostUsd": 0.00104,
+                "reportedCostUsd": 0.00104,
+                "billableCostUsd": 0.00104,
+                "profitUsd": 0.0,
+                "costFloorDeltaUsd": 0.0,
+                "costFloorAppliedRequests": 0,
+                "accountCostUsd": 0.00104,
+                "attemptRequests": 8,
+                "attemptErrorRequests": 6,
+                "attemptErrorRate": 0.75,
+                "attemptAverageDurationMs": 13.625
+              }
+            ]
+          },
+          "series": [
+            {
+              "bucketStart": "2026-12-04T10:00:00+00:00",
+              "label": "12-04 10:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-04T11:00:00+00:00",
+              "label": "12-04 11:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-04T12:00:00+00:00",
+              "label": "12-04 12:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-04T13:00:00+00:00",
+              "label": "12-04 13:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-04T14:00:00+00:00",
+              "label": "12-04 14:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-04T15:00:00+00:00",
+              "label": "12-04 15:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-04T16:00:00+00:00",
+              "label": "12-04 16:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-04T17:00:00+00:00",
+              "label": "12-04 17:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-04T18:00:00+00:00",
+              "label": "12-04 18:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-04T19:00:00+00:00",
+              "label": "12-04 19:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-04T20:00:00+00:00",
+              "label": "12-04 20:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-04T21:00:00+00:00",
+              "label": "12-04 21:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-04T22:00:00+00:00",
+              "label": "12-04 22:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-04T23:00:00+00:00",
+              "label": "12-04 23:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-05T00:00:00+00:00",
+              "label": "12-05 00:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-05T01:00:00+00:00",
+              "label": "12-05 01:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-05T02:00:00+00:00",
+              "label": "12-05 02:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-05T03:00:00+00:00",
+              "label": "12-05 03:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-05T04:00:00+00:00",
+              "label": "12-05 04:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-05T05:00:00+00:00",
+              "label": "12-05 05:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-05T06:00:00+00:00",
+              "label": "12-05 06:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-05T07:00:00+00:00",
+              "label": "12-05 07:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-05T08:00:00+00:00",
+              "label": "12-05 08:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-05T09:00:00+00:00",
+              "label": "12-05 09:00",
+              "metrics": {
+                "requests": 0,
+                "successRequests": 0,
+                "errorRequests": 0,
+                "averageDurationMs": 0.0,
+                "inputTokens": 0,
+                "uncachedInputTokens": 0,
+                "outputTokens": 0,
+                "cacheReadInputTokens": 0,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.0,
+                "originalCostUsd": 0.0,
+                "rawCostUsd": 0.0,
+                "billableCostUsd": 0.0,
+                "profitUsd": 0.0
+              }
+            },
+            {
+              "bucketStart": "2026-12-05T10:00:00+00:00",
+              "label": "12-05 10:00",
+              "metrics": {
+                "requests": 44,
+                "successRequests": 38,
+                "errorRequests": 6,
+                "averageDurationMs": 68.5909090909091,
+                "inputTokens": 104768,
+                "uncachedInputTokens": 7752,
+                "outputTokens": 1064,
+                "cacheReadInputTokens": 4560,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.01975999999999999,
+                "originalCostUsd": 0.01975999999999999,
+                "rawCostUsd": 0.01975999999999999,
+                "billableCostUsd": 0.01975999999999999,
+                "profitUsd": 0.0
+              }
+            }
+          ],
+          "topModels": [
+            {
+              "key": "gemini-g7-synthetic",
+              "label": "gemini-g7-synthetic",
+              "requests": 44,
+              "errorRequests": 6,
+              "estimatedCostUsd": 0.01975999999999999,
+              "successRequests": 38,
+              "cacheReadInputTokens": 4560,
+              "cacheCreationInputTokens": 0,
+              "uncachedInputTokens": 7752,
+              "originalCostUsd": 0.01975999999999999,
+              "accountCostUsd": 0.01975999999999999,
+              "averageDurationMs": 68.5909090909091
+            }
+          ],
+          "topAccounts": [
+            {
+              "key": "1",
+              "label": "synthetic-g7-2e0d4a6ac4cc-a",
+              "requests": 42,
+              "errorRequests": 6,
+              "estimatedCostUsd": 0.018719999999999994,
+              "successRequests": 36,
+              "cacheReadInputTokens": 4320,
+              "cacheCreationInputTokens": 0,
+              "uncachedInputTokens": 7344,
+              "originalCostUsd": 0.018719999999999994,
+              "accountCostUsd": 0.018719999999999994,
+              "averageDurationMs": 70.5
+            },
+            {
+              "key": "2",
+              "label": "synthetic-g7-2e0d4a6ac4cc-b",
+              "requests": 2,
+              "errorRequests": 0,
+              "estimatedCostUsd": 0.00104,
+              "successRequests": 2,
+              "cacheReadInputTokens": 240,
+              "cacheCreationInputTokens": 0,
+              "uncachedInputTokens": 408,
+              "originalCostUsd": 0.00104,
+              "accountCostUsd": 0.00104,
+              "averageDurationMs": 28.5
+            }
+          ],
+          "topKeys": [
+            {
+              "key": "d17447df75bebffac5bca5060220bf8cb5014e8d5274d6b1ad44133ea58ccf3e",
+              "label": "d17447df75bebffac5bca5060220bf8cb5014e8d5274d6b1ad44133ea58ccf3e",
+              "requests": 44,
+              "errorRequests": 6,
+              "estimatedCostUsd": 0.01975999999999999,
+              "successRequests": 38,
+              "cacheReadInputTokens": 4560,
+              "cacheCreationInputTokens": 0,
+              "uncachedInputTokens": 7752,
+              "originalCostUsd": 0.01975999999999999,
+              "accountCostUsd": 0.01975999999999999,
+              "averageDurationMs": 68.5909090909091
+            }
+          ],
+          "topPaths": [
+            {
+              "key": "/cc/v1/models/{model}:streamGenerateContent",
+              "label": "/cc/v1/models/{model}:streamGenerateContent",
+              "requests": 16,
+              "errorRequests": 3,
+              "estimatedCostUsd": 0.006759999999999999,
+              "successRequests": 13,
+              "cacheReadInputTokens": 1560,
+              "cacheCreationInputTokens": 0,
+              "uncachedInputTokens": 2652,
+              "originalCostUsd": 0.006759999999999999,
+              "accountCostUsd": 0.006759999999999999,
+              "averageDurationMs": 83.625
+            },
+            {
+              "key": "/cc/v1beta/models/{model}:streamGenerateContent",
+              "label": "/cc/v1beta/models/{model}:streamGenerateContent",
+              "requests": 16,
+              "errorRequests": 3,
+              "estimatedCostUsd": 0.006759999999999999,
+              "successRequests": 13,
+              "cacheReadInputTokens": 1560,
+              "cacheCreationInputTokens": 0,
+              "uncachedInputTokens": 2652,
+              "originalCostUsd": 0.006759999999999999,
+              "accountCostUsd": 0.006759999999999999,
+              "averageDurationMs": 84.75
+            },
+            {
+              "key": "/cc/v1/models/{model}:generateContent",
+              "label": "/cc/v1/models/{model}:generateContent",
+              "requests": 6,
+              "errorRequests": 0,
+              "estimatedCostUsd": 0.0031199999999999995,
+              "successRequests": 6,
+              "cacheReadInputTokens": 720,
+              "cacheCreationInputTokens": 0,
+              "uncachedInputTokens": 1224,
+              "originalCostUsd": 0.0031199999999999995,
+              "accountCostUsd": 0.0031199999999999995,
+              "averageDurationMs": 18.166666666666668
+            },
+            {
+              "key": "/cc/v1beta/models/{model}:generateContent",
+              "label": "/cc/v1beta/models/{model}:generateContent",
+              "requests": 6,
+              "errorRequests": 0,
+              "estimatedCostUsd": 0.0031199999999999995,
+              "successRequests": 6,
+              "cacheReadInputTokens": 720,
+              "cacheCreationInputTokens": 0,
+              "uncachedInputTokens": 1224,
+              "originalCostUsd": 0.0031199999999999995,
+              "accountCostUsd": 0.0031199999999999995,
+              "averageDurationMs": 35.833333333333336
+            }
+          ],
+          "topErrors": [
+            {
+              "key": "stream_error",
+              "label": "external upstream emitted an error event",
+              "requests": 6,
+              "errorRequests": 6,
+              "estimatedCostUsd": 0.0,
+              "successRequests": 0,
+              "cacheReadInputTokens": 0,
+              "cacheCreationInputTokens": 0,
+              "uncachedInputTokens": 0,
+              "originalCostUsd": 0.0,
+              "accountCostUsd": 0.0,
+              "averageDurationMs": 79.33333333333333
+            }
+          ],
+          "routes": [
+            {
+              "route": "/cc",
+              "endpoints": [
+                "/cc/v1/models/{model}:generateContent",
+                "/cc/v1/models/{model}:streamGenerateContent",
+                "/cc/v1beta/models/{model}:generateContent",
+                "/cc/v1beta/models/{model}:streamGenerateContent"
+              ],
+              "metrics": {
+                "requests": 44,
+                "successRequests": 38,
+                "errorRequests": 6,
+                "errorRate": 0.13636363636363635,
+                "inputTokens": 104768,
+                "uncachedInputTokens": 7752,
+                "outputTokens": 1064,
+                "cacheReadInputTokens": 4560,
+                "cacheCreationInputTokens": 0,
+                "estimatedCostUsd": 0.019759999999999996,
+                "originalCostUsd": 0.019759999999999996,
+                "pricedRequests": 38,
+                "unpricedRequests": 6,
+                "averageDurationMs": 68.5909090909091
+              },
+              "rawCostUsd": 0.019759999999999996,
+              "shapedCostUsd": 0.019759999999999996,
+              "upliftedCostUsd": 0.019759999999999996,
+              "reportedCostUsd": 0.019759999999999996,
+              "billableCostUsd": 0.019759999999999996,
+              "profitUsd": 0.0,
+              "costFloorDeltaUsd": 0.0,
+              "costFloorAppliedRequests": 0,
+              "accountCostUsd": 0.019759999999999996
+            }
+          ],
+          "accountCostUsd": 0.01975999999999999,
+          "rawTokens": 13376
+        }
+      },
+      "httpErrors": {}
+    }
+  ],
+  "counts": {
+    "geminiSummaryRequests": 43,
+    "claudeSummaryRequests": 0,
+    "geminiOverviewRequests": 44
+  },
+  "passed": true
+}

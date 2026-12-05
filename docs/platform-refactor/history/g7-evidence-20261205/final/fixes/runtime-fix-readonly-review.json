@@ -1,0 +1,178 @@
+{
+  "reviewDate": "2026-12-05",
+  "verdict": "限定runtime修复diff未发现新增可证生产缺陷；单worker回归具有有效的持锁save与并发reload进展断言，runtime身份检查有明确证据边界",
+  "findings": [],
+  "source": {
+    "path": "src/config/runtime.rs",
+    "sha256": "bb321654253a9dd5cf03b80d0be47483301ea0333e2d120bf38a9857fbe50524",
+    "matchesFrozen": true
+  },
+  "candidate": {
+    "path": "target/platform-refactor-validation/g7/runtime-fix-candidate/claude-pool",
+    "sha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87"
+  },
+  "verifiedLogs": [
+    {
+      "path": "target/platform-refactor-validation/g7/runtime-fix-gates/runtime-targeted.log",
+      "bytes": 18436,
+      "sha256": "05ab7f54dbe939576cf8445cd4fd6ce2fdd40888d03936254e0fc239ba814e73",
+      "resultSummaries": [
+        "    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 42s",
+        "test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 1693 filtered out; finished in 0.04s"
+      ],
+      "runtimeTestLines": [
+        "test config::runtime::tests::concurrent_reload_does_not_block_runtime_while_update_waits_for_persistence ... ok",
+        "test config::runtime::tests::concurrent_updates_and_local_installs_preserve_every_mutation ... ok",
+        "test config::runtime::tests::current_thread_persistence_keeps_independent_future_fallback ... ok",
+        "test config::runtime::tests::invalid_route_updates_are_rejected_without_an_optional_validator ... ok",
+        "test config::runtime::tests::snapshots_are_immutable_and_validation_failure_does_not_notify ... ok",
+        "test config::runtime::tests::synchronous_persistence_without_caller_runtime_preserves_roundtrip_and_failed_update ... ok"
+      ]
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/runtime-fix-gates/full-default.log",
+      "bytes": 212598,
+      "sha256": "85d93c56b68665314c494b733658e657a6a4fe0a0465b34c7d23d77e0c819110",
+      "resultSummaries": [
+        "    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.03s",
+        "test result: ok. 1686 passed; 0 failed; 13 ignored; 0 measured; 0 filtered out; finished in 1022.26s"
+      ],
+      "runtimeTestLines": [
+        "test config::runtime::tests::concurrent_reload_does_not_block_runtime_while_update_waits_for_persistence ... ok",
+        "test config::runtime::tests::concurrent_updates_and_local_installs_preserve_every_mutation ... ok",
+        "test config::runtime::tests::current_thread_persistence_keeps_independent_future_fallback ... ok",
+        "test config::runtime::tests::invalid_route_updates_are_rejected_without_an_optional_validator ... ok",
+        "test config::runtime::tests::snapshots_are_immutable_and_validation_failure_does_not_notify ... ok",
+        "test config::runtime::tests::synchronous_persistence_without_caller_runtime_preserves_roundtrip_and_failed_update ... ok"
+      ]
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/runtime-fix-gates/timing.log",
+      "bytes": 20325,
+      "sha256": "87810e8db354978157eb4841bd33dd592179f0783f108fa976526a70ec1342a9",
+      "resultSummaries": [
+        "    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.40s",
+        "test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 1691 filtered out; finished in 76.49s"
+      ],
+      "runtimeTestLines": []
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/runtime-fix-gates/clippy.log",
+      "bytes": 359,
+      "sha256": "17cac0270cb434290afd335a771e39f79f5f312f8fc87a1249483c0c4815a9cc",
+      "resultSummaries": [
+        "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 47.17s",
+        "Clippy emitted 549 warnings; the checked-in baseline allows 573."
+      ],
+      "runtimeTestLines": []
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/runtime-fix-gates/build.log",
+      "bytes": 44123,
+      "sha256": "1b8d91b279cf34c3293cadb7aee88ddc4bc38932e20fa83ed71506cf1cb0bb60",
+      "resultSummaries": [
+        "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 39.46s"
+      ],
+      "runtimeTestLines": []
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/runtime-fix-gates/check-no-default.log",
+      "bytes": 44122,
+      "sha256": "c64b3d2e028b2af99fe1bec1310847e93cc373e37c5bf24b01f4f9668d575b1a",
+      "resultSummaries": [
+        "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 8.78s"
+      ],
+      "runtimeTestLines": []
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/runtime-fix-gates/fmt.log",
+      "bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "resultSummaries": [],
+      "runtimeTestLines": []
+    }
+  ],
+  "singleWorkerRegression": {
+    "heldMutationEstablished": "save_started is emitted from persistence save while update_inner holds mutation; zero-permit semaphore keeps save pending until heartbeat completes",
+    "reloadCompetition": "separate task notifies entered then immediately invokes synchronous reload without async suspension; reload must enter same mutation critical section and cannot finish before save release",
+    "progressAsserted": "heartbeat yields4 times and a10ms timer completes before save semaphore release; both mutations complete under1s envelope and notification order is Updated then Reloaded",
+    "precisionLimit": "entered notify is before inner mutex.lock, not a hook proving parking_lot has already parked the OS thread at a specific instant. It establishes concurrent call ordering plus observed pending reload, not an instrumented mutex waiter trace.",
+    "runtimeNameLimit": "spawned tasks record worker name; equal name is not unique runtime identity. It distinguishes this explicitly named fallback runtime from caller default workers. Same-handle property is proven by production source branch, while liveness/order is proven by assertions.",
+    "notProven": "No actual PostgreSQL socket/driver/lock behavior in fake persistence; original full after load must independently pass."
+  },
+  "implementationReview": {
+    "blockingBoundaryBeforeMutex": true,
+    "callerHandleUsedForMultiThread": true,
+    "persistenceTimeoutUnchangedSeconds": 5,
+    "serializedInstallAndFailureNoInstallPreserved": true,
+    "noRuntimeFallbackUnchanged": true,
+    "currentThreadFallbackUnchanged": true,
+    "currentThreadDependentSameRuntimeProgressFixed": false,
+    "publicApiUnchanged": true,
+    "newAsyncApi": false
+  },
+  "b2IndependentH": {
+    "path": "target/platform-refactor-validation/g7/runtime/mixed-runtime_fix_20261205_h-results",
+    "verdict": "PASS",
+    "phases": 6,
+    "phaseVerdicts": [
+      {
+        "name": "claude_baseline",
+        "verdict": "PASS"
+      },
+      {
+        "name": "claude_other_saturated",
+        "verdict": "PASS"
+      },
+      {
+        "name": "claude_recovery",
+        "verdict": "PASS"
+      },
+      {
+        "name": "gemini_baseline",
+        "verdict": "PASS"
+      },
+      {
+        "name": "gemini_other_saturated",
+        "verdict": "PASS"
+      },
+      {
+        "name": "gemini_recovery",
+        "verdict": "PASS"
+      }
+    ],
+    "lifecycle": {
+      "mode": "mixed",
+      "startedAt": "2026-12-05T08:00:01.752103+00:00",
+      "seconds": 47.149807167,
+      "exitCode": 0,
+      "candidate": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime-fix-candidate/claude-pool",
+      "sha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87",
+      "cleanup": {
+        "noListener19381": true,
+        "noListener39181": true,
+        "databaseAbsent": true,
+        "redis13Empty": true,
+        "instanceAbsent": true,
+        "candidateUnchanged": true
+      },
+      "cleanupAllPass": true,
+      "output": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/mixed-runtime_fix_20261205_h-results"
+    }
+  },
+  "gateBoundary": {
+    "defaultFull": "1686 passed0failed13ignored observed complete",
+    "runtimeTargeted": "6passed0failed in0.04s",
+    "timing": "7passed1failed observed; do not claim new timing gate PASS",
+    "fullAfterLoadI": "running at handoff; report does not inspect or claim its final result",
+    "b15": "existing CLI posterror failures remain unrelated unresolved gates"
+  },
+  "actions": {
+    "sourceEdits": false,
+    "cargoRun": false,
+    "testsRun": false,
+    "servicesRun": false,
+    "resourceChanges": false,
+    "reportsOnly": true
+  }
+}

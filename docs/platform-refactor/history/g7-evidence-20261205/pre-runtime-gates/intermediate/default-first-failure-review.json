@@ -1,0 +1,33 @@
+{
+  "status": "complete_first_default_failure_log",
+  "log": "target/platform-refactor-validation/g7/full-default-before-eof-fix.log",
+  "logBytes": 215655,
+  "logSha256": "6c41e93b18b9f78676fbd6541e0ed830e7d01ef15929a13bc513a7d927d757b4",
+  "result": {
+    "passed": 1675,
+    "failed": 4,
+    "ignored": 13,
+    "seconds": 1559.8
+  },
+  "panicBlocks": [
+    {
+      "name": "dispatch::tests::failover::account_dispatch_uses_shared_request_deadline_before_pool_timeout",
+      "panic": "thread 'dispatch::tests::failover::account_dispatch_uses_shared_request_deadline_before_pool_timeout' (392739400) panicked at src/dispatch/tests/failover.rs:334:13:\nassertion `left == right` failed\n  left: \"account_wait_timeout\"\n right: \"account_deadline_exceeded\""
+    },
+    {
+      "name": "dispatch::tests::failover::account_not_found_invalid_model_uses_default_cross_pool_retry_status_codes",
+      "panic": "thread 'dispatch::tests::failover::account_not_found_invalid_model_uses_default_cross_pool_retry_status_codes' (392746773) panicked at src/dispatch/tests/failover.rs:532:6:\nnot found invalid-model failover should finish: Elapsed(())"
+    },
+    {
+      "name": "storage::postgres::schema::platform_migration_tests::platform_column_migration_preserves_legacy_rows_json_and_rejects_unknown_accounts",
+      "panic": "thread 'storage::postgres::schema::platform_migration_tests::platform_column_migration_preserves_legacy_rows_json_and_rejects_unknown_accounts' (392924654) panicked at src/storage/postgres/schema.rs:1761:14:\ncalled `Result::unwrap()` on an `Err` value: Database(PgDatabaseError { severity: Error, code: \"2BP01\", message: \"cannot drop column platform of table usage_records because other objects depend on it\", detail: Some(\"view usage_records_p_claude depends on column platform of table usage_records\\nview usage_records_p_gemini depends on column platform of table usage_records\"), hint: Some(\"Use DROP ... CASCADE to drop the dependent objects too.\"), position: None, where: None, schema: None, table: None, column: None, data_type: None, constraint: None, file: Some(\"dependency.c\"), line: Some(1204), routine: Some(\"reportDependentObjects\") })"
+    },
+    {
+      "name": "storage::postgres::tests::postgres_startup_migration_repairs_usage_dashboard_upgrade_columns",
+      "panic": "thread 'storage::postgres::tests::postgres_startup_migration_repairs_usage_dashboard_upgrade_columns' (392969930) panicked at src/storage/postgres/mod.rs:1116:64:\ncalled `Result::unwrap()` on an `Err` value: Database(PgDatabaseError { severity: Error, code: \"2BP01\", message: \"cannot drop column pricing_available of table usage_records because other objects depend on it\", detail: Some(\"view usage_records_p_claude depends on column pricing_available of table usage_records\\nview usage_records_p_gemini depends on column pricing_available of table usage_records\"), hint: Some(\"Use DROP ... CASCADE to drop the dependent objects too.\"), position: None, where: None, schema: None, table: None, column: None, data_type: None, constraint: None, file: Some(\"dependency.c\"), line: Some(1204), routine: Some(\"reportDependentObjects\") })"
+    }
+  ],
+  "readOnlyAudit": true,
+  "reruns": 0,
+  "notFinalCandidate": true
+}

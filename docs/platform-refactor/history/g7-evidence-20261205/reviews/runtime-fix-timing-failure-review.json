@@ -1,0 +1,178 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-12-05T09:03:55.504722+00:00",
+  "scope": "Read-only diagnosis; report files only; no source/assertion edits, Cargo, service, network or full i resource operations",
+  "classification": "RECOVERY_PHASE_PRECONDITION_UNPROVEN_WITH_NEW_SOFT_FAILURE_REDEMOTION",
+  "currentTimingGate": "FAIL twice; do not infer PASS from default suite ignored test",
+  "evidence": [
+    {
+      "path": "target/platform-refactor-validation/g7/runtime-fix-gates/timing.log",
+      "sha256": "87810e8db354978157eb4841bd33dd592179f0783f108fa976526a70ec1342a9",
+      "summary": [
+        "test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 1691 filtered out; finished in 76.49s"
+      ],
+      "panic": [
+        "恢复末轮两个池都应在承接流量：恢复池 0 次，健康池 256 次；全部恢复轮次 [4, 48, 0]；最终运行态 PoolRuntimeSnapshot { in_flight: 0, global_in_flight: 2, pool_cooldown_remaining_secs: 0, pool_cooldown_reason: None, model_cooldown: None, transient_failure_streak: 1, transient_failure_ttl: Some(27.504s), quality: Some(AccountQualityState { recent_error_rate: 1.1417484218413e-5, ttft_ewma_ms: None, latency_ewma_ms: Some(822.86177751996), sample_count: 96, probation_until_ms: Some(1796457996564), probation_level: 1, probation_cleared_at_ms: Some(1796457996564), degrade_window_sample_count: 52, degrade_window_failure_count: 1, degrade_window_started_at_ms: Some(1796457995064) }) }"
+      ],
+      "mtimeUtc": "2026-12-05T08:07:11.782496+00:00"
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/runtime-fix-gates/timing-failed-exact-recheck.log",
+      "sha256": "3f49f220c09975a6c3f0579992716f81bf745cb919a9787d046e5fa750917c38",
+      "summary": [
+        "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1698 filtered out; finished in 36.64s"
+      ],
+      "panic": [
+        "恢复末轮两个池都应在承接流量：恢复池 0 次，健康池 256 次；全部恢复轮次 [22, 59, 0]；最终运行态 PoolRuntimeSnapshot { in_flight: 0, global_in_flight: 0, pool_cooldown_remaining_secs: 0, pool_cooldown_reason: None, model_cooldown: None, transient_failure_streak: 8, transient_failure_ttl: Some(27.02s), quality: Some(AccountQualityState { recent_error_rate: 8.8462272117112e-8, ttft_ewma_ms: None, latency_ewma_ms: Some(706.09578880822), sample_count: 137, probation_until_ms: Some(1796459813058), probation_level: 1, probation_cleared_at_ms: Some(1796459813058), degrade_window_sample_count: 81, degrade_window_failure_count: 8, degrade_window_started_at_ms: Some(1796459811330) }) }"
+      ],
+      "mtimeUtc": "2026-12-05T08:36:54.249466+00:00"
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/timing-final.log",
+      "sha256": "238e5d371453e9b420944e8d6fff5b8b0cf35c2e6f2c21595a4d251278d386bb",
+      "summary": [
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 1688 filtered out; finished in 97.29s"
+      ],
+      "panic": [],
+      "mtimeUtc": "2026-12-05T01:29:49.043454+00:00"
+    }
+  ],
+  "historicalEvidence": [
+    {
+      "path": "target/platform-refactor-validation/g4-logs/timing-final-confirmed.log",
+      "sha256": "44f37c1b6e02d90940948cb2199295e70c461e67a133983e50ccd8a7846ff725",
+      "summary": [
+        "test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 1625 filtered out; finished in 88.55s"
+      ],
+      "panic": [],
+      "sameSourceProven": false
+    },
+    {
+      "path": "target/platform-refactor-validation/g4-logs/timing-final-stable.log",
+      "sha256": "56d67b8d2a1fe5d53083c0293a963c5f77103636aada06417ff8369ff0524264",
+      "summary": [
+        "test result: FAILED. 6 passed; 2 failed; 0 ignored; 0 measured; 1625 filtered out; finished in 95.81s"
+      ],
+      "panic": [
+        "恢复末轮两个池都应在承接流量：恢复池 0 次，健康池 256 次；全部恢复轮次 [2, 50, 0]"
+      ],
+      "sameSourceProven": false
+    },
+    {
+      "path": "target/platform-refactor-validation/g4-logs/timing-l2-recovery-window-fix.log",
+      "sha256": "3238d22d13a0a8140640508b5473a64250d9dbc5f9a59caf22f820e7d78a0a72",
+      "summary": [
+        "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1632 filtered out; finished in 37.46s"
+      ],
+      "panic": [
+        "恢复末轮两个池都应在承接流量：恢复池 0 次，健康池 256 次；全部恢复轮次 [33, 50, 0]"
+      ],
+      "sameSourceProven": false
+    }
+  ],
+  "archiveDeduplication": [
+    {
+      "path": "target/platform-refactor-validation/g7/archive-completed-before-full-with-marker-20261205/final/timing.log.gz",
+      "uncompressedSha256": "238e5d371453e9b420944e8d6fff5b8b0cf35c2e6f2c21595a4d251278d386bb",
+      "sameRunAsTimingFinal": true
+    },
+    {
+      "path": "target/platform-refactor-validation/g7/archive-completed-before-full-20261205/final/timing.log.gz",
+      "uncompressedSha256": "238e5d371453e9b420944e8d6fff5b8b0cf35c2e6f2c21595a4d251278d386bb",
+      "sameRunAsTimingFinal": true
+    }
+  ],
+  "sourceComparison": {
+    "previousFreeze": "target/platform-refactor-validation/g7/source-hashes-final.json",
+    "newFreeze": "target/platform-refactor-validation/g7/runtime-fix-gates/source-hashes.json",
+    "changedPaths": [
+      "src/config/runtime.rs"
+    ],
+    "currentDrift": [],
+    "qualityAndFixtureHashesUnchanged": true
+  },
+  "facts": {
+    "firstRecoveryHits": [
+      4,
+      48,
+      0
+    ],
+    "recheckRecoveryHits": [
+      22,
+      59,
+      0
+    ],
+    "firstFinalTransientStreak": 1,
+    "recheckFinalTransientStreak": 8,
+    "firstFinalTransientTtlSecs": 27.504,
+    "recheckFinalTransientTtlSecs": 27.02,
+    "firstFinalQuality": {
+      "samples": 96,
+      "windowSamples": 52,
+      "windowFailures": 1,
+      "errorEwma": 1.1417484218413e-05,
+      "latencyEwmaMs": 822.86177751996
+    },
+    "recheckFinalQuality": {
+      "samples": 137,
+      "windowSamples": 81,
+      "windowFailures": 8,
+      "errorEwma": 8.8462272117112e-08,
+      "latencyEwmaMs": 706.09578880822
+    },
+    "testConfig": {
+      "failureBudget": 64,
+      "waveConcurrency": 256,
+      "probationSecs": 2,
+      "maxProbationSecs": 2,
+      "rampSecs": 1,
+      "degradeWindowSecs": 2,
+      "probeSharePercent": 20,
+      "minSamples": 3,
+      "ttlWaitPollCount": 80,
+      "ttlWaitPollMs": 500,
+      "transientWindowSecs": 30,
+      "recoveryWaves": 3,
+      "originalLastShareRange": [
+        0.25,
+        0.75
+      ]
+    }
+  },
+  "mechanism": {
+    "newTransientKey": "Redis INCR sets EXPIRE30 only on value1; pre-recovery assertion observed streak0, final TTL27s therefore signals a recent key created after the observed clear (or delayed previous write after it), not merely leftover original TTL",
+    "selection": "Effective priority=base+streak*penalty; only best effective tier gets normal selection. Cross-tier probes require active probation. Expired probation+fresh streak can legitimately get zero traffic while healthy same-base peer exists.",
+    "latency": "latency EWMA measured from route.ctx.started_at through all dispatch attempts, not isolated upstream response. Final706/823ms alone cannot explain hard-tier starvation.",
+    "fixtureGap": "fail_first is count-based64. There is no failure-budget-exhausted check before waiting/recovery; assertion is after the already-failing last-wave assertions. Waiting loop emits no traffic. Minimal sample_count3 check does not wait all detached writes.",
+    "additionalCommentMismatch": "l2 config retry_max_attempts0 is interpreted by failover as adaptive available-pool attempts, not absolute no-failover; same_pool_retry_count0 disables only same pool retries. Successful outcomes may still have initial failed attempt to flaky pool.",
+    "conditionalCountFit": "Recheck137-(22+59)=56 prior samples; remaining64-56=8 equals new window failures/streak8. First96-(4+48)=44 prior samples;64-44=20 whilewindow shows1 andstreak1, so that simple accounting is not general proof (window reset, dropped/delayed samples/failover can differ)."
+  },
+  "unknown": [
+    "No mock hit/failure snapshots at pre-recovery boundary, so cannot prove the64 budget had exhausted.",
+    "No per-wave attempts/error reasons or timestamped sample/task drain; new soft failures could be fixture502 or transport/protocol failures, including delayed effects.",
+    "No healthy-pool final snapshot or candidate-score timeline; do not assert latency ranking is neutral.",
+    "No same-host same-state old/new controlled A/B; unchanged hot source does not prove no indirect environment/runtime influence.",
+    "The two archived g7 timing logs are copies of one run, not two independent same-source passes."
+  ],
+  "minimalDirection": [
+    "First preserve both original FAIL logs and all existing last-wave both-pools and25–75% assertions.",
+    "Make failure injection and recovery transition explicit through actual scheduler traffic: bounded failing/probe waves until mock.failures==64 and a stable snapshot confirms no unconsumed failure budget; fail that setup boundary if not reached. Do not clear production health keys or manually remove penalties.",
+    "Before TTL wait, wait for the real wave activity and detached quality/release effects to settle using per-pool counters/known expected sample progression or task-quiescence instrumentation; do not use cumulative sample_count>=3 as a wave fence.",
+    "Record before/after each recovery wave: mock hits/failures, both runtime snapshots, soft-failure reason counters/PTTL, candidate tier/probation progress, attempts with status/error and bounded timestamps. Assert no new injected failures once recovery begins.",
+    "If that explicit stable recovery precondition holds yet streak returns, classify the actual error. If streak stays0 but fair-share still fails, then inspect same-tier quality/load weights and sample latency before proposing product changes.",
+    "No blind repeated full timing runs or lowered fairness band. A single instrumented exact run after current full finishes is the minimal diagnostic verification; production changes only after a reproduced product cause."
+  ],
+  "hashes": {
+    "src/dispatch/tests/health.rs": "3ff2eae45e2f0320124bd19a7f5b965e1e63ed0fa4c454e7ff82db82838c0dc6",
+    "src/dispatch/tests/mod.rs": "fe06ea91466ccbdb79bde58145c82b074630e0ad4c52f8730eefe34ee7519fe0",
+    "src/dispatch/selection.rs": "5b5ae70f3079c6d769697beba31e131c63be6fdf84dcd124d2ff9835e25dcbac",
+    "src/dispatch/health.rs": "1024f100fb342cf11929ab37721f4492d85067e17917973f70ff9814b370bfe7",
+    "src/dispatch/failover.rs": "5c7bdb18a1fb9bcf7eb2a4823e722234ef282500157186c6e9939b7474f942f0",
+    "src/dispatch/record.rs": "5742026a056dc96720565d67d1336a4e60113f37404af74a09002e149dcd1c27",
+    "src/accounts/quality.rs": "482975921012732aaca15f78c9ac02b8ab2dbad477428b9f23e2a59fac163467",
+    "src/storage/redis/coordination.rs": "156263072ea049236cb9dd6404afbb2b9bbbae8fcdb849109c29f3a6631b7bf5",
+    "src/storage/redis/mod.rs": "f4fb7ee09565b0a383a285c6a087211b64b54fdbd201200b94f24ca19e9e57c5",
+    "scripts/ci/run-timing-sensitive-tests.mjs": "28f13073c603a25e3415ea42d0bce7122875603fc41eec44514195e3fc75ee2e",
+    "src/config/runtime.rs": "bb321654253a9dd5cf03b80d0be47483301ea0333e2d120bf38a9857fbe50524"
+  }
+}

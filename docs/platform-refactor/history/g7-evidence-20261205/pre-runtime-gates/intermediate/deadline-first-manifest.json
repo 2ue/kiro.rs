@@ -1,0 +1,22 @@
+{
+  "status": "frozen",
+  "productFiles": [
+    {
+      "path": "src/dispatch/capacity.rs",
+      "sha256": "e9ff256bc5d6e355907858d35e5b13ce7317b46cac4c685c3098949bc8b6ea64"
+    }
+  ],
+  "reportSha256": "07cde3b9f73cb1090ac839443c1996a1095614ed16454af69a42a8049c87c4bb",
+  "diffSha256": "15f4b7ae573198641be50e39b0d29d67ca10da282d18d98b998044d28609c89c",
+  "sourceLog": "target/platform-refactor-validation/g7/full-default-before-eof-fix.log",
+  "sourceLogSha256": "6c41e93b18b9f78676fbd6541e0ed830e7d01ef15929a13bc513a7d927d757b4",
+  "rustfmtVersion": "1.92.0",
+  "rustfmtCheck": "PASS",
+  "diffCheck": "PASS",
+  "cargoRun": false,
+  "servicesStarted": false,
+  "oldTestsModified": false,
+  "dynamicRetest": "pending_main_final_binary",
+  "zeroConfiguredWaitReachable": false,
+  "queueAdmissionRemainingUsesCheckedNow": true
+}

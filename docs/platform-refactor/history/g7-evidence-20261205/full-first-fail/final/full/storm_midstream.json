@@ -1,0 +1,171 @@
+{
+  "scenario": null,
+  "case": null,
+  "verdict": "PASS",
+  "phases": [
+    {
+      "segment": "steady:3.50877:30",
+      "secs": 9,
+      "arrivals": 77,
+      "attempts": 70,
+      "byStatus": {
+        "200": 70
+      },
+      "ok": 70,
+      "rejected": 0,
+      "rejectKinds": {},
+      "other": 0,
+      "otherKinds": {},
+      "finalFail": 0,
+      "okPerSecMin": 8,
+      "okPerSecAvg": 7.8,
+      "upstreamInFlightMax": 21,
+      "slotUseWhileWaiting": null,
+      "freeWhileWaiting": null,
+      "queuedMax": 0,
+      "okP95Max": 9723,
+      "rejectP95Max": 0,
+      "readyMsMax": 588,
+      "runtimeLagMsMax": 62,
+      "usageBacklogMax": 65,
+      "stallSecs": 0,
+      "idleWhileWaitingSecs": 0,
+      "slowRejectSecs": 0,
+      "usageLagSecs": 0,
+      "notReadySecs": 0
+    },
+    {
+      "segment": "steady:3.50877:30",
+      "secs": 17,
+      "arrivals": 72,
+      "attempts": 70,
+      "byStatus": {
+        "200": 48,
+        "stream_error": 22
+      },
+      "ok": 48,
+      "rejected": 0,
+      "rejectKinds": {},
+      "other": 22,
+      "otherKinds": {
+        "stream_error": 22
+      },
+      "finalFail": 22,
+      "okPerSecMin": 0,
+      "okPerSecAvg": 2.8,
+      "upstreamInFlightMax": 13,
+      "slotUseWhileWaiting": null,
+      "freeWhileWaiting": null,
+      "queuedMax": 0,
+      "okP95Max": 5922,
+      "rejectP95Max": 0,
+      "readyMsMax": 71,
+      "runtimeLagMsMax": 19,
+      "usageBacklogMax": 72,
+      "stallSecs": 0,
+      "idleWhileWaitingSecs": 0,
+      "slowRejectSecs": 0,
+      "usageLagSecs": 0,
+      "notReadySecs": 0
+    },
+    {
+      "segment": "steady:3.50877:60",
+      "secs": 32,
+      "arrivals": 149,
+      "attempts": 153,
+      "byStatus": {
+        "200": 153
+      },
+      "ok": 153,
+      "rejected": 0,
+      "rejectKinds": {},
+      "other": 0,
+      "otherKinds": {},
+      "finalFail": 0,
+      "okPerSecMin": 1,
+      "okPerSecAvg": 4.8,
+      "upstreamInFlightMax": 17,
+      "slotUseWhileWaiting": null,
+      "freeWhileWaiting": null,
+      "queuedMax": 0,
+      "okP95Max": 6414,
+      "rejectP95Max": 0,
+      "readyMsMax": 170,
+      "runtimeLagMsMax": 24,
+      "usageBacklogMax": 4,
+      "stallSecs": 0,
+      "idleWhileWaitingSecs": 0,
+      "slowRejectSecs": 0,
+      "usageLagSecs": 0,
+      "notReadySecs": 0
+    },
+    {
+      "segment": "drain",
+      "secs": 5,
+      "arrivals": 0,
+      "attempts": 10,
+      "byStatus": {
+        "200": 10
+      },
+      "ok": 10,
+      "rejected": 0,
+      "rejectKinds": {},
+      "other": 0,
+      "otherKinds": {},
+      "finalFail": 0,
+      "okPerSecMin": 0,
+      "okPerSecAvg": 2,
+      "upstreamInFlightMax": 6,
+      "slotUseWhileWaiting": null,
+      "freeWhileWaiting": null,
+      "queuedMax": 0,
+      "okP95Max": 5317,
+      "rejectP95Max": 0,
+      "readyMsMax": 81,
+      "runtimeLagMsMax": 18,
+      "usageBacklogMax": 3,
+      "stallSecs": 0,
+      "idleWhileWaitingSecs": 0,
+      "slowRejectSecs": 0,
+      "usageLagSecs": 0,
+      "notReadySecs": 0
+    }
+  ],
+  "resources": {
+    "start": {
+      "rssMb": 32.171875,
+      "fd": 64,
+      "fdByKind": {
+        "total": 64,
+        "downstream": 0,
+        "upstream": 0,
+        "db": 34,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    },
+    "peak": {
+      "rssMb": 61.515625,
+      "fd": 106
+    },
+    "end": {
+      "rssMb": 40.0625,
+      "fd": 100,
+      "fdByKind": {
+        "total": 100,
+        "downstream": 0,
+        "upstream": 0,
+        "db": 70,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    }
+  },
+  "problems": [],
+  "cleanup": null,
+  "policy": null,
+  "requestCount": 0,
+  "timelineCount": 63
+}

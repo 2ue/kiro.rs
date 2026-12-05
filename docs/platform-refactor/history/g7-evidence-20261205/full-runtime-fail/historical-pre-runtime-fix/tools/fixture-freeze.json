@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-12-05T05:23:59.054489+00:00",
+  "scope": "test fixture-only readiness contract update; ongoing full g runtime inputs unchanged",
+  "changedFile": "scripts/loadtest/acceptance-tools.test.mjs",
+  "fixtureDiff": {
+    "addedReadyFields": {
+      "globalInFlight": 0,
+      "pendingRedisReleases": 0
+    },
+    "allOtherBytesEqualToHead": true,
+    "oldAssertionsUnchanged": true
+  },
+  "test": {
+    "command": [
+      "node",
+      "--test",
+      "scripts/loadtest/acceptance-tools.test.mjs",
+      "scripts/loadtest/mixed-platform-contract.test.mjs",
+      "scripts/loadtest/tool-lifecycle.test.mjs",
+      "scripts/loadtest/validation-target.test.mjs"
+    ],
+    "TMPDIR": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/tool-fixture-temp",
+    "directoryReason": "Owned worktree TMPDIR was already used before the later exact runtime/tool-tests location request; no additional rerun necessary.",
+    "pass": 20,
+    "fail": 0,
+    "skipped": 0,
+    "durationMs": 9809.983209,
+    "log": "target/platform-refactor-validation/g7/loadtest-post-fixture-final-tests.log",
+    "fixtureChildrenAfter": [],
+    "oldFailureLogPreserved": true
+  },
+  "fullGInputs": {
+    "sourceFreeze": "tool-lifecycle-fix-freeze.json",
+    "files": 15,
+    "drift": [],
+    "sourceFiles": 335,
+    "sourceDrift": [],
+    "candidateSha256": "96d8ac0fc0b53b1fbbf3e4da556fda650556db5cb8a199a0058d1361ee1a46b7"
+  },
+  "gitDiffCheck": 0,
+  "hashes": {
+    "scripts/loadtest/acceptance-tools.test.mjs": "f8f95434fb9b4ec9de50a20fbe5aa71fbcb7790b2e2dd2b359855b5969d2bd2d",
+    "target/platform-refactor-validation/g7/loadtest-post-fixture-final-tests.log": "777539d2fa912c65683d42ca4583138d69551d6ad622f8104560a506194079a6",
+    "target/platform-refactor-validation/g7/loadtest-post-lifecycle-tests.log": "4157b0e024e7b34c4f30e5e266295181e71729aec31b51e3ab62426ed0f270e9",
+    "target/platform-refactor-validation/g7/tool-lifecycle-fix-freeze.json": "b55f0f787cb8f3575cd2459dcbb661ad3ffc58c411bf2a129ba61cc102fcaf19"
+  }
+}

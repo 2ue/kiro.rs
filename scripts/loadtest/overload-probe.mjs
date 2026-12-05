@@ -48,6 +48,7 @@
 
 import http from "node:http";
 import { processSample, resourceSummary } from "./lib/process-sample.mjs";
+import { createDrainWindow } from "./lib/overload-drain.mjs";
 
 function parseArgs(argv) {
   const out = {};
@@ -281,10 +282,13 @@ async function main() {
   let stop = false;
   let lastMockOk = 0;
   const mockOkHistory = [];
+  let drainWindow;
 
   const sampler = (async () => {
     while (!stop) {
       await sleep(1000);
+      if (stop) break;
+      const sampleStartedAtMs = performance.now();
       const sec = nowSec() - 1;
       const [ready, mock, writer] = await Promise.all([
         getJson(`${baseUrl.origin}/readyz`),
@@ -327,8 +331,11 @@ async function main() {
       const waiting = (queued || 0) > 0 || b.rejected > 0;
       const rejectP95 = pct(b.rejectMs, 95);
       resources.push(processSample(args.targetPid));
+      const sampleCompletedAtMs = performance.now();
       timeline.push({
         t: sec,
+        sampleStartedAtMs,
+        sampleCompletedAtMs,
         targetRate: Math.round(currentRate * 10) / 10,
         arrivals: b.arrivals,
         attempts: b.attempts,
@@ -355,6 +362,7 @@ async function main() {
                 .filter(([, ok]) => !ok)
                 .map(([name]) => name),
         queued,
+        globalInFlight: ready.body?.dispatch?.globalInFlight ?? null,
         runtimeLagMs: ready.body?.runtimeLagMs ?? null,
         pendingReleases: ready.body?.dispatch?.pendingRedisReleases ?? null,
         dispatchRate: ready.body?.dispatch?.dispatchRatePerSec ?? null,
@@ -383,6 +391,8 @@ async function main() {
         slowReject: rejectP95 !== null && rejectP95 > 1000,
         usageLag: usageBacklog !== null && usageBacklog > 2000,
       });
+      drainWindow?.observe({ ...timeline.at(-1), startedAtMs: sampleStartedAtMs,
+        completedAtMs: sampleCompletedAtMs, mockReady: mock.status });
     }
   })();
 
@@ -451,11 +461,19 @@ async function main() {
   currentRate = 0;
   // Drain: let open arrivals finish (bounded), keep sampling to see recovery.
   const drainStartSec = nowSec();
-  const drainUntil = Date.now() + Number(args.drainSecs || 90) * 1000;
-  while (openArrivals > 0 && Date.now() < drainUntil) await sleep(500);
-  await sleep(3000);
+  const drainStartedAtMs = performance.now();
+  const drainUntil = drainStartedAtMs + Number(args.drainSecs || 90) * 1000;
+  drainWindow = createDrainWindow(drainStartedAtMs, drainUntil);
+  while (!drainWindow.result().completedWithinDeadline && performance.now() < drainUntil) {
+    await sleep(Math.min(500, Math.max(0, drainUntil - performance.now())));
+  }
   stop = true;
   await sampler;
+  const drainEvidence = drainWindow.result();
+  if (!drainEvidence.completedWithinDeadline) {
+    const reason = "drain deadline exceeded before five consecutive real empty post-drain samples";
+    abortedReason = abortedReason ? `${abortedReason}; ${reason}` : reason;
+  }
 
   const phaseOf = (t) => {
     if (t >= drainStartSec) return segments.length;
@@ -542,6 +560,7 @@ async function main() {
     perRpm,
     segmentStartSecs,
     drainStartSec,
+    drainEvidence,
     capacity,
     accountSlots,
     globalMax,

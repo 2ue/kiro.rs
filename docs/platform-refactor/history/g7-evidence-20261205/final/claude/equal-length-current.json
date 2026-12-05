@@ -1,0 +1,861 @@
+{
+  "scope": "real_claude_cli_with_controlled_synthetic_upstream",
+  "management_schema": "platform-refactor",
+  "source_id": null,
+  "frozen_binary_path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime-fix-candidate/claude-pool",
+  "expected_binary_sha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87",
+  "binary_version": "claude-pool 1.0.21",
+  "cli_version": "2.1.280 (Claude Code)",
+  "cli_binary_sha256": "387a5c5dcdbb815085edf0baf79591f9d8894efe922bceaf3d75b1b08055229d",
+  "cli_provenance": {
+    "launch_path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/claude/claude-native-2.1.280",
+    "resolved_launch_path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/claude/claude-native-2.1.280",
+    "launch_file_sha256": "387a5c5dcdbb815085edf0baf79591f9d8894efe922bceaf3d75b1b08055229d",
+    "explicit_frozen_executable": true,
+    "declared_sha256": "387a5c5dcdbb815085edf0baf79591f9d8894efe922bceaf3d75b1b08055229d",
+    "integrity_before_cases": true,
+    "package_version": "2.1.280",
+    "package_native_sha256": "387a5c5dcdbb815085edf0baf79591f9d8894efe922bceaf3d75b1b08055229d",
+    "package_evidence_sha256": "fd4c64756122733a726fde54b9a6b36859820bac87ecf5776cfcd6c8501aa694",
+    "known_native_package_binary": true,
+    "note": "explicit launch file; native package identity requires matching recorded package hash/version",
+    "sha256_after": "387a5c5dcdbb815085edf0baf79591f9d8894efe922bceaf3d75b1b08055229d",
+    "integrity_after": true
+  },
+  "proxy_process": {
+    "pid": 88450,
+    "executable_path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/claude-runtime-fix-20261205-kkkk/g7-claude-owned-092b3x6w/claude-pool",
+    "sha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87",
+    "command_sha256": "111c5223fd818f86e94757cf1280887989c336543cf4b444e1a9bd9f178b6e55",
+    "mapped_executable_verified": true
+  },
+  "mock_process": {
+    "pid": 88228,
+    "node_path": "/Users/yuanfeijie/.volta/tools/image/node/24.21.0/bin/node",
+    "script_sha256": "506d3370b9e65518a9a7dba71f6331e77205247e16ce15300637cb7fc2255744"
+  },
+  "all_requested_cases_pass": true,
+  "cleanup_all_pass": true,
+  "cleanup": [
+    {
+      "check": "owned_processes_stopped",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "processes": [
+          {
+            "role": "cli",
+            "pid": 89640,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "cli",
+            "pid": 90001,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "cli",
+            "pid": 90470,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "cli",
+            "pid": 91053,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "cli",
+            "pid": 91510,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "cli",
+            "pid": 94489,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "proxy",
+            "pid": 88450,
+            "exit_code": 0,
+            "alive": false
+          },
+          {
+            "role": "mock",
+            "pid": 88228,
+            "exit_code": -15,
+            "alive": false
+          }
+        ]
+      }
+    },
+    {
+      "check": "owned_ports_released",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "proxy_free": true,
+        "mock_free": true
+      }
+    },
+    {
+      "check": "owned_database_removed",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "database": "claude_pool_r9_cli_712fa18b2a4247d0"
+      }
+    },
+    {
+      "check": "owned_redis_namespace_removed",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "deleted_owned_keys": 2,
+        "remaining_db13_keys": 0,
+        "foreign_keys_deleted": 0
+      }
+    },
+    {
+      "check": "frozen_binary_integrity",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "sha256_after": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87"
+      }
+    },
+    {
+      "check": "owned_directory_removed",
+      "passed": true,
+      "detail": {
+        "passed": true,
+        "directory_removed": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/claude-runtime-fix-20261205-kkkk/g7-claude-owned-092b3x6w"
+      }
+    }
+  ],
+  "not_proven": [
+    "real_upstream_compatibility",
+    "1.0.19_baseline_equivalence",
+    "signed_thinking",
+    "real_subscription_or_Gemini_accounts"
+  ],
+  "caseCount": 6,
+  "counts": {
+    "PASS": 6
+  },
+  "cases": [
+    {
+      "case": "normal",
+      "verdict": "PASS",
+      "exit_code": 0,
+      "timeout": false,
+      "elapsed_seconds": 0.666617458000001,
+      "problems": [],
+      "proxy_usage_association": {
+        "method": "per_case_capture_marker_to_proxy_request_id_exact_admin_query",
+        "complete": true,
+        "expected_request_count": 1,
+        "matched_record_count": 1,
+        "upstream_call_count": 1,
+        "matched_attempt_count": 1,
+        "request_id_sha256": [
+          "6d81fbf247f96b246348f3ad9eb5f07eaa49afb553cd6a71527e15894a48c0b4"
+        ],
+        "cli_assistant_request_id_sha256": [
+          "6d81fbf247f96b246348f3ad9eb5f07eaa49afb553cd6a71527e15894a48c0b4"
+        ],
+        "cli_ids_are_capture_subset": true,
+        "attempt_status_multiset": [
+          "200"
+        ],
+        "capture": {
+          "event_count": 27,
+          "event_types": {
+            "http_ingress": 2,
+            "http_egress": 2,
+            "client_request": 1,
+            "external_upstream_request": 1,
+            "external_upstream_response": 1,
+            "upstream_frame": 6,
+            "external_upstream_chunk": 6,
+            "client_sse": 5,
+            "upstream_stream_end": 1,
+            "request_summary": 1,
+            "client_stream_end": 1
+          },
+          "request_count": 1,
+          "unrelated_inference_count": 0,
+          "events_sha256": "81b6fe1bb4df577317234c643ab24f3f912f793cdbf1fd72b7c5664ec8adecdb",
+          "events_bytes": 19833
+        },
+        "capture_session_id_sha256": "e3d3e980f77888dba436e199e8bfcf26896e3f5c45a6d09f32bea38f1f14d80e",
+        "capture_dropped_events": 0,
+        "capture_stop_reason": "admin_stop",
+        "exact_usage_poll_count": 2,
+        "missing_request_id_sha256": []
+      },
+      "same_downstream_request_failover_verified": null,
+      "client": {
+        "usage": [
+          {
+            "input_tokens": 1234,
+            "output_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0
+          },
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "partial_text_events": 0,
+        "errors": [],
+        "result_count": 1
+      }
+    },
+    {
+      "case": "stream",
+      "verdict": "PASS",
+      "exit_code": 0,
+      "timeout": false,
+      "elapsed_seconds": 0.8092629999999996,
+      "problems": [],
+      "proxy_usage_association": {
+        "method": "per_case_capture_marker_to_proxy_request_id_exact_admin_query",
+        "complete": true,
+        "expected_request_count": 1,
+        "matched_record_count": 1,
+        "upstream_call_count": 1,
+        "matched_attempt_count": 1,
+        "request_id_sha256": [
+          "79a787895101ae216530aab1d098dde3bd407a6ce0df957b9b59d4eddf1bdbce"
+        ],
+        "cli_assistant_request_id_sha256": [
+          "79a787895101ae216530aab1d098dde3bd407a6ce0df957b9b59d4eddf1bdbce"
+        ],
+        "cli_ids_are_capture_subset": true,
+        "attempt_status_multiset": [
+          "200"
+        ],
+        "capture": {
+          "event_count": 36,
+          "event_types": {
+            "http_ingress": 2,
+            "http_egress": 2,
+            "client_request": 1,
+            "external_upstream_request": 1,
+            "external_upstream_response": 1,
+            "upstream_frame": 9,
+            "external_upstream_chunk": 9,
+            "client_sse": 8,
+            "upstream_stream_end": 1,
+            "request_summary": 1,
+            "client_stream_end": 1
+          },
+          "request_count": 1,
+          "unrelated_inference_count": 0,
+          "events_sha256": "87be0538139e62752491a65afc4b1c0f45c4319d0d9fb44503d4bfed9fc21f10",
+          "events_bytes": 23097
+        },
+        "capture_session_id_sha256": "b41b7d86b7a0f69518f5ca969ebd7fe1758f5d4fa6bec18e050ea38e43ca6737",
+        "capture_dropped_events": 0,
+        "capture_stop_reason": "admin_stop",
+        "exact_usage_poll_count": 2,
+        "missing_request_id_sha256": []
+      },
+      "same_downstream_request_failover_verified": null,
+      "client": {
+        "usage": [
+          {
+            "input_tokens": 1234,
+            "output_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0
+          },
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "partial_text_events": 4,
+        "errors": [],
+        "result_count": 1
+      }
+    },
+    {
+      "case": "tools",
+      "verdict": "PASS",
+      "exit_code": 0,
+      "timeout": false,
+      "elapsed_seconds": 0.4981416250000006,
+      "problems": [],
+      "proxy_usage_association": {
+        "method": "per_case_capture_marker_to_proxy_request_id_exact_admin_query",
+        "complete": true,
+        "expected_request_count": 3,
+        "matched_record_count": 3,
+        "upstream_call_count": 3,
+        "matched_attempt_count": 3,
+        "request_id_sha256": [
+          "0e57658aed39b584d4a54211b6c4cc04eb62743b25a9f36e9d20eac8049f69cd",
+          "f0e0ddf1919fd59e89e31b782c76dcea9dfad4a17b2ca6e6681a217ac138e5ff",
+          "fedc1350a1e64f55151b3586da7e8131b297e55a4b977dcd9ed5059544db51e0"
+        ],
+        "cli_assistant_request_id_sha256": [
+          "0e57658aed39b584d4a54211b6c4cc04eb62743b25a9f36e9d20eac8049f69cd",
+          "f0e0ddf1919fd59e89e31b782c76dcea9dfad4a17b2ca6e6681a217ac138e5ff",
+          "fedc1350a1e64f55151b3586da7e8131b297e55a4b977dcd9ed5059544db51e0"
+        ],
+        "cli_ids_are_capture_subset": true,
+        "attempt_status_multiset": [
+          "200",
+          "200",
+          "200"
+        ],
+        "capture": {
+          "event_count": 77,
+          "event_types": {
+            "http_ingress": 4,
+            "http_egress": 4,
+            "client_request": 3,
+            "external_upstream_request": 3,
+            "external_upstream_response": 3,
+            "upstream_frame": 18,
+            "external_upstream_chunk": 18,
+            "client_sse": 15,
+            "upstream_stream_end": 3,
+            "request_summary": 3,
+            "client_stream_end": 3
+          },
+          "request_count": 3,
+          "unrelated_inference_count": 0,
+          "events_sha256": "c3bd8b41479fdbdba1e1b6d9cf839c85e7c1b637449f5c49db10d2a9f8400553",
+          "events_bytes": 70296
+        },
+        "capture_session_id_sha256": "74dabe69611edc6f433a5e3c6fd1356d549a57487505f1594e11550729897aef",
+        "capture_dropped_events": 0,
+        "capture_stop_reason": "admin_stop",
+        "exact_usage_poll_count": 2,
+        "missing_request_id_sha256": []
+      },
+      "same_downstream_request_failover_verified": null,
+      "client": {
+        "usage": [
+          {
+            "input_tokens": 1234,
+            "output_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0
+          },
+          {
+            "input_tokens": 1234,
+            "output_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0
+          },
+          {
+            "input_tokens": 1234,
+            "output_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0
+          },
+          {
+            "input_tokens": 3702,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 72,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "terminal_usage": [
+          {
+            "input_tokens": 3702,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 72,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [
+          {
+            "id": "toolu_a13_read_1",
+            "name": "Read"
+          },
+          {
+            "id": "toolu_a13_read_2",
+            "name": "Read"
+          }
+        ],
+        "partial_text_events": 1,
+        "errors": [],
+        "result_count": 1
+      }
+    },
+    {
+      "case": "failover",
+      "verdict": "PASS",
+      "exit_code": 0,
+      "timeout": false,
+      "elapsed_seconds": 0.5074397910000013,
+      "problems": [],
+      "proxy_usage_association": {
+        "method": "per_case_capture_marker_to_proxy_request_id_exact_admin_query",
+        "complete": true,
+        "expected_request_count": 1,
+        "matched_record_count": 1,
+        "upstream_call_count": 2,
+        "matched_attempt_count": 2,
+        "request_id_sha256": [
+          "8ae164cda5a43f7f65cd9621d5fad4855e2ceb7dade845377efa1c7cb6490c09"
+        ],
+        "cli_assistant_request_id_sha256": [
+          "8ae164cda5a43f7f65cd9621d5fad4855e2ceb7dade845377efa1c7cb6490c09"
+        ],
+        "cli_ids_are_capture_subset": true,
+        "attempt_status_multiset": [
+          "200",
+          "500"
+        ],
+        "capture": {
+          "event_count": 30,
+          "event_types": {
+            "http_ingress": 2,
+            "http_egress": 2,
+            "client_request": 1,
+            "external_upstream_request": 2,
+            "external_upstream_response": 2,
+            "upstream_error_body": 1,
+            "upstream_frame": 6,
+            "external_upstream_chunk": 6,
+            "client_sse": 5,
+            "upstream_stream_end": 1,
+            "request_summary": 1,
+            "client_stream_end": 1
+          },
+          "request_count": 1,
+          "unrelated_inference_count": 0,
+          "events_sha256": "8b9b5ced66831593eff6a55b5d8ff09ca845ab481b149715ef770bab4de95762",
+          "events_bytes": 23275
+        },
+        "capture_session_id_sha256": "31efdc819393b922bf2f163bd26459798ac02a9ee4af51c879b5fe01eedfb504",
+        "capture_dropped_events": 0,
+        "capture_stop_reason": "admin_stop",
+        "exact_usage_poll_count": 2,
+        "missing_request_id_sha256": []
+      },
+      "same_downstream_request_failover_verified": true,
+      "client": {
+        "usage": [
+          {
+            "input_tokens": 1234,
+            "output_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0
+          },
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "partial_text_events": 1,
+        "errors": [],
+        "result_count": 1
+      }
+    },
+    {
+      "case": "long_stream",
+      "verdict": "PASS",
+      "exit_code": 0,
+      "timeout": false,
+      "elapsed_seconds": 34.599486125,
+      "problems": [],
+      "proxy_usage_association": {
+        "method": "per_case_capture_marker_to_proxy_request_id_exact_admin_query",
+        "complete": true,
+        "expected_request_count": 1,
+        "matched_record_count": 1,
+        "upstream_call_count": 1,
+        "matched_attempt_count": 1,
+        "request_id_sha256": [
+          "fed7e0bd4d3083db405179a44035116e0f9cbd4742d5d96c7a4400b9524f88b5"
+        ],
+        "cli_assistant_request_id_sha256": [
+          "fed7e0bd4d3083db405179a44035116e0f9cbd4742d5d96c7a4400b9524f88b5"
+        ],
+        "cli_ids_are_capture_subset": true,
+        "attempt_status_multiset": [
+          "200"
+        ],
+        "capture": {
+          "event_count": 129,
+          "event_types": {
+            "http_ingress": 2,
+            "http_egress": 2,
+            "client_request": 1,
+            "external_upstream_request": 1,
+            "external_upstream_response": 1,
+            "upstream_frame": 40,
+            "external_upstream_chunk": 40,
+            "client_sse": 39,
+            "upstream_stream_end": 1,
+            "request_summary": 1,
+            "client_stream_end": 1
+          },
+          "request_count": 1,
+          "unrelated_inference_count": 0,
+          "events_sha256": "4fbc4b650ad9681038a99f30e876443b4a4e81446702057124f75e8ef7c2e533",
+          "events_bytes": 57128
+        },
+        "capture_session_id_sha256": "fb8d95b3eb0c5a6a88e50b49856995a0e5febb85fac9dbeb4931327e6db02f59",
+        "capture_dropped_events": 0,
+        "capture_stop_reason": "admin_stop",
+        "exact_usage_poll_count": 2,
+        "missing_request_id_sha256": []
+      },
+      "same_downstream_request_failover_verified": null,
+      "client": {
+        "usage": [
+          {
+            "input_tokens": 1234,
+            "output_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0
+          },
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "partial_text_events": 35,
+        "errors": [],
+        "result_count": 1
+      }
+    },
+    {
+      "case": "disconnect",
+      "verdict": "PASS",
+      "exit_code": 0,
+      "timeout": false,
+      "elapsed_seconds": 0.8924414170000006,
+      "problems": [],
+      "proxy_usage_association": {
+        "method": "per_case_capture_marker_to_proxy_request_id_exact_admin_query",
+        "complete": true,
+        "expected_request_count": 2,
+        "matched_record_count": 2,
+        "upstream_call_count": 2,
+        "matched_attempt_count": 2,
+        "request_id_sha256": [
+          "b473e51542562cbb9f6e54ebf707b007a1e1345ecf8de529f35033357c3313c5",
+          "c43fa0855fdc77d7091273c696e2569895d6e319ea9097c2c9058afaa954c8a0"
+        ],
+        "cli_assistant_request_id_sha256": [
+          "c43fa0855fdc77d7091273c696e2569895d6e319ea9097c2c9058afaa954c8a0"
+        ],
+        "cli_ids_are_capture_subset": true,
+        "attempt_status_multiset": [
+          "200",
+          "200"
+        ],
+        "capture": {
+          "event_count": 27,
+          "event_types": {
+            "http_ingress": 3,
+            "http_egress": 3,
+            "client_request": 2,
+            "external_upstream_request": 2,
+            "external_upstream_response": 2,
+            "upstream_frame": 3,
+            "external_upstream_chunk": 3,
+            "client_sse": 3,
+            "upstream_stream_end": 1,
+            "request_summary": 2,
+            "client_stream_end": 1,
+            "external_upstream_body": 1,
+            "client_response": 1
+          },
+          "request_count": 2,
+          "unrelated_inference_count": 0,
+          "events_sha256": "0dfb5942964cb88ba168e63eacb6c862a826308e705c73f4d4855d624ed2fd27",
+          "events_bytes": 28423
+        },
+        "capture_session_id_sha256": "ba119657b3271e3f08bc8fd111fcec581ebcdfd8081ae10ae1147bfe7cee11bc",
+        "capture_dropped_events": 0,
+        "capture_stop_reason": "admin_stop",
+        "exact_usage_poll_count": 2,
+        "missing_request_id_sha256": []
+      },
+      "same_downstream_request_failover_verified": null,
+      "client": {
+        "usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          },
+          {
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "terminal_usage": [
+          {
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "partial_text_events": 1,
+        "errors": [],
+        "result_count": 1
+      }
+    }
+  ]
+}

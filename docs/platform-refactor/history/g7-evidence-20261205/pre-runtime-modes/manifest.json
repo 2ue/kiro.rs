@@ -1,0 +1,378 @@
+{
+  "schemaVersion": 1,
+  "scope": "Completed defaults8 quick21 original byte evidence and file audit; original full failure preserved separately",
+  "status": "DEFAULTS8PASS-QUICK21PASS; ORIGINAL-FULL-FAIL-RETAINED; corrected-full-rerun-pending",
+  "sourceSpecSha256": "d9f7bbbc93f12cd2b416681c59492a75758133ed1e945ab03b05a6d52a397669",
+  "items": [
+    {
+      "role": "defaults completed original SUMMARY.md byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/defaults-final_20261205_e-results/SUMMARY.md",
+      "destination": "final/defaults/SUMMARY.md.gz",
+      "sourceSha256": "c3074691bec3a1760bed5e58fd4f3eded57e3a89fbcd2b85bffc53042d926095",
+      "sourceBytes": 2714,
+      "archiveSha256": "e705ca401d43ed55855b8c31adde34ed954f908f7ff277f1bf060865610ab8a8",
+      "archiveBytes": 780,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "defaults completed original lifecycle.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/defaults-final_20261205_e-results/lifecycle.json",
+      "destination": "final/defaults/lifecycle.json.gz",
+      "sourceSha256": "928b4ed3a61ca0f2a61a801e2cc7aba742b71d1f2a7bb938e2a05e5dce7462ca",
+      "sourceBytes": 721,
+      "archiveSha256": "cc61595ea1a26297f3f79565eb1f5cb02ee9b65416aedded4535ef7d33e70367",
+      "archiveBytes": 385,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "defaults completed original normal.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/defaults-final_20261205_e-results/normal.json",
+      "destination": "final/defaults/normal.json.gz",
+      "sourceSha256": "769743da025360695515ef57ed441cb5b5d7c684a9ff3dd72aa69f0426edd71b",
+      "sourceBytes": 6962,
+      "archiveSha256": "07f7aafba37b75ac771fc583bfb7ddf6583981fd79b5cd44cd17e55e03e85346",
+      "archiveBytes": 1066,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "defaults completed original sudden_burst.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/defaults-final_20261205_e-results/sudden_burst.json",
+      "destination": "final/defaults/sudden_burst.json.gz",
+      "sourceSha256": "1706cb032a999a217f41bac1ff8b859b93b6ee02ceff00fc65795db194cdca8d",
+      "sourceBytes": 19172,
+      "archiveSha256": "a1f21a6da49816d81b9373d151e3a030e7f6298d0c6035170d8badefcf40d7c6",
+      "archiveBytes": 1802,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "defaults completed original sustained_overload.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/defaults-final_20261205_e-results/sustained_overload.json",
+      "destination": "final/defaults/sustained_overload.json.gz",
+      "sourceSha256": "92a023f9d7b13243e845d79e393fa51f9db3dfe2b91ab057ee1903626a3375b1",
+      "sourceBytes": 20358,
+      "archiveSha256": "d106878bd72153415840ca661346c27edfd355f6ef843e9be2ab497f55a4a0e5",
+      "archiveBytes": 1735,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "defaults completed original burst_with_errors_recovering.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/defaults-final_20261205_e-results/burst_with_errors_recovering.json",
+      "destination": "final/defaults/burst_with_errors_recovering.json.gz",
+      "sourceSha256": "c1b6eee0023ebce7f286bd62d8bd23714fde9c23514804dc51c5be22c64e8e88",
+      "sourceBytes": 21058,
+      "archiveSha256": "4c2467974f9ab93d312926deb6e7e4af6dd69a14433058c5cebdf8d644cb52e7",
+      "archiveBytes": 2086,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "defaults completed original heterogeneous_accounts.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/defaults-final_20261205_e-results/heterogeneous_accounts.json",
+      "destination": "final/defaults/heterogeneous_accounts.json.gz",
+      "sourceSha256": "43fcd661c28ef757178ef3ba633d19d8b15c45a1d3f2e678b003d66be90c4315",
+      "sourceBytes": 45093,
+      "archiveSha256": "cd570a42b71025dcd83d92d20f93d693250d0605904a359688a549959d741109",
+      "archiveBytes": 3190,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "defaults completed original long_streams_hold_slots.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/defaults-final_20261205_e-results/long_streams_hold_slots.json",
+      "destination": "final/defaults/long_streams_hold_slots.json.gz",
+      "sourceSha256": "98ab7bbf653ed8ccbc9a415c95e0476d6da11241a952c0b14770e87a926fdb2c",
+      "sourceBytes": 39157,
+      "archiveSha256": "4f9dad2821a6b281e93db4977fd61bcc8ac2a76b97ba169debe348d132849e68",
+      "archiveBytes": 2654,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "defaults completed original mid_stream_resets.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/defaults-final_20261205_e-results/mid_stream_resets.json",
+      "destination": "final/defaults/mid_stream_resets.json.gz",
+      "sourceSha256": "b8e80dff4297dfaaeb2dd867d05805774122591e7b1f17948d4ef3e331c6e90a",
+      "sourceBytes": 15366,
+      "archiveSha256": "c743ccc3cd3b9c8d6ada5089961722c02287344a67c6d7b006513dc7a3580936",
+      "archiveBytes": 1609,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "defaults completed original sudden_burst_sustained.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/defaults-final_20261205_e-results/sudden_burst_sustained.json",
+      "destination": "final/defaults/sudden_burst_sustained.json.gz",
+      "sourceSha256": "d7c8ef835eda94600ddeef54bb6ed3f76d594c64a111ceba8c4ec3d3103e5c05",
+      "sourceBytes": 54251,
+      "archiveSha256": "a4215eb208ebe3ab6dda1478a2b910f503d9cb66661c02eba59eaa6bb0fe3fc0",
+      "archiveBytes": 3606,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original SUMMARY.md byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/SUMMARY.md",
+      "destination": "final/quick/SUMMARY.md.gz",
+      "sourceSha256": "3053c82859e582b6312965c96b3968f0821d630d0c3a2100ded8d22af6844366",
+      "sourceBytes": 7468,
+      "archiveSha256": "5d59fb0406e0b8de6b6fe478c40fb66238ed1d2ea756f695ddeff2e38b3a58e3",
+      "archiveBytes": 1599,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original lifecycle.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/lifecycle.json",
+      "destination": "final/quick/lifecycle.json.gz",
+      "sourceSha256": "f6fc8d718f71f929d76efeb84a01821e76035c7a716209cfa9a89bf87998c6cd",
+      "sourceBytes": 716,
+      "archiveSha256": "b165896008eed4da8bb4b2aed2760cd534564a76ebe5b9a290068b3ec81e84a6",
+      "archiveBytes": 384,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original normal.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/normal.json",
+      "destination": "final/quick/normal.json.gz",
+      "sourceSha256": "c58612d774cee11d4d34168b8d1814b494b37982809de1ee6d5e6343c8ede344",
+      "sourceBytes": 7873,
+      "archiveSha256": "8af158739a755053f7242037a24c6d99fabd889e3d3472fdafbcca750e65235b",
+      "archiveBytes": 1112,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original sudden_burst.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/sudden_burst.json",
+      "destination": "final/quick/sudden_burst.json.gz",
+      "sourceSha256": "503d9f41fef1d7522aa925eb45e703fab15c8b4386d72345f1c33dbabc9fdc33",
+      "sourceBytes": 22876,
+      "archiveSha256": "237a2679495a9fb4a9620e3db562152390672b4d7ef34bac6ee08b47f311a4d4",
+      "archiveBytes": 1975,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original sustained_overload.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/sustained_overload.json",
+      "destination": "final/quick/sustained_overload.json.gz",
+      "sourceSha256": "360e3d03eadb6c20e7086f2f371bcad8f25141cce84712880df51bdaa7a03ba9",
+      "sourceBytes": 28240,
+      "archiveSha256": "2e8d04ef647a3adc3a538232c050eb920c7edeef457941af86b548c9ce86c08d",
+      "archiveBytes": 2041,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original burst_with_errors_recovering.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/burst_with_errors_recovering.json",
+      "destination": "final/quick/burst_with_errors_recovering.json.gz",
+      "sourceSha256": "6aad253b01c017309f43ff26c5fa4ac9092b58ffb94a6577681ca567c02fa68c",
+      "sourceBytes": 30490,
+      "archiveSha256": "96a5882ca1668bfafc618b1e29c78b3843b4c96f5732df18228709e54a02f509",
+      "archiveBytes": 2562,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original burst_with_short_outage.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/burst_with_short_outage.json",
+      "destination": "final/quick/burst_with_short_outage.json.gz",
+      "sourceSha256": "37bbcb9208dce45d115d3b443a46cc0b5900cd1e8652cc49700eeada0bd62b71",
+      "sourceBytes": 25198,
+      "archiveSha256": "e1eba725d5a05c1bc3180c03613f9abe79353b062172cfbd4d63ab6f0d4dfd87",
+      "archiveBytes": 2161,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original burst_with_long_outage.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/burst_with_long_outage.json",
+      "destination": "final/quick/burst_with_long_outage.json.gz",
+      "sourceSha256": "f71d7c85ac4211e46f924e33adab5d6fbf03642aec018e0847096eb758aff4b6",
+      "sourceBytes": 32014,
+      "archiveSha256": "81da77a1d5edfacd3c3fec00e0183d5968276b55cd4056c82957c2334c1f669b",
+      "archiveBytes": 2411,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original single_account_failing.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/single_account_failing.json",
+      "destination": "final/quick/single_account_failing.json.gz",
+      "sourceSha256": "e952eef554422314f90bb73a6f5d867e926b1ad46b1f99a47814e48d6fbdd8bf",
+      "sourceBytes": 16291,
+      "archiveSha256": "23e6f3c6e3d4093218e08bbb5d3122d2732a672553e1fa4b6e5ddd597faa3202",
+      "archiveBytes": 1696,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original connection_resets.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/connection_resets.json",
+      "destination": "final/quick/connection_resets.json.gz",
+      "sourceSha256": "0bc12ec7c05d1f2e8811eade77c4cd4baaa2a23a7eb6f3a495ca5984c8306fee",
+      "sourceBytes": 15055,
+      "archiveSha256": "7f5dd81f7552152463a3d5de320f6dcd6da0310aaba7463554bbe5e2cf96ba4c",
+      "archiveBytes": 1656,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original long_stream_burst.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/long_stream_burst.json",
+      "destination": "final/quick/long_stream_burst.json.gz",
+      "sourceSha256": "b4901662662af020966fc234c6ea5d741423f05f4b59cb837410271617d31ada",
+      "sourceBytes": 19867,
+      "archiveSha256": "3afdc22dcc15a08f92e22099a2ceab7348d6d034f648cc6e42038366450965e5",
+      "archiveBytes": 1646,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original mid_stream_resets.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/mid_stream_resets.json",
+      "destination": "final/quick/mid_stream_resets.json.gz",
+      "sourceSha256": "084df7385135261eedd69b58a8e32259e6f0fbdf4cba4a3d8429d35be1d5ac60",
+      "sourceBytes": 14910,
+      "archiveSha256": "20f616f1aab4c058a08269cafdce50a660de17127fa3e159ea16a5bb8af92011",
+      "archiveBytes": 1634,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original client_timeouts.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/client_timeouts.json",
+      "destination": "final/quick/client_timeouts.json.gz",
+      "sourceSha256": "cfe5d52b4a23a26bbabcc6266bfe962d9dd440efab57d88f0ff51f3e981189a5",
+      "sourceBytes": 13018,
+      "archiveSha256": "5b6364f411c8f810ea9bdeda632adc23f9ba8cb4091d21ea244a2193642d89f4",
+      "archiveBytes": 1453,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original burst_errors_then_recover.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/burst_errors_then_recover.json",
+      "destination": "final/quick/burst_errors_then_recover.json.gz",
+      "sourceSha256": "d2e33902e9df0df2bff09517ad98cd284d7692554365b87c3329a502f1d7ae1e",
+      "sourceBytes": 41146,
+      "archiveSha256": "24110ff5c1b7bc94a2b9ff14e2bf3c989f0b5d982a431ac3a5c110c37ce7cf72",
+      "archiveBytes": 3095,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original burst_errors_never_recover.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/burst_errors_never_recover.json",
+      "destination": "final/quick/burst_errors_never_recover.json.gz",
+      "sourceSha256": "69a2ca09325c145a8ad91625c81a01015ef8a895d7e6fcc0d2e3e3b30a17da76",
+      "sourceBytes": 72997,
+      "archiveSha256": "976814853605f1d176fc636fb4221d9a90acfb8433f8419c3637d98114402a85",
+      "archiveBytes": 4343,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original sudden_burst_sustained.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/sudden_burst_sustained.json",
+      "destination": "final/quick/sudden_burst_sustained.json.gz",
+      "sourceSha256": "2cea5528e0533b662dd5d7b1106d1efdceae8e4198ac55619db4f9664897cbac",
+      "sourceBytes": 55700,
+      "archiveSha256": "e227036b16b0975a3a274b32ccf7c4d57dee9c65f99b0af27c94759f17d6ca0a",
+      "archiveBytes": 3560,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original heterogeneous_accounts.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/heterogeneous_accounts.json",
+      "destination": "final/quick/heterogeneous_accounts.json.gz",
+      "sourceSha256": "7f3013dafdbc48d4a4670b40f4452d2b3fde5c45b7f3d21e253bed9b715c8ee4",
+      "sourceBytes": 71072,
+      "archiveSha256": "c1693282ca6c45eea37dc111f745c691adfe24fa0ef7efd6af455621f2194c91",
+      "archiveBytes": 4192,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original accounts_suspended_then_restored.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/accounts_suspended_then_restored.json",
+      "destination": "final/quick/accounts_suspended_then_restored.json.gz",
+      "sourceSha256": "bc1bdd395860a347c3f8d8da541dc849c1f0b6acca6eed3f19d6c8198d84c1c2",
+      "sourceBytes": 63025,
+      "archiveSha256": "7c902ee32fd0a166cb6ccb04859ea43319eec7fbf94466248bb9cc2e8d8e08d2",
+      "archiveBytes": 3778,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original steady_ok.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/steady_ok.json",
+      "destination": "final/quick/steady_ok.json.gz",
+      "sourceSha256": "89991b96218d265dfcebd843df59d583d880067977db3db9f6ce3f01752c24b9",
+      "sourceBytes": 87730,
+      "archiveSha256": "221b2d675739ef8def96e5799c454a45b2a2d5c697fffd5c46b38a755b357294",
+      "archiveBytes": 4150,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original spike_sub2api.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/spike_sub2api.json",
+      "destination": "final/quick/spike_sub2api.json.gz",
+      "sourceSha256": "f6147215d9f2ef91a69c1c7a3aac7d1fdcf973048631c39a53b0b358a32f9eb5",
+      "sourceBytes": 188866,
+      "archiveSha256": "fb071f47bd2c13c4bcbfbb998fb2d2d48953b64b12c334f1c0fe1b4cef6d5eae",
+      "archiveBytes": 10158,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original storm_5xx.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/storm_5xx.json",
+      "destination": "final/quick/storm_5xx.json.gz",
+      "sourceSha256": "29cbd249b6557a4710517d7b6c3eea6852d90a85bcbb131f5663673ea7317654",
+      "sourceBytes": 114436,
+      "archiveSha256": "f63a76c1bc8ba91f0cda577888cb59588ad3c6c0202fc5e66db50f02f03dabae",
+      "archiveBytes": 5380,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original storm_429.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/storm_429.json",
+      "destination": "final/quick/storm_429.json.gz",
+      "sourceSha256": "d52f4be7d76085b2b170df31ac6f925572f0c1aab17c7936e851d303035c10a4",
+      "sourceBytes": 115905,
+      "archiveSha256": "3656da4e34b93aa0061746d9940e041a9a97f485f25acc4d6bd35a178af97885",
+      "archiveBytes": 6046,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "quick completed original queue_overflow.json byte-exact evidence",
+      "source": "target/platform-refactor-validation/g7/runtime/quick-final_20261205_f-results/queue_overflow.json",
+      "destination": "final/quick/queue_overflow.json.gz",
+      "sourceSha256": "a475d83028d30bc3e6e7fcadcf3b5c0a8bfe41ebdd76f12f02709d086f5c7aeb",
+      "sourceBytes": 116075,
+      "archiveSha256": "734208c2e6f47c9c29900bfb899e9a3fb86d261952c2372ee3494de987189eb3",
+      "archiveBytes": 7811,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "defaults quick existing-file audit",
+      "source": "target/platform-refactor-validation/g7/modes-final-review.json",
+      "destination": "final/modes-review.json",
+      "sourceSha256": "0b76c73961d01d61dc086607ad053261eeeb88fb91a5ed54a73fedd69e4672f8",
+      "sourceBytes": 43616,
+      "archiveSha256": "0b76c73961d01d61dc086607ad053261eeeb88fb91a5ed54a73fedd69e4672f8",
+      "archiveBytes": 43616,
+      "transform": "json; structured credential redaction"
+    },
+    {
+      "role": "defaults quick interpretation and originalfullFAIL retained",
+      "source": "target/platform-refactor-validation/g7/modes-final-review.md",
+      "destination": "final/modes-review.md",
+      "sourceSha256": "be3a184b34caba6c97eadbe54f48af8201b03d51462a18e1f911dd11dd351a48",
+      "sourceBytes": 9179,
+      "archiveSha256": "be3a184b34caba6c97eadbe54f48af8201b03d51462a18e1f911dd11dd351a48",
+      "archiveBytes": 9179,
+      "transform": "text; credential redaction"
+    },
+    {
+      "role": "defaults quick existing-file audit tool",
+      "source": "target/platform-refactor-validation/g7/archive-tools/audit-modes-final.py",
+      "destination": "tools/audit-modes-final.py",
+      "sourceSha256": "1a283228cddfc9663fe61c847f562920226de8f60f9f5d7393dee2262075be33",
+      "sourceBytes": 7795,
+      "archiveSha256": "1a283228cddfc9663fe61c847f562920226de8f60f9f5d7393dee2262075be33",
+      "archiveBytes": 7795,
+      "transform": "original bytes"
+    }
+  ],
+  "excluded": [
+    "binaries",
+    "SDK packages",
+    "node_modules",
+    "venv",
+    "Cargo targets",
+    "raw configs/credentials",
+    "raw service bodies"
+  ],
+  "dynamicEvidenceNotInferred": true
+}

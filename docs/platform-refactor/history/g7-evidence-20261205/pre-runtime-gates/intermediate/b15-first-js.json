@@ -1,0 +1,316 @@
+{
+  "client": "@google/genai",
+  "sdk": null,
+  "source": "platform-refactor-g7-sdk-synthetic-v1",
+  "caseCount": 16,
+  "counts": {
+    "PASS": 14,
+    "FAIL": 2
+  },
+  "cases": [
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "normal",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 1,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "stream",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "tool",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 2,
+      "requestOutcomes": {
+        "tool-call": 1,
+        "tool-response-valid": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": [
+        {
+          "paired": true,
+          "valid": true,
+          "name": "synthetic_weather",
+          "id": "g7-call-1"
+        }
+      ]
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "countTokens",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 0,
+      "requestOutcomes": {},
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "models",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 0,
+      "requestOutcomes": {},
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "failover",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 4,
+      "requestOutcomes": {
+        "pre-output-503": 1,
+        "failover-success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "heartbeat",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 5,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "scenario": "posterror",
+      "status": "FAIL",
+      "error": {
+        "name": "Error",
+        "message": "SILENT_STREAM_ERROR: SDK ended successfully after Google error object"
+      },
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "post-output-error": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "normal",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 1,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "stream",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "tool",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 2,
+      "requestOutcomes": {
+        "tool-call": 1,
+        "tool-response-valid": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": [
+        {
+          "paired": true,
+          "valid": true,
+          "name": "synthetic_weather",
+          "id": "g7-call-1"
+        }
+      ]
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "countTokens",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 0,
+      "requestOutcomes": {},
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "models",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 0,
+      "requestOutcomes": {},
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "failover",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 4,
+      "requestOutcomes": {
+        "pre-output-503": 1,
+        "failover-success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "heartbeat",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 5,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "scenario": "posterror",
+      "status": "FAIL",
+      "error": {
+        "name": "Error",
+        "message": "SILENT_STREAM_ERROR: SDK ended successfully after Google error object"
+      },
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "post-output-error": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    }
+  ]
+}

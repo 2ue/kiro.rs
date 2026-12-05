@@ -37,7 +37,8 @@ test("probe retries 529 and maps masked accounts by name; drain verdict rejects 
     } else if (req.url === "/__control") {
       res.end(JSON.stringify({ counters: { ok: 2, perToken: { "mock-access-7001": { inFlight: 0, maxInFlight: 1, lastMinute: 2, calls: 2 } } } }));
     } else {
-      res.end(JSON.stringify({ dispatch: { queuedRequests: 0, dispatchRatePerSec: 1, progressing: true } }));
+      res.end(JSON.stringify({ dispatch: { queuedRequests: 0, globalInFlight: 0, pendingRedisReleases: 0,
+        dispatchRatePerSec: 1, progressing: true } }));
     }
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));

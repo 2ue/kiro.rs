@@ -1,0 +1,18 @@
+{
+  "mode": "full",
+  "startedAt": "2026-12-05T01:37:49.195499+00:00",
+  "seconds": 7663.737128209,
+  "exitCode": 1,
+  "candidate": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/candidate/claude-pool",
+  "sha256": "96d8ac0fc0b53b1fbbf3e4da556fda650556db5cb8a199a0058d1361ee1a46b7",
+  "cleanup": {
+    "noListener19381": true,
+    "noListener39181": true,
+    "databaseAbsent": true,
+    "redis13Empty": true,
+    "instanceAbsent": true,
+    "candidateUnchanged": true
+  },
+  "cleanupAllPass": true,
+  "output": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results"
+}

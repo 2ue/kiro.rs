@@ -1,0 +1,488 @@
+{
+  "schemaVersion": 1,
+  "scope": "Completed full38 exact original results and bounded usage/resource audit; excludes server log bodies and defaults/quick",
+  "status": "FULL-FAIL-34PASS-4FAIL; persisted-usage-drops218599; cleanup6of6; modes-pending",
+  "sourceSpecSha256": "f3836aeaf3472f6d160474f6c16bd1c093e6c29eb7d53c714d6170930bec96b2",
+  "items": [
+    {
+      "role": "final full matrix summary",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/SUMMARY.md",
+      "destination": "final/full/SUMMARY.md",
+      "sourceSha256": "ef0ec648e7c8045a03a06787e2d9cef5e000eeb61b8818fa7f23356ee4ce2fc0",
+      "sourceBytes": 15375,
+      "archiveSha256": "ef0ec648e7c8045a03a06787e2d9cef5e000eeb61b8818fa7f23356ee4ce2fc0",
+      "archiveBytes": 15375,
+      "transform": "text; credential redaction"
+    },
+    {
+      "role": "final full lifecycle and cleanup",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/lifecycle.json",
+      "destination": "final/full/lifecycle.json",
+      "sourceSha256": "6cb5d5fc95fbebbce9068d7c6d1139fa43d0c9c86f9caefa5c753fc0f3b5db2c",
+      "sourceBytes": 714,
+      "archiveSha256": "6cb5d5fc95fbebbce9068d7c6d1139fa43d0c9c86f9caefa5c753fc0f3b5db2c",
+      "archiveBytes": 714,
+      "transform": "json; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/normal.json",
+      "destination": "final/full/normal.json",
+      "sourceSha256": "d71321bbed00dc415d7eba5c5c4d25028c6cfee7b256c1cb4660ef6f342adb73",
+      "sourceBytes": 7885,
+      "archiveSha256": "9233797e4c091cd64cd0da1f159bbd30cf4da07d399464ad9cf14f021c07c3f2",
+      "archiveBytes": 3793,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/sudden_burst.json",
+      "destination": "final/full/sudden_burst.json",
+      "sourceSha256": "1a108a320ac8d7d968cc3a3e2eaccc831725e7cfd964ea2a4c57a9bee9c88185",
+      "sourceBytes": 21468,
+      "archiveSha256": "0e38ab39bf38385ea00872c654863a84c9e5b8d70012b3a33f77ccbde0e2f82e",
+      "archiveBytes": 9973,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/sustained_overload.json",
+      "destination": "final/full/sustained_overload.json",
+      "sourceSha256": "d6348d0843aa3e1008f9f481c13f829de89cd4633972386e81574461b8492eb5",
+      "sourceBytes": 25457,
+      "archiveSha256": "9da4339627ed77315763767a6a61e44c98f41d687792508e6e530019f85d878d",
+      "archiveBytes": 6892,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/burst_with_errors_recovering.json",
+      "destination": "final/full/burst_with_errors_recovering.json",
+      "sourceSha256": "9e776daf5879c50fc9419c7d87b29abd7dfc41aec5cb961d116e87dd61d0667b",
+      "sourceBytes": 29533,
+      "archiveSha256": "a63b8bfee9ae985bccea96cd456ee10eee5cbead91e57d0fbccb2672df6550a3",
+      "archiveBytes": 13248,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/burst_with_short_outage.json",
+      "destination": "final/full/burst_with_short_outage.json",
+      "sourceSha256": "b49d03eb8042ce37d376b3b18af94fdf27907e5180c9419676891416b5f733f2",
+      "sourceBytes": 25200,
+      "archiveSha256": "75d1482ce1f1782eb6d6e55edd3bff4edf736b6069f4d080848c51e397810a5d",
+      "archiveBytes": 13189,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/burst_with_long_outage.json",
+      "destination": "final/full/burst_with_long_outage.json",
+      "sourceSha256": "cf353dcf4d954863204b621fcc00e863f23a35049878ce99cf66032fb797b8e4",
+      "sourceBytes": 32038,
+      "archiveSha256": "77ec71b7bda0089aca8b51884e53745d29699047b7da42cff144854c1d53a0ec",
+      "archiveBytes": 9824,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/single_account_failing.json",
+      "destination": "final/full/single_account_failing.json",
+      "sourceSha256": "788eb659950fb6beb6c42e2e432c73edecc3f9535c9e2cb8f4c415c799316150",
+      "sourceBytes": 16289,
+      "archiveSha256": "b5910741c0d05608c68ab21d13f1fd18a0ebd675bdd80886eaffd7f2b064b176",
+      "archiveBytes": 6958,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/connection_resets.json",
+      "destination": "final/full/connection_resets.json",
+      "sourceSha256": "51a733ef4068086302c1e38a8b3d65addbc000908f5fd592d8fd6395cc525e74",
+      "sourceBytes": 15092,
+      "archiveSha256": "85fb942e475b5fe8c9ad2abf5d4c62175e08a40458a8b021527cd1b4dab143c5",
+      "archiveBytes": 6818,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/long_stream_burst.json",
+      "destination": "final/full/long_stream_burst.json",
+      "sourceSha256": "61c0036e3e6cae4af5dae7cd7975ac13d8507d765f2af13fb342f063e3411ad0",
+      "sourceBytes": 20324,
+      "archiveSha256": "ebd861509696d59614671521a187ecf5e58afd363b63a943bde35eff7fb8d41c",
+      "archiveBytes": 6866,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/mid_stream_resets.json",
+      "destination": "final/full/mid_stream_resets.json",
+      "sourceSha256": "1fae8cfd4855082f21cd6d5610466b7728da45a991478eba1c5aa3480d589f09",
+      "sourceBytes": 14893,
+      "archiveSha256": "0e28d46cdc8df53f50f8e9160da0d0ad6ce5d71c5defee8eb6f975dc0f9aaf52",
+      "archiveBytes": 7022,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/client_timeouts.json",
+      "destination": "final/full/client_timeouts.json",
+      "sourceSha256": "e142d6beac5e81d93865a8959362e7f33a5e79157e9f261fd621e4b99cf31bf3",
+      "sourceBytes": 13022,
+      "archiveSha256": "8fe01f821a36935bbfda66cb8fbd3310f425f7b6ecf4c64cdc5f87d87c87a877",
+      "archiveBytes": 6967,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/burst_errors_then_recover.json",
+      "destination": "final/full/burst_errors_then_recover.json",
+      "sourceSha256": "ae5aeb1176a4c543b1a08d13de35526dc663cfbbddc1c90c78f6c6374867d0e0",
+      "sourceBytes": 42062,
+      "archiveSha256": "6ae9ad73e18790a98ba92ce83ca2e7f559488394040238cbdb5a07001e624228",
+      "archiveBytes": 13242,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/burst_errors_never_recover.json",
+      "destination": "final/full/burst_errors_never_recover.json",
+      "sourceSha256": "f81fcad75043eb22551ce3595b753ec087d9ef136804c8f1189aaf63fbd0024e",
+      "sourceBytes": 67378,
+      "archiveSha256": "23f6d6ca21e390cd994c8bbc3f59cedb1c744afcf0eeaa993cdd835580661845",
+      "archiveBytes": 10558,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/sudden_burst_sustained.json",
+      "destination": "final/full/sudden_burst_sustained.json",
+      "sourceSha256": "20afe9dc2d9b99f0165e6a54c4d80dac242572ef76ff1343d0d4dc97d9254f16",
+      "sourceBytes": 48615,
+      "archiveSha256": "a59ae855aca459d1f166414b63fca477209c9cb0493349e5baab1f78507b874c",
+      "archiveBytes": 10009,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/heterogeneous_accounts.json",
+      "destination": "final/full/heterogeneous_accounts.json",
+      "sourceSha256": "f5c4e591e80b7bf4e6be54363579801f57e77950bb763628fc49e10fe9bcca59",
+      "sourceBytes": 47044,
+      "archiveSha256": "9f0118b3418ee8f12c418daa294bab00171a92d13fc62062c2351a197c28a584",
+      "archiveBytes": 13235,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/accounts_suspended_then_restored.json",
+      "destination": "final/full/accounts_suspended_then_restored.json",
+      "sourceSha256": "0e4429b3be1e2cbdc4c88f1bd7ecbc28b674c95c2d52b8c2f3101403623f272e",
+      "sourceBytes": 42292,
+      "archiveSha256": "4b65adb64e9dd7d5f017c79d552bb550d00dd66328e6d9d19b47a20ae4f85446",
+      "archiveBytes": 13187,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/long_streams_hold_slots.json",
+      "destination": "final/full/long_streams_hold_slots.json",
+      "sourceSha256": "7fbd426f12a86f96ef03b8093ea4ced637a3b2d4fc739bc5d073ccfe36b44fec",
+      "sourceBytes": 36854,
+      "archiveSha256": "65a01fecf56ac97cabd229ea23c5f5d1ed3dfeafa96fc4d6b0da8ae24c7e474b",
+      "archiveBytes": 10000,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/long_stream_sessions.json",
+      "destination": "final/full/long_stream_sessions.json",
+      "sourceSha256": "1e34b8c4db26eb7787838ba69a12b9eddf4957c539d8649e636395f59c6d5de6",
+      "sourceBytes": 223800,
+      "archiveSha256": "37d7c8795d8729911175a95edf08b8ecc6132734fdae6c13408237d459971de3",
+      "archiveBytes": 4096,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/mixed_chaos_soak.json",
+      "destination": "final/full/mixed_chaos_soak.json",
+      "sourceSha256": "ad2bc701064f861b57ea564487f68c6c8196f799f12d2902be6995b495fc59f4",
+      "sourceBytes": 286654,
+      "archiveSha256": "7016cf3fdeeba9527c388a173fb48ebd1f66617ade82cb3dd9d7b7dc407faf35",
+      "archiveBytes": 33684,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/everything_at_once.json",
+      "destination": "final/full/everything_at_once.json",
+      "sourceSha256": "aab7654051519d6d596518b915117baec1d999710d687215e39a14be9f2afbc2",
+      "sourceBytes": 229642,
+      "archiveSha256": "09f220da06d92747eff1a28e2dd6cb134e7638fc4f3098909f1038b3d5d6110c",
+      "archiveBytes": 10277,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/mixed_platform_isolation.json",
+      "destination": "final/full/mixed_platform_isolation.json",
+      "sourceSha256": "17c7d35c42ead767ebb6ba564f2f73f70cda60dc2c25cc77dc583915405be7ac",
+      "sourceBytes": 7451,
+      "archiveSha256": "b278985fa10a0f16bb79625ef059ed8af086e8054a0278670082c83167ad57ef",
+      "archiveBytes": 1437,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/steady_ok.json",
+      "destination": "final/full/steady_ok.json",
+      "sourceSha256": "9189b2e0253b086fa5394a8e041a7b478000300e562099ea1488928b61d32661",
+      "sourceBytes": 84969,
+      "archiveSha256": "bf41b7c1b0ee083dd2c050ae723776a045d0c578c4f64d73fe36b73385a03b82",
+      "archiveBytes": 2165,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/spike_sub2api.json",
+      "destination": "final/full/spike_sub2api.json",
+      "sourceSha256": "5aa48b121de70fc19ace8428cfa0a9bb0c290e779e7345b6010c68e32a6ae478",
+      "sourceBytes": 183263,
+      "archiveSha256": "fecbec2d4fcf4c3da51dfee15eefe0729f9ed96c56290e075ec4bad576869e0e",
+      "archiveBytes": 3784,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/storm_5xx.json",
+      "destination": "final/full/storm_5xx.json",
+      "sourceSha256": "5eddc375748df86f16ff45cb7c2b4a009b8d32eb490cf54bc4c89b9cb7c757e0",
+      "sourceBytes": 110713,
+      "archiveSha256": "90b478c9960d81d7a4fa89830f33d6b86ef83d7f6f299c911ce12c55151948d4",
+      "archiveBytes": 3654,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/storm_429.json",
+      "destination": "final/full/storm_429.json",
+      "sourceSha256": "ca4d3e9e1875469e54ac3300bc609d8179c77bb1bd9e1f64c202be92c2529e6d",
+      "sourceBytes": 106235,
+      "archiveSha256": "1dea3f321d6f9995bc32ebe0a83306b69aae8531fb16538bdebd2ca4758bd30f",
+      "archiveBytes": 3679,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/queue_overflow.json",
+      "destination": "final/full/queue_overflow.json",
+      "sourceSha256": "7b08d494c8a1efc48d4fb808306e035fa1c4b5635413f0f73ad52131cc5866f6",
+      "sourceBytes": 140111,
+      "archiveSha256": "0bf17e3d0f619949ed5293d3e85ac01a34741e635759522c46db6eba6d358c23",
+      "archiveBytes": 4009,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/sustained_sub2api.json",
+      "destination": "final/full/sustained_sub2api.json",
+      "sourceSha256": "fccfc1dd39de687609e62be78d9c72bdeb3593b3437fab0cee908f4a859c8a64",
+      "sourceBytes": 287883,
+      "archiveSha256": "defc9b3aefaf1ada21a6583d968c2dbd742365d340841f100edc6447b640ad0a",
+      "archiveBytes": 3804,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/long_spike.json",
+      "destination": "final/full/long_spike.json",
+      "sourceSha256": "72aec791a536f7f904f31ec0041e3b9b272130f909e39698b2c1b75b4975fd8d",
+      "sourceBytes": 215018,
+      "archiveSha256": "c9b1bd01bee27a0161e8555e4cbf91c79532bbdd21952baa8722626c8838bcd8",
+      "archiveBytes": 3692,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/square_sub2api.json",
+      "destination": "final/full/square_sub2api.json",
+      "sourceSha256": "cfc1843dfa5b3a795abfbd15d0346b4dadf717876170016b60533dd3d472284d",
+      "sourceBytes": 125664,
+      "archiveSha256": "65bc59af2a923228611e5c988579566c2e9bf51d4039dfa272b9c8cc7390ae6e",
+      "archiveBytes": 3119,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/storm_reset.json",
+      "destination": "final/full/storm_reset.json",
+      "sourceSha256": "f0866bcb7261fa613d28a2639ac6b1e49590072730b18eb253be7b8bb0cbba83",
+      "sourceBytes": 65538,
+      "archiveSha256": "2d3190a037822ecadd91c00a1b31d63467ef54fe2b54961c127787b26d6ce50f",
+      "archiveBytes": 3707,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/storm_midstream.json",
+      "destination": "final/full/storm_midstream.json",
+      "sourceSha256": "55b01a9d7ee40dab8fbbc714a5b5ed79a8db2c235bec345171a200fd7fd70abc",
+      "sourceBytes": 64725,
+      "archiveSha256": "6ab5a1680a9300ff0e1ae8b8d656ed2dc5cddba6a569174d9c84b71849ea40bf",
+      "archiveBytes": 3675,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/spike_with_errors.json",
+      "destination": "final/full/spike_with_errors.json",
+      "sourceSha256": "8c54bedbe028183cc8fce47467cb166920f45efea7a228d63823e6f0e2a27d32",
+      "sourceBytes": 74367,
+      "archiveSha256": "5bf3b745440b51d2355d949c99d0e9c0137426215e92807f396fb4e0d0f38f6c",
+      "archiveBytes": 3913,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/slow_wave.json",
+      "destination": "final/full/slow_wave.json",
+      "sourceSha256": "5723f62011fe3b112a53f59a40f9cd5468b4f481dacc6e22a6693a2d9df467a0",
+      "sourceBytes": 87301,
+      "archiveSha256": "28e3eabfd470befb88d42944ba80cba9407da45fdba9cec8ab4ce829fa5ec0b8",
+      "archiveBytes": 3704,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/slow_accounts_spike.json",
+      "destination": "final/full/slow_accounts_spike.json",
+      "sourceSha256": "c325ff43d99d0257388007b5ffd63fa72c3012ee8c99d78d5a6b4db867844cbf",
+      "sourceBytes": 73775,
+      "archiveSha256": "97c75f0dde09c9c102ad723ac0a7db3a4d2b2c7135e8422a64fa24556ffc5ae9",
+      "archiveBytes": 3769,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/spike_impatient.json",
+      "destination": "final/full/spike_impatient.json",
+      "sourceSha256": "568a5414c583fd60f285d609f3ce118d03b274fc4ff25938179dffc88fdb5998",
+      "sourceBytes": 76856,
+      "archiveSha256": "2cc9e579f7f962523670c7f5e8976a3a5c21ccf5159857d2ac1b605f8a3d09ea",
+      "archiveBytes": 3827,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/long_overload.json",
+      "destination": "final/full/long_overload.json",
+      "sourceSha256": "085f2ff42d9ecf7d923d2a068c4a010a02fb0044243359081e0dbb2ef0ebcb6a",
+      "sourceBytes": 188609,
+      "archiveSha256": "e378e250ea2a40d5f95bb88f7da025566de36f790507db6647c7e32dd52aa66d",
+      "archiveBytes": 3066,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/pool_hang.json",
+      "destination": "final/full/pool_hang.json",
+      "sourceSha256": "bcdcc90f9b2ea80e0003e327edac20274e49c47bb88cc70e738580f1c98df420",
+      "sourceBytes": 150282,
+      "archiveSha256": "8b0aa547ce6a8a1f4d36c89959b012bedeaee39c9487c806d98ff7ee8826e280",
+      "archiveBytes": 2901,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "final declared full matrix scenario",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/pool_trickle.json",
+      "destination": "final/full/pool_trickle.json",
+      "sourceSha256": "a63682b28419674b13222b94f40bdcfedc6982a6221338878cef18b1be2f5480",
+      "sourceBytes": 105978,
+      "archiveSha256": "9b441d9ab27525745360c28aa0b7c65427eaeeb3f93a012db93c1191892e9c40",
+      "archiveBytes": 2940,
+      "transform": "load-summary; structured credential redaction"
+    },
+    {
+      "role": "full final existing-file review with originalFAIL",
+      "source": "target/platform-refactor-validation/g7/full-final-review.json",
+      "destination": "final/full-review.json",
+      "sourceSha256": "b854b434c5614768fae925b8e9b81ee42051744385fdf8b2b89d3c898bf77a9d",
+      "sourceBytes": 63428,
+      "archiveSha256": "b854b434c5614768fae925b8e9b81ee42051744385fdf8b2b89d3c898bf77a9d",
+      "archiveBytes": 63428,
+      "transform": "json; structured credential redaction"
+    },
+    {
+      "role": "full failure and usage/resource interpretation",
+      "source": "target/platform-refactor-validation/g7/full-final-review.md",
+      "destination": "final/full-review.md",
+      "sourceSha256": "e049aa299bf90476ad8ec258be32327aed8ca7fee24dc4da774133987709a444",
+      "sourceBytes": 13558,
+      "archiveSha256": "e049aa299bf90476ad8ec258be32327aed8ca7fee24dc4da774133987709a444",
+      "archiveBytes": 13558,
+      "transform": "text; credential redaction"
+    },
+    {
+      "role": "full usage observer bounded aggregate evidence",
+      "source": "target/platform-refactor-validation/g7/full-usage-observer-summary.json",
+      "destination": "final/full-usage-observer-summary.json",
+      "sourceSha256": "39b1e090d11c0bcb874a83730255cac3975576171055d8130fe1579c7349c52d",
+      "sourceBytes": 5848,
+      "archiveSha256": "39b1e090d11c0bcb874a83730255cac3975576171055d8130fe1579c7349c52d",
+      "archiveBytes": 5848,
+      "transform": "json; structured credential redaction"
+    },
+    {
+      "role": "full original overload14of17 verdict log",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/overload-verdict.log",
+      "destination": "final/full/overload-verdict.log.gz",
+      "sourceSha256": "3d49fb53f8009957e29d0081e7b42085df5ba2827a51777e7a655c83db71184d",
+      "sourceBytes": 1149,
+      "archiveSha256": "57715444c1e1552cb4a0cf8697954840e8cc6e873a1846058b5ebdf78600f28f",
+      "archiveBytes": 429,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "read-only full evidence audit tool",
+      "source": "target/platform-refactor-validation/g7/archive-tools/audit-full-final.py",
+      "destination": "tools/audit-full-final.py",
+      "sourceSha256": "34b034aa94f81b4e0e97a83a6f0564dae793e4f54e473162378dcb4435bcb67a",
+      "sourceBytes": 14555,
+      "archiveSha256": "34b034aa94f81b4e0e97a83a6f0564dae793e4f54e473162378dcb4435bcb67a",
+      "archiveBytes": 14555,
+      "transform": "original bytes"
+    },
+    {
+      "role": "actual overload invariant oracle",
+      "source": "scripts/loadtest/overload-verdict.py",
+      "destination": "tools/loadtest/overload-verdict.py",
+      "sourceSha256": "73c466f3e05cacec8357e097cb22a9da5b31925ca7ff425dcde51009825044e2",
+      "sourceBytes": 7403,
+      "archiveSha256": "73c466f3e05cacec8357e097cb22a9da5b31925ca7ff425dcde51009825044e2",
+      "archiveBytes": 7403,
+      "transform": "original bytes"
+    },
+    {
+      "role": "actual matrix declared populations and summary invocation",
+      "source": "scripts/loadtest/run-acceptance-matrix.sh",
+      "destination": "tools/loadtest/run-acceptance-matrix.sh",
+      "sourceSha256": "81a3453ee3778f71d95d988a97bad9a631d8465d8fac8d8685d8cf6c03bf2743",
+      "sourceBytes": 5665,
+      "archiveSha256": "81a3453ee3778f71d95d988a97bad9a631d8465d8fac8d8685d8cf6c03bf2743",
+      "archiveBytes": 5665,
+      "transform": "original bytes"
+    }
+  ],
+  "excluded": [
+    "binaries",
+    "SDK packages",
+    "node_modules",
+    "venv",
+    "Cargo targets",
+    "raw configs/credentials",
+    "raw service bodies"
+  ],
+  "dynamicEvidenceNotInferred": true
+}

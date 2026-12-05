@@ -1751,6 +1751,10 @@ mod platform_migration_tests {
         legacy_record(&store, &record("legacy-platform-migration", now)).await;
         sqlx::query("INSERT INTO accounts (name, base_url, api_key) VALUES ('legacy-platform', 'https://example.com', 'fixture')")
             .execute(store.pool()).await.unwrap();
+        store
+            .retire_platform_detail_views_for_legacy_test_schema()
+            .await
+            .unwrap();
         sqlx::query("ALTER TABLE accounts DROP COLUMN platform")
             .execute(store.pool())
             .await

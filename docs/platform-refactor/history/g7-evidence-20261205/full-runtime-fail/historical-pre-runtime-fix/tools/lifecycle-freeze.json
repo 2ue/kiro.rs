@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 1,
+  "createdAt": "2026-12-05T04:53:15.906190+00:00",
+  "scope": "authorized minimal load tool lifecycle fixes; no src/product edits, no Cargo/services/network; no original report mutation",
+  "changedFiles": [
+    "scripts/loadtest/overload-probe.mjs",
+    "scripts/loadtest/lib/overload-drain.mjs",
+    "scripts/loadtest/mixed-platform-isolation.mjs",
+    "scripts/loadtest/lib/b2-management.mjs",
+    "scripts/loadtest/tool-lifecycle.test.mjs"
+  ],
+  "hashes": {
+    "scripts/loadtest/overload-probe.mjs": "89788a4f09998cab18345795bc6b36d4fe7be0ec0be461a3b495b7c6a4d7eadd",
+    "scripts/loadtest/lib/overload-drain.mjs": "f5788c5d6ea7f4a5253f695f288e2ed9ca8ddb0b9842f0cd16c095cf65bffb39",
+    "scripts/loadtest/mixed-platform-isolation.mjs": "e76daf921b6d016631afcb842a2bd99510b976814ce6c4e343e648ce45b5c218",
+    "scripts/loadtest/lib/b2-management.mjs": "f8c5104fd676c3911631b1787e040e57f5ac1f0238290328c3dd9e3e23d9e1f0",
+    "scripts/loadtest/tool-lifecycle.test.mjs": "b361c1638000ce03f50dedb9d57e5068ee55cc9bc75fb7f1e56ffc9513ec374c",
+    "scripts/loadtest/mixed-platform-contract.test.mjs": "b1005d2f1a9f372835f13c1f2bc5d98a12e07aba3f76ecb948516d59833268d5",
+    "scripts/loadtest/lib/mixed-platform-contract.mjs": "f67aa29330813edd71fa77e31f1d64d4399564f6536588da6b835cfa529365ee",
+    "scripts/loadtest/overload-verdict.py": "73c466f3e05cacec8357e097cb22a9da5b31925ca7ff425dcde51009825044e2",
+    "scripts/loadtest/overload-run.sh": "df42e24add2ba4216241e4840ecebc637d758bf475782f08199cb8038e72441a",
+    "scripts/loadtest/lib/isolated-instance.sh": "291414432546cba7157118343032fedd6faf1c67d8686eae59afacbff372ebb7",
+    "scripts/loadtest/run-acceptance-matrix.sh": "81a3453ee3778f71d95d988a97bad9a631d8465d8fac8d8685d8cf6c03bf2743",
+    "scripts/loadtest/anthropic-mock-upstream.mjs": "a6b99ab5db475f88f88a645562cfe6926de89b9ca664310f8a9781bfe58e544a",
+    "scripts/loadtest/scheduler-scenarios.mjs": "af5e7c050e17078f8cb4445c7f1f22fd383bb468a48bcc8b2daaca75365c205e",
+    "scripts/loadtest/scale-profile.py": "7252c89bc8b2ffa0a86892d7ed25bf624f4ebca1002a7a03f5acc3e772fe3cbc",
+    "target/platform-refactor-validation/g7/run-final-matrix.py": "50dab55381d81bdfc59b4b6dcb061591cc34de5693270915d28c17f60b45ce85"
+  },
+  "candidateSha256": "96d8ac0fc0b53b1fbbf3e4da556fda650556db5cb8a199a0058d1361ee1a46b7",
+  "expectedCandidateSha256": "96d8ac0fc0b53b1fbbf3e4da556fda650556db5cb8a199a0058d1361ee1a46b7",
+  "sourceFreeze": {
+    "path": "target/platform-refactor-validation/g7/source-hashes-final.json",
+    "sha256": "04a7c020cf082c2c2b5ff4e532fc36d923b8609acd5f85b1132d81deb50d8bab",
+    "files": 335,
+    "drift": []
+  },
+  "protectedInputs": {
+    "scripts/loadtest/overload-verdict.py": {
+      "sha256": "73c466f3e05cacec8357e097cb22a9da5b31925ca7ff425dcde51009825044e2",
+      "sameAsFullReview": true
+    },
+    "scripts/loadtest/overload-run.sh": {
+      "sha256": "df42e24add2ba4216241e4840ecebc637d758bf475782f08199cb8038e72441a",
+      "sameAsFullReview": true
+    },
+    "scripts/loadtest/lib/isolated-instance.sh": {
+      "sha256": "291414432546cba7157118343032fedd6faf1c67d8686eae59afacbff372ebb7",
+      "sameAsFullReview": true
+    },
+    "scripts/loadtest/run-acceptance-matrix.sh": {
+      "sha256": "81a3453ee3778f71d95d988a97bad9a631d8465d8fac8d8685d8cf6c03bf2743",
+      "sameAsFullReview": true
+    },
+    "scripts/loadtest/scale-profile.py": {
+      "sha256": "7252c89bc8b2ffa0a86892d7ed25bf624f4ebca1002a7a03f5acc3e772fe3cbc",
+      "sameAsFullReview": true
+    }
+  },
+  "b2PolicyUnchanged": true,
+  "originalFullArtifactsUnchanged": {
+    "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/queue_overflow.json": true,
+    "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/queue_overflow.log": true,
+    "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/queue_overflow.cpu.txt": true,
+    "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/queue_overflow.settings.log": true,
+    "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/square_sub2api.json": true,
+    "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/square_sub2api.log": true,
+    "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/square_sub2api.cpu.txt": true,
+    "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/square_sub2api.settings.log": true,
+    "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/spike_with_errors.json": true,
+    "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/spike_with_errors.log": true,
+    "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/spike_with_errors.cpu.txt": true,
+    "target/platform-refactor-validation/g7/runtime/full-final_20261205_d-results/spike_with_errors.settings.log": true
+  },
+  "validation": {
+    "nodeTests": {
+      "command": "node --test scripts/loadtest/tool-lifecycle.test.mjs scripts/loadtest/mixed-platform-contract.test.mjs",
+      "pass": 13,
+      "fail": 0,
+      "skipped": 0,
+      "durationMs": 281.303291,
+      "evidenceSource": "actual tool exec output in this session; no server or listening socket was created"
+    },
+    "nodeSyntax": {
+      "files": [
+        "scripts/loadtest/overload-probe.mjs",
+        "scripts/loadtest/mixed-platform-isolation.mjs"
+      ],
+      "exitCode": 0
+    },
+    "gitDiffCheck": {
+      "exitCode": 0
+    }
+  },
+  "overloadContract": {
+    "originalDrainDeadlinePreserved": true,
+    "defaultDrainSecs": 90,
+    "requiredActualConsecutiveEmptyPostDrainSamples": 5,
+    "clock": "performance.now monotonic milliseconds",
+    "readiness": [
+      "ready HTTP200",
+      "mock HTTP200",
+      "business open0",
+      "client attempts0",
+      "ready queue0",
+      "ready global0",
+      "pending release0",
+      "mock upstream0"
+    ],
+    "deadlineFailure": "abortedReason is fixed when deadline expires without completion, consumed by unchanged overload-verdict.py even if later final GET is empty",
+    "noPostDeadlineBusinessBudgetExtension": true,
+    "note": "Joining an in-progress sampler/final evidence GET may complete after deadline; samples completed after deadline cannot satisfy drain."
+  },
+  "b2Contract": {
+    "managementSetupRestoreTimeoutMs": 30000,
+    "measurementAndDrainJsonTimeoutMs": 5000,
+    "businessRequestTimeoutMs": 15000,
+    "saturationObservationTimeoutMs": 10000,
+    "policyAndP95Unchanged": true,
+    "noPostRetry": true,
+    "operationEvidence": [
+      "phase",
+      "step",
+      "target",
+      "method",
+      "path",
+      "startedAtMs",
+      "timeoutMs",
+      "durationMs",
+      "status",
+      "outcome",
+      "errorName"
+    ],
+    "credentialsAndBodiesRecorded": false,
+    "restorePopulation": "GET accounts active rows only (SQL deleted_at IS NULL); symmetric original/current IDs, duplicates and enabled states checked; temporary soft-deleted IDs absent from active set are expected"
+  },
+  "remainingDynamicGate": "main agent freezes tool inputs then reruns full once with unchanged candidate; this report is pure tool validation, not full PASS"
+}

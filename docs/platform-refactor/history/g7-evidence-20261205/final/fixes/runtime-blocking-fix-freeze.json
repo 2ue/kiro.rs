@@ -1,0 +1,20 @@
+{
+  "state": "static_frozen_pending_unified_compile",
+  "files": {
+    "src/config/runtime.rs": "bb321654253a9dd5cf03b80d0be47483301ea0333e2d120bf38a9857fbe50524"
+  },
+  "diffSha256": "c51e7bb376c8c81d59434eecaee62bfab1199614a4d7da4c3e33c503204ac652",
+  "planSha256": "e403e8d88c0385370ec6e4d63da84358ed3eef5965cff903c70d91ee55f3283a",
+  "rustfmt": "1.92.0 PASS",
+  "gitDiffCheck": "PASS",
+  "cargoRun": false,
+  "testsRun": false,
+  "timeoutSecondsUnchanged": 5,
+  "currentThreadFallbackUnchanged": true,
+  "publicApiUnchanged": true,
+  "newTests": [
+    "config::runtime::tests::concurrent_reload_does_not_block_runtime_while_update_waits_for_persistence",
+    "config::runtime::tests::synchronous_persistence_without_caller_runtime_preserves_roundtrip_and_failed_update",
+    "config::runtime::tests::current_thread_persistence_keeps_independent_future_fallback"
+  ]
+}

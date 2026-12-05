@@ -1,0 +1,146 @@
+{
+  "status": "PRE_RUNTIME_FIX_USAGE_DROPS_OBSERVED",
+  "candidateSha256": "96d8ac0fc0b53b1fbbf3e4da556fda650556db5cb8a199a0058d1361ee1a46b7",
+  "source": {
+    "path": "runtime/full-final_20261205_g-results/usage-observations.jsonl",
+    "bytes": 737563,
+    "sha256": "778d91ed7723881039c4dd15ad109a314b153aa4b888e6b9115de7cd22d33610",
+    "contentArchived": true
+  },
+  "observer": {
+    "samples": 697,
+    "valid": 696,
+    "errors": [
+      {
+        "at": "2026-12-05T07:03:55.243205+00:00",
+        "ready": {
+          "errorType": "URLError"
+        },
+        "writer": {
+          "errorType": "URLError"
+        }
+      }
+    ],
+    "first": {
+      "at": "2026-12-05T05:07:15.933340+00:00",
+      "ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 0,
+          "dispatchedTotal": 10324,
+          "dispatchRatePerSec": 7.2,
+          "secsSinceLastDispatch": 2.947048,
+          "progressing": true
+        },
+        "runtimeLagMs": 34,
+        "lastRedisRuntimeEventAtMs": 1796446871041,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 5000,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 4096,
+        "writerAccepted": 8491,
+        "writerFinished": 8491,
+        "backpressuredPersistRecords": 0,
+        "droppedPersistRecords": 0,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0
+      }
+    },
+    "lastValid": {
+      "at": "2026-12-05T07:03:45.220871+00:00",
+      "ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 23,
+          "dispatchedTotal": 97489,
+          "dispatchRatePerSec": 0.0,
+          "secsSinceLastDispatch": 19.634138416,
+          "progressing": true
+        },
+        "runtimeLagMs": 3,
+        "lastRedisRuntimeEventAtMs": 1796454022445,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 5000,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 4096,
+        "writerAccepted": 114019,
+        "writerFinished": 114019,
+        "backpressuredPersistRecords": 274974,
+        "droppedPersistRecords": 274974,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0
+      }
+    },
+    "writerRanges": {
+      "writerAccepted": {
+        "first": 8491,
+        "last": 114019,
+        "max": 114019
+      },
+      "writerFinished": {
+        "first": 8491,
+        "last": 114019,
+        "max": 114019
+      },
+      "droppedPersistRecords": {
+        "first": 0,
+        "last": 274974,
+        "max": 274974
+      },
+      "backpressuredPersistRecords": {
+        "first": 0,
+        "last": 274974,
+        "max": 274974
+      }
+    },
+    "queueFullSamples": 65,
+    "maxAcceptedMinusFinished": 4160,
+    "runtimeLagMsMax": 4992,
+    "queuedNullSamples": 1
+  },
+  "usageZeroDropPassed": false
+}

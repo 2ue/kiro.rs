@@ -1,0 +1,19 @@
+{
+  "status": "final_static_freeze_pending_unified_compile",
+  "fixes": [
+    "disable_keepalive_and_filter_comments",
+    "discard_incomplete_gemini_eof_fragments",
+    "strip_only_initial_utf8_bom_in_encoder"
+  ],
+  "files": {
+    "src/platform/stream.rs": "8c0858da9bddbec993386f36b39169bacf904da02fe1d4da44e9b1f65043a051",
+    "src/platform/gemini/mod.rs": "0bc91e24361597dac6499b683caf82fd07ad384f31a48aade374cc5e56b72801",
+    "src/platform/gemini/stream.rs": "41485fff2a286d7f9c36e1721e9aed6e0e76d8407181ff35849dfe783d62d10e",
+    "src/platform/gemini/sse_encoder.rs": "ee8162759764c63e6c15846312586eb035342648ad2557705c91ca7fe2ba9ce8",
+    "src/platform/gemini/tests/stream.rs": "1926193fbffcd6ce98b95f1e1c90cb8de81602d4ed3a822024430ea72c9ddbc1",
+    "src/dispatch/forward.rs": "8f4615406e9cb3400aacae4d6bda916c196a61f1b5a2f2243d282dd94db5b7bc",
+    "src/dispatch/tests/gemini_g4.rs": "0eb39a670e61452c7ae2cf8cad40990593f30083794270fc75dfc4958c1932ab",
+    "docs/platform-refactor/07-Gemini协议规则.md": "1282641acce34c62a720e743697936cca32034a6534617a098efc67897016f6b"
+  },
+  "note": "Primary agent added the accepted incomplete EOF/BOM rule to section 6.2 after the source freeze; Rust sources unchanged."
+}

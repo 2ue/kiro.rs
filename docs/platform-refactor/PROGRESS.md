@@ -1,6 +1,6 @@
 # 实施进度
 
-更新：2026-12-04。独立 worktree `../2ue_kiro.rs-platform-refactor`，分支 `feat/platform-refactor`，基于 `claude-main@4865c657`（1.0.21）。
+更新：2026-12-05。独立 worktree `../2ue_kiro.rs-platform-refactor`，分支 `feat/platform-refactor`，基于 `claude-main@4865c657`（1.0.21）。
 
 ## 目标与边界
 
@@ -27,10 +27,12 @@
 | G3 | synthetic样本已接入；真实录制待验 | [样本边界](history/g3-synthetic-fixtures-20261204.md)，52case供G4本地mock实施 |
 | G4 | 本地提交 `b8446807`；真实目录待验 | [验收](history/g4-verification-20261204.md)：默认1620/0/13，无默认先1612/8/13后同binary完整1620/0/13；时序8/8；最终Gemini167/167、G4定向67/67、48golden、Clippy558及check/build通过；全套后夹具与lint变化边界保留 |
 | G5 | 本地完成 `d3fa2602` | [验收](history/g5-verification-20261205.md)：最终33+11+8与48golden通过，Clippy549/check/build/fmt与两checker通过；HTTP254项及真实worker重启34项/全部清理通过；原失败保留 |
-| G6 | 本地门禁/浏览器完成 | [验收](history/g6-verification-20261205.md)：Node219/219、tsc+Vite、13面与四编辑入口；最终隐藏模型/清理scope及布局/history409三场1280截图通过 |
-| G7 | B15首轮失败，兼容补修中 | B2纯5项通过；真实Python不接受SSE注释、JS静默error、CLI非本地启动请求，首轮失败保留；真实dispatch summary/overview Gemini非零、Claude0通过；B16/full待跑 |
+| G6 | 本地完成 `03e7f716` | [验收](history/g6-verification-20261205.md)：Node219/219、tsc+Vite、13面与四编辑入口；最终隐藏模型/清理scope及布局/history409三场1280截图通过 |
+| G7 | 本地实施/验证完成；完整验收未完成 | [最终组合验收](history/g7-verification-20261205.md)：5804候选双完整1686/0/13、runtime6/6、最终时序8/8、Clippy549；full38、defaults8、quick21与独立B2全部PASS/清理通过；Claude六场及原语义比较一致。B15完整42/44PASS、CLI2FAIL；真实录制/官方seed/发布仍待验。[证据](history/g7-evidence-20261205/README.md) |
 
 ## 最近验证
+
+2026-12-05最终候选5804…：双完整1686/0/13、runtime6/6、Clippy549；双完整后仅ignored恢复测试setup变更，后跑精确1/1+timing8/8与Clippy/fmt/static，生产字节保持。full38/38、defaults8/8、quick21/21及独立B2通过，各六清理；B15 Python/官方JS各16/16，CLI10/12，清理11/11；Claude六场、等长工具输入下原比较器全部一致。full持久化drop273338保留，不声称usage零丢失。最终335文件冻结与原失败见[G7](history/g7-verification-20261205.md)。
 
 G2最终双完整1449/0/13、时序8/0、Clippy573≤598、生产check/fmt/build、UI184/0+构建与两checker0/0通过；270源码冻结零漂移。真实本地PG/Redis的378项HTTP检查及六清理全部通过，详见[G2](history/g2-verification-20261204.md)。无真实Gemini上游调用。
 
@@ -48,10 +50,10 @@ R7已提交`bab232ef`，quick21/defaults8及独立资源补证PASS，原时序�
 
 ## 活跃TODO
 
-1. G3：52个synthetic样本基础已提交 `57c15910`；真实两账号录制仍待验。
-2. G4本地收尾通过，见[验收](history/g4-verification-20261204.md)；G3真实录制/官方seed仍待来源，最终组合完整矩阵留G7执行。
-3. G5本地门禁已完成，最终候选 `e7227055…ae2981`，见[验收](history/g5-verification-20261205.md)；完整双配置矩阵在G7最终组合运行。
-4. G6已本地验收；G7继续双完整/时序、B2/full与真实SDK/CLI打mock。真实目录/录制及发布单列待验。Goal历史blocked无恢复API，目标保留并持续执行。
+1. G3/G4：真实两账号录制、官方seed/真实模型目录来源待提供；现有52个synthetic样本及mock验收不替代。
+2. B15：原版Gemini CLI两版本posterror静默成功，须实际修复客户端或有已修官方版本后重验；服务端固定Google503与Python/JS路径正确，不改oracle伪造通过。
+3. 发布：远程CI、合并维护线、推送/tag/实际发布未执行，本轮无发布授权，不改版本冒认完成。
+4. 本地已验证改动与脱敏证据本地提交；goal工具保留原目标，历史blocked且无恢复API，不虚报complete。usage压测丢弃保留为证据边界，不宣称零损失。
 
 ## 资源与后续检索
 

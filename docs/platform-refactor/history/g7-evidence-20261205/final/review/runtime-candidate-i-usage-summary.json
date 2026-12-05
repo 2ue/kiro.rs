@@ -1,0 +1,122 @@
+{
+  "candidateSha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87",
+  "status": "PERSISTED_USAGE_DROPS_OBSERVED",
+  "source": {
+    "path": "runtime/full-runtime_fix_20261205_i-results/usage-observations.jsonl",
+    "bytes": 759543,
+    "sha256": "2f71e35d8b373f0f753c0e9d751eea519ad6d3365e747624dbec9a4d3b386bc6"
+  },
+  "observer": {
+    "samples": 718,
+    "validSamples": 717,
+    "first": {
+      "at": "2026-12-05T08:08:16.017306+00:00",
+      "ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 3,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 0,
+          "dispatchedTotal": 5452,
+          "dispatchRatePerSec": 6.6,
+          "secsSinceLastDispatch": 0.005113458,
+          "progressing": true
+        },
+        "runtimeLagMs": 10,
+        "lastRedisRuntimeEventAtMs": 1796457891847,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 4964,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 4028,
+        "writerAccepted": 4964,
+        "writerFinished": 4832,
+        "backpressuredPersistRecords": 0,
+        "droppedPersistRecords": 0,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0
+      }
+    },
+    "lastValid": {
+      "at": "2026-12-05T10:08:05.227182+00:00",
+      "ready": {
+        "status": "ready",
+        "checks": {
+          "postgres": true,
+          "redis": true,
+          "redisRuntimeEvents": true
+        },
+        "dispatch": {
+          "queuedRequests": 0,
+          "globalInFlight": 0,
+          "pendingRedisReleases": 0,
+          "coordinatorAdmissionSaturated": 18,
+          "dispatchedTotal": 96247,
+          "dispatchRatePerSec": 0.0,
+          "secsSinceLastDispatch": 15.887251833,
+          "progressing": true
+        },
+        "runtimeLagMs": 30,
+        "lastRedisRuntimeEventAtMs": 1796465087459,
+        "lastRedisSubscribeErrorAtMs": 0
+      },
+      "writer": {
+        "accepting": true,
+        "inMemoryLimit": 5000,
+        "inMemoryRecords": 5000,
+        "redisEnabled": false,
+        "redisQueueEnabled": false,
+        "redisQueueCapacity": 0,
+        "redisQueueAvailable": 0,
+        "redisWriterAccepted": 0,
+        "redisWriterFinished": 0,
+        "backpressuredRedisRecords": 0,
+        "droppedRedisRecords": 0,
+        "postgresEnabled": true,
+        "writerQueueEnabled": true,
+        "writerQueueCapacity": 4096,
+        "writerQueueAvailable": 4096,
+        "writerAccepted": 118001,
+        "writerFinished": 118001,
+        "backpressuredPersistRecords": 273274,
+        "droppedPersistRecords": 273338,
+        "rejectedAfterShutdown": 0,
+        "rejectedByCleanupWatermark": 0
+      }
+    },
+    "errors": [
+      {
+        "at": "2026-12-05T10:08:15.268948+00:00",
+        "ready": {
+          "errorType": "URLError"
+        },
+        "writer": {
+          "errorType": "URLError"
+        }
+      }
+    ],
+    "maxBacklog": 4160,
+    "queueFullSamples": 48,
+    "runtimeLagMsMax": 135
+  },
+  "zeroDropPassed": false
+}

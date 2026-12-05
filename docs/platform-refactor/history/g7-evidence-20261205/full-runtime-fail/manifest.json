@@ -1,0 +1,618 @@
+{
+  "schemaVersion": 1,
+  "scope": "Separate full g original results before runtime worker-lock product fix; original full d never overwritten",
+  "status": "PRE-RUNTIME-FIX96d8-FULLgFAIL37PASS1FAIL-overload17PASS-usageDrops274974; current-product-not-validated",
+  "sourceSpecSha256": "8ea320b8148b5b23f2e6d9bababadcd6c9963a0946091701404fe8fa3d89e564",
+  "items": [
+    {
+      "role": "pre-runtime-fix full g original SUMMARY.md",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/SUMMARY.md",
+      "destination": "historical-pre-runtime-fix/full-g/SUMMARY.md.gz",
+      "sourceSha256": "7ead1c07f826b2326ce1328253276006da41e052e5e90a38daf78f6e4e8ad3b9",
+      "sourceBytes": 15486,
+      "archiveSha256": "2cd807b0241f1c057b94e97f18ed8f3aaa7dd0e0c4c043135778d60e97d93a71",
+      "archiveBytes": 3169,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original lifecycle.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/lifecycle.json",
+      "destination": "historical-pre-runtime-fix/full-g/lifecycle.json.gz",
+      "sourceSha256": "3734d435f033ef268c9f709a0688154b1a070028d0478fad446e68210dc296a3",
+      "sourceBytes": 714,
+      "archiveSha256": "d818ee68a776b1244a13d6c75322007ea42c3e406f015a503127dcfaf33ae009",
+      "archiveBytes": 383,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original normal.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/normal.json",
+      "destination": "historical-pre-runtime-fix/full-g/normal.json.gz",
+      "sourceSha256": "9fcc172aec27a407df29a2911229450dfc5db7205aa991cdf518212530398848",
+      "sourceBytes": 8351,
+      "archiveSha256": "39b52740243da8abc69dcd4c4c7deded8c362c044a5ad7f6ba80ae467bcd8600",
+      "archiveBytes": 1135,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original sudden_burst.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/sudden_burst.json",
+      "destination": "historical-pre-runtime-fix/full-g/sudden_burst.json.gz",
+      "sourceSha256": "020f85908f9e4598dd04580fd62d21940eed38f33aad8fc0f542a87df7f77404",
+      "sourceBytes": 22864,
+      "archiveSha256": "a6728f4729a8a8c654ef5e56a1a6811298f7f71630e5ef573080bef971bdcd2f",
+      "archiveBytes": 1998,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original sustained_overload.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/sustained_overload.json",
+      "destination": "historical-pre-runtime-fix/full-g/sustained_overload.json.gz",
+      "sourceSha256": "602dc2c6d6718987fb9c3cd1bf890165b6eb06799f8045586186bfb29b36d854",
+      "sourceBytes": 27786,
+      "archiveSha256": "fad75a4cdcac03e1595f43883a1ae21cb117e4d7d108f2e561bd56bc0bdf0bc4",
+      "archiveBytes": 2066,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original burst_with_errors_recovering.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/burst_with_errors_recovering.json",
+      "destination": "historical-pre-runtime-fix/full-g/burst_with_errors_recovering.json.gz",
+      "sourceSha256": "b61e95aff4f4fb78bfb87b15e03667e23555208438679ae5e70a16c732127250",
+      "sourceBytes": 29074,
+      "archiveSha256": "f756ef4f1fbfdccbc79a3149b181ba928627171166072c19f2c665a7d6d6b76b",
+      "archiveBytes": 2493,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original burst_with_short_outage.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/burst_with_short_outage.json",
+      "destination": "historical-pre-runtime-fix/full-g/burst_with_short_outage.json.gz",
+      "sourceSha256": "91fc60631f4607012cdd00292ed35e36ae0afbc8359bdf1582224d07a8ca7d58",
+      "sourceBytes": 24722,
+      "archiveSha256": "b6331da5f0950f6fcd7297025f0af418cd41a4b8fcaa2e6329320049f162aff0",
+      "archiveBytes": 2144,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original burst_with_long_outage.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/burst_with_long_outage.json",
+      "destination": "historical-pre-runtime-fix/full-g/burst_with_long_outage.json.gz",
+      "sourceSha256": "409bfe2e71df82ec66a89df4249aa77f5fa1992206f258a764b1b66e34d573e9",
+      "sourceBytes": 31560,
+      "archiveSha256": "7fdbd4302a4384c16313bda5787e07679c6ecae27f768e4a7d5acc529aa5f968",
+      "archiveBytes": 2420,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original single_account_failing.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/single_account_failing.json",
+      "destination": "historical-pre-runtime-fix/full-g/single_account_failing.json.gz",
+      "sourceSha256": "a7936a793a8be988c1a5ce37ac39d92811fb9e4d51f4418d589445919a98d803",
+      "sourceBytes": 16284,
+      "archiveSha256": "e120e13094f30debc83e03de13df877bc34e99fad59a2afc56bcea709e101c16",
+      "archiveBytes": 1688,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original connection_resets.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/connection_resets.json",
+      "destination": "historical-pre-runtime-fix/full-g/connection_resets.json.gz",
+      "sourceSha256": "d68b705d56942f09a8c82d5ed18538b6f98d4c66fe52b220aa8ce494690d7b26",
+      "sourceBytes": 14585,
+      "archiveSha256": "a5839806a66f457bac295fccb35bcd8955acc5a200f6a4a40a51ba29f9d99830",
+      "archiveBytes": 1623,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original long_stream_burst.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/long_stream_burst.json",
+      "destination": "historical-pre-runtime-fix/full-g/long_stream_burst.json.gz",
+      "sourceSha256": "233d99a4272ba86be1aa012992ea7991e7bafa4cecf5aeb4114f0d632e4b8ec4",
+      "sourceBytes": 20319,
+      "archiveSha256": "bdbd0aeb6ff6ff1c7dfd9dcb675a2b00fe6e8c7e7e2bfb51fbace7f5a841f72e",
+      "archiveBytes": 1665,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original mid_stream_resets.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/mid_stream_resets.json",
+      "destination": "historical-pre-runtime-fix/full-g/mid_stream_resets.json.gz",
+      "sourceSha256": "9a7c80085a6b1866242866453c93cca7d77cb3db76f121734c267efc5937270f",
+      "sourceBytes": 14913,
+      "archiveSha256": "8f13aeec83a76997bbeb911f020e72257f7b583a46be1618912c9f28f48c3320",
+      "archiveBytes": 1603,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original client_timeouts.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/client_timeouts.json",
+      "destination": "historical-pre-runtime-fix/full-g/client_timeouts.json.gz",
+      "sourceSha256": "a7b3c178dc137dd54ffa3aa60814fc8b206b30806e4d394581ba2dc4ab09d4bc",
+      "sourceBytes": 13029,
+      "archiveSha256": "052740874b60bbd03e5d2b87a1ac9f7279ea08862d5b5f4b250c895ebf622c78",
+      "archiveBytes": 1422,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original burst_errors_then_recover.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/burst_errors_then_recover.json",
+      "destination": "historical-pre-runtime-fix/full-g/burst_errors_then_recover.json.gz",
+      "sourceSha256": "02223e3c5230fb44384707c6a7e4daf8111c869bfc391cb618ab0c970e5adf12",
+      "sourceBytes": 42514,
+      "archiveSha256": "bbc1dc0c12f92d6267136760331a8cdf3d79ad58b3f44ddc972c1285911f77f7",
+      "archiveBytes": 3199,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original burst_errors_never_recover.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/burst_errors_never_recover.json",
+      "destination": "historical-pre-runtime-fix/full-g/burst_errors_never_recover.json.gz",
+      "sourceSha256": "d95f133620a7b2455e163567aa6a1a6e9cfe645b95de3eae0ff84fcfec0acc93",
+      "sourceBytes": 68340,
+      "archiveSha256": "ceeb8a379a4169feb66e9bd3724ebb8fc53abc1e74f22547fea8fc6072b5b268",
+      "archiveBytes": 4215,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original sudden_burst_sustained.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/sudden_burst_sustained.json",
+      "destination": "historical-pre-runtime-fix/full-g/sudden_burst_sustained.json.gz",
+      "sourceSha256": "e180380c857f71026b18912548517ea942c2ed707bc5e1db2fa647dea9d8e665",
+      "sourceBytes": 51419,
+      "archiveSha256": "372e466d7c37f9410ba76e75dcbcd2846df6de1fe0fbdd9adb045511e2c6c5e6",
+      "archiveBytes": 3510,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original heterogeneous_accounts.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/heterogeneous_accounts.json",
+      "destination": "historical-pre-runtime-fix/full-g/heterogeneous_accounts.json.gz",
+      "sourceSha256": "279124d833a0d29fb04273fac9081ff82406bc1a0755575e1167f0ed40e135dc",
+      "sourceBytes": 67760,
+      "archiveSha256": "da51bbd8a5e6f847bd8a9c5b11057a423b69a091c3d39cff3964fea788222a48",
+      "archiveBytes": 4047,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original accounts_suspended_then_restored.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/accounts_suspended_then_restored.json",
+      "destination": "historical-pre-runtime-fix/full-g/accounts_suspended_then_restored.json.gz",
+      "sourceSha256": "ee73a876e04cbc8153050982399868a61c2ebe31d6f8e050f4f00f15f07d7f58",
+      "sourceBytes": 62082,
+      "archiveSha256": "72d621b18cee1c1f6e61188b2d6cb7f676767bc7e0389c079561bc219ab550f0",
+      "archiveBytes": 3817,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original long_streams_hold_slots.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/long_streams_hold_slots.json",
+      "destination": "historical-pre-runtime-fix/full-g/long_streams_hold_slots.json.gz",
+      "sourceSha256": "e2b0c24381f165a319b301ffea4fa66ec651ef958f792c034f460077f2db6ac9",
+      "sourceBytes": 57847,
+      "archiveSha256": "1fa03c0358dd5f81b0ad686dd257db7dd96c098f5ef2394fa7f03f25240e719e",
+      "archiveBytes": 3674,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original long_stream_sessions.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/long_stream_sessions.json",
+      "destination": "historical-pre-runtime-fix/full-g/long_stream_sessions.json.gz",
+      "sourceSha256": "92a1efbc639a1e1e020cc8d4df530ab4ff77401d2b602c56e64fd760cf60d137",
+      "sourceBytes": 379214,
+      "archiveSha256": "749eeae45ca4a9bde7ec50f893fcee3f68d9bc02f15b786f3bafc958d097b7ee",
+      "archiveBytes": 11372,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original mixed_chaos_soak.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/mixed_chaos_soak.json",
+      "destination": "historical-pre-runtime-fix/full-g/mixed_chaos_soak.json.gz",
+      "sourceSha256": "80ea379735481faaf9698e069e4efc9d7d51834a7c8b202e55f1e0c9718ce847",
+      "sourceBytes": 317013,
+      "archiveSha256": "d9c80649470dde430db608814ba44140bef698a46076f62f21be775aff61ed51",
+      "archiveBytes": 13848,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original everything_at_once.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/everything_at_once.json",
+      "destination": "historical-pre-runtime-fix/full-g/everything_at_once.json.gz",
+      "sourceSha256": "ba978aaed92c09fb15fd0643bf6779135150155c85327d0da39f5ee85ab227dc",
+      "sourceBytes": 255537,
+      "archiveSha256": "e76d42c280770dddce38c4855a29fd9037854efd6a0dfa904b51f615fdbb479a",
+      "archiveBytes": 10995,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original mixed_platform_isolation.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/mixed_platform_isolation.json",
+      "destination": "historical-pre-runtime-fix/full-g/mixed_platform_isolation.json.gz",
+      "sourceSha256": "4659bca8f2e6adbcdbda20c19c1ca9841a3aff10564702d6930c3f2e59b6d39a",
+      "sourceBytes": 23439,
+      "archiveSha256": "222c4b94c514b95fc3cd6a62c1a6247122dfaa5acd201aebe32f16ea54e776b5",
+      "archiveBytes": 2727,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original steady_ok.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/steady_ok.json",
+      "destination": "historical-pre-runtime-fix/full-g/steady_ok.json.gz",
+      "sourceSha256": "9ff035527ffdbb9a5291119c7f69f596967151f1a5bfcfe5f4f2259ba6c8f792",
+      "sourceBytes": 96781,
+      "archiveSha256": "8ddda9e87ea4458ddba2c261ebe92e24945863c7e812e0bc8db06a2314ad4085",
+      "archiveBytes": 6011,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original spike_sub2api.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/spike_sub2api.json",
+      "destination": "historical-pre-runtime-fix/full-g/spike_sub2api.json.gz",
+      "sourceSha256": "c5f2a8d3b30cf8059c6245d6de8a095ca276f90bec3dd5c65dd112af53808ccc",
+      "sourceBytes": 198575,
+      "archiveSha256": "e54fb8b9176163bf6facc25a090405b9e9118326a663222d3cec307762b0f9ef",
+      "archiveBytes": 14507,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original storm_5xx.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/storm_5xx.json",
+      "destination": "historical-pre-runtime-fix/full-g/storm_5xx.json.gz",
+      "sourceSha256": "159df1dbb4e4718175b0da49c6a245048eddafabce3f4bd1d6f0ec49457d27fd",
+      "sourceBytes": 124540,
+      "archiveSha256": "3a93493655ae4a7a7687a7cd3b0d9b2cb6821758adce3f77f975d1201531fb7d",
+      "archiveBytes": 7969,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original storm_429.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/storm_429.json",
+      "destination": "historical-pre-runtime-fix/full-g/storm_429.json.gz",
+      "sourceSha256": "56e6538b2a3f3512d6cc496d7dc682c8e222901cb98348aab61aed9a6c0e4827",
+      "sourceBytes": 123569,
+      "archiveSha256": "1d07445b1c6cd81193043c48568e479eddd430635571a50b3d22f5f6191c52aa",
+      "archiveBytes": 8537,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original queue_overflow.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/queue_overflow.json",
+      "destination": "historical-pre-runtime-fix/full-g/queue_overflow.json.gz",
+      "sourceSha256": "f4898673034fe2c1450deb7d312b7eec415c7a80a6d771927e19d17a22a52409",
+      "sourceBytes": 124129,
+      "archiveSha256": "d080e422742d0bcc23a8422260fce32d05321f5fef1671cee556f54fd29bd747",
+      "archiveBytes": 10312,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original sustained_sub2api.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/sustained_sub2api.json",
+      "destination": "historical-pre-runtime-fix/full-g/sustained_sub2api.json.gz",
+      "sourceSha256": "eb27cc168153f6724d50d3b5ccb5ee363d1b749960cf0782080bd9f333350ab8",
+      "sourceBytes": 323420,
+      "archiveSha256": "88bf557e4710600236aa71de1269e4be04027f2a7e18b87e20dc00d60257a9de",
+      "archiveBytes": 25247,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original long_spike.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/long_spike.json",
+      "destination": "historical-pre-runtime-fix/full-g/long_spike.json.gz",
+      "sourceSha256": "75e851cb4930ab029d2cb96f71cc89971818a80368c51afa7759e63d03f872f9",
+      "sourceBytes": 288346,
+      "archiveSha256": "3e1acfcb1b1128c5f280cd17c2924d947dd13d09fe864960b8480c888c7661fe",
+      "archiveBytes": 15397,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original square_sub2api.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/square_sub2api.json",
+      "destination": "historical-pre-runtime-fix/full-g/square_sub2api.json.gz",
+      "sourceSha256": "6d367735d2dc48c016deabc9e807274910f8b26fd40159862a64b43f88ec0036",
+      "sourceBytes": 217537,
+      "archiveSha256": "f1fa4122172770786fcac202b32ef8feefea3bcf439d314497718303cefbd9c6",
+      "archiveBytes": 15956,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original storm_reset.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/storm_reset.json",
+      "destination": "historical-pre-runtime-fix/full-g/storm_reset.json.gz",
+      "sourceSha256": "fc79fad864c3110734196bc500e7060e6b551ed87917a8c8e40f1571006132f6",
+      "sourceBytes": 125702,
+      "archiveSha256": "79a4a1597652c352b029ebc94de459309df6ea6a26a4225d9ff1e6055fb4b893",
+      "archiveBytes": 7805,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original storm_midstream.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/storm_midstream.json",
+      "destination": "historical-pre-runtime-fix/full-g/storm_midstream.json.gz",
+      "sourceSha256": "2e2c9cfa740a982739890e1a00a666af70f00425f0299321c37312becc59fb80",
+      "sourceBytes": 128502,
+      "archiveSha256": "5399b280a7804243238e37aee949547bdb7836a7cbdfa0e7927d1faf22068991",
+      "archiveBytes": 7829,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original spike_with_errors.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/spike_with_errors.json",
+      "destination": "historical-pre-runtime-fix/full-g/spike_with_errors.json.gz",
+      "sourceSha256": "fc7bd83db8baa5ec1c5c98a803c6948c667ff3a5275db1fb956b160e269af507",
+      "sourceBytes": 166585,
+      "archiveSha256": "34e514431b948aab22eb6a82f130cb4b059632e3f902a15431201cb169a47046",
+      "archiveBytes": 12450,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original slow_wave.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/slow_wave.json",
+      "destination": "historical-pre-runtime-fix/full-g/slow_wave.json.gz",
+      "sourceSha256": "c534c15b63bca72c40b68e1e7eec0c69d05d58468ccdec8d586fcc817d1763b5",
+      "sourceBytes": 130592,
+      "archiveSha256": "599e9e611479acecbf550c4fbd9cd893ec187e98472bd3c9c172fe4306f1f78b",
+      "archiveBytes": 8816,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original slow_accounts_spike.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/slow_accounts_spike.json",
+      "destination": "historical-pre-runtime-fix/full-g/slow_accounts_spike.json.gz",
+      "sourceSha256": "b352ef5e16c5b7fa95fdc863fbc09399c939afc6f883de6cfe3612e8f4e30310",
+      "sourceBytes": 87386,
+      "archiveSha256": "9461ca6a30e010923d2884bf4134fa0f795159549d339d3aefaa28af15b40fb8",
+      "archiveBytes": 7489,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original spike_impatient.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/spike_impatient.json",
+      "destination": "historical-pre-runtime-fix/full-g/spike_impatient.json.gz",
+      "sourceSha256": "5bdbcc16337cc1f82a9a9692d0b0808aedf2f76f9d34f527240b2ffaaf5e7585",
+      "sourceBytes": 78079,
+      "archiveSha256": "4706946415295239afd6f55cc90852eaa3c9e8bb52378bdf8ac1081403275abd",
+      "archiveBytes": 6754,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original long_overload.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/long_overload.json",
+      "destination": "historical-pre-runtime-fix/full-g/long_overload.json.gz",
+      "sourceSha256": "9a0e8b3f34251c9da7c4dfb05d2ee75c1953cd04100baf84817c4699f60ac005",
+      "sourceBytes": 195563,
+      "archiveSha256": "692b54afcd9719690e7292c6d800117fc25972788840a4b20995b5f668f13162",
+      "archiveBytes": 15851,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original pool_hang.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/pool_hang.json",
+      "destination": "historical-pre-runtime-fix/full-g/pool_hang.json.gz",
+      "sourceSha256": "6920bf2f82a7d1dc31d37390f688001e46cbe0131f75e128e17106caef25c42a",
+      "sourceBytes": 158336,
+      "archiveSha256": "10b9b7fb325c6d1320ad1fac0680bb95533a302034ca64fa5f36726460df3d00",
+      "archiveBytes": 8971,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "pre-runtime-fix full g original pool_trickle.json",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/pool_trickle.json",
+      "destination": "historical-pre-runtime-fix/full-g/pool_trickle.json.gz",
+      "sourceSha256": "d67b820a8e77c3636ea466ed53e260236753134ecf4c4a53cdd2ce11ed3a84e2",
+      "sourceBytes": 112873,
+      "archiveSha256": "712748ad0e7186d9074530c39270260bbf3b203fd58a27c4357e9eaf97f7d35a",
+      "archiveBytes": 7037,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "g retained interpretation",
+      "source": "target/platform-refactor-validation/g7/full-g-review.md",
+      "destination": "historical-pre-runtime-fix/full-g-review.md",
+      "sourceSha256": "18d27aa6bce18dfbef6f44eac597575ba53268f632624bf1d5f422bdcb6720bc",
+      "sourceBytes": 12218,
+      "archiveSha256": "18d27aa6bce18dfbef6f44eac597575ba53268f632624bf1d5f422bdcb6720bc",
+      "archiveBytes": 12218,
+      "transform": "text; credential redaction"
+    },
+    {
+      "role": "g existing-file audit",
+      "source": "target/platform-refactor-validation/g7/full-g-review.json",
+      "destination": "historical-pre-runtime-fix/full-g-review.json",
+      "sourceSha256": "d8c0a3cb1170268d8eec77854571ea76b08a47b1e0bf9146fd55225035cb15dc",
+      "sourceBytes": 163007,
+      "archiveSha256": "d8c0a3cb1170268d8eec77854571ea76b08a47b1e0bf9146fd55225035cb15dc",
+      "archiveBytes": 163007,
+      "transform": "json; structured credential redaction"
+    },
+    {
+      "role": "g bounded usage observer evidence",
+      "source": "target/platform-refactor-validation/g7/full-g-usage-observer-summary.json",
+      "destination": "historical-pre-runtime-fix/full-g-usage-observer-summary.json",
+      "sourceSha256": "3ac87316ed8de85df52f48fc07fdef4825c2bf3308595b6f962e23dfa86f083d",
+      "sourceBytes": 4174,
+      "archiveSha256": "3ac87316ed8de85df52f48fc07fdef4825c2bf3308595b6f962e23dfa86f083d",
+      "archiveBytes": 4174,
+      "transform": "json; structured credential redaction"
+    },
+    {
+      "role": "all96d8 candidate prior to product runtime fix",
+      "source": "target/platform-refactor-validation/g7/pre-runtime-fix-candidate-identity.json",
+      "destination": "historical-pre-runtime-fix/candidate-identity.json",
+      "sourceSha256": "a166e1f52169d736bfbf1b6dbf4f6d5550cc49f128d2bac74e13f41913037319",
+      "sourceBytes": 864,
+      "archiveSha256": "a166e1f52169d736bfbf1b6dbf4f6d5550cc49f128d2bac74e13f41913037319",
+      "archiveBytes": 864,
+      "transform": "json; structured credential redaction"
+    },
+    {
+      "role": "g overload original17of17",
+      "source": "target/platform-refactor-validation/g7/runtime/full-final_20261205_g-results/overload-verdict.log",
+      "destination": "historical-pre-runtime-fix/full-g/overload-verdict.log.gz",
+      "sourceSha256": "478c27b560db3ed73e1124ed1fd418b2c0f12a855aea77a8e0fcca3c3a1d0d53",
+      "sourceBytes": 966,
+      "archiveSha256": "ee8c3f8544552eddd5e454ff9aa5ce379469eeb9136a5b96b4190a7c8a28b6f9",
+      "archiveBytes": 327,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "minimal tool lifecycle correction review",
+      "source": "target/platform-refactor-validation/g7/tool-lifecycle-fix-review.md",
+      "destination": "historical-pre-runtime-fix/tools/lifecycle-review.md",
+      "sourceSha256": "8aaba6e40648a11fbe492cb9cc8c6fada9ca0cedec46bcac3ce64a0628df1bb2",
+      "sourceBytes": 3022,
+      "archiveSha256": "8aaba6e40648a11fbe492cb9cc8c6fada9ca0cedec46bcac3ce64a0628df1bb2",
+      "archiveBytes": 3022,
+      "transform": "text; credential redaction"
+    },
+    {
+      "role": "minimal tool lifecycle source freeze",
+      "source": "target/platform-refactor-validation/g7/tool-lifecycle-fix-freeze.json",
+      "destination": "historical-pre-runtime-fix/tools/lifecycle-freeze.json",
+      "sourceSha256": "b55f0f787cb8f3575cd2459dcbb661ad3ffc58c411bf2a129ba61cc102fcaf19",
+      "sourceBytes": 7243,
+      "archiveSha256": "b55f0f787cb8f3575cd2459dcbb661ad3ffc58c411bf2a129ba61cc102fcaf19",
+      "archiveBytes": 7243,
+      "transform": "json; structured credential redaction"
+    },
+    {
+      "role": "tool fixture review",
+      "source": "target/platform-refactor-validation/g7/tool-fixture-fix-review.md",
+      "destination": "historical-pre-runtime-fix/tools/fixture-review.md",
+      "sourceSha256": "b5b97c228e41fec0d1d7fb881204bf6d3ab20b621533a85b3e06541291dfaa26",
+      "sourceBytes": 1341,
+      "archiveSha256": "b5b97c228e41fec0d1d7fb881204bf6d3ab20b621533a85b3e06541291dfaa26",
+      "archiveBytes": 1341,
+      "transform": "text; credential redaction"
+    },
+    {
+      "role": "tool fixture freeze",
+      "source": "target/platform-refactor-validation/g7/tool-fixture-fix-freeze.json",
+      "destination": "historical-pre-runtime-fix/tools/fixture-freeze.json",
+      "sourceSha256": "d97527978e6da7bc0fdb8fdb17040183288a42e554b281b7ebab3ac08a65be06",
+      "sourceBytes": 2094,
+      "archiveSha256": "d97527978e6da7bc0fdb8fdb17040183288a42e554b281b7ebab3ac08a65be06",
+      "archiveBytes": 2094,
+      "transform": "json; structured credential redaction"
+    },
+    {
+      "role": "fullg actual tool execution identities",
+      "source": "target/platform-refactor-validation/g7/full-recheck-tool-source-hashes.json",
+      "destination": "historical-pre-runtime-fix/tools/full-g-inputs.json",
+      "sourceSha256": "3b333163007606234ac1c71367331f0c304a53103f165363fe0132732f9da41d",
+      "sourceBytes": 2994,
+      "archiveSha256": "3b333163007606234ac1c71367331f0c304a53103f165363fe0132732f9da41d",
+      "archiveBytes": 2994,
+      "transform": "json; structured credential redaction"
+    },
+    {
+      "role": "lifecycle final tool identities",
+      "source": "target/platform-refactor-validation/g7/tool-lifecycle-final-identities.json",
+      "destination": "historical-pre-runtime-fix/tools/final-identities.json",
+      "sourceSha256": "209ab60cfda77b4b42c3f980a0ec399fea834f8c24c3f2ca05983823fa302425",
+      "sourceBytes": 839,
+      "archiveSha256": "209ab60cfda77b4b42c3f980a0ec399fea834f8c24c3f2ca05983823fa302425",
+      "archiveBytes": 839,
+      "transform": "json; structured credential redaction"
+    },
+    {
+      "role": "tool20PASS final log",
+      "source": "target/platform-refactor-validation/g7/loadtest-post-fixture-final-tests.log",
+      "destination": "historical-pre-runtime-fix/tools/20pass.log.gz",
+      "sourceSha256": "777539d2fa912c65683d42ca4583138d69551d6ad622f8104560a506194079a6",
+      "sourceBytes": 2205,
+      "archiveSha256": "a314da0a13baa0fb3ec7622ac718652c626cfc71efba7b207f2c6ef02f2c66f6",
+      "archiveBytes": 1129,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "tool initial19PASS1FAIL retained",
+      "source": "target/platform-refactor-validation/g7/loadtest-post-lifecycle-tests.log",
+      "destination": "historical-pre-runtime-fix/tools/initial19pass1fail.log.gz",
+      "sourceSha256": "4157b0e024e7b34c4f30e5e266295181e71729aec31b51e3ab62426ed0f270e9",
+      "sourceBytes": 3047,
+      "archiveSha256": "415da78a01144d895c74103d3612b6a98d23b64c8c9e5286e5ab2b44e50c05b1",
+      "archiveBytes": 1535,
+      "transform": "byte-exact gzip; mtime=0"
+    },
+    {
+      "role": "actual g tool/fixture source scripts/loadtest/lib/overload-drain.mjs",
+      "source": "scripts/loadtest/lib/overload-drain.mjs",
+      "destination": "historical-pre-runtime-fix/tools/lib/overload-drain.mjs",
+      "sourceSha256": "f5788c5d6ea7f4a5253f695f288e2ed9ca8ddb0b9842f0cd16c095cf65bffb39",
+      "sourceBytes": 904,
+      "archiveSha256": "f5788c5d6ea7f4a5253f695f288e2ed9ca8ddb0b9842f0cd16c095cf65bffb39",
+      "archiveBytes": 904,
+      "transform": "original bytes"
+    },
+    {
+      "role": "actual g tool/fixture source scripts/loadtest/lib/b2-management.mjs",
+      "source": "scripts/loadtest/lib/b2-management.mjs",
+      "destination": "historical-pre-runtime-fix/tools/lib/b2-management.mjs",
+      "sourceSha256": "f8c5104fd676c3911631b1787e040e57f5ac1f0238290328c3dd9e3e23d9e1f0",
+      "sourceBytes": 2520,
+      "archiveSha256": "f8c5104fd676c3911631b1787e040e57f5ac1f0238290328c3dd9e3e23d9e1f0",
+      "archiveBytes": 2520,
+      "transform": "original bytes"
+    },
+    {
+      "role": "actual g tool/fixture source scripts/loadtest/overload-probe.mjs",
+      "source": "scripts/loadtest/overload-probe.mjs",
+      "destination": "historical-pre-runtime-fix/tools/overload-probe.mjs",
+      "sourceSha256": "89788a4f09998cab18345795bc6b36d4fe7be0ec0be461a3b495b7c6a4d7eadd",
+      "sourceBytes": 27952,
+      "archiveSha256": "89788a4f09998cab18345795bc6b36d4fe7be0ec0be461a3b495b7c6a4d7eadd",
+      "archiveBytes": 27952,
+      "transform": "original bytes"
+    },
+    {
+      "role": "actual g tool/fixture source scripts/loadtest/mixed-platform-isolation.mjs",
+      "source": "scripts/loadtest/mixed-platform-isolation.mjs",
+      "destination": "historical-pre-runtime-fix/tools/mixed-platform-isolation.mjs",
+      "sourceSha256": "e76daf921b6d016631afcb842a2bd99510b976814ce6c4e343e648ce45b5c218",
+      "sourceBytes": 21672,
+      "archiveSha256": "e76daf921b6d016631afcb842a2bd99510b976814ce6c4e343e648ce45b5c218",
+      "archiveBytes": 21672,
+      "transform": "original bytes"
+    },
+    {
+      "role": "actual g tool/fixture source scripts/loadtest/tool-lifecycle.test.mjs",
+      "source": "scripts/loadtest/tool-lifecycle.test.mjs",
+      "destination": "historical-pre-runtime-fix/tools/tool-lifecycle.test.mjs",
+      "sourceSha256": "b361c1638000ce03f50dedb9d57e5068ee55cc9bc75fb7f1e56ffc9513ec374c",
+      "sourceBytes": 5367,
+      "archiveSha256": "b361c1638000ce03f50dedb9d57e5068ee55cc9bc75fb7f1e56ffc9513ec374c",
+      "archiveBytes": 5367,
+      "transform": "original bytes"
+    },
+    {
+      "role": "actual g tool/fixture source scripts/loadtest/acceptance-tools.test.mjs",
+      "source": "scripts/loadtest/acceptance-tools.test.mjs",
+      "destination": "historical-pre-runtime-fix/tools/acceptance-tools.test.mjs",
+      "sourceSha256": "f8f95434fb9b4ec9de50a20fbe5aa71fbcb7790b2e2dd2b359855b5969d2bd2d",
+      "sourceBytes": 7594,
+      "archiveSha256": "f8f95434fb9b4ec9de50a20fbe5aa71fbcb7790b2e2dd2b359855b5969d2bd2d",
+      "archiveBytes": 7594,
+      "transform": "original bytes"
+    },
+    {
+      "role": "g read-only reproducible audit script",
+      "source": "target/platform-refactor-validation/g7/archive-tools/audit-full-g.py",
+      "destination": "historical-pre-runtime-fix/tools/audit-full-g.py.gz",
+      "sourceSha256": "f9d3210516a51cec16d66943005edd4a1afa1ad4aaf514f19019bb01261739a5",
+      "sourceBytes": 14157,
+      "archiveSha256": "d77509f2d999525c08e30a8137ea8ae8a11b0bc2086fed2230e839c86418e6b6",
+      "archiveBytes": 5107,
+      "transform": "byte-exact gzip; mtime=0"
+    }
+  ],
+  "excluded": [
+    "binaries",
+    "SDK packages",
+    "node_modules",
+    "venv",
+    "Cargo targets",
+    "raw configs/credentials",
+    "raw service bodies"
+  ],
+  "dynamicEvidenceNotInferred": true
+}

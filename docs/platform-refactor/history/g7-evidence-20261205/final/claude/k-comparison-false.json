@@ -1,0 +1,887 @@
+{
+  "scope": "same_cli_and_controlled_upstream_six_case_semantic_comparison",
+  "baseline_report_sha256": "b421c982e52586cd0ba8500345e6f6ff4c50392eb136642d8363ec0b35a9d9d6",
+  "current_report_sha256": "a5c2290de8d762ebea57db679ac0470582bea2df26b5d0f5a3d3cdf5a66bb005",
+  "cases": [
+    {
+      "case": "normal",
+      "baseline": {
+        "verdict": "PASS",
+        "client_exit": 0,
+        "timeout": false,
+        "terminal_errors": [],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "upstream_statuses": [
+          200
+        ],
+        "upstream_models": [
+          "claude-sonnet-4-20250514"
+        ],
+        "tool_pairs": [
+          0
+        ],
+        "completed_upstream_calls": 1,
+        "forced_resets": 0,
+        "same_downstream_request_failover_verified": null,
+        "proxy_usage": [
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 139,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          }
+        ]
+      },
+      "current": {
+        "verdict": "PASS",
+        "client_exit": 0,
+        "timeout": false,
+        "terminal_errors": [],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "upstream_statuses": [
+          200
+        ],
+        "upstream_models": [
+          "claude-sonnet-4-20250514"
+        ],
+        "tool_pairs": [
+          0
+        ],
+        "completed_upstream_calls": 1,
+        "forced_resets": 0,
+        "same_downstream_request_failover_verified": null,
+        "proxy_usage": [
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 139,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          }
+        ]
+      },
+      "differences": [],
+      "baseline_partial_events": 0,
+      "current_partial_events": 0,
+      "baseline_elapsed_seconds": 0.7357833330000005,
+      "current_elapsed_seconds": 0.498526708
+    },
+    {
+      "case": "stream",
+      "baseline": {
+        "verdict": "PASS",
+        "client_exit": 0,
+        "timeout": false,
+        "terminal_errors": [],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "upstream_statuses": [
+          200
+        ],
+        "upstream_models": [
+          "claude-sonnet-4-20250514"
+        ],
+        "tool_pairs": [
+          0
+        ],
+        "completed_upstream_calls": 1,
+        "forced_resets": 0,
+        "same_downstream_request_failover_verified": null,
+        "proxy_usage": [
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 139,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          }
+        ]
+      },
+      "current": {
+        "verdict": "PASS",
+        "client_exit": 0,
+        "timeout": false,
+        "terminal_errors": [],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "upstream_statuses": [
+          200
+        ],
+        "upstream_models": [
+          "claude-sonnet-4-20250514"
+        ],
+        "tool_pairs": [
+          0
+        ],
+        "completed_upstream_calls": 1,
+        "forced_resets": 0,
+        "same_downstream_request_failover_verified": null,
+        "proxy_usage": [
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 139,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          }
+        ]
+      },
+      "differences": [],
+      "baseline_partial_events": 4,
+      "current_partial_events": 4,
+      "baseline_elapsed_seconds": 0.908808500000001,
+      "current_elapsed_seconds": 0.6047500830000008
+    },
+    {
+      "case": "tools",
+      "baseline": {
+        "verdict": "PASS",
+        "client_exit": 0,
+        "timeout": false,
+        "terminal_errors": [],
+        "terminal_usage": [
+          {
+            "input_tokens": 3702,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 72,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [
+          {
+            "id": "toolu_a13_read_1",
+            "name": "Read"
+          },
+          {
+            "id": "toolu_a13_read_2",
+            "name": "Read"
+          }
+        ],
+        "upstream_statuses": [
+          200,
+          200,
+          200
+        ],
+        "upstream_models": [
+          "claude-sonnet-4-20250514",
+          "claude-sonnet-4-20250514",
+          "claude-sonnet-4-20250514"
+        ],
+        "tool_pairs": [
+          0,
+          1,
+          2
+        ],
+        "completed_upstream_calls": 3,
+        "forced_resets": 0,
+        "same_downstream_request_failover_verified": null,
+        "proxy_usage": [
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 392,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          },
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 487,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          },
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 582,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          }
+        ]
+      },
+      "current": {
+        "verdict": "PASS",
+        "client_exit": 0,
+        "timeout": false,
+        "terminal_errors": [],
+        "terminal_usage": [
+          {
+            "input_tokens": 3702,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 72,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [
+          {
+            "id": "toolu_a13_read_1",
+            "name": "Read"
+          },
+          {
+            "id": "toolu_a13_read_2",
+            "name": "Read"
+          }
+        ],
+        "upstream_statuses": [
+          200,
+          200,
+          200
+        ],
+        "upstream_models": [
+          "claude-sonnet-4-20250514",
+          "claude-sonnet-4-20250514",
+          "claude-sonnet-4-20250514"
+        ],
+        "tool_pairs": [
+          0,
+          1,
+          2
+        ],
+        "completed_upstream_calls": 3,
+        "forced_resets": 0,
+        "same_downstream_request_failover_verified": null,
+        "proxy_usage": [
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 392,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          },
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 486,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          },
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 580,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          }
+        ]
+      },
+      "differences": [
+        "proxy_usage"
+      ],
+      "baseline_partial_events": 1,
+      "current_partial_events": 1,
+      "baseline_elapsed_seconds": 0.625111167,
+      "current_elapsed_seconds": 0.5598788750000008
+    },
+    {
+      "case": "failover",
+      "baseline": {
+        "verdict": "PASS",
+        "client_exit": 0,
+        "timeout": false,
+        "terminal_errors": [],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "upstream_statuses": [
+          500,
+          200
+        ],
+        "upstream_models": [
+          "claude-sonnet-4-20250514",
+          "claude-sonnet-4-20250514"
+        ],
+        "tool_pairs": [
+          0,
+          0
+        ],
+        "completed_upstream_calls": 1,
+        "forced_resets": 0,
+        "same_downstream_request_failover_verified": true,
+        "proxy_usage": [
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 139,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          }
+        ]
+      },
+      "current": {
+        "verdict": "PASS",
+        "client_exit": 0,
+        "timeout": false,
+        "terminal_errors": [],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "upstream_statuses": [
+          500,
+          200
+        ],
+        "upstream_models": [
+          "claude-sonnet-4-20250514",
+          "claude-sonnet-4-20250514"
+        ],
+        "tool_pairs": [
+          0,
+          0
+        ],
+        "completed_upstream_calls": 1,
+        "forced_resets": 0,
+        "same_downstream_request_failover_verified": true,
+        "proxy_usage": [
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 139,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          }
+        ]
+      },
+      "differences": [],
+      "baseline_partial_events": 1,
+      "current_partial_events": 1,
+      "baseline_elapsed_seconds": 0.4277254579999994,
+      "current_elapsed_seconds": 0.544094458
+    },
+    {
+      "case": "long_stream",
+      "baseline": {
+        "verdict": "PASS",
+        "client_exit": 0,
+        "timeout": false,
+        "terminal_errors": [],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "upstream_statuses": [
+          200
+        ],
+        "upstream_models": [
+          "claude-sonnet-4-20250514"
+        ],
+        "tool_pairs": [
+          0
+        ],
+        "completed_upstream_calls": 1,
+        "forced_resets": 0,
+        "same_downstream_request_failover_verified": null,
+        "proxy_usage": [
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 141,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          }
+        ]
+      },
+      "current": {
+        "verdict": "PASS",
+        "client_exit": 0,
+        "timeout": false,
+        "terminal_errors": [],
+        "terminal_usage": [
+          {
+            "input_tokens": 1234,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 24,
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "upstream_statuses": [
+          200
+        ],
+        "upstream_models": [
+          "claude-sonnet-4-20250514"
+        ],
+        "tool_pairs": [
+          0
+        ],
+        "completed_upstream_calls": 1,
+        "forced_resets": 0,
+        "same_downstream_request_failover_verified": null,
+        "proxy_usage": [
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 141,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          }
+        ]
+      },
+      "differences": [],
+      "baseline_partial_events": 35,
+      "current_partial_events": 35,
+      "baseline_elapsed_seconds": 35.065431083,
+      "current_elapsed_seconds": 34.969125042
+    },
+    {
+      "case": "disconnect",
+      "baseline": {
+        "verdict": "PASS",
+        "client_exit": 0,
+        "timeout": false,
+        "terminal_errors": [],
+        "terminal_usage": [
+          {
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "upstream_statuses": [
+          200,
+          200
+        ],
+        "upstream_models": [
+          "claude-sonnet-4-20250514",
+          "claude-sonnet-4-20250514"
+        ],
+        "tool_pairs": [
+          0,
+          0
+        ],
+        "completed_upstream_calls": 1,
+        "forced_resets": 1,
+        "same_downstream_request_failover_verified": null,
+        "proxy_usage": [
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "stream_error",
+            "usageSource": "request_estimate",
+            "totalInputTokens": 140,
+            "compatInputTokens": 0,
+            "billableInputTokens": 0,
+            "outputTokens": 0,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": null
+          },
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": false,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 140,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          }
+        ]
+      },
+      "current": {
+        "verdict": "PASS",
+        "client_exit": 0,
+        "timeout": false,
+        "terminal_errors": [],
+        "terminal_usage": [
+          {
+            "output_tokens_details": {
+              "thinking_tokens": 0
+            },
+            "input_tokens": 0,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "output_tokens": 0,
+            "server_tool_use": {
+              "web_search_requests": 0,
+              "web_fetch_requests": 0
+            },
+            "service_tier": "standard",
+            "cache_creation": {
+              "ephemeral_1h_input_tokens": 0,
+              "ephemeral_5m_input_tokens": 0
+            },
+            "inference_geo": "",
+            "iterations": [],
+            "speed": "standard"
+          }
+        ],
+        "tools": [],
+        "upstream_statuses": [
+          200,
+          200
+        ],
+        "upstream_models": [
+          "claude-sonnet-4-20250514",
+          "claude-sonnet-4-20250514"
+        ],
+        "tool_pairs": [
+          0,
+          0
+        ],
+        "completed_upstream_calls": 1,
+        "forced_resets": 1,
+        "same_downstream_request_failover_verified": null,
+        "proxy_usage": [
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": true,
+            "model": "claude-sonnet-4-20250514",
+            "status": "stream_error",
+            "usageSource": "request_estimate",
+            "totalInputTokens": 140,
+            "compatInputTokens": 0,
+            "billableInputTokens": 0,
+            "outputTokens": 0,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": null
+          },
+          {
+            "endpoint": "/cc/v1/messages",
+            "stream": false,
+            "model": "claude-sonnet-4-20250514",
+            "status": "success",
+            "usageSource": "upstream_metadata",
+            "totalInputTokens": 140,
+            "compatInputTokens": 1234,
+            "billableInputTokens": 1234,
+            "outputTokens": 24,
+            "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0,
+            "usageProjectionApplied": false
+          }
+        ]
+      },
+      "differences": [],
+      "baseline_partial_events": 1,
+      "current_partial_events": 1,
+      "baseline_elapsed_seconds": 0.9477981659999983,
+      "current_elapsed_seconds": 0.7226385419999986
+    }
+  ],
+  "all_compared_semantic_fields_equal": false,
+  "not_proven": [
+    "real_upstream_compatibility",
+    "signed_thinking",
+    "real_subscription_or_Gemini_accounts",
+    "general_behavior_equivalence",
+    "performance_regression_absence"
+  ]
+}

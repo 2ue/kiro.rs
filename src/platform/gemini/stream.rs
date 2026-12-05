@@ -80,21 +80,28 @@ impl StreamSemantics for GeminiStreamSemantics {
         facts: &crate::common::contracts::facts::RequestFacts,
     ) -> Option<Box<dyn crate::common::contracts::stream::DownstreamStreamEncoder>> {
         super::request_cache::source(facts.platform_cache.as_ref())
-            .filter(|cache| cache.endpoint.stream && !cache.endpoint.downstream_sse)
-            .map(|_| {
-                Box::new(super::array_encoder::GeminiArrayEncoder::default())
-                    as Box<dyn crate::common::contracts::stream::DownstreamStreamEncoder>
+            .filter(|cache| cache.endpoint.stream)
+            .map(|cache| {
+                if cache.endpoint.downstream_sse {
+                    Box::new(super::sse_encoder::GeminiSseEncoder::default())
+                        as Box<dyn crate::common::contracts::stream::DownstreamStreamEncoder>
+                } else {
+                    Box::new(super::array_encoder::GeminiArrayEncoder::default())
+                        as Box<dyn crate::common::contracts::stream::DownstreamStreamEncoder>
+                }
             })
     }
-    fn allows_keepalive(&self, facts: &crate::common::contracts::facts::RequestFacts) -> bool {
-        super::request_cache::source(facts.platform_cache.as_ref())
-            .is_some_and(|cache| cache.endpoint.downstream_sse)
+    fn allows_keepalive(&self, _facts: &crate::common::contracts::facts::RequestFacts) -> bool {
+        false
     }
     fn stop_after_error_event(&self) -> bool {
         true
     }
     fn requires_terminal_before_eof(&self) -> bool {
         true
+    }
+    fn allows_incomplete_eof_event(&self) -> bool {
+        false
     }
     fn uses_joined_data(&self) -> bool {
         true

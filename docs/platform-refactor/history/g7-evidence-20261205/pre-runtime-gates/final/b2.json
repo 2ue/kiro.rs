@@ -1,0 +1,357 @@
+{
+  "scenario": "mixed_platform_isolation",
+  "runId": "522d5b60aab74524",
+  "verdict": "PASS",
+  "policy": {
+    "source": "B2 isolation policy v1: existing scheduler normal ok_rate_min=0.99; latency comparison adds 150ms local mock budget plus 2x baseline host jitter allowance",
+    "globalMax": 1,
+    "queueMax": 2,
+    "requestsPerPhase": 20,
+    "warmupRequests": 3,
+    "okRateMin": 0.99,
+    "maxOkRateDrop": 0.01,
+    "p95Ratio": 2,
+    "p95SlackMs": 150,
+    "pollMs": 100,
+    "saturationSamples": 3,
+    "observationTimeoutMs": 10000,
+    "requestTimeoutMs": 15000,
+    "drainTimeoutMs": 10000
+  },
+  "sources": {
+    "service": "real candidate",
+    "storage": "real isolated PostgreSQL and Redis required by matrix",
+    "upstream": "local controlled protocol mock",
+    "schedulingLatency": "same-host client Date.now() to upstream mock arrival; includes gateway and loopback HTTP, excludes mock response delay"
+  },
+  "storage": {
+    "postgresEnabled": true,
+    "observabilityRedisEnabled": false,
+    "accepting": true,
+    "readinessChecks": {
+      "postgres": true,
+      "redis": true,
+      "redisRuntimeEvents": true
+    }
+  },
+  "config": {
+    "perAccountConcurrency": 1,
+    "platformGlobalMax": 1,
+    "platformQueueMax": 2,
+    "mockResponseDelayMs": 150,
+    "testedEndpoints": [
+      "/cc/v1/messages",
+      "/cc/v1beta/models/b2-gemini-synthetic:generateContent"
+    ]
+  },
+  "problems": [],
+  "cleanup": {
+    "drainMode": "configured_partitions",
+    "partitionDrain": true,
+    "restored": true,
+    "errors": []
+  },
+  "resources": {
+    "start": {
+      "rssMb": 76.734375,
+      "fd": 43,
+      "fdByKind": {
+        "total": 43,
+        "downstream": 1,
+        "upstream": 0,
+        "db": 12,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    },
+    "peak": {
+      "rssMb": 76.734375,
+      "fd": 49
+    },
+    "end": {
+      "rssMb": 50.359375,
+      "fd": 49,
+      "fdByKind": {
+        "total": 49,
+        "downstream": 4,
+        "upstream": 1,
+        "db": 14,
+        "other": 30
+      },
+      "alive": true,
+      "sampled": true
+    }
+  },
+  "phaseCount": 6,
+  "requestCount": 132,
+  "observationCount": 166,
+  "phases": [
+    {
+      "phase": "claude_baseline",
+      "platform": "claude",
+      "concurrency": 1,
+      "durationMs": 4463,
+      "total": 20,
+      "byStatus": {
+        "200": 20
+      },
+      "okRate": 100,
+      "p95": 325.2146250000005,
+      "metrics": {
+        "total": 20,
+        "okRate": 1,
+        "byStatus": {
+          "200": 20
+        },
+        "arrivalMs": {
+          "p50": 36,
+          "p95": 172,
+          "p99": 224
+        },
+        "ttfbMs": {
+          "p50": 188.09887500000013,
+          "p95": 325.100375,
+          "p99": 380.7927499999996
+        },
+        "totalMs": {
+          "p50": 188.231041,
+          "p95": 325.2146250000005,
+          "p99": 381.2296660000002
+        }
+      },
+      "problems": [],
+      "verdict": "PASS"
+    },
+    {
+      "phase": "claude_other_saturated",
+      "platform": "claude",
+      "blockedPlatform": "gemini",
+      "concurrency": 1,
+      "durationMs": 3781,
+      "total": 20,
+      "byStatus": {
+        "200": 20
+      },
+      "okRate": 100,
+      "p95": 213.7576250000002,
+      "metrics": {
+        "total": 20,
+        "okRate": 1,
+        "byStatus": {
+          "200": 20
+        },
+        "arrivalMs": {
+          "p50": 30,
+          "p95": 57,
+          "p99": 75
+        },
+        "ttfbMs": {
+          "p50": 182.13125000000036,
+          "p95": 213.5308329999989,
+          "p99": 227.71491699999933
+        },
+        "totalMs": {
+          "p50": 182.22991700000057,
+          "p95": 213.7576250000002,
+          "p99": 227.8213340000002
+        }
+      },
+      "problems": [],
+      "verdict": "PASS",
+      "comparison": {
+        "baseline": "claude_baseline",
+        "policy": {
+          "source": "B2 isolation policy v1: existing scheduler normal ok_rate_min=0.99; latency comparison adds 150ms local mock budget plus 2x baseline host jitter allowance",
+          "globalMax": 1,
+          "queueMax": 2,
+          "requestsPerPhase": 20,
+          "warmupRequests": 3,
+          "okRateMin": 0.99,
+          "maxOkRateDrop": 0.01,
+          "p95Ratio": 2,
+          "p95SlackMs": 150,
+          "pollMs": 100,
+          "saturationSamples": 3,
+          "observationTimeoutMs": 10000,
+          "requestTimeoutMs": 15000,
+          "drainTimeoutMs": 10000
+        },
+        "problems": []
+      }
+    },
+    {
+      "phase": "claude_recovery",
+      "platform": "claude",
+      "concurrency": 1,
+      "durationMs": 3472,
+      "total": 20,
+      "byStatus": {
+        "200": 20
+      },
+      "okRate": 100,
+      "p95": 184.38937500000065,
+      "metrics": {
+        "total": 20,
+        "okRate": 1,
+        "byStatus": {
+          "200": 20
+        },
+        "arrivalMs": {
+          "p50": 17,
+          "p95": 32,
+          "p99": 33
+        },
+        "ttfbMs": {
+          "p50": 170.7404170000009,
+          "p95": 184.27724999999919,
+          "p99": 185.54020800000035
+        },
+        "totalMs": {
+          "p50": 170.84291700000176,
+          "p95": 184.38937500000065,
+          "p99": 185.6417079999992
+        }
+      },
+      "problems": [],
+      "verdict": "PASS",
+      "comparison": {
+        "baseline": "claude_baseline",
+        "problems": []
+      }
+    },
+    {
+      "phase": "gemini_baseline",
+      "platform": "gemini",
+      "concurrency": 1,
+      "durationMs": 3560,
+      "total": 20,
+      "byStatus": {
+        "200": 20
+      },
+      "okRate": 100,
+      "p95": 188.6685830000024,
+      "metrics": {
+        "total": 20,
+        "okRate": 1,
+        "byStatus": {
+          "200": 20
+        },
+        "arrivalMs": {
+          "p50": 16,
+          "p95": 34,
+          "p99": 51
+        },
+        "ttfbMs": {
+          "p50": 167.56504100000166,
+          "p95": 188.53966600000058,
+          "p99": 203.62441699999908
+        },
+        "totalMs": {
+          "p50": 167.6660410000004,
+          "p95": 188.6685830000024,
+          "p99": 203.71562500000073
+        }
+      },
+      "problems": [],
+      "verdict": "PASS"
+    },
+    {
+      "phase": "gemini_other_saturated",
+      "platform": "gemini",
+      "blockedPlatform": "claude",
+      "concurrency": 1,
+      "durationMs": 3573,
+      "total": 20,
+      "byStatus": {
+        "200": 20
+      },
+      "okRate": 100,
+      "p95": 197.06145899999683,
+      "metrics": {
+        "total": 20,
+        "okRate": 1,
+        "byStatus": {
+          "200": 20
+        },
+        "arrivalMs": {
+          "p50": 19,
+          "p95": 43,
+          "p99": 70
+        },
+        "ttfbMs": {
+          "p50": 171.10058299999946,
+          "p95": 196.95187499999884,
+          "p99": 221.49054199999955
+        },
+        "totalMs": {
+          "p50": 171.20474999999715,
+          "p95": 197.06145899999683,
+          "p99": 221.60433299999931
+        }
+      },
+      "problems": [],
+      "verdict": "PASS",
+      "comparison": {
+        "baseline": "gemini_baseline",
+        "policy": {
+          "source": "B2 isolation policy v1: existing scheduler normal ok_rate_min=0.99; latency comparison adds 150ms local mock budget plus 2x baseline host jitter allowance",
+          "globalMax": 1,
+          "queueMax": 2,
+          "requestsPerPhase": 20,
+          "warmupRequests": 3,
+          "okRateMin": 0.99,
+          "maxOkRateDrop": 0.01,
+          "p95Ratio": 2,
+          "p95SlackMs": 150,
+          "pollMs": 100,
+          "saturationSamples": 3,
+          "observationTimeoutMs": 10000,
+          "requestTimeoutMs": 15000,
+          "drainTimeoutMs": 10000
+        },
+        "problems": []
+      }
+    },
+    {
+      "phase": "gemini_recovery",
+      "platform": "gemini",
+      "concurrency": 1,
+      "durationMs": 4158,
+      "total": 20,
+      "byStatus": {
+        "200": 20
+      },
+      "okRate": 100,
+      "p95": 256.6659170000021,
+      "metrics": {
+        "total": 20,
+        "okRate": 1,
+        "byStatus": {
+          "200": 20
+        },
+        "arrivalMs": {
+          "p50": 27,
+          "p95": 86,
+          "p99": 173
+        },
+        "ttfbMs": {
+          "p50": 179.10800000000017,
+          "p95": 256.52870800000164,
+          "p99": 347.14166699999987
+        },
+        "totalMs": {
+          "p50": 179.2091670000009,
+          "p95": 256.6659170000021,
+          "p99": 347.51266699999906
+        }
+      },
+      "problems": [],
+      "verdict": "PASS",
+      "comparison": {
+        "baseline": "gemini_baseline",
+        "problems": []
+      }
+    }
+  ]
+}

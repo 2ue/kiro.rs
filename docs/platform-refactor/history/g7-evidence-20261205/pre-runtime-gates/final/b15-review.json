@@ -1,0 +1,672 @@
+{
+  "status": "B15_NOT_PASSED",
+  "run": "runtime/sdk-official-final-20261205-b",
+  "caseCompleteness": {
+    "expected": 44,
+    "actual": 44,
+    "exactUniquePopulations": true
+  },
+  "counts": {
+    "python": {
+      "cases": 16,
+      "verdicts": {
+        "PASS": 16
+      }
+    },
+    "js": {
+      "cases": 16,
+      "verdicts": {
+        "PASS": 16
+      }
+    },
+    "cli": {
+      "cases": 12,
+      "verdicts": {
+        "PASS": 10,
+        "FAIL": 2
+      }
+    }
+  },
+  "totalVerdicts": {
+    "PASS": 42,
+    "FAIL": 2
+  },
+  "officialJsSdk": {
+    "name": "@google/genai",
+    "version": "3.7.0",
+    "path": "/Users/yuanfeijie/Desktop/procode/2ue_kiro.rs-platform-refactor/target/platform-refactor-validation/g7/js-sdk-review/runtime-3.7.0/node_modules/@google/genai",
+    "packageSha256": "4670ad19f1ff2d7adcc88254d6a097191decab19cf286a831c149bce377a551d",
+    "entrySha256": "83e678e7c7bf1451369ddec93890deac7e02f25b9343889a874e305d74f0b1bd"
+  },
+  "otherClientProvenance": {
+    "python": {
+      "version": "1.75.0",
+      "metadataSha256": "3d7c55eda712e50284b966d6a6e1a170ee22be9c87b57d6891d79331881b6704"
+    },
+    "cli": {
+      "name": "@google/gemini-cli",
+      "version": "0.36.0",
+      "invokedEntry": "/Users/yuanfeijie/.volta/tools/image/packages/@google/gemini-cli/lib/node_modules/@google/gemini-cli/bundle/gemini.js",
+      "entrySha256": "7ba867ba379213ef12635fd98cf106cd5161fc0f538057c0508fcea22992690a",
+      "packageSha256": "7821e5bcbcd4dcf1b03069e4b07c31b5a9655af59dc7d5708a8409b63a3ccab3"
+    }
+  },
+  "posterrorEvidence": [
+    {
+      "client": "python",
+      "version": "v1beta",
+      "verdict": "PASS",
+      "firstText": "G7_BEFORE_ERROR",
+      "wireError": {
+        "code": 503,
+        "message": "The model service did not respond in time. Please try again. (error id: req_01C6mLyrYHnizVTSRdFUPWvd)",
+        "status": "UNAVAILABLE"
+      },
+      "wireSha256": "81c5113345c8309109daa95594241c09efcd1351deea6f71bb39ac3fb96c670b",
+      "wireBytes": 341,
+      "actualException": {
+        "name": "ServerError",
+        "message": "503 UNAVAILABLE. {'error': {'code': 503, 'message': 'The model service did not respond in time. Please try again. (error id: req_01C6mLyrYHnizVTSRdFUPWvd)', 'status': 'UNAVAILABLE'}}",
+        "code": 503
+      }
+    },
+    {
+      "client": "python",
+      "version": "v1",
+      "verdict": "PASS",
+      "firstText": "G7_BEFORE_ERROR",
+      "wireError": {
+        "code": 503,
+        "message": "The model service did not respond in time. Please try again. (error id: req_01Yuf1pBfuNJoYgv6dEaNVqE)",
+        "status": "UNAVAILABLE"
+      },
+      "wireSha256": "e19f3aef5f439c91f301efb14f9a6dc6236250a332d124e0f291e1a0205c5427",
+      "wireBytes": 341,
+      "actualException": {
+        "name": "ServerError",
+        "message": "503 UNAVAILABLE. {'error': {'code': 503, 'message': 'The model service did not respond in time. Please try again. (error id: req_01Yuf1pBfuNJoYgv6dEaNVqE)', 'status': 'UNAVAILABLE'}}",
+        "code": 503
+      }
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "verdict": "PASS",
+      "firstText": "G7_BEFORE_ERROR",
+      "wireError": {
+        "code": 503,
+        "message": "The model service did not respond in time. Please try again. (error id: req_01KAfUcz2FX9328eAijzVSpz)",
+        "status": "UNAVAILABLE"
+      },
+      "wireSha256": "c37f856658c36da06f0f9c534394f21ecf5da7f2136f7a2a17b477ea02b98d22",
+      "wireBytes": 341,
+      "actualException": {
+        "name": "ApiError",
+        "message": "got status: UNAVAILABLE. {\"error\":{\"code\":503,\"message\":\"The model service did not respond in time. Please try again. (error id: req_01KAfUcz2FX9328eAijzVSpz)\",\"status\":\"UNAVAILABLE\"}}",
+        "status": 503
+      }
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "verdict": "PASS",
+      "firstText": "G7_BEFORE_ERROR",
+      "wireError": {
+        "code": 503,
+        "message": "The model service did not respond in time. Please try again. (error id: req_01ZXdUeEKkfWZjgx5Xi1dqEb)",
+        "status": "UNAVAILABLE"
+      },
+      "wireSha256": "7c491a6b48ad078b34b45c14b25027d76151463e8bacef7b7219fe1e5718586f",
+      "wireBytes": 341,
+      "actualException": {
+        "name": "ApiError",
+        "message": "got status: UNAVAILABLE. {\"error\":{\"code\":503,\"message\":\"The model service did not respond in time. Please try again. (error id: req_01ZXdUeEKkfWZjgx5Xi1dqEb)\",\"status\":\"UNAVAILABLE\"}}",
+        "status": 503
+      }
+    },
+    {
+      "client": "cli",
+      "version": "v1beta",
+      "verdict": "FAIL",
+      "firstText": "G7_BEFORE_ERROR",
+      "wireError": {
+        "code": 503,
+        "message": "The model service did not respond in time. Please try again. (error id: req_013NgCBLVJmuxjGDLtTnzE33)",
+        "status": "UNAVAILABLE"
+      },
+      "wireSha256": "fd18b409915dc0a88140d7a2ae7175ba4d46f34992904442863309e48a592a37",
+      "wireBytes": 341,
+      "exitCode": 0,
+      "terminal": [
+        {
+          "type": "result",
+          "timestamp": "2026-12-05T01:05:35.885Z",
+          "status": "success",
+          "stats": {
+            "total_tokens": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached": 0,
+            "input": 0,
+            "duration_ms": 205,
+            "tool_calls": 0,
+            "models": {
+              "gemini-g7-synthetic": {
+                "total_tokens": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cached": 0,
+                "input": 0
+              }
+            }
+          }
+        }
+      ],
+      "clientErrorCount": 0,
+      "oracleError": {
+        "name": "AssertionError",
+        "message": "SILENT_STREAM_ERROR: CLI returned success after Google error"
+      }
+    },
+    {
+      "client": "cli",
+      "version": "v1",
+      "verdict": "FAIL",
+      "firstText": "G7_BEFORE_ERROR",
+      "wireError": {
+        "code": 503,
+        "message": "The model service did not respond in time. Please try again. (error id: req_01jQpet4VRSjx4DvgJzMvT7m)",
+        "status": "UNAVAILABLE"
+      },
+      "wireSha256": "d2164451ff9291d6ee8f76c0be63b6aed07a2ce6ef14becb84e056dfe7e73350",
+      "wireBytes": 341,
+      "exitCode": 0,
+      "terminal": [
+        {
+          "type": "result",
+          "timestamp": "2026-12-05T01:05:44.350Z",
+          "status": "success",
+          "stats": {
+            "total_tokens": 0,
+            "input_tokens": 0,
+            "output_tokens": 0,
+            "cached": 0,
+            "input": 0,
+            "duration_ms": 134,
+            "tool_calls": 0,
+            "models": {
+              "gemini-g7-synthetic": {
+                "total_tokens": 0,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cached": 0,
+                "input": 0
+              }
+            }
+          }
+        }
+      ],
+      "clientErrorCount": 0,
+      "oracleError": {
+        "name": "AssertionError",
+        "message": "SILENT_STREAM_ERROR: CLI returned success after Google error"
+      }
+    }
+  ],
+  "heartbeatEvidence": [
+    {
+      "client": "python",
+      "version": "v1beta",
+      "policy": "disabled",
+      "usage": {
+        "input": 320,
+        "output": 20
+      },
+      "wireSha256": "cfed4f24e5f1606260f8aeeb0fe56aeef638ce9f3b8cfb63cc7fdca2d3035bc9"
+    },
+    {
+      "client": "python",
+      "version": "v1",
+      "policy": "disabled",
+      "usage": {
+        "input": 320,
+        "output": 20
+      },
+      "wireSha256": "cfed4f24e5f1606260f8aeeb0fe56aeef638ce9f3b8cfb63cc7fdca2d3035bc9"
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "policy": "disabled",
+      "usage": {
+        "input": 320,
+        "output": 20
+      },
+      "wireSha256": "cfed4f24e5f1606260f8aeeb0fe56aeef638ce9f3b8cfb63cc7fdca2d3035bc9"
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "policy": "disabled",
+      "usage": {
+        "input": 320,
+        "output": 20
+      },
+      "wireSha256": "cfed4f24e5f1606260f8aeeb0fe56aeef638ce9f3b8cfb63cc7fdca2d3035bc9"
+    },
+    {
+      "client": "cli",
+      "version": "v1beta",
+      "policy": "disabled",
+      "usage": {
+        "input": 320,
+        "output": 20
+      },
+      "wireSha256": "cfed4f24e5f1606260f8aeeb0fe56aeef638ce9f3b8cfb63cc7fdca2d3035bc9"
+    },
+    {
+      "client": "cli",
+      "version": "v1",
+      "policy": "disabled",
+      "usage": {
+        "input": 320,
+        "output": 20
+      },
+      "wireSha256": "cfed4f24e5f1606260f8aeeb0fe56aeef638ce9f3b8cfb63cc7fdca2d3035bc9"
+    }
+  ],
+  "cliNetwork": [
+    {
+      "version": "v1beta",
+      "scenario": "normal",
+      "blocked": 0,
+      "guardInstallations": 1,
+      "sha256": "cc08032f67c0bd40bba6d664985b640c58c6b2eb776586310d6e23a1ff32c403"
+    },
+    {
+      "version": "v1beta",
+      "scenario": "stream",
+      "blocked": 0,
+      "guardInstallations": 1,
+      "sha256": "2fab665c415a028536dfba01f01cb8063f19e5e5555e4aafa75e7b0204269d35"
+    },
+    {
+      "version": "v1beta",
+      "scenario": "cli-tool",
+      "blocked": 0,
+      "guardInstallations": 1,
+      "sha256": "bae5fd34d93586a1f27efe4479d69b1127c17c1b86473caf6aa8e46414ec943f"
+    },
+    {
+      "version": "v1beta",
+      "scenario": "failover",
+      "blocked": 0,
+      "guardInstallations": 1,
+      "sha256": "c3fb7df5a199d37926762d364bc82590061cbe9fdde12f1ead0ce91bff0a530d"
+    },
+    {
+      "version": "v1beta",
+      "scenario": "heartbeat",
+      "blocked": 0,
+      "guardInstallations": 1,
+      "sha256": "9405f7248cd6d7cb1da3e6510f0ec44c5200cae81ec0a66f77747e1c022ea213"
+    },
+    {
+      "version": "v1beta",
+      "scenario": "posterror",
+      "blocked": 0,
+      "guardInstallations": 1,
+      "sha256": "a870dc851bda8dd3bfe781389f290400ab8e259bc0aaaa0a29cecf1dac7125ee"
+    },
+    {
+      "version": "v1",
+      "scenario": "normal",
+      "blocked": 0,
+      "guardInstallations": 1,
+      "sha256": "09995f494b19c98786bc82b8d4d1eea6763500924c6e74a0fda9cc647d3146bc"
+    },
+    {
+      "version": "v1",
+      "scenario": "stream",
+      "blocked": 0,
+      "guardInstallations": 1,
+      "sha256": "886ed8f7c23c113f87dc1d4e5d5ff1f1cd78a97584abb3110f32a60fd23d1705"
+    },
+    {
+      "version": "v1",
+      "scenario": "cli-tool",
+      "blocked": 0,
+      "guardInstallations": 1,
+      "sha256": "f4a5ddd7aa85802e60adb0d30e1712d171225c41a14e49d2eb3038e6c60053a1"
+    },
+    {
+      "version": "v1",
+      "scenario": "failover",
+      "blocked": 0,
+      "guardInstallations": 1,
+      "sha256": "ad3e24a21fe3b12ff064b319274a2affe7c8efa4d059c90072f56c49ce8dd358"
+    },
+    {
+      "version": "v1",
+      "scenario": "heartbeat",
+      "blocked": 0,
+      "guardInstallations": 1,
+      "sha256": "da62f42290d3b7477e1681feab4d7c3ff06fec55d167f68419cb5451ab62d602"
+    },
+    {
+      "version": "v1",
+      "scenario": "posterror",
+      "blocked": 0,
+      "guardInstallations": 1,
+      "sha256": "f5ec5793871f7d2952e40fe91341e32a78490cf2be0c106f795ddfaf3cfb9109"
+    }
+  ],
+  "failoverEvidence": [
+    {
+      "client": "python",
+      "version": "v1beta",
+      "failedAccountHash": "e94294908cb2b056",
+      "successAccountHash": "c7552c94d3c8ebaa"
+    },
+    {
+      "client": "python",
+      "version": "v1",
+      "failedAccountHash": "e94294908cb2b056",
+      "successAccountHash": "c7552c94d3c8ebaa"
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "failedAccountHash": "e94294908cb2b056",
+      "successAccountHash": "c7552c94d3c8ebaa"
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "failedAccountHash": "e94294908cb2b056",
+      "successAccountHash": "c7552c94d3c8ebaa"
+    },
+    {
+      "client": "cli",
+      "version": "v1beta",
+      "failedAccountHash": "e94294908cb2b056",
+      "successAccountHash": "c7552c94d3c8ebaa"
+    },
+    {
+      "client": "cli",
+      "version": "v1",
+      "failedAccountHash": "c7552c94d3c8ebaa",
+      "successAccountHash": "e94294908cb2b056"
+    }
+  ],
+  "toolPairingEvidence": [
+    {
+      "client": "python",
+      "version": "v1beta",
+      "pairings": [
+        {
+          "paired": true,
+          "valid": true,
+          "name": "synthetic_weather",
+          "id": "g7-call-1"
+        }
+      ]
+    },
+    {
+      "client": "python",
+      "version": "v1",
+      "pairings": [
+        {
+          "paired": true,
+          "valid": true,
+          "name": "synthetic_weather",
+          "id": "g7-call-1"
+        }
+      ]
+    },
+    {
+      "client": "js",
+      "version": "v1beta",
+      "pairings": [
+        {
+          "paired": true,
+          "valid": true,
+          "name": "synthetic_weather",
+          "id": "g7-call-1"
+        }
+      ]
+    },
+    {
+      "client": "js",
+      "version": "v1",
+      "pairings": [
+        {
+          "paired": true,
+          "valid": true,
+          "name": "synthetic_weather",
+          "id": "g7-call-1"
+        }
+      ]
+    },
+    {
+      "client": "cli",
+      "version": "v1beta",
+      "pairings": [
+        {
+          "name": "list_directory",
+          "paired": true,
+          "valid": true
+        },
+        {
+          "name": "read_file",
+          "paired": true,
+          "valid": true
+        }
+      ]
+    },
+    {
+      "client": "cli",
+      "version": "v1",
+      "pairings": [
+        {
+          "name": "list_directory",
+          "paired": true,
+          "valid": true
+        },
+        {
+          "name": "read_file",
+          "paired": true,
+          "valid": true
+        }
+      ]
+    }
+  ],
+  "dispatchPostflight": {
+    "geminiSummaryRequests": 43,
+    "geminiOverviewRequests": 44,
+    "claudeSummaryRequests": 0,
+    "coverageExact": true,
+    "cacheCreationZero": true,
+    "notSameSnapshot": true
+  },
+  "cleanup": [
+    {
+      "resource": "matrix",
+      "passed": true
+    },
+    {
+      "resource": "gateway",
+      "passed": true
+    },
+    {
+      "resource": "mock",
+      "passed": true
+    },
+    {
+      "resource": "schema",
+      "passed": true
+    },
+    {
+      "resource": "observabilityNamespace",
+      "passed": true
+    },
+    {
+      "resource": "businessRedis",
+      "passed": true
+    },
+    {
+      "resource": "config",
+      "passed": true
+    },
+    {
+      "resource": "candidateIntegrity",
+      "passed": true
+    },
+    {
+      "resource": "port-39488",
+      "passed": true
+    },
+    {
+      "resource": "port-39487",
+      "passed": true
+    },
+    {
+      "resource": "port-36380",
+      "passed": true
+    }
+  ],
+  "cleanupAllPass": true,
+  "rawConfigAbsent": true,
+  "candidateSha256": "96d8ac0fc0b53b1fbbf3e4da556fda650556db5cb8a199a0058d1361ee1a46b7",
+  "auditChecks": 89,
+  "auditCheckNames": [
+    "python exact case population",
+    "python true tool pairing v1beta",
+    "python true failover v1beta",
+    "python disabled heartbeat wire v1beta",
+    "python heartbeat terminal usage v1beta",
+    "python first text and Google503 v1beta",
+    "python mock post-output error v1beta",
+    "python actual SDK exception v1beta",
+    "python true tool pairing v1",
+    "python true failover v1",
+    "python disabled heartbeat wire v1",
+    "python heartbeat terminal usage v1",
+    "python first text and Google503 v1",
+    "python mock post-output error v1",
+    "python actual SDK exception v1",
+    "js exact case population",
+    "js true tool pairing v1beta",
+    "js true failover v1beta",
+    "js disabled heartbeat wire v1beta",
+    "js heartbeat terminal usage v1beta",
+    "js first text and Google503 v1beta",
+    "js mock post-output error v1beta",
+    "js actual SDK exception v1beta",
+    "JS ApiError v1beta",
+    "js true tool pairing v1",
+    "js true failover v1",
+    "js disabled heartbeat wire v1",
+    "js heartbeat terminal usage v1",
+    "js first text and Google503 v1",
+    "js mock post-output error v1",
+    "js actual SDK exception v1",
+    "JS ApiError v1",
+    "cli exact case population",
+    "CLI local-only guard v1beta/normal",
+    "CLI no timeout v1beta/normal",
+    "CLI local-only guard v1beta/stream",
+    "CLI no timeout v1beta/stream",
+    "CLI local-only guard v1beta/cli-tool",
+    "CLI no timeout v1beta/cli-tool",
+    "cli true tool pairing v1beta",
+    "CLI list and file real pairing v1beta",
+    "CLI local-only guard v1beta/failover",
+    "CLI no timeout v1beta/failover",
+    "cli true failover v1beta",
+    "CLI local-only guard v1beta/heartbeat",
+    "CLI no timeout v1beta/heartbeat",
+    "cli disabled heartbeat wire v1beta",
+    "cli heartbeat terminal usage v1beta",
+    "CLI local-only guard v1beta/posterror",
+    "CLI no timeout v1beta/posterror",
+    "cli first text and Google503 v1beta",
+    "cli mock post-output error v1beta",
+    "CLI silent error stays FAIL v1beta",
+    "CLI local-only guard v1/normal",
+    "CLI no timeout v1/normal",
+    "CLI local-only guard v1/stream",
+    "CLI no timeout v1/stream",
+    "CLI local-only guard v1/cli-tool",
+    "CLI no timeout v1/cli-tool",
+    "cli true tool pairing v1",
+    "CLI list and file real pairing v1",
+    "CLI local-only guard v1/failover",
+    "CLI no timeout v1/failover",
+    "cli true failover v1",
+    "CLI local-only guard v1/heartbeat",
+    "CLI no timeout v1/heartbeat",
+    "cli disabled heartbeat wire v1",
+    "cli heartbeat terminal usage v1",
+    "CLI local-only guard v1/posterror",
+    "CLI no timeout v1/posterror",
+    "cli first text and Google503 v1",
+    "cli mock post-output error v1",
+    "CLI silent error stays FAIL v1",
+    "actual verdict counts",
+    "official JS actual version",
+    "official JS actual hashes",
+    "actual matrix JS provenance",
+    "postflight platform and coverage gemini",
+    "postflight platform and coverage claude",
+    "postflight platform and coverage gemini",
+    "actual dispatch summary/overview positive Claude zero",
+    "Gemini no cache writes in actual summary/overview",
+    "all 11 lifecycle cleanup checks",
+    "listeners explicitly empty",
+    "raw config removed",
+    "mapped candidate and distinct Redis verified",
+    "failure verdict not reclassified",
+    "Python installed SDK metadata 1.75.0",
+    "CLI actual invocation installed package 0.36.0"
+  ],
+  "files": [
+    {
+      "path": "runtime/sdk-official-final-20261205-b/lifecycle.json",
+      "bytes": 146859,
+      "sha256": "d1abbcc250b3b12a69fe19b50df79339bfbffbda331ca518cd7a91c49a47c69e"
+    },
+    {
+      "path": "runtime/sdk-official-final-20261205-b/postflight.json",
+      "bytes": 37046,
+      "sha256": "07b26e7d898a96268924d9bee0d104559e0abf3beca5bbc607cfe41c320726a0"
+    },
+    {
+      "path": "runtime/sdk-official-final-20261205-b/results/matrix-results.json",
+      "bytes": 960,
+      "sha256": "c0e3891b7c168f67dd3d527c42834ebc20e32c450d075c08b5aa596eb3cce6ac"
+    },
+    {
+      "path": "runtime/sdk-official-final-20261205-b/results/python-results.json",
+      "bytes": 85019,
+      "sha256": "542e8fc2f1134aa8576fa6002865d24241bfa8921d5cc836b9e4486e3a73f519"
+    },
+    {
+      "path": "runtime/sdk-official-final-20261205-b/results/js-results.json",
+      "bytes": 87451,
+      "sha256": "dfc4c046a79fa6f5a52cf0cc35f4477290e50489066b0c218c5c495786d4a56c"
+    },
+    {
+      "path": "runtime/sdk-official-final-20261205-b/results/cli-results.json",
+      "bytes": 672341,
+      "sha256": "b79b159b25ddf60c6772738caf3761a2254fa1989e791e22c417dc44246a550d"
+    }
+  ],
+  "boundaries": [
+    "44 cases all present; lifecycle matrixComplete=false means all-success aggregator rejected CLI FAIL, not missing cases",
+    "No reruns, services, Cargo, client or product modifications by this audit",
+    "Python and JS SDK pass against synthetic local upstream; Gemini CLI0.36 still silently succeeds after Google503 in both versions",
+    "Summary and overview are sequential snapshots while usage is flushing; request counts need not equal",
+    "Cleanup proof is captured lifecycle plus current raw config absence; no new database/container probes run"
+  ]
+}

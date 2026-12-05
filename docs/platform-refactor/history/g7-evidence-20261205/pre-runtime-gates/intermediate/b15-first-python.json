@@ -1,0 +1,332 @@
+{
+  "client": "google-genai",
+  "sdk": null,
+  "source": "platform-refactor-g7-sdk-synthetic-v1",
+  "caseCount": 16,
+  "counts": {
+    "PASS": 14,
+    "FAIL": 2
+  },
+  "cases": [
+    {
+      "client": "python",
+      "version": "v1beta",
+      "scenario": "normal",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 1,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "python",
+      "version": "v1beta",
+      "scenario": "stream",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "python",
+      "version": "v1beta",
+      "scenario": "tool",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 2,
+      "requestOutcomes": {
+        "tool-call": 1,
+        "tool-response-valid": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": [
+        {
+          "paired": true,
+          "valid": true,
+          "name": "synthetic_weather",
+          "id": "g7-call-1"
+        }
+      ]
+    },
+    {
+      "client": "python",
+      "version": "v1beta",
+      "scenario": "countTokens",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 0,
+      "requestOutcomes": {},
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "python",
+      "version": "v1beta",
+      "scenario": "models",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 0,
+      "requestOutcomes": {},
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "python",
+      "version": "v1beta",
+      "scenario": "failover",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 4,
+      "requestOutcomes": {
+        "pre-output-503": 1,
+        "failover-success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "python",
+      "version": "v1beta",
+      "scenario": "heartbeat",
+      "status": "FAIL",
+      "error": {
+        "name": "AssertionError",
+        "message": "Unexpected stream outcome {'name': 'UnknownApiResponseError', 'message': 'Failed to parse response as JSON. Raw response: : g7 synthetic keepalive', 'code': None}"
+      },
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": {
+        "name": "UnknownApiResponseError",
+        "message": "Failed to parse response as JSON. Raw response: : g7 synthetic keepalive",
+        "code": null
+      },
+      "keepalive": null,
+      "upstreamEventCount": 4,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "python",
+      "version": "v1beta",
+      "scenario": "posterror",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": {
+        "name": "ServerError",
+        "message": "503 UNAVAILABLE. {'error': {'code': 503, 'message': 'The model service did not respond in time. Please try again. (error id: req_011AzLrNvNGbtf33EBcdqvLx)', 'status': 'UNAVAILABLE'}}",
+        "code": 503
+      },
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "post-output-error": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "python",
+      "version": "v1",
+      "scenario": "normal",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 1,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "python",
+      "version": "v1",
+      "scenario": "stream",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "python",
+      "version": "v1",
+      "scenario": "tool",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 2,
+      "requestOutcomes": {
+        "tool-call": 1,
+        "tool-response-valid": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": [
+        {
+          "paired": true,
+          "valid": true,
+          "name": "synthetic_weather",
+          "id": "g7-call-1"
+        }
+      ]
+    },
+    {
+      "client": "python",
+      "version": "v1",
+      "scenario": "countTokens",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 0,
+      "requestOutcomes": {},
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "python",
+      "version": "v1",
+      "scenario": "models",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 0,
+      "requestOutcomes": {},
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "python",
+      "version": "v1",
+      "scenario": "failover",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": null,
+      "keepalive": null,
+      "upstreamEventCount": 4,
+      "requestOutcomes": {
+        "pre-output-503": 1,
+        "failover-success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "python",
+      "version": "v1",
+      "scenario": "heartbeat",
+      "status": "FAIL",
+      "error": {
+        "name": "AssertionError",
+        "message": "Unexpected stream outcome {'name': 'UnknownApiResponseError', 'message': 'Failed to parse response as JSON. Raw response: : g7 synthetic keepalive', 'code': None}"
+      },
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": {
+        "name": "UnknownApiResponseError",
+        "message": "Failed to parse response as JSON. Raw response: : g7 synthetic keepalive",
+        "code": null
+      },
+      "keepalive": null,
+      "upstreamEventCount": 4,
+      "requestOutcomes": {
+        "success": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    },
+    {
+      "client": "python",
+      "version": "v1",
+      "scenario": "posterror",
+      "status": "PASS",
+      "error": null,
+      "keepalivePolicy": null,
+      "exitCode": null,
+      "timedOut": null,
+      "exception": {
+        "name": "ServerError",
+        "message": "503 UNAVAILABLE. {'error': {'code': 503, 'message': 'The model service did not respond in time. Please try again. (error id: req_01kWHVqmCfiRz7un2QWkAmZz)', 'status': 'UNAVAILABLE'}}",
+        "code": 503
+      },
+      "keepalive": null,
+      "upstreamEventCount": 3,
+      "requestOutcomes": {
+        "post-output-error": 1
+      },
+      "blockedNetwork": [],
+      "functionPairings": []
+    }
+  ]
+}
