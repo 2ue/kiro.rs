@@ -5060,18 +5060,6 @@ fn handler_eventstream_fault_router_with_store(
     ));
     let usage_recorder = Arc::new(UsageRecorder::new(1_000));
     let model_capabilities = Arc::new(ModelCapabilitiesCatalog::new());
-    if config.forced_model_mapping.enabled
-        && config.forced_model_mapping.default_target == "qwen3-coder-next"
-    {
-        model_capabilities.sync_from_kiro_models(vec![
-            serde_json::from_value(json!({
-                "modelId":"qwen3-coder-next", "modelName":"Qwen fixture",
-                "supportedInputTypes":["TEXT"], "maxInputTokens":256000,
-                "maxOutputTokens":64000,
-            }))
-            .unwrap(),
-        ]);
-    }
     let router = create_router_with_provider(
         AnthropicRouterDependencies {
             request_api_keys: Arc::new(RequestApiKeyStore::new(["b07-handler-key"])),
@@ -20693,8 +20681,8 @@ fn configure_filtered_tool_fixture(config: &mut Config, rule: EmptyResponseRule,
     config.inference_upstream_max_attempts = budget;
     config.credential_warmup_requests = 0;
     config.credential_transient_cooldown_secs = 0;
-    // These are the current F1/F5 thinking settings. The fixture still dispatches
-    // to the real forced Qwen model id, but its upstream is localhost only.
+    // Exercise visible-thinking policy with the main branch's ordinary
+    // Claude route; the fake upstream remains localhost only.
     config.thinking_policy = serde_json::from_value(json!({
         "defaults":{"computation":"preserve","display":"preserve","budgetTokens":"preserve"},
         "overrides":{"mode":"follow_user","display":"force_show"},"rules":[]
@@ -20702,8 +20690,6 @@ fn configure_filtered_tool_fixture(config: &mut Config, rule: EmptyResponseRule,
     .unwrap();
     config.extract_thinking = true;
     config.force_hide_thinking = false;
-    config.forced_model_mapping.enabled = true;
-    config.forced_model_mapping.default_target = "qwen3-coder-next".into();
     config.empty_response_policy.enabled = true;
     config
         .empty_response_policy
@@ -20794,7 +20780,7 @@ fn filtered_tool_output_http_contract_and_bounded_account_retry() {
                         Some("empty_response"),
                         "{label}"
                     );
-                    assert_eq!(record.upstream_model.as_deref(), Some("qwen3-coder-next"));
+                    assert_eq!(record.upstream_model.as_deref(), Some("claude-opus-5-5"));
                     if recovered {
                         assert!(body.contains("recovered-ok"), "{label}: {body}");
                         assert_eq!(record.status, UsageRecordStatus::Success);
