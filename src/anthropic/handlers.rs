@@ -16629,10 +16629,7 @@ async fn handle_non_stream_request(
                         retry_attempt_prefix,
                         completion.attempts().to_vec(),
                     );
-                    api_response = match response {
-                        NonStreamRetryOutcome::Upstream(response) => *response,
-                        NonStreamRetryOutcome::Rerouted(response) => return response,
-                    };
+                    api_response = response;
                     non_stream_status_retry_attempt =
                         non_stream_status_retry_attempt.saturating_add(1);
                     continue;
