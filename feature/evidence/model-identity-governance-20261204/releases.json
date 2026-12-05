@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "scope": "Model identity and catalog governance across maintained branches",
+  "releases": {
+    "main": {
+      "releaseMode": "rust-crate",
+      "branch": "main",
+      "workCommit": "b1e47319189a59f7e79e0c7c3fc814af1c6b3e70",
+      "releaseCommit": "93a890b4e16c29c5d1d855fe64c84ad30097dbd9",
+      "baseTag": "v0.0.285",
+      "newVersion": "0.0.286",
+      "tag": "v0.0.286",
+      "branchPush": true,
+      "tagPush": true,
+      "fullCandidateRun": 47447767694,
+      "fullReleaseCommitRun": 47450166246,
+      "dockerPublishRun": 47450267715,
+      "fullReleaseConclusion": "success",
+      "publishConclusion": "success",
+      "image": "ghcr.io/2ue/kiro-rs:0.0.286",
+      "digest": "sha256:9bc9a0448ebc1ed8597fc7bf66977512aec4d3298634254300e506f140a6cf05",
+      "latestDigestMatches": true,
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ],
+      "ociVersion": "0.0.286",
+      "ociRevision": "93a890b4e16c29c5d1d855fe64c84ad30097dbd9",
+      "frontendTests": 116,
+      "defaultTests": 3335,
+      "loadtestTests": 31,
+      "verifiedUTC": "2026-12-05T00:17:10.099878Z",
+      "fullCandidateRunUrl": "https://github.com/2ue/kiro.rs/actions/runs/47447767694",
+      "fullReleaseCommitRunUrl": "https://github.com/2ue/kiro.rs/actions/runs/47450166246",
+      "dockerPublishRunUrl": "https://github.com/2ue/kiro.rs/actions/runs/47450267715"
+    },
+    "claude-main": {
+      "releaseMode": "rust-crate",
+      "branch": "claude-main",
+      "workCommit": "c7354f0a",
+      "releaseCommit": "c2e3a9b8bfd4c5faa37dcd971824bc516e2793e0",
+      "baseTag": "claude-v1.0.22",
+      "newVersion": "1.0.23",
+      "tag": "claude-v1.0.23",
+      "branchPush": true,
+      "tagPush": true,
+      "fullCandidateRun": 47433082696,
+      "fullReleaseCommitRun": 47441853026,
+      "dockerPublishRun": 47444659190,
+      "fullReleaseConclusion": "success",
+      "publishConclusion": "success",
+      "image": "ghcr.io/2ue/claude-pool:1.0.23",
+      "digest": "sha256:f3d37a7f61b0bd3fda823bd7d1e3d840152cfd4d4838b4950d80b99f992ae9e5",
+      "latestDigestMatches": true,
+      "platforms": [
+        "linux/amd64",
+        "linux/arm64"
+      ],
+      "ociVersion": "1.0.23",
+      "ociRevision": "c2e3a9b8bfd4c5faa37dcd971824bc516e2793e0",
+      "frontendTests": 179,
+      "verifiedUTC": "2026-12-04T23:35:08.262500Z",
+      "fullCandidateRunUrl": "https://github.com/2ue/kiro.rs/actions/runs/47433082696",
+      "fullReleaseCommitRunUrl": "https://github.com/2ue/kiro.rs/actions/runs/47441853026",
+      "dockerPublishRunUrl": "https://github.com/2ue/kiro.rs/actions/runs/47444659190"
+    },
+    "forced-main": {
+      "status": "awaiting newly supplied real Free accounts and alternate egress validation; no model catalog release tag created",
+      "candidateSource": "f12bb6a855c1a915191fe2a8a3c3375d63fff02f",
+      "fullCandidateRun": 47450243734,
+      "fullCandidateRunUrl": "https://github.com/2ue/kiro.rs/actions/runs/47450243734",
+      "fullConclusion": "success",
+      "defaultTests": 3506,
+      "loadtestTests": 31,
+      "candidateSHA256": "9625abf0f227a27e4d5f690b81c464a5955f78ed52261c358ab037846ef127a2",
+      "controlledBackendCases": {
+        "realTargets": 7,
+        "realOutcome": "official upstream 403 permission refusal; not successful generation",
+        "fakeNonStream": 7,
+        "fakeStream": 7,
+        "fakeSuccess": 14,
+        "realClaudeCliWithFakeUpstream": "passed after correcting local CLI arguments"
+      },
+      "candidateLimits": {
+        "purpose": "controlled backend validation only",
+        "cargoPackageVersionCaptured": "0.0.293",
+        "embeddedUiSource": "5e1cd540",
+        "publishedImage": "will be rebuilt from its final release tag"
+      },
+      "tagCreated": false,
+      "branchPushed": false
+    }
+  },
+  "cleanup": {
+    "validationDatabase": "kiro_model_release_20261205_0d5f6630",
+    "validationDatabaseRemoved": true,
+    "validationOwnedCargoTargetsRemoved": true,
+    "sharedPostgresAndRedisCleared": false
+  },
+  "evidenceRedaction": "No credentials, account tokens, raw request bodies or proxy passwords retained."
+}
