@@ -1586,6 +1586,7 @@ mod tests {
         TooManyRequestsWithRetryAfter,
         RiskControl,
         ServerError,
+        HeaderTimeout,
         GatewayError,
         ModelTemporarilyUnavailable,
         ModelTemporarilyUnavailable503,
@@ -1767,6 +1768,10 @@ mod tests {
                 Json(serde_json::json!({"message": "boom"})),
             )
                 .into_response(),
+            RotationReply::HeaderTimeout => {
+                tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+                StatusCode::BAD_GATEWAY.into_response()
+            }
             RotationReply::GatewayError => (
                 StatusCode::BAD_GATEWAY,
                 Json(serde_json::json!({"message": "gateway failure"})),
@@ -1935,6 +1940,217 @@ mod tests {
 
     fn rule_always(reply: RotationReply) -> RotationRule {
         Arc::new(move |_| reply)
+    }
+
+    async fn dispatch_deadline_fixture(
+        pool_size: usize,
+        rule: RotationRule,
+    ) -> (RotationServer, Arc<MultiTokenManager>, KiroProvider) {
+        let server = RotationServer::start(rule).await;
+        let mut config = Config::default();
+        config.kiro_upstream_base_url = Some(server.base_url.clone());
+        config.kiro_upstream_response_timeout_secs = 1;
+        config.credential_retry_max_attempts = 4;
+        config.credential_warmup_requests = 0;
+        config.credential_max_concurrent_requests = 1;
+        config.credential_dispatch_max_wait_secs = 10;
+        let manager = Arc::new(
+            MultiTokenManager::new(
+                config,
+                fake_bad_request_credentials(pool_size),
+                None,
+                None,
+                false,
+            )
+            .expect("dispatch deadline test manager"),
+        );
+        let provider = ide_provider_off_runtime(manager.clone()).await;
+        (server, manager, provider)
+    }
+
+    async fn dispatch_deadline_test_call(
+        provider: &KiroProvider,
+        budget: Arc<InferenceAttemptBudget>,
+        stream: bool,
+    ) -> anyhow::Result<()> {
+        let body = serde_json::json!({"conversationState": {
+            "conversationId": "dispatch-deadline-test",
+            "currentMessage": {"userInputMessage": {
+                "content": "test", "modelId": "claude-sonnet-4"
+            }}
+        }})
+        .to_string();
+        if stream {
+            provider
+                .call_api_stream_with_request_id_and_attempt_budget(
+                    &body,
+                    Some("req-dispatch-deadline-test"),
+                    AcquireMode::WaitForCapacity,
+                    1,
+                    Some("claude-sonnet-4"),
+                    budget,
+                    false,
+                )
+                .await
+                .map(|_| ())
+        } else {
+            provider
+                .call_api_with_context_with_request_id_and_attempt_budget(
+                    &body,
+                    Some("req-dispatch-deadline-test"),
+                    AcquireMode::WaitForCapacity,
+                    1,
+                    Some("claude-sonnet-4"),
+                    budget,
+                    false,
+                )
+                .await
+                .map(|_| ())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dispatch_deadline_timeout_uses_different_ready_accounts_until_handoff_threshold() {
+        for stream in [false, true] {
+            let (server, manager, provider) =
+                dispatch_deadline_fixture(3, rule_always(RotationReply::HeaderTimeout)).await;
+            let budget = Arc::new(InferenceAttemptBudget::new(4));
+            budget.set_dispatch_deadline_after(std::time::Duration::from_millis(20));
+            budget.set_local_retry_handoff_after_failures(2);
+            let error = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                dispatch_deadline_test_call(&provider, budget.clone(), stream),
+            )
+            .await
+            .expect("two local header timeouts must finish")
+            .expect_err("handoff follows exactly two local failures");
+            assert!(error.to_string().contains("local transient retry handoff"));
+            let attempts = KiroProvider::attempts_from_error(&error);
+            assert_eq!(attempts.len(), 2, "stream={stream}: {attempts:?}");
+            assert!(
+                attempts
+                    .iter()
+                    .all(|a| a.error_type.as_deref() == Some("upstream_timeout"))
+            );
+            let accounts = server.state.attempts();
+            assert_eq!(accounts.len(), 2);
+            assert_ne!(accounts[0].account, accounts[1].account);
+            assert_eq!(budget.snapshot().consumed, 2);
+            assert_eq!(
+                manager
+                    .dispatch_is_progressing(std::time::Duration::from_secs(3600))
+                    .queued_requests,
+                0
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dispatch_deadline_expiry_keeps_ready_local_retry_when_handoff_is_unavailable() {
+        for stream in [false, true] {
+            let rule = Arc::new(|attempt: &RotationAttempt| {
+                if attempt.account <= 2 {
+                    RotationReply::HeaderTimeout
+                } else {
+                    RotationReply::Success
+                }
+            });
+            let (server, _, provider) = dispatch_deadline_fixture(3, rule).await;
+            let budget = Arc::new(InferenceAttemptBudget::new(4));
+            budget.set_dispatch_deadline_after(std::time::Duration::from_millis(20));
+            budget.configure_local_retry_handoff(2, Arc::new(|| Box::pin(async { false })));
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                dispatch_deadline_test_call(&provider, budget.clone(), stream),
+            )
+            .await
+            .expect("ready local retry must not queue")
+            .expect("third local account returns successful response headers");
+            let accounts: HashSet<_> = server
+                .state
+                .attempts()
+                .iter()
+                .map(|attempt| attempt.account)
+                .collect();
+            assert_eq!(accounts, HashSet::from([1, 2, 3]));
+            assert_eq!(budget.snapshot().consumed, 3);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dispatch_deadline_expiry_does_not_queue_behind_a_busy_alternate() {
+        for stream in [false, true] {
+            let (server, manager, provider) =
+                dispatch_deadline_fixture(2, rule_always(RotationReply::HeaderTimeout)).await;
+            let mut busy = manager
+                .acquire_context_for_dispatch(
+                    None,
+                    None,
+                    &HashSet::from([1]),
+                    AcquireMode::WaitForCapacity,
+                    DispatchAdmission::New,
+                    1,
+                    None,
+                )
+                .await
+                .expect("hold the alternate account");
+            assert_eq!(busy.id, 2);
+            let budget = Arc::new(InferenceAttemptBudget::new(4));
+            budget.set_dispatch_deadline_after(std::time::Duration::from_millis(20));
+            tokio::time::timeout(
+                std::time::Duration::from_secs(3),
+                dispatch_deadline_test_call(&provider, budget.clone(), stream),
+            )
+            .await
+            .expect("expired dispatch must fail instead of queueing for ten more seconds")
+            .expect_err("the alternate is not immediately available");
+            assert_eq!(server.state.attempts().len(), 1);
+            assert_eq!(budget.snapshot().consumed, 1);
+            assert_eq!(
+                manager
+                    .dispatch_is_progressing(std::time::Duration::from_secs(3600))
+                    .queued_requests,
+                0
+            );
+            busy.release_in_flight();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dispatch_deadline_change_keeps_single_send_and_first_output_limits() {
+        for stream in [false, true] {
+            let (server, _, provider) =
+                dispatch_deadline_fixture(2, rule_always(RotationReply::HeaderTimeout)).await;
+            let budget = Arc::new(InferenceAttemptBudget::new(1));
+            budget.set_dispatch_deadline_after(std::time::Duration::from_millis(20));
+            budget.set_local_retry_handoff_after_failures(2);
+            dispatch_deadline_test_call(&provider, budget.clone(), stream)
+                .await
+                .expect_err("max attempts one must stop after the first timeout");
+            assert_eq!(server.state.attempts().len(), 1);
+            assert_eq!(budget.snapshot().consumed, 1);
+
+            let (server, manager, provider) =
+                dispatch_deadline_fixture(2, rule_always(RotationReply::HeaderTimeout)).await;
+            manager
+                .update_runtime_config(|config| config.kiro_upstream_response_timeout_secs = 3)
+                .expect("header timeout longer than the first-output deadline");
+            let budget = Arc::new(InferenceAttemptBudget::new(4));
+            budget.set_dispatch_deadline_after(std::time::Duration::from_millis(20));
+            budget.set_first_output_deadline_after(1);
+            let error = crate::anthropic::upstream_timeout::within_first_output_deadline(
+                budget.as_ref(),
+                dispatch_deadline_test_call(&provider, budget.clone(), stream),
+            )
+            .await
+            .expect_err("the independent first-output deadline still stops upstream work");
+            assert_eq!(
+                error.downcast_ref::<crate::anthropic::upstream_timeout::UpstreamTimeoutKind>(),
+                Some(&crate::anthropic::upstream_timeout::UpstreamTimeoutKind::FirstOutput)
+            );
+            assert_eq!(server.state.attempts().len(), 1);
+            assert_eq!(budget.snapshot().consumed, 1);
+        }
     }
 
     /// 现网参数：`credentialRetryMaxAttempts = 0`（默认 3 次）+ 请求级推理预算。
@@ -11538,12 +11754,7 @@ impl KiroProvider {
                 )
             })
             .count();
-        let deadline_spent = budget
-            .dispatch_remaining()
-            .is_some_and(|remaining| remaining.is_zero());
-        if (failures >= threshold as usize || (failures > 0 && deadline_spent))
-            && budget.local_retry_handoff_ready().await
-        {
+        if failures >= threshold as usize && budget.local_retry_handoff_ready().await {
             Some(Self::traced_error(
                 "local transient retry handoff: external capacity ready",
                 attempts,
@@ -15868,13 +16079,6 @@ impl KiroProvider {
             {
                 return Err(error);
             }
-            if next_attempt > 0
-                && inference_attempt_budget
-                    .and_then(InferenceAttemptBudget::dispatch_remaining)
-                    .is_some_and(|remaining| remaining.is_zero())
-            {
-                break;
-            }
             let attempt = next_attempt;
             next_attempt += 1;
             if max_sends.is_some_and(|limit| total_send_attempts >= limit) {
@@ -15907,6 +16111,8 @@ impl KiroProvider {
                     inference_attempt_budget
                         .and_then(InferenceAttemptBudget::dispatch_remaining)
                         .map_or(acquire_mode, |remaining| {
+                            // Expired dispatch time forbids more queueing, not
+                            // another bounded send on an immediately ready account.
                             acquire_mode.with_remaining_wait(remaining)
                         }),
                     admission,

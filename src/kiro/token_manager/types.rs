@@ -141,7 +141,7 @@ pub enum AcquireMode {
 
 impl AcquireMode {
     pub(crate) fn with_remaining_wait(self, remaining: StdDuration) -> Self {
-        match self {
+        let mode = match self {
             Self::WaitForCapacity => Self::WaitForCapacityMax(remaining),
             Self::WaitForCapacityMax(limit) => Self::WaitForCapacityMax(limit.min(remaining)),
             Self::FailFastOnCapacityWaitForRedis(limit) => {
@@ -151,6 +151,16 @@ impl AcquireMode {
                 Self::WaitForCapacityRedisDegradedMax(limit.min(remaining))
             }
             Self::FailFastOnCapacity => Self::FailFastOnCapacity,
+        };
+        match mode {
+            Self::WaitForCapacityMax(limit)
+            | Self::FailFastOnCapacityWaitForRedis(limit)
+            | Self::WaitForCapacityRedisDegradedMax(limit)
+                if limit.is_zero() =>
+            {
+                Self::FailFastOnCapacity
+            }
+            _ => mode,
         }
     }
 
@@ -184,6 +194,68 @@ impl AcquireMode {
             Self::FailFastOnCapacityWaitForRedis(duration)
             | Self::WaitForCapacityRedisDegradedMax(duration) => Some(duration),
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod acquire_mode_tests {
+    use super::*;
+
+    #[test]
+    fn exhausted_wait_only_allows_immediate_capacity_and_redis_selection() {
+        for mode in [
+            AcquireMode::WaitForCapacity,
+            AcquireMode::WaitForCapacityMax(StdDuration::from_secs(5)),
+            AcquireMode::FailFastOnCapacity,
+            AcquireMode::FailFastOnCapacityWaitForRedis(StdDuration::from_secs(5)),
+            AcquireMode::WaitForCapacityRedisDegradedMax(StdDuration::from_secs(5)),
+        ] {
+            let clamped = mode.with_remaining_wait(StdDuration::ZERO);
+            assert_eq!(clamped, AcquireMode::FailFastOnCapacity);
+            assert!(!clamped.waits_for_capacity());
+            assert!(clamped.is_redis_degraded_fail_fast());
+        }
+        for mode in [
+            AcquireMode::WaitForCapacityMax(StdDuration::ZERO),
+            AcquireMode::FailFastOnCapacityWaitForRedis(StdDuration::ZERO),
+            AcquireMode::WaitForCapacityRedisDegradedMax(StdDuration::ZERO),
+        ] {
+            assert_eq!(
+                mode.with_remaining_wait(StdDuration::from_secs(5)),
+                AcquireMode::FailFastOnCapacity
+            );
+        }
+    }
+
+    #[test]
+    fn positive_wait_preserves_stricter_capacity_and_redis_modes() {
+        let short = StdDuration::from_millis(25);
+        let long = StdDuration::from_secs(5);
+        for (original, expected) in [
+            (
+                AcquireMode::WaitForCapacity,
+                AcquireMode::WaitForCapacityMax(short),
+            ),
+            (
+                AcquireMode::WaitForCapacityMax(long),
+                AcquireMode::WaitForCapacityMax(short),
+            ),
+            (
+                AcquireMode::FailFastOnCapacity,
+                AcquireMode::FailFastOnCapacity,
+            ),
+            (
+                AcquireMode::FailFastOnCapacityWaitForRedis(long),
+                AcquireMode::FailFastOnCapacityWaitForRedis(short),
+            ),
+            (
+                AcquireMode::WaitForCapacityRedisDegradedMax(long),
+                AcquireMode::WaitForCapacityRedisDegradedMax(short),
+            ),
+        ] {
+            assert_eq!(original.with_remaining_wait(short), expected);
+            assert_eq!(expected.with_remaining_wait(long), expected);
         }
     }
 }
