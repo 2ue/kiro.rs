@@ -1,6 +1,6 @@
 # G7 本地实施与组合验收
 
-状态：本地可执行的实现、验证与证据整理完成；G7全部验收尚未满足，不能发布。全部工作在独立worktree `../2ue_kiro.rs-platform-refactor` 的 `feat/platform-refactor`，基线G6 `03e7f716`；不推送、不打tag、不修改main或现网。
+状态：本地可执行的实现、验证与证据整理完成并提交 `3e9066da`；G7全部验收尚未满足，不能发布。全部工作在独立worktree `../2ue_kiro.rs-platform-refactor` 的 `feat/platform-refactor`，基线G6 `03e7f716`；不推送、不打tag、不修改main或现网。
 
 最终结论、原文件哈希与身份见[最终总表](g7-evidence-20261205/final/FINAL-REVIEW.md)、[状态](g7-evidence-20261205/final/FINAL-STATE.json)及[证据入口](g7-evidence-20261205/README.md)。下方旧96d8候选记录是历史，不能替代最新5804候选。
 

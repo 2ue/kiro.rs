@@ -28,7 +28,7 @@
 | G4 | 本地提交 `b8446807`；真实目录待验 | [验收](history/g4-verification-20261204.md)：默认1620/0/13，无默认先1612/8/13后同binary完整1620/0/13；时序8/8；最终Gemini167/167、G4定向67/67、48golden、Clippy558及check/build通过；全套后夹具与lint变化边界保留 |
 | G5 | 本地完成 `d3fa2602` | [验收](history/g5-verification-20261205.md)：最终33+11+8与48golden通过，Clippy549/check/build/fmt与两checker通过；HTTP254项及真实worker重启34项/全部清理通过；原失败保留 |
 | G6 | 本地完成 `03e7f716` | [验收](history/g6-verification-20261205.md)：Node219/219、tsc+Vite、13面与四编辑入口；最终隐藏模型/清理scope及布局/history409三场1280截图通过 |
-| G7 | 本地实施/验证完成；完整验收未完成 | [最终组合验收](history/g7-verification-20261205.md)：5804候选双完整1686/0/13、runtime6/6、最终时序8/8、Clippy549；full38、defaults8、quick21与独立B2全部PASS/清理通过；Claude六场及原语义比较一致。B15完整42/44PASS、CLI2FAIL；真实录制/官方seed/发布仍待验。[证据](history/g7-evidence-20261205/README.md) |
+| G7 | 本地实施/验证提交 `3e9066da`；完整验收未完成 | [最终组合验收](history/g7-verification-20261205.md)：5804候选双完整1686/0/13、runtime6/6、最终时序8/8、Clippy549；full38、defaults8、quick21与独立B2全部PASS/清理通过；Claude六场及原语义比较一致。B15完整42/44PASS、CLI2FAIL；真实录制/官方seed/发布仍待验。[证据](history/g7-evidence-20261205/README.md) |
 
 ## 最近验证
 
@@ -53,7 +53,7 @@ R7已提交`bab232ef`，quick21/defaults8及独立资源补证PASS，原时序�
 1. G3/G4：真实两账号录制、官方seed/真实模型目录来源待提供；现有52个synthetic样本及mock验收不替代。
 2. B15：原版Gemini CLI两版本posterror静默成功，须实际修复客户端或有已修官方版本后重验；服务端固定Google503与Python/JS路径正确，不改oracle伪造通过。
 3. 发布：远程CI、合并维护线、推送/tag/实际发布未执行，本轮无发布授权，不改版本冒认完成。
-4. 本地已验证改动与脱敏证据本地提交；goal工具保留原目标，历史blocked且无恢复API，不虚报complete。usage压测丢弃保留为证据边界，不宣称零损失。
+4. 本地已验证改动与脱敏证据已提交 `3e9066da`；goal工具保留原目标，历史blocked且无恢复API，不虚报complete。usage压测丢弃保留为证据边界，不宣称零损失。
 
 ## 资源与后续检索
 
