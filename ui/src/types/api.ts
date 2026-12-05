@@ -3584,6 +3584,7 @@ export interface SessionProtectionConfig {
   blockModelAccessRestrictedSession: boolean
   disableModelAccessRestrictedAccount: boolean
   nonRetryableUpstreamRefusal?: boolean
+  nonRetryableLocalInterception?: boolean
   upstreamErrorMarkers: string[]
   blockMatchedErrorSession: boolean
   handlingFee: { enabled: boolean; amountUsd: string; mode?: 'usd' | 'output_tokens'; outputTokens?: number }

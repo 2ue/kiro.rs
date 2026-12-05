@@ -144,6 +144,10 @@ pub struct SessionProtectionConfig {
     /// 400 rather than account permission 403, so gateways do not rotate accounts.
     #[serde(default, skip_serializing_if = "is_false")]
     pub non_retryable_upstream_refusal: bool,
+    /// Initial local content rejection uses HTTP 400 when explicitly enabled.
+    /// This response option is independent of session/account protection.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub non_retryable_local_interception: bool,
     /// Shared by protection and optional fee assessment; upstream error fields only.
     pub upstream_error_markers: Vec<String>,
     pub block_matched_error_session: bool,
@@ -259,6 +263,7 @@ impl Default for SessionProtectionConfig {
             block_model_access_restricted_session: false,
             disable_model_access_restricted_account: false,
             non_retryable_upstream_refusal: false,
+            non_retryable_local_interception: false,
             upstream_error_markers: vec![
                 "CONTENT_FILTERED".into(),
                 "CYBER".into(),

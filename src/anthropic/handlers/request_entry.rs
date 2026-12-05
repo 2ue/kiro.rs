@@ -315,6 +315,12 @@ async fn handle_messages_endpoint_inner(
             let risk = super::super::risk_error::RiskError::local_rules(
                 &screening_hits,
                 reasoning_guard_blocked,
+            )
+            .with_non_retryable_local_interception(
+                runtime_config
+                    .request_screening
+                    .session_protection
+                    .non_retryable_local_interception,
             );
             let response = risk.response(StatusCode::FORBIDDEN, &envelope::request_id());
             let mut protection_metadata = json!({});
