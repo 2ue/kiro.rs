@@ -432,6 +432,10 @@ pub fn create_admin_router(state: AdminState) -> Router {
         .route("/model-pricing", get(get_model_pricing))
         .route("/model-pricing/sync", post(sync_model_pricing))
         .route("/model-capabilities", get(get_model_capabilities))
+        .route(
+            "/model-capabilities/{model}/listed",
+            patch(super::handlers::set_model_listed),
+        )
         .route("/model-capabilities/sync", post(sync_model_capabilities))
         .route("/model-capabilities/manual", post(upsert_manual_model))
         .route(

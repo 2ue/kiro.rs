@@ -1,23 +1,25 @@
+import { canonicalModelId } from './model-identity.ts'
+
 export interface TestModelOption {
   id: string
   label: string
 }
 
-// Local credential tests send Kiro upstream model names.
+// Tests use canonical IDs; the Kiro adapter selects the upstream wire spelling.
 export const TEST_MODELS: TestModelOption[] = [
-  { id: 'claude-sonnet-4.5', label: 'Claude Sonnet 4.5 (Kiro)' },
-  { id: 'claude-haiku-4.5', label: 'Claude Haiku 4.5 (Kiro)' },
-  { id: 'claude-opus-4.5', label: 'Claude Opus 4.5 (Kiro)' },
-  { id: 'claude-sonnet-4.6', label: 'Claude Sonnet 4.6 (Kiro)' },
-  { id: 'claude-opus-4.6', label: 'Claude Opus 4.6 (Kiro)' },
-  { id: 'claude-opus-4.7', label: 'Claude Opus 4.7 (Kiro)' },
+  { id: 'claude-sonnet-4-5', label: 'claude-sonnet-4-5' },
+  { id: 'claude-haiku-4-5', label: 'claude-haiku-4-5' },
+  { id: 'claude-opus-4-5', label: 'claude-opus-4-5' },
+  { id: 'claude-sonnet-4-6', label: 'claude-sonnet-4-6' },
+  { id: 'claude-opus-4-6', label: 'claude-opus-4-6' },
+  { id: 'claude-opus-4-7', label: 'claude-opus-4-7' },
 ]
 
 export const DEFAULT_TEST_MODEL = TEST_MODELS[0].id
 export const DEFAULT_TEST_PROMPT = 'hi'
 
 export function testModelLabel(model: string) {
-  return TEST_MODELS.find((option) => option.id === model)?.label || model
+  return canonicalModelId(model)
 }
 
 function isAutoModel(model: string) {
@@ -35,20 +37,20 @@ export function buildTestModelOptions(
 ): TestModelOption[] {
   const seen = new Set<string>()
   const options: TestModelOption[] = []
-  const push = (id: string, label?: string) => {
-    const model = id.trim()
+  const push = (id: string) => {
+    const model = canonicalModelId(id)
     if (!model) return
     const key = model.toLowerCase()
     if (seen.has(key)) return
     seen.add(key)
-    options.push({ id: model, label: label?.trim() || testModelLabel(model) })
+    options.push({ id: model, label: model })
   }
 
   ;(supportedModels || []).forEach((model) => push(model))
   ;[...(catalogModels || [])]
     .sort((left, right) => left.model.localeCompare(right.model))
-    .forEach((item) => push(item.model, item.displayName || testModelLabel(item.model)))
-  TEST_MODELS.forEach((item) => push(item.id, item.label))
+    .forEach((item) => push(item.model))
+  TEST_MODELS.forEach((item) => push(item.id))
 
   return options.sort((left, right) => Number(isAutoModel(left.id)) - Number(isAutoModel(right.id)))
 }
@@ -59,7 +61,7 @@ export function defaultTestModelForOptions(options: TestModelOption[]) {
 
 // External pools speak the Claude Code / Anthropic protocol, so both the options shown and the
 // model sent in a test request use standard Claude Code model ids (claude-opus-4-6), never
-// Kiro's dotted ids (claude-opus-4.6), shorthand aliases (sonnet) or -thinking/[1m] variants.
+// Kiro's dotted ids (claude-opus-4-6), shorthand aliases (sonnet) or -thinking/[1m] variants.
 export const EXTERNAL_POOL_TEST_MODELS: TestModelOption[] = [
   { id: 'claude-sonnet-5', label: 'claude-sonnet-5' },
   { id: 'claude-sonnet-4-6', label: 'claude-sonnet-4-6' },
@@ -78,7 +80,7 @@ export const DEFAULT_EXTERNAL_POOL_TEST_MODEL = 'claude-sonnet-4-5'
 
 /**
  * Standard Claude Code model id for any spelling of a Claude model, or `null` when the value
- * is not a Claude model. `claude-opus-4.6`, `opus-4.6`, `claude-opus-4-6-thinking` and
+ * is not a Claude model. `claude-opus-4-6`, `opus-4.6`, `claude-opus-4-6-thinking` and
  * `claude-opus-4-6[1m]` all become `claude-opus-4-6`; dated ids keep their date.
  */
 export function toExternalPoolTestModelName(model: string): string | null {

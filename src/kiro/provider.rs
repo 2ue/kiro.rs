@@ -13743,10 +13743,8 @@ impl KiroProvider {
     /// list in the meantime. A failed or empty fetch stores nothing, so the tier stays
     /// unrestricted and the next call to one of its accounts tries again.
     pub(crate) async fn auto_fetch_subscription_model_list(&self, id: u64, tier: &'static str) {
-        let models = match self.list_available_models_for_credential(id).await {
-            Ok(models) => {
-                normalize_supported_models(models.into_iter().map(|model| model.model_id))
-            }
+        let discovered = match self.list_available_models_for_credential(id).await {
+            Ok(models) => models,
             Err(error) => {
                 tracing::warn!(
                     credential_id = id,
@@ -13757,6 +13755,16 @@ impl KiroProvider {
                 return;
             }
         };
+        let metadata = discovered
+            .iter()
+            .map(|model| {
+                (
+                    crate::model::model_identity::canonical_model_id(&model.model_id),
+                    crate::model::config::SubscriptionModelMetadata::from_kiro(model),
+                )
+            })
+            .collect();
+        let models = normalize_supported_models(discovered.into_iter().map(|model| model.model_id));
         if models.is_empty() {
             tracing::warn!(
                 credential_id = id,
@@ -13771,6 +13779,7 @@ impl KiroProvider {
             source: "auto".to_string(),
             updated_at: Some(chrono::Utc::now().to_rfc3339()),
             source_credential_id: Some(id),
+            metadata,
         };
         match self
             .token_manager

@@ -198,17 +198,40 @@ fn apply_scheduler_state_to_entry(
         let key = model_state_key(&model_state.model);
         if let Some(cooldown) = model_state.cooldown {
             if let Some(until) = instant_from_epoch_ms(cooldown.until_ms, now_ms, now) {
-                entry.model_cooldowns.insert(
-                    key.clone(),
-                    CredentialModelCooldown {
-                        model: model_state.model.clone(),
-                        until,
-                        reason: cooldown.reason,
-                    },
-                );
+                // Old dot and new dash keys may coexist during a rolling upgrade.
+                if entry
+                    .model_cooldowns
+                    .get(&key)
+                    .is_none_or(|current| until > current.until)
+                {
+                    entry.model_cooldowns.insert(
+                        key.clone(),
+                        CredentialModelCooldown {
+                            model: key.clone(),
+                            until,
+                            reason: cooldown.reason,
+                        },
+                    );
+                }
             }
         }
-        entry.model_health.insert(key, model_state.health);
+        match entry.model_health.entry(key) {
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(model_state.health);
+            }
+            std::collections::hash_map::Entry::Occupied(mut slot) => {
+                let current = slot.get_mut();
+                let incoming = model_state.health;
+                if incoming.last_error_at_ms > current.last_error_at_ms {
+                    let probation = current.probation_until_ms.max(incoming.probation_until_ms);
+                    *current = incoming;
+                    current.probation_until_ms = probation;
+                } else {
+                    current.probation_until_ms =
+                        current.probation_until_ms.max(incoming.probation_until_ms);
+                }
+            }
+        }
     }
     entry.rate_limit_available_at =
         if rate_limit_interval_for_rpm(effective_rpm(entry, global_rpm)).is_some() {

@@ -11,6 +11,10 @@ use crate::kiro::model::available_models::{
 };
 use crate::model::config::{ModelMappingConfig, ModelMappingRuleKind, ModelResolutionMode};
 
+fn default_listed() -> bool {
+    true
+}
+
 pub const SEED_SOURCE: &str = "kiro-upstream-seed";
 pub const KIRO_SOURCE: &str = "kiro-list-available-models";
 pub const MANUAL_SOURCE: &str = "manual";
@@ -289,7 +293,11 @@ pub(crate) fn intersect_authoritative_reasoning_schemas<'a>(
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCapabilityItem {
+    #[serde(default = "default_listed")]
+    pub listed: bool,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wire_model_id: Option<String>,
     pub display_name: String,
     pub description: Option<String>,
     pub max_input_tokens: Option<i32>,
@@ -415,8 +423,10 @@ impl ModelCapabilitiesCatalog {
         if status.models.is_empty() {
             return;
         }
-        let models: BTreeMap<String, ModelCapabilityItem> = status
-            .models
+        let mut persisted_models = status.models;
+        // A newly written canonical row wins over its legacy spelling deterministically.
+        persisted_models.sort_by_key(|item| item.model == normalize_model_id(&item.model));
+        let models: BTreeMap<String, ModelCapabilityItem> = persisted_models
             .into_iter()
             .filter_map(|item| sanitize_capability_item(item, &status.source))
             .map(|item| (item.model.clone(), item))
@@ -555,7 +565,18 @@ impl ModelCapabilitiesCatalog {
     /// hyphenated ids (never Kiro's dotted ids), without aliases or `-thinking` / `[1m]`
     /// variants. Those names stay valid as request models; they are just not listed.
     pub fn standard_anthropic_models(&self) -> Vec<Model> {
+        let hidden = self
+            .inner
+            .read()
+            .models
+            .values()
+            .filter(|item| !item.listed)
+            .map(|item| item.model.clone())
+            .collect::<HashSet<_>>();
         standardize_model_listing(self.anthropic_models())
+            .into_iter()
+            .filter(|model| !hidden.contains(&normalize_model_id(&model.id)))
+            .collect()
     }
 
     /// Looks up one listed model. Accepts the listed id as well as request-side spellings
@@ -585,6 +606,26 @@ impl ModelCapabilitiesCatalog {
         // A pass-through of an unknown name resolves to itself, which is not listed.
         let listing_id = standard_listing_id(resolution.upstream_model.as_deref()?)?;
         models.into_iter().find(|model| model.id == listing_id)
+    }
+
+    pub fn set_listed(&self, model: &str, listed: bool) -> ModelCapabilitiesStatus {
+        if let Some(item) = self
+            .inner
+            .write()
+            .models
+            .get_mut(&normalize_model_id(model))
+        {
+            item.listed = listed;
+        }
+        self.status()
+    }
+
+    pub fn wire_model_id_for(&self, model: &str) -> Option<String> {
+        self.inner
+            .read()
+            .models
+            .get(&normalize_model_id(model))
+            .and_then(|item| item.wire_model_id.clone())
     }
 
     pub fn max_input_tokens_for(&self, model: &str) -> Option<i32> {
@@ -677,6 +718,50 @@ impl ModelCapabilitiesCatalog {
         mode: ModelResolutionMode,
         model_mapping: &ModelMappingConfig,
     ) -> ModelResolution {
+        self.resolve_model_with_additional_catalog(requested_model, mode, model_mapping, &[])
+    }
+
+    pub fn resolve_model_with_subscription_catalog(
+        &self,
+        requested_model: &str,
+        mode: ModelResolutionMode,
+        model_mapping: &ModelMappingConfig,
+        tier_lists: &crate::model::config::SubscriptionModelLists,
+    ) -> ModelResolution {
+        let tier_models = crate::model::model_support::normalize_supported_models(
+            tier_lists
+                .values()
+                .flat_map(|list| list.models.iter().cloned()),
+        );
+        let mut resolution = self.resolve_model_with_additional_catalog(
+            requested_model,
+            mode,
+            model_mapping,
+            &tier_models,
+        );
+        if let Some(model) = resolution.upstream_model.as_ref() {
+            let wire_ids = tier_lists
+                .values()
+                .filter_map(|list| {
+                    list.metadata
+                        .get(model)
+                        .and_then(|item| item.wire_model_id.as_ref())
+                })
+                .collect::<std::collections::BTreeSet<_>>();
+            if wire_ids.len() == 1 && self.wire_model_id_for(model).is_none() {
+                resolution.wire_model_id = wire_ids.into_iter().next().cloned();
+            }
+        }
+        resolution
+    }
+
+    pub fn resolve_model_with_additional_catalog(
+        &self,
+        requested_model: &str,
+        mode: ModelResolutionMode,
+        model_mapping: &ModelMappingConfig,
+        additional_models: &[String],
+    ) -> ModelResolution {
         let inner = self.inner.read();
         // The built-in seed is protocol/listing knowledge only. It must never become a
         // scheduler target before a real account catalog has been synchronized; otherwise a
@@ -686,6 +771,11 @@ impl ModelCapabilitiesCatalog {
             .values()
             .filter(|item| item.source.as_deref() != Some(SEED_SOURCE))
             .map(|item| item.model.clone())
+            .chain(
+                additional_models
+                    .iter()
+                    .map(|model| normalize_model_id(model)),
+            )
             .collect::<Vec<_>>();
         let manual_models = inner
             .models
@@ -708,6 +798,13 @@ impl ModelCapabilitiesCatalog {
                     resolution.note = Some("manual supplement".to_string());
                 }
             }
+        }
+        if let Some(item) = resolution
+            .upstream_model
+            .as_ref()
+            .and_then(|model| inner.models.get(model))
+        {
+            resolution.wire_model_id = item.wire_model_id.clone().or(resolution.wire_model_id);
         }
         resolution
     }
@@ -848,6 +945,11 @@ impl ModelCapabilitiesCatalog {
                 merged.entry(item.model.clone()).or_insert(item);
             }
         }
+        for (model, item) in &mut merged {
+            if let Some(previous) = inner.models.get(model) {
+                item.listed = previous.listed;
+            }
+        }
         inner.models = merged;
         reasoning_fields.retain(|model, _| inner.models.contains_key(model));
         reasoning_states.retain(|model, _| inner.models.contains_key(model));
@@ -882,6 +984,10 @@ impl ModelCapabilitiesCatalog {
         inner
             .reasoning_states
             .insert(item.model.clone(), KiroReasoningCapabilityState::Unknown);
+        let mut item = item;
+        if let Some(previous) = inner.models.get(&item.model) {
+            item.listed = previous.listed;
+        }
         inner.models.insert(item.model.clone(), item);
         inner.status()
     }
@@ -942,6 +1048,8 @@ pub struct ModelResolution {
     pub requested_model: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upstream_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wire_model_id: Option<String>,
     pub source: ModelResolutionSource,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
@@ -950,8 +1058,11 @@ pub struct ModelResolution {
 impl ModelResolution {
     pub fn exact(model: String) -> Self {
         Self {
-            requested_model: model.clone(),
-            upstream_model: Some(model),
+            requested_model: crate::model::model_identity::canonical_model_id(&model),
+            upstream_model: Some(crate::model::model_identity::canonical_model_id(&model)),
+            wire_model_id: Some(crate::model::model_identity::legacy_kiro_wire_model_id(
+                &model,
+            )),
             source: ModelResolutionSource::ExactUpstream,
             note: None,
         }
@@ -968,8 +1079,13 @@ impl ModelResolution {
             Some(format!("{} -> {}", requested_model, upstream_model))
         };
         Self {
-            requested_model,
-            upstream_model: Some(upstream_model),
+            requested_model: crate::model::model_identity::canonical_model_id(&requested_model),
+            wire_model_id: Some(crate::model::model_identity::legacy_kiro_wire_model_id(
+                &upstream_model,
+            )),
+            upstream_model: Some(crate::model::model_identity::canonical_model_id(
+                &upstream_model,
+            )),
             source,
             note,
         }
@@ -979,6 +1095,7 @@ impl ModelResolution {
         Self {
             requested_model,
             upstream_model: None,
+            wire_model_id: None,
             source: ModelResolutionSource::Unsupported,
             note: None,
         }
@@ -986,8 +1103,13 @@ impl ModelResolution {
 
     pub fn pass_through(requested_model: String) -> Self {
         Self {
-            requested_model: requested_model.clone(),
-            upstream_model: Some(requested_model),
+            requested_model: crate::model::model_identity::canonical_model_id(&requested_model),
+            wire_model_id: Some(crate::model::model_identity::legacy_kiro_wire_model_id(
+                &requested_model,
+            )),
+            upstream_model: Some(crate::model::model_identity::canonical_model_id(
+                &requested_model,
+            )),
             source: ModelResolutionSource::PassThrough,
             note: Some("no mapping rule matched; passing requested model through".to_string()),
         }
@@ -1001,13 +1123,16 @@ impl ModelResolution {
 }
 
 fn model_capability_from_kiro(model: KiroAvailableModel) -> Option<ModelCapabilityItem> {
-    let model_id = model.model_id.trim().to_string();
+    let wire_model_id = model.model_id.trim().to_string();
+    let model_id = normalize_model_id(&wire_model_id);
     if model_id.is_empty() {
         return None;
     }
     let token_limits = model.token_limits;
     let prompt_caching = model.prompt_caching;
     Some(ModelCapabilityItem {
+        listed: true,
+        wire_model_id: Some(wire_model_id),
         display_name: model
             .model_name
             .filter(|value| !value.trim().is_empty())
@@ -1037,6 +1162,15 @@ fn seed_model_capabilities() -> Vec<ModelCapabilityItem> {
                 .into_iter()
                 .filter(|item| !item.model.trim().is_empty())
                 .map(|mut item| {
+                    item.wire_model_id = item
+                        .wire_model_id
+                        .map(|value| value.trim().to_string())
+                        .filter(|value| !value.is_empty())
+                        .or_else(|| {
+                            Some(crate::model::model_identity::legacy_kiro_wire_model_id(
+                                &item.model,
+                            ))
+                        });
                     item.model = normalize_model_id(&item.model);
                     if item.display_name.trim().is_empty() {
                         item.display_name = item.model.clone();
@@ -1062,6 +1196,17 @@ fn sanitize_capability_item(
     mut item: ModelCapabilityItem,
     default_source: &str,
 ) -> Option<ModelCapabilityItem> {
+    item.wire_model_id = item
+        .wire_model_id
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            Some(if item.source.as_deref() == Some(KIRO_SOURCE) {
+                item.model.trim().to_string()
+            } else {
+                crate::model::model_identity::legacy_kiro_wire_model_id(&item.model)
+            })
+        });
     item.model = normalize_model_id(&item.model);
     if item.model.is_empty() {
         return None;
@@ -1107,7 +1252,7 @@ pub fn is_manual_source(source: Option<&str>) -> bool {
 }
 
 pub fn normalize_model_id(model: &str) -> String {
-    model.trim().to_ascii_lowercase()
+    crate::model::model_identity::canonical_model_id(model)
 }
 
 pub fn strip_model_compat_suffixes(model: &str) -> (String, bool) {
@@ -1723,6 +1868,8 @@ fn static_model_capabilities() -> Vec<ModelCapabilityItem> {
     static_anthropic_models()
         .into_iter()
         .map(|model| ModelCapabilityItem {
+            listed: true,
+            wire_model_id: None,
             model: model.id,
             display_name: model.display_name,
             description: None,
@@ -1747,11 +1894,7 @@ const MODEL_LISTING_ALIASES: &[&str] = &[
 /// Kiro spells Claude versions with dots (`claude-opus-4.6`); the Claude Code protocol
 /// uses hyphens (`claude-opus-4-6`).
 fn claude_listing_id(model: &str) -> String {
-    if model.starts_with("claude-") {
-        model.replace('.', "-")
-    } else {
-        model.to_string()
-    }
+    crate::model::model_identity::canonical_model_id(model)
 }
 
 /// Listing id for a catalog entry, or `None` for aliases and compatibility variants.
@@ -1928,6 +2071,171 @@ const UNKNOWN_MODEL_CREATED_AT: i64 = 1_735_689_600;
 mod tests {
     use super::*;
     use crate::kiro::model::available_models::{KiroAvailableModel, KiroModelTokenLimits};
+
+    #[test]
+    fn model_identity_subscription_catalog_resolves_admin_targets_with_exact_wire() {
+        use crate::model::config::{SubscriptionModelList, SubscriptionModelMetadata};
+
+        let catalog = ModelCapabilitiesCatalog::new();
+        let mut tiers = crate::model::config::SubscriptionModelLists::from([(
+            "free".to_string(),
+            SubscriptionModelList {
+                models: vec!["custom-tier-model".to_string(), "minimax-m2.5".to_string()],
+                metadata: BTreeMap::from([(
+                    "custom-tier-model".to_string(),
+                    SubscriptionModelMetadata {
+                        wire_model_id: Some("wire/tier.model.v1".to_string()),
+                        ..Default::default()
+                    },
+                )]),
+                ..Default::default()
+            },
+        )]);
+        let resolve = |model: &str, lists: &crate::model::config::SubscriptionModelLists| {
+            catalog.resolve_model_with_subscription_catalog(
+                model,
+                ModelResolutionMode::ExactOnly,
+                &ModelMappingConfig::default(),
+                lists,
+            )
+        };
+        let resolved = resolve("custom-tier-model", &tiers);
+        assert_eq!(
+            resolved.upstream_model.as_deref(),
+            Some("custom-tier-model")
+        );
+        assert_eq!(
+            resolved.wire_model_id.as_deref(),
+            Some("wire/tier.model.v1")
+        );
+        assert_eq!(
+            resolve("minimax-m2.5", &tiers).upstream_model.as_deref(),
+            Some("minimax-m2.5")
+        );
+        assert_eq!(
+            resolve("minimax-m2-5", &tiers).source,
+            ModelResolutionSource::Unsupported
+        );
+
+        catalog.sync_from_kiro_models(vec![KiroAvailableModel {
+            model_id: "custom-tier-model".to_string(),
+            ..Default::default()
+        }]);
+        assert_eq!(
+            resolve("custom-tier-model", &tiers)
+                .wire_model_id
+                .as_deref(),
+            Some("custom-tier-model")
+        );
+        tiers.clear();
+        assert_eq!(
+            resolve("minimax-m2.5", &tiers).source,
+            ModelResolutionSource::Unsupported
+        );
+    }
+
+    #[test]
+    fn model_identity_catalog_preserves_wire_and_tier_only_resolution() {
+        let catalog = ModelCapabilitiesCatalog::new();
+        catalog.sync_from_kiro_models(vec![
+            KiroAvailableModel {
+                model_id: "claude-opus-4.5".to_string(),
+                ..Default::default()
+            },
+            KiroAvailableModel {
+                model_id: "minimax-m2.5".to_string(),
+                ..Default::default()
+            },
+        ]);
+        let status = catalog.status();
+        assert!(
+            status
+                .models
+                .iter()
+                .any(|item| item.model == "claude-opus-4-5"
+                    && item.wire_model_id.as_deref() == Some("claude-opus-4.5"))
+        );
+        for requested in ["claude-opus-4.5", "claude-opus-4-5"] {
+            let resolved =
+                catalog.resolve_model_with_mode(requested, ModelResolutionMode::ExactOnly);
+            assert_eq!(resolved.upstream_model.as_deref(), Some("claude-opus-4-5"));
+            assert_eq!(resolved.wire_model_id.as_deref(), Some("claude-opus-4.5"));
+        }
+        let restored = ModelCapabilitiesCatalog::new();
+        restored.load_persisted_status(status);
+        assert_eq!(
+            restored
+                .resolve_model("claude-opus-4-5")
+                .wire_model_id
+                .as_deref(),
+            Some("claude-opus-4.5")
+        );
+        let tier_only = catalog.resolve_model_with_additional_catalog(
+            "qwen3-coder-next",
+            ModelResolutionMode::ExactOnly,
+            &ModelMappingConfig::default(),
+            &["qwen3-coder-next".to_string()],
+        );
+        assert_eq!(
+            tier_only.upstream_model.as_deref(),
+            Some("qwen3-coder-next")
+        );
+        assert_eq!(
+            catalog
+                .resolve_model_with_mode("qwen3-coder-next", ModelResolutionMode::ExactOnly)
+                .source,
+            ModelResolutionSource::Unsupported
+        );
+        assert_eq!(
+            catalog
+                .resolve_model("minimax-m2.5")
+                .wire_model_id
+                .as_deref(),
+            Some("minimax-m2.5")
+        );
+    }
+
+    #[test]
+    fn model_identity_listing_visibility_survives_refresh_without_restricting_resolution() {
+        let catalog = ModelCapabilitiesCatalog::new();
+        let models = vec![KiroAvailableModel {
+            model_id: "claude-opus-4.5".to_string(),
+            ..Default::default()
+        }];
+        catalog.sync_from_kiro_models(models.clone());
+        catalog.set_listed("claude-opus-4.5", false);
+        assert!(
+            !catalog
+                .standard_anthropic_models()
+                .iter()
+                .any(|item| item.id == "claude-opus-4-5")
+        );
+        assert_eq!(
+            catalog
+                .resolve_model_with_mode("claude-opus-4-5", ModelResolutionMode::ExactOnly)
+                .upstream_model
+                .as_deref(),
+            Some("claude-opus-4-5")
+        );
+        catalog.sync_from_kiro_models(models);
+        assert!(
+            !catalog
+                .status()
+                .models
+                .iter()
+                .find(|item| item.model == "claude-opus-4-5")
+                .unwrap()
+                .listed
+        );
+        let restored = ModelCapabilitiesCatalog::new();
+        restored.load_persisted_status(catalog.status());
+        assert!(
+            !restored
+                .standard_anthropic_models()
+                .iter()
+                .any(|item| item.id == "claude-opus-4-5")
+        );
+    }
 
     fn reasoning_schema(
         field: &str,
@@ -2407,6 +2715,8 @@ mod tests {
                 },
             );
             status.models.push(ModelCapabilityItem {
+                listed: true,
+                wire_model_id: None,
                 model: "claude-corrupt-reasoning".to_string(),
                 display_name: "Corrupt fixture".to_string(),
                 description: None,
@@ -2485,7 +2795,7 @@ mod tests {
             .status()
             .models
             .into_iter()
-            .find(|model| model.model == "claude-opus-4.8")
+            .find(|model| model.model == "claude-opus-4-8")
             .expect("seed should include claude-opus-4.8");
 
         assert_eq!(opus.max_input_tokens, Some(1_000_000));
@@ -2525,7 +2835,7 @@ mod tests {
         ]);
 
         let exact = catalog.resolve_model("claude-sonnet-4.6");
-        assert_eq!(exact.upstream_model.as_deref(), Some("claude-sonnet-4.6"));
+        assert_eq!(exact.upstream_model.as_deref(), Some("claude-sonnet-4-6"));
         assert_eq!(
             exact
                 .upstream_model
@@ -2550,7 +2860,7 @@ mod tests {
         assert_eq!(normalized.source, ModelResolutionSource::FamilyNormalized);
         assert_eq!(
             normalized.upstream_model.as_deref(),
-            Some("claude-sonnet-4.5")
+            Some("claude-sonnet-4-5")
         );
         assert_eq!(
             normalized
@@ -2611,6 +2921,8 @@ mod tests {
     fn manual_models_survive_sync_and_same_upstream_model_takes_over() {
         let catalog = ModelCapabilitiesCatalog::new();
         catalog.upsert_manual_model(ModelCapabilityItem {
+            listed: true,
+            wire_model_id: None,
             model: "claude-opus-5-20270101".to_string(),
             display_name: "Claude Opus 5".to_string(),
             description: None,
@@ -2670,17 +2982,17 @@ mod tests {
             .collect::<Vec<_>>();
 
         let sonnet = resolve_model_with_catalog("claude-sonnet-4-20250514", &models);
-        assert_eq!(sonnet.upstream_model.as_deref(), Some("claude-sonnet-4.5"));
+        assert_eq!(sonnet.upstream_model.as_deref(), Some("claude-sonnet-4-5"));
         assert_eq!(sonnet.source, ModelResolutionSource::FamilyNormalized);
 
         let old_sonnet = resolve_model_with_catalog("claude-3-5-sonnet-20241022", &models);
         assert_eq!(
             old_sonnet.upstream_model.as_deref(),
-            Some("claude-sonnet-4.5")
+            Some("claude-sonnet-4-5")
         );
 
         let opus = resolve_model_with_catalog("claude-opus-4-1-20250805", &models);
-        assert_eq!(opus.upstream_model.as_deref(), Some("claude-opus-4.5"));
+        assert_eq!(opus.upstream_model.as_deref(), Some("claude-opus-4-5"));
     }
 
     #[test]
@@ -2729,7 +3041,7 @@ mod tests {
 
         assert_eq!(result.source, ModelResolutionSource::Alias);
         assert_eq!(result.requested_model, "claude-sonnet-4-6-thinking");
-        assert_eq!(result.upstream_model.as_deref(), Some("claude-sonnet-4.6"));
+        assert_eq!(result.upstream_model.as_deref(), Some("claude-sonnet-4-6"));
     }
 
     #[test]
@@ -2738,8 +3050,8 @@ mod tests {
 
         let result = resolve_model_with_catalog("claude-opus-4-8", &models);
 
-        assert_eq!(result.source, ModelResolutionSource::Alias);
-        assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4.8"));
+        assert_eq!(result.source, ModelResolutionSource::ExactUpstream);
+        assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4-8"));
     }
 
     #[test]
@@ -2750,7 +3062,7 @@ mod tests {
         ];
         let result = resolve_model_with_catalog("claude-sonnet-4-20250514", &models);
         assert_eq!(result.source, ModelResolutionSource::FamilyNormalized);
-        assert_eq!(result.upstream_model.as_deref(), Some("claude-sonnet-4.5"));
+        assert_eq!(result.upstream_model.as_deref(), Some("claude-sonnet-4-5"));
     }
 
     #[test]
@@ -2821,7 +3133,7 @@ mod tests {
             &mapping,
         );
         assert_eq!(result.source, ModelResolutionSource::FamilyNormalized);
-        assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4.7"));
+        assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4-7"));
     }
 
     #[test]
@@ -2834,7 +3146,15 @@ mod tests {
 
         for requested in ["claude-fable-5-thinking", "claude-fable-5[1m]-thinking"] {
             let result = resolve_model_with_catalog(requested, &models);
-            assert_eq!(result.source, ModelResolutionSource::Alias, "{requested}");
+            assert_eq!(
+                result.source,
+                if normalize_model_id(requested) == result.upstream_model.clone().unwrap() {
+                    ModelResolutionSource::ExactUpstream
+                } else {
+                    ModelResolutionSource::Alias
+                },
+                "{requested}"
+            );
             assert_eq!(
                 result.upstream_model.as_deref(),
                 Some("claude-fable-5"),
@@ -2849,10 +3169,18 @@ mod tests {
             "fable",
         ] {
             let result = resolve_model_with_catalog(requested, &models);
-            assert_eq!(result.source, ModelResolutionSource::Alias, "{requested}");
+            assert_eq!(
+                result.source,
+                if normalize_model_id(requested) == result.upstream_model.clone().unwrap() {
+                    ModelResolutionSource::ExactUpstream
+                } else {
+                    ModelResolutionSource::Alias
+                },
+                "{requested}"
+            );
             assert_eq!(
                 result.upstream_model.as_deref(),
-                Some("claude-fable-5.1"),
+                Some("claude-fable-5-1"),
                 "{requested}"
             );
         }
@@ -2874,12 +3202,12 @@ mod tests {
         ];
 
         let opus = resolve_model_with_catalog("claude-opus-4-9", &models);
-        assert_eq!(opus.source, ModelResolutionSource::Alias);
-        assert_eq!(opus.upstream_model.as_deref(), Some("claude-opus-4.9"));
+        assert_eq!(opus.source, ModelResolutionSource::ExactUpstream);
+        assert_eq!(opus.upstream_model.as_deref(), Some("claude-opus-4-9"));
 
         let sonnet = resolve_model_with_catalog("claude-sonnet-4-10", &models);
-        assert_eq!(sonnet.source, ModelResolutionSource::Alias);
-        assert_eq!(sonnet.upstream_model.as_deref(), Some("claude-sonnet-4.10"));
+        assert_eq!(sonnet.source, ModelResolutionSource::ExactUpstream);
+        assert_eq!(sonnet.upstream_model.as_deref(), Some("claude-sonnet-4-10"));
     }
 
     #[test]
@@ -2897,23 +3225,23 @@ mod tests {
 
         let opus = resolve_model_with_catalog("opus", &models);
         assert_eq!(opus.source, ModelResolutionSource::Alias);
-        assert_eq!(opus.upstream_model.as_deref(), Some("claude-opus-4.8"));
+        assert_eq!(opus.upstream_model.as_deref(), Some("claude-opus-4-8"));
 
         let default = resolve_model_with_catalog("default", &models);
         assert_eq!(default.source, ModelResolutionSource::Alias);
-        assert_eq!(default.upstream_model.as_deref(), Some("claude-opus-4.8"));
+        assert_eq!(default.upstream_model.as_deref(), Some("claude-opus-4-8"));
 
         let sonnet = resolve_model_with_catalog("sonnet", &models);
         assert_eq!(sonnet.source, ModelResolutionSource::Alias);
-        assert_eq!(sonnet.upstream_model.as_deref(), Some("claude-sonnet-5.5"));
+        assert_eq!(sonnet.upstream_model.as_deref(), Some("claude-sonnet-5-5"));
 
         let haiku = resolve_model_with_catalog("haiku", &models);
         assert_eq!(haiku.source, ModelResolutionSource::Alias);
-        assert_eq!(haiku.upstream_model.as_deref(), Some("claude-haiku-5.5"));
+        assert_eq!(haiku.upstream_model.as_deref(), Some("claude-haiku-5-5"));
 
         let fable = resolve_model_with_catalog("fable", &models);
         assert_eq!(fable.source, ModelResolutionSource::Alias);
-        assert_eq!(fable.upstream_model.as_deref(), Some("claude-fable-5.1"));
+        assert_eq!(fable.upstream_model.as_deref(), Some("claude-fable-5-1"));
 
         let newer_only = resolve_model_with_catalog(
             "sonnet",
@@ -2925,7 +3253,7 @@ mod tests {
         assert_eq!(newer_only.source, ModelResolutionSource::Alias);
         assert_eq!(
             newer_only.upstream_model.as_deref(),
-            Some("claude-sonnet-5.5")
+            Some("claude-sonnet-5-5")
         );
     }
 
@@ -2952,7 +3280,7 @@ mod tests {
             let result = resolve_model_with_catalog(requested, &models);
             assert_eq!(
                 result.upstream_model.as_deref(),
-                Some(expected),
+                Some(normalize_model_id(expected).as_str()),
                 "{requested} must not drift to a newer family model"
             );
         }
@@ -2970,7 +3298,7 @@ mod tests {
         assert_eq!(result.source, ModelResolutionSource::Alias);
         assert_eq!(
             result.upstream_model.as_deref(),
-            Some("claude-opus-4.8-thinking")
+            Some("claude-opus-4-8-thinking")
         );
     }
 
@@ -2982,7 +3310,7 @@ mod tests {
         let result = resolve_model_with_catalog("claude-opus-4-8", &models);
 
         assert_eq!(result.source, ModelResolutionSource::FamilyNormalized);
-        assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4.6"));
+        assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4-6"));
         assert!(result.note.unwrap().contains("closest same-family"));
     }
 
@@ -3004,7 +3332,10 @@ mod tests {
                 ModelResolutionSource::FamilyNormalized,
                 "{requested}"
             );
-            assert_eq!(result.upstream_model.as_deref(), Some(expected));
+            assert_eq!(
+                result.upstream_model.as_deref(),
+                Some(normalize_model_id(expected).as_str())
+            );
         }
         let haiku = resolve_model_with_catalog("claude-haiku-4-6", &models);
         assert_eq!(haiku.source, ModelResolutionSource::PassThrough);
@@ -3098,7 +3429,7 @@ mod tests {
             let result = resolve_model_with_catalog(requested, &models);
             assert_eq!(
                 result.upstream_model.as_deref(),
-                Some(expected_upstream),
+                Some(normalize_model_id(expected_upstream).as_str()),
                 "{requested}"
             );
             assert!(
@@ -3133,7 +3464,7 @@ mod tests {
             let result = resolve_model_with_catalog(requested, &models);
             assert_eq!(
                 result.upstream_model.as_deref(),
-                Some("claude-sonnet-4.5"),
+                Some("claude-sonnet-4-5"),
                 "{requested} must use the current same-family catalog"
             );
             assert_eq!(result.source, ModelResolutionSource::FamilyNormalized);
@@ -3168,8 +3499,8 @@ mod tests {
                 ModelResolutionSource::FamilyNormalized,
                 "{requested}"
             );
-            assert_eq!(result.requested_model, requested);
-            assert_eq!(result.upstream_model.as_deref(), Some("claude-sonnet-4.5"));
+            assert_eq!(result.requested_model, normalize_model_id(requested));
+            assert_eq!(result.upstream_model.as_deref(), Some("claude-sonnet-4-5"));
         }
     }
 
@@ -3178,13 +3509,13 @@ mod tests {
         let models = vec!["claude-sonnet-4.6".to_string()];
 
         let dashed = resolve_model_with_catalog("claude-sonnet-4-6", &models);
-        assert_eq!(dashed.source, ModelResolutionSource::Alias);
-        assert_eq!(dashed.upstream_model.as_deref(), Some("claude-sonnet-4.6"));
+        assert_eq!(dashed.source, ModelResolutionSource::ExactUpstream);
+        assert_eq!(dashed.upstream_model.as_deref(), Some("claude-sonnet-4-6"));
 
         let thinking_models = vec!["claude-sonnet-4-6-thinking".to_string()];
         let dotted_thinking =
             resolve_model_with_catalog("claude-sonnet-4.6-thinking", &thinking_models);
-        assert_eq!(dotted_thinking.source, ModelResolutionSource::Alias);
+        assert_eq!(dotted_thinking.source, ModelResolutionSource::ExactUpstream);
         assert_eq!(
             dotted_thinking.upstream_model.as_deref(),
             Some("claude-sonnet-4-6-thinking")
@@ -3192,7 +3523,7 @@ mod tests {
     }
 
     #[test]
-    fn exact_only_still_requires_literal_upstream_model_ids() {
+    fn exact_only_accepts_same_identity_without_cross_version_mapping() {
         let models = vec!["claude-opus-4.8".to_string()];
 
         let result = resolve_model_with_catalog_and_mode(
@@ -3201,8 +3532,14 @@ mod tests {
             ModelResolutionMode::ExactOnly,
         );
 
-        assert_eq!(result.source, ModelResolutionSource::Unsupported);
-        assert!(result.upstream_model.is_none());
+        assert_eq!(result.source, ModelResolutionSource::ExactUpstream);
+        assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4-8"));
+        let other_version = resolve_model_with_catalog_and_mode(
+            "claude-opus-4-9",
+            &models,
+            ModelResolutionMode::ExactOnly,
+        );
+        assert_eq!(other_version.source, ModelResolutionSource::Unsupported);
     }
 
     #[test]
@@ -3223,7 +3560,7 @@ mod tests {
             &mapping,
         );
 
-        assert_eq!(result.source, ModelResolutionSource::PassThrough);
+        assert_eq!(result.source, ModelResolutionSource::ExactUpstream);
         assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4-8"));
     }
 
@@ -3245,7 +3582,7 @@ mod tests {
             &mapping,
         );
         assert_eq!(exact.source, ModelResolutionSource::ExactUpstream);
-        assert_eq!(exact.upstream_model.as_deref(), Some("claude-opus-4.8"));
+        assert_eq!(exact.upstream_model.as_deref(), Some("claude-opus-4-8"));
 
         let dashed = resolve_model_with_catalog_mapping_and_mode(
             "claude-opus-4-8",
@@ -3253,7 +3590,7 @@ mod tests {
             ModelResolutionMode::Compatible,
             &mapping,
         );
-        assert_eq!(dashed.source, ModelResolutionSource::PassThrough);
+        assert_eq!(dashed.source, ModelResolutionSource::ExactUpstream);
         assert_eq!(dashed.upstream_model.as_deref(), Some("claude-opus-4-8"));
 
         let suffixed = resolve_model_with_catalog_mapping_and_mode(
@@ -3265,7 +3602,7 @@ mod tests {
         assert_eq!(suffixed.source, ModelResolutionSource::PassThrough);
         assert_eq!(
             suffixed.upstream_model.as_deref(),
-            Some("claude-opus-4.8[1m]")
+            Some("claude-opus-4-8[1m]")
         );
     }
 
@@ -3294,7 +3631,7 @@ mod tests {
         );
 
         assert_eq!(result.source, ModelResolutionSource::FamilyNormalized);
-        assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4.8"));
+        assert_eq!(result.upstream_model.as_deref(), Some("claude-opus-4-8"));
     }
 
     #[test]
@@ -3329,19 +3666,19 @@ mod tests {
 
         let best = resolve_model_with_catalog("best", &models);
         assert_eq!(best.source, ModelResolutionSource::Alias);
-        assert_eq!(best.upstream_model.as_deref(), Some("claude-opus-4.7"));
+        assert_eq!(best.upstream_model.as_deref(), Some("claude-opus-4-7"));
 
         let default = resolve_model_with_catalog("default", &models);
         assert_eq!(default.source, ModelResolutionSource::Alias);
-        assert_eq!(default.upstream_model.as_deref(), Some("claude-opus-4.7"));
+        assert_eq!(default.upstream_model.as_deref(), Some("claude-opus-4-7"));
 
         let sonnet = resolve_model_with_catalog("sonnet", &models);
         assert_eq!(sonnet.source, ModelResolutionSource::Alias);
-        assert_eq!(sonnet.upstream_model.as_deref(), Some("claude-sonnet-4.6"));
+        assert_eq!(sonnet.upstream_model.as_deref(), Some("claude-sonnet-4-6"));
 
         let haiku = resolve_model_with_catalog("haiku", &models);
         assert_eq!(haiku.source, ModelResolutionSource::Alias);
-        assert_eq!(haiku.upstream_model.as_deref(), Some("claude-haiku-4.5"));
+        assert_eq!(haiku.upstream_model.as_deref(), Some("claude-haiku-4-5"));
     }
 
     #[test]
@@ -3361,7 +3698,7 @@ mod tests {
         let sonnet = resolve_model_with_catalog("sonnet", &models);
 
         assert_eq!(sonnet.source, ModelResolutionSource::Alias);
-        assert_eq!(sonnet.upstream_model.as_deref(), Some("claude-sonnet-4.5"));
+        assert_eq!(sonnet.upstream_model.as_deref(), Some("claude-sonnet-4-5"));
     }
 
     #[test]
@@ -3373,7 +3710,7 @@ mod tests {
         assert_eq!(compatible.source, ModelResolutionSource::Alias);
         assert_eq!(
             compatible.upstream_model.as_deref(),
-            Some("claude-sonnet-4.6")
+            Some("claude-sonnet-4-6")
         );
 
         let alias_only =
@@ -3381,7 +3718,7 @@ mod tests {
         assert_eq!(alias_only.source, ModelResolutionSource::Alias);
         assert_eq!(
             alias_only.upstream_model.as_deref(),
-            Some("claude-sonnet-4.6")
+            Some("claude-sonnet-4-6")
         );
 
         let exact_only =
@@ -3402,7 +3739,7 @@ mod tests {
         assert_eq!(compatible.source, ModelResolutionSource::FamilyNormalized);
         assert_eq!(
             compatible.upstream_model.as_deref(),
-            Some("claude-sonnet-4.6")
+            Some("claude-sonnet-4-6")
         );
 
         let alias_only = resolve_model_with_catalog_and_mode(
@@ -3585,6 +3922,8 @@ mod tests {
             last_synced_at: None,
             last_error: None,
             models: vec![ModelCapabilityItem {
+                listed: true,
+                wire_model_id: None,
                 model: "claude-sonnet-4-6".to_string(),
                 display_name: "Claude Sonnet 4.6".to_string(),
                 description: None,

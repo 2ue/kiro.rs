@@ -359,6 +359,14 @@ const REQUIRED_POSTGRES_SCHEMA_COLUMNS: &[RequiredPostgresColumn] = &[
         column_name: "unpriced_requests",
     },
     RequiredPostgresColumn {
+        table_name: "model_capabilities",
+        column_name: "wire_model_id",
+    },
+    RequiredPostgresColumn {
+        table_name: "model_capabilities",
+        column_name: "listed",
+    },
+    RequiredPostgresColumn {
         table_name: "model_capabilities_sync_status",
         column_name: "reasoning_fields",
     },
@@ -4905,10 +4913,10 @@ impl PostgresStore {
                 r#"
                 INSERT INTO model_capabilities (
                     model, display_name, description, max_input_tokens, max_output_tokens,
-                    supports_prompt_caching, supported_input_types, source,
+                    supports_prompt_caching, supported_input_types, source, wire_model_id, listed,
                     last_synced_at, last_error, updated_at
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, now())
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, now())
                 ON CONFLICT (model) DO UPDATE
                 SET display_name = EXCLUDED.display_name,
                     description = EXCLUDED.description,
@@ -4917,6 +4925,7 @@ impl PostgresStore {
                     supports_prompt_caching = EXCLUDED.supports_prompt_caching,
                     supported_input_types = EXCLUDED.supported_input_types,
                     source = EXCLUDED.source,
+                    wire_model_id = EXCLUDED.wire_model_id,
                     last_synced_at = EXCLUDED.last_synced_at,
                     last_error = EXCLUDED.last_error,
                     updated_at = now()
@@ -4930,8 +4939,19 @@ impl PostgresStore {
             .bind(item.supports_prompt_caching)
             .bind(&item.supported_input_types)
             .bind(item.source.as_deref().unwrap_or(&status.source))
+            .bind(&item.wire_model_id)
+            .bind(item.listed)
             .bind(&status.last_synced_at)
             .bind(&status.last_error)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "DELETE FROM model_capabilities WHERE model = ANY($1::text[]) AND model <> $2",
+            )
+            .bind(crate::model::model_identity::model_query_spellings(
+                &item.model,
+            ))
+            .bind(&item.model)
             .execute(&mut *tx)
             .await?;
         }
@@ -4987,13 +5007,26 @@ impl PostgresStore {
         Ok(())
     }
 
+    pub async fn set_model_listed(
+        &self,
+        item: &ModelCapabilityItem,
+        listed: bool,
+    ) -> anyhow::Result<()> {
+        sqlx::query("INSERT INTO model_capabilities (model, display_name, description, max_input_tokens, max_output_tokens, supports_prompt_caching, supported_input_types, source, wire_model_id, listed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (model) DO UPDATE SET listed = EXCLUDED.listed, updated_at = now()")
+            .bind(&item.model).bind(&item.display_name).bind(&item.description)
+            .bind(item.max_input_tokens).bind(item.max_output_tokens).bind(item.supports_prompt_caching)
+            .bind(&item.supported_input_types).bind(item.source.as_deref().unwrap_or("manual"))
+            .bind(&item.wire_model_id).bind(listed).execute(&self.pool).await?;
+        Ok(())
+    }
+
     pub async fn load_model_capabilities_status(
         &self,
     ) -> anyhow::Result<Option<ModelCapabilitiesStatus>> {
         let rows = sqlx::query(
             r#"
             SELECT model, display_name, description, max_input_tokens, max_output_tokens,
-                   supports_prompt_caching, supported_input_types, source,
+                   supports_prompt_caching, supported_input_types, source, wire_model_id, listed,
                    last_synced_at, last_error
             FROM model_capabilities
             ORDER BY model ASC
@@ -5061,6 +5094,8 @@ impl PostgresStore {
         let mut models = Vec::with_capacity(rows.len());
         for row in rows {
             models.push(ModelCapabilityItem {
+                listed: row.try_get("listed")?,
+                wire_model_id: row.try_get("wire_model_id")?,
                 model: row.try_get("model")?,
                 display_name: row.try_get("display_name")?,
                 description: row.try_get("description")?,
@@ -5184,10 +5219,10 @@ RETURNING id
             r#"
             INSERT INTO model_capabilities (
                 model, display_name, description, max_input_tokens, max_output_tokens,
-                supports_prompt_caching, supported_input_types, source,
+                supports_prompt_caching, supported_input_types, source, wire_model_id, listed,
                 last_synced_at, last_error, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, NULL, now())
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULL, NULL, now())
             ON CONFLICT (model) DO UPDATE
             SET display_name = EXCLUDED.display_name,
                 description = EXCLUDED.description,
@@ -5196,6 +5231,7 @@ RETURNING id
                 supports_prompt_caching = EXCLUDED.supports_prompt_caching,
                 supported_input_types = EXCLUDED.supported_input_types,
                 source = EXCLUDED.source,
+                wire_model_id = EXCLUDED.wire_model_id,
                 last_error = NULL,
                 updated_at = now()
             "#,
@@ -5208,8 +5244,17 @@ RETURNING id
         .bind(item.supports_prompt_caching)
         .bind(&item.supported_input_types)
         .bind(item.source.as_deref().unwrap_or(MANUAL_SOURCE))
+        .bind(&item.wire_model_id)
+        .bind(item.listed)
         .execute(&mut *tx)
         .await?;
+        sqlx::query("DELETE FROM model_capabilities WHERE model = ANY($1::text[]) AND model <> $2")
+            .bind(crate::model::model_identity::model_query_spellings(
+                &item.model,
+            ))
+            .bind(&item.model)
+            .execute(&mut *tx)
+            .await?;
 
         sqlx::query(
             "UPDATE model_capabilities_sync_status SET reasoning_fields = reasoning_fields - $1, updated_at = now() WHERE id = 'default'",
@@ -11602,12 +11647,14 @@ fn push_usage_filters(builder: &mut QueryBuilder<'_, Postgres>, query: &UsageRec
         builder.push_bind(usage_route_kind_value(route_kind));
     }
     if let Some(model) = &query.model {
-        builder.push(" AND (model = ");
-        builder.push_bind(model.clone());
-        builder.push(" OR data->>'upstreamModel' = ");
-        builder.push_bind(model.clone());
-        builder.push(" OR data->>'externalOutboundModel' = ");
-        builder.push_bind(model.clone());
+        let spellings = crate::model::model_identity::model_query_spellings(model);
+        builder.push(" AND (model = ANY(");
+        builder.push_bind(spellings.clone());
+        builder.push(") OR data->>'upstreamModel' = ANY(");
+        builder.push_bind(spellings.clone());
+        builder.push(") OR data->>'externalOutboundModel' = ANY(");
+        builder.push_bind(spellings);
+        builder.push(")");
         builder.push(")");
     }
     if let Some(status) = query.status {
@@ -14447,6 +14494,9 @@ CREATE TABLE IF NOT EXISTS model_capabilities (
     last_error TEXT,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+ALTER TABLE model_capabilities ADD COLUMN IF NOT EXISTS wire_model_id TEXT;
+ALTER TABLE model_capabilities ADD COLUMN IF NOT EXISTS listed BOOLEAN NOT NULL DEFAULT true;
 
 CREATE TABLE IF NOT EXISTS model_capabilities_sync_status (
     id TEXT PRIMARY KEY,
@@ -19447,6 +19497,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn model_identity_postgres_persists_wire_visibility_and_exact_history_queries() {
+        let Some(config) = test_config() else {
+            return;
+        };
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        let catalog = crate::anthropic::model_capabilities::ModelCapabilitiesCatalog::new();
+        catalog.sync_from_kiro_models(vec![
+            crate::kiro::model::available_models::KiroAvailableModel {
+                model_id: "claude-opus-4.5".to_string(),
+                ..Default::default()
+            },
+        ]);
+        store
+            .save_model_capabilities_status(&catalog.status())
+            .await
+            .unwrap();
+        let status = store
+            .load_model_capabilities_status()
+            .await
+            .unwrap()
+            .unwrap();
+        let item = status
+            .models
+            .iter()
+            .find(|item| item.model == "claude-opus-4-5")
+            .unwrap();
+        assert_eq!(item.wire_model_id.as_deref(), Some("claude-opus-4.5"));
+        store.set_model_listed(item, false).await.unwrap();
+        store
+            .save_model_capabilities_status(&catalog.status())
+            .await
+            .unwrap();
+        assert!(
+            !store
+                .load_model_capabilities_status()
+                .await
+                .unwrap()
+                .unwrap()
+                .models[0]
+                .listed
+        );
+        let usage = PostgresUsageStore::new(store.clone());
+        for (index, field) in ["requested", "upstream", "outbound"].iter().enumerate() {
+            let mut record = usage_record(&format!("identity-{index}"), 0);
+            record.model = "other".to_string();
+            match *field {
+                "requested" => record.model = "claude-opus-4.5".to_string(),
+                "upstream" => record.upstream_model = Some("claude-opus-4.5".to_string()),
+                _ => record.external_outbound_model = Some("claude-opus-4.5".to_string()),
+            }
+            usage.record(record).await.unwrap();
+        }
+        for model in ["claude-opus-4-5", "claude-opus-4.5"] {
+            assert_eq!(
+                usage
+                    .query(UsageRecordQuery {
+                        model: Some(model.to_string()),
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap()
+                    .total,
+                3
+            );
+        }
+        assert_eq!(
+            usage
+                .query(UsageRecordQuery {
+                    model: Some("claude-opus-4-6".to_string()),
+                    ..Default::default()
+                })
+                .await
+                .unwrap()
+                .total,
+            0
+        );
+        drop(usage);
+        store.drop_test_schema().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn postgres_persists_runtime_config_credentials_stats_usage_and_pricing() {
         let Some(mut config) = test_config() else {
             eprintln!("跳过 PgSQL 集成测试：未设置 KIRO_RS_TEST_POSTGRES_URL");
@@ -19840,6 +19971,8 @@ mod tests {
             last_synced_at: Some(Utc::now().to_rfc3339()),
             last_error: None,
             models: vec![ModelCapabilityItem {
+                listed: true,
+                wire_model_id: None,
                 model: "claude-sonnet-4-9".to_string(),
                 display_name: "Claude Sonnet 4.9".to_string(),
                 description: Some("future test model".to_string()),
@@ -19914,6 +20047,8 @@ mod tests {
         );
 
         let manual_capability = ModelCapabilityItem {
+            listed: true,
+            wire_model_id: None,
             model: "claude-opus-5-manual".to_string(),
             display_name: "Claude Opus 5 Manual".to_string(),
             description: None,

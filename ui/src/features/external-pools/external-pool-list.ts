@@ -1,3 +1,4 @@
+import { canonicalModelId } from '../../lib/model-identity.ts'
 import type { ExternalPool, ExternalPoolStatus } from '@/types/api'
 
 export type PoolState = 'ready' | 'disabled' | 'auto_disabled' | 'cooldown' | 'full' | 'blocked' | 'unknown'
@@ -59,7 +60,7 @@ export function poolState(pool: ExternalPool, status?: ExternalPoolStatus, now =
 export function supportsModel(pool: ExternalPool, model: string): boolean {
   const models = pool.supportedModels ?? []
   if (!models.length) return true
-  const matched = models.some(item => item.trim().toLowerCase() === model.trim().toLowerCase())
+  const matched = models.some(item => canonicalModelId(item) === canonicalModelId(model))
   return pool.modelFilterMode === 'denylist' ? !matched : matched
 }
 

@@ -1,9 +1,12 @@
+import officialCatalog from '@/data/kiro-official-models.json'
+import { officialCreditRateLabel } from '@/lib/official-model-rates'
+import { parseSubscriptionModelImport } from '@/lib/subscription-model-import'
+import { canonicalModelId } from '@/lib/model-identity'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pencil, RefreshCw } from 'lucide-react'
 import { toast } from 'sonner'
 import { EmptyState, ErrorState, LoadingState, ModalShell, SectionCard } from '@/components/patterns'
 import {
-  Badge,
   Button,
   Checkbox,
   Label,
@@ -42,12 +45,13 @@ export function SubscriptionModelListsSection() {
   const lists = useSubscriptionModelLists()
   const sync = useSyncSubscriptionModelList()
   const [editing, setEditing] = useState<SubscriptionModelListItem | null>(null)
+  const [selectedCredentials, setSelectedCredentials] = useState<Record<string, string>>({})
   const [syncingTier, setSyncingTier] = useState<string | null>(null)
 
   const handleSync = (item: SubscriptionModelListItem) => {
     setSyncingTier(item.tier)
     sync.mutate(
-      { tier: item.tier },
+      { tier: item.tier, credentialId: selectedCredentials[item.tier] ? Number(selectedCredentials[item.tier]) : undefined },
       {
         onSuccess: (data) => {
           const updated = data.items.find((row) => row.tier === item.tier)
@@ -92,10 +96,22 @@ export function SubscriptionModelListsSection() {
                     {item.models.length === 0 ? (
                       <span className="text-muted-foreground">不限制</span>
                     ) : (
-                      <div className="flex flex-wrap gap-1">
-                        {item.models.map((model) => (
-                          <Badge key={model} tone="neutral" className="font-mono text-[11px]">{model}</Badge>
-                        ))}
+                      <div className="space-y-1">
+                        {item.models.map((model) => {
+                          const id = canonicalModelId(model)
+                          const metadata = item.metadata?.[id] || item.metadata?.[model]
+                          const official = officialCatalog.models.find((entry) => entry.model === id)
+                          const configuredRate = metadata?.rateMultiplier
+                          const useOfficialRate = official && (configuredRate == null || Number(configuredRate) === Number.parseFloat(official.creditRate))
+                          const rate = useOfficialRate
+                            ? officialCreditRateLabel(official.creditRate, 'creditRateBands' in official ? official.creditRateBands : undefined)
+                            : configuredRate != null ? `${configuredRate}x` : '—'
+                          return <div key={id} className="grid grid-cols-[minmax(12rem,1fr)_minmax(5rem,12rem)_5rem] gap-3 font-mono text-[11px]">
+                            <span>{id}</span>
+                            <span className="text-right tabular-nums" title="官方积分消耗倍率">{rate}</span>
+                            <span className="text-right tabular-nums" title="上下文窗口">{metadata?.maxInputTokens ? `${Math.round(metadata.maxInputTokens / 1000)}K` : '—'}</span>
+                          </div>
+                        })}
                       </div>
                     )}
                   </TableCell>
@@ -108,7 +124,11 @@ export function SubscriptionModelListsSection() {
                     {item.tierLimitedCount} / {item.credentialCount}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-right">
-                    <div className="flex justify-end gap-1">
+                    <div className="flex items-center justify-end gap-1">
+                      <select aria-label={`查询 ${item.label} 使用的账号`} value={selectedCredentials[item.tier] || ''} onChange={(event) => setSelectedCredentials((current) => ({ ...current, [item.tier]: event.target.value }))} disabled={syncingTier !== null} className="h-7 max-w-36 rounded border bg-background text-xs">
+                        <option value="">自动选择账号</option>
+                        {(item.credentials || []).map((credential) => <option key={credential.id} value={credential.id}>账号 #{credential.id}{credential.disabled ? '（已禁用）' : ''}</option>)}
+                      </select>
                       <Button
                         variant="ghost"
                         size="icon-xs"
@@ -176,14 +196,12 @@ function EditSubscriptionModelListDialog({ item, onClose }: { item: Subscription
     })
   }
 
-  const models = [
-    ...selected,
-    ...extra.split(/[\n,]/).map((value) => value.trim()).filter(Boolean),
-  ]
+  const imported = parseSubscriptionModelImport(extra)
+  const models = [...new Set([...selected, ...imported.models].map(canonicalModelId))]
 
   const handleSave = () => {
     save.mutate(
-      { tier: item.tier, models },
+      { tier: item.tier, models, metadata: imported.metadata },
       {
         onSuccess: () => {
           toast.success(models.length === 0 ? `已清除 ${item.label} 的列表（不限制）` : `已保存 ${item.label}：${new Set(models).size} 个模型`)
@@ -235,14 +253,16 @@ function EditSubscriptionModelListDialog({ item, onClose }: { item: Subscription
             value={extra}
             disabled={save.isPending}
             onChange={(e) => { setCleared(null); setExtra(e.target.value) }}
-            placeholder="每行一个，目录里没有的模型填在这里"
+            placeholder="逐行/逗号型号，或 TSV：型号\t倍率\t窗口（如 200K），也支持 JSON 数组"
             rows={3}
             className="font-mono text-xs"
           />
         </div>
+        {imported.errors.length > 0 && <p className="text-xs text-destructive">{imported.errors.join('；')}</p>}
+        {extra.trim() && <div className="rounded border bg-muted/30 p-2 text-xs"><p className="mb-1 text-muted-foreground">保存预览：{models.length} 个模型，自动去重</p><pre className="max-h-32 overflow-auto whitespace-pre-wrap">{models.join('\n')}</pre></div>}
         <div className="flex justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onClose} disabled={save.isPending}>取消</Button>
-          <Button size="sm" onClick={handleSave} disabled={save.isPending}>
+          <Button size="sm" onClick={handleSave} disabled={save.isPending || imported.errors.length > 0}>
             {save.isPending && <Spinner size="sm" />}保存
           </Button>
         </div>

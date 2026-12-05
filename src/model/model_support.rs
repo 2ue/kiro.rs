@@ -52,7 +52,7 @@ pub fn normalize_model_id(value: &str) -> Option<String> {
     if value.is_empty() {
         return None;
     }
-    Some(value.to_ascii_lowercase())
+    Some(crate::model::model_identity::canonical_model_id(value))
 }
 
 pub fn normalize_supported_models(models: impl IntoIterator<Item = String>) -> Vec<String> {
@@ -531,10 +531,10 @@ mod tests {
                 "auto".to_string(),
             ]),
             vec![
-                "claude-sonnet-4.5",
                 "claude-sonnet-4-5",
-                "claude-opus-4.8",
+                "claude-sonnet-4.5",
                 "claude-opus-4-8",
+                "claude-opus-4.8",
             ]
         );
     }
@@ -565,8 +565,8 @@ mod tests {
                 "claude-sonnet-5".to_string(),
             ]),
             vec![
-                "claude-opus-4.8-thinking",
                 "claude-opus-4-8-thinking",
+                "claude-opus-4.8-thinking",
                 "claude-sonnet-5",
             ]
         );

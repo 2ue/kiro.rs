@@ -1,0 +1,485 @@
+{
+  "sourceUrl": "https://kiro.dev/docs/models/",
+  "fetchedOn": "2026-12-04",
+  "sourceSha256": "328e3ef1ebeac4f409348e5e243e34168f1366c32e448bf027fe3f1e40138c34",
+  "notice": "Unbound marketing names have no inferred protocol ID; blank tiers do not prove account access. Credit multipliers are separate from USD token prices.",
+  "models": [
+    {
+      "model": null,
+      "name": "GPT-5.6 Sol",
+      "context": "1M",
+      "creditRate": "4.4x*",
+      "regions": "US, EU",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      },
+      "creditRateBands": [
+        {
+          "throughInputTokens": 272000,
+          "multiplier": "4.4"
+        },
+        {
+          "throughInputTokens": null,
+          "multiplier": "8.8"
+        }
+      ]
+    },
+    {
+      "model": null,
+      "name": "GPT-5.6 Terra",
+      "context": "1M",
+      "creditRate": "2.2x*",
+      "regions": "US, EU",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      },
+      "creditRateBands": [
+        {
+          "throughInputTokens": 272000,
+          "multiplier": "2.2"
+        },
+        {
+          "throughInputTokens": null,
+          "multiplier": "4.4"
+        }
+      ]
+    },
+    {
+      "model": null,
+      "name": "GPT-5.6 Luna",
+      "context": "1M",
+      "creditRate": "0.6x*",
+      "regions": "US, EU",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      },
+      "creditRateBands": [
+        {
+          "throughInputTokens": 272000,
+          "multiplier": "0.6"
+        },
+        {
+          "throughInputTokens": null,
+          "multiplier": "1.2"
+        }
+      ]
+    },
+    {
+      "model": null,
+      "name": "GPT 6 Luna‡",
+      "context": "1M",
+      "creditRate": "0.2x*",
+      "regions": "US only",
+      "tiers": {
+        "free": false,
+        "pro": false,
+        "pro_plus": false,
+        "pro_max": false,
+        "power": false
+      },
+      "creditRateBands": [
+        {
+          "throughInputTokens": 272000,
+          "multiplier": "0.2"
+        },
+        {
+          "throughInputTokens": null,
+          "multiplier": "0.4"
+        }
+      ]
+    },
+    {
+      "model": null,
+      "name": "GPT 6.2 Astra‡",
+      "context": "1M",
+      "creditRate": "7.2x*",
+      "regions": "US only",
+      "tiers": {
+        "free": false,
+        "pro": false,
+        "pro_plus": false,
+        "pro_max": false,
+        "power": false
+      },
+      "creditRateBands": [
+        {
+          "throughInputTokens": 272000,
+          "multiplier": "7.2"
+        },
+        {
+          "throughInputTokens": null,
+          "multiplier": "14.4"
+        }
+      ]
+    },
+    {
+      "model": "claude-fable-5-2",
+      "name": "Claude Fable 5.2†",
+      "context": "1M",
+      "creditRate": "6x",
+      "regions": "US only",
+      "tiers": {
+        "free": false,
+        "pro": false,
+        "pro_plus": false,
+        "pro_max": false,
+        "power": false
+      }
+    },
+    {
+      "model": "claude-fable-5-1",
+      "name": "Claude Fable 5.1†",
+      "context": "1M",
+      "creditRate": "6x",
+      "regions": "US only",
+      "tiers": {
+        "free": false,
+        "pro": false,
+        "pro_plus": false,
+        "pro_max": false,
+        "power": false
+      }
+    },
+    {
+      "model": "claude-opus-5-5",
+      "name": "Claude Opus 5.5",
+      "context": "1M",
+      "creditRate": "2.0x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "claude-sonnet-5-5",
+      "name": "Claude Sonnet 5.5",
+      "context": "1M",
+      "creditRate": "1.3x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "claude-haiku-5-5",
+      "name": "Claude Haiku 5.5",
+      "context": "1M",
+      "creditRate": "0.06x*",
+      "regions": "US, EU",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      },
+      "creditRateBands": [
+        {
+          "throughInputTokens": 100000,
+          "multiplier": "0.06"
+        },
+        {
+          "throughInputTokens": null,
+          "multiplier": "0.3"
+        }
+      ]
+    },
+    {
+      "model": "claude-opus-5",
+      "name": "Claude Opus 5",
+      "context": "1M",
+      "creditRate": "2.2x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "claude-opus-4-8",
+      "name": "Claude Opus 4.8",
+      "context": "1M",
+      "creditRate": "2.2x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "claude-opus-4-7",
+      "name": "Claude Opus 4.7",
+      "context": "1M",
+      "creditRate": "2.2x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "claude-opus-4-6",
+      "name": "Claude Opus 4.6",
+      "context": "1M",
+      "creditRate": "2.2x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "claude-opus-4-5",
+      "name": "Claude Opus 4.5",
+      "context": "200K",
+      "creditRate": "2.2x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "claude-sonnet-5",
+      "name": "Claude Sonnet 5",
+      "context": "1M",
+      "creditRate": "1.3x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "claude-sonnet-4-6",
+      "name": "Claude Sonnet 4.6",
+      "context": "1M",
+      "creditRate": "1.3x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "claude-sonnet-4-5",
+      "name": "Claude Sonnet 4.5",
+      "context": "200K",
+      "creditRate": "1.3x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": true,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "claude-sonnet-4",
+      "name": "Claude Sonnet 4.0",
+      "context": "200K",
+      "creditRate": "1.3x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": true,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "auto",
+      "name": "Auto",
+      "context": "—",
+      "creditRate": "1.0x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": true,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "claude-haiku-4-5",
+      "name": "Claude Haiku 4.5",
+      "context": "200K",
+      "creditRate": "0.4x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": null,
+      "name": "Grok 4.7",
+      "context": "500K",
+      "creditRate": "2.7x*",
+      "regions": "US",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      },
+      "creditRateBands": [
+        {
+          "throughInputTokens": 200000,
+          "multiplier": "2.7"
+        },
+        {
+          "throughInputTokens": 500000,
+          "multiplier": "5.4"
+        }
+      ]
+    },
+    {
+      "model": null,
+      "name": "Amazon Ergo",
+      "context": "1M",
+      "creditRate": "1.2x",
+      "regions": "US",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": null,
+      "name": "Kimi K3",
+      "context": "1M",
+      "creditRate": "2.4x",
+      "regions": "US",
+      "tiers": {
+        "free": false,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "deepseek-3.2",
+      "name": "DeepSeek 3.2",
+      "context": "128K",
+      "creditRate": "0.25x",
+      "regions": "US",
+      "tiers": {
+        "free": true,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "minimax-m2.5",
+      "name": "MiniMax M2.5",
+      "context": "200K",
+      "creditRate": "0.25x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": true,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "glm-5",
+      "name": "GLM-5",
+      "context": "200K",
+      "creditRate": "0.5x",
+      "regions": "US",
+      "tiers": {
+        "free": true,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "minimax-m2.1",
+      "name": "MiniMax M2.1",
+      "context": "200K",
+      "creditRate": "0.15x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": true,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    },
+    {
+      "model": "qwen3-coder-next",
+      "name": "Qwen3 Coder Next",
+      "context": "256K",
+      "creditRate": "0.05x",
+      "regions": "US, EU",
+      "tiers": {
+        "free": true,
+        "pro": true,
+        "pro_plus": true,
+        "pro_max": true,
+        "power": true
+      }
+    }
+  ],
+  "creditRateNotice": "积分倍率以 Auto=1x 为基准；同倍率不代表同一任务消耗相同积分，实际还受输出、推理深度与 tokenizer 影响。分段边界含下限档的上界；超过上界使用下一档。"
+}

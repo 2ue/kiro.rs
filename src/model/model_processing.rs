@@ -133,12 +133,13 @@ fn transform_fallback(model: &str, config: ModelProcessingConfig<'_>) -> String 
 }
 
 fn model_mapping_target(rules: &[ModelMappingRule], model: &str) -> Option<String> {
-    let source = model.trim().to_ascii_lowercase();
+    let source = crate::model::model_identity::canonical_model_id(model);
     if source.is_empty() {
         return None;
     }
     rules.iter().find_map(|rule| {
-        if !rule.enabled || rule.source.trim().to_ascii_lowercase() != source {
+        if !rule.enabled || crate::model::model_identity::canonical_model_id(&rule.source) != source
+        {
             return None;
         }
         let target = rule.target.trim();

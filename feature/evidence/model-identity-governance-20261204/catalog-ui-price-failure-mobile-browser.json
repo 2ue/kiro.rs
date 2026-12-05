@@ -1,0 +1,19 @@
+{
+  "checks": {
+    "officialVisibleDuringPricingFailure": true,
+    "officialRows": true,
+    "manualRatePreserved": true,
+    "bareIdOfficialRate": true,
+    "tieredRate": true,
+    "noPageErrors": true,
+    "noDocumentOverflow": true
+  },
+  "width": 390,
+  "docWidth": 381,
+  "rows": [
+    29,
+    6,
+    1
+  ],
+  "errors": []
+}

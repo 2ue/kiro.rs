@@ -1,0 +1,308 @@
+{
+  "date": "2026-12-05",
+  "sourceSha256": "4f8c943b8a669b1a81ae23d3c7d8fc688db5cd0bab69973d367b88f3334cd9b6",
+  "sourceTotal": 235,
+  "checkedTotal": 235,
+  "categories": {
+    "upstream_auth_rejected": 210,
+    "upstream_refresh_400": 10,
+    "positive_balance": 15
+  },
+  "pending": 0,
+  "generation": {
+    "tested": 15,
+    "success": 0,
+    "model": "claude-haiku-4-5",
+    "upstream403": 15,
+    "localAccountDisabledRejections": 0,
+    "records": [
+      {
+        "sourceIndex": 198,
+        "credentialId": 880055,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 1571
+      },
+      {
+        "sourceIndex": 199,
+        "credentialId": 880056,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 419
+      },
+      {
+        "sourceIndex": 200,
+        "credentialId": 880057,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 368
+      },
+      {
+        "sourceIndex": 201,
+        "credentialId": 880058,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 381
+      },
+      {
+        "sourceIndex": 202,
+        "credentialId": 880059,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 462
+      },
+      {
+        "sourceIndex": 203,
+        "credentialId": 880060,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 399
+      },
+      {
+        "sourceIndex": 204,
+        "credentialId": 880061,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 406
+      },
+      {
+        "sourceIndex": 205,
+        "credentialId": 880062,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 383
+      },
+      {
+        "sourceIndex": 206,
+        "credentialId": 880063,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 380
+      },
+      {
+        "sourceIndex": 207,
+        "credentialId": 880064,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 372
+      },
+      {
+        "sourceIndex": 208,
+        "credentialId": 880065,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 381
+      },
+      {
+        "sourceIndex": 209,
+        "credentialId": 880066,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 379
+      },
+      {
+        "sourceIndex": 210,
+        "credentialId": 880067,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 426
+      },
+      {
+        "sourceIndex": 211,
+        "credentialId": 880068,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 380
+      },
+      {
+        "sourceIndex": 212,
+        "credentialId": 880069,
+        "model": "claude-haiku-4-5",
+        "httpStatus": 502,
+        "upstreamStatus": 403,
+        "exception": null,
+        "category": "upstream_auth_rejected",
+        "success": false,
+        "responseBytes": 250,
+        "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12",
+        "durationMs": 398
+      }
+    ]
+  },
+  "additionalModels": [
+    {
+      "model": "deepseek-3.2",
+      "credentialId": 880055,
+      "httpStatus": 502,
+      "success": false,
+      "error": {
+        "type": "api_error",
+        "message": "上游服务错误: non_stream credential test failed: upstream_failure class=auth_error upstream_status=403 public_status=403 body_bytes=119 retry_after_secs=unknown content_type=other reason=api_auth_error"
+      },
+      "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12"
+    },
+    {
+      "model": "minimax-m2.5",
+      "credentialId": 880055,
+      "httpStatus": 502,
+      "success": false,
+      "error": {
+        "type": "api_error",
+        "message": "上游服务错误: non_stream credential test failed: upstream_failure class=auth_error upstream_status=403 public_status=403 body_bytes=119 retry_after_secs=unknown content_type=other reason=api_auth_error"
+      },
+      "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12"
+    },
+    {
+      "model": "qwen3-coder-next",
+      "credentialId": 880055,
+      "httpStatus": 502,
+      "success": false,
+      "error": {
+        "type": "api_error",
+        "message": "上游服务错误: non_stream credential test failed: upstream_failure class=auth_error upstream_status=403 public_status=403 body_bytes=119 retry_after_secs=unknown content_type=other reason=api_auth_error"
+      },
+      "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12"
+    },
+    {
+      "model": "claude-3.7-sonnet",
+      "credentialId": 880055,
+      "httpStatus": 502,
+      "success": false,
+      "error": {
+        "type": "api_error",
+        "message": "上游服务错误: non_stream credential test failed: upstream_failure class=auth_error upstream_status=403 public_status=403 body_bytes=119 retry_after_secs=unknown content_type=other reason=api_auth_error"
+      },
+      "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12"
+    },
+    {
+      "model": "sonnet",
+      "credentialId": 880055,
+      "httpStatus": 502,
+      "success": false,
+      "error": {
+        "type": "api_error",
+        "message": "上游服务错误: non_stream credential test failed: upstream_failure class=auth_error upstream_status=403 public_status=403 body_bytes=119 retry_after_secs=unknown content_type=other reason=api_auth_error"
+      },
+      "responseSha256": "eab5c2e07345b4590cf0010545fe7807e16fe722265d866ffb8df19c274d1f12"
+    }
+  ],
+  "catalogProbe": {
+    "sourceIndex": 198,
+    "credentialId": 880055,
+    "httpStatus": 400,
+    "catalog": {
+      "error": {
+        "type": "invalid_request",
+        "message": "凭据无效: 同步账号 #880055 支持模型失败: ListAvailableModels failed: upstream_failure class=invalid_request upstream_status=400 public_status=400 body_bytes=89 retry_after_secs=unknown content_type=other reason=model_discovery"
+      }
+    }
+  },
+  "testPool": {
+    "credentialIds": [
+      880055,
+      880056,
+      880057,
+      880058,
+      880059,
+      880060,
+      880061,
+      880062,
+      880063,
+      880064,
+      880065,
+      880066,
+      880067,
+      880068,
+      880069
+    ],
+    "disabled": true,
+    "rpmPerAccount": 6,
+    "concurrencyPerAccount": 1,
+    "sourceImportAutoDiscovery": false
+  },
+  "scope": "Reused designated 19023 instance; no service restart, no runtime or catalog modification. Admin tests bypass scheduling without failure counters. This proves upstream auth rejection only, not successful forced mapping."
+}
