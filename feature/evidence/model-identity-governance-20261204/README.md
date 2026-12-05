@@ -39,3 +39,15 @@ forced `22833e43` 的最终 `cargo fmt --check` 与 `cargo check --bin kiro-rs -
 `62e4fe3f`完整UI生产构建成功，6项模型身份回归通过。独立mock将价格接口固定为503，并提供一个手工9.9x、一个仅ID、一个分段倍率型号；Chrome Dev真实浏览器在1440px与390px均验证：官方29行继续可见、错误提示存在、手工倍率保留、官方0.25x及Haiku5.5两档倍率显示完整、无页面错误或文档横向溢出。此检查验证UI，不证明真实上游能力。
 
 脱敏结果见[桌面](catalog-ui-price-failure-browser.json)与[390px](catalog-ui-price-failure-mobile-browser.json)。本轮mock端口39087、独立headless浏览器和测试profile均已清理。主树构建库存门通过：targets/reservations/targetProcesses/blockers均为0，进程检查完整；Docker磁盘信息超时保持只读，未作Docker清理。最终发布候选采用CI独立PG/Redis完整门，不再在本机重复三分支完整编译。
+
+## 最终forced协议与真实账号验证（2026-12-05）
+
+immutable候选SHA-256 `9625abf0f227a27e4d5f690b81c464a5955f78ed52261c358ab037846ef127a2`，后端源码`f12bb6a8`；完整CI双TLS各3506项、loadtest31项及timing/UI/Clippy/release通过。该本机候选在依赖编译阶段合入最终源码，Cargo缓存的package version为0.0.293、嵌入UI为5e1旧构建，只用于后端验证；正式镜像由最终tag重新完整构建前后端。
+
+旧根文件账号验证七个目标仍上游403，但模拟上游14次普通/流式和真实Claude CLI2.1.280均通过。每个目标检查当前与历史wire ID、外显canonical型号、usage上游目标、非零token和SSE事件。见[协议证据](forced-runtime-validation-20261205.json)。
+
+用户随后提供两份新账号文件。首批7个样本找到3个本机可成功生成的Free账号（2IdC、1Social）；三个账号独立官方目录都包含Qwen3 Coder Next、DeepSeek3.2、MiniMaxM2.5/M2.1、GLM5、Haiku4.5、Sonnet4.5。使用最终候选和这三个真实账号，七个目标各普通/流式14次全部200，真实Claude CLI经Qwen映射也成功，共15项真实验证通过。Haiku5.5和GLM4不在本轮Free官方目录，不声明实际可用。
+
+按用户授权，另对同账号切换87机器SOCKS出口：550积分Free账号本机400、87成功；另外两个账号本机与87均403。因此本机IP不是全面被拒，出口可能影响部分请求，403也可能来自账号/权限。SSH仅临时转发，未修改远端配置或服务。脱敏源文件哈希、指定账号检查、全部真实请求ID/usage和恢复结果见[新账号真实证据](fresh-real-validation-20261205.json)。
+
+最终验证复用19023。另一轮77个账号的原启停状态保存后恢复，原binary、runtime和模型目录恢复；仅删除本轮6个账号。未部署生产。本节取代前文“尚无真实成功推理”的当前状态，前文失败结果作为历史证据保留。

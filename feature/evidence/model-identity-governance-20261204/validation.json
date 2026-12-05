@@ -54,16 +54,14 @@
       "pageErrors": 0
     }
   },
-  "realUpstream": "235/235 checked: 210 social upstream auth rejection, 10 IdC refresh400, 15 API Key positive balance50 but all 15 real Haiku calls403; additional DeepSeek/MiniMax/Qwen/Sonnet calls403. No successful generation.",
-  "release": "not published",
+  "realUpstream": "passed fresh Free account run: 7 targets x normal/stream =14 successful200; real Claude CLI via Qwen success. Old root235 failures remain historical.",
+  "release": "main v0.0.286 and claude-v1.0.23 fully published; forced pending final evidence and version",
   "remaining": [
-    "complete release gates and independent DB retry",
-    "real successful upstream calls for mapping",
-    "full claude storage and release gates"
+    "forced release and final durable release evidence"
   ],
   "branches": {
     "main": "cb3a6880",
-    "forced": "22833e43 fmt/check bin+tests passed after main and remote risk integration; complete release gate pending",
+    "forced": "f12bb6a8 exact full CI passed; real14+CLI passed; pending release",
     "claude": "26631343 independently ported; directed 2+36+12+6 and UI179 passed"
   },
   "wireAndCooldownFollowup": {
@@ -84,5 +82,7 @@
     "blockers": 0,
     "processInspection": "complete",
     "docker": "timed out; manual-only information"
-  }
+  },
+  "freshRealEvidence": "fresh-real-validation-20261205.json",
+  "forcedProtocolEvidence": "forced-runtime-validation-20261205.json"
 }
