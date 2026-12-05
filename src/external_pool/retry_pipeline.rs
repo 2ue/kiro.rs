@@ -59,11 +59,12 @@ pub(super) fn should_retry_same_pool(
         Some(
             "stream_pre_output_first_output_timeout"
                 | "stream_pre_output_idle_timeout"
+                | "stream_pre_output_read_error"
                 | "response_timeout"
         )
     ) {
-        // These are typed network/deadline failures, not new HTTP responses to
-        // replay on the same pool merely because their public status is 504.
+        // These are typed transport/deadline failures, not new HTTP responses
+        // to replay on the same pool because their public status is 503/504.
         return false;
     }
     // These errors should leave the current candidate for this request instead
@@ -101,6 +102,7 @@ pub(super) fn should_retry_cross_pool(
         Some(
             "stream_pre_output_first_output_timeout"
                 | "stream_pre_output_idle_timeout"
+                | "stream_pre_output_read_error"
                 | "response_timeout"
         )
     ) {

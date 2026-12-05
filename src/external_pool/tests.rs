@@ -24430,3 +24430,218 @@ async fn external_pool_transport_read_error_after_terminal_preserves_error_fee_a
         postgres.drop_test_schema().await.unwrap();
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_pool_transport_read_error_message_start_only_exhausts_original_budget_as_503() {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+
+    for mode in [
+        ExternalPoolStreamRetryMode::EarlyCommit,
+        ExternalPoolStreamRetryMode::Enabled,
+    ] {
+        let Some((manager, postgres)) = test_external_pool_manager().await else {
+            return;
+        };
+        let mut servers = Vec::new();
+        for index in 0..2 {
+            let chunks = vec![
+                external_sse_message_start(&format!("msg_start_only_{index}"), 111),
+                external_sse_ping(),
+            ];
+            let (base_url, hits, server) =
+                spawn_truncated_external_sse_for_read_error(chunks, true).await;
+            let mut request = create_pool_request(&format!("start-only-{index}"), index + 1, true);
+            request.base_url = base_url;
+            request.supported_models = vec!["claude-sonnet-4-6".into()];
+            request.pre_output_stream_retry_mode = mode;
+            postgres.create_external_pool(request).await.unwrap();
+            servers.push((hits, server));
+        }
+        let (route, recorder) =
+            external_stream_route("req_start_only_read_failure", "err_start_only");
+        let fee = Arc::new(HandlingFeeState::new(
+            UpstreamHandlingFeeConfig {
+                enabled: true,
+                mode: UpstreamHandlingFeeMode::OutputTokens,
+                output_tokens: 1234,
+                ..Default::default()
+            },
+            vec![
+                "upstream_stream_read_error".into(),
+                "stream pre-output read failed".into(),
+            ],
+        ));
+        route.inference_attempt_budget.set_handling_fee(fee.clone());
+        let budget = route.inference_attempt_budget.clone();
+        let outcome = timeout(
+            Duration::from_secs(8),
+            manager.forward_with_failover_result(external_stream_config_for_test(), route),
+        )
+        .await
+        .expect("message-start-only transport failures exhaust the existing two-attempt budget");
+        let response = match outcome {
+            ExternalPoolForwardOutcome::Response(response) => {
+                assert_eq!(mode, ExternalPoolStreamRetryMode::EarlyCommit);
+                response
+            }
+            ExternalPoolForwardOutcome::FinalError(error) => {
+                assert_eq!(mode, ExternalPoolStreamRetryMode::Enabled);
+                assert_eq!(error.route_error_type, "upstream_stream_read_error");
+                assert_eq!(error.public_status(), StatusCode::SERVICE_UNAVAILABLE);
+                error.into_response("req_start_only_read_failure")
+            }
+        };
+        let status = response.status();
+        let (body, raw_body_error) = timeout(
+            Duration::from_secs(8),
+            read_response_body_text_allow_error(response),
+        )
+        .await
+        .unwrap();
+        assert_eq!(raw_body_error, None);
+        let error = if mode == ExternalPoolStreamRetryMode::EarlyCommit {
+            assert_eq!(status, StatusCode::OK);
+            let events = parse_downstream_sse(&body);
+            assert_eq!(downstream_events_named(&events, "message_start").len(), 1);
+            assert!(downstream_events_named(&events, "content_block_start").is_empty());
+            assert!(downstream_events_named(&events, "message_stop").is_empty());
+            let errors = downstream_events_named(&events, "error");
+            assert_eq!(errors.len(), 1);
+            errors[0].clone()
+        } else {
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            serde_json::from_str::<serde_json::Value>(&body).unwrap()
+        };
+        assert_eq!(
+            error,
+            external_stream_read_error_value("req_start_only_read_failure")
+        );
+        assert!(!body.contains("reqwest"));
+        let record = wait_for_usage_record(&recorder, "req_start_only_read_failure").await;
+        assert_eq!(record.status, UsageRecordStatus::Error);
+        assert_eq!(record.public_error_status_code, Some(503));
+        assert_eq!(
+            record.error_type.as_deref(),
+            Some("upstream_stream_read_error")
+        );
+        let metadata = record.error_metadata.as_ref().unwrap();
+        assert_eq!(metadata["protocolError"], "stream_pre_output_read_error");
+        assert_eq!(metadata["upstreamResponseStatus"], 200);
+        assert_eq!(metadata["derivedPublicStatus"], 503);
+        assert_eq!(record.error_status_code, Some(200));
+        assert_eq!(record.external_attempts.len(), 2);
+        assert_eq!(budget.snapshot().external_attempts, 2);
+        assert_eq!(record.output_tokens, 0);
+        assert!(fee.audit().is_none());
+        assert!(fee.public_refusal().is_none());
+        for attempt in &record.external_attempts {
+            assert_eq!(
+                attempt.error_type.as_deref(),
+                Some("upstream_stream_read_error")
+            );
+            assert!(
+                attempt
+                    .error_message
+                    .as_deref()
+                    .unwrap()
+                    .contains("stream pre-output read failed")
+            );
+        }
+        for (hits, server) in servers {
+            assert_eq!(hits.load(Ordering::Acquire), 1);
+            server.await.unwrap();
+        }
+        drop(manager);
+        postgres.drop_test_schema().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn external_pool_typed_pre_output_read_error_keeps_other_error_contracts() {
+    let config = external_stream_config_for_test();
+    let network = external_pre_output_stream_network_error("private read failure", &config, None);
+    assert!(network.err.retryable);
+    assert_eq!(network.err.cooldown.as_ref().unwrap().1, "network_error");
+    assert_eq!(network.err.auto_disable_reason, None);
+    let mut network_only_retry = config.clone();
+    network_only_retry.external_pool_retry_on_network_error = true;
+    network_only_retry.external_pool_retry_on_protocol_error = false;
+    assert!(should_retry_external_cross_pool(
+        &network_only_retry,
+        &network.err
+    ));
+    network_only_retry.external_pool_retry_on_network_error = false;
+    network_only_retry.external_pool_retry_on_protocol_error = true;
+    assert!(!should_retry_external_cross_pool(
+        &network_only_retry,
+        &network.err
+    ));
+    let mut same_pool_503 = config.clone();
+    same_pool_503.external_pool_same_pool_retry_status_codes = vec![503];
+    same_pool_503.external_pool_same_pool_retry_count = 1;
+    assert!(!retry_pipeline::should_retry_same_pool(
+        &same_pool_503,
+        &network.err
+    ));
+    assert_eq!(
+        retry_pipeline::same_pool_retry_limit(&same_pool_503, &network.err),
+        0
+    );
+    assert!(external_error_affects_pool_quality(&network.err));
+    assert!(!should_mark_external_pool_hard_cooldown("network_error"));
+    let response = external_final_error_from_error(None, vec![], &network.err, "err_read_contract")
+        .into_response("req_read_contract");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let (body, read_error) = read_response_body_text_allow_error(response).await;
+    assert_eq!(read_error, None);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+        external_stream_read_error_value("req_read_contract")
+    );
+
+    let http_error = classify_external_error(
+        StatusCode::SERVICE_UNAVAILABLE,
+        Bytes::from_static(br#"{"type":"error","error":{"type":"api_error","message":"ordinary upstream unavailable"}}"#),
+        HeaderMap::new(),
+        &config,
+    );
+    let response =
+        external_final_error_from_error(None, vec![], &http_error, "err_original_http503")
+            .into_response("req_original_http503");
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let (body, _) = read_response_body_text_allow_error(response).await;
+    assert!(!body.contains("upstream_stream_read_error"));
+    assert!(!body.contains("\"source\":\"local\""));
+
+    let timer = external_output_timeout_error(
+        UpstreamTimeoutKind::FirstOutput,
+        "timer expired",
+        &config,
+        None,
+        true,
+    );
+    let response = external_final_error_from_error(None, vec![], &timer.err, "err_timer_contract")
+        .into_response("req_timer_contract");
+    assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
+    let (body, _) = read_response_body_text_allow_error(response).await;
+    let timer_value: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        timer_value["error"]["code"],
+        "upstream_first_output_timeout"
+    );
+    assert_eq!(timer_value["error"]["source"], "local");
+
+    let protocol = external_pre_output_stream_protocol_error(
+        "clean premature eof",
+        "stream_pre_output_eof",
+        &config,
+        None,
+    );
+    let response =
+        external_final_error_from_error(None, vec![], &protocol.err, "err_protocol_contract")
+            .into_response("req_protocol_contract");
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    let (body, _) = read_response_body_text_allow_error(response).await;
+    assert!(!body.contains("upstream_stream_read_error"));
+}

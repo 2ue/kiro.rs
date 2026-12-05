@@ -1806,9 +1806,9 @@ fn external_stream_read_public_error(request_id: &str) -> UsagePublicError {
     }
 }
 
-fn external_stream_read_error_sse(request_id: &str) -> Bytes {
+fn external_stream_read_error_value(request_id: &str) -> serde_json::Value {
     let public = external_stream_read_public_error(request_id);
-    let payload = json!({
+    json!({
         "type": "error",
         "request_id": request_id,
         "error": {
@@ -1819,7 +1819,11 @@ fn external_stream_read_error_sse(request_id: &str) -> Bytes {
             "message": public.message,
             "tags": ["local_transport_error", "local:upstream_stream_read_error"]
         }
-    });
+    })
+}
+
+fn external_stream_read_error_sse(request_id: &str) -> Bytes {
+    let payload = external_stream_read_error_value(request_id);
     Bytes::from(format!("event: error\ndata: {payload}\n\n"))
 }
 
@@ -1890,6 +1894,19 @@ impl ExternalPoolFinalError {
             }
             return response;
         }
+        if self.route_error_type == "upstream_stream_read_error" {
+            use axum::response::IntoResponse;
+            let mut response = (
+                StatusCode::SERVICE_UNAVAILABLE,
+                axum::Json(external_stream_read_error_value(request_id)),
+            )
+                .into_response();
+            envelope::insert_request_id_headers(response.headers_mut(), request_id);
+            if let Ok(value) = HeaderValue::from_str(&self.error_id) {
+                response.headers_mut().insert("x-error-id", value);
+            }
+            return response;
+        }
         envelope::error_response_with_id_and_headers(
             public_status,
             public_error_type,
@@ -1932,7 +1949,9 @@ impl ExternalPoolFinalError {
     }
 
     fn public_message(&self, external_error_id: &str) -> String {
-        let message = if let Some(kind) = self.timeout_kind() {
+        let message = if self.route_error_type == "upstream_stream_read_error" {
+            "The upstream connection closed before the response completed. The service is temporarily unavailable; please try again."
+        } else if let Some(kind) = self.timeout_kind() {
             kind.message()
         } else if self.is_rate_limit() {
             envelope::PUBLIC_RATE_LIMIT_MESSAGE
@@ -6656,6 +6675,10 @@ impl ExternalPoolManager {
                         if let Some(kind) = err.timeout_kind() {
                             task_downstream
                                 .send_timeout_error(kind, &task_request_id)
+                                .await;
+                        } else if err.route_error_type == "upstream_stream_read_error" {
+                            let _ = task_downstream
+                                .send(external_stream_read_error_sse(&task_request_id))
                                 .await;
                         } else {
                             task_downstream
@@ -12287,7 +12310,7 @@ fn external_pre_output_stream_network_error(
 ) -> ExternalForwardError {
     ExternalForwardError::new(
         ExternalPoolError {
-            status: None,
+            status: Some(StatusCode::SERVICE_UNAVAILABLE),
             message: message.into(),
             retryable: true,
             auto_disable_reason: None,
@@ -12295,7 +12318,7 @@ fn external_pre_output_stream_network_error(
                 Duration::from_secs(config.external_pool_network_error_cooldown_secs.max(1)),
                 "network_error".to_string(),
             )),
-            protocol_error: None,
+            protocol_error: Some("stream_pre_output_read_error"),
             raw_upstream_error: None,
         },
         outbound_model,
@@ -12679,7 +12702,7 @@ where
                             "external pool stream read failed before downstream semantic output"
                         );
                         return Err(external_pre_output_stream_network_error(
-                            sanitized_external_network_error("stream pre-output read failed", &err),
+                            format!("stream pre-output read failed: {:?}", err.without_url()),
                             config,
                             outbound_model.clone(),
                         ));
@@ -14156,6 +14179,20 @@ fn external_error_diagnostics(
     if let Some(protocol_error) = err.protocol_error {
         metadata_insert(&mut metadata, "protocolError", protocol_error);
     }
+    if err.protocol_error == Some("stream_pre_output_read_error") {
+        metadata_insert(
+            &mut metadata,
+            "upstreamResponseStatus",
+            StatusCode::OK.as_u16(),
+        );
+        metadata_insert(&mut metadata, "localStreamTransportError", true);
+        metadata_insert(&mut metadata, "transportErrorDetail", err.message.clone());
+        metadata_insert(
+            &mut metadata,
+            "derivedPublicStatus",
+            StatusCode::SERVICE_UNAVAILABLE.as_u16(),
+        );
+    }
 
     let route_error_type = error_type_for_external_error(err);
     let public_error = Some(external_public_error_from_parts(
@@ -14167,7 +14204,11 @@ fn external_error_diagnostics(
     ));
 
     UsageErrorDiagnostics {
-        status_code: err.status.map(|status| status.as_u16()),
+        status_code: if err.protocol_error == Some("stream_pre_output_read_error") {
+            Some(StatusCode::OK.as_u16())
+        } else {
+            err.status.map(|status| status.as_u16())
+        },
         source: Some("external_account".to_string()),
         error_id: Some(route.error_id.clone()),
         metadata: (!metadata.is_empty()).then_some(serde_json::Value::Object(metadata)),
@@ -14671,6 +14712,7 @@ fn auto_disable_reason_enabled(config: &ExternalPoolsConfig, reason: &str) -> bo
 
 fn error_type_for_external_error(err: &ExternalPoolError) -> String {
     match err.protocol_error {
+        Some("stream_pre_output_read_error") => return "upstream_stream_read_error".into(),
         Some("stream_pre_output_first_output_timeout") => return "first_output_timeout".into(),
         Some("stream_pre_output_idle_timeout") => return "idle_timeout".into(),
         Some("response_timeout") => return "response_timeout".into(),
