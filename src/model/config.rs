@@ -5675,6 +5675,13 @@ pub struct Config {
     #[serde(default = "default_inference_upstream_max_attempts")]
     pub inference_upstream_max_attempts: u32,
 
+    /// Entire request's first semantic-output deadline, including credential
+    /// waits, response headers, retries and local/external handoffs. Zero
+    /// preserves the existing unlimited request clock. Per-attempt stream
+    /// limits remain independent and may expire earlier.
+    #[serde(default)]
+    pub inference_first_output_timeout_secs: u64,
+
     /// 单个下游请求允许发出的辅助上游 HTTP 请求硬上限。
     ///
     /// Token refresh 与 enterprise profile discovery 共享该 request-scoped 预算；
@@ -7535,6 +7542,7 @@ impl Default for Config {
             kiro_upstream_usage_only_retry_max_attempts:
                 default_kiro_upstream_usage_only_retry_max_attempts(),
             inference_upstream_max_attempts: default_inference_upstream_max_attempts(),
+            inference_first_output_timeout_secs: 0,
             auxiliary_upstream_max_attempts: default_auxiliary_upstream_max_attempts(),
             auxiliary_upstream_max_concurrent_requests:
                 default_auxiliary_upstream_max_concurrent_requests(),

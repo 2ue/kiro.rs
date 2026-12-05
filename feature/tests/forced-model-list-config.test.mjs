@@ -27,7 +27,7 @@ try {
   assert.deepEqual(defaults.imageRouting, { enabled: false, target: 'claude-haiku-4-5', onlyWhenUnsupported: true, candidates: [], textOnlyModels: [] })
   assert.deepEqual(config.normalizeForcedModelMapping({ imageRouting: {
     enabled: true, target: ' Claude-Haiku-4.5 ', onlyWhenUnsupported: false,
-  } }).imageRouting, { enabled: true, target: 'claude-haiku-4.5', onlyWhenUnsupported: false, candidates: [], textOnlyModels: [] })
+  } }).imageRouting, { enabled: true, target: 'claude-haiku-4-5', onlyWhenUnsupported: false, candidates: [], textOnlyModels: [] })
   assert.ok(config.forcedModelMappingError({ ...defaults, imageRouting: { ...defaults.imageRouting, enabled: true, target: '' } }))
   assert.deepEqual(config.normalizeForcedModelMapping({ enabled: true }).listedModels, defaults.listedModels)
   assert.deepEqual(config.normalizeForcedModelMapping({ listedModels: [] }).listedModels, [])

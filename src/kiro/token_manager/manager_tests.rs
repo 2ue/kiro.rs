@@ -17773,7 +17773,7 @@ fn forced_target_selection_respects_per_account_permissions_and_actual_model_coo
         KiroCredentials {
             id: Some(2),
             access_token: Some("second-target-fixture".into()),
-            supported_models: vec!["claude-haiku-5.5".into()],
+            supported_models: vec!["claude-haiku-5-5".into()],
             ..Default::default()
         },
     ];
@@ -17790,7 +17790,7 @@ fn forced_target_selection_respects_per_account_permissions_and_actual_model_coo
         (
             2,
             ForcedCredentialTarget {
-                model: "claude-haiku-5.5".into(),
+                model: "claude-haiku-5-5".into(),
                 rank: 0,
                 require_explicit_support: true,
             },
@@ -17808,7 +17808,7 @@ fn forced_target_selection_respects_per_account_permissions_and_actual_model_coo
             .select_forced_target(&targets, &HashSet::new(), "/cc/v1/messages", None, true)
             .unwrap()
             .0,
-        "claude-haiku-5.5"
+        "claude-haiku-5-5"
     );
     targets.get_mut(&1).unwrap().require_explicit_support = false;
     targets.get_mut(&2).unwrap().rank = 0;
@@ -17818,7 +17818,7 @@ fn forced_target_selection_respects_per_account_permissions_and_actual_model_coo
             .select_forced_target(&targets, &HashSet::new(), "/cc/v1/messages", None, true)
             .unwrap()
             .0,
-        "claude-haiku-5.5"
+        "claude-haiku-5-5"
     );
     manager
         .entries
@@ -17828,9 +17828,9 @@ fn forced_target_selection_respects_per_account_permissions_and_actual_model_coo
         .unwrap()
         .model_cooldowns
         .insert(
-            "claude-haiku-5.5".into(),
+            "claude-haiku-5-5".into(),
             CredentialModelCooldown {
-                model: "claude-haiku-5.5".into(),
+                model: "claude-haiku-5-5".into(),
                 until: Instant::now() + StdDuration::from_secs(30),
                 reason: Some("model_limit".into()),
             },
@@ -17842,7 +17842,7 @@ fn forced_target_selection_respects_per_account_permissions_and_actual_model_coo
             .0,
         "qwen3-coder-next"
     );
-    let failed = HashSet::from(["qwen3-coder-next".into(), "claude-haiku-5.5".into()]);
+    let failed = HashSet::from(["qwen3-coder-next".into(), "claude-haiku-5-5".into()]);
     assert!(
         manager
             .select_forced_target(&targets, &failed, "/cc/v1/messages", None, false)

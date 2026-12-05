@@ -725,7 +725,7 @@ impl KiroCredentials {
         self.forced_target_model = self
             .forced_target_model
             .take()
-            .map(|value| value.trim().to_ascii_lowercase())
+            .map(|value| crate::model::model_identity::canonical_model_id(&value))
             .filter(|value| !value.is_empty());
         self.supported_models =
             normalize_supported_models(std::mem::take(&mut self.supported_models));

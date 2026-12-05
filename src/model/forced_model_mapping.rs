@@ -436,7 +436,7 @@ impl ForcedModelMappingConfig {
             })
             .collect();
         self.context_backoff = self.context_backoff.normalized();
-        self.image_routing.target = self.image_routing.target.trim().to_ascii_lowercase();
+        self.image_routing.target = crate::model::model_identity::canonical_model_id(&self.image_routing.target);
         if self.image_routing.target.is_empty() {
             self.image_routing.target = default_target();
         }
@@ -450,7 +450,7 @@ impl ForcedModelMappingConfig {
             .candidates
             .into_iter()
             .filter_map(|mut candidate| {
-                candidate.model = candidate.model.trim().to_ascii_lowercase();
+                candidate.model = crate::model::model_identity::canonical_model_id(&candidate.model);
                 (!candidate.model.is_empty() && seen_candidates.insert(candidate.model.clone()))
                     .then_some(candidate)
             })

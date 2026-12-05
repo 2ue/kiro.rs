@@ -917,7 +917,7 @@ fn forced_account_target_and_ordered_vision_candidates_use_real_dispatch_and_usa
                 let usage = usage_record_for_request(&recorder, &request_id);
                 assert_eq!(
                     usage.upstream_model.as_deref(),
-                    Some(expected),
+                    Some(crate::model::model_identity::canonical_model_id(expected).as_str()),
                     "{scenario}"
                 );
                 assert_eq!(usage.model, "claude-opus-4-5");
@@ -1046,7 +1046,7 @@ fn forced_image_routing_preserves_images_stream_and_actual_model_attribution() {
                 let usage = usage_record_for_request(&recorder, &request_id);
                 assert_eq!(
                     usage.upstream_model.as_deref(),
-                    Some(expected),
+                    Some(crate::model::model_identity::canonical_model_id(expected).as_str()),
                     "{scenario}"
                 );
                 assert_eq!(usage.model, "claude-opus-4-5");
@@ -6809,9 +6809,13 @@ async fn run_non_stream_first_output_timeout_retries_then_fails_fast() {
         let (app, usage_recorder) = first_output_router(&upstream.base_url, 1, 10, 2);
         let started = std::time::Instant::now();
         let (status, request_id, body) = call_handler_eventstream_fault(app, false).await;
-        assert_eq!(status.as_u16(), 529, "round={round} body={body}");
+        assert_eq!(
+            status,
+            StatusCode::GATEWAY_TIMEOUT,
+            "round={round} body={body}"
+        );
         assert!(
-            body.contains("overloaded_error"),
+            body.contains("upstream_first_output_timeout"),
             "round={round} body={body}"
         );
         assert!(
@@ -7908,7 +7912,7 @@ async fn run_non_stream_body_timeout_counts_silence_not_total_time() {
     .await
     .expect("silent answer response")
     .expect("silent answer");
-    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(response.status(), StatusCode::GATEWAY_TIMEOUT);
     assert!(
         started.elapsed() < Duration::from_millis(2_800),
         "a silent upstream is cut by the idle limit, not the 30 s header limit: {:?}",
@@ -7956,7 +7960,7 @@ async fn run_trickling_body_is_cut_at_the_max_duration() {
             assert_eq!(status, StatusCode::OK);
             assert!(body.contains("event: error"), "{body}");
         } else {
-            assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+            assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{body}");
         }
     }
 }
@@ -9641,6 +9645,7 @@ fn runtime_config_for_payload_guard(
         kiro_upstream_stream_retry_max_attempts: 2,
         kiro_upstream_usage_only_retry_max_attempts: 2,
         inference_upstream_max_attempts: 4,
+        inference_first_output_timeout_secs: 0,
         auxiliary_upstream_max_attempts: 2,
         kiro_upstream_stream_retry_on_idle_timeout: true,
         kiro_upstream_stream_retry_on_read_error: true,
@@ -21201,4 +21206,640 @@ fn thinking_policy_defaults_http_matrix() {
         "thinking-policy-defaults-http",
         run_thinking_policy_defaults_http_matrix,
     );
+}
+
+// Exercise the real authenticated entry, native refusal, response finalizer and
+// usage recorder together. All upstream traffic targets the local fixture.
+fn run_handling_fee_e2e_fixture<F, Fut>(name: &'static str, fixture: F)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = ()>,
+{
+    std::thread::Builder::new()
+        .name(name.into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_stack_size(8 * 1024 * 1024)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(fixture());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn handling_fee_e2e_config(config: &mut Config) {
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+    // Charging is independent of account quarantine and conversation holds.
+    config.request_screening.rules.clear();
+    let policy = &mut config.request_screening.session_protection;
+    policy.enabled = false;
+    policy.handling_fee = UpstreamHandlingFeeConfig {
+        enabled: true,
+        mode: UpstreamHandlingFeeMode::OutputTokens,
+        output_tokens: 1234,
+        ..Default::default()
+    };
+}
+
+fn handling_fee_e2e_public_output(body: &str, path: &str, stream: bool) -> i64 {
+    let value = if stream {
+        body.split("\n\n")
+            .flat_map(str::lines)
+            .filter_map(|line| line.strip_prefix("data:"))
+            .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
+            .filter_map(|value| {
+                let output = if path.ends_with("chat/completions") {
+                    value.pointer("/usage/completion_tokens")
+                } else if path.ends_with("responses") {
+                    value.pointer("/response/usage/output_tokens")
+                } else if value["type"] == "message_delta" {
+                    value.pointer("/usage/output_tokens")
+                } else {
+                    None
+                };
+                output.and_then(Value::as_i64)
+            })
+            .last()
+    } else {
+        let value: Value = serde_json::from_str(body).expect("billable JSON response");
+        let pointer = if path.ends_with("chat/completions") {
+            "/usage/completion_tokens"
+        } else {
+            "/usage/output_tokens"
+        };
+        value.pointer(pointer).and_then(Value::as_i64)
+    };
+    value.expect("billable output usage must reach the caller")
+}
+
+#[test]
+fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence() {
+    run_handling_fee_e2e_fixture("handling-fee-native-e2e", || async {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = Config::default();
+        config.postgres.url = Some(url);
+        config.postgres.max_connections = 4;
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        for stream in [false, true] {
+            for fault in [
+                HandlerEventStreamFault::ZeroOutputRefusal,
+                HandlerEventStreamFault::PartialOutputRefusal,
+                HandlerEventStreamFault::ModelAccessRestrictedThenPending,
+            ] {
+                let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                    &upstream.base_url,
+                    3,
+                    3,
+                    handling_fee_e2e_config,
+                    None,
+                    Some(store.clone()),
+                );
+                let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
+                assert_eq!(status, StatusCode::OK, "{fault:?} stream={stream}: {body}");
+                assert!(body.contains("refused"), "{body}");
+                assert!(!body.contains("event: error"), "{body}");
+                assert!(
+                    !body.contains("must-not-appear-after-policy-block"),
+                    "{body}"
+                );
+                for private in ["amountUnits", "addedOutputTokens", "upstreamTokenSurcharge"] {
+                    assert!(!body.contains(private), "private audit leaked: {body}");
+                }
+                assert_eq!(
+                    upstream.hits(),
+                    1,
+                    "matched errors must stop internal retry"
+                );
+                assert!(manager.export_credentials().iter().all(|c| !c.disabled));
+                let record = usage_record_for_request(&recorder, &request_id);
+                assert_eq!(record.billable_input_tokens, 0);
+                assert_eq!(record.cache_read_input_tokens, 0);
+                assert_eq!(record.cache_creation_input_tokens, 0);
+                let output = handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream);
+                assert_eq!(output, i64::from(record.output_tokens));
+                let audit = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
+                assert_eq!(audit["applied"], true);
+                assert_eq!(audit["addedOutputTokens"], 1234);
+                assert_eq!(audit["billableOutputTokens"].as_i64(), Some(output));
+                assert_eq!(audit["rawOutputTokens"].as_i64(), Some(output - 1234));
+                assert!(output >= 1234);
+                if matches!(
+                    fault,
+                    HandlerEventStreamFault::ZeroOutputRefusal
+                        | HandlerEventStreamFault::PartialOutputRefusal
+                ) {
+                    let raw = record
+                        .raw_usage
+                        .as_ref()
+                        .expect("observed upstream metadata survives the early refusal stop");
+                    assert_eq!(raw.output_tokens, 900);
+                    assert_eq!(raw.cache_creation_input_tokens, 500);
+                }
+                if matches!(fault, HandlerEventStreamFault::ZeroOutputRefusal) {
+                    assert_eq!(output, 1234);
+                }
+                if matches!(fault, HandlerEventStreamFault::PartialOutputRefusal)
+                    && body.contains("abcd")
+                {
+                    assert_eq!(
+                        output, 1235,
+                        "only actually delivered partial text is added"
+                    );
+                }
+                if stream {
+                    assert_eq!(body.matches("event: message_start").count(), 1, "{body}");
+                    assert_eq!(body.matches("event: message_stop").count(), 1, "{body}");
+                } else {
+                    let value: Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(value["type"], "message");
+                    assert!(value.get("error").is_none());
+                }
+                let incidents = crate::storage::screening::list(store.pool(), 50, None)
+                    .await
+                    .unwrap();
+                let incident = incidents
+                    .iter()
+                    .find(|row| row["requestId"] == request_id)
+                    .expect("upstream incident");
+                assert_eq!(incident["source"], "upstream_refusal");
+                assert_eq!(incident["sessionBlocked"], false);
+                let detail = crate::storage::screening::detail(
+                    store.pool(),
+                    incident["id"].as_str().unwrap(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                assert!(
+                    detail["rawBody"]
+                        .as_str()
+                        .unwrap()
+                        .contains("exercise the EventStream fixture")
+                );
+                if !matches!(
+                    fault,
+                    HandlerEventStreamFault::ModelAccessRestrictedThenPending
+                ) {
+                    assert_eq!(
+                        detail["data"]["upstreamRefusal"]["tokenUsage"]["outputTokens"], 900,
+                        "original upstream usage remains evidence"
+                    );
+                }
+                drop(manager);
+            }
+        }
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn handling_fee_e2e_openai_adapters_preserve_billable_usage_and_clear_refusal() {
+    run_handling_fee_e2e_fixture("handling-fee-openai-e2e", || async {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = Config::default();
+        config.postgres.url = Some(url);
+        config.postgres.max_connections = 4;
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        for path in ["/v1/chat/completions", "/v1/responses"] {
+            for stream in [false, true] {
+                let upstream = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::ZeroOutputRefusal,
+                )
+                .await;
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                    &upstream.base_url,
+                    3,
+                    3,
+                    handling_fee_e2e_config,
+                    None,
+                    Some(store.clone()),
+                );
+                let request = if path.ends_with("chat/completions") {
+                    chat_completions_request(stream)
+                } else {
+                    responses_request(stream)
+                };
+                let (status, headers, body) = call_chat_completions(app, path, request).await;
+                assert_eq!(status, StatusCode::OK, "{path} stream={stream}: {body}");
+                assert!(body.contains("refused"), "{path} stream={stream}: {body}");
+                assert!(!body.contains("addedOutputTokens"));
+                assert!(!body.contains("event: error"));
+                let request_id = headers["request-id"].to_str().unwrap();
+                let record = usage_record_for_request(&recorder, request_id);
+                assert_eq!(handling_fee_e2e_public_output(&body, path, stream), 1234);
+                assert_eq!(record.output_tokens, 1234);
+                assert_eq!(record.endpoint, path);
+                assert_eq!(upstream.hits(), 1);
+                assert!(manager.export_credentials().iter().all(|c| !c.disabled));
+                if stream && path.ends_with("responses") {
+                    assert_eq!(
+                        body.matches("event: response.completed").count(),
+                        1,
+                        "{body}"
+                    );
+                    assert!(!body.contains("event: response.failed"));
+                }
+                drop(manager);
+            }
+        }
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn handling_fee_e2e_off_or_zero_has_no_new_storage_requirement() {
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+    run_handler_fixture_on_large_stack_thread("handling-fee-off-zero-e2e", || async {
+        for stream in [false, true] {
+            for fee in [
+                UpstreamHandlingFeeConfig {
+                    enabled: false,
+                    output_tokens: 1234,
+                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                    ..Default::default()
+                },
+                UpstreamHandlingFeeConfig {
+                    enabled: true,
+                    amount_usd: "0".into(),
+                    ..Default::default()
+                },
+                UpstreamHandlingFeeConfig {
+                    enabled: true,
+                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                    output_tokens: 0,
+                    ..Default::default()
+                },
+            ] {
+                let upstream = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::NonStreamSmallBody,
+                )
+                .await;
+                let (app, recorder) = handler_eventstream_fault_router_with_config(
+                    &upstream.base_url,
+                    1,
+                    1,
+                    |config| {
+                        config.request_screening.session_protection.enabled = false;
+                        config.request_screening.session_protection.handling_fee = fee.clone();
+                    },
+                );
+                let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "fee={fee:?} stream={stream}: {body}"
+                );
+                assert_eq!(upstream.hits(), 1);
+                assert!(!body.contains("storage unavailable"));
+                let record = usage_record_for_request(&recorder, &request_id);
+                assert!(
+                    record
+                        .error_metadata
+                        .as_ref()
+                        .is_none_or(|metadata| metadata.get("upstreamTokenSurcharge").is_none())
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn handling_fee_e2e_local_screening_never_creates_a_surcharge() {
+    use crate::model::request_screening::{ScreeningAction, ScreeningRule, ScreeningScope};
+    run_handling_fee_e2e_fixture("handling-fee-local-e2e", || async {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = Config::default();
+        config.postgres.url = Some(url);
+        config.postgres.max_connections = 4;
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        for stream in [false, true] {
+            let upstream =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::ZeroOutputRefusal)
+                    .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                &upstream.base_url,
+                1,
+                1,
+                |config| {
+                    handling_fee_e2e_config(config);
+                    config.request_screening.rules.push(ScreeningRule {
+                        id: "handling-fee-local-only".into(),
+                        name: "收费回归本地拦截".into(),
+                        action: ScreeningAction::Block,
+                        scopes: vec![ScreeningScope::CurrentUser],
+                        keyword_groups: vec![vec!["exercise the EventStream fixture".into()]],
+                        ..Default::default()
+                    });
+                },
+                None,
+                Some(store.clone()),
+            );
+            let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+            assert!(body.contains("local_screening_rule_blocked"));
+            assert!(!body.contains("addedOutputTokens"));
+            assert_eq!(upstream.hits(), 0);
+            let record = usage_record_for_request(&recorder, &request_id);
+            assert_eq!(record.output_tokens, 0);
+            assert!(
+                record
+                    .error_metadata
+                    .as_ref()
+                    .is_none_or(|metadata| metadata.get("upstreamTokenSurcharge").is_none())
+            );
+            assert!(manager.export_credentials().iter().all(|c| !c.disabled));
+            drop(manager);
+        }
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn shared_first_output_deadline_bounds_local_silent_body_and_preserves_no_usage() {
+    run_handler_fixture_on_large_stack_thread("shared-first-output-body", || async {
+        for (stream, hold, total) in [(false, 10, 1), (true, 10, 1), (true, 1, 2)] {
+            let upstream = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::NoContentHeartbeats,
+            )
+            .await;
+            let (app, recorder) =
+                handler_eventstream_fault_router_with_config(&upstream.base_url, 3, 3, |config| {
+                    config.stream_first_output_timeout_secs = 0;
+                    config.inference_first_output_timeout_secs = total;
+                    config.stream_pre_output_hold_secs = hold;
+                    config.stream_keepalive_interval_secs = 1;
+                    config.kiro_upstream_stream_idle_timeout_secs = 30;
+                });
+            let started = std::time::Instant::now();
+            let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
+            assert_eq!(
+                status,
+                if stream && hold < total {
+                    StatusCode::OK
+                } else {
+                    StatusCode::GATEWAY_TIMEOUT
+                },
+                "stream={stream} hold={hold}: {body}"
+            );
+            assert!(body.contains("upstream_first_output_timeout"), "{body}");
+            assert!(body.contains(r#""status":504"#), "{body}");
+            assert!(body.contains(r#""source":"local""#), "{body}");
+            assert!(
+                !body.contains("recovered-ok"),
+                "an expired request must never rotate into a fresh send"
+            );
+            assert_eq!(upstream.hits(), 1);
+            assert!(started.elapsed() < Duration::from_secs(total + 2));
+            let record = usage_record_for_request(&recorder, &request_id);
+            assert_eq!(record.status, UsageRecordStatus::UpstreamTimeout);
+            assert_eq!(record.output_tokens, 0);
+            assert_eq!(record.estimated_cost_usd, 0.0);
+        }
+    });
+}
+
+#[test]
+fn shared_first_output_deadline_includes_local_response_header_wait() {
+    run_handler_fixture_on_large_stack_thread("shared-first-output-headers", || async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let mock = tokio::spawn(async move {
+            let router = axum::Router::new()
+                .fallback(|| async { std::future::pending::<axum::response::Response>().await });
+            axum::serve(listener, router).await.unwrap();
+        });
+        for stream in [false, true] {
+            let (app, recorder) =
+                handler_eventstream_fault_router_with_config(&url, 2, 2, |config| {
+                    config.inference_first_output_timeout_secs = 1;
+                    config.stream_first_output_timeout_secs = 0;
+                    config.kiro_upstream_response_timeout_secs = 30;
+                });
+            let started = std::time::Instant::now();
+            let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
+            assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{body}");
+            assert!(body.contains("upstream_first_output_timeout"), "{body}");
+            assert!(started.elapsed() < Duration::from_secs(3));
+            let record = usage_record_for_request(&recorder, &request_id);
+            assert_ne!(record.status, UsageRecordStatus::Success);
+            assert_eq!(record.output_tokens, 0);
+        }
+        mock.abort();
+    });
+}
+
+#[test]
+fn handling_fee_e2e_usd_uses_manual_output_price_ceil_and_matches_settlement() {
+    use crate::anthropic::pricing::ModelPricing;
+    use crate::model::request_screening::UpstreamHandlingFeeMode;
+    run_handling_fee_e2e_fixture("handling-fee-usd-e2e", || async {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut storage_config = Config::default();
+        storage_config.postgres.url = Some(url);
+        storage_config.postgres.max_connections = 4;
+        let store = Arc::new(PostgresStore::connect_test(&storage_config).await.unwrap());
+        for stream in [false, true] {
+            let upstream =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::ZeroOutputRefusal)
+                    .await;
+            let configure = |config: &mut Config| {
+                handling_fee_e2e_config(config);
+                let fee = &mut config.request_screening.session_protection.handling_fee;
+                fee.mode = UpstreamHandlingFeeMode::Usd;
+                fee.amount_usd = "0.05000001".into();
+                fee.output_tokens = 0;
+            };
+            let (unused_router, recorder, manager) = handler_eventstream_fault_router_with_store(
+                &upstream.base_url,
+                3,
+                3,
+                configure,
+                None,
+                Some(store.clone()),
+            );
+            drop(unused_router);
+            let pricing = Arc::new(PricingCatalog::new());
+            // Deliberately use a non-boundary amount: 0.05000001 / 0.000025
+            // is 2000.0004, so settlement must expose exactly 2001 output tokens.
+            let price = ModelPricing {
+                input_cost_per_token: 0.000001,
+                output_cost_per_token: 0.000025,
+                cache_creation_input_token_cost: 0.00000125,
+                cache_read_input_token_cost: 0.0000001,
+                ..Default::default()
+            };
+            for model in ["claude-sonnet-4-20250514", "claude-sonnet-4"] {
+                pricing.upsert_manual_price(model, price).unwrap();
+            }
+            let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+            endpoints.insert("ide".into(), Arc::new(IdeEndpoint));
+            let provider = Arc::new(KiroProvider::with_proxy(
+                manager.clone(),
+                None,
+                endpoints,
+                "ide".into(),
+            ));
+            let mut config = Config::default();
+            configure(&mut config);
+            let app = create_router_with_provider(
+                AnthropicRouterDependencies {
+                    request_api_keys: Arc::new(RequestApiKeyStore::new(["b07-handler-key"])),
+                    request_admission: Arc::new(RequestAdmissionController::new(
+                        RequestAdmissionConfig::disabled(),
+                    )),
+                    kiro_provider: Some(provider),
+                    usage_recorder: recorder.clone(),
+                    prompt_cache: Arc::new(PromptCacheTracker::default()),
+                    prompt_cache_creation_controller: Arc::new(
+                        PromptCacheCreationController::default(),
+                    ),
+                    pricing_catalog: pricing,
+                    model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
+                    external_pool_manager: None,
+                },
+                AnthropicRouterConfig::from_runtime_config(&config),
+            );
+            let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
+            assert_eq!(status, StatusCode::OK, "stream={stream}: {body}");
+            assert!(body.contains("refused"));
+            assert_eq!(
+                handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
+                2001
+            );
+            let record = usage_record_for_request(&recorder, &request_id);
+            assert_eq!(record.output_tokens, 2001);
+            let audit = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
+            assert_eq!(audit["mode"], "usd");
+            assert_eq!(audit["configuredAmountUnits"], 5_000_001);
+            assert_eq!(audit["rawOutputTokens"], 0);
+            assert_eq!(audit["addedOutputTokens"], 2001);
+            assert_eq!(audit["billableOutputTokens"], 2001);
+            assert_eq!(audit["outputCostPerToken"], json!(0.000025));
+            assert_eq!(upstream.hits(), 1);
+            assert!(
+                manager
+                    .export_credentials()
+                    .iter()
+                    .all(|credential| !credential.disabled)
+            );
+            drop(manager);
+        }
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn non_retryable_upstream_refusal_router_default_and_opt_in_preserve_fee_independence() {
+    run_handling_fee_e2e_fixture("non-retryable-upstream-router", || async {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let mut config = Config::default();
+        config.postgres.url = Some(url);
+        config.postgres.max_connections = 4;
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        for stream in [false, true] {
+            for enabled in [false, true] {
+                for charge in [false, true] {
+                    let upstream = HandlerEventStreamFaultUpstream::start(
+                        HandlerEventStreamFault::SelectedModelRefusalThenPending,
+                    )
+                    .await;
+                    let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                        &upstream.base_url,
+                        3,
+                        3,
+                        |config| {
+                            config.request_screening.rules.clear();
+                            let policy = &mut config.request_screening.session_protection;
+                            policy.enabled = true;
+                            policy.block_content_filtered_session = true;
+                            policy.block_cyber_session = true;
+                            policy.disable_selected_model_account = false;
+                            policy.disable_model_access_restricted_account = false;
+                            policy.non_retryable_upstream_refusal = enabled;
+                            if charge {
+                                policy.handling_fee = crate::model::request_screening::UpstreamHandlingFeeConfig {
+                                    enabled: true,
+                                    mode: crate::model::request_screening::UpstreamHandlingFeeMode::OutputTokens,
+                                    output_tokens: 1234,
+                                    ..Default::default()
+                                };
+                            }
+                        },
+                        None,
+                        Some(store.clone()),
+                    );
+                    let (status, request_id, body) =
+                        call_handler_eventstream_fault(app, stream).await;
+                    let expected = if charge {
+                        StatusCode::OK
+                    } else if enabled {
+                        StatusCode::BAD_REQUEST
+                    } else {
+                        StatusCode::FORBIDDEN
+                    };
+                    assert_eq!(
+                        status, expected,
+                        "stream={stream} enabled={enabled} charge={charge}: {body}"
+                    );
+                    assert_eq!(
+                        upstream.hits(),
+                        1,
+                        "Kiro never replays an explicitly stopped request"
+                    );
+                    assert!(
+                        manager
+                            .export_credentials()
+                            .iter()
+                            .all(|credential| !credential.disabled),
+                        "this option does not quarantine accounts"
+                    );
+                    assert!(!body.contains("must-not-appear-after-policy-block"));
+                    let record = usage_record_for_request(&recorder, &request_id);
+                    if charge {
+                        assert!(body.contains("refused"));
+                        assert_eq!(
+                            handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
+                            1234
+                        );
+                        assert_eq!(record.output_tokens, 1234);
+                        assert!(!body.contains("event: error"));
+                    } else {
+                        let value: Value = serde_json::from_str(&body).unwrap();
+                        assert_eq!(value["error"]["type"], "permission_error");
+                        assert_eq!(value["error"]["code"], "upstream_cyber");
+                        assert_eq!(value["error"]["source"], "upstream");
+                        assert_eq!(value["error"]["status"].as_u64(), enabled.then_some(400));
+                        assert_eq!(
+                            value["error"]["tags"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .any(|tag| tag == "policy:non_retryable_request"),
+                            enabled
+                        );
+                        assert!(value.get("usage").is_none());
+                        assert_eq!(record.output_tokens, 0);
+                    }
+                    drop(manager);
+                }
+            }
+        }
+        store.drop_test_schema().await.unwrap();
+    });
 }

@@ -54,6 +54,18 @@ pub(super) fn should_retry_same_pool(
     if !err.retryable {
         return false;
     }
+    if matches!(
+        err.protocol_error,
+        Some(
+            "stream_pre_output_first_output_timeout"
+                | "stream_pre_output_idle_timeout"
+                | "response_timeout"
+        )
+    ) {
+        // These are typed network/deadline failures, not new HTTP responses to
+        // replay on the same pool merely because their public status is 504.
+        return false;
+    }
     // These errors should leave the current candidate for this request instead
     // of repeatedly sending to the same pool. They are still treated as
     // recoverable health signals by the pool scheduler.
@@ -83,6 +95,16 @@ pub(super) fn should_retry_cross_pool(
 ) -> bool {
     if !err.retryable {
         return false;
+    }
+    if matches!(
+        err.protocol_error,
+        Some(
+            "stream_pre_output_first_output_timeout"
+                | "stream_pre_output_idle_timeout"
+                | "response_timeout"
+        )
+    ) {
+        return config.external_pool_retry_on_network_error;
     }
     // Mapping misses and model-unavailable responses are local to the selected
     // pool/model route. Replaying the same pool cannot fix them, but a

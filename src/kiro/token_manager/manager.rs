@@ -15172,7 +15172,7 @@ impl MultiTokenManager {
         target: Option<String>,
     ) -> anyhow::Result<()> {
         let target = target
-            .map(|value| value.trim().to_ascii_lowercase())
+            .map(|value| crate::model::model_identity::canonical_model_id(&value))
             .filter(|value| !value.is_empty());
         if let Some(model) = &target
             && (model.len() > 200

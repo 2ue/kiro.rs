@@ -1,3 +1,4 @@
+import { canonicalModelId } from './model-identity'
 import screeningTemplates from './request-screening-templates.json' with { type: 'json' }
 import type {
   EmptyResponsePolicy,
@@ -748,10 +749,10 @@ export function normalizeForcedModelMapping(input?: Partial<ForcedModelMappingCo
     modelOverrides,
     imageRouting: {
       enabled: input?.imageRouting?.enabled === true,
-      target: String(input?.imageRouting?.target ?? '').trim().toLowerCase() || base.imageRouting.target,
+      target: canonicalModelId(String(input?.imageRouting?.target ?? '')) || base.imageRouting.target,
       onlyWhenUnsupported: input?.imageRouting?.onlyWhenUnsupported !== false,
-      candidates: (input?.imageRouting?.candidates ?? []).map((candidate) => ({ model: String(candidate.model ?? '').trim().toLowerCase(), requireExplicitSupport: candidate.requireExplicitSupport === true })).filter((candidate, index, list) => candidate.model && list.findIndex((other) => other.model === candidate.model) === index).slice(0, 16),
-      textOnlyModels: uniqueLowercase(input?.imageRouting?.textOnlyModels ?? []),
+      candidates: (input?.imageRouting?.candidates ?? []).map((candidate) => ({ model: canonicalModelId(String(candidate.model ?? '')), requireExplicitSupport: candidate.requireExplicitSupport === true })).filter((candidate, index, list) => candidate.model && list.findIndex((other) => other.model === candidate.model) === index).slice(0, 16),
+      textOnlyModels: uniqueLowercase((input?.imageRouting?.textOnlyModels ?? []).map(canonicalModelId)),
     },
     contextBackoff,
     interleavedTextAsThinking: input?.interleavedTextAsThinking ?? base.interleavedTextAsThinking,
@@ -875,6 +876,7 @@ export const emptyRuntimeConfig: RuntimeConfig = {
   kiroUpstreamStreamRetryMaxAttempts: 6,
   kiroUpstreamUsageOnlyRetryMaxAttempts: 2,
   inferenceUpstreamMaxAttempts: 4,
+  inferenceFirstOutputTimeoutSecs: 0,
   auxiliaryUpstreamMaxAttempts: 2,
   auxiliaryUpstreamMaxConcurrentRequests: 16,
   tokenRefreshMaxRpm: 60,

@@ -157,6 +157,14 @@ impl ExternalEarlyCommitDownstream {
         let _ = self.send(Bytes::from(event)).await;
     }
 
+    pub(super) async fn send_timeout_error(&self, kind: UpstreamTimeoutKind, request_id: &str) {
+        let _ = self
+            .send(Bytes::from(
+                kind.sse_event(Some(request_id)).to_sse_string(),
+            ))
+            .await;
+    }
+
     pub(super) fn upstream_start_usage(&self) -> Option<serde_json::Value> {
         self.upstream_start_usage.lock().clone()
     }
@@ -349,6 +357,7 @@ pub(super) async fn pre_read_early_commit<S>(
     stream_error_mask: &ExternalStreamErrorMask,
     transcript_state: &Arc<SyncMutex<ExternalAnthropicTranscriptState>>,
     stream_idle_timeout: Option<Duration>,
+    first_output_clock: &ExternalFirstOutputClock,
     outbound_model: &Option<String>,
     upstream_chunk_index: Option<&AtomicU64>,
 ) -> Result<EarlyCommitPreRead, ExternalForwardError>
@@ -420,6 +429,7 @@ where
                 ));
             }
             if commits_downstream {
+                first_output_clock.observe_output(prefix);
                 downstream.mark_response_committed();
                 return Ok(EarlyCommitPreRead::Committed(last_chunk_at));
             }
@@ -435,6 +445,16 @@ where
         }
 
         tokio::select! {
+            biased;
+            _ = first_output_clock.wait() => {
+                return Err(external_output_timeout_error(
+                    UpstreamTimeoutKind::FirstOutput,
+                    "external early-commit model produced no semantic output before the first-output deadline",
+                    config,
+                    outbound_model.clone(),
+                    external_shared_first_output_expired(&route.inference_attempt_budget),
+                ));
+            }
             chunk = body_stream.next() => {
                 if let Some(chunk) = early_commit_upstream_chunk(chunk, route, pool, config, outbound_model)? {
                     record_external_upstream_chunk(Some(&route.request_id), pool.id, upstream_chunk_index, &chunk);
@@ -519,12 +539,14 @@ fn early_commit_idle_error(
         idle_timeout_secs = seconds,
         "external pool early-commit stream idled before semantic output; failing over"
     );
-    external_pre_output_stream_network_error(
+    external_output_timeout_error(
+        UpstreamTimeoutKind::Idle,
         format!(
             "model endpoint stream idle timeout before semantic output after {seconds} seconds"
         ),
         config,
         outbound_model.clone(),
+        external_shared_first_output_expired(&route.inference_attempt_budget),
     )
 }
 

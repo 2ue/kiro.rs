@@ -97,6 +97,7 @@ use super::types::OutputConfig;
 use super::types::{
     CountTokensRequest, CountTokensResponse, MessagesRequest, ModelsQuery, ModelsResponse, Thinking,
 };
+use super::upstream_timeout::{UpstreamTimeoutKind, within_first_output_deadline};
 use super::usage::{
     ExternalPoolAttempt, ExternalPoolUsageSnapshot, RequestRejectionUsageContext,
     StreamTerminalReason, UsageLatencyTrace, UsagePublicError, UsageRecord, UsageRecordStatus,
@@ -1115,6 +1116,7 @@ struct RequestRuntimeConfig {
     kiro_upstream_usage_only_retry_max_attempts: u32,
     empty_response_policy: EmptyResponsePolicy,
     inference_upstream_max_attempts: u32,
+    inference_first_output_timeout_secs: u64,
     auxiliary_upstream_max_attempts: u32,
     kiro_upstream_stream_retry_on_idle_timeout: bool,
     kiro_upstream_stream_retry_on_read_error: bool,
@@ -1216,6 +1218,7 @@ impl RequestRuntimeConfig {
             kiro_upstream_usage_only_retry_max_attempts:
                 crate::model::config::DEFAULT_KIRO_UPSTREAM_USAGE_ONLY_RETRY_MAX_ATTEMPTS,
             inference_upstream_max_attempts: DEFAULT_INFERENCE_UPSTREAM_MAX_ATTEMPTS,
+            inference_first_output_timeout_secs: 0,
             auxiliary_upstream_max_attempts: DEFAULT_AUXILIARY_UPSTREAM_MAX_ATTEMPTS,
             kiro_upstream_stream_retry_on_idle_timeout: true,
             kiro_upstream_stream_retry_on_read_error: true,
@@ -1330,6 +1333,9 @@ impl RequestRuntimeConfig {
                 .kiro_upstream_usage_only_retry_max_attempts
                 .clamp(1, 100),
             inference_upstream_max_attempts: config.inference_upstream_max_attempts.clamp(1, 10),
+            inference_first_output_timeout_secs: config
+                .inference_first_output_timeout_secs
+                .min(crate::model::config::STREAM_FIRST_OUTPUT_TIMEOUT_MAX_SECS),
             auxiliary_upstream_max_attempts: config.auxiliary_upstream_max_attempts.clamp(1, 10),
             kiro_upstream_stream_retry_on_idle_timeout: config
                 .kiro_upstream_stream_retry_on_idle_timeout,
@@ -3624,6 +3630,9 @@ impl RequestUsageContext {
         metadata: &crate::kiro::model::events::MetadataEvent,
     ) {
         let budget = &self.latency.inference_attempt_budget;
+        let chargeable = budget
+            .handling_fee()
+            .is_some_and(|fee| fee.observe_trusted(metadata));
         let risk = super::risk_error::RiskError::from_metadata(metadata);
         let Some(protection) = budget.protection() else {
             self.merge_error_metadata(Some(json!({"riskError":risk})));
@@ -3646,9 +3655,11 @@ impl RequestUsageContext {
                     && protection.config.disable_model_access_restricted_account,
             )
             .is_some();
-        let risk = risk.with_policy_stop(session_block || account_disable);
+        let risk = risk
+            .with_policy_stop(session_block || account_disable || chargeable)
+            .with_non_retryable_request(protection.config.non_retryable_upstream_refusal);
         self.merge_error_metadata(Some(json!({"riskError":risk})));
-        if session_block || account_disable {
+        if session_block || account_disable || chargeable {
             budget.set_risk_error(risk);
             // This stops every local/external retry sharing the request budget,
             // even when the client supplied no stable conversation identity.
@@ -4066,6 +4077,8 @@ impl RequestUsageContext {
             }
             return;
         };
+
+        self.latency.inference_attempt_budget.mark_semantic_output();
 
         if self
             .first_token_latency_ms
@@ -5623,6 +5636,32 @@ impl CredentialUsageContext {
             cache_creation_5m_input_tokens: 0,
             cache_creation_1h_input_tokens: 0,
         });
+        // A terminal refusal is intercepted before StreamContext processes
+        // that metadata event. Keep its authoritative raw usage separately
+        // from the actual delivered/billable usage below. Only use this fallback
+        // when policy stopped this request, never from an earlier retried turn.
+        let refusal_metadata = self
+            .request
+            .latency
+            .inference_attempt_budget
+            .policy_stopped()
+            .then(|| {
+                self.request
+                    .error_metadata
+                    .lock()
+                    .as_ref()
+                    .and_then(|value| value.pointer("/upstreamRefusal/tokenUsage"))
+                    .cloned()
+                    .and_then(|value| {
+                        serde_json::from_value::<crate::kiro::model::events::MetadataTokenUsage>(
+                            value,
+                        )
+                        .ok()
+                    })
+                    .filter(super::cache::metadata_usage_has_signal)
+            })
+            .flatten();
+        let metadata_usage = refusal_metadata.as_ref().or(metadata_usage);
         let context_estimated = metadata_usage
             .is_none_or(|usage| !super::cache::metadata_usage_has_signal(usage))
             && context_input_tokens.is_some_and(|tokens| tokens > 0);
@@ -5830,11 +5869,30 @@ impl CredentialUsageContext {
             cache_creation_5m_input_tokens: 0,
             cache_creation_1h_input_tokens: 0,
         };
+        // Early policy stops can happen while reading a non-streaming body.
+        // Preserve token counts already supplied by that refusal metadata;
+        // billable delivery and any surcharge remain a separate calculation.
+        let observed_metadata = self
+            .request
+            .error_metadata
+            .lock()
+            .as_ref()
+            .and_then(|value| value.pointer("/upstreamRefusal/tokenUsage"))
+            .cloned()
+            .and_then(|value| {
+                serde_json::from_value::<crate::kiro::model::events::MetadataTokenUsage>(value).ok()
+            });
+        let raw_usage = observed_metadata
+            .as_ref()
+            .map(|metadata| {
+                raw_usage_from_metadata_or_estimate(Some(metadata), self.request.input_tokens, 0)
+            })
+            .unwrap_or(usage);
         self.record(
             status,
             usage,
             UsageSource::None,
-            Some(usage),
+            Some(raw_usage),
             Some(error_type),
             Some(error_message),
             Some(error_detail),
@@ -6002,13 +6060,31 @@ impl CredentialUsageContext {
                     .to_string()
             })
         });
-        let standard_usage = billing_override.unwrap_or_else(|| {
+        let mut standard_usage = billing_override.unwrap_or_else(|| {
             if status != UsageRecordStatus::Success && delivery.has_answer() {
                 delivery.partial_usage()
             } else {
                 standard_usage_for_status(status, usage)
             }
         });
+        if let Some(fee) = self.request.latency.inference_attempt_budget.handling_fee() {
+            match fee.charge(
+                &self.request.pricing_catalog,
+                &self.request.model,
+                standard_usage.output_tokens,
+            ) {
+                Ok(Some(charge)) => {
+                    standard_usage.output_tokens = charge.billable_output_tokens;
+                    self.request.merge_error_metadata(Some(
+                        json!({"upstreamTokenSurcharge":charge.audit_json()}),
+                    ));
+                }
+                Err(error) => self.request.merge_error_metadata(Some(
+                    json!({"upstreamTokenSurcharge":{"applied":false,"reason":error.to_string()}}),
+                )),
+                Ok(None) => {}
+            }
+        }
         let pricing_model = self.request.pricing_model();
         let pricing = self
             .request
@@ -6174,6 +6250,9 @@ fn standard_usage_for_status(
 }
 
 fn provider_error_metadata(err: &Error) -> Option<serde_json::Value> {
+    if let Some(kind) = err.downcast_ref::<UpstreamTimeoutKind>() {
+        return Some(json!({"timeout":{"code":kind.code(),"source":"local","status":504}}));
+    }
     let selection_failure = KiroProvider::selection_failure_from_error(err);
     let call_failure_kind = KiroProvider::call_failure_kind_from_error(err);
     let upstream_body_metadata = KiroProvider::error_metadata_from_error(err);
@@ -7476,6 +7555,9 @@ fn map_provider_error_inner(
     provider: Option<&crate::kiro::provider::KiroProvider>,
     prompt_context: Option<ProviderErrorContext<'_>>,
 ) -> Response {
+    if let Some(kind) = err.downcast_ref::<UpstreamTimeoutKind>() {
+        return kind.response(request_id.or(error_id).unwrap_or("req_upstream_timeout"));
+    }
     if let Some(failure_kind) = KiroProvider::call_failure_kind_from_error(&err) {
         let status = match failure_kind {
             KiroCallFailureKind::RequestScreeningBlocked => StatusCode::FORBIDDEN,
@@ -10046,6 +10128,33 @@ async fn call_api_stream_maybe_fail_fast(
     dispatch_model_filter: Option<&str>,
     inference_attempt_budget: Arc<InferenceAttemptBudget>,
 ) -> anyhow::Result<crate::kiro::provider::KiroStreamResponse> {
+    within_first_output_deadline(
+        inference_attempt_budget.as_ref(),
+        Box::pin(call_api_stream_maybe_fail_fast_within_attempt(
+            provider,
+            request_body,
+            kiro_request,
+            request_id,
+            external_fallback,
+            capacity_weight_units,
+            dispatch_model_filter,
+            inference_attempt_budget.clone(),
+        )),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn call_api_stream_maybe_fail_fast_within_attempt(
+    provider: &Arc<KiroProvider>,
+    request_body: &str,
+    kiro_request: Option<&KiroRequest>,
+    request_id: Option<&str>,
+    external_fallback: Option<&ExternalFallbackContext>,
+    capacity_weight_units: u32,
+    dispatch_model_filter: Option<&str>,
+    inference_attempt_budget: Arc<InferenceAttemptBudget>,
+) -> anyhow::Result<crate::kiro::provider::KiroStreamResponse> {
     let (acquire_mode, preserve_external_attempt) = if let Some(external) = external_fallback {
         external.local_attempt_policy().await
     } else {
@@ -10087,6 +10196,33 @@ async fn call_api_stream_maybe_fail_fast(
 }
 
 async fn call_api_maybe_fail_fast(
+    provider: &Arc<KiroProvider>,
+    request_body: &str,
+    kiro_request: Option<&KiroRequest>,
+    request_id: Option<&str>,
+    external_fallback: Option<&ExternalFallbackContext>,
+    capacity_weight_units: u32,
+    dispatch_model_filter: Option<&str>,
+    inference_attempt_budget: Arc<InferenceAttemptBudget>,
+) -> anyhow::Result<crate::kiro::provider::KiroApiResponse> {
+    within_first_output_deadline(
+        inference_attempt_budget.as_ref(),
+        Box::pin(call_api_maybe_fail_fast_within_attempt(
+            provider,
+            request_body,
+            kiro_request,
+            request_id,
+            external_fallback,
+            capacity_weight_units,
+            dispatch_model_filter,
+            inference_attempt_budget.clone(),
+        )),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn call_api_maybe_fail_fast_within_attempt(
     provider: &Arc<KiroProvider>,
     request_body: &str,
     kiro_request: Option<&KiroRequest>,
@@ -10486,6 +10622,33 @@ async fn call_stream_local_rescue_after_external_error(
     capacity_weight_units: u32,
     dispatch_model_filter: Option<&str>,
 ) -> anyhow::Result<crate::kiro::provider::KiroStreamResponse> {
+    within_first_output_deadline(
+        external.inference_attempt_budget.as_ref(),
+        Box::pin(
+            call_stream_local_rescue_after_external_error_within_attempt(
+                provider,
+                request_body,
+                kiro_request,
+                request_id,
+                external,
+                capacity_weight_units,
+                dispatch_model_filter,
+            ),
+        ),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn call_stream_local_rescue_after_external_error_within_attempt(
+    provider: &Arc<KiroProvider>,
+    request_body: &str,
+    kiro_request: Option<&KiroRequest>,
+    request_id: &str,
+    external: &ExternalFallbackContext,
+    capacity_weight_units: u32,
+    dispatch_model_filter: Option<&str>,
+) -> anyhow::Result<crate::kiro::provider::KiroStreamResponse> {
     let acquire_mode = clamp_acquire_mode_to_dispatch_deadline(
         AcquireMode::WaitForCapacityMax(Duration::from_secs(
             external.config.external_pool_local_rescue_max_wait_secs,
@@ -10531,6 +10694,33 @@ async fn call_stream_local_rescue_after_external_error(
 /// through `call_api_stream_maybe_fail_fast`, `call_api_maybe_fail_fast`, or
 /// `ExternalFallbackContext::*fallback*`; those paths can choose the external pool again.
 async fn call_non_stream_local_rescue_after_external_error(
+    provider: &Arc<KiroProvider>,
+    request_body: &str,
+    kiro_request: Option<&KiroRequest>,
+    request_id: &str,
+    external: &ExternalFallbackContext,
+    capacity_weight_units: u32,
+    dispatch_model_filter: Option<&str>,
+) -> anyhow::Result<crate::kiro::provider::KiroApiResponse> {
+    within_first_output_deadline(
+        external.inference_attempt_budget.as_ref(),
+        Box::pin(
+            call_non_stream_local_rescue_after_external_error_within_attempt(
+                provider,
+                request_body,
+                kiro_request,
+                request_id,
+                external,
+                capacity_weight_units,
+                dispatch_model_filter,
+            ),
+        ),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn call_non_stream_local_rescue_after_external_error_within_attempt(
     provider: &Arc<KiroProvider>,
     request_body: &str,
     kiro_request: Option<&KiroRequest>,
@@ -10758,6 +10948,7 @@ struct PrecommitStreamFailure {
     error_type: String,
     detail: String,
     empty_turn: bool,
+    timeout_kind: Option<UpstreamTimeoutKind>,
 }
 
 impl SseStreamState {
@@ -10777,6 +10968,16 @@ impl SseStreamState {
             .and_then(|value| value.to_str().ok())
             .map(str::to_string);
         let empty_response_config = retry_plan.as_ref().map(|plan| plan.config.clone());
+        let first_output_deadline = earliest_deadline(
+            StreamKeepalivePolicy::deadline_after(keepalive.first_output_timeout_secs),
+            usage_guard
+                .context()
+                .request
+                .latency
+                .inference_attempt_budget
+                .first_output_deadline()
+                .map(Instant::from_std),
+        );
         Self {
             body_stream: response.bytes_stream().boxed(),
             ctx,
@@ -10794,9 +10995,7 @@ impl SseStreamState {
                 keepalive.pre_output_hold_secs,
             ),
             first_output_timeout_secs: keepalive.first_output_timeout_secs,
-            first_output_deadline: StreamKeepalivePolicy::deadline_after(
-                keepalive.first_output_timeout_secs,
-            ),
+            first_output_deadline,
             max_duration_deadline: StreamKeepalivePolicy::deadline_after(
                 keepalive.max_duration_secs,
             ),
@@ -10842,10 +11041,18 @@ impl SseStreamState {
         // A retried attempt keeps the configured keepalive cadence.
         self.ping_interval = interval(Duration::from_secs(self.keepalive_interval_secs));
         self.idle_deadline = Instant::now() + Duration::from_secs(self.stream_idle_timeout_secs);
-        // The hold window keeps counting from the first attempt; the first-output limit is
-        // per upstream attempt.
-        self.first_output_deadline =
-            StreamKeepalivePolicy::deadline_after(self.first_output_timeout_secs);
+        // Per-attempt limits may restart, but retries never extend the shared
+        // first-output clock that also covers dispatch and response headers.
+        self.first_output_deadline = earliest_deadline(
+            StreamKeepalivePolicy::deadline_after(self.first_output_timeout_secs),
+            self.usage_guard
+                .context()
+                .request
+                .latency
+                .inference_attempt_budget
+                .first_output_deadline()
+                .map(Instant::from_std),
+        );
         self.initial_events = initial_events;
         self.downstream_committed = false;
         self.attempt_number = self.attempt_number.saturating_add(1);
@@ -11661,6 +11868,7 @@ async fn respond_after_first_stream_bytes(
                 error_type: "api_error".to_string(),
                 detail: String::new(),
                 empty_turn: false,
+                timeout_kind: None,
             });
         return precommit_stream_error_response(&config, &request_id, &failure);
     };
@@ -11685,6 +11893,9 @@ fn precommit_stream_error_response(
     request_id: &str,
     failure: &PrecommitStreamFailure,
 ) -> Response {
+    if let Some(kind) = failure.timeout_kind {
+        return kind.response(request_id);
+    }
     if let Some(risk) = super::risk_error::RiskError::from_detail(&failure.detail) {
         return risk.response(StatusCode::FORBIDDEN, request_id);
     }
@@ -11749,6 +11960,7 @@ fn normalize_stream_keepalive_interval_secs(secs: u64) -> u64 {
 
 enum NonStreamBodyError {
     FirstOutputTimeout { timeout_secs: u64 },
+    TimedOut(UpstreamTimeoutKind),
     Http(crate::http_client::HttpSendError),
     PolicyBlocked,
 }
@@ -11763,6 +11975,7 @@ impl std::fmt::Display for NonStreamBodyError {
                 )
             }
             Self::Http(error) => error.fmt(f),
+            Self::TimedOut(kind) => kind.fmt(f),
             Self::PolicyBlocked => f.write_str("upstream_refusal_policy_blocked"),
         }
     }
@@ -11798,12 +12011,7 @@ impl NonStreamProtection<'_> {
                     && protection.config.disable_model_access_restricted_account,
             )
             .is_some();
-        let fee_only = protection.config.handling_fee.enabled
-            && protection
-                .config
-                .handling_fee
-                .amount_units()
-                .is_ok_and(|amount| amount > 0)
+        let fee_only = protection.config.handling_fee.configured_positive()
             && !metadata
                 .matching_error_markers(&protection.config.upstream_error_markers)
                 .is_empty();
@@ -11827,9 +12035,17 @@ impl NonStreamProtection<'_> {
                 )
                 .await;
         } else {
-            if session_block || account_disable {
+            let chargeable = self
+                .budget
+                .handling_fee()
+                .is_some_and(|fee| fee.observe_trusted(metadata));
+            if session_block || account_disable || chargeable {
                 self.budget.set_risk_error(
-                    super::risk_error::RiskError::from_metadata(metadata).with_policy_stop(true),
+                    super::risk_error::RiskError::from_metadata(metadata)
+                        .with_policy_stop(true)
+                        .with_non_retryable_request(
+                            protection.config.non_retryable_upstream_refusal,
+                        ),
                 );
                 self.budget.stop_for_policy();
             }
@@ -11849,17 +12065,21 @@ impl NonStreamProtection<'_> {
     }
 }
 
-/// EventStream event types that carry model output.
-const NON_STREAM_CONTENT_EVENT_MARKERS: [&[u8]; 3] = [
-    b"assistantResponseEvent",
-    b"toolUseEvent",
-    b"reasoningContentEvent",
-];
-
-fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
+/// Headers and empty events are not model output. Use validated frame payloads
+/// so a ping or an empty assistant event cannot disarm the shared request clock.
+fn native_event_has_semantic_output(event: &Event) -> bool {
+    match event {
+        Event::AssistantResponse(event) => !event.content.trim().is_empty(),
+        Event::ReasoningContent(event) => {
+            !event.text.trim().is_empty()
+                || event
+                    .redacted_content
+                    .as_ref()
+                    .is_some_and(|text| !text.is_empty())
+        }
+        Event::ToolUse(event) => !event.name.is_empty() && !event.tool_use_id.is_empty(),
+        _ => false,
+    }
 }
 
 /// Reads a non-streaming EventStream body up to `max_bytes`.
@@ -11892,18 +12112,21 @@ async fn read_non_stream_body_with_first_output_deadline(
     let idle_timeout_secs = normalize_stream_idle_timeout_secs(idle_timeout_secs);
     let idle_timeout = Duration::from_secs(idle_timeout_secs);
     let started = Instant::now();
-    let first_output_deadline = (first_output_timeout_secs > 0)
-        .then(|| started + Duration::from_secs(first_output_timeout_secs));
+    let first_output_deadline = earliest_deadline(
+        (first_output_timeout_secs > 0)
+            .then(|| started + Duration::from_secs(first_output_timeout_secs)),
+        protection
+            .as_ref()
+            .and_then(|p| p.budget.first_output_deadline())
+            .map(Instant::from_std),
+    );
     let max_duration_deadline =
         (max_duration_secs > 0).then(|| started + Duration::from_secs(max_duration_secs));
     let mut idle_deadline = started + idle_timeout;
     let mut stream = response.bytes_stream();
     let mut body = bytes::BytesMut::with_capacity(max_bytes.min(16 * 1024));
     let mut saw_content = false;
-    let mut policy_decoder = protection
-        .as_ref()
-        .filter(|p| p.budget.protection().is_some())
-        .map(|_| EventStreamDecoder::new());
+    let mut policy_decoder = Some(EventStreamDecoder::new());
     loop {
         let first_output_pending = first_output_deadline.filter(|_| !saw_content);
         let deadline = first_output_pending
@@ -11918,20 +12141,19 @@ async fn read_non_stream_body_with_first_output_deadline(
         let next = tokio::select! {
             chunk = stream.next() => chunk,
             _ = max_duration_sleep => {
-                return Err(NonStreamBodyError::Http(
-                    crate::http_client::HttpSendError::ResponseBodyTimeout {
-                        timeout_secs: max_duration_secs,
-                    },
-                ));
+                return Err(NonStreamBodyError::TimedOut(UpstreamTimeoutKind::Response));
             }
             _ = sleep_until(deadline) => {
+                if protection.as_ref().is_some_and(|p| {
+                    p.budget.remaining_first_output_timeout().is_some_and(|remaining| remaining.is_zero())
+                }) {
+                    return Err(NonStreamBodyError::TimedOut(UpstreamTimeoutKind::FirstOutput));
+                }
                 return Err(match first_output_pending {
                     Some(first) if first <= idle_deadline => NonStreamBodyError::FirstOutputTimeout {
                         timeout_secs: first_output_timeout_secs,
                     },
-                    _ => NonStreamBodyError::Http(crate::http_client::HttpSendError::ResponseBodyTimeout {
-                        timeout_secs: idle_timeout_secs,
-                    }),
+                    _ => NonStreamBodyError::TimedOut(UpstreamTimeoutKind::Idle),
                 });
             }
         };
@@ -11948,10 +12170,8 @@ async fn read_non_stream_body_with_first_output_deadline(
                 crate::http_client::HttpSendError::ResponseBodyTooLarge { max_bytes },
             ));
         }
-        // Scan the new bytes plus a small overlap so a marker split across chunks is found.
-        let overlap = body.len().min(32);
         body.extend_from_slice(&chunk);
-        if let (Some(decoder), Some(protection)) = (&mut policy_decoder, &protection) {
+        if let Some(decoder) = &mut policy_decoder {
             let mut malformed = decoder.feed(&chunk).is_err();
             if !malformed {
                 for decoded in decoder.decode_iter() {
@@ -11959,7 +12179,16 @@ async fn read_non_stream_body_with_first_output_deadline(
                         malformed = true;
                         break;
                     };
-                    if let Ok(event) = Event::from_frame(frame)
+                    let Ok(event) = Event::from_frame(frame) else {
+                        continue;
+                    };
+                    if native_event_has_semantic_output(&event) {
+                        saw_content = true;
+                        if let Some(protection) = &protection {
+                            protection.budget.mark_semantic_output();
+                        }
+                    }
+                    if let Some(protection) = &protection
                         && let Some(metadata) = protection.budget.refusal_metadata(&event)
                         && protection.inspect(&metadata).await
                     {
@@ -11980,11 +12209,12 @@ async fn read_non_stream_body_with_first_output_deadline(
                 policy_decoder = None;
             }
         }
-        if !saw_content {
-            let recent = &body[body.len() - chunk.len() - overlap..];
-            saw_content = NON_STREAM_CONTENT_EVENT_MARKERS
-                .iter()
-                .any(|marker| contains_subslice(recent, marker));
+        if saw_content
+            && protection
+                .as_ref()
+                .is_none_or(|p| p.budget.protection().is_none())
+        {
+            policy_decoder = None;
         }
     }
 }
@@ -12934,6 +13164,14 @@ fn finish_stream_error(
         .latency
         .inference_attempt_budget
         .policy_stopped()
+        && !state
+            .usage_guard
+            .context()
+            .request
+            .latency
+            .inference_attempt_budget
+            .remaining_first_output_timeout()
+            .is_some_and(|remaining| remaining.is_zero())
         && !state.ctx.has_delivered_answer()
         && !state.ctx.has_emitted_content()
         && detail.as_ref().is_some_and(|(_, detail)| {
@@ -12968,6 +13206,16 @@ fn finish_stream_error(
                 error_type,
                 detail,
                 empty_turn,
+                timeout_kind: match terminal_reason {
+                    StreamTerminalReason::FirstOutputTimeout => {
+                        Some(UpstreamTimeoutKind::FirstOutput)
+                    }
+                    StreamTerminalReason::UpstreamIdleTimeout => Some(UpstreamTimeoutKind::Idle),
+                    StreamTerminalReason::UpstreamMaxDuration => {
+                        Some(UpstreamTimeoutKind::Response)
+                    }
+                    _ => None,
+                },
             });
         }
         return Vec::new();
@@ -13695,6 +13943,13 @@ struct StreamKeepalivePolicy {
     max_duration_secs: u64,
 }
 
+fn earliest_deadline(left: Option<Instant>, right: Option<Instant>) -> Option<Instant> {
+    match (left, right) {
+        (Some(left), Some(right)) => Some(left.min(right)),
+        (left, right) => left.or(right),
+    }
+}
+
 impl StreamKeepalivePolicy {
     fn new(interval_secs: u64, noop_delta: bool, idle_timeout_secs: u64) -> Self {
         Self {
@@ -13793,7 +14048,8 @@ fn create_sse_stream(
                 return Some((stream::iter(bytes), state));
             }
 
-            if state.first_output_deadline.is_some() && state.ctx.has_emitted_content() {
+            if state.first_output_deadline.is_some() && state.usage_guard.context().request.has_first_output() {
+                state.usage_guard.context().request.latency.inference_attempt_budget.mark_semantic_output();
                 state.first_output_deadline = None;
             }
             let idle_sleep = sleep_until(state.idle_deadline);
@@ -14503,6 +14759,7 @@ fn create_sse_stream(
                                             error_type,
                                             detail,
                                             empty_turn,
+                                            timeout_kind: None,
                                         });
                                     }
                                     let bytes: Vec<Result<Bytes, Infallible>> = Vec::new();
@@ -14542,7 +14799,7 @@ fn create_sse_stream(
                         }
                     }
                     state.completion.report_upstream_stream_failure(detail.clone());
-                    state.ctx.record_stream_error("api_error", detail);
+                    state.ctx.record_upstream_timeout(UpstreamTimeoutKind::Idle, detail);
                     let bytes = finish_stream_error(&mut state, UsageRecordStatus::UpstreamTimeout, StreamTerminalReason::UpstreamIdleTimeout);
                     Some((stream::iter(bytes), state))
                 }
@@ -14558,22 +14815,26 @@ fn create_sse_stream(
                     );
                     state.max_duration_deadline = None;
                     state.completion.report_upstream_stream_failure(detail.clone());
-                    state.ctx.record_stream_error("api_error", detail);
+                    state.ctx.record_upstream_timeout(UpstreamTimeoutKind::Response, detail);
                     let bytes = finish_stream_error(&mut state, UsageRecordStatus::UpstreamTimeout, StreamTerminalReason::UpstreamMaxDuration);
                     Some((stream::iter(bytes), state))
                 }
                 _ = &mut first_output_sleep => {
-                    let detail = format!(
-                        "upstream produced no output within {} seconds",
-                        state.first_output_timeout_secs
-                    );
+                    let detail = if state.first_output_timeout_secs == 0 {
+                        "upstream produced no output before the request deadline".to_string()
+                    } else {
+                        format!("upstream produced no output within {} seconds", state.first_output_timeout_secs)
+                    };
                     tracing::warn!(
                         first_output_timeout_secs = state.first_output_timeout_secs,
                         downstream_committed = state.downstream_committed,
                         "上游在首输出等待上限内没有产生任何内容，断开上游并释放账号并发"
                     );
                     state.first_output_deadline = None;
-                    if !state.downstream_committed {
+                    let request_deadline_expired = state.usage_guard.context().request.latency
+                        .inference_attempt_budget.remaining_first_output_timeout()
+                        .is_some_and(|remaining| remaining.is_zero());
+                    if !state.downstream_committed && !request_deadline_expired {
                         match retry_stream_before_downstream_commit(
                             state,
                             StreamRetryReason::FirstOutputTimeout,
@@ -14591,8 +14852,7 @@ fn create_sse_stream(
                         }
                     }
                     state.completion.report_upstream_stream_failure(detail.clone());
-                    // overloaded_error lets Claude Code retry the turn on its own.
-                    state.ctx.record_stream_error("overloaded_error", detail);
+                    state.ctx.record_upstream_timeout(UpstreamTimeoutKind::FirstOutput, detail);
                     let bytes = finish_stream_error(&mut state, UsageRecordStatus::UpstreamTimeout, StreamTerminalReason::FirstOutputTimeout);
                     Some((stream::iter(bytes), state))
                 }
@@ -15520,6 +15780,25 @@ async fn handle_non_stream_request(
                     .policy_error_response(&credential_usage.request.request_id);
             }
             Err(NonStreamBodyError::FirstOutputTimeout { .. }) => Bytes::new(),
+            Err(NonStreamBodyError::TimedOut(kind)) => {
+                let detail = kind.code().to_string();
+                completion.report_upstream_body_status_failure(detail.clone());
+                credential_usage.request.mark_stream_terminal(match kind {
+                    UpstreamTimeoutKind::FirstOutput => StreamTerminalReason::FirstOutputTimeout,
+                    UpstreamTimeoutKind::Idle => StreamTerminalReason::UpstreamIdleTimeout,
+                    UpstreamTimeoutKind::Response => StreamTerminalReason::UpstreamMaxDuration,
+                });
+                credential_usage.request.merge_error_metadata(Some(json!({
+                    "timeout":{"code":kind.code(),"source":"local","status":504}
+                })));
+                credential_usage.record_failure(
+                    UsageRecordStatus::UpstreamTimeout,
+                    "api_error",
+                    detail,
+                );
+                completion.release();
+                return kind.response(&request_id);
+            }
             Err(NonStreamBodyError::Http(e)) => {
                 tracing::error!("读取响应体失败: {}", e);
                 let detail = format!("upstream stream read error: {e}");
@@ -15877,7 +16156,17 @@ async fn handle_non_stream_request(
                 }
             };
         if let Some((retry_reason, detail)) = pre_output_failure {
-            if stream_retry_config.can_retry(retry_reason, &detail, non_stream_status_retry_attempt)
+            let request_deadline_expired = usage_context
+                .latency
+                .inference_attempt_budget
+                .remaining_first_output_timeout()
+                .is_some_and(|remaining| remaining.is_zero());
+            if !request_deadline_expired
+                && stream_retry_config.can_retry(
+                    retry_reason,
+                    &detail,
+                    non_stream_status_retry_attempt,
+                )
             {
                 let next_attempt = non_stream_status_retry_attempt.saturating_add(1);
                 tracing::warn!(
@@ -15988,10 +16277,11 @@ async fn handle_non_stream_request(
                     detail,
                 );
                 completion.release();
-                if stream_retry_config
-                    .rule_for(StreamRetryReason::FirstOutputTimeout, "")
-                    .final_action(non_stream_status_retry_attempt)
-                    == EmptyResponseAction::ReturnEmpty
+                if !request_deadline_expired
+                    && stream_retry_config
+                        .rule_for(StreamRetryReason::FirstOutputTimeout, "")
+                        .final_action(non_stream_status_retry_attempt)
+                        == EmptyResponseAction::ReturnEmpty
                 {
                     return empty_response_terminal_response(
                         &provider.runtime_config_snapshot(),
@@ -16001,13 +16291,8 @@ async fn handle_non_stream_request(
                         non_stream_status_retry_attempt,
                     );
                 }
-                // 529 overloaded_error: Claude Code retries this on its own.
-                return envelope::error_response_with_id(
-                    StatusCode::from_u16(529).expect("529 is a valid status code"),
-                    "overloaded_error",
-                    envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
-                    &credential_usage.request.request_id,
-                );
+                return UpstreamTimeoutKind::FirstOutput
+                    .response(&credential_usage.request.request_id);
             }
         }
 

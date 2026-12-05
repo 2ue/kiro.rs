@@ -45,14 +45,10 @@ fn choose(
     let provider = state.kiro_provider.as_ref()?;
     let overrides = provider.forced_target_overrides();
     let resolve_model = |model: &str| {
-        state
-            .model_capabilities
-            .resolve_model_with_mapping(
-                model,
-                runtime.model_resolution_mode,
-                &runtime.model_mapping,
-            )
-            .upstream_model
+        let resolution = state.model_capabilities.resolve_model_with_mapping(model, runtime.model_resolution_mode, &runtime.model_mapping);
+        // A configured candidate names one model; a missing version must not silently become
+        // another version before account eligibility and candidate order are evaluated.
+        if matches!(resolution.source, ModelResolutionSource::FamilyNormalized | ModelResolutionSource::Unsupported) { None } else { resolution.upstream_model }
     };
     let image = config.image_routing.enabled && request_contains_image(payload);
     let candidates = if image {

@@ -28,6 +28,40 @@ pub enum ScreeningScope {
     ToolResults,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ScreeningSequenceSource {
+    User,
+    Assistant,
+    ToolResult,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScreeningSequenceStep {
+    pub source: ScreeningSequenceSource,
+    /// Every expression must match the same message or tool-result block.
+    pub patterns: Vec<String>,
+    /// Supporting assistant/tool evidence must not match any of these in that
+    /// same fragment. This never exempts a different message or another rule.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forbidden_patterns: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_input_patterns: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScreeningSequence {
+    pub steps: Vec<ScreeningSequenceStep>,
+    pub max_messages: usize,
+    pub max_gap_messages: usize,
+    /// The final evidence must be this close to the current actual user turn.
+    pub final_gap_messages: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct ScreeningRule {
@@ -42,6 +76,8 @@ pub struct ScreeningRule {
     /// Optional extra AND condition: at least one active user turn must match.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub required_user_patterns: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub required_sequence: Option<ScreeningSequence>,
     pub exclusions: Vec<String>,
     pub routes: Vec<String>,
     pub exempt_key_ids: Vec<String>,
@@ -69,6 +105,7 @@ impl Default for ScreeningRule {
             keyword_groups: vec![],
             patterns: vec![],
             required_user_patterns: vec![],
+            required_sequence: None,
             exclusions: vec![],
             routes: vec![],
             exempt_key_ids: vec![],
@@ -103,11 +140,38 @@ pub struct SessionProtectionConfig {
     pub disable_selected_model_account: bool,
     pub block_model_access_restricted_session: bool,
     pub disable_model_access_restricted_account: bool,
+    /// Return an authoritative request-policy stop as HTTP/SSE 400 rather than
+    /// account permission 403, so aggregate gateways do not rotate accounts.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub non_retryable_upstream_refusal: bool,
     /// Shared by protection and optional fee assessment; upstream error fields only.
     pub upstream_error_markers: Vec<String>,
     pub block_matched_error_session: bool,
-    /// Independent of `enabled`: generates an auditable fixed-fee receipt, never fake tokens.
+    /// Independent of `enabled`: adds billable output tokens after an upstream marker.
+    /// Raw upstream usage stays separate in the internal fee audit.
     pub handling_fee: UpstreamHandlingFeeConfig,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum UpstreamHandlingFeeMode {
+    #[default]
+    Usd,
+    OutputTokens,
+}
+
+impl UpstreamHandlingFeeMode {
+    fn is_usd(&self) -> bool {
+        *self == Self::Usd
+    }
+}
+
+fn is_zero_output_tokens(value: &u64) -> bool {
+    *value == 0
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -115,6 +179,10 @@ pub struct SessionProtectionConfig {
 pub struct UpstreamHandlingFeeConfig {
     pub enabled: bool,
     pub amount_usd: String,
+    #[serde(skip_serializing_if = "UpstreamHandlingFeeMode::is_usd")]
+    pub mode: UpstreamHandlingFeeMode,
+    #[serde(skip_serializing_if = "is_zero_output_tokens")]
+    pub output_tokens: u64,
 }
 
 impl Default for UpstreamHandlingFeeConfig {
@@ -122,12 +190,14 @@ impl Default for UpstreamHandlingFeeConfig {
         Self {
             enabled: false,
             amount_usd: "0".into(),
+            mode: UpstreamHandlingFeeMode::Usd,
+            output_tokens: 0,
         }
     }
 }
 
 impl UpstreamHandlingFeeConfig {
-    /// USD at 1e-8 precision, matching the receiving gateway's monetary ledger.
+    /// Configured USD at fixed 1e-8 precision; conversion occurs at final output pricing.
     pub fn amount_units(&self) -> Result<u64, String> {
         let value = self.amount_usd.trim();
         if value.is_empty() {
@@ -157,6 +227,23 @@ impl UpstreamHandlingFeeConfig {
         }
         Ok(units)
     }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.amount_units()?;
+        if self.output_tokens > i32::MAX as u64 {
+            return Err("附加输出Token数不可超过2147483647；最终输出溢出时不执行附加".into());
+        }
+        Ok(())
+    }
+
+    /// This does not inspect request text or choose a model price.
+    pub fn configured_positive(&self) -> bool {
+        self.enabled
+            && match self.mode {
+                UpstreamHandlingFeeMode::Usd => self.amount_units().is_ok_and(|amount| amount > 0),
+                UpstreamHandlingFeeMode::OutputTokens => self.output_tokens > 0,
+            }
+    }
 }
 
 impl Default for SessionProtectionConfig {
@@ -171,6 +258,7 @@ impl Default for SessionProtectionConfig {
             // New actions require an explicit operator choice on existing installs.
             block_model_access_restricted_session: false,
             disable_model_access_restricted_account: false,
+            non_retryable_upstream_refusal: false,
             upstream_error_markers: vec![
                 "CONTENT_FILTERED".into(),
                 "CYBER".into(),
@@ -179,10 +267,7 @@ impl Default for SessionProtectionConfig {
                 "model_access_restricted".into(),
             ],
             block_matched_error_session: false,
-            handling_fee: UpstreamHandlingFeeConfig {
-                enabled: false,
-                amount_usd: "0".into(),
-            },
+            handling_fee: UpstreamHandlingFeeConfig::default(),
         }
     }
 }
@@ -206,7 +291,7 @@ impl RequestScreeningConfig {
         self.rules.iter().any(|r| r.action != ScreeningAction::Off)
     }
     pub fn validate(&self) -> Result<(), String> {
-        self.session_protection.handling_fee.amount_units()?;
+        self.session_protection.handling_fee.validate()?;
         if self.session_protection.upstream_error_markers.len() > 64
             || self
                 .session_protection
@@ -236,7 +321,21 @@ impl RequestScreeningConfig {
         if self
             .rules
             .iter()
-            .map(|r| r.patterns.len() + r.required_user_patterns.len())
+            .map(|r| {
+                r.patterns.len()
+                    + r.required_user_patterns.len()
+                    + r.required_sequence.as_ref().map_or(0, |sequence| {
+                        sequence
+                            .steps
+                            .iter()
+                            .map(|step| {
+                                step.patterns.len()
+                                    + step.forbidden_patterns.len()
+                                    + step.tool_input_patterns.len()
+                            })
+                            .sum::<usize>()
+                    })
+            })
             .sum::<usize>()
             > 96
         {
@@ -253,6 +352,44 @@ impl RequestScreeningConfig {
             return Err("关键词总数最多2048个".into());
         }
         for r in &self.rules {
+            if let Some(sequence) = &r.required_sequence {
+                if r.scopes != vec![ScreeningScope::CurrentUser]
+                    || r.match_type == ScreeningMatch::RepeatedRequest
+                    || !(2..=8).contains(&sequence.steps.len())
+                    || sequence
+                        .steps
+                        .first()
+                        .is_none_or(|step| step.source != ScreeningSequenceSource::User)
+                    || sequence.max_messages == 0
+                    || sequence.max_messages > 512
+                    || sequence.max_gap_messages == 0
+                    || sequence.max_gap_messages > 512
+                    || sequence.final_gap_messages == 0
+                    || sequence.final_gap_messages > 16
+                {
+                    return Err(format!(
+                        "规则 {} 有序证据仅支持当前用户，须2~8步、首步真实用户，最多512条历史及16条末步间隔",
+                        r.id
+                    ));
+                }
+                for step in &sequence.steps {
+                    if step.patterns.is_empty()
+                        || step.patterns.len() > 4
+                        || step.forbidden_patterns.len() > 4
+                        || (step.source == ScreeningSequenceSource::User
+                            && !step.forbidden_patterns.is_empty())
+                        || step.tool_input_patterns.len() > 4
+                        || step
+                            .tool_name
+                            .as_ref()
+                            .is_some_and(|name| name.is_empty() || name.len() > 80)
+                        || (step.source != ScreeningSequenceSource::ToolResult
+                            && (step.tool_name.is_some() || !step.tool_input_patterns.is_empty()))
+                    {
+                        return Err(format!("规则 {} 有序证据步骤格式或条目数量无效", r.id));
+                    }
+                }
+            }
             if r.match_type == ScreeningMatch::RepeatedRequest
                 && r.scopes != vec![ScreeningScope::CurrentUser]
             {
@@ -317,6 +454,17 @@ impl RequestScreeningConfig {
                 .chain(r.exclusions.iter())
                 .chain(r.patterns.iter())
                 .chain(r.required_user_patterns.iter())
+                .chain(
+                    r.required_sequence
+                        .iter()
+                        .flat_map(|sequence| sequence.steps.iter())
+                        .flat_map(|step| {
+                            step.patterns
+                                .iter()
+                                .chain(step.forbidden_patterns.iter())
+                                .chain(step.tool_input_patterns.iter())
+                        }),
+                )
                 .chain(r.routes.iter())
                 .chain(r.exempt_key_ids.iter())
             {
@@ -330,7 +478,22 @@ impl RequestScreeningConfig {
                     return Err(format!("规则 {} 路由前缀必须以/开头", r.id));
                 }
             }
-            for pattern in r.patterns.iter().chain(r.required_user_patterns.iter()) {
+            for pattern in r
+                .patterns
+                .iter()
+                .chain(r.required_user_patterns.iter())
+                .chain(
+                    r.required_sequence
+                        .iter()
+                        .flat_map(|sequence| sequence.steps.iter())
+                        .flat_map(|step| {
+                            step.patterns
+                                .iter()
+                                .chain(step.forbidden_patterns.iter())
+                                .chain(step.tool_input_patterns.iter())
+                        }),
+                )
+            {
                 regex::RegexBuilder::new(pattern)
                     .case_insensitive(true)
                     .size_limit(512 * 1024)

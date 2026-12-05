@@ -1939,6 +1939,8 @@ pub struct StreamContext {
     stream_error: Option<(String, String)>,
     /// 最近一次已记录错误，在 `generate_final_events` 消费 pending error 后仍供 usage 使用。
     last_stream_error: Option<(String, String)>,
+    /// Set only by a deadline branch, never inferred from error message text.
+    upstream_timeout_kind: Option<super::upstream_timeout::UpstreamTimeoutKind>,
     /// 生产链路上的错误 ID。设置后，流式 error event 使用统一对外文案。
     stream_error_id: Option<String>,
     /// 无 metadata 时使用的本地 prompt-cache usage 模拟结果
@@ -2193,6 +2195,7 @@ impl StreamContext {
             native_reasoning_segment_open: false,
             stream_error: None,
             last_stream_error: None,
+            upstream_timeout_kind: None,
             stream_error_id: None,
             simulated_usage,
             local_prompt_cache_projection_enabled: simulation_mode
@@ -2538,6 +2541,7 @@ impl StreamContext {
     pub fn accept_empty_terminal(&mut self) {
         self.stream_error = None;
         self.last_stream_error = None;
+        self.upstream_timeout_kind = None;
         self.tool_input_buffers.clear();
         self.tool_input_scanners.clear();
         self.pending_tool_starts.clear();
@@ -3185,9 +3189,21 @@ impl StreamContext {
         error_type: impl Into<String>,
         message: impl Into<String>,
     ) {
+        self.upstream_timeout_kind = None;
         let error = (error_type.into(), message.into());
         self.last_stream_error = Some(error.clone());
         self.stream_error = Some(error);
+    }
+
+    /// Keep the raw timer detail for internal diagnostics and expose its exact
+    /// typed reason/status in the public terminal SSE event.
+    pub(crate) fn record_upstream_timeout(
+        &mut self,
+        kind: super::upstream_timeout::UpstreamTimeoutKind,
+        detail: impl Into<String>,
+    ) {
+        self.record_stream_error("overloaded_error", detail);
+        self.upstream_timeout_kind = Some(kind);
     }
 
     /// 当前流是否已经记录了上游或协议错误。
@@ -4791,8 +4807,12 @@ impl StreamContext {
             // 都是 input 不完整的调用。发送 content_block_stop 会让 Claude Code 以残缺/空 input
             // 执行工具；保持打开时 CLI 丢弃该块并把本轮视为失败。
             events.extend(self.state_manager.close_open_non_tool_use_blocks());
+            if let Some(kind) = self.upstream_timeout_kind.take() {
+                events.push(kind.sse_event(self.stream_error_id.as_deref()));
+                return events;
+            }
             if let Some(risk) = super::risk_error::RiskError::from_detail(&raw_message) {
-                events.push(SseEvent::new("error",serde_json::json!({"type":"error","error":{"type":"permission_error","message":risk.message,"code":risk.code,"source":risk.source,"tags":risk.tags},"request_id":self.stream_error_id})));
+                events.push(SseEvent::new("error",serde_json::json!({"type":"error","error":risk.public_error(),"request_id":self.stream_error_id})));
                 return events;
             }
             let message = self.public_stream_error_message(&error_type, raw_message);
@@ -4942,6 +4962,44 @@ fn estimate_tokens(text: &str) -> i32 {
 mod tests {
     use super::*;
     use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64_STANDARD};
+
+    #[test]
+    fn upstream_timeout_stream_uses_explicit_reason_and_single_error_terminal() {
+        for kind in [
+            super::super::upstream_timeout::UpstreamTimeoutKind::FirstOutput,
+            super::super::upstream_timeout::UpstreamTimeoutKind::Idle,
+            super::super::upstream_timeout::UpstreamTimeoutKind::Response,
+        ] {
+            let mut ctx = StreamContext::new_with_thinking("test-model", 12, false, HashMap::new());
+            ctx.set_stream_error_id("req_timeout");
+            let _ = ctx.generate_initial_events();
+            let _ = ctx.process_assistant_response_for_test("partial answer");
+            ctx.record_upstream_timeout(kind, "PRIVATE_TIMER_DETAIL");
+            let events = ctx.generate_final_events();
+            let errors = events
+                .iter()
+                .filter(|event| event.event == "error")
+                .collect::<Vec<_>>();
+            assert_eq!(errors.len(), 1);
+            assert_eq!(errors[0].data["error"]["status"], 504);
+            assert_eq!(errors[0].data["error"]["code"], kind.code());
+            assert!(!errors[0].to_sse_string().contains("PRIVATE_TIMER_DETAIL"));
+            assert!(events.iter().all(|event| event.event != "message_stop"));
+            assert_eq!(ctx.stream_error_detail().unwrap().1, "PRIVATE_TIMER_DETAIL");
+        }
+    }
+
+    #[test]
+    fn timeout_words_in_ordinary_error_do_not_create_typed_timeout_status() {
+        let mut ctx = StreamContext::new_with_thinking("test-model", 12, false, HashMap::new());
+        ctx.set_stream_error_id("req_not_timeout");
+        let _ = ctx.generate_initial_events();
+        ctx.record_stream_error("api_error", "upstream produced no output within 90 seconds");
+        let events = ctx.generate_final_events();
+        let error = events.iter().find(|event| event.event == "error").unwrap();
+        assert!(error.data["error"].get("status").is_none());
+        assert!(error.data["error"].get("code").is_none());
+    }
 
     fn assistant_response_event(
         content: &str,
@@ -10700,6 +10758,38 @@ mod empty_delivery_billing_tests {
             super::super::interleaved_thinking::convert_content_with_text(&mut content, keep_text);
             let thought = super::super::response_delivery::Delivery::from_content(&content[..1]);
             assert_eq!(thought.has_answer(), keep_text);
+        }
+    }
+
+    #[test]
+    fn non_retryable_upstream_request_stream_preserves_semantic_400_after_partial_output() {
+        let metadata: crate::kiro::model::events::MetadataEvent = serde_json::from_value(
+            json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER"}}}),
+        )
+        .unwrap();
+        for enabled in [false, true] {
+            let risk = super::super::risk_error::RiskError::from_metadata(&metadata)
+                .with_policy_stop(true)
+                .with_non_retryable_request(enabled);
+            let mut ctx =
+                StreamContext::new_with_thinking("test-model", 1000, false, HashMap::new());
+            ctx.set_stream_error_id("req_non_retryable_stream");
+            ctx.generate_initial_events();
+            ctx.process_assistant_response_for_test("abcd");
+            ctx.record_stream_error("permission_error", risk.detail());
+            let events = ctx.generate_final_events();
+            let errors = events
+                .iter()
+                .filter(|event| event.event == "error")
+                .collect::<Vec<_>>();
+            assert_eq!(errors.len(), 1);
+            assert_eq!(
+                errors[0].data["error"]["status"].as_u64(),
+                enabled.then_some(400)
+            );
+            assert_eq!(errors[0].data["error"]["code"], "upstream_cyber");
+            assert_eq!(errors[0].data["error"]["source"], "upstream");
+            assert!(events.iter().all(|event| event.event != "message_stop"));
         }
     }
 
