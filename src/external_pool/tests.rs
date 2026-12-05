@@ -1614,8 +1614,8 @@ async fn external_pool_no_response_headers_becomes_client_timeout_without_raw_bo
     assert_eq!(error.attempts.len(), 1, "final error: {error:?}");
     let attempt = &error.attempts[0];
     assert_eq!(attempt.pool_id, pool.id);
-    assert_eq!(attempt.status, None);
-    assert_eq!(attempt.error_type.as_deref(), Some("network_error"));
+    assert_eq!(attempt.status, Some(504));
+    assert_eq!(attempt.error_type.as_deref(), Some("response_timeout"));
     assert!(
         attempt
             .error_message
@@ -1633,7 +1633,7 @@ async fn external_pool_no_response_headers_becomes_client_timeout_without_raw_bo
     assert_eq!(record.status, UsageRecordStatus::Error);
     assert_eq!(record.external_pool_id, Some(pool.id));
     assert_eq!(record.external_attempts.len(), 1);
-    assert_eq!(record.external_attempts[0].status, None);
+    assert_eq!(record.external_attempts[0].status, Some(504));
     assert!(record.external_attempts[0].raw_upstream_error.is_none());
     assert!(record.raw_upstream_error.is_none());
     assert!(
@@ -1709,10 +1709,10 @@ async fn external_pool_retry_send_timeout_uses_remaining_dispatch_deadline() {
         Some("server_error")
     );
     assert_eq!(error.attempts[1].pool_id, pool_b.id);
-    assert_eq!(error.attempts[1].status, None);
+    assert_eq!(error.attempts[1].status, Some(504));
     assert_eq!(
         error.attempts[1].error_type.as_deref(),
-        Some("network_error")
+        Some("response_timeout")
     );
     assert!(
         error.attempts[1].duration_ms < 1500,
@@ -1724,7 +1724,7 @@ async fn external_pool_retry_send_timeout_uses_remaining_dispatch_deadline() {
     assert_eq!(record.status, UsageRecordStatus::Error);
     assert_eq!(record.external_attempts.len(), 2);
     assert_eq!(record.external_attempts[0].status, Some(502));
-    assert_eq!(record.external_attempts[1].status, None);
+    assert_eq!(record.external_attempts[1].status, Some(504));
     assert!(record.external_attempts[0].raw_upstream_error.is_some());
     assert!(record.external_attempts[1].raw_upstream_error.is_none());
 
@@ -1791,6 +1791,43 @@ fn external_pool_pre_output_stream_commit_classifier_is_conservative() {
         external_sse_event_commits_pre_output_stream(stop.as_bytes()),
         "legal terminal message_stop is not retried by this pre-output failure feature"
     );
+}
+
+#[test]
+fn external_first_output_clock_requires_real_content_and_preserves_shared_deadline() {
+    let budget = Arc::new(InferenceAttemptBudget::new(4));
+    budget.set_first_output_deadline_after(90);
+    let clock = ExternalFirstOutputClock::new(budget.clone(), 120);
+    let expected = clock.deadline();
+    assert_eq!(
+        expected,
+        budget.first_output_deadline().map(Instant::from_std)
+    );
+    for event in [
+        external_sse_message_start("msg_clock", 0),
+        external_sse_ping(),
+        external_sse_text_start(),
+    ] {
+        clock.observe_output(event.as_bytes());
+        assert_eq!(clock.deadline(), expected);
+    }
+    for value in [
+        json!({"choices":[{"delta":{"role":"assistant"}}]}),
+        json!({"choices":[{"delta":{"content":[]}}]}),
+        json!({"choices":[{"delta":{"content":""}}]}),
+    ] {
+        assert!(!external_sse_data_has_first_output(&value), "{value}");
+    }
+    for value in [
+        json!({"choices":[{"delta":{"content":"hi"}}]}),
+        json!({"choices":[{"delta":{"reasoning_content":"reason"}}]}),
+        json!({"choices":[{"delta":{"tool_calls":[{"function":{"name":"read_file"}}]}}]}),
+    ] {
+        assert!(external_sse_data_has_first_output(&value), "{value}");
+    }
+    clock.observe_output(external_sse_text_delta("actual response").as_bytes());
+    assert!(clock.deadline().is_none());
+    assert!(budget.first_output_deadline().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2063,6 +2100,108 @@ async fn external_pool_first_output_timeout_fails_over_a_pool_that_stalls_after_
     assert_eq!(record.status, UsageRecordStatus::Success);
     assert_eq!(record.external_attempts.len(), 2);
 
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_shared_first_output_deadline_bounds_headers_without_replaying() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let slow =
+        PatternExternalMessagesFakeServer::slow_success(Duration::from_secs(5), "too-late").await;
+    let backup = PatternExternalMessagesFakeServer::always_success("must-not-replay").await;
+    create_messages_pool(&postgres, "shared-deadline-headers", 1, &slow.base_url).await;
+    create_messages_pool(&postgres, "shared-deadline-backup", 10, &backup.base_url).await;
+    let (route, recorder) =
+        external_stream_route("req_shared_first_output_headers", "err_shared_headers");
+    route
+        .inference_attempt_budget
+        .set_first_output_deadline_after(1);
+    let started = Instant::now();
+    let outcome = timeout(
+        Duration::from_secs(3),
+        manager.forward_with_failover_result(external_stream_config_for_test(), route),
+    )
+    .await
+    .unwrap();
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("headers must time out before any output");
+    };
+    assert_eq!(error.public_error().status_code, 504);
+    assert_eq!(error.route_error_type, "first_output_timeout");
+    assert!(!error.retryable);
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert_eq!(slow.snapshot().0, 1);
+    assert_eq!(backup.snapshot().0, 0);
+    let response = error.into_response("req_shared_first_output_headers");
+    let bytes = axum::body::to_bytes(response.into_body(), 4096)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["error"]["source"], "local");
+    assert_eq!(body["error"]["code"], "upstream_first_output_timeout");
+    let record = wait_for_usage_record(&recorder, "req_shared_first_output_headers").await;
+    assert_eq!(record.external_attempts.len(), 1);
+    assert_eq!(record.external_attempts[0].status, Some(504));
+    assert!(record.raw_upstream_error.is_none());
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_shared_first_output_deadline_survives_pool_retry_and_stops_before_third_send() {
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let steps = vec![
+        ExternalStreamFakeStep::chunk(external_sse_message_start("msg_deadline_stall", 0)),
+        ExternalStreamFakeStep::chunk(external_sse_ping()),
+        ExternalStreamFakeStep::delay(Duration::from_secs(8)),
+    ];
+    let first = ExternalStreamFakeServer::start(steps.clone()).await;
+    let second = ExternalStreamFakeServer::start(steps).await;
+    let third = ExternalStreamFakeServer::start(external_stream_success_steps(
+        "msg_unused",
+        "must-not-replay",
+        1,
+        1,
+    ))
+    .await;
+    create_messages_pool(&postgres, "shared-deadline-pool-a", 1, &first.base_url).await;
+    create_messages_pool(&postgres, "shared-deadline-pool-b", 10, &second.base_url).await;
+    create_messages_pool(&postgres, "shared-deadline-pool-c", 20, &third.base_url).await;
+    let (route, recorder) =
+        external_stream_route("req_shared_first_output_retry", "err_shared_retry");
+    route
+        .inference_attempt_budget
+        .set_first_output_deadline_after(2);
+    let mut config = external_stream_config_for_test();
+    config.external_pool_stream_first_output_timeout_secs = 1;
+    config.external_pool_stream_idle_timeout_secs = 30;
+    config.external_pool_retry_max_attempts = 4;
+    let started = Instant::now();
+    let outcome = timeout(
+        Duration::from_secs(4),
+        manager.forward_with_failover_result(config, route),
+    )
+    .await
+    .unwrap();
+    let ExternalPoolForwardOutcome::FinalError(error) = outcome else {
+        panic!("request-wide deadline must terminate the retry chain");
+    };
+    assert_eq!(error.public_error().status_code, 504);
+    assert_eq!(error.attempts.len(), 2);
+    assert_eq!(first.snapshot(), 1);
+    assert_eq!(second.snapshot(), 1);
+    assert_eq!(third.snapshot(), 0);
+    assert!(started.elapsed() < Duration::from_secs(4));
+    assert_eq!(
+        wait_for_usage_record(&recorder, "req_shared_first_output_retry")
+            .await
+            .external_attempts
+            .len(),
+        2
+    );
     postgres.drop_test_schema().await.unwrap();
 }
 
@@ -11144,6 +11283,34 @@ fn external_public_error_masks_raw_message() {
 }
 
 #[test]
+fn external_public_error_preserves_typed_timeout_status_without_text_classification() {
+    for status in [StatusCode::REQUEST_TIMEOUT, StatusCode::GATEWAY_TIMEOUT] {
+        let public_error = external_public_error_from_parts(
+            status,
+            "network_error",
+            true,
+            "PRIVATE_PROVIDER_TIMEOUT_CONTEXT",
+            "req_timeout",
+        );
+        assert_eq!(public_error.status_code, 504);
+        assert_eq!(public_error.error_type, "api_error");
+        assert!(
+            !public_error
+                .message
+                .contains("PRIVATE_PROVIDER_TIMEOUT_CONTEXT")
+        );
+    }
+    let ordinary_failure = external_public_error_from_parts(
+        StatusCode::BAD_GATEWAY,
+        "server_error",
+        true,
+        "User supplied the word timeout in an unrelated provider error",
+        "req_not_timeout",
+    );
+    assert_eq!(ordinary_failure.status_code, 502);
+}
+
+#[test]
 fn external_public_error_reports_prompt_too_long_without_raw_pool_message() {
     let public_error = external_public_error_from_parts(
         StatusCode::BAD_REQUEST,
@@ -12265,6 +12432,7 @@ fn external_stream_error_event_is_masked_and_only_safe_classification_is_recorde
         error_id: "req_01streammask".to_string(),
         pool_id: 7,
         pool_name: "pool-a".to_string(),
+        inference_budget: None,
     };
     let event = br#"event: error
 data: {"type":"error","error":{"type":"api_error","message":"raw external promo text"}}
@@ -21780,6 +21948,58 @@ async fn early_commit_keeps_waiting_past_first_output_timeout_with_pings() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn early_commit_shared_first_output_deadline_rejects_ping_and_empty_text_starts() {
+    for empty_start in [false, true] {
+        let Some((manager, postgres)) = test_external_pool_manager().await else {
+            return;
+        };
+        let mut steps = vec![
+            ExternalStreamFakeStep::chunk(external_sse_message_start("msg_shared_early", 123)),
+            ExternalStreamFakeStep::chunk(external_sse_ping()),
+        ];
+        if empty_start {
+            steps.push(ExternalStreamFakeStep::chunk(external_sse_text_start()));
+        }
+        steps.push(ExternalStreamFakeStep::delay(Duration::from_secs(6)));
+        let upstream = ExternalStreamFakeServer::start(steps).await;
+        create_early_commit_pool(
+            &postgres,
+            &format!("early-shared-{empty_start}"),
+            1,
+            &upstream.base_url,
+        )
+        .await;
+        let request_id = format!("req_early_shared_{empty_start}");
+        let (route, recorder) = external_stream_route(&request_id, "err_early_shared");
+        route
+            .inference_attempt_budget
+            .set_first_output_deadline_after(1);
+        let mut config = early_commit_config_for_test();
+        config.external_pool_stream_first_output_timeout_secs = 30;
+        let response = forward_early_commit(&manager, config, route).await;
+        let (body, stream_error) = timeout(
+            Duration::from_secs(3),
+            read_response_body_text_allow_error(response),
+        )
+        .await
+        .unwrap();
+        assert_eq!(stream_error, None);
+        let events = parse_downstream_sse(&body);
+        let errors = downstream_events_named(&events, "error");
+        assert_eq!(errors.len(), 1, "{body}");
+        assert_eq!(errors[0]["error"]["status"], 504);
+        assert_eq!(errors[0]["error"]["source"], "local");
+        assert_eq!(errors[0]["error"]["code"], "upstream_first_output_timeout");
+        assert!(downstream_events_named(&events, "message_stop").is_empty());
+        let record = wait_for_usage_record(&recorder, &request_id).await;
+        assert_ne!(record.status, UsageRecordStatus::Success);
+        assert_eq!(record.output_tokens, 0);
+        assert_eq!(upstream.snapshot(), 1);
+        postgres.drop_test_schema().await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn early_commit_backfills_input_usage_missing_from_message_delta() {
     let Some((manager, postgres)) = test_external_pool_manager().await else {
         return;
@@ -23692,4 +23912,119 @@ fn thinking_policy_normalized_external_keeps_entry_controls_on_failover() {
             assert_eq!(value.get("thinking"), Some(&thinking));
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlement_and_record() {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+    use serde_json::Value;
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let failing = ExternalStreamFakeServer::start(vec![
+        ExternalStreamFakeStep::chunk(external_sse_message_start("msg_fee_external", 111)),
+        ExternalStreamFakeStep::chunk(external_sse_text_start()),
+        ExternalStreamFakeStep::chunk(external_sse_text_delta("abcd")),
+        ExternalStreamFakeStep::chunk(external_sse_error("model_access_restricted")),
+    ])
+    .await;
+    let unused = ExternalStreamFakeServer::start(external_stream_success_steps(
+        "msg_unused_fee_external",
+        "must-not-retry-after-risk",
+        222,
+        9,
+    ))
+    .await;
+    create_messages_pool(&postgres, "fee-external-risk", 1, &failing.base_url).await;
+    create_messages_pool(&postgres, "fee-external-unused", 10, &unused.base_url).await;
+    let request_id = "req_fee_external_masked_risk";
+    let (route, recorder) = external_stream_route(request_id, "err_fee_external_masked_risk");
+    let fee = Arc::new(HandlingFeeState::new(
+        UpstreamHandlingFeeConfig {
+            enabled: true,
+            mode: UpstreamHandlingFeeMode::OutputTokens,
+            output_tokens: 1234,
+            ..Default::default()
+        },
+        vec!["model_access_restricted".into()],
+    ));
+    route.inference_attempt_budget.set_handling_fee(fee.clone());
+    let pricing = route.pricing_catalog.clone();
+    let response = match timeout(
+        Duration::from_secs(5),
+        manager.forward_with_failover_result(external_stream_config_for_test(), route),
+    )
+    .await
+    .expect("external fee fixture completes")
+    {
+        ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::FinalError(error) => {
+            panic!("partial output risk stays in the same response: {error:?}")
+        }
+    };
+    let response = crate::anthropic::handling_fee_delivery::deliver(
+        response,
+        fee.clone(),
+        pricing,
+        "claude-sonnet-4-6".into(),
+        true,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let (body, stream_error) = read_response_body_text_allow_error(response).await;
+    assert_eq!(stream_error, None);
+    assert!(
+        body.contains("abcd"),
+        "previously delivered content remains: {body}"
+    );
+    assert!(
+        body.contains("model_access_restricted") && body.contains("refused"),
+        "actual risk survives generic masking: {body}"
+    );
+    assert!(!body.contains("event: error"));
+    assert!(!body.contains("addedOutputTokens"));
+    assert!(!body.contains("must-not-retry-after-risk"));
+    assert_eq!(body.matches("event: message_stop").count(), 1);
+    let output = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+        .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
+        .filter(|value| value["type"] == "message_delta")
+        .filter_map(|value| value["usage"]["output_tokens"].as_i64())
+        .next_back()
+        .unwrap();
+    assert_eq!(
+        output, 1235,
+        "abcd estimates one real output token plus one surcharge"
+    );
+    assert_eq!(failing.snapshot(), 1);
+    assert_eq!(unused.snapshot(), 0);
+    let record = usage_record_for_request(&recorder, request_id);
+    assert_eq!(
+        record.status,
+        UsageRecordStatus::StreamError,
+        "a consumed upstream risk is not a client disconnect"
+    );
+    assert_eq!(record.output_tokens, 1235);
+    let audit = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
+    assert_eq!(audit["rawOutputTokens"], 1);
+    assert_eq!(audit["addedOutputTokens"], 1234);
+    assert_eq!(audit["billableOutputTokens"], 1235);
+    assert_eq!(fee.audit().unwrap()["billableOutputTokens"], 1235);
+    let raw = record
+        .raw_upstream_error
+        .as_ref()
+        .expect("raw upstream error survives terminal delivery and usage recording");
+    assert!(raw.body.contains("model_access_restricted"));
+    assert_eq!(raw.source, "external_pool_stream");
+    assert!(
+        record
+            .external_pool_billing
+            .as_ref()
+            .is_some_and(|billing| billing.raw_usage.output_tokens < 1234),
+        "raw upstream usage must not contain the additional tokens"
+    );
+    drop(manager);
+    postgres.drop_test_schema().await.unwrap();
 }

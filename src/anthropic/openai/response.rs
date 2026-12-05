@@ -164,7 +164,7 @@ pub(super) fn openai_error_with_details(error: &Value) -> Value {
         error["type"].as_str().unwrap_or("api_error"),
         error["message"].as_str().unwrap_or("upstream error"),
     );
-    for key in ["code", "source", "tags", "rule_ids"] {
+    for key in ["status", "code", "source", "tags", "rule_ids"] {
         if let Some(value) = error.get(key) {
             result["error"][key] = value.clone();
         }
@@ -862,5 +862,21 @@ mod tests {
             })
         );
         assert_eq!(parser.finish(), None);
+    }
+}
+
+#[cfg(test)]
+mod timeout_metadata_tests {
+    use super::*;
+
+    #[test]
+    fn openai_timeout_conversion_preserves_explicit_status_and_local_classification() {
+        let source = crate::anthropic::upstream_timeout::UpstreamTimeoutKind::FirstOutput
+            .error_body(Some("req_timeout_adapter"), true);
+        let result = openai_error_from_anthropic(&source).unwrap();
+        assert_eq!(result["error"]["status"], 504);
+        assert_eq!(result["error"]["code"], "upstream_first_output_timeout");
+        assert_eq!(result["error"]["source"], "local");
+        assert_eq!(result["error"]["tags"][0], "local_timeout");
     }
 }

@@ -1991,6 +1991,7 @@ pub struct RuntimeConfigResponse {
     pub kiro_upstream_stream_retry_max_attempts: u32,
     pub kiro_upstream_usage_only_retry_max_attempts: u32,
     pub inference_upstream_max_attempts: u32,
+    pub inference_first_output_timeout_secs: u64,
     pub auxiliary_upstream_max_attempts: u32,
     pub auxiliary_upstream_max_concurrent_requests: u32,
     pub auxiliary_upstream_runtime: AuxiliaryUpstreamRuntimeResponse,
@@ -2213,6 +2214,8 @@ pub struct UpdateRuntimeConfigRequest {
     pub kiro_upstream_usage_only_retry_max_attempts: Option<u32>,
     #[serde(default)]
     pub inference_upstream_max_attempts: Option<u32>,
+    #[serde(default)]
+    pub inference_first_output_timeout_secs: Option<u64>,
     #[serde(default)]
     pub auxiliary_upstream_max_attempts: Option<u32>,
     #[serde(default)]

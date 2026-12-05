@@ -200,22 +200,17 @@ impl ProtectionContext {
     }
 
     pub(crate) fn handling_fee_assessment(&self, metadata: &MetadataEvent) -> Option<Value> {
-        if !self.config.handling_fee.enabled {
-            return None;
-        }
-        let amount = self
-            .config
-            .handling_fee
-            .amount_units()
-            .ok()
-            .filter(|amount| *amount > 0)?;
-        let markers = metadata.matching_error_markers(&self.config.upstream_error_markers);
-        if markers.is_empty() {
-            return None;
-        }
-        Some(
-            json!({"version":1,"amountUnits":amount,"scale":8,"currency":"USD","matchedMarkers":markers,"reasonCode":super::risk_error::RiskError::from_metadata(metadata).code,"settlement":"receiving_gateway_required","rawTokenUsageUnchanged":true}),
-        )
+        // This is an observation receipt, not a second settlement path. The
+        // shared inference budget projects billable output tokens exactly once
+        // at final public-model pricing; it retains the actual raw usage.
+        let state = super::handling_fee::HandlingFeeState::new(
+            self.config.handling_fee.clone(),
+            self.config.upstream_error_markers.clone(),
+        );
+        state
+            .observe_trusted(metadata)
+            .then(|| state.assessment())
+            .flatten()
     }
 
     pub(crate) async fn upstream(
@@ -237,7 +232,9 @@ impl ProtectionContext {
             self.config.enabled && self.config.disable_model_access_restricted_account,
         );
         self.record(request,Some(credential),"upstream_refusal",json!({"upstreamRefusal":metadata,
-            "riskError":super::risk_error::RiskError::from_metadata(metadata).with_policy_stop(hold || account_tag.is_some()),
+            "riskError":super::risk_error::RiskError::from_metadata(metadata)
+                .with_policy_stop(hold || account_tag.is_some())
+                .with_non_retryable_request(self.config.non_retryable_upstream_refusal),
             "matchedErrorMarkers":metadata.matched_error_markers,
             "handlingFee":self.handling_fee_assessment(metadata),
             "credentialLabel":label,

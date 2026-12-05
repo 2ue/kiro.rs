@@ -1,8 +1,13 @@
 //! Stable, public refusal reasons. No credential identifiers or raw error bodies.
 use super::{envelope, request_screening::ScreeningHit};
 use crate::kiro::model::events::MetadataEvent;
-use axum::{http::StatusCode, response::Response};
+use axum::{
+    Json,
+    http::{HeaderValue, StatusCode},
+    response::{IntoResponse, Response},
+};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 const DETAIL_PREFIX: &str = "upstream_refusal_policy_blocked:";
 
@@ -80,6 +85,47 @@ impl RiskError {
         self
     }
 
+    /// Only an explicit upstream request stop can opt into this client-error
+    /// contract. Local rules and ordinary upstream errors keep their status.
+    pub fn with_non_retryable_request(mut self, enabled: bool) -> Self {
+        if enabled
+            && self.source == "upstream"
+            && self.tags.iter().any(|tag| tag == "policy:request_stopped")
+            && !self
+                .tags
+                .iter()
+                .any(|tag| tag == "policy:non_retryable_request")
+        {
+            self.tags.push("policy:non_retryable_request".into());
+        }
+        self
+    }
+
+    pub fn is_non_retryable_request(&self) -> bool {
+        self.source == "upstream"
+            && self.tags.iter().any(|tag| tag == "policy:request_stopped")
+            && self
+                .tags
+                .iter()
+                .any(|tag| tag == "policy:non_retryable_request")
+    }
+
+    /// HTTP and committed SSE expose the same semantic status. Omitting status
+    /// for the default-off path preserves its existing public error envelope.
+    pub fn public_error(&self) -> Value {
+        let mut error = json!({
+            "type":"permission_error", "message":self.message,
+            "code":self.code, "source":self.source, "tags":self.tags,
+        });
+        if !self.rule_ids.is_empty() {
+            error["rule_ids"] = json!(self.rule_ids);
+        }
+        if self.is_non_retryable_request() {
+            error["status"] = json!(StatusCode::BAD_REQUEST.as_u16());
+        }
+        error
+    }
+
     pub fn local_rules(hits: &[ScreeningHit], reasoning: bool) -> Self {
         let rule_ids = hits
             .iter()
@@ -125,6 +171,27 @@ impl RiskError {
     }
 
     pub fn response(&self, status: StatusCode, request_id: &str) -> Response {
+        if self.is_non_retryable_request() {
+            let status = StatusCode::BAD_REQUEST;
+            let body = json!({"type":"error","error":self.public_error(),"request_id":request_id});
+            crate::diagnostics::capture::record(
+                "client_response",
+                Some(request_id),
+                || json!({"kind":"error","status":status.as_u16(),"body":body}),
+            );
+            let mut response = (status, Json(body)).into_response();
+            envelope::insert_request_id_headers(response.headers_mut(), request_id);
+            envelope::insert_should_retry_header(response.headers_mut(), status);
+            for (name, value) in [
+                ("x-error-source", self.source.as_str()),
+                ("x-error-code", self.code.as_str()),
+            ] {
+                if let Ok(value) = HeaderValue::from_str(value) {
+                    response.headers_mut().insert(name, value);
+                }
+            }
+            return response;
+        }
         envelope::tagged_error_response_with_id(
             status,
             "permission_error",
@@ -156,6 +223,60 @@ mod tests {
         assert_eq!(
             session.tags,
             vec!["local_interception", "local:session_blocked"]
+        );
+    }
+
+    #[tokio::test]
+    async fn non_retryable_upstream_request_is_opt_in_and_keeps_reason_and_headers() {
+        let metadata: MetadataEvent = serde_json::from_value(
+            json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER"}}}),
+        )
+        .unwrap();
+        for enabled in [false, true] {
+            let risk = RiskError::from_metadata(&metadata)
+                .with_policy_stop(true)
+                .with_non_retryable_request(enabled)
+                .with_non_retryable_request(enabled);
+            let response = risk.response(StatusCode::FORBIDDEN, "req_non_retryable");
+            assert_eq!(
+                response.status(),
+                if enabled {
+                    StatusCode::BAD_REQUEST
+                } else {
+                    StatusCode::FORBIDDEN
+                }
+            );
+            assert_eq!(response.headers()["x-should-retry"], "false");
+            assert_eq!(response.headers()["x-error-source"], "upstream");
+            assert_eq!(response.headers()["x-error-code"], "upstream_cyber");
+            let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap();
+            let value: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(value["error"]["type"], "permission_error");
+            assert_eq!(value["error"]["code"], "upstream_cyber");
+            assert_eq!(value["error"]["status"].as_u64(), enabled.then_some(400));
+            assert_eq!(
+                risk.tags
+                    .iter()
+                    .filter(|tag| *tag == "policy:non_retryable_request")
+                    .count(),
+                usize::from(enabled)
+            );
+            assert!(value.get("usage").is_none());
+        }
+        let ordinary = RiskError::from_metadata(&metadata).with_non_retryable_request(true);
+        assert!(
+            !ordinary.is_non_retryable_request(),
+            "an upstream error without policy stop is unchanged"
+        );
+        let local = RiskError::blocked_session()
+            .with_policy_stop(true)
+            .with_non_retryable_request(true);
+        assert!(!local.is_non_retryable_request());
+        assert_eq!(
+            local.response(StatusCode::FORBIDDEN, "req_local").status(),
+            StatusCode::FORBIDDEN
         );
     }
 }

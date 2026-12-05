@@ -58,6 +58,7 @@ const FIELD_LABELS: Record<string, string> = {
   kiroUpstreamStreamRetryMaxAttempts: '首输出前普通错误最多尝试',
   kiroUpstreamUsageOnlyRetryMaxAttempts: 'usage-only 最多尝试',
   inferenceUpstreamMaxAttempts: '单请求推理发送硬上限',
+  inferenceFirstOutputTimeoutSecs: '单请求首内容总期限',
   auxiliaryUpstreamMaxAttempts: '单请求辅助发送硬上限',
   auxiliaryUpstreamMaxConcurrentRequests: '单实例辅助并发上限',
   kiroUpstreamStreamRetryOnIdleTimeout: '静默超时可换号',

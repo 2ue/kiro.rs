@@ -2767,6 +2767,7 @@ export interface RuntimeConfig {
   kiroUpstreamStreamRetryMaxAttempts: number
   kiroUpstreamUsageOnlyRetryMaxAttempts: number
   inferenceUpstreamMaxAttempts: number
+  inferenceFirstOutputTimeoutSecs: number
   auxiliaryUpstreamMaxAttempts: number
   auxiliaryUpstreamMaxConcurrentRequests: number
   auxiliaryUpstreamRuntime: AuxiliaryUpstreamRuntime
@@ -3634,10 +3635,24 @@ export interface SubscriptionModelListsResponse {
 export type ScreeningAction = 'off' | 'observe' | 'external_only' | 'block'
 export type ScreeningMatch = 'keywords' | 'regex' | 'repeated_request'
 export type ScreeningScope = 'system' | 'current_user' | 'user_history' | 'tool_results'
+export interface ScreeningSequenceStep {
+  source: 'user' | 'assistant' | 'tool_result'
+  patterns: string[]
+  forbiddenPatterns?: string[]
+  toolName?: string
+  toolInputPatterns?: string[]
+}
+export interface ScreeningSequence {
+  steps: ScreeningSequenceStep[]
+  maxMessages: number
+  maxGapMessages: number
+  finalGapMessages: number
+}
 export interface ScreeningRule {
   id: string; name: string; category: string; action: ScreeningAction; matchType: ScreeningMatch
   scopes: ScreeningScope[]; keywordGroups: string[][]; patterns: string[]; exclusions: string[]
   requiredUserPatterns?: string[]
+  requiredSequence?: ScreeningSequence | null
   routes: string[]; exemptKeyIds: string[]; ignoreQuoted: boolean; ignoreNegated: boolean
   ignoreDiscussion: boolean; windowChars: number; minChars: number; maxOutputTokens: number | null
   maxMessages: number | null; requireNoTools: boolean; requireEmptySystem: boolean
@@ -3651,9 +3666,10 @@ export interface SessionProtectionConfig {
   disableSelectedModelAccount: boolean
   blockModelAccessRestrictedSession: boolean
   disableModelAccessRestrictedAccount: boolean
+  nonRetryableUpstreamRefusal?: boolean
   upstreamErrorMarkers: string[]
   blockMatchedErrorSession: boolean
-  handlingFee: { enabled: boolean; amountUsd: string }
+  handlingFee: { enabled: boolean; amountUsd: string; mode?: 'usd' | 'output_tokens'; outputTokens?: number }
 }
 export interface RequestScreeningConfig { rules: ScreeningRule[]; sessionProtection?: SessionProtectionConfig }
 

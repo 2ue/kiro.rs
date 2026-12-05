@@ -10,12 +10,73 @@ static SCREENING_LOG_THROTTLE: std::sync::LazyLock<crate::common::log_throttle::
 pub(super) async fn handle_messages_endpoint(
     state: AppState,
     headers: HeaderMap,
+    raw_body: Bytes,
+    endpoint: String,
+    request_api_key_id: Option<String>,
+    ingress_id: Option<String>,
+    attribution: Option<RequestRejectionAttribution>,
+    original_body: Option<Bytes>,
+) -> Response {
+    let runtime = state
+        .kiro_provider
+        .as_ref()
+        .map(|provider| request_runtime_config(&state, provider))
+        .unwrap_or_else(|| Arc::new(RequestRuntimeConfig::from_app_state(&state)));
+    let policy = &runtime.request_screening.session_protection;
+    let fee = policy.handling_fee.configured_positive().then(|| {
+        Arc::new(super::super::handling_fee::HandlingFeeState::new(
+            policy.handling_fee.clone(),
+            policy.upstream_error_markers.clone(),
+        ))
+    });
+    let probe = fee.as_ref().map(|_| probe_raw_messages_body(&raw_body));
+    let model = probe
+        .as_ref()
+        .and_then(|probe| probe.model.clone())
+        .unwrap_or_default();
+    let requested_stream = probe
+        .as_ref()
+        .and_then(|probe| probe.stream)
+        .unwrap_or(false);
+    let pricing = state.pricing_catalog.clone();
+    let response = handle_messages_endpoint_inner(
+        state,
+        headers,
+        raw_body,
+        endpoint,
+        request_api_key_id,
+        ingress_id,
+        attribution,
+        original_body,
+        fee.clone(),
+    )
+    .await;
+    match fee {
+        Some(fee) => {
+            super::super::handling_fee_delivery::deliver(
+                response,
+                fee,
+                pricing,
+                model,
+                requested_stream,
+            )
+            .await
+        }
+        None => response,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_messages_endpoint_inner(
+    state: AppState,
+    headers: HeaderMap,
     mut raw_body: Bytes,
     endpoint: String,
     request_api_key_id: Option<String>,
     ingress_id: Option<String>,
     attribution: Option<RequestRejectionAttribution>,
     original_body: Option<Bytes>,
+    handling_fee: Option<Arc<super::super::handling_fee::HandlingFeeState>>,
 ) -> Response {
     let original_body = original_body.unwrap_or_else(|| raw_body.clone());
     let runtime_config = state
@@ -28,6 +89,11 @@ pub(super) async fn handle_messages_endpoint(
         runtime_config.auxiliary_upstream_max_attempts,
     ));
     inference_attempt_budget.set_dispatch_route(&endpoint);
+    inference_attempt_budget
+        .set_first_output_deadline_after(runtime_config.inference_first_output_timeout_secs);
+    if let Some(fee) = handling_fee {
+        inference_attempt_budget.set_handling_fee(fee);
+    }
     let local_dispatch_max_wait_secs = state
         .kiro_provider
         .as_ref()
@@ -94,7 +160,7 @@ pub(super) async fn handle_messages_endpoint(
             .request_screening
             .session_protection
             .handling_fee
-            .enabled
+            .configured_positive()
     {
         let Some(pool) = state
             .kiro_provider

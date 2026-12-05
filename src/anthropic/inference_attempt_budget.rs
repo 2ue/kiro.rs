@@ -209,6 +209,8 @@ pub(crate) struct InferenceAttemptBudget {
     auxiliary: Arc<AuxiliaryAttemptBudget>,
     started_at: Instant,
     dispatch_deadline: OnceLock<Instant>,
+    first_output_deadline: OnceLock<Instant>,
+    semantic_output_seen: AtomicBool,
     local_retry_handoff: Mutex<Option<LocalRetryHandoffPolicy>>,
     /// Request entry route (e.g. `/cc/v1/messages`) used to apply per-credential route
     /// rules on every local dispatch of this request, including stream retries and MCP calls.
@@ -219,6 +221,7 @@ pub(crate) struct InferenceAttemptBudget {
     policy_stopped: AtomicBool,
     protection: OnceLock<Arc<super::session_protection::ProtectionContext>>,
     risk_error: OnceLock<super::risk_error::RiskError>,
+    handling_fee: OnceLock<Arc<super::handling_fee::HandlingFeeState>>,
     /// 本请求内已经空回（只有 usage/metadata、零帧或空响应体）的本地账号。同一请求后续派发
     /// 跳过它们；是否另外冷却由全局开关 `credentialEmptyTurnCooldownEnabled` 决定。
     empty_turn_credential_ids: Mutex<HashSet<u64>>,
@@ -255,6 +258,8 @@ impl InferenceAttemptBudget {
             auxiliary: Arc::new(AuxiliaryAttemptBudget::new(auxiliary_max_attempts)),
             started_at: Instant::now(),
             dispatch_deadline: OnceLock::new(),
+            first_output_deadline: OnceLock::new(),
+            semantic_output_seen: AtomicBool::new(false),
             local_retry_handoff: Mutex::new(None),
             dispatch_route: OnceLock::new(),
             screening_metadata: OnceLock::new(),
@@ -263,6 +268,7 @@ impl InferenceAttemptBudget {
             policy_stopped: AtomicBool::new(false),
             protection: OnceLock::new(),
             risk_error: OnceLock::new(),
+            handling_fee: OnceLock::new(),
             empty_turn_credential_ids: Mutex::new(HashSet::new()),
             credential_dispatch_elapsed_ms: AtomicU64::new(0),
             upstream_header_wait_ms: AtomicU64::new(0),
@@ -274,6 +280,39 @@ impl InferenceAttemptBudget {
         self.external_only.store(true, Ordering::Release);
     }
 
+    /// One clock for the whole business request, including internal retries and
+    /// channel handoffs. Zero keeps the existing disabled configuration.
+    pub(crate) fn set_first_output_deadline_after(&self, timeout_secs: u64) {
+        if timeout_secs == 0 {
+            return;
+        }
+        if let Some(deadline) = self
+            .started_at
+            .checked_add(Duration::from_secs(timeout_secs))
+        {
+            let _ = self.first_output_deadline.set(deadline);
+        }
+    }
+
+    /// Unlike downstream commitment, this is satisfied only by actual content,
+    /// reasoning or a tool call. message_start and ping must not clear it.
+    pub(crate) fn mark_semantic_output(&self) {
+        self.semantic_output_seen.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn first_output_deadline(&self) -> Option<Instant> {
+        if self.semantic_output_seen.load(Ordering::Acquire) {
+            return None;
+        }
+        self.first_output_deadline.get().copied()
+    }
+
+    /// None means disabled/satisfied; Some(ZERO) means expired, not disabled.
+    pub(crate) fn remaining_first_output_timeout(&self) -> Option<Duration> {
+        self.first_output_deadline()
+            .map(|deadline| deadline.saturating_duration_since(Instant::now()))
+    }
+
     pub(crate) fn set_protection(
         &self,
         context: Arc<super::session_protection::ProtectionContext>,
@@ -283,6 +322,14 @@ impl InferenceAttemptBudget {
 
     pub(crate) fn protection(&self) -> Option<&Arc<super::session_protection::ProtectionContext>> {
         self.protection.get()
+    }
+
+    pub(crate) fn set_handling_fee(&self, fee: Arc<super::handling_fee::HandlingFeeState>) {
+        let _ = self.handling_fee.set(fee);
+    }
+
+    pub(crate) fn handling_fee(&self) -> Option<&Arc<super::handling_fee::HandlingFeeState>> {
+        self.handling_fee.get()
     }
 
     pub(crate) fn refusal_metadata<'a>(
@@ -594,6 +641,51 @@ fn nonzero_ms(target: &AtomicU64) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn first_output_deadline_survives_retries_and_downstream_ping_commitment() {
+        use super::*;
+
+        let budget = InferenceAttemptBudget::new(4);
+        budget.set_first_output_deadline_after(0);
+        assert!(budget.remaining_first_output_timeout().is_none());
+        budget.set_first_output_deadline_after(90);
+        let original = budget.first_output_deadline().unwrap();
+        assert_eq!(original, budget.started_at() + Duration::from_secs(90));
+        for kind in [
+            InferenceAttemptKind::LocalCredential,
+            InferenceAttemptKind::ExternalPool,
+            InferenceAttemptKind::Mcp,
+        ] {
+            budget.reserve(kind, 0).unwrap();
+            budget.set_first_output_deadline_after(600);
+            assert_eq!(budget.first_output_deadline(), Some(original));
+        }
+        budget.mark_downstream_committed();
+        assert_eq!(budget.first_output_deadline(), Some(original));
+        assert!(budget.remaining_first_output_timeout().unwrap() <= Duration::from_secs(90));
+        budget.mark_semantic_output();
+        assert!(budget.remaining_first_output_timeout().is_none());
+        budget.set_first_output_deadline_after(600);
+        assert!(budget.first_output_deadline().is_none());
+    }
+
+    #[test]
+    fn expired_first_output_deadline_is_zero_instead_of_disabled() {
+        use super::*;
+
+        let budget = InferenceAttemptBudget::new(4);
+        budget
+            .first_output_deadline
+            .set(Instant::now() - Duration::from_secs(1))
+            .unwrap();
+        assert_eq!(
+            budget.remaining_first_output_timeout(),
+            Some(Duration::ZERO)
+        );
+        budget.mark_semantic_output();
+        assert_eq!(budget.remaining_first_output_timeout(), None);
+    }
+
     #[test]
     fn refusal_policy_stops_every_route_without_consuming_synthetic_attempts() {
         use super::*;
