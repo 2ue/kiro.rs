@@ -87,6 +87,51 @@ pub struct ForcedModelRouteOverride {
     pub enabled: Option<bool>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ForcedImageRoutingConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_target")]
+    pub target: String,
+    #[serde(default = "default_true")]
+    pub only_when_unsupported: bool,
+    /// 空列表沿用单目标配置；候选顺序完全由管理员指定。
+    #[serde(default)]
+    pub candidates: Vec<ForcedImageCandidate>,
+    /// 仅这些明确配置的模型被视作纯文本；未配置不限制输入类型。
+    #[serde(default)]
+    pub text_only_models: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ForcedImageCandidate {
+    pub model: String,
+    /// 默认不要求账号目录；启用后只使用明确支持该模型的账号。
+    #[serde(default)]
+    pub require_explicit_support: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ForcedCredentialTarget {
+    pub model: String,
+    pub rank: usize,
+    pub require_explicit_support: bool,
+}
+
+impl Default for ForcedImageRoutingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            target: default_target(),
+            only_when_unsupported: true,
+            candidates: Vec::new(),
+            text_only_models: Vec::new(),
+        }
+    }
+}
+
 /// 上下文退避参数。窗口取目标模型目录中的 `maxInputTokens`，没有时按 200K。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -304,6 +349,8 @@ pub struct ForcedModelMappingConfig {
     #[serde(default)]
     pub model_overrides: BTreeMap<String, String>,
     #[serde(default)]
+    pub image_routing: ForcedImageRoutingConfig,
+    #[serde(default)]
     pub context_backoff: ForcedContextBackoffConfig,
     /// 外显模型为 Opus 5.5 且思考隐藏时，把工具调用之前的文字作为 thinking 块下发。
     #[serde(default = "default_true")]
@@ -326,6 +373,7 @@ impl Default for ForcedModelMappingConfig {
             listed_models: default_listed_models(),
             path_overrides: BTreeMap::new(),
             model_overrides: BTreeMap::new(),
+            image_routing: ForcedImageRoutingConfig::default(),
             context_backoff: ForcedContextBackoffConfig::default(),
             interleaved_text_as_thinking: true,
             default_thinking_enabled: false,
@@ -388,6 +436,28 @@ impl ForcedModelMappingConfig {
             })
             .collect();
         self.context_backoff = self.context_backoff.normalized();
+        self.image_routing.target =
+            crate::model::model_identity::canonical_model_id(&self.image_routing.target);
+        if self.image_routing.target.is_empty() {
+            self.image_routing.target = default_target();
+        }
+        self.image_routing.text_only_models =
+            crate::model::model_support::normalize_supported_models(
+                self.image_routing.text_only_models,
+            );
+        let mut seen_candidates = std::collections::BTreeSet::new();
+        self.image_routing.candidates = self
+            .image_routing
+            .candidates
+            .into_iter()
+            .filter_map(|mut candidate| {
+                candidate.model =
+                    crate::model::model_identity::canonical_model_id(&candidate.model);
+                (!candidate.model.is_empty() && seen_candidates.insert(candidate.model.clone()))
+                    .then_some(candidate)
+            })
+            .take(16)
+            .collect();
         self.knowledge = self
             .knowledge
             .into_iter()
@@ -424,6 +494,17 @@ impl ForcedModelMappingConfig {
             .map(|rule| rule.target.clone())
             .chain(self.model_overrides.values().cloned())
             .chain(std::iter::once(self.default_target.clone()))
+            .chain(
+                (self.image_routing.enabled && self.image_routing.candidates.is_empty())
+                    .then(|| self.image_routing.target.clone()),
+            )
+            .chain(
+                self.image_routing
+                    .candidates
+                    .iter()
+                    .filter(|_| self.image_routing.enabled)
+                    .map(|candidate| candidate.model.clone()),
+            )
             .collect();
         targets.sort();
         targets.dedup();
@@ -434,6 +515,23 @@ impl ForcedModelMappingConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_routing_is_opt_in_and_only_enabled_targets_join_validation() {
+        let defaults: ForcedModelMappingConfig = serde_json::from_str("{}").unwrap();
+        assert!(!defaults.image_routing.enabled);
+        assert!(defaults.image_routing.only_when_unsupported);
+        let mut config = defaults;
+        config.image_routing.target = " Custom-Vision ".into();
+        assert!(!config.targets().contains(&" Custom-Vision ".into()));
+        config.image_routing.enabled = true;
+        let config = config.normalized();
+        assert_eq!(config.image_routing.target, "custom-vision");
+        assert!(config.targets().contains(&"custom-vision".into()));
+        let restored: ForcedModelMappingConfig =
+            serde_json::from_value(serde_json::to_value(&config).unwrap()).unwrap();
+        assert_eq!(restored, config);
+    }
 
     #[test]
     fn thinking_defaults_survive_missing_fields_and_explicit_legacy_policy() {

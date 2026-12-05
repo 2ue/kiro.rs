@@ -121,6 +121,8 @@ use crate::kiro::token_manager::{
 
 #[path = "handlers/forced_summary_call.rs"]
 mod forced_summary_call;
+#[path = "handlers/forced_target_routing.rs"]
+mod forced_target_routing;
 #[path = "handlers/injection_preview.rs"]
 mod injection_preview;
 #[path = "handlers/local_body_pipeline.rs"]
@@ -4291,6 +4293,17 @@ impl RequestUsageContext {
         fallback_from_sticky: bool,
         credential_attempts: Vec<KiroCredentialAttempt>,
     ) -> CredentialUsageContext {
+        let credential_attempts = self
+            .latency
+            .inference_attempt_budget
+            .forced_dispatch
+            .get()
+            .map_or_else(
+                || credential_attempts.clone(),
+                |plan| {
+                    merge_credential_attempts(plan.prior_attempts(), credential_attempts.clone())
+                },
+            );
         CredentialUsageContext {
             request: self,
             credential_id,
@@ -6835,7 +6848,12 @@ fn prepare_usage_context_with_inference_attempt_budget(
         .as_ref()
         .map(|plan| plan.cache_jitter_seed())
         .unwrap_or(0);
-    let request_id = envelope::request_id();
+    let request_id = inference_attempt_budget
+        .forced_dispatch
+        .get()
+        .map_or_else(envelope::request_id, |plan| {
+            plan.request_id.get_or_init(envelope::request_id).clone()
+        });
     let error_id = request_id.clone();
     let reported_cache_creation_seed = prompt_cache_profile
         .as_ref()
@@ -6975,15 +6993,23 @@ fn prepare_usage_context_with_inference_attempt_budget(
         simulated_source,
         payload_breakdown: None,
         payload_guard_report: None,
-        error_metadata: Arc::new(Mutex::new(None)),
+        error_metadata: inference_attempt_budget.forced_dispatch.get().map_or_else(
+            || Arc::new(Mutex::new(None)),
+            |plan| plan.error_metadata.clone(),
+        ),
         route_subtype_override: None,
         fallback_reason: None,
         local_preflight: None,
         external_attempts: Vec::new(),
-        started_at: Instant::now(),
+        started_at: inference_attempt_budget
+            .forced_dispatch
+            .get()
+            .map_or_else(Instant::now, |plan| {
+                *plan.started_at.get_or_init(Instant::now)
+            }),
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
-        recorded: Arc::new(AtomicBool::new(false)),
+        recorded: inference_attempt_budget.usage_recorded.clone(),
         billing_override: Arc::new(Mutex::new(None)),
         delivered: Arc::new(Mutex::new(Default::default())),
         latency: RequestLatencyTraceState::with_inference_attempt_budget(inference_attempt_budget),
@@ -9149,7 +9175,42 @@ pub(crate) async fn post_messages_for_endpoint_with_original(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn post_messages_inner(
+fn post_messages_inner(
+    state: AppState,
+    headers: HeaderMap,
+    effective_raw_body: Bytes,
+    effective_raw_probe: Arc<RawMessagesBodyProbe>,
+    raw_body: Bytes,
+    payload: MessagesRequest,
+    endpoint: String,
+    inference_attempt_budget: Arc<InferenceAttemptBudget>,
+    request_api_key_id: Option<String>,
+    ingress_id: Option<String>,
+    requires_normalized_body: bool,
+    attribution: Option<RequestRejectionAttribution>,
+    raw_preflight_failure: Option<RawExternalPreflightFailure>,
+    runtime_override: Option<Arc<RequestRuntimeConfig>>,
+) -> futures::future::BoxFuture<'static, Response> {
+    Box::pin(post_messages_inner_impl(
+        state,
+        headers,
+        effective_raw_body,
+        effective_raw_probe,
+        raw_body,
+        payload,
+        endpoint,
+        inference_attempt_budget,
+        request_api_key_id,
+        ingress_id,
+        requires_normalized_body,
+        attribution,
+        raw_preflight_failure,
+        runtime_override,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn post_messages_inner_impl(
     state: AppState,
     headers: HeaderMap,
     effective_raw_body: Bytes,
@@ -9163,6 +9224,7 @@ async fn post_messages_inner(
     requires_normalized_body: bool,
     attribution: Option<RequestRejectionAttribution>,
     raw_preflight_failure: Option<RawExternalPreflightFailure>,
+    runtime_override: Option<Arc<RequestRuntimeConfig>>,
 ) -> Response {
     tracing::debug!(
         endpoint = endpoint,
@@ -9193,7 +9255,24 @@ async fn post_messages_inner(
             return response;
         }
     };
-    let runtime_config = request_runtime_config(&state, &provider);
+    let runtime_config =
+        runtime_override.unwrap_or_else(|| request_runtime_config(&state, &provider));
+    forced_target_routing::initialize_reroute(
+        &state,
+        &headers,
+        &effective_raw_body,
+        &effective_raw_probe,
+        &raw_body,
+        &payload,
+        &endpoint,
+        &inference_attempt_budget,
+        &request_api_key_id,
+        &ingress_id,
+        requires_normalized_body,
+        &attribution,
+        &raw_preflight_failure,
+        &runtime_config,
+    );
     let thinking_intent = super::thinking_policy::ThinkingIntent::capture(&payload);
     let request_body_bytes = raw_body.len().max(effective_raw_body.len());
     record_external_pool_wire_debug_handler_ingress(
@@ -9331,9 +9410,19 @@ async fn post_messages_inner(
     }
     // 强制模型收敛只作用于本地 Kiro 请求：外部池兜底拿到的是改写前的客户端请求。
     let pre_forced_payload = external_fallback.as_ref().map(|_| payload.clone());
-    let forced_target = runtime_config
-        .forced_model_mapping_for(&endpoint)
-        .and_then(|config| super::forced_model::apply_forced_mapping(&mut payload, config));
+    let forced_target = forced_target_routing::resolve(
+        &state,
+        &runtime_config,
+        &endpoint,
+        &payload,
+        inference_attempt_budget.as_ref(),
+    )
+    .map(|forced| {
+        let config = runtime_config
+            .forced_model_mapping_for(&endpoint)
+            .expect("resolved forced config");
+        super::forced_model::apply_resolved_forced_mapping(&mut payload, config, forced)
+    });
 
     if let Some(external) = external_fallback.as_mut() {
         let mut external_payload = pre_forced_payload.unwrap_or_else(|| payload.clone());
@@ -9366,48 +9455,74 @@ async fn post_messages_inner(
         }
     }
 
-    let mut model_resolution =
-        match resolve_request_model(&state, &runtime_config, &endpoint, &payload) {
-            Ok(mut resolution) => {
-                resolution.forced = forced_target.clone().map(|mut forced| {
-                    if let Some(window) = resolution
-                        .upstream_model
-                        .as_deref()
-                        .and_then(|model| state.model_capabilities.max_input_tokens_for(model))
-                        .filter(|tokens| *tokens > 0)
-                    {
-                        forced.target_window_tokens = window;
-                    }
-                    forced
+    let mut model_resolution = match forced_target_routing::selected_resolution(
+        &state,
+        &runtime_config,
+        &inference_attempt_budget,
+    )
+    .unwrap_or_else(|| resolve_request_model(&state, &runtime_config, &endpoint, &payload))
+    {
+        Ok(mut resolution) => {
+            if let Some(note) = forced_target
+                .as_ref()
+                .and_then(|forced| forced.routing_note.as_deref())
+            {
+                resolution.note = Some(match resolution.note.take() {
+                    Some(existing) => format!("{existing}; {note}"),
+                    None => note.to_string(),
                 });
-                resolution
             }
-            Err(response) => {
-                if let Some(external_response) = maybe_forward_external_after_local_error(
-                    external_fallback.as_ref(),
-                    &envelope::request_id(),
-                    &format!("模型不支持: {}", payload.model),
-                    Vec::new(),
-                )
-                .await
+            resolution.forced = forced_target.clone().map(|mut forced| {
+                if let Some(window) = resolution
+                    .upstream_model
+                    .as_deref()
+                    .and_then(|model| state.model_capabilities.max_input_tokens_for(model))
+                    .filter(|tokens| *tokens > 0)
                 {
-                    return external_response;
+                    forced.target_window_tokens = window;
                 }
-                let rejected_resolution = forced_target.clone().map(|forced| ModelResolution {
-                    forced: Some(forced),
-                    ..ModelResolution::unsupported(payload.model.clone())
-                });
-                record_pre_usage_rejection_for_request(
-                    attribution.as_ref(),
-                    RequestRejectionReason::ModelUnsupported,
-                    &endpoint,
-                    &response,
-                    &payload,
-                    rejected_resolution.as_ref(),
-                );
-                return response;
+                forced
+            });
+            resolution
+        }
+        Err(response) => {
+            if let Some(external_response) = maybe_forward_external_after_local_error(
+                external_fallback.as_ref(),
+                &envelope::request_id(),
+                &format!("模型不支持: {}", payload.model),
+                Vec::new(),
+            )
+            .await
+            {
+                return external_response;
             }
-        };
+            let rejected_resolution = forced_target.clone().map(|forced| ModelResolution {
+                forced: Some(forced),
+                ..ModelResolution::unsupported(payload.model.clone())
+            });
+            record_pre_usage_rejection_for_request(
+                attribution.as_ref(),
+                RequestRejectionReason::ModelUnsupported,
+                &endpoint,
+                &response,
+                &payload,
+                rejected_resolution.as_ref(),
+            );
+            return response;
+        }
+    };
+    if let Some(response) = forced_target_routing::validate_local_target(&state, &model_resolution)
+    {
+        record_pre_usage_rejection_for_request(
+            attribution.as_ref(),
+            RequestRejectionReason::ModelUnsupported,
+            &endpoint,
+            &response,
+            &payload,
+            Some(&model_resolution),
+        );
+        return response;
+    }
     if let Some(external) = external_fallback.as_mut() {
         external.local_upstream_model = model_resolution.upstream_model.clone();
         external.model_resolution = Some(external_route_model_resolution(model_resolution.clone()));
@@ -9816,7 +9931,7 @@ async fn post_messages_inner(
             )
         },
     );
-    let prepared_local = match prepare_result {
+    let mut prepared_local = match prepare_result {
         Ok(prepared) => prepared,
         Err(error) => {
             record_pre_usage_rejection_with_metadata_for_request(
@@ -9831,6 +9946,18 @@ async fn post_messages_inner(
             return error.response;
         }
     };
+    if inference_attempt_budget
+        .forced_dispatch
+        .get()
+        .is_some_and(|plan| plan.is_rerouted())
+    {
+        let conversation = &mut prepared_local.kiro_request.conversation_state;
+        conversation.conversation_id = uuid::Uuid::new_v4().to_string();
+        conversation.agent_continuation_id = Some(uuid::Uuid::new_v4().to_string());
+        prepared_local.conversation_id = conversation.conversation_id.clone();
+        prepared_local.request_body = serialize_kiro_request(&prepared_local.kiro_request)
+            .expect("prepared Kiro request remains serializable after identity refresh");
+    }
     let local_body_pipeline::PreparedLocalKiroBody {
         request_body,
         kiro_request,
@@ -11467,6 +11594,11 @@ async fn handle_stream_request(
                         }
                     }
                 } else {
+                    if let Some(response) =
+                        forced_target_routing::retry_provider_error(&usage_context, &e).await
+                    {
+                        return response;
+                    }
                     if let Some(outcome) = maybe_external_fallback_after_local_error_outcome(
                         external_fallback.as_ref(),
                         &request_id,
@@ -13276,6 +13408,11 @@ fn usage_only_retry_request(
     Some((body, request))
 }
 
+enum NonStreamRetryOutcome {
+    Upstream(crate::kiro::provider::KiroApiResponse),
+    Rerouted(Response),
+}
+
 struct NonStreamEmptyTurnRetry<'a> {
     provider: &'a Arc<KiroProvider>,
     request_body: &'a str,
@@ -13324,7 +13461,7 @@ async fn retry_non_stream_empty_turn(
     retry: NonStreamEmptyTurnRetry<'_>,
     completion: &crate::kiro::provider::KiroApiCompletion,
     detail: &str,
-) -> Option<crate::kiro::provider::KiroApiResponse> {
+) -> Option<NonStreamRetryOutcome> {
     let config = retry.stream_retry_config;
     let reason = if detail == super::stream::UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL {
         StreamRetryReason::UsageOnly
@@ -13386,14 +13523,18 @@ async fn retry_non_stream_empty_turn(
             .mark_stream_retry_dispatch_failure(reason);
     }
     match retry_dispatch {
-        Ok(response) => Some(response),
+        Ok(response) => Some(NonStreamRetryOutcome::Upstream(response)),
         Err(error) => {
             tracing::warn!(
                 request_id = %retry.request_id,
                 error = %error,
                 "非流式空响应的换号重试未能发出"
             );
-            None
+            let mut attempts = completion.attempts().to_vec();
+            attempts.extend(KiroProvider::diagnostic_attempts_from_error(&error));
+            forced_target_routing::retry(retry.usage_context, attempts)
+                .await
+                .map(NonStreamRetryOutcome::Rerouted)
         }
     }
 }
@@ -13659,6 +13800,22 @@ async fn retry_stream_before_downstream_commit_inner(
         }
         Err(err) => {
             let retry_detail = format!("stream retry dispatch failed: {}", err);
+            let mut attempts = state.prior_attempts.clone();
+            attempts.extend(KiroProvider::diagnostic_attempts_from_error(&err));
+            if let Some(response) =
+                forced_target_routing::retry(&plan.base_usage_context, attempts).await
+            {
+                state.usage_guard.complete();
+                state.retry_plan = None;
+                state.external_passthrough = Some(
+                    external_passthrough_stream(
+                        ExternalPoolForwardOutcome::Response(response),
+                        &plan.request_id,
+                    )
+                    .await,
+                );
+                return StreamRetryOutcome::Retried(state);
+            }
             if let Some(external) = plan.external_fallback.as_ref() {
                 let message = err.to_string();
                 let classification_attempts = KiroProvider::diagnostic_attempts_from_error(&err);
@@ -13736,61 +13893,57 @@ async fn external_passthrough_stream(
     outcome: ExternalPoolForwardOutcome,
     request_id: &str,
 ) -> BoxStream<'static, Result<Bytes, axum::Error>> {
-    let (error_type, message) = match outcome {
-        ExternalPoolForwardOutcome::Response(response) if response.status().is_success() => {
-            return response.into_body().into_data_stream().boxed();
-        }
-        ExternalPoolForwardOutcome::Response(response) => {
-            let status = response.status();
-            let body = axum::body::to_bytes(
-                response.into_body(),
-                EXTERNAL_PASSTHROUGH_ERROR_BODY_MAX_BYTES,
-            )
-            .await
-            .ok()
-            .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok());
-            let error = body.as_ref().and_then(|value| value.get("error"));
-            let error_type = error
-                .and_then(|error| error.get("type"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("api_error")
-                .to_string();
-            let message = error
-                .and_then(|error| error.get("message"))
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| {
-                    envelope::public_message_with_error_id(
-                        envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
-                        request_id,
-                    )
-                });
-            tracing::warn!(
-                request_id,
-                status = status.as_u16(),
-                error_type = %error_type,
-                "外部池回退返回错误响应，按 SSE error 事件下发"
-            );
-            (error_type, message)
-        }
-        ExternalPoolForwardOutcome::FinalError(err) => {
-            let public = err.public_error();
-            tracing::warn!(
-                request_id,
-                error_id = %err.error_id,
-                status = err.status.as_u16(),
-                route_error_type = %err.route_error_type,
-                pool_name = ?err.pool_name,
-                "外部池回退失败，按 SSE error 事件下发"
-            );
-            (public.error_type, public.message)
-        }
+    let response = match outcome {
+        ExternalPoolForwardOutcome::FinalError(error) => error.into_response(request_id),
+        ExternalPoolForwardOutcome::Response(response) => response,
+    };
+    if response.status().is_success() {
+        return response.into_body().into_data_stream().boxed();
+    }
+    let error = {
+        let status = response.status();
+        let body = axum::body::to_bytes(
+            response.into_body(),
+            EXTERNAL_PASSTHROUGH_ERROR_BODY_MAX_BYTES,
+        )
+        .await
+        .ok()
+        .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok());
+        let error = body
+            .as_ref()
+            .and_then(|value| value.get("error"))
+            .filter(|value| value.is_object());
+        let error_type = error
+            .and_then(|error| error.get("type"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("api_error")
+            .to_string();
+        let message = error
+            .and_then(|error| error.get("message"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                envelope::public_message_with_error_id(
+                    envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
+                    request_id,
+                )
+            });
+        tracing::warn!(
+            request_id,
+            status = status.as_u16(),
+            error_type = %error_type,
+            "外部池回退返回错误响应，按 SSE error 事件下发"
+        );
+        error
+            .cloned()
+            .unwrap_or_else(|| json!({"type": error_type, "message": message}))
     };
     let event = SseEvent::new(
         "error",
         json!({
             "type": "error",
-            "error": {"type": error_type, "message": message}
+            "request_id": request_id,
+            "error": error
         }),
     );
     stream::once(async move { Ok(Bytes::from(event.to_sse_string())) }).boxed()
@@ -15452,6 +15605,11 @@ async fn handle_non_stream_request(
                         }
                     }
                 } else {
+                    if let Some(response) =
+                        forced_target_routing::retry_provider_error(&usage_context, &e).await
+                    {
+                        return response;
+                    }
                     if let Some(outcome) = maybe_external_fallback_after_local_error_outcome(
                         external_fallback.as_ref(),
                         &request_id,
@@ -15697,7 +15855,10 @@ async fn handle_non_stream_request(
                         retry_attempt_prefix,
                         completion.attempts().to_vec(),
                     );
-                    api_response = response;
+                    api_response = match response {
+                        NonStreamRetryOutcome::Upstream(response) => response,
+                        NonStreamRetryOutcome::Rerouted(response) => return response,
+                    };
                     non_stream_status_retry_attempt =
                         non_stream_status_retry_attempt.saturating_add(1);
                     continue;
@@ -15830,7 +15991,10 @@ async fn handle_non_stream_request(
                                     retry_attempt_prefix,
                                     completion.attempts().to_vec(),
                                 );
-                                api_response = response;
+                                api_response = match response {
+                                    NonStreamRetryOutcome::Upstream(response) => response,
+                                    NonStreamRetryOutcome::Rerouted(response) => return response,
+                                };
                                 non_stream_status_retry_attempt =
                                     non_stream_status_retry_attempt.saturating_add(1);
                                 continue;
@@ -15907,7 +16071,10 @@ async fn handle_non_stream_request(
                                     retry_attempt_prefix,
                                     completion.attempts().to_vec(),
                                 );
-                                api_response = response;
+                                api_response = match response {
+                                    NonStreamRetryOutcome::Upstream(response) => response,
+                                    NonStreamRetryOutcome::Rerouted(response) => return response,
+                                };
                                 non_stream_status_retry_attempt =
                                     non_stream_status_retry_attempt.saturating_add(1);
                                 continue;
@@ -16408,7 +16575,10 @@ async fn handle_non_stream_request(
             {
                 retry_attempt_prefix =
                     merge_credential_attempts(retry_attempt_prefix, completion.attempts().to_vec());
-                api_response = response;
+                api_response = match response {
+                    NonStreamRetryOutcome::Upstream(response) => response,
+                    NonStreamRetryOutcome::Rerouted(response) => return response,
+                };
                 non_stream_status_retry_attempt = non_stream_status_retry_attempt.saturating_add(1);
                 continue;
             }
@@ -16446,7 +16616,10 @@ async fn handle_non_stream_request(
             {
                 retry_attempt_prefix =
                     merge_credential_attempts(retry_attempt_prefix, completion.attempts().to_vec());
-                api_response = response;
+                api_response = match response {
+                    NonStreamRetryOutcome::Upstream(response) => response,
+                    NonStreamRetryOutcome::Rerouted(response) => return response,
+                };
                 non_stream_status_retry_attempt = non_stream_status_retry_attempt.saturating_add(1);
                 continue;
             }

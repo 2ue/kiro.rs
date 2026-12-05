@@ -6,6 +6,10 @@ Last reviewed: 2026-11-28 Asia/Shanghai
 
 ## 当前追加
 
+- In progress：[账号级底层目标模型与视觉账号资格](topics/forced-account-target-policy.md)，2026-12-05 已确认按账号设置目标，未设继承全局；不引入新的调度优先模式。
+
+- In progress：[成本优先图片整轮切换](topics/forced-account-fallback-vision.md)，需同时满足模型图片能力和账号模型资格。
+
 - Released：[独立于账号库存的价格目录](topics/account-independent-pricing.md)，v0.0.280 / forced-v0.0.291 / claude-v1.0.22完整CI及双架构镜像发布通过；main并行v0.0.281保留修复并接管latest，见[发布证据](../../../../feature/evidence/account-independent-pricing-20261204/release.md)。
 
 - Implemented / release in progress：[同账号模型目录对比诊断](topics/model-access-diagnostics.md)，吸收社区来源对照、完整分页与失败保留成功目录；不自动改变账号状态或生产推理路由。

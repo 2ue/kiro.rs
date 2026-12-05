@@ -884,6 +884,7 @@ async fn continue_messages_endpoint_after_raw_external_routes(
         requires_normalized_body,
         attribution,
         raw_preflight_failure,
+        None,
     ))
     .await
 }
@@ -905,6 +906,22 @@ fn maybe_local_pool_unavailable_fast_fail_response(
     raw_probe: &RawMessagesBodyProbe,
 ) -> Option<Response> {
     let provider = state.kiro_provider.as_ref()?;
+    if runtime_config.forced_model_mapping_for(endpoint).is_some()
+        && provider
+            .forced_target_overrides()
+            .values()
+            .any(Option::is_some)
+    {
+        return None;
+    }
+    // The target depends on content not yet parsed/materialized. The normal dispatch gate
+    // remains authoritative once the image model has been selected.
+    if runtime_config
+        .forced_model_mapping_for(endpoint)
+        .is_some_and(|config| config.image_routing.enabled)
+    {
+        return None;
+    }
     let model = raw_probe
         .model
         .as_deref()

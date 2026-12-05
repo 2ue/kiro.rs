@@ -939,8 +939,8 @@ export function ForcedModelMappingSection({
   )
   const active = forcedModelMappingAnyRouteEnabled(mapping)
   const targetModels = useMemo(
-    () => [...mapping.rules.map((rule) => rule.target), ...Object.values(mapping.modelOverrides), mapping.defaultTarget],
-    [mapping.rules, mapping.modelOverrides, mapping.defaultTarget],
+    () => [...mapping.rules.map((rule) => rule.target), ...Object.values(mapping.modelOverrides), mapping.defaultTarget, ...(mapping.imageRouting.enabled ? (mapping.imageRouting.candidates.length ? mapping.imageRouting.candidates.map((candidate) => candidate.model) : [mapping.imageRouting.target]) : [])],
+    [mapping.rules, mapping.modelOverrides, mapping.defaultTarget, mapping.imageRouting],
   )
   const targetStatus = useForcedModelTargets(targetModels)
   const catalogEmpty = !catalog.data?.kiro?.length && (!capabilities || capabilities.models.length === 0)
@@ -1084,6 +1084,30 @@ export function ForcedModelMappingSection({
         desc="按路由单独开启或关闭强制收敛。多个前缀都匹配时取最长的那个；没有覆盖的路由跟随总开关；“/” 匹配所有路由。"
       >
         <RouteOverridesTable mapping={mapping} routes={routes} onChange={onChange} />
+      </SubBlock>
+
+      <SubBlock title="图片路由" desc="当前消息、历史及工具结果的图片参与判断。按管理员指定顺序选模型和账号，不读取价格。历史继续携图时后续轮次也遵循此策略。">
+        <TogField label="开启图片模型选择" desc="默认关闭。整轮交给一个模型，不删除图片，不增加识图预处理调用。" checked={mapping.imageRouting.enabled}
+          onChange={(enabled) => onChange({ ...mapping, imageRouting: { ...mapping.imageRouting, enabled } })} />
+        <TogField label="原目标未标记仅文本时保留原目标" desc="未设置能力限制表示支持全部输入；只有下面明确标为仅文本的模型才切换。关闭后，所有含图请求均按视觉候选顺序选择。" checked={mapping.imageRouting.onlyWhenUnsupported}
+          onChange={(onlyWhenUnsupported) => onChange({ ...mapping, imageRouting: { ...mapping.imageRouting, onlyWhenUnsupported } })} />
+        <div className="space-y-1.5">
+          <Label>仅支持文本的模型</Label>
+          <Textarea value={mapping.imageRouting.textOnlyModels.join('\n')} placeholder="每行一个模型，留空表示不限制，例如 qwen3-coder-next" onChange={(event) => onChange({ ...mapping, imageRouting: { ...mapping.imageRouting, textOnlyModels: event.target.value.split(/[\n,，]/).map((value) => value.trim()).filter(Boolean) } })} />
+          <p className="text-xs text-muted-foreground">这里设置模型输入能力。账号的支持模型列表另外决定账号权限，空列表沿用原有不限制语义。</p>
+        </div>
+        <div className="space-y-3">
+          <div className="flex items-center justify-between"><Label>视觉候选（从上到下）</Label><Button size="sm" variant="outline" disabled={mapping.imageRouting.candidates.length >= 16} onClick={() => onChange({ ...mapping, imageRouting: { ...mapping.imageRouting, candidates: [...mapping.imageRouting.candidates, { model: '', requireExplicitSupport: false }] } })}><Plus />添加候选</Button></div>
+          {mapping.imageRouting.candidates.map((candidate, index) => (
+            <div className="space-y-2 rounded-lg border p-3" key={index}>
+              <div className="flex items-start gap-2"><span className="pt-2 text-xs">{index + 1}</span><div className="min-w-0 flex-1"><TargetModelInput value={candidate.model} options={options} ariaLabel={`视觉候选 ${index + 1}`} onChange={(model) => onChange({ ...mapping, imageRouting: { ...mapping.imageRouting, candidates: mapping.imageRouting.candidates.map((item, position) => position === index ? { ...item, model } : item) } })} /></div>
+                <Button size="sm" variant="outline" disabled={index === 0} onClick={() => { const candidates = [...mapping.imageRouting.candidates]; [candidates[index - 1], candidates[index]] = [candidates[index]!, candidates[index - 1]!]; onChange({ ...mapping, imageRouting: { ...mapping.imageRouting, candidates } }) }}>上移</Button>
+                <DeleteButton title={`删除视觉候选 ${index + 1}`} onClick={() => onChange({ ...mapping, imageRouting: { ...mapping.imageRouting, candidates: mapping.imageRouting.candidates.filter((_, position) => position !== index) } })} /></div>
+              <TogField label="仅使用明确支持该模型的账号" desc="默认关闭，未设置账号模型限制时允许尝试；开启后要求账号白名单或有效验证目录明确包含此模型。明确不支持的账号始终排除。" checked={candidate.requireExplicitSupport} onChange={(requireExplicitSupport) => onChange({ ...mapping, imageRouting: { ...mapping.imageRouting, candidates: mapping.imageRouting.candidates.map((item, position) => position === index ? { ...item, requireExplicitSupport } : item) } })} />
+            </div>
+          ))}
+          {mapping.imageRouting.candidates.length === 0 && <div className="max-w-xl space-y-1.5"><Label>默认视觉目标</Label><TargetModelInput value={mapping.imageRouting.target} options={options} ariaLabel="默认视觉目标" onChange={(target) => onChange({ ...mapping, imageRouting: { ...mapping.imageRouting, target } })} /><p className="text-xs text-muted-foreground">没有候选列表时沿用这个单目标；设置列表后按列表选择。</p></div>}
+        </div>
       </SubBlock>
 
       <p className="text-xs leading-5 text-muted-foreground">默认思考、用户参数与显示策略已集中到“思考与显示策略”标签。</p>

@@ -11,7 +11,8 @@ try {
   writeFileSync(join(out, 'package.json'), '{"type":"module"}')
   writeFileSync(join(out, 'tsconfig.json'), JSON.stringify({
     compilerOptions: {
-      target: 'ES2022', module: 'ES2022', moduleResolution: 'Bundler', skipLibCheck: true,
+      target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', skipLibCheck: true,
+      resolveJsonModule: true, esModuleInterop: true,
       baseUrl: join(root, 'ui'), paths: { '@/*': ['./src/*'] },
       rootDir: root, outDir: join(out, 'compiled'),
     },
@@ -23,6 +24,11 @@ try {
   assert.equal(defaults.listedModels.length, 25)
   assert.ok(defaults.listedModels.includes('claude-haiku-5-5'))
   assert.equal(config.forcedModelMappingError(defaults), null)
+  assert.deepEqual(defaults.imageRouting, { enabled: false, target: 'claude-haiku-4-5', onlyWhenUnsupported: true, candidates: [], textOnlyModels: [] })
+  assert.deepEqual(config.normalizeForcedModelMapping({ imageRouting: {
+    enabled: true, target: ' Claude-Haiku-4.5 ', onlyWhenUnsupported: false,
+  } }).imageRouting, { enabled: true, target: 'claude-haiku-4-5', onlyWhenUnsupported: false, candidates: [], textOnlyModels: [] })
+  assert.ok(config.forcedModelMappingError({ ...defaults, imageRouting: { ...defaults.imageRouting, enabled: true, target: '' } }))
   assert.deepEqual(config.normalizeForcedModelMapping({ enabled: true }).listedModels, defaults.listedModels)
   assert.deepEqual(config.normalizeForcedModelMapping({ listedModels: [] }).listedModels, [])
   const normalized = config.normalizeForcedModelMapping({

@@ -215,6 +215,15 @@ pub(super) fn select_health_weighted<'a>(
     now_ms: i64,
     config: &Config,
 ) -> Option<&'a CredentialEntry> {
+    select_health_weighted_for_models(candidates, |_| model, now_ms, config)
+}
+
+pub(super) fn select_health_weighted_for_models<'a, 'm>(
+    candidates: &[&'a CredentialEntry],
+    model_for: impl Fn(&CredentialEntry) -> Option<&'m str>,
+    now_ms: i64,
+    config: &Config,
+) -> Option<&'a CredentialEntry> {
     let candidate_count = candidates.len();
     let total_recent: u64 = candidates
         .iter()
@@ -224,7 +233,7 @@ pub(super) fn select_health_weighted<'a>(
     let mut top: Vec<(&CredentialEntry, f64)> = Vec::with_capacity(top_k);
     for entry in candidates.iter().copied() {
         let pressure = selection_pressure_from_totals(entry, total_recent, candidate_count);
-        let score = scheduler_score_with_config(entry, model, now_ms, pressure, config);
+        let score = scheduler_score_with_config(entry, model_for(entry), now_ms, pressure, config);
         let insert_at = top
             .iter()
             .position(|(existing_entry, existing_score)| {

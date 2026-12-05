@@ -17757,3 +17757,95 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
     })
     .await;
 }
+
+#[test]
+fn forced_target_selection_respects_per_account_permissions_and_actual_model_cooldowns() {
+    use crate::model::forced_model_mapping::ForcedCredentialTarget;
+    let mut config = Config::default();
+    config.credential_warmup_requests = 0;
+    let accounts = vec![
+        KiroCredentials {
+            id: Some(1),
+            fast: 10,
+            access_token: Some("first-target-fixture".into()),
+            ..Default::default()
+        },
+        KiroCredentials {
+            id: Some(2),
+            access_token: Some("second-target-fixture".into()),
+            supported_models: vec!["claude-haiku-5-5".into()],
+            ..Default::default()
+        },
+    ];
+    let manager = MultiTokenManager::new(config, accounts, None, None, false).unwrap();
+    let mut targets: HashMap<_, _> = [
+        (
+            1,
+            ForcedCredentialTarget {
+                model: "qwen3-coder-next".into(),
+                rank: 0,
+                require_explicit_support: false,
+            },
+        ),
+        (
+            2,
+            ForcedCredentialTarget {
+                model: "claude-haiku-5-5".into(),
+                rank: 0,
+                require_explicit_support: true,
+            },
+        ),
+    ]
+    .into();
+    let chosen = manager
+        .select_forced_target(&targets, &HashSet::new(), "/cc/v1/messages", None, true)
+        .unwrap();
+    assert_eq!(chosen.0, "qwen3-coder-next");
+    assert_eq!(chosen.1, HashSet::from([1]));
+    targets.get_mut(&1).unwrap().require_explicit_support = true;
+    assert_eq!(
+        manager
+            .select_forced_target(&targets, &HashSet::new(), "/cc/v1/messages", None, true)
+            .unwrap()
+            .0,
+        "claude-haiku-5-5"
+    );
+    targets.get_mut(&1).unwrap().require_explicit_support = false;
+    targets.get_mut(&2).unwrap().rank = 0;
+    targets.get_mut(&1).unwrap().rank = 1;
+    assert_eq!(
+        manager
+            .select_forced_target(&targets, &HashSet::new(), "/cc/v1/messages", None, true)
+            .unwrap()
+            .0,
+        "claude-haiku-5-5"
+    );
+    manager
+        .entries
+        .lock()
+        .iter_mut()
+        .find(|entry| entry.id == 2)
+        .unwrap()
+        .model_cooldowns
+        .insert(
+            "claude-haiku-5-5".into(),
+            CredentialModelCooldown {
+                model: "claude-haiku-5-5".into(),
+                until: Instant::now() + StdDuration::from_secs(30),
+                reason: Some("model_limit".into()),
+            },
+        );
+    assert_eq!(
+        manager
+            .select_forced_target(&targets, &HashSet::new(), "/cc/v1/messages", None, true)
+            .unwrap()
+            .0,
+        "qwen3-coder-next"
+    );
+    let failed = HashSet::from(["qwen3-coder-next".into(), "claude-haiku-5-5".into()]);
+    assert!(
+        manager
+            .select_forced_target(&targets, &failed, "/cc/v1/messages", None, false)
+            .is_none()
+    );
+}

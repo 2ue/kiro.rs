@@ -116,6 +116,16 @@ async fn summarize_once(
         context.runtime_config.auxiliary_upstream_max_attempts,
     ));
     budget.set_dispatch_route(&context.endpoint);
+    if let Some((model, ids)) = context
+        .request_budget
+        .forced_dispatch
+        .get()
+        .and_then(|plan| plan.selection())
+    {
+        let selection = Arc::new(super::super::forced_dispatch::ForcedDispatchState::default());
+        selection.select(model, ids);
+        let _ = budget.forced_dispatch.set(selection);
+    }
     if context.request_budget.policy_stopped() {
         return None;
     }

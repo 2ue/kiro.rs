@@ -48,6 +48,7 @@ pub(crate) mod empty_turn_policy;
 pub(crate) mod envelope;
 pub(crate) mod files;
 pub(crate) mod forced_backoff;
+pub(crate) mod forced_dispatch;
 pub(crate) mod forced_model;
 pub(crate) mod forced_summary;
 mod handlers;
