@@ -24026,3 +24026,407 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
     drop(manager);
     postgres.drop_test_schema().await.unwrap();
 }
+
+#[test]
+fn external_stream_read_error_terminal_is_local_503_without_a_handling_fee() {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+
+    let bytes = external_stream_read_error_sse("req_local_stream_read_failure");
+    let body = std::str::from_utf8(&bytes).unwrap();
+    let events = parse_downstream_sse(body);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].0, "error");
+    let value = &events[0].1;
+    assert_eq!(value["error"]["status"], 503);
+    assert_eq!(value["error"]["code"], "upstream_stream_read_error");
+    assert_eq!(value["error"]["source"], "local");
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("connection closed")
+    );
+    let fee = HandlingFeeState::new(
+        UpstreamHandlingFeeConfig {
+            enabled: true,
+            mode: UpstreamHandlingFeeMode::OutputTokens,
+            output_tokens: 1234,
+            ..Default::default()
+        },
+        vec![
+            "upstream_stream_read_error".into(),
+            "connection closed".into(),
+        ],
+    );
+    assert!(!fee.observe_upstream_error_json(value));
+    assert!(fee.audit().is_none());
+    assert!(fee.public_refusal().is_none());
+}
+
+async fn spawn_truncated_external_sse_for_read_error(
+    chunks: Vec<String>,
+    chunked: bool,
+) -> (String, Arc<AtomicU64>, tokio::task::JoinHandle<()>) {
+    use tokio::io::AsyncWriteExt;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicU64::new(0));
+    let task_hits = hits.clone();
+    let task = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        read_full_test_http_request(&mut socket).await;
+        task_hits.fetch_add(1, Ordering::AcqRel);
+        let framing = if chunked {
+            "Transfer-Encoding: chunked".to_string()
+        } else {
+            let delivered_bytes: usize = chunks.iter().map(String::len).sum();
+            format!("Content-Length: {}", delivered_bytes + 64)
+        };
+        let headers = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n{framing}\r\nConnection: close\r\n\r\n"
+        );
+        socket.write_all(headers.as_bytes()).await.unwrap();
+        socket.flush().await.unwrap();
+        for chunk in chunks {
+            if chunked {
+                socket
+                    .write_all(format!("{:x}\r\n", chunk.len()).as_bytes())
+                    .await
+                    .unwrap();
+            }
+            socket.write_all(chunk.as_bytes()).await.unwrap();
+            if chunked {
+                socket.write_all(b"\r\n").await.unwrap();
+            }
+            socket.flush().await.unwrap();
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        // A missing final HTTP chunk or a short Content-Length is a real
+        // reqwest body read error, independent of the model's SSE protocol.
+        socket.shutdown().await.unwrap();
+    });
+    (format!("http://{address}"), hits, task)
+}
+
+async fn check_external_stream_read_error_ends_with_sse_503(with_partial: bool) {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+
+    for mode in [
+        ExternalPoolStreamRetryMode::Disabled,
+        ExternalPoolStreamRetryMode::EarlyCommit,
+    ] {
+        let Some((manager, postgres)) = test_external_pool_manager().await else {
+            return;
+        };
+        let mut chunks = vec![
+            external_sse_message_start("msg_transport_failure", 111),
+            external_sse_text_start(),
+        ];
+        if with_partial {
+            chunks.push(external_sse_text_delta("partial-output-before-disconnect"));
+        }
+        let (base_url, hits, server) =
+            spawn_truncated_external_sse_for_read_error(chunks, !with_partial).await;
+        let unused = ExternalStreamFakeServer::start(external_stream_success_steps(
+            "msg_transport_unused",
+            "must-not-replay-a-committed-stream",
+            222,
+            9,
+        ))
+        .await;
+        let mut request = create_pool_request("transport-read-failure", 1, true);
+        request.base_url = base_url;
+        request.max_concurrent_requests = 4;
+        request.supported_models = vec!["claude-sonnet-4-6".into()];
+        request.pre_output_stream_retry_mode = mode;
+        let pool = postgres.create_external_pool(request).await.unwrap();
+        create_messages_pool(&postgres, "transport-unused", 10, &unused.base_url).await;
+
+        let request_id = if with_partial {
+            "req_transport_read_partial"
+        } else {
+            "req_transport_read_no_semantic"
+        };
+        let (route, recorder) = external_stream_route(request_id, "err_transport_read");
+        let fee = Arc::new(HandlingFeeState::new(
+            UpstreamHandlingFeeConfig {
+                enabled: true,
+                mode: UpstreamHandlingFeeMode::OutputTokens,
+                output_tokens: 1234,
+                ..Default::default()
+            },
+            vec![
+                "upstream_stream_read_error".into(),
+                "connection closed".into(),
+            ],
+        ));
+        route.inference_attempt_budget.set_handling_fee(fee.clone());
+        let budget = route.inference_attempt_budget.clone();
+        let pricing = route.pricing_catalog.clone();
+        let response = match timeout(
+            Duration::from_secs(5),
+            manager.forward_with_failover_result(external_stream_config_for_test(), route),
+        )
+        .await
+        .expect("localhost transport error returns a response")
+        {
+            ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::FinalError(error) => {
+                panic!("a committed stream must retain its response: {error:?}")
+            }
+        };
+        let response = crate::anthropic::handling_fee_delivery::deliver(
+            response,
+            fee.clone(),
+            pricing,
+            "claude-sonnet-4-6".into(),
+            true,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let (body, raw_body_error) = timeout(
+            Duration::from_secs(5),
+            read_response_body_text_allow_error(response),
+        )
+        .await
+        .expect("localhost truncated stream terminates");
+        assert_eq!(
+            raw_body_error, None,
+            "no raw I/O abort reaches the caller: {body}"
+        );
+        let events = parse_downstream_sse(&body);
+        let errors = downstream_events_named(&events, "error");
+        assert_eq!(errors.len(), 1, "exactly one error terminal: {body}");
+        assert_eq!(errors[0]["error"]["status"], 503);
+        assert_eq!(errors[0]["error"]["source"], "local");
+        assert_eq!(errors[0]["error"]["code"], "upstream_stream_read_error");
+        assert!(downstream_events_named(&events, "message_stop").is_empty());
+        assert!(downstream_events_named(&events, "message_delta").is_empty());
+        assert!(!body.contains("must-not-replay-a-committed-stream"));
+        assert!(
+            !body.contains("reqwest"),
+            "transport internals remain private"
+        );
+        assert!(!body.contains("addedOutputTokens"));
+        assert_eq!(
+            body.contains("partial-output-before-disconnect"),
+            with_partial
+        );
+        assert_eq!(hits.load(Ordering::Acquire), 1);
+        assert_eq!(unused.snapshot(), 0);
+        assert_eq!(budget.snapshot().external_attempts, 1);
+        assert!(fee.audit().is_none());
+        assert!(fee.public_refusal().is_none());
+
+        let record = wait_for_usage_record(&recorder, request_id).await;
+        assert_eq!(record.status, UsageRecordStatus::StreamError);
+        assert_eq!(record.error_type.as_deref(), Some("stream_error"));
+        assert_eq!(record.public_error_status_code, Some(503));
+        assert!(
+            record
+                .error_message
+                .as_deref()
+                .unwrap()
+                .contains("external stream read error")
+        );
+        assert!(
+            record
+                .error_detail
+                .as_deref()
+                .unwrap()
+                .to_ascii_lowercase()
+                .contains("body")
+        );
+        assert_eq!(record.external_attempts.len(), 1);
+        assert_eq!(record.external_attempts[0].pool_id, pool.id);
+        assert_eq!(record.output_tokens > 0, with_partial);
+        assert!(
+            record.output_tokens < 1234,
+            "partial delivery contains no surcharge"
+        );
+        let metadata = record.error_metadata.as_ref().unwrap();
+        assert_eq!(metadata["streamTransportError"], true);
+        assert_eq!(metadata["localStreamTransportError"], true);
+        assert!(metadata.get("upstreamTokenSurcharge").is_none());
+        assert!(record.raw_upstream_error.is_none());
+        server.await.unwrap();
+        drop(manager);
+        postgres.drop_test_schema().await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_pool_transport_read_error_before_semantic_output_is_sse_503() {
+    check_external_stream_read_error_ends_with_sse_503(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_pool_transport_read_error_preserves_partial_output_and_is_sse_503() {
+    check_external_stream_read_error_ends_with_sse_503(true).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn external_pool_transport_read_error_after_terminal_preserves_error_fee_and_one_terminal() {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+
+    for (prior_error, fee_enabled) in [(true, false), (true, true), (false, true)] {
+        let Some((manager, postgres)) = test_external_pool_manager().await else {
+            return;
+        };
+        let mut chunks = vec![
+            external_sse_message_start("msg_existing_terminal", 111),
+            external_sse_text_start(),
+            external_sse_text_delta("preserved partial text"),
+        ];
+        if prior_error {
+            chunks.push(external_sse_error("model_access_restricted"));
+        } else {
+            chunks.push(external_sse_text_stop());
+            chunks.push(external_sse_message_delta(111, 7));
+            chunks.push(external_sse_message_stop());
+        }
+        let (base_url, hits, server) =
+            spawn_truncated_external_sse_for_read_error(chunks, true).await;
+        let unused = ExternalStreamFakeServer::start(external_stream_success_steps(
+            "msg_existing_terminal_unused",
+            "must-not-replay-after-terminal",
+            222,
+            9,
+        ))
+        .await;
+        let mut pool_request = create_pool_request("transport-after-terminal", 1, true);
+        pool_request.base_url = base_url;
+        pool_request.max_concurrent_requests = 4;
+        pool_request.supported_models = vec!["claude-sonnet-4-6".into()];
+        pool_request.pre_output_stream_retry_mode = ExternalPoolStreamRetryMode::Disabled;
+        postgres.create_external_pool(pool_request).await.unwrap();
+        create_messages_pool(
+            &postgres,
+            "transport-after-terminal-unused",
+            10,
+            &unused.base_url,
+        )
+        .await;
+        let request_id = "req_transport_after_existing_terminal";
+        let (route, recorder) =
+            external_stream_route(request_id, "err_transport_existing_terminal");
+        let fee = Arc::new(HandlingFeeState::new(
+            UpstreamHandlingFeeConfig {
+                enabled: fee_enabled,
+                mode: UpstreamHandlingFeeMode::OutputTokens,
+                output_tokens: 1234,
+                ..Default::default()
+            },
+            vec![
+                "model_access_restricted".into(),
+                "upstream_stream_read_error".into(),
+            ],
+        ));
+        route.inference_attempt_budget.set_handling_fee(fee.clone());
+        let budget = route.inference_attempt_budget.clone();
+        let response = match timeout(
+            Duration::from_secs(5),
+            manager.forward_with_failover_result(external_stream_config_for_test(), route),
+        )
+        .await
+        .unwrap()
+        {
+            ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::FinalError(error) => panic!("retained stream: {error:?}"),
+        };
+        // Consume through EOF to exercise a body failure after the original
+        // terminal; callers that stop at that terminal do not hit this branch.
+        let (body, raw_body_error) = timeout(
+            Duration::from_secs(5),
+            read_response_body_text_allow_error(response),
+        )
+        .await
+        .unwrap();
+        assert_eq!(raw_body_error, None, "no second raw disconnect: {body}");
+        let events = parse_downstream_sse(&body);
+        assert_eq!(
+            downstream_events_named(&events, "error").len(),
+            usize::from(prior_error)
+        );
+        assert_eq!(
+            downstream_events_named(&events, "message_stop").len(),
+            usize::from(!prior_error)
+        );
+        assert!(body.contains("preserved partial text"));
+        assert!(
+            !body.contains("upstream_stream_read_error"),
+            "no replacement terminal: {body}"
+        );
+        assert!(!body.contains("must-not-replay-after-terminal"));
+        assert_eq!(hits.load(Ordering::Acquire), 1);
+        assert_eq!(unused.snapshot(), 0);
+        assert_eq!(budget.snapshot().external_attempts, 1);
+        let record = wait_for_usage_record(&recorder, request_id).await;
+        assert_eq!(record.status, UsageRecordStatus::StreamError);
+        let metadata = record.error_metadata.as_ref().unwrap();
+        assert_eq!(metadata["streamTransportError"], true);
+        assert_eq!(metadata["terminalAlreadyForwarded"], true);
+        assert!(
+            metadata["transportErrorDetail"]
+                .as_str()
+                .unwrap()
+                .contains("external stream read error")
+        );
+        if prior_error {
+            assert!(
+                !record
+                    .error_message
+                    .as_deref()
+                    .unwrap()
+                    .contains("external stream read error")
+            );
+            let raw = record
+                .raw_upstream_error
+                .as_ref()
+                .expect("original refusal retained");
+            assert!(raw.body.contains("model_access_restricted"));
+            assert_eq!(raw.source, "external_pool_stream");
+        }
+        if prior_error && fee_enabled {
+            assert_eq!(
+                metadata["upstreamTokenSurcharge"]["addedOutputTokens"],
+                1234
+            );
+            assert_eq!(fee.audit().unwrap()["addedOutputTokens"], 1234);
+            assert_eq!(
+                fee.audit().unwrap()["reasonCode"],
+                "model_access_restricted"
+            );
+            assert_eq!(budget.risk_error().unwrap().code, "model_access_restricted");
+            assert_eq!(
+                fee.public_refusal().unwrap().code,
+                "model_access_restricted"
+            );
+            assert_eq!(
+                *downstream_events_named(&events, "error")[0],
+                json!({
+                    "type": "error",
+                    "error": {
+                        "type": "api_error",
+                        "message": envelope::public_message_with_error_id(
+                            envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
+                            "err_transport_existing_terminal",
+                        ),
+                    },
+                    "request_id": request_id,
+                }),
+                "the masked upstream error is retained before the outer fee delivery adapter"
+            );
+        } else {
+            assert!(metadata.get("upstreamTokenSurcharge").is_none());
+            assert!(fee.audit().is_none());
+        }
+        server.await.unwrap();
+        drop(manager);
+        postgres.drop_test_schema().await.unwrap();
+    }
+}

@@ -210,7 +210,13 @@ async fn handle_messages_endpoint_inner(
         };
         match context.existing_block().await {
             Ok(Some(incident)) => {
-                let risk = super::super::risk_error::RiskError::blocked_session();
+                let risk = super::super::risk_error::RiskError::blocked_session()
+                    .with_non_retryable_request(
+                        runtime_config
+                            .request_screening
+                            .session_protection
+                            .non_retryable_upstream_refusal,
+                    );
                 let response = risk.response(StatusCode::FORBIDDEN, &envelope::request_id());
                 let mut usage_context =
                     request_rejection_usage_context_from_probe(&raw_probe).unwrap_or_default();

@@ -321,8 +321,9 @@ mod tests {
         }
         let permission:MetadataEvent=serde_json::from_value(json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"explanation":"Your access to this model is restricted."}}})).unwrap();
         assert!(permission.model_access_restricted());
-        assert!(permission.session_block_signal(true, false, false));
+        assert!(!permission.session_block_signal(true, false, false));
         assert!(!permission.session_block_signal(false, true, false));
+        assert!(permission.session_block_signal(true, true, true));
         assert!(!permission.selected_model_cannot_continue());
     }
 }
