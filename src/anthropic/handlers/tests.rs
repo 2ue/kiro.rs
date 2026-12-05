@@ -22069,3 +22069,58 @@ fn non_retryable_upstream_refusal_router_default_and_opt_in_preserve_fee_indepen
         store.drop_test_schema().await.unwrap();
     });
 }
+
+#[test]
+fn authoritative_session_refusal_never_uses_local_rescue_but_other_errors_keep_their_policy() {
+    let config = ExternalPoolsConfig {
+        external_pool_local_rescue_enabled: true,
+        external_pool_local_rescue_on_rate_limit: true,
+        external_pool_local_rescue_on_timeout: true,
+        external_pool_local_rescue_on_capacity: true,
+        ..Default::default()
+    };
+    for status in [StatusCode::OK, StatusCode::BAD_REQUEST] {
+        let refusal = ExternalPoolFinalError {
+            status,
+            response_error_type: "invalid_request_error".into(),
+            route_error_type: "upstream_session_cannot_continue".into(),
+            message: "The upstream refused this conversation.".into(),
+            error_id: "err_authoritative_local_rescue".into(),
+            retryable: false,
+            attempts: vec![],
+            pool_id: Some(1),
+            pool_name: Some("synthetic-refusal-pool".into()),
+        };
+        for fallback in [
+            None,
+            Some("local_capacity_full"),
+            Some("local_attempt_reserved_for_fallback"),
+        ] {
+            assert_eq!(
+                local_rescue_reason_after_external_error(&config, &refusal, fallback, Some(3)),
+                None,
+                "{status} {fallback:?}"
+            );
+        }
+    }
+    let generic = ExternalPoolFinalError {
+        status: StatusCode::SERVICE_UNAVAILABLE,
+        response_error_type: "api_error".into(),
+        route_error_type: "network_error".into(),
+        message: "Quoted upstream_session_cannot_continue text is not the typed refusal.".into(),
+        error_id: "err_normal_local_rescue".into(),
+        retryable: true,
+        attempts: vec![],
+        pool_id: Some(1),
+        pool_name: Some("synthetic-network-pool".into()),
+    };
+    assert_eq!(
+        local_rescue_reason_after_external_error(
+            &config,
+            &generic,
+            Some("local_capacity_full"),
+            Some(3)
+        ),
+        Some("external_error")
+    );
+}

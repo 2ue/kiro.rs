@@ -370,6 +370,13 @@ where
             let end = idx + delimiter_len;
             let event = buffer.drain(..end).collect::<Vec<u8>>();
             if external_sse_event_is_error_event(&event) {
+                if let Some(error) = external_authoritative_refusal_before_output(
+                    &event,
+                    route,
+                    outbound_model.clone(),
+                ) {
+                    return Err(error);
+                }
                 tracing::warn!(
                     request_id = %route.request_id,
                     error_id = %route.error_id,
