@@ -755,6 +755,39 @@ fn multimodal_handler_test_router_with_provider(
 }
 
 #[test]
+fn forced_stream_handoff_preserves_request_refusal_and_local_timeout_contracts() {
+    run_handler_fixture_on_large_stack_thread("forced-handoff-errors", || async {
+        use futures::StreamExt;
+        for (status, error) in [
+            (StatusCode::BAD_REQUEST, json!({
+                "type":"invalid_request_error", "message":"conversation cannot continue",
+                "code":"session_cannot_continue", "source":"upstream", "status":400,
+                "tags":["upstream_error","upstream:session_cannot_continue"]
+            })),
+            (StatusCode::GATEWAY_TIMEOUT, json!({
+                "type":"overloaded_error", "message":"first output deadline exceeded",
+                "code":"upstream_first_output_timeout", "source":"local", "status":504,
+                "tags":["local_timeout"]
+            })),
+        ] {
+            let response = (status, Json(json!({"type":"error","error":error.clone()})))
+                .into_response();
+            let mut stream = external_passthrough_stream(
+                ExternalPoolForwardOutcome::Response(response), "req_handoff",
+            ).await;
+            let bytes = stream.next().await.unwrap().unwrap();
+            assert!(stream.next().await.is_none(), "one terminal only");
+            let text = std::str::from_utf8(&bytes).unwrap();
+            assert!(text.starts_with("event: error\n"));
+            let data = text.lines().find_map(|line| line.strip_prefix("data: ")).unwrap();
+            let value: Value = serde_json::from_str(data).unwrap();
+            assert_eq!(value["error"], error);
+            assert_eq!(value["request_id"], "req_handoff");
+        }
+    });
+}
+
+#[test]
 fn forced_account_target_and_ordered_vision_candidates_use_real_dispatch_and_usage() {
     run_handler_fixture_on_large_stack_thread("forced-account-target-matrix", || async {
         use crate::kiro::model::available_models::KiroAvailableModel;

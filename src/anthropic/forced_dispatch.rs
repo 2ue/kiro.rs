@@ -17,6 +17,7 @@ pub(crate) struct ForcedDispatchState {
     selection: Mutex<Option<(String, HashSet<u64>)>>,
     pub(crate) error_metadata: Arc<Mutex<Option<serde_json::Value>>>,
     pub(crate) started_at: OnceLock<tokio::time::Instant>,
+    pub(crate) request_id: OnceLock<String>,
     failed_models: Mutex<HashSet<String>>,
     prior_attempts: Mutex<Vec<KiroCredentialAttempt>>,
     reroutes: AtomicU32,

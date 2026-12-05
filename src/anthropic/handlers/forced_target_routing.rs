@@ -310,16 +310,16 @@ pub(super) async fn retry_provider_error(
 ) -> Option<Response> {
     let attempts = KiroProvider::diagnostic_attempts_from_error(error);
     let retryable = attempts.last().is_some_and(|last| {
-        last.status
-            .is_none_or(|status| status == 401 || status == 402 || status == 403 || status == 429 || status >= 500)
-            || last.error_type.as_deref().is_some_and(|kind| {
-                matches!(
-                    kind,
-                    "model_unavailable_bad_request"
-                        | "model_invalid_bad_request"
-                        | "model_access_restricted"
-                )
-            })
+        last.status.is_none_or(|status| {
+            status == 401 || status == 402 || status == 403 || status == 429 || status >= 500
+        }) || last.error_type.as_deref().is_some_and(|kind| {
+            matches!(
+                kind,
+                "model_unavailable_bad_request"
+                    | "model_invalid_bad_request"
+                    | "model_access_restricted"
+            )
+        })
     });
     if !retryable && local_scheduler_error_kind(error).is_none() {
         return None;

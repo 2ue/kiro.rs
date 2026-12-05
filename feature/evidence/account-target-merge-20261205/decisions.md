@@ -9,3 +9,6 @@
 - 用户最新明确：拒答处理费优先于完全空回零计费。先按实际交付/普通失败计算基础usage，再执行已启用且由可信上游事件命中的一次性处理费；原始usage不变。外层处理费delivery保留远端实现，跨候选复用同一预算/费用状态，不能再次收费。
 - 模型候选人工顺序；能力未配置不限，只有textOnlyModels标记文本限制。账号目录未设置不限；显式要求支持的候选才要求白名单/有效verified。缺失具体型号不允许借同族替换冒充该候选可用。
 - 新合并后必须重跑canonical/wire出站、账号Fast与权限、图片候选、跨模型429、部分输出/空回、处理费和超时矩阵。合并前118项forced及23项model_filter通过不冒充合并后验证。
+
+- 追加同步：forced-main c14d1f16（forced300）合入9b175efd，main5d552a98（main291）合入a336cb5c。权限错误携CONTENT_FILTERED仍遵守独立权限保护选项；真实连接读错保留local503与原HTTP200证据；精确content_filtered+session_cannot_continue停止本请求池重放/本地rescue，保留明确400且不自动收费。
+- 跨模型流接续保留结构化error的code/source/status/tags，不能退化为普通api_error；模型重建共享request_id，保证调用方与最终usage可关联。forced的非空无Claude目录仅保守留号，实际目标仍由权限预检排除，不据此宣称能服务任意目标。

@@ -6848,7 +6848,12 @@ fn prepare_usage_context_with_inference_attempt_budget(
         .as_ref()
         .map(|plan| plan.cache_jitter_seed())
         .unwrap_or(0);
-    let request_id = envelope::request_id();
+    let request_id = inference_attempt_budget
+        .forced_dispatch
+        .get()
+        .map_or_else(envelope::request_id, |plan| {
+            plan.request_id.get_or_init(envelope::request_id).clone()
+        });
     let error_id = request_id.clone();
     let reported_cache_creation_seed = prompt_cache_profile
         .as_ref()
@@ -13871,61 +13876,57 @@ async fn external_passthrough_stream(
     outcome: ExternalPoolForwardOutcome,
     request_id: &str,
 ) -> BoxStream<'static, Result<Bytes, axum::Error>> {
-    let (error_type, message) = match outcome {
-        ExternalPoolForwardOutcome::Response(response) if response.status().is_success() => {
-            return response.into_body().into_data_stream().boxed();
-        }
-        ExternalPoolForwardOutcome::Response(response) => {
-            let status = response.status();
-            let body = axum::body::to_bytes(
-                response.into_body(),
-                EXTERNAL_PASSTHROUGH_ERROR_BODY_MAX_BYTES,
-            )
-            .await
-            .ok()
-            .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok());
-            let error = body.as_ref().and_then(|value| value.get("error"));
-            let error_type = error
-                .and_then(|error| error.get("type"))
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("api_error")
-                .to_string();
-            let message = error
-                .and_then(|error| error.get("message"))
-                .and_then(serde_json::Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| {
-                    envelope::public_message_with_error_id(
-                        envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
-                        request_id,
-                    )
-                });
-            tracing::warn!(
-                request_id,
-                status = status.as_u16(),
-                error_type = %error_type,
-                "外部池回退返回错误响应，按 SSE error 事件下发"
-            );
-            (error_type, message)
-        }
-        ExternalPoolForwardOutcome::FinalError(err) => {
-            let public = err.public_error();
-            tracing::warn!(
-                request_id,
-                error_id = %err.error_id,
-                status = err.status.as_u16(),
-                route_error_type = %err.route_error_type,
-                pool_name = ?err.pool_name,
-                "外部池回退失败，按 SSE error 事件下发"
-            );
-            (public.error_type, public.message)
-        }
+    let response = match outcome {
+        ExternalPoolForwardOutcome::FinalError(error) => error.into_response(request_id),
+        ExternalPoolForwardOutcome::Response(response) => response,
+    };
+    if response.status().is_success() {
+        return response.into_body().into_data_stream().boxed();
+    }
+    let error = {
+        let status = response.status();
+        let body = axum::body::to_bytes(
+            response.into_body(),
+            EXTERNAL_PASSTHROUGH_ERROR_BODY_MAX_BYTES,
+        )
+        .await
+        .ok()
+        .and_then(|body| serde_json::from_slice::<serde_json::Value>(&body).ok());
+        let error = body
+            .as_ref()
+            .and_then(|value| value.get("error"))
+            .filter(|value| value.is_object());
+        let error_type = error
+            .and_then(|error| error.get("type"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("api_error")
+            .to_string();
+        let message = error
+            .and_then(|error| error.get("message"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                envelope::public_message_with_error_id(
+                    envelope::PUBLIC_TEMPORARY_FAILURE_MESSAGE,
+                    request_id,
+                )
+            });
+        tracing::warn!(
+            request_id,
+            status = status.as_u16(),
+            error_type = %error_type,
+            "外部池回退返回错误响应，按 SSE error 事件下发"
+        );
+        error
+            .cloned()
+            .unwrap_or_else(|| json!({"type": error_type, "message": message}))
     };
     let event = SseEvent::new(
         "error",
         json!({
             "type": "error",
-            "error": {"type": error_type, "message": message}
+            "request_id": request_id,
+            "error": error
         }),
     );
     stream::once(async move { Ok(Bytes::from(event.to_sse_string())) }).boxed()
