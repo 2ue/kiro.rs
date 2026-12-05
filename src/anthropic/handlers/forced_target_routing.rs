@@ -45,10 +45,21 @@ fn choose(
     let provider = state.kiro_provider.as_ref()?;
     let overrides = provider.forced_target_overrides();
     let resolve_model = |model: &str| {
-        let resolution = state.model_capabilities.resolve_model_with_mapping(model, runtime.model_resolution_mode, &runtime.model_mapping);
+        let resolution = state.model_capabilities.resolve_model_with_mapping(
+            model,
+            runtime.model_resolution_mode,
+            &runtime.model_mapping,
+        );
         // A configured candidate names one model; a missing version must not silently become
         // another version before account eligibility and candidate order are evaluated.
-        if matches!(resolution.source, ModelResolutionSource::FamilyNormalized | ModelResolutionSource::Unsupported) { None } else { resolution.upstream_model }
+        if matches!(
+            resolution.source,
+            ModelResolutionSource::FamilyNormalized | ModelResolutionSource::Unsupported
+        ) {
+            None
+        } else {
+            resolution.upstream_model
+        }
     };
     let image = config.image_routing.enabled && request_contains_image(payload);
     let candidates = if image {
@@ -300,7 +311,7 @@ pub(super) async fn retry_provider_error(
     let attempts = KiroProvider::diagnostic_attempts_from_error(error);
     let retryable = attempts.last().is_some_and(|last| {
         last.status
-            .is_none_or(|status| status == 401 || status == 403 || status == 429 || status >= 500)
+            .is_none_or(|status| status == 401 || status == 402 || status == 403 || status == 429 || status >= 500)
             || last.error_type.as_deref().is_some_and(|kind| {
                 matches!(
                     kind,

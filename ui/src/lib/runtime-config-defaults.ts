@@ -1,4 +1,4 @@
-import { canonicalModelId } from './model-identity'
+import { canonicalModelId } from './model-identity.js'
 import screeningTemplates from './request-screening-templates.json' with { type: 'json' }
 import type {
   EmptyResponsePolicy,
