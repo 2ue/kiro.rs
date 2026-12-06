@@ -23031,3 +23031,294 @@ fn authoritative_session_refusal_never_uses_local_rescue_but_other_errors_keep_t
         Some("external_error")
     );
 }
+
+fn native_between_tools_real_router_config(config: &mut Config, target: &str, mode: &str) {
+    config.forced_model_mapping.enabled = true;
+    config.forced_model_mapping.rules.clear();
+    config.forced_model_mapping.default_target = target.into();
+    config.thinking_policy = serde_json::from_value(json!({
+        "defaults":{"computation":"preserve","display":"preserve","budgetTokens":"preserve"},
+        "overrides":{"mode":mode,"display":"force_show"}
+    }))
+    .unwrap();
+}
+
+fn native_between_tools_real_router_body(stream: bool, effort: Option<&str>) -> Value {
+    let mut body = json!({"model":"claude-sonnet-5-5","max_tokens":4096,"stream":stream,
+        "thinking":{"type":"between_tools"},
+        "messages":[{"role":"user","content":"native route fixture hello"}]});
+    if let Some(effort) = effort {
+        body["output_config"] = json!({"effort":effort});
+    }
+    body
+}
+
+#[test]
+fn native_between_tools_real_router_local_stream_and_nonstream_use_configured_target() {
+    run_handler_fixture_on_large_stack_thread("native-between-tools-local", || async {
+        for target in ["qwen3-coder-next", "claude-haiku-4-5"] {
+            for stream in [false, true] {
+                for mode in ["follow_user", "force_on", "force_off"] {
+                    let upstream = HandlerEventStreamFaultUpstream::start(
+                        HandlerEventStreamFault::NonStreamSmallBody,
+                    )
+                    .await;
+                    let (app, recorder, _manager) = handler_eventstream_fault_router_with_manager(
+                        &upstream.base_url,
+                        1,
+                        1,
+                        |config| native_between_tools_real_router_config(config, target, mode),
+                        None,
+                    );
+                    let response = app
+                        .oneshot(multimodal_handler_request(
+                            "/cc/v1/messages",
+                            native_between_tools_real_router_body(stream, Some("max")).to_string(),
+                        ))
+                        .await
+                        .unwrap();
+                    let request_id = response_request_id(&response);
+                    assert_eq!(
+                        response.status(),
+                        StatusCode::OK,
+                        "{target} stream={stream} mode={mode}"
+                    );
+                    let response_body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                        .await
+                        .unwrap();
+                    let text = String::from_utf8(response_body.to_vec()).unwrap();
+                    assert!(
+                        text.contains("recovered-ok"),
+                        "{target} {stream} {mode}: {text}"
+                    );
+                    assert_eq!(
+                        upstream.hits(),
+                        1,
+                        "native control must use exactly one local send"
+                    );
+                    let bodies = upstream.bodies_snapshot();
+                    let wire = &bodies[0];
+                    let expected_model = if target == "claude-haiku-4-5" {
+                        "claude-haiku-4.5"
+                    } else {
+                        target
+                    };
+                    assert_eq!(
+                        wire.pointer("/conversationState/currentMessage/userInputMessage/modelId")
+                            .and_then(Value::as_str),
+                        Some(expected_model)
+                    );
+                    assert!(
+                        wire.pointer("/additionalModelRequestFields/thinking")
+                            .is_none()
+                    );
+                    let serialized = wire.to_string();
+                    assert_eq!(
+                        serialized.contains("<thinking_mode>enabled</thinking_mode>"),
+                        mode == "force_on",
+                        "{target} {stream} {mode}"
+                    );
+                    if mode != "force_on" {
+                        for marker in [
+                            "<thinking_mode>",
+                            "<thinking_output_policy>",
+                            "<max_thinking_length>",
+                            "<thinking>",
+                        ] {
+                            assert!(
+                                !serialized.contains(marker),
+                                "{target} {stream} {mode}: {marker}"
+                            );
+                        }
+                    }
+                    let record = usage_record_for_request(&recorder, &request_id);
+                    assert_eq!(record.status, UsageRecordStatus::Success);
+                    assert_eq!(record.model, "claude-sonnet-5-5");
+                    assert_eq!(record.upstream_model.as_deref(), Some(target));
+                    assert_eq!(record.route_kind, Some(UsageRouteKind::LocalCredential));
+                    assert_eq!(record.local_attempted, Some(true));
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn native_between_tools_real_router_rejects_invalid_or_unauthorized_controls_before_send() {
+    run_handler_fixture_on_large_stack_thread("native-between-tools-reject", || async {
+        for variant in [
+            "aliases_off",
+            "strict",
+            "forced_off",
+            "other_model",
+            "unknown_type",
+            "budget_conflict",
+            "effort_none",
+        ] {
+            let upstream =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                    .await;
+            let (app, _recorder, _manager) = handler_eventstream_fault_router_with_manager(
+                &upstream.base_url,
+                1,
+                1,
+                |config| {
+                    native_between_tools_real_router_config(
+                        config,
+                        "qwen3-coder-next",
+                        "follow_user",
+                    );
+                    match variant {
+                        "aliases_off" => config.local_request_compat.thinking_type_aliases = false,
+                        "strict" => config.compat_profile = CompatProfile::AnthropicStrict,
+                        "forced_off" => config.forced_model_mapping.enabled = false,
+                        _ => {}
+                    }
+                },
+                None,
+            );
+            let mut body = native_between_tools_real_router_body(false, Some("high"));
+            match variant {
+                "other_model" => body["model"] = json!("claude-opus-5-5"),
+                "unknown_type" => body["thinking"]["type"] = json!("auto"),
+                "budget_conflict" => body["thinking"]["budget_tokens"] = json!(2048),
+                "effort_none" => body["output_config"]["effort"] = json!("none"),
+                _ => {}
+            }
+            let response = app
+                .oneshot(multimodal_handler_request(
+                    "/cc/v1/messages",
+                    body.to_string(),
+                ))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{variant}");
+            let id = response_request_id(&response);
+            let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024)
+                .await
+                .unwrap();
+            let value: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["type"], "error");
+            assert_eq!(value["request_id"], id);
+            assert_eq!(
+                upstream.hits(),
+                0,
+                "{variant}: raw and typed validation must precede all upstream sends"
+            );
+        }
+    });
+}
+
+#[test]
+fn native_between_tools_real_router_external_direct_and_screening_keep_native_controls() {
+    run_handler_fixture_on_large_stack_thread("native-between-tools-external", || async {
+        use crate::model::request_screening::{ScreeningAction, ScreeningRule};
+        for body_mode in [
+            ExternalPoolRequestBodyMode::RawPassthrough,
+            ExternalPoolRequestBodyMode::Normalized,
+        ] {
+            let external = ExternalMessagesUpstream::start().await;
+            let Some((manager, store)) =
+                test_external_pool_manager_with_store_for_handlers(&external.base_url, body_mode)
+                    .await
+            else {
+                eprintln!(
+                    "native_between_tools external HTTP forwarding NOT EXECUTED: isolated PostgreSQL/Redis fixture URLs are required"
+                );
+                return;
+            };
+            for stream in [false, true] {
+                for screening_only in [false, true] {
+                    let local = HandlerEventStreamFaultUpstream::start(
+                        HandlerEventStreamFault::NonStreamSmallBody,
+                    )
+                    .await;
+                    let (app, recorder, _tokens) = handler_eventstream_fault_router_with_manager(
+                        &local.base_url,
+                        1,
+                        1,
+                        |config| {
+                            native_between_tools_real_router_config(
+                                config,
+                                "qwen3-coder-next",
+                                "follow_user",
+                            );
+                            // Preserve the exact client display/bytes for the raw forwarding assertion.
+                            config.thinking_policy.overrides.display =
+                                crate::model::thinking_policy::ThinkingVisibility::FollowUser;
+                            config.external_pools.external_pools_enabled = true;
+                            config.external_pools.external_pool_retry_max_attempts = 0;
+                            config.external_pools.external_direct_policy_enabled = !screening_only;
+                            config.external_pools.direct_external_path_rules = vec!["/cc".into()];
+                            if screening_only {
+                                config.request_screening.rules = vec![ScreeningRule {
+                                    id: "native-screen-external".into(),
+                                    name: "Native route external fixture".into(),
+                                    action: ScreeningAction::ExternalOnly,
+                                    keyword_groups: vec![vec!["native route fixture".into()]],
+                                    ignore_discussion: false,
+                                    ..Default::default()
+                                }];
+                            }
+                        },
+                        Some(manager.clone()),
+                    );
+                    let original = format!(
+                        " {} ",
+                        native_between_tools_real_router_body(stream, Some("max"))
+                    );
+                    let before_hits = external.state.hits();
+                    let response = app
+                        .oneshot(multimodal_handler_request(
+                            "/cc/v1/messages",
+                            original.clone(),
+                        ))
+                        .await
+                        .unwrap();
+                    let id = response_request_id(&response);
+                    assert_eq!(
+                        response.status(),
+                        StatusCode::OK,
+                        "{body_mode:?} {stream} screening={screening_only}"
+                    );
+                    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                        .await
+                        .unwrap();
+                    assert!(
+                        String::from_utf8_lossy(&bytes).contains("fake-normalized-external-ok")
+                    );
+                    assert_eq!(
+                        local.hits(),
+                        0,
+                        "external routes must never materialize a local request"
+                    );
+                    assert_eq!(external.state.hits(), before_hits + 1);
+                    let sent = external.state.bodies();
+                    let actual = sent.last().unwrap();
+                    let native: Value = serde_json::from_str(actual).unwrap();
+                    assert_eq!(native["thinking"]["type"], "between_tools");
+                    assert_eq!(native["output_config"]["effort"], "max");
+                    if body_mode == ExternalPoolRequestBodyMode::RawPassthrough {
+                        assert_eq!(actual, &original);
+                    }
+                    let record = usage_record_for_request(&recorder, &id);
+                    assert_eq!(record.status, UsageRecordStatus::Success);
+                    assert_eq!(record.route_kind, Some(UsageRouteKind::ExternalPool));
+                    assert_eq!(
+                        record.route_subtype,
+                        Some(UsageRouteSubtype::ExternalDirectPolicy)
+                    );
+                    assert_eq!(record.local_attempted, Some(false));
+                    if screening_only {
+                        assert_eq!(
+                            record.direct_policy_reason.as_deref(),
+                            Some("request_screening_external_only")
+                        );
+                    }
+                }
+            }
+            drop(manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}

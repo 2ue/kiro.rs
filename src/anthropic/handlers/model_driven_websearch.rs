@@ -71,6 +71,63 @@ struct CallFailure {
     attribution: McpCallAttribution,
 }
 
+const MODEL_INPUT_TOO_LONG_DETAIL: &str = "websearch_model_input_too_long";
+const MODEL_CALL_FAILED_DETAIL: &str = "websearch_model_call_failed";
+
+/// Only a known local classification selects a fixed public explanation. Provider bodies and
+/// arbitrary error details are never used as client-facing messages.
+pub(super) fn public_failure_message(detail: &str) -> Option<&'static str> {
+    (detail == MODEL_INPUT_TOO_LONG_DETAIL).then_some(
+        "Web search model input is too long. Reduce the conversation or search context and try again.",
+    )
+}
+
+fn model_call_failure_detail(
+    public_status: StatusCode,
+    attempts: &[KiroCredentialAttempt],
+) -> &'static str {
+    // Inspect this call's terminal attempt, not a previous search round or earlier credential.
+    // The mapped status guard preserves typed permission, timeout and scheduler failures.
+    if public_status == StatusCode::BAD_REQUEST
+        && attempts.last().is_some_and(|attempt| {
+            attempt.status == Some(StatusCode::BAD_REQUEST.as_u16())
+                && (attempt
+                    .error_message
+                    .as_deref()
+                    .is_some_and(is_upstream_too_long_error)
+                    || attempt.raw_upstream_error.as_ref().is_some_and(|raw| {
+                        raw.status_code == Some(StatusCode::BAD_REQUEST.as_u16())
+                            && is_upstream_too_long_error(&raw.body)
+                    }))
+        })
+    {
+        MODEL_INPUT_TOO_LONG_DETAIL
+    } else {
+        MODEL_CALL_FAILED_DETAIL
+    }
+}
+
+fn model_failure_event(error_type: &str, detail: &str, error_id: &str) -> SseEvent {
+    let message = (error_type == "invalid_request_error")
+        .then(|| public_failure_message(detail))
+        .flatten()
+        .unwrap_or(match error_type {
+            "rate_limit_error" => envelope::PUBLIC_RATE_LIMIT_MESSAGE,
+            "invalid_request_error" => envelope::PUBLIC_INVALID_REQUEST_MESSAGE,
+            _ => envelope::PUBLIC_PROCESSING_FAILED_MESSAGE,
+        });
+    SseEvent::new(
+        "error",
+        json!({
+            "type": "error",
+            "error": {
+                "type": error_type,
+                "message": envelope::public_message_with_error_id(message, error_id)
+            }
+        }),
+    )
+}
+
 fn processing_failure_for(
     ctx: &ModelDrivenWebSearchContext,
     attribution: McpCallAttribution,
@@ -404,21 +461,8 @@ async fn stream_loop(
                 stop_reason: "error",
                 failure: Some((failure.error_type, failure.internal_reason)),
             });
-            let message = match failure.error_type {
-                "rate_limit_error" => envelope::PUBLIC_RATE_LIMIT_MESSAGE,
-                "invalid_request_error" => envelope::PUBLIC_INVALID_REQUEST_MESSAGE,
-                _ => envelope::PUBLIC_PROCESSING_FAILED_MESSAGE,
-            };
-            let event = SseEvent::new(
-                "error",
-                json!({
-                    "type": "error",
-                    "error": {
-                        "type": failure.error_type,
-                        "message": envelope::public_message_with_error_id(message, &ctx.error_id)
-                    }
-                }),
-            );
+            let event =
+                model_failure_event(failure.error_type, failure.internal_reason, &ctx.error_id);
             let _ = writer.send(event).await;
         }
     }
@@ -798,7 +842,7 @@ async fn call_model(
     .map_err(|error| {
         let attempts = KiroProvider::diagnostic_attempts_from_error(&error);
         accounting.attempts =
-            merge_credential_attempts(std::mem::take(&mut accounting.attempts), attempts);
+            merge_credential_attempts(std::mem::take(&mut accounting.attempts), attempts.clone());
         let status_response = map_provider_error(
             error,
             Some(ctx.request_id.as_str()),
@@ -811,10 +855,11 @@ async fn call_model(
                 ..Default::default()
             }),
         );
+        let internal_reason = model_call_failure_detail(status_response.status(), &attempts);
         CallFailure {
             error_type: error_type_for_status(status_response.status()),
             response: status_response,
-            internal_reason: "websearch_model_call_failed",
+            internal_reason,
             attribution: accounting.attribution(&ctx.provider),
         }
     })?;
@@ -1382,6 +1427,189 @@ fn stream_events(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn model_error_attempt(status: reqwest::StatusCode, message: &str) -> KiroCredentialAttempt {
+        KiroCredentialAttempt::new(
+            0,
+            7,
+            Some("synthetic-account".to_string()),
+            Some(status),
+            "fail",
+            Some("invalid_request"),
+            Some(message),
+            0,
+        )
+    }
+
+    #[test]
+    fn websearch_too_long_detail_requires_terminal_explicit_bad_request() {
+        for message in [
+            "upstream_failure upstream_status=400 reason=CONTENT_LENGTH_EXCEEDS_THRESHOLD",
+            "Input content length exceeds threshold.",
+            "prompt is too long",
+            "context window is full; reduce conversation history",
+        ] {
+            let attempt = model_error_attempt(reqwest::StatusCode::BAD_REQUEST, message);
+            assert_eq!(
+                model_call_failure_detail(StatusCode::BAD_REQUEST, &[attempt]),
+                MODEL_INPUT_TOO_LONG_DETAIL,
+                "{message}"
+            );
+        }
+        let mut raw_only = model_error_attempt(reqwest::StatusCode::BAD_REQUEST, "invalid request");
+        raw_only.raw_upstream_error = Some(
+            crate::common::upstream_error::RawUpstreamError::from_text(
+                "kiro_api",
+                Some(400),
+                Some("application/json"),
+                r#"{"reason":"CONTENT_LENGTH_EXCEEDS_THRESHOLD","message":"Input content length exceeds threshold."}"#,
+            ),
+        );
+        assert_eq!(
+            model_call_failure_detail(StatusCode::BAD_REQUEST, &[raw_only]),
+            MODEL_INPUT_TOO_LONG_DETAIL
+        );
+    }
+
+    #[test]
+    fn websearch_too_long_detail_preserves_unknown_errors_and_earlier_attempts() {
+        let too_long = model_error_attempt(
+            reqwest::StatusCode::BAD_REQUEST,
+            "CONTENT_LENGTH_EXCEEDS_THRESHOLD",
+        );
+        for (status, message) in [
+            (reqwest::StatusCode::BAD_REQUEST, "REQUEST_BODY_INVALID"),
+            (reqwest::StatusCode::BAD_REQUEST, "unknown bad request"),
+            (
+                reqwest::StatusCode::FORBIDDEN,
+                "permission denied: prompt is too long",
+            ),
+            (reqwest::StatusCode::TOO_MANY_REQUESTS, "prompt is too long"),
+            (reqwest::StatusCode::BAD_GATEWAY, "upstream network failed"),
+        ] {
+            let terminal = model_error_attempt(status, message);
+            assert_eq!(
+                model_call_failure_detail(
+                    StatusCode::from_u16(status.as_u16()).unwrap(),
+                    &[too_long.clone(), terminal]
+                ),
+                MODEL_CALL_FAILED_DETAIL,
+                "{status}: {message}"
+            );
+        }
+        assert_eq!(
+            model_call_failure_detail(StatusCode::BAD_REQUEST, &[]),
+            MODEL_CALL_FAILED_DETAIL
+        );
+        assert_eq!(
+            model_call_failure_detail(StatusCode::BAD_GATEWAY, &[too_long]),
+            MODEL_CALL_FAILED_DETAIL
+        );
+        assert!(public_failure_message("CONTENT_LENGTH_EXCEEDS_THRESHOLD").is_none());
+        assert!(public_failure_message("websearch_model_input_too_long: private detail").is_none());
+    }
+
+    #[tokio::test]
+    async fn websearch_too_long_precommit_preserves_status_request_id_and_safe_message() {
+        let request_id = "req_websearch_length_contract";
+        let failure = PrecommitStreamFailure {
+            error_type: "invalid_request_error".to_string(),
+            detail: MODEL_INPUT_TOO_LONG_DETAIL.to_string(),
+            empty_turn: false,
+            timeout_kind: None,
+        };
+        let response = precommit_stream_error_response(&Config::default(), request_id, &failure);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(response.headers().get("request-id").unwrap(), request_id);
+        let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(value["error"]["type"], "invalid_request_error");
+        assert_eq!(value["request_id"], request_id);
+        let message = value["error"]["message"].as_str().unwrap();
+        assert!(message.contains(public_failure_message(MODEL_INPUT_TOO_LONG_DETAIL).unwrap()));
+        assert!(message.contains(request_id));
+        assert!(!message.contains("CONTENT_LENGTH_EXCEEDS_THRESHOLD"));
+        assert!(!message.contains(MODEL_INPUT_TOO_LONG_DETAIL));
+
+        for (error_type, detail, status) in [
+            (
+                "invalid_request_error",
+                "websearch_model_call_failed",
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                "rate_limit_error",
+                "websearch_model_call_failed",
+                StatusCode::TOO_MANY_REQUESTS,
+            ),
+            (
+                "permission_error",
+                "upstream_refusal_policy_blocked",
+                StatusCode::FORBIDDEN,
+            ),
+        ] {
+            let response = precommit_stream_error_response(
+                &Config::default(),
+                request_id,
+                &PrecommitStreamFailure {
+                    error_type: error_type.to_string(),
+                    detail: detail.to_string(),
+                    empty_turn: false,
+                    timeout_kind: None,
+                },
+            );
+            assert_eq!(response.status(), status, "{error_type}");
+            let bytes = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap();
+            let value: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(value["error"]["type"], error_type);
+            assert_eq!(value["request_id"], request_id);
+            assert!(
+                !value["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Web search model input is too long")
+            );
+        }
+    }
+
+    #[test]
+    fn websearch_too_long_committed_sse_uses_safe_message_without_reclassifying_errors() {
+        let error_id = "req_websearch_sse_contract";
+        let event = model_failure_event(
+            "invalid_request_error",
+            MODEL_INPUT_TOO_LONG_DETAIL,
+            error_id,
+        );
+        assert_eq!(event.event, "error");
+        assert_eq!(event.data["error"]["type"], "invalid_request_error");
+        let message = event.data["error"]["message"].as_str().unwrap();
+        assert!(message.contains(public_failure_message(MODEL_INPUT_TOO_LONG_DETAIL).unwrap()));
+        assert!(message.contains(error_id));
+        assert!(!message.contains(MODEL_INPUT_TOO_LONG_DETAIL));
+        assert!(!message.contains("CONTENT_LENGTH_EXCEEDS_THRESHOLD"));
+        for error_type in ["rate_limit_error", "permission_error", "api_error"] {
+            let event = model_failure_event(error_type, MODEL_INPUT_TOO_LONG_DETAIL, error_id);
+            assert_eq!(event.data["error"]["type"], error_type);
+            assert!(
+                !event.data["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Web search model input is too long")
+            );
+        }
+        let event = model_failure_event(
+            "invalid_request_error",
+            "REQUEST_BODY_INVALID sk-private-fixture",
+            error_id,
+        );
+        let message = event.data["error"]["message"].as_str().unwrap();
+        assert!(message.contains(envelope::PUBLIC_INVALID_REQUEST_MESSAGE));
+        assert!(!message.contains("sk-private-fixture"));
+    }
 
     fn sources() -> Vec<Source> {
         vec![

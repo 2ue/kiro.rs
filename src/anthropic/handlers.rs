@@ -9248,6 +9248,30 @@ fn post_messages_inner(
     ))
 }
 
+fn restore_local_thinking_intent(
+    payload: &mut MessagesRequest,
+    intent: &super::thinking_policy::ThinkingIntent,
+    forced: Option<&super::forced_model::ForcedTarget>,
+) {
+    intent.restore(payload);
+    if let Some(forced) = forced
+        && forced.spec.canonical_id == "claude-sonnet-5-5"
+        && payload
+            .thinking
+            .as_ref()
+            .is_some_and(|thinking| thinking.thinking_type == "between_tools")
+    {
+        // This native control means no up-front thinking on the local target.
+        // Restore first so the original effort cannot undo its existing cap.
+        // Visibility stays with the caller until the final operator policy.
+        let display = payload.thinking.as_ref().and_then(|t| t.display.clone());
+        super::forced_model::materialize_display_thinking(payload, forced);
+        if let Some(thinking) = payload.thinking.as_mut() {
+            thinking.display = display;
+        }
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn post_messages_inner_impl(
     state: AppState,
@@ -9473,7 +9497,7 @@ async fn post_messages_inner_impl(
         external.refresh_payload(&external_payload);
     }
     super::prompt_injection::apply_to_messages_request(&local_injections, &mut payload);
-    thinking_intent.restore(&mut payload);
+    restore_local_thinking_intent(&mut payload, &thinking_intent, forced_target.as_ref());
     let client_model = thinking_intent.model().to_string();
     if let Err(message) = super::thinking_policy::apply_parsed_for_model(
         &mut payload,
@@ -11972,6 +11996,16 @@ fn precommit_stream_error_response(
     }
     if failure.empty_turn {
         return empty_turn_error_response(config, request_id);
+    }
+    if failure.error_type == "invalid_request_error"
+        && let Some(message) = model_driven_websearch::public_failure_message(&failure.detail)
+    {
+        return envelope::error_response_with_id(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            envelope::public_message_with_error_id(message, request_id),
+            request_id,
+        );
     }
     let (status, error_type, message) = match failure.error_type.as_str() {
         "permission_error" if failure.detail == "upstream_refusal_policy_blocked" => (

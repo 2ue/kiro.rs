@@ -238,6 +238,17 @@ pub(crate) fn validate_raw_reasoning_protocol_with_probe(
     raw_body: &Bytes,
     probe: &RawMessagesBodyProbe,
 ) -> Result<(), String> {
+    validate_raw_reasoning_protocol_with_probe_and_native_between_tools(raw_body, probe, false)
+}
+
+/// Only the forced Sonnet 5.5 route declares this native lowest-thinking control.
+/// Its caller resolves that route and compatibility policy; every other protocol
+/// check still runs against the original, unmodified request bytes.
+pub(crate) fn validate_raw_reasoning_protocol_with_probe_and_native_between_tools(
+    raw_body: &Bytes,
+    probe: &RawMessagesBodyProbe,
+    allow_native_between_tools: bool,
+) -> Result<(), String> {
     if !probe.matches_body(raw_body) {
         return Err("raw request probe does not match the request body snapshot".to_string());
     }
@@ -309,7 +320,9 @@ pub(crate) fn validate_raw_reasoning_protocol_with_probe(
                 .get("type")
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| "thinking.type is required and must be a string".to_string())?;
-            if !matches!(thinking_type, "enabled" | "adaptive" | "disabled") {
+            if !matches!(thinking_type, "enabled" | "adaptive" | "disabled")
+                && !(allow_native_between_tools && thinking_type == "between_tools")
+            {
                 return Err("thinking.type must be one of: enabled, adaptive, disabled".to_string());
             }
             match thinking_type {
@@ -339,7 +352,9 @@ pub(crate) fn validate_raw_reasoning_protocol_with_probe(
                         );
                     }
                 }
-                "adaptive" | "disabled" if object.contains_key("budget_tokens") => {
+                "adaptive" | "disabled" | "between_tools"
+                    if object.contains_key("budget_tokens") =>
+                {
                     return Err(format!(
                         "thinking.budget_tokens is not valid when thinking.type is {thinking_type}"
                     ));
@@ -1609,6 +1624,92 @@ fn scan_cache_ttl_patches(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn native_between_tools_context_preserves_original_bytes_and_effort() {
+        for effort in [
+            None,
+            Some("low"),
+            Some("medium"),
+            Some("high"),
+            Some("xhigh"),
+            Some("max"),
+        ] {
+            let mut value = json!({"model":"claude-sonnet-5-5","max_tokens":4096,
+                "thinking":{"type":"between_tools","display":"updates"},
+                "messages":[{"role":"user","content":"hello"}]});
+            if let Some(effort) = effort {
+                value["output_config"] = json!({"effort":effort});
+            }
+            let body = Bytes::from(format!(" {} ", value));
+            let original = body.clone();
+            let probe = probe_raw_messages_body(&body);
+            assert!(validate_raw_reasoning_protocol_with_probe(&body, &probe).is_err());
+            validate_raw_reasoning_protocol_with_probe_and_native_between_tools(
+                &body, &probe, true,
+            )
+            .expect("the declared native control keeps all other strict checks");
+            assert_eq!(body, original);
+            assert_eq!(body.as_ptr(), original.as_ptr());
+        }
+    }
+
+    #[test]
+    fn native_between_tools_context_does_not_bypass_protocol_validation() {
+        for control in [
+            json!({"thinking":{"type":"between_tools","budget_tokens":0}}),
+            json!({"thinking":{"type":"between_tools","budget_tokens":2048}}),
+            json!({"thinking":{"type":"between_tools","budget_tokens":null}}),
+            json!({"thinking":{"type":"BETWEEN_TOOLS"}}),
+            json!({"thinking":{"type":" between_tools "}}),
+            json!({"thinking":{"type":"auto"}}),
+            json!({"thinking":{"type":null}}),
+            json!({"thinking":{"type":"enabled","budget_tokens":4096}}),
+            json!({"output_config":{"effort":"none"}}),
+            json!({"output_config":{"effort":" High "}}),
+            json!({"output_config":{"effort":"unknown"}}),
+            json!({"output_config":{"effort":null}}),
+            json!({"max_tokens":0}),
+            json!({"max_tokens":2147483648_i64}),
+        ] {
+            let mut value = json!({"model":"claude-sonnet-5-5","max_tokens":4096,
+                "thinking":{"type":"between_tools"},"messages":[]});
+            value
+                .as_object_mut()
+                .unwrap()
+                .extend(control.as_object().unwrap().clone());
+            let body = Bytes::from(value.to_string());
+            let probe = probe_raw_messages_body(&body);
+            assert!(
+                validate_raw_reasoning_protocol_with_probe_and_native_between_tools(
+                    &body, &probe, true
+                )
+                .is_err(),
+                "{control}"
+            );
+        }
+        for fixture in [
+            br#"{"model":"claude-sonnet-5-5","model":"other","thinking":{"type":"between_tools"},"messages":[]}"#.as_slice(),
+            br#"{"model":"claude-sonnet-5-5","thinking":{"type":"between_tools","t\u0079pe":"adaptive"},"messages":[]}"#,
+            br#"{"model":"claude-sonnet-5-5","thinking":{"type":"between_tools"},"output_config":{"effort":"high","effort":"max"},"messages":[]}"#,
+        ] {
+            let body = Bytes::copy_from_slice(fixture);
+            let probe = probe_raw_messages_body(&body);
+            assert!(validate_raw_reasoning_protocol_with_probe_and_native_between_tools(
+                &body, &probe, true
+            ).is_err());
+        }
+        let body = Bytes::from_static(br#"{"thinking":{"type":"between_tools"}}"#);
+        let mismatched = probe_raw_messages_body(&Bytes::from_static(br#"{"messages":[]}"#));
+        assert!(
+            validate_raw_reasoning_protocol_with_probe_and_native_between_tools(
+                &body,
+                &mismatched,
+                true
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn upstream_cache_ttl_5m_only_patches_protocol_markers() {
