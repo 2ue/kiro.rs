@@ -61,9 +61,46 @@ pub(crate) struct FilteredToolRetryRepair {
 }
 
 impl ResponseToolPolicy {
-    /// Only used after an upstream violated this turn's permissions. It never
-    /// admits a forbidden tool or changes the live tool set, thinking policy,
-    /// account settings or retry budget. The first request remains unchanged.
+    /// Qwen otherwise treats history-only placeholder definitions as tools it
+    /// can call in this turn. Apply the existing lossless retry representation
+    /// before its first send; other actual wire models and strict conversion
+    /// keep their original history protocol.
+    pub(crate) fn repair_initial_qwen_tool_history(
+        &self,
+        request: &mut KiroRequest,
+        profile: crate::model::config::CompatProfile,
+    ) -> Option<FilteredToolRetryRepair> {
+        if profile.is_strict()
+            || request
+                .conversation_state
+                .current_message
+                .user_input_message
+                .model_id
+                != "qwen3-coder-next"
+        {
+            return None;
+        }
+        // Never reinterpret an ambiguous id as belonging to one of several
+        // historical calls. Check before any part of the request is changed.
+        let mut seen = HashSet::new();
+        for message in &request.conversation_state.history {
+            if let Message::Assistant(assistant) = message
+                && let Some(tools) = &assistant.assistant_response_message.tool_uses
+            {
+                for tool in tools {
+                    if !seen.insert(tool.tool_use_id.as_str()) {
+                        return None;
+                    }
+                }
+            }
+        }
+        self.repair_filtered_tool_retry(request)
+    }
+
+    /// Represent unavailable historical tools as context without admitting a
+    /// forbidden tool or changing the live tool set, thinking policy, account
+    /// settings, or retry budget. Used after a filtered reply and by the Qwen
+    /// first-send wrapper without weakening the response-side gate.
     pub(crate) fn repair_filtered_tool_retry(
         &self,
         request: &mut KiroRequest,
@@ -365,6 +402,229 @@ mod filtered_retry_tests {
             once,
             "idempotent across retries"
         );
+    }
+
+    #[test]
+    fn initial_qwen_history_keeps_live_protocol_images_reasoning_and_complete_context() {
+        use crate::kiro::model::requests::conversation::KiroImage;
+        use crate::model::config::CompatProfile;
+
+        let mut policy = ResponseToolPolicy::default();
+        policy.block_tool("Old");
+        let mut req = request();
+        req.conversation_state
+            .current_message
+            .user_input_message
+            .images = vec![KiroImage::from_base64("png", "current-image-bytes")];
+        if let Message::User(user) = &mut req.conversation_state.history[1] {
+            user.user_input_message.images =
+                vec![KiroImage::from_base64("png", "historical-image-bytes")];
+        }
+        req.tool_cache_point_insert_after = vec![0, 1];
+        let before = serde_json::to_value(&req).unwrap();
+        let report = policy
+            .repair_initial_qwen_tool_history(&mut req, CompatProfile::ClaudeCode)
+            .unwrap();
+        let after = serde_json::to_value(&req).unwrap();
+        assert_eq!(report.removed_definitions, 1);
+        assert_eq!(report.history_calls_as_text, 2);
+        assert_eq!(report.results_as_text, 2);
+        for pointer in [
+            "/additionalModelRequestFields",
+            "/conversationState/conversationId",
+            "/conversationState/currentMessage/userInputMessage/images",
+            "/conversationState/history/1/userInputMessage/images",
+            "/conversationState/history/0/assistantResponseMessage/reasoningContent",
+        ] {
+            assert_eq!(after.pointer(pointer), before.pointer(pointer), "{pointer}");
+        }
+        let current = &after["conversationState"]["currentMessage"]["userInputMessage"];
+        assert_eq!(current["modelId"], "qwen3-coder-next");
+        assert!(
+            current["content"]
+                .as_str()
+                .unwrap()
+                .ends_with("current user instruction")
+        );
+        assert_eq!(
+            current["userInputMessageContext"]["tools"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            current["userInputMessageContext"]["tools"][0],
+            before["conversationState"]["currentMessage"]["userInputMessage"]["userInputMessageContext"]
+                ["tools"][1]
+        );
+        assert_eq!(
+            current["userInputMessageContext"]["toolResults"][0]["toolUseId"],
+            "live-current"
+        );
+        let history = &after["conversationState"]["history"];
+        assert_eq!(
+            history[0]["assistantResponseMessage"]["toolUses"][0],
+            before["conversationState"]["history"][0]["assistantResponseMessage"]["toolUses"][1]
+        );
+        assert_eq!(
+            history[1]["userInputMessage"]["userInputMessageContext"]["toolResults"][0],
+            before["conversationState"]["history"][1]["userInputMessage"]["userInputMessageContext"]
+                ["toolResults"][1]
+        );
+        let historical = history[1]["userInputMessage"]["content"].as_str().unwrap();
+        assert!(
+            historical.contains("unicode中文")
+                && historical.contains("\"deep\":[1,true]")
+                && historical.contains("\"isError\":true")
+        );
+        assert!(
+            history[0]["assistantResponseMessage"]["content"]
+                .as_str()
+                .unwrap()
+                .contains("\"secretFreeExample\":[1,2]")
+        );
+        assert!(req.tool_cache_point_insert_after.is_empty());
+        assert!(
+            !policy.gate().admit("new-old-call", "Old"),
+            "first-send repair must not loosen response permissions"
+        );
+        assert!(policy.gate().admit("new-live-call", "Live"));
+        assert_eq!(
+            serde_json::to_value(report).unwrap(),
+            json!({"removedDefinitions":1,"historyCallsAsText":2,"resultsAsText":2}),
+            "usage diagnostic contains counts only"
+        );
+        assert!(
+            policy
+                .repair_initial_qwen_tool_history(&mut req, CompatProfile::ClaudeCode)
+                .is_none()
+        );
+        assert_eq!(
+            serde_json::to_value(&req).unwrap(),
+            after,
+            "repeat preparation is idempotent"
+        );
+    }
+
+    #[test]
+    fn initial_qwen_history_leaves_haiku_other_wire_models_and_strict_unchanged() {
+        use crate::model::config::CompatProfile;
+
+        let mut policy = ResponseToolPolicy::default();
+        policy.block_tool("Old");
+        for (model, profile) in [
+            ("claude-haiku-4.5", CompatProfile::ClaudeCode),
+            ("claude-sonnet-5", CompatProfile::ClaudeCode),
+            ("qwen3-coder-next-other", CompatProfile::ClaudeCode),
+            ("qwen3-coder-next", CompatProfile::AnthropicStrict),
+        ] {
+            let mut req = request();
+            req.conversation_state
+                .current_message
+                .user_input_message
+                .model_id = model.into();
+            req.tool_cache_point_insert_after = vec![0, 1];
+            let before = serde_json::to_string(&req).unwrap();
+            assert!(
+                policy
+                    .repair_initial_qwen_tool_history(&mut req, profile)
+                    .is_none(),
+                "{model}/{profile:?}"
+            );
+            assert_eq!(
+                serde_json::to_string(&req).unwrap(),
+                before,
+                "{model}/{profile:?}"
+            );
+            assert_eq!(req.tool_cache_point_insert_after, vec![0, 1]);
+        }
+    }
+
+    #[test]
+    fn initial_qwen_history_no_live_tools_keeps_all_results_as_context() {
+        use crate::model::config::CompatProfile;
+
+        let mut policy = ResponseToolPolicy::default();
+        policy.block_tool("Old");
+        policy.block_tool("Live");
+        let mut req = request();
+        let report = policy
+            .repair_initial_qwen_tool_history(&mut req, CompatProfile::Debug)
+            .unwrap();
+        assert_eq!(report.removed_definitions, 2);
+        assert_eq!(report.history_calls_as_text, 4);
+        assert_eq!(report.results_as_text, 4);
+        let current = &req.conversation_state.current_message.user_input_message;
+        assert!(current.user_input_message_context.tools.is_empty());
+        assert!(current.user_input_message_context.tool_results.is_empty());
+        assert!(
+            current.content.contains("latest historical result")
+                && current.content.contains("live result")
+        );
+        assert!(current.content.ends_with("current user instruction"));
+        for message in &req.conversation_state.history {
+            match message {
+                Message::Assistant(assistant) => {
+                    assert!(assistant.assistant_response_message.tool_uses.is_none())
+                }
+                Message::User(user) => assert!(
+                    user.user_input_message
+                        .user_input_message_context
+                        .tool_results
+                        .is_empty()
+                ),
+            }
+        }
+        assert!(!policy.gate().admit("old-new", "Old"));
+        assert!(!policy.gate().admit("live-new", "Live"));
+    }
+
+    #[test]
+    fn initial_qwen_history_duplicate_ids_do_not_partially_rewrite_the_request() {
+        use crate::model::config::CompatProfile;
+
+        for (blocked, history_index, duplicate_index, duplicate_id) in [
+            (vec!["Old"], 0, 1, "old-history"),
+            (vec!["Old", "Live"], 0, 1, "old-history"),
+            (vec!["Old"], 0, 0, "live-history"),
+            (vec!["Old"], 2, 0, "old-history"),
+        ] {
+            let mut policy = ResponseToolPolicy::default();
+            for name in blocked {
+                policy.block_tool(name);
+            }
+            let mut raw = serde_json::to_value(request()).unwrap();
+            raw["conversationState"]["history"][history_index]["assistantResponseMessage"]["toolUses"]
+                [duplicate_index]["toolUseId"] = json!(duplicate_id);
+            let mut req: KiroRequest = serde_json::from_value(raw).unwrap();
+            req.tool_cache_point_insert_after = vec![0, 1];
+            let before = serde_json::to_string(&req).unwrap();
+            assert!(
+                policy
+                    .repair_initial_qwen_tool_history(&mut req, CompatProfile::ClaudeCode)
+                    .is_none()
+            );
+            assert_eq!(serde_json::to_string(&req).unwrap(), before);
+            assert_eq!(req.tool_cache_point_insert_after, vec![0, 1]);
+        }
+    }
+
+    #[test]
+    fn initial_qwen_history_without_unavailable_tools_keeps_cache_plan() {
+        use crate::model::config::CompatProfile;
+
+        let policy = ResponseToolPolicy::default();
+        let mut req = request();
+        req.tool_cache_point_insert_after = vec![1];
+        let before = serde_json::to_string(&req).unwrap();
+        assert!(
+            policy
+                .repair_initial_qwen_tool_history(&mut req, CompatProfile::ClaudeCode)
+                .is_none()
+        );
+        assert_eq!(serde_json::to_string(&req).unwrap(), before);
+        assert_eq!(req.tool_cache_point_insert_after, vec![1]);
     }
 
     #[test]

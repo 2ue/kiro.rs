@@ -2335,6 +2335,14 @@ impl StreamContext {
         if self.invalid_completed_tool_input {
             return Some(UPSTREAM_INVALID_TOOL_INPUT_DETAIL);
         }
+        // A message-level COMPLETED signal cannot validate an unfinished tool's
+        // arguments. Keep malformed buffers out of the EOF success/flush path,
+        // while retaining compatibility for complete JSON without tool stop.
+        if !self.tool_input_buffers.is_empty()
+            && !self.has_flushable_incomplete_tool_input_buffers()
+        {
+            return Some(UPSTREAM_INCOMPLETE_TOOL_INPUT_DETAIL);
+        }
         // 上游报了 COMPLETED 但整条流从头到尾没有文本、推理或工具调用：仍是空回。
         // 判定只在 EOF 执行一次，且「有输出」是累积标志，中途的空帧不影响长流。
         if self.saw_upstream_completed && !self.has_meaningful_upstream_response() {
@@ -2354,11 +2362,8 @@ impl StreamContext {
                 "upstream eventstream ended without a meaningful assistant, reasoning, or tool event"
             });
         }
-        if !self.tool_input_buffers.is_empty() {
-            if self.has_flushable_incomplete_tool_input_buffers() {
-                return None;
-            }
-            return Some(UPSTREAM_INCOMPLETE_TOOL_INPUT_DETAIL);
+        if self.has_flushable_incomplete_tool_input_buffers() {
+            return None;
         }
         if self.saw_upstream_completed_tool_use {
             return None;
@@ -4605,6 +4610,15 @@ impl StreamContext {
         }
 
         events.extend(self.flush_pending_trivial_text());
+        // Finalization can also be called without the streaming caller's EOF
+        // classification. Never close an invalid pending tool buffer as success.
+        if self.stream_error.is_none()
+            && self.upstream_content_filter_refusal.is_none()
+            && !self.tool_input_buffers.is_empty()
+            && !self.has_flushable_incomplete_tool_input_buffers()
+        {
+            self.record_stream_error("api_error", UPSTREAM_INCOMPLETE_TOOL_INPUT_DETAIL);
+        }
         if self.upstream_content_filter_refusal.is_some() && self.stream_error.is_none() {
             // A refusal can cut a tool call off mid-input. Never complete or report those calls.
             self.tool_input_buffers.clear();
@@ -8329,6 +8343,335 @@ mod tests {
         assert!(!is_tool_input_failure_detail(
             UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL
         ));
+    }
+
+    #[test]
+    fn completed_status_does_not_make_unfinished_tool_json_successful() {
+        let mut ctx = StreamContext::new_with_thinking_with_known_tools(
+            "qwen3-coder-next",
+            1,
+            false,
+            HashMap::new(),
+            HashSet::from(["Bash".to_string()]),
+        );
+        let mut events = ctx.generate_initial_events();
+        for fragment in ["{", r#""command":"echo ok""#] {
+            events.extend(ctx.process_kiro_event(&tool_event(
+                "toolu_completed_but_truncated",
+                fragment,
+                false,
+            )));
+        }
+        events.extend(
+            ctx.process_kiro_event(&Event::AssistantResponse(assistant_response_event(
+                "",
+                Some("COMPLETED"),
+            ))),
+        );
+        assert!(ctx.saw_upstream_completed());
+        let input = collect_delta_text(&events, "input_json_delta", "partial_json");
+        assert!(serde_json::from_str::<Value>(&input).is_err());
+
+        // Follow the streaming caller's terminal classification/error path,
+        // then observe real final SSE rather than just a private flag.
+        let detail = ctx.upstream_terminal_failure_detail();
+        if let Some(detail) = detail {
+            ctx.record_stream_error("api_error", detail);
+        }
+        let final_events = ctx.generate_final_events();
+        eprintln!(
+            "COMPLETED+unfinished JSON: detail={detail:?}; final_events={:?}",
+            final_events
+                .iter()
+                .map(|event| event.event.as_str())
+                .collect::<Vec<_>>()
+        );
+        events.extend(final_events);
+        assert_eq!(detail, Some(UPSTREAM_INCOMPLETE_TOOL_INPUT_DETAIL));
+        assert!(events.iter().any(|event| event.event == "error"));
+        assert!(events.iter().all(|event| event.event != "message_stop"));
+        assert!(
+            events
+                .iter()
+                .all(|event| event.event != "content_block_stop")
+        );
+    }
+
+    #[test]
+    fn completed_status_keeps_valid_haiku_shaped_chunked_tool_stop_successful() {
+        let mut ctx = StreamContext::new_with_thinking_with_known_tools(
+            "claude-haiku-4-5",
+            1,
+            false,
+            HashMap::new(),
+            HashSet::from(["Bash".to_string()]),
+        );
+        let mut events = ctx.generate_initial_events();
+        for (fragment, stop) in [("{", false), (r#""command":"echo ok""#, false), ("}", true)] {
+            events.extend(ctx.process_kiro_event(&tool_event(
+                "toolu_valid_haiku_style",
+                fragment,
+                stop,
+            )));
+        }
+        events.extend(
+            ctx.process_kiro_event(&Event::AssistantResponse(assistant_response_event(
+                "",
+                Some("COMPLETED"),
+            ))),
+        );
+        assert_eq!(ctx.upstream_terminal_failure_detail(), None);
+        events.extend(ctx.generate_final_events());
+        assert_eq!(
+            serde_json::from_str::<Value>(&collect_delta_text(
+                &events,
+                "input_json_delta",
+                "partial_json"
+            ))
+            .unwrap(),
+            json!({"command":"echo ok"})
+        );
+        assert!(events.iter().all(|event| event.event != "error"));
+        assert!(
+            events
+                .iter()
+                .any(|event| event.event == "content_block_stop")
+        );
+        assert!(events.iter().any(|event| event.event == "message_stop"));
+    }
+
+    #[test]
+    fn completed_status_keeps_valid_tool_json_without_tool_stop_compatible() {
+        let mut ctx = StreamContext::new_with_thinking_with_known_tools(
+            "qwen3-coder-next",
+            1,
+            false,
+            HashMap::new(),
+            HashSet::from(["Bash".to_string()]),
+        );
+        let mut events = ctx.generate_initial_events();
+        events.extend(ctx.process_kiro_event(&tool_event(
+            "toolu_valid_missing_stop",
+            r#"{"command":"echo ok"}"#,
+            false,
+        )));
+        events.extend(
+            ctx.process_kiro_event(&Event::AssistantResponse(assistant_response_event(
+                "",
+                Some("COMPLETED"),
+            ))),
+        );
+        assert_eq!(ctx.upstream_terminal_failure_detail(), None);
+        events.extend(ctx.generate_final_events());
+        assert!(events.iter().all(|event| event.event != "error"));
+        assert!(
+            events
+                .iter()
+                .any(|event| event.event == "content_block_stop")
+        );
+        assert!(events.iter().any(|event| event.event == "message_stop"));
+    }
+
+    #[test]
+    fn completed_status_does_not_override_invalid_json_at_explicit_tool_stop() {
+        let mut ctx = StreamContext::new_with_thinking_with_known_tools(
+            "qwen3-coder-next",
+            1,
+            false,
+            HashMap::new(),
+            HashSet::from(["Bash".to_string()]),
+        );
+        let mut events = ctx.generate_initial_events();
+        events.extend(ctx.process_kiro_event(&tool_event(
+            "toolu_explicit_stop_invalid",
+            r#"{"command":"echo ok""#,
+            true,
+        )));
+        events.extend(
+            ctx.process_kiro_event(&Event::AssistantResponse(assistant_response_event(
+                "",
+                Some("COMPLETED"),
+            ))),
+        );
+        let detail = ctx.upstream_terminal_failure_detail();
+        assert_eq!(detail, Some(UPSTREAM_INVALID_TOOL_INPUT_DETAIL));
+        ctx.record_stream_error("api_error", detail.unwrap());
+        events.extend(ctx.generate_final_events());
+        assert!(events.iter().any(|event| event.event == "error"));
+        assert!(events.iter().all(|event| event.event != "message_stop"));
+        assert!(
+            events
+                .iter()
+                .all(|event| event.event != "content_block_stop")
+        );
+    }
+
+    #[test]
+    fn completed_status_rejects_one_unfinished_tool_among_completed_tools() {
+        let mut ctx = StreamContext::new_with_thinking_with_known_tools(
+            "qwen3-coder-next",
+            1,
+            false,
+            HashMap::new(),
+            HashSet::from(["Bash".to_string()]),
+        );
+        let mut events = ctx.generate_initial_events();
+        events.extend(ctx.process_kiro_event(&tool_event(
+            "toolu_valid_first",
+            r#"{"command":"echo ok"}"#,
+            true,
+        )));
+        events.extend(ctx.process_kiro_event(&tool_event(
+            "toolu_unfinished_second",
+            r#"{"command":"echo unfinished""#,
+            false,
+        )));
+        events.extend(
+            ctx.process_kiro_event(&Event::AssistantResponse(assistant_response_event(
+                "",
+                Some("COMPLETED"),
+            ))),
+        );
+        let detail = ctx.upstream_terminal_failure_detail();
+        assert_eq!(detail, Some(UPSTREAM_INCOMPLETE_TOOL_INPUT_DETAIL));
+        ctx.record_stream_error("api_error", detail.unwrap());
+        let final_events = ctx.generate_final_events();
+        assert!(
+            final_events
+                .iter()
+                .all(|event| event.event != "content_block_stop")
+        );
+        events.extend(final_events);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event == "content_block_stop")
+                .count(),
+            1,
+            "only the valid first tool may have closed"
+        );
+        assert!(events.iter().any(|event| event.event == "error"));
+        assert!(events.iter().all(|event| event.event != "message_stop"));
+    }
+
+    #[test]
+    fn completed_status_direct_finalizer_rejects_unfinished_json() {
+        let mut ctx = StreamContext::new_with_thinking_with_known_tools(
+            "qwen3-coder-next",
+            1,
+            false,
+            HashMap::new(),
+            HashSet::from(["Bash".to_string()]),
+        );
+        let mut events = ctx.generate_initial_events();
+        events.extend(ctx.process_kiro_event(&tool_event(
+            "toolu_direct_unfinished",
+            r#"{"command":"echo incomplete""#,
+            false,
+        )));
+        events.extend(
+            ctx.process_kiro_event(&Event::AssistantResponse(assistant_response_event(
+                "",
+                Some("COMPLETED"),
+            ))),
+        );
+        // Deliberately skip upstream_terminal_failure_detail/record_stream_error.
+        events.extend(ctx.generate_final_events());
+        assert_eq!(
+            ctx.stream_error_detail().unwrap().1,
+            UPSTREAM_INCOMPLETE_TOOL_INPUT_DETAIL
+        );
+        assert!(events.iter().any(|event| event.event == "error"));
+        assert!(events.iter().all(|event| event.event != "message_stop"));
+        assert!(
+            events
+                .iter()
+                .all(|event| event.event != "content_block_stop")
+        );
+    }
+
+    #[test]
+    fn completed_status_direct_finalizer_checks_all_pending_tools_before_flush() {
+        let mut ctx = StreamContext::new_with_thinking_with_known_tools(
+            "qwen3-coder-next",
+            1,
+            false,
+            HashMap::new(),
+            HashSet::from(["Bash".to_string()]),
+        );
+        let mut events = ctx.generate_initial_events();
+        events.extend(ctx.process_kiro_event(&tool_event(
+            "toolu_pending_valid",
+            r#"{"command":"echo valid"}"#,
+            false,
+        )));
+        events.extend(ctx.process_kiro_event(&tool_event(
+            "toolu_pending_invalid",
+            r#"{"command":"echo incomplete""#,
+            false,
+        )));
+        events.extend(
+            ctx.process_kiro_event(&Event::AssistantResponse(assistant_response_event(
+                "",
+                Some("COMPLETED"),
+            ))),
+        );
+        let closed_before = events
+            .iter()
+            .filter(|event| event.event == "content_block_stop")
+            .count();
+        let final_events = ctx.generate_final_events();
+        assert!(
+            final_events
+                .iter()
+                .all(|event| event.event != "content_block_stop")
+        );
+        events.extend(final_events);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event == "content_block_stop")
+                .count(),
+            closed_before
+        );
+        assert_eq!(
+            ctx.stream_error_detail().unwrap().1,
+            UPSTREAM_INCOMPLETE_TOOL_INPUT_DETAIL
+        );
+        assert!(events.iter().any(|event| event.event == "error"));
+        assert!(events.iter().all(|event| event.event != "message_stop"));
+    }
+
+    #[test]
+    fn completed_status_direct_finalizer_preserves_an_existing_stream_error() {
+        let mut ctx = StreamContext::new_with_thinking_with_known_tools(
+            "qwen3-coder-next",
+            1,
+            false,
+            HashMap::new(),
+            HashSet::from(["Bash".to_string()]),
+        );
+        let mut events = ctx.generate_initial_events();
+        events.extend(ctx.process_kiro_event(&tool_event("toolu_prior_error", "{", false)));
+        events.extend(
+            ctx.process_kiro_event(&Event::AssistantResponse(assistant_response_event(
+                "",
+                Some("COMPLETED"),
+            ))),
+        );
+        ctx.record_stream_error("api_error", "existing upstream decode failure");
+        events.extend(ctx.generate_final_events());
+        assert_eq!(
+            ctx.stream_error_detail().unwrap().1,
+            "existing upstream decode failure"
+        );
+        assert!(events.iter().any(|event| event.event == "error"));
+        assert!(events.iter().all(|event| event.event != "message_stop"));
+        assert!(
+            events
+                .iter()
+                .all(|event| event.event != "content_block_stop")
+        );
     }
 
     #[test]
