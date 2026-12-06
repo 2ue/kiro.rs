@@ -20674,7 +20674,14 @@ fn return_request_model_switch_controls_whether_external_client_model_is_kept() 
 #[test]
 fn policy_refusal_bills_only_committed_batches_and_reports_the_actual_public_error() {
     run_handler_fixture_on_large_stack_thread("policy-committed-billing", || async {
+        let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
         for partial in [false, true] {
+            let mut config = Config::default();
+            config.postgres.url = Some(url.clone());
+            config.postgres.max_connections = 4;
+            let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
             let upstream = HandlerEventStreamFaultUpstream::start(if partial {
                 HandlerEventStreamFault::CommittedTextThenToolRefusal
             } else {
@@ -20698,10 +20705,9 @@ fn policy_refusal_bills_only_committed_batches_and_reports_the_actual_public_err
                     config.stream_pre_output_hold_secs = 180;
                 },
                 None,
-                None,
+                Some(store),
             );
             let (status, id, body) = call_handler_eventstream_fault(app, true).await;
-            let record = usage_record_for_request(&recorder, &id);
             assert_eq!(
                 status,
                 if partial {
@@ -20713,6 +20719,7 @@ fn policy_refusal_bills_only_committed_batches_and_reports_the_actual_public_err
             );
             assert!(!body.contains("toolu_discarded"), "{body}");
             assert_eq!(upstream.hits(), 1);
+            let record = usage_record_for_request(&recorder, &id);
             assert_eq!(
                 record.output_tokens,
                 if partial { 1 } else { 0 },
