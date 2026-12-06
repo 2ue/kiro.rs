@@ -397,6 +397,8 @@ fn default_code_execution_max_code_bytes() -> usize {
 ///
 /// 改写发生在请求入口、选路之前，本地账号和外部池都会收到改写后的请求体；外部池的
 /// 参数透传方式不受这里影响。
+/// effort 的三项兼容独立于思考计算“保持原样”：合法值与未传值不动，
+/// 非法值只按各自兼容开关修复；关闭相应开关仍走原严格校验。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LocalRequestCompatConfig {

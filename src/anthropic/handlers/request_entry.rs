@@ -393,9 +393,9 @@ async fn handle_messages_endpoint_inner(
         .preserves_computation(&endpoint, &policy_model)
     {
         compat.thinking_type_aliases = false;
-        compat.drop_effort_none = false;
-        compat.normalize_effort_case = false;
-        compat.drop_unknown_effort = false;
+        // Preserve the client's computation intent, while independently honoring the
+        // explicit effort compatibility switches. Those switches only repair invalid
+        // spellings/values; canonical effort and omitted effort are never rewritten.
     }
     if runtime_config
         .thinking_policy

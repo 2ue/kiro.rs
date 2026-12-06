@@ -21510,6 +21510,228 @@ final answer",
     assert!(wire.contains("final answer"));
 }
 
+fn effort_compat_wire_projection(body: &Value) -> Value {
+    let state = &body["conversationState"];
+    json!({
+        "model": state["currentMessage"]["userInputMessage"]["modelId"],
+        "current": state["currentMessage"]["userInputMessage"]["content"],
+        "context": state["currentMessage"]["userInputMessage"]["userInputMessageContext"],
+        "history": state["history"],
+        "nativeFields": body["additionalModelRequestFields"],
+    })
+}
+
+async fn run_effort_compatibility_with_preserved_thinking_http_matrix() {
+    // Compare the actual upstream request with a separately submitted canonical
+    // control. This exercises the authenticated entry and avoids inventing a
+    // universal effort default in either the implementation or this test.
+    for stream in [false, true] {
+        for model in ["claude-sonnet-4-20250514", "claude-haiku-4-5"] {
+            for (supplied, canonical) in [
+                (Some(json!("none")), None),
+                (Some(json!(" NONE ")), None),
+                (Some(json!("Turbo")), None),
+                (Some(json!("")), None),
+                (Some(json!(" High ")), Some(json!("high"))),
+                (Some(json!("low")), Some(json!("low"))),
+                (Some(json!("medium")), Some(json!("medium"))),
+                (Some(json!("high")), Some(json!("high"))),
+                (Some(json!("xhigh")), Some(json!("xhigh"))),
+                (Some(json!("max")), Some(json!("max"))),
+                (None, None),
+            ] {
+                let upstream = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::BinaryEventStreamWithJsonContentType,
+                )
+                .await;
+                let (app, _) = handler_eventstream_fault_router_with_config(
+                    &upstream.base_url,
+                    1,
+                    1,
+                    |config| {
+                        config.thinking_policy = serde_json::from_value(json!({
+                            "defaults": {"computation":"preserve", "display":"preserve", "budgetTokens":"preserve"}
+                        })).unwrap();
+                    },
+                );
+                for effort in [&supplied, &canonical] {
+                    let mut body = json!({
+                        "model": model, "max_tokens": 4096, "stream": stream,
+                        "thinking": {"type":"adaptive", "display":"updates"},
+                        "output_config": {},
+                        "messages": [{"role":"user", "content":"local effort compatibility fixture"}]
+                    });
+                    if let Some(effort) = effort {
+                        body["output_config"]["effort"] = effort.clone();
+                    }
+                    let response = app
+                        .clone()
+                        .oneshot(multimodal_handler_request(
+                            "/cc/v1/messages",
+                            body.to_string(),
+                        ))
+                        .await
+                        .unwrap();
+                    assert_eq!(response.status(), StatusCode::OK, "{model} {supplied:?}");
+                    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                        .await
+                        .unwrap();
+                    assert!(String::from_utf8_lossy(&bytes).contains("recovered-ok"));
+                }
+                let bodies = upstream.bodies_snapshot();
+                assert_eq!(
+                    bodies.len(),
+                    2,
+                    "no retries for local parameter compatibility"
+                );
+                assert_eq!(
+                    effort_compat_wire_projection(&bodies[0]),
+                    effort_compat_wire_projection(&bodies[1]),
+                    "{model}, stream={stream}, supplied={supplied:?}"
+                );
+            }
+        }
+    }
+
+    // Each existing switch remains independently authoritative, including when
+    // thinking defaults preserve the request. Non-string/ambiguous JSON is not
+    // quietly repaired as an unknown string.
+    for (effort, disabled_switch) in [
+        (json!("none"), "none"),
+        (json!(" High "), "case"),
+        (json!("Turbo"), "unknown"),
+        (json!(3), "none"),
+        (json!({"value":"high"}), "none"),
+    ] {
+        let upstream = HandlerEventStreamFaultUpstream::start(
+            HandlerEventStreamFault::BinaryEventStreamWithJsonContentType,
+        )
+        .await;
+        let (app, _) = handler_eventstream_fault_router_with_config(
+            &upstream.base_url,
+            1,
+            1,
+            |config| {
+                config.thinking_policy = serde_json::from_value(json!({
+                "defaults":{"computation":"preserve", "display":"preserve", "budgetTokens":"preserve"}
+            })).unwrap();
+                match disabled_switch {
+                    "none" => config.local_request_compat.drop_effort_none = false,
+                    "case" => config.local_request_compat.normalize_effort_case = false,
+                    _ => config.local_request_compat.drop_unknown_effort = false,
+                }
+            },
+        );
+        let response = app
+            .oneshot(multimodal_handler_request(
+                "/cc/v1/messages",
+                json!({
+                    "model":"claude-sonnet-4-20250514", "max_tokens":4096,
+                    "messages":[{"role":"user", "content":"fixture"}],
+                    "output_config":{"effort":effort}
+                })
+                .to_string(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{effort}");
+        assert_eq!(upstream.hits(), 0, "strict opt-out does not send upstream");
+    }
+}
+
+#[test]
+fn effort_compatibility_with_preserved_thinking_http_matrix() {
+    run_handler_fixture_on_large_stack_thread(
+        "effort-preserve-http",
+        run_effort_compatibility_with_preserved_thinking_http_matrix,
+    );
+}
+
+async fn run_effort_compatibility_keeps_force_and_route_precedence_http() {
+    for stream in [false, true] {
+        for (global_mode, route_mode, expected_computation) in [
+            ("force_off", None, "forced"),
+            ("force_on", None, "forced"),
+            ("force_off", Some("follow_user"), "preserved"),
+            ("follow_user", Some("force_on"), "forced"),
+        ] {
+            let upstream = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::BinaryEventStreamWithJsonContentType,
+            )
+            .await;
+            let (app, recorder) = handler_eventstream_fault_router_with_config(
+                &upstream.base_url,
+                1,
+                1,
+                |config| {
+                    let mut policy = json!({
+                        "defaults":{"computation":"preserve", "display":"preserve", "budgetTokens":"preserve"},
+                        "overrides":{"mode":global_mode, "display":"force_hide"}
+                    });
+                    if let Some(mode) = route_mode {
+                        policy["rules"] = json!([{
+                            "id":"route-effort-fixture", "route":"/cc", "model":"claude-sonnet-4-20250514",
+                            "mode":mode, "display":"follow_user"
+                        }]);
+                    }
+                    config.thinking_policy = serde_json::from_value(policy).unwrap();
+                },
+            );
+            for effort in [Some("none"), None] {
+                let mut body = json!({
+                    "model":"claude-sonnet-4-20250514", "max_tokens":4096, "stream":stream,
+                    "thinking":{"type":"adaptive", "display":"updates"},
+                    "output_config":{}, "messages":[{"role":"user", "content":"fixture"}]
+                });
+                if let Some(effort) = effort {
+                    body["output_config"]["effort"] = json!(effort);
+                }
+                let response = app
+                    .clone()
+                    .oneshot(multimodal_handler_request(
+                        "/cc/v1/messages",
+                        body.to_string(),
+                    ))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    response.status(),
+                    StatusCode::OK,
+                    "{global_mode} {route_mode:?}"
+                );
+                let request_id = response_request_id(&response);
+                let _ = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap();
+                let usage = usage_record_for_request(&recorder, &request_id);
+                let policy = &usage.error_metadata.as_ref().unwrap()["thinkingPolicy"];
+                assert_eq!(policy["computationSource"], expected_computation);
+                if route_mode.is_some() {
+                    assert_eq!(policy["ruleId"], "route-effort-fixture");
+                    assert_eq!(policy["displaySource"], "preserved");
+                } else {
+                    assert_eq!(policy["displaySource"], "forced");
+                }
+            }
+            let bodies = upstream.bodies_snapshot();
+            assert_eq!(bodies.len(), 2);
+            assert_eq!(
+                effort_compat_wire_projection(&bodies[0]),
+                effort_compat_wire_projection(&bodies[1]),
+                "stream={stream}, {global_mode} {route_mode:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn effort_compatibility_keeps_force_and_route_precedence_http() {
+    run_handler_fixture_on_large_stack_thread(
+        "effort-controls-http",
+        run_effort_compatibility_keeps_force_and_route_precedence_http,
+    );
+}
+
 async fn run_thinking_policy_defaults_http_matrix() {
     for stream in [false, true] {
         for (defaults, overrides, supplied, expected) in [
@@ -23401,6 +23623,61 @@ fn native_between_tools_real_router_local_stream_and_nonstream_use_configured_ta
 }
 
 #[test]
+fn effort_compatibility_preserves_native_between_tools_router() {
+    run_handler_fixture_on_large_stack_thread("effort-native-between-tools", || async {
+        for target in ["qwen3-coder-next", "claude-haiku-4-5"] {
+            for stream in [false, true] {
+                for mode in ["follow_user", "force_on", "force_off"] {
+                    let upstream = HandlerEventStreamFaultUpstream::start(
+                        HandlerEventStreamFault::NonStreamSmallBody,
+                    )
+                    .await;
+                    let (app, _recorder, _manager) = handler_eventstream_fault_router_with_manager(
+                        &upstream.base_url,
+                        1,
+                        1,
+                        |config| native_between_tools_real_router_config(config, target, mode),
+                        None,
+                    );
+                    for effort in [Some("none"), None] {
+                        let mut body = native_between_tools_real_router_body(stream, effort);
+                        // Removing only effort preserves the existing empty-container
+                        // meaning; compare with that exact canonical request.
+                        if effort.is_none() {
+                            body["output_config"] = json!({});
+                        }
+                        let response = app
+                            .clone()
+                            .oneshot(multimodal_handler_request(
+                                "/cc/v1/messages",
+                                body.to_string(),
+                            ))
+                            .await
+                            .unwrap();
+                        assert_eq!(
+                            response.status(),
+                            StatusCode::OK,
+                            "{target} {stream} {mode}"
+                        );
+                        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                            .await
+                            .unwrap();
+                        assert!(String::from_utf8_lossy(&bytes).contains("recovered-ok"));
+                    }
+                    let bodies = upstream.bodies_snapshot();
+                    assert_eq!(bodies.len(), 2, "one send per canonical/compatible request");
+                    assert_eq!(
+                        effort_compat_wire_projection(&bodies[0]),
+                        effort_compat_wire_projection(&bodies[1]),
+                        "{target} {stream} {mode}",
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
 fn native_between_tools_real_router_rejects_invalid_or_unauthorized_controls_before_send() {
     run_handler_fixture_on_large_stack_thread("native-between-tools-reject", || async {
         for variant in [
@@ -23410,7 +23687,7 @@ fn native_between_tools_real_router_rejects_invalid_or_unauthorized_controls_bef
             "other_model",
             "unknown_type",
             "budget_conflict",
-            "effort_none",
+            "effort_none_strict",
         ] {
             let upstream =
                 HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
@@ -23429,6 +23706,9 @@ fn native_between_tools_real_router_rejects_invalid_or_unauthorized_controls_bef
                         "aliases_off" => config.local_request_compat.thinking_type_aliases = false,
                         "strict" => config.compat_profile = CompatProfile::AnthropicStrict,
                         "forced_off" => config.forced_model_mapping.enabled = false,
+                        "effort_none_strict" => {
+                            config.local_request_compat.drop_effort_none = false
+                        }
                         _ => {}
                     }
                 },
@@ -23439,7 +23719,7 @@ fn native_between_tools_real_router_rejects_invalid_or_unauthorized_controls_bef
                 "other_model" => body["model"] = json!("claude-opus-5-5"),
                 "unknown_type" => body["thinking"]["type"] = json!("auto"),
                 "budget_conflict" => body["thinking"]["budget_tokens"] = json!(2048),
-                "effort_none" => body["output_config"]["effort"] = json!("none"),
+                "effort_none_strict" => body["output_config"]["effort"] = json!("none"),
                 _ => {}
             }
             let response = app
