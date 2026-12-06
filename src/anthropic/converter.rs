@@ -300,6 +300,7 @@ impl ProxyWarnings {
 pub enum ConversionError {
     UnsupportedModel(String),
     EmptyMessages,
+    MissingUserMessage,
     UnsupportedContent(String),
 }
 
@@ -308,6 +309,7 @@ impl std::fmt::Display for ConversionError {
         match self {
             ConversionError::UnsupportedModel(model) => write!(f, "模型不支持: {}", model),
             ConversionError::EmptyMessages => write!(f, "消息列表为空"),
+            ConversionError::MissingUserMessage => write!(f, "消息列表中缺少 user 消息"),
             ConversionError::UnsupportedContent(message) => write!(f, "内容块不支持: {}", message),
         }
     }
@@ -458,7 +460,7 @@ fn convert_request_with_model_id(
             .messages
             .iter()
             .rposition(|m| m.role == "user")
-            .ok_or(ConversionError::EmptyMessages)?;
+            .ok_or(ConversionError::MissingUserMessage)?;
         &req.messages[..=last_user_idx]
     } else {
         &req.messages
@@ -4689,6 +4691,37 @@ mod tests {
         assert!(first_history_user.contains("<thinking_output_policy>"));
         assert!(first_history_user.contains("Reply tersely."));
         assert!(!first_history_user.contains(SYSTEM_CHUNKED_POLICY));
+    }
+
+    #[test]
+    fn assistant_only_messages_have_a_distinct_missing_user_error() {
+        for model in ["claude-sonnet-4", "claude-haiku-4-5"] {
+            let request: MessagesRequest = serde_json::from_value(serde_json::json!({
+                "model": model,
+                "max_tokens": 1024,
+                "system": "Instructions do not replace the user turn.",
+                "messages": [{"role": "assistant", "content": "prefill"}]
+            }))
+            .unwrap();
+            for options in [
+                ConverterOptions::default(),
+                ConverterOptions {
+                    compat_profile: CompatProfile::AnthropicStrict,
+                    ..ConverterOptions::default()
+                },
+            ] {
+                assert!(matches!(
+                    convert_request_with_options(&request, options),
+                    Err(ConversionError::MissingUserMessage)
+                ));
+            }
+            let mut empty = request.clone();
+            empty.messages.clear();
+            assert!(matches!(
+                convert_request_with_options(&empty, ConverterOptions::default()),
+                Err(ConversionError::EmptyMessages)
+            ));
+        }
     }
 
     #[test]

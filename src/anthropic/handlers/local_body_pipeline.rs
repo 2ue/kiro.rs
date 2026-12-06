@@ -64,6 +64,7 @@ fn conversion_error_category(error: &ConversionError) -> &'static str {
     match error {
         ConversionError::UnsupportedModel(_) => "unsupported_model",
         ConversionError::EmptyMessages => "empty_messages",
+        ConversionError::MissingUserMessage => "missing_user_message",
         ConversionError::UnsupportedContent(message) => {
             if message.starts_with("unsupported image media_type:") {
                 "unsupported_image_media_type"
@@ -108,6 +109,9 @@ fn conversion_error_public_message(error: &ConversionError) -> String {
             format!("The requested model is not available: {}", model)
         }
         ConversionError::EmptyMessages => "messages: at least one message is required".to_string(),
+        ConversionError::MissingUserMessage => {
+            "messages: at least one user message is required".to_string()
+        }
         ConversionError::UnsupportedContent(message) => message.clone(),
     }
 }

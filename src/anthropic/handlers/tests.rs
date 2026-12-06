@@ -17814,6 +17814,29 @@ fn claude_only_listing_keeps_claude_ids_and_aliases() {
 }
 
 #[test]
+fn missing_user_message_diagnostic_is_distinct_from_empty_messages() {
+    for (error, expected) in [
+        (
+            ConversionError::EmptyMessages,
+            "messages: at least one message is required",
+        ),
+        (
+            ConversionError::MissingUserMessage,
+            "messages: at least one user message is required",
+        ),
+    ] {
+        let response = conversion_error_response(&error);
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+        let body =
+            futures::executor::block_on(axum::body::to_bytes(response.into_body(), 64 * 1024))
+                .unwrap();
+        let value: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["error"]["type"], "invalid_request_error");
+        assert_eq!(value["error"]["message"], expected);
+    }
+}
+
+#[test]
 fn conversion_errors_never_name_the_channel() {
     for message in [
         "multiple tool definitions resolve to the same Kiro tool name",

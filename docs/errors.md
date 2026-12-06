@@ -25,6 +25,8 @@
 
 用量日志保留 `request_rejection` 本地来源，以及阶段、`entryReason` 等分类；主错误摘要和公开错误字段保存已经返回给调用方的具体原因。缺少消息不会补造消息或发送上游。思考预算和缺少 `max_tokens` 的兼容处理仍取决于现有配置，能够修复的输入继续走原兼容路径。
 
+消息数组存在但没有任何 `user` 轮次时，返回 `messages: at least one user message is required`，转换日志分类为 `missing_user_message`；例如仅有 assistant prefill 的请求。它与字段缺失、空数组分开记录，不补造用户轮次、不发送上游，已有 user 后跟 assistant prefill 的处理保持原样。
+
 上游 `REQUEST_BODY_INVALID` 是独立的上游参数拒绝。除非上游明确指出字段，不能将它解释成已经确认缺少 `messages`。
 
 ## 首个工具参数与失败结算
