@@ -5747,6 +5747,33 @@ impl CredentialUsageContext {
             public_error_message,
             Some(&self.request.error_id),
         ));
+        // A policy stop has a structured public refusal response; keep its actual semantic
+        // status/message instead of recording the generic processing-failure fallback.
+        let public_error = if self
+            .request
+            .latency
+            .inference_attempt_budget
+            .policy_stopped()
+        {
+            self.request
+                .latency
+                .inference_attempt_budget
+                .risk_error()
+                .map(|risk| UsagePublicError {
+                    status_code: if committed {
+                        200
+                    } else if risk.is_non_retryable_request() {
+                        400
+                    } else {
+                        403
+                    },
+                    error_type: "permission_error".to_string(),
+                    message: risk.message.clone(),
+                })
+                .or(public_error)
+        } else {
+            public_error
+        };
         self.record(
             status,
             usage,
@@ -13377,6 +13404,11 @@ fn finish_stream_with_recorded_error(
     downstream_committed: bool,
 ) -> Vec<Result<Bytes, Infallible>> {
     let error_detail = ctx.stream_error_detail();
+    ctx.restore_committed_delivery(if downstream_committed {
+        usage_guard.context().request.delivered.lock().clone()
+    } else {
+        Default::default()
+    });
     let final_events = ctx.generate_final_events();
     usage_guard
         .context()
@@ -13394,7 +13426,19 @@ fn finish_stream_with_recorded_error(
         decoder,
         downstream_committed,
     );
-    *usage_guard.context().request.billing_override.lock() = Some(ctx.delivered_usage_on_failure());
+    // StreamContext observes generated events before the surrounding transport chunk is
+    // accepted. A later policy frame can discard that whole batch. Settle only the batches
+    // handed downstream; an entirely uncommitted failure has no delivered billable output.
+    *usage_guard.context().request.billing_override.lock() = Some(if downstream_committed {
+        usage_guard
+            .context()
+            .request
+            .delivered
+            .lock()
+            .partial_usage()
+    } else {
+        super::response_delivery::zero_usage()
+    });
     usage_guard.context().record_stream_failure_from_context(
         status,
         ctx.final_usage(),
@@ -14256,6 +14300,18 @@ fn create_sse_stream(
             }
             let idle_sleep = sleep_until(state.idle_deadline);
             tokio::pin!(idle_sleep);
+            let initial_tool_deadline = if state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
+                None
+            } else {
+                state.ctx.pending_initial_tool_input_deadline()
+            };
+            let initial_tool_sleep = async move {
+                match initial_tool_deadline {
+                    Some(deadline) => sleep_until(deadline).await,
+                    None => std::future::pending::<()>().await,
+                }
+            };
+            tokio::pin!(initial_tool_sleep);
             let first_output_deadline = state.first_output_deadline;
             let first_output_sleep = async move {
                 match first_output_deadline {
@@ -14856,6 +14912,13 @@ fn create_sse_stream(
                                 }
                             }
                             let had_stream_error_before_finalization = state.ctx.has_stream_error();
+                            if had_stream_error_before_finalization {
+                                state.ctx.restore_committed_delivery(if state.downstream_committed {
+                                    state.usage_guard.context().request.delivered.lock().clone()
+                                } else {
+                                    Default::default()
+                                });
+                            }
                             let final_events = if had_stream_error_before_finalization {
                                 state.ctx.generate_final_events()
                             } else {
@@ -14956,7 +15019,11 @@ fn create_sse_stream(
                                 .request
                                 .mark_stream_events(&final_events);
                             if had_stream_error {
-                                *state.usage_guard.context().request.billing_override.lock() = Some(state.ctx.delivered_usage_on_failure());
+                                *state.usage_guard.context().request.billing_override.lock() = Some(if state.downstream_committed {
+                                    state.usage_guard.context().request.delivered.lock().partial_usage()
+                                } else {
+                                    super::response_delivery::zero_usage()
+                                });
                                 state.usage_guard.context().record_stream_failure_from_context(
                                     UsageRecordStatus::StreamError,
                                     state.ctx.final_usage(),
@@ -14995,6 +15062,12 @@ fn create_sse_stream(
                             Some((stream::iter(bytes), state))
                         }
                     }
+                }
+                _ = &mut initial_tool_sleep => {
+                    let events = state.ctx.flush_initial_tool_input_deadline();
+                    state.usage_guard.context().request.mark_stream_events(&events);
+                    let bytes = sse_bytes_from_events_with_initial(&mut state, events, false);
+                    Some((stream::iter(bytes), state))
                 }
                 _ = &mut idle_sleep => {
                     tracing::error!(

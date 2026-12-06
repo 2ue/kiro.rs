@@ -4497,6 +4497,8 @@ enum HandlerEventStreamFault {
     ConfiguredRiskMarkerThenPending,
     ModelAccessRestrictedThenNormal,
     PartialOutputRefusal,
+    ToolThenRefusalSameChunk,
+    CommittedTextThenToolRefusal,
     /// Several blank assistant frames, then real text and COMPLETED. Must not count as empty.
     BlankFramesThenText,
     /// Only heartbeat events for about 2.5 seconds, then real text and COMPLETED.
@@ -5154,6 +5156,29 @@ async fn handler_eventstream_fault_upstream(
                             .chain(stream::pending()),
                     ))
                     .unwrap()
+            }
+        }
+        HandlerEventStreamFault::ToolThenRefusalSameChunk
+        | HandlerEventStreamFault::CommittedTextThenToolRefusal => {
+            let mut rejected = eventstream_test_frame("toolUseEvent", json!({
+                "name":"Bash", "toolUseId":"toolu_discarded", "input":"{\"command\":\"printf discarded\"}", "stop":true,
+            }));
+            rejected.extend(eventstream_test_frame("metadataEvent", json!({
+                "stopReason":"CONTENT_FILTERED", "stopDetails":{"refusal":{"category":"CYBER"}},
+                "tokenUsage":{"uncachedInputTokens":100,"outputTokens":10},
+            })));
+            if matches!(state.fault, HandlerEventStreamFault::CommittedTextThenToolRefusal) {
+                let first = eventstream_test_frame("assistantResponseEvent", json!({"content":"abcd"}));
+                let chunks = stream::once(async move { Ok::<_,std::io::Error>(Bytes::from(first)) })
+                    .chain(stream::once(async move {
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                        Ok::<_,std::io::Error>(Bytes::from(rejected))
+                    }));
+                Response::builder().status(StatusCode::OK)
+                    .header("content-type","application/vnd.amazon.eventstream")
+                    .body(Body::from_stream(chunks)).unwrap()
+            } else {
+                handler_eventstream_bytes_response(rejected)
             }
         }
         HandlerEventStreamFault::ZeroOutputRefusal
@@ -20644,6 +20669,85 @@ fn return_request_model_switch_controls_whether_external_client_model_is_kept() 
         response_client_model(&features, Some("claude-fable-5-2".to_string())),
         None
     );
+}
+
+#[test]
+fn policy_refusal_bills_only_committed_batches_and_reports_the_actual_public_error() {
+    run_handler_fixture_on_large_stack_thread("policy-committed-billing", || async {
+        for partial in [false, true] {
+            let upstream = HandlerEventStreamFaultUpstream::start(if partial {
+                HandlerEventStreamFault::CommittedTextThenToolRefusal
+            } else {
+                HandlerEventStreamFault::ToolThenRefusalSameChunk
+            })
+            .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                &upstream.base_url,
+                3,
+                3,
+                |config| {
+                    config.request_screening.session_protection =
+                        crate::model::request_screening::SessionProtectionConfig {
+                            enabled: true,
+                            block_cyber_session: true,
+                            disable_selected_model_account: false,
+                            disable_model_access_restricted_account: false,
+                            non_retryable_upstream_refusal: true,
+                            ..Default::default()
+                        };
+                    config.stream_pre_output_hold_secs = 180;
+                },
+                None,
+                None,
+            );
+            let (status, id, body) = call_handler_eventstream_fault(app, true).await;
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(
+                status,
+                if partial {
+                    StatusCode::OK
+                } else {
+                    StatusCode::BAD_REQUEST
+                },
+                "{body}"
+            );
+            assert!(!body.contains("toolu_discarded"), "{body}");
+            assert_eq!(upstream.hits(), 1);
+            assert_eq!(
+                record.output_tokens,
+                if partial { 1 } else { 0 },
+                "{record:?}"
+            );
+            assert_eq!(record.billable_input_tokens, 0);
+            assert_eq!(record.public_error_status_code, Some(status.as_u16()));
+            assert_eq!(
+                record.public_error_type.as_deref(),
+                Some("permission_error")
+            );
+            assert!(
+                record
+                    .public_error_message
+                    .as_deref()
+                    .unwrap()
+                    .contains("category: CYBER")
+            );
+            assert_eq!(record.raw_usage.as_ref().unwrap().output_tokens, 10);
+            if partial {
+                assert!(
+                    body.contains("abcd") && body.contains("\"output_tokens\":1"),
+                    "{body}"
+                );
+            } else {
+                assert_eq!(record.estimated_cost_usd, 0.0);
+            }
+            assert!(
+                manager
+                    .export_credentials()
+                    .iter()
+                    .all(|credential| !credential.disabled)
+            );
+        }
+    });
 }
 
 #[test]
