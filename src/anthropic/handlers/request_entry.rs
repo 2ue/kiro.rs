@@ -1166,7 +1166,7 @@ fn parse_messages_payload_with_probe(
         return Err(entry_error_from_raw_probe(error));
     }
     let mut payload = deserialize_messages_request_with_probe(raw_body, probe)
-        .map_err(|message| EntryRequestError::invalid(message, "invalid_json_body"))?;
+        .map_err(|error| EntryRequestError::invalid(error.to_string(), error.rejection_reason()))?;
     if payload.model.trim().is_empty() {
         return Err(EntryRequestError::invalid(
             "model: field is required and cannot be empty",
@@ -1175,6 +1175,12 @@ fn parse_messages_payload_with_probe(
     }
     normalize_message_roles_and_content(&mut payload, compat)?;
     validate_typed_reasoning_protocol(&payload)?;
+    if payload.messages.is_empty() {
+        return Err(EntryRequestError::invalid(
+            "messages: at least one message is required",
+            "empty_messages",
+        ));
+    }
     Ok(payload)
 }
 
@@ -1375,11 +1381,13 @@ fn record_entry_request_error(
             Some(match error.original_effort.as_deref() {
                 Some(original_effort) => serde_json::json!({
                     "entryReason": error.reason,
+                    "entryErrorType": error.error_type,
                     "entryMessage": bounded_entry_error_message(&error.message),
                     "originalEffort": original_effort,
                 }),
                 None => serde_json::json!({
                     "entryReason": error.reason,
+                    "entryErrorType": error.error_type,
                     "entryMessage": bounded_entry_error_message(&error.message),
                 }),
             }),
@@ -1804,6 +1812,44 @@ mod tests {
     }
 
     #[test]
+    fn parameter_preflight_log_preserves_the_public_error_without_changing_rejection() {
+        let recorder = Arc::new(UsageRecorder::new(10));
+        let attribution = test_attribution(recorder.clone());
+        let message = "messages[0].content: image data is not valid base64";
+        let response = envelope::error_response_with_id(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            message,
+            "req_preflight_parameter",
+        );
+        super::super::record_pre_usage_rejection(
+            Some(&attribution),
+            RequestRejectionReason::MultimodalInvalid,
+            "/v1/messages",
+            &response,
+        );
+        let record = recorder
+            .query(UsageRecordQuery::default())
+            .records
+            .remove(0);
+        assert_eq!(record.error_message.as_deref(), Some(message));
+        assert_eq!(record.public_error_message, record.error_message);
+        assert_eq!(record.public_error_status_code, Some(400));
+        assert_eq!(
+            record.public_error_type.as_deref(),
+            Some("invalid_request_error")
+        );
+        assert_eq!(record.error_source.as_deref(), Some("request_rejection"));
+        assert_eq!(
+            record.error_metadata.as_ref().unwrap()["reason"],
+            "multimodal_invalid"
+        );
+        assert!(record.credential_id.is_none());
+        assert!(record.credential_attempts.is_empty());
+        assert_eq!(record.estimated_cost_usd, 0.0);
+    }
+
+    #[test]
     fn malformed_json_parse_error_can_be_recorded_at_entry() {
         let recorder = Arc::new(UsageRecorder::new(10));
         let attribution = test_attribution(recorder.clone());
@@ -2169,6 +2215,88 @@ mod tests {
                 "round {round}"
             );
             assert_eq!(retry_after, Some(1), "round {round}");
+        }
+    }
+
+    #[test]
+    fn parameter_errors_distinguish_missing_fields_from_malformed_json_in_logs() {
+        let fixtures: &[(&[u8], &str, &str)] = &[
+            (
+                br#"{"model":"m","max_tokens":16}"#,
+                "invalid_request_body",
+                "missing field `messages`",
+            ),
+            (
+                br#"{"model":"m","max_tokens":16,"messages":{}}"#,
+                "invalid_request_body",
+                "invalid type: map",
+            ),
+            (
+                br#"{"model":"m","max_tokens":16,"messages":null}"#,
+                "invalid_request_body",
+                "invalid type: null",
+            ),
+            (
+                br#"{"model":"m","max_tokens":16,"messages":"hello"}"#,
+                "invalid_request_body",
+                "invalid type: string",
+            ),
+            (
+                br#"{"model":"m","max_tokens":16,"messages":[]"#,
+                "invalid_json_body",
+                "complete top-level object",
+            ),
+            (
+                br#"{"model":"m","max_tokens":16,"messages":[]} trailing"#,
+                "invalid_json_body",
+                "complete top-level object",
+            ),
+            (br#"[]"#, "invalid_json_body", "complete top-level object"),
+            (
+                br#"{"model":"m","max_tokens":16,"messages":[]}"#,
+                "empty_messages",
+                "messages: at least one message is required",
+            ),
+        ];
+        for (index, (body, reason, message)) in fixtures.iter().enumerate() {
+            let raw = Bytes::copy_from_slice(body);
+            let error = parse_messages_payload(&raw, "req_parameter_error").unwrap_err();
+            assert_eq!(error.reason, *reason, "case {index}");
+            assert!(
+                error.message.contains(message),
+                "case {index}: {}",
+                error.message
+            );
+            assert_eq!(error.status, StatusCode::BAD_REQUEST);
+            let recorder = Arc::new(UsageRecorder::new(10));
+            let attribution = test_attribution(recorder.clone());
+            record_entry_request_error(
+                Some(&attribution),
+                "/v1/messages",
+                "req_parameter_error",
+                &error,
+                None,
+            );
+            let record = recorder
+                .query(UsageRecordQuery::default())
+                .records
+                .remove(0);
+            assert_eq!(
+                record.error_message.as_deref(),
+                Some(error.message.as_str())
+            );
+            assert_eq!(record.public_error_message, record.error_message);
+            assert_eq!(
+                record.public_error_type.as_deref(),
+                Some("invalid_request_error")
+            );
+            assert_eq!(record.public_error_status_code, Some(400));
+            assert_eq!(record.error_source.as_deref(), Some("request_rejection"));
+            assert_eq!(record.error_type.as_deref(), Some("request_rejection"));
+            assert!(record.credential_id.is_none());
+            assert!(record.credential_attempts.is_empty());
+            assert_eq!(record.estimated_cost_usd, 0.0);
+            assert_eq!(record.output_tokens, 0);
         }
     }
 

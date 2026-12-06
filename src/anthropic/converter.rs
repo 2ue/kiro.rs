@@ -559,6 +559,8 @@ fn convert_request_with_model_id(
         .collect();
     let tools_unavailable = tools_unavailable_this_turn(req, &options);
     let mut response_tool_policy = ResponseToolPolicy::default();
+    response_tool_policy
+        .set_buffer_initial_tool_input(!options.is_strict() && model_id == "qwen3-coder-next");
     response_tool_policy.set_qwen_tool_contract_guidance(
         !options.is_strict() && options.inject_tool_choice_item(InjectionId::ToolChoicePrefix),
     );
@@ -3482,6 +3484,39 @@ mod tests {
                 .content
                 .contains("<thinking_output_policy>")
         );
+    }
+
+    #[test]
+    fn initial_tool_input_guard_uses_actual_wire_model_and_respects_strict_profile() {
+        let req: MessagesRequest = serde_json::from_value(serde_json::json!({
+            "model":"claude-opus-5-5", "max_tokens":256,
+            "messages":[{"role":"user","content":"Read the file"}],
+            "tools":[{"name":"Read","input_schema":{"type":"object"}}],
+        }))
+        .unwrap();
+        for (wire, profile, expected) in [
+            ("qwen3-coder-next", CompatProfile::ClaudeCode, true),
+            ("qwen3-coder-next", CompatProfile::AnthropicStrict, false),
+            ("claude-haiku-4.5", CompatProfile::ClaudeCode, false),
+            ("qwen3-coder-next-other", CompatProfile::ClaudeCode, false),
+        ] {
+            let mut resolution = ModelResolution::exact(req.model.clone());
+            resolution.wire_model_id = Some(wire.to_string());
+            let result = convert_request_with_resolved_model(
+                &req,
+                ConverterOptions {
+                    compat_profile: profile,
+                    ..ConverterOptions::default()
+                },
+                &resolution,
+            )
+            .unwrap();
+            assert_eq!(
+                result.response_tool_policy.buffers_initial_tool_input(),
+                expected,
+                "{wire}/{profile:?}"
+            );
+        }
     }
 
     #[test]

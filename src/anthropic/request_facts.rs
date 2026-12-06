@@ -179,24 +179,56 @@ pub(crate) fn raw_messages_body_hints(raw_body: &Bytes) -> (Option<String>, Opti
     (probe.model, probe.stream)
 }
 
+#[derive(Debug)]
+pub(crate) enum MessagesRequestDecodeError {
+    SnapshotMismatch,
+    Probe(RawMessagesBodyProbeError),
+    Json(serde_json::Error),
+}
+
+impl MessagesRequestDecodeError {
+    pub(crate) fn rejection_reason(&self) -> &'static str {
+        match self {
+            Self::SnapshotMismatch => "raw_probe_body_mismatch",
+            Self::Json(error) if error.is_data() => "invalid_request_body",
+            Self::Probe(_) | Self::Json(_) => "invalid_json_body",
+        }
+    }
+}
+
+impl fmt::Display for MessagesRequestDecodeError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::SnapshotMismatch => {
+                formatter.write_str("raw request probe does not match the request body snapshot")
+            }
+            Self::Probe(error) => error.fmt(formatter),
+            Self::Json(error) if error.is_data() => {
+                write!(formatter, "Invalid request body: {error}")
+            }
+            Self::Json(error) => write!(formatter, "Invalid JSON body: {error}"),
+        }
+    }
+}
+
 pub(crate) fn deserialize_messages_request_with_probe(
     raw_body: &Bytes,
     probe: &RawMessagesBodyProbe,
-) -> Result<super::types::MessagesRequest, String> {
+) -> Result<super::types::MessagesRequest, MessagesRequestDecodeError> {
     if !probe.matches_body(raw_body) {
-        return Err("raw request probe does not match the request body snapshot".to_string());
+        return Err(MessagesRequestDecodeError::SnapshotMismatch);
     }
     if let Some(error) = probe.scan_error() {
-        return Err(error.to_string());
+        return Err(MessagesRequestDecodeError::Probe(error));
     }
 
     let mut deserializer = serde_json::Deserializer::from_slice(raw_body);
     deserializer.disable_recursion_limit();
     let payload = super::types::MessagesRequest::deserialize(&mut deserializer)
-        .map_err(|error| format!("Invalid JSON body: {error}"))?;
+        .map_err(MessagesRequestDecodeError::Json)?;
     deserializer
         .end()
-        .map_err(|error| format!("Invalid JSON body: {error}"))?;
+        .map_err(MessagesRequestDecodeError::Json)?;
     Ok(payload)
 }
 
