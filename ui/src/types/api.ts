@@ -3569,6 +3569,7 @@ export interface ScreeningRule {
   id: string; name: string; category: string; action: ScreeningAction; matchType: ScreeningMatch
   scopes: ScreeningScope[]; keywordGroups: string[][]; patterns: string[]; exclusions: string[]
   requiredUserPatterns?: string[]
+  requiredUserRawFullMatch?: boolean
   requiredSequence?: ScreeningSequence | null
   routes: string[]; exemptKeyIds: string[]; ignoreQuoted: boolean; ignoreNegated: boolean
   ignoreDiscussion: boolean; windowChars: number; minChars: number; maxOutputTokens: number | null
