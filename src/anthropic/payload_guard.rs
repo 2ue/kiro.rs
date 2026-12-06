@@ -6460,6 +6460,89 @@ mod tests {
     }
 
     #[test]
+    fn qwen_tool_contract_history_trim_preserves_original_system_and_current_constraints() {
+        use crate::anthropic::tool_use_policy::ResponseToolPolicy;
+        use crate::model::config::CompatProfile;
+
+        let mut req: KiroRequest = serde_json::from_value(serde_json::json!({
+            "conversationState":{
+                "conversationId":"tool-contract-guard-fixture",
+                "currentMessage":{"userInputMessage":{"content":"continue task", "modelId":"qwen3-coder-next","userInputMessageContext":{}}},
+                "history":[]
+            }
+        })).unwrap();
+        req.conversation_state.history = history_with_system_pair(40);
+        let original = match &req.conversation_state.history[0] {
+            Message::User(user) => user.user_input_message.content.clone(),
+            _ => unreachable!(),
+        };
+        let mut policy = ResponseToolPolicy::default();
+        policy.block_tool("HistoricalUnavailable");
+        policy.set_qwen_tool_contract_guidance(true);
+        policy
+            .repair_initial_qwen_tool_history(&mut req, CompatProfile::ClaudeCode)
+            .unwrap();
+        let before = serde_json::to_vec(&req.conversation_state.history)
+            .unwrap()
+            .len();
+        let target = before / 2;
+        let removed = trim_history_to_estimated_budget(
+            &mut req.conversation_state.history,
+            &[],
+            before,
+            target,
+            false,
+        );
+        assert!(removed > 0);
+        assert_eq!(
+            synthetic_system_prefix_len(&req.conversation_state.history),
+            2
+        );
+        let Message::User(system) = &req.conversation_state.history[0] else {
+            panic!("preserved system")
+        };
+        assert!(system.user_input_message.content.starts_with(&original));
+        assert_eq!(
+            system
+                .user_input_message
+                .content
+                .matches("Current request tool availability.")
+                .count(),
+            1
+        );
+        assert!(
+            serde_json::to_vec(&req.conversation_state.history)
+                .unwrap()
+                .len()
+                <= target
+        );
+        policy.repair_filtered_tool_retry(&mut req).unwrap();
+        assert_eq!(
+            synthetic_system_prefix_len(&req.conversation_state.history),
+            2
+        );
+        let Message::User(system) = &req.conversation_state.history[0] else {
+            panic!("preserved system")
+        };
+        assert!(system.user_input_message.content.starts_with(&original));
+        assert!(
+            system
+                .user_input_message
+                .content
+                .contains(crate::model::prompt_injection::catalog::QWEN_TOOL_CONTRACT_RETRY)
+        );
+
+        // A later payload refit owns its new system; never restore the older long prefix.
+        let Message::User(system) = &mut req.conversation_state.history[0] else {
+            unreachable!()
+        };
+        system.user_input_message.content = "short refitted system".into();
+        let refitted = serde_json::to_value(&req).unwrap();
+        assert!(policy.repair_filtered_tool_retry(&mut req).is_none());
+        assert_eq!(serde_json::to_value(&req).unwrap(), refitted);
+    }
+
+    #[test]
     fn anthropic_guard_large_history_uses_one_trim_pass_and_constant_serializations() {
         let mut messages = Vec::new();
         for idx in 0..1_000 {

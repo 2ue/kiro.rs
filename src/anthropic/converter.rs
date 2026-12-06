@@ -571,6 +571,9 @@ fn convert_request_with_model_id(
         .collect();
     let tools_unavailable = tools_unavailable_this_turn(req, &options);
     let mut response_tool_policy = ResponseToolPolicy::default();
+    response_tool_policy.set_qwen_tool_contract_guidance(
+        !options.is_strict() && options.inject_tool_choice_item(InjectionId::ToolChoicePrefix),
+    );
     response_tool_policy.set_toolset_members(converted_tools.toolset_members.clone());
     response_tool_policy.set_single_computer_tool(req.tools.iter().flatten().any(|tool| {
         crate::anthropic::anthropic_tools::is_single_computer_tool(tool.tool_type.as_deref())

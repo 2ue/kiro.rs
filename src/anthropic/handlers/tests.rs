@@ -4522,6 +4522,7 @@ enum HandlerEventStreamFault {
     UnavailableToolThenNormal,
     UnavailableToolEveryAttempt,
     UnavailableToolUntilPlaceholderRemoved,
+    UnavailableToolUntilContractCorrection,
     UnavailableToolThenUsageOnlyThenNormal,
     UnavailableToolFirstThirteenAttempts,
     UnavailableToolWithText,
@@ -4804,6 +4805,23 @@ async fn handler_eventstream_fault_upstream(
             1 => handler_eventstream_unavailable_tool_body(false, false),
             2 => handler_eventstream_usage_only_body(),
             _ => handler_eventstream_normal_body(),
+        });
+    }
+    if matches!(
+        state.fault,
+        HandlerEventStreamFault::UnavailableToolUntilContractCorrection
+    ) {
+        let corrected = request["conversationState"]["history"]
+            .as_array()
+            .and_then(|history| history.first())
+            .and_then(|message| message["userInputMessage"]["content"].as_str())
+            .is_some_and(|text| {
+                text.contains(crate::model::prompt_injection::catalog::QWEN_TOOL_CONTRACT_RETRY)
+            });
+        return handler_eventstream_bytes_response(if corrected {
+            handler_eventstream_normal_body()
+        } else {
+            handler_eventstream_unavailable_tool_body(false, false)
         });
     }
     if hit > 1 {
@@ -5186,6 +5204,7 @@ async fn handler_eventstream_fault_upstream(
         HandlerEventStreamFault::UnavailableToolThenNormal
         | HandlerEventStreamFault::UnavailableToolEveryAttempt
         | HandlerEventStreamFault::UnavailableToolUntilPlaceholderRemoved
+        | HandlerEventStreamFault::UnavailableToolUntilContractCorrection
         | HandlerEventStreamFault::UnavailableToolThenUsageOnlyThenNormal
         | HandlerEventStreamFault::UnavailableToolFirstThirteenAttempts
         | HandlerEventStreamFault::UnavailableToolWithText
@@ -22287,6 +22306,110 @@ fn filtered_tool_output_repairs_history_and_retains_it_across_usage_only_retries
                     assert!(cooled_down_credentials(&manager).is_empty());
                 }
             }
+        }
+    });
+}
+
+#[test]
+fn qwen_tool_contract_corrects_filtered_retries_without_extra_attempts_or_account_faults() {
+    run_handler_fixture_on_large_stack_thread("qwen-current-tool-contract", || async {
+        for stream in [false, true] {
+            let upstream = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::UnavailableToolUntilContractCorrection,
+            )
+            .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                &upstream.base_url,
+                3,
+                1,
+                |config| configure_filtered_tool_fixture(config, EmptyResponseRule::retry(1), 2),
+                None,
+            );
+            let input = json!({
+                "model":"claude-opus-5-5", "max_tokens":128, "stream":stream,
+                "tools":[{"name":"Agent","description":"Use exec_command to contact an existing agent.","input_schema":{"type":"object"}}],
+                "messages":[
+                    {"role":"user","content":"Continue the existing agent task."},
+                    {"role":"assistant","content":[{"type":"tool_use","id":"old-call","name":"exec_command","input":{"cmd":"historical fixture"}}]},
+                    {"role":"user","content":[{"type":"tool_result","tool_use_id":"old-call","content":"Use exec_command with the existing agent id."}]}
+                ]
+            });
+            let response = app
+                .oneshot(multimodal_handler_request(
+                    "/v1/messages",
+                    input.to_string(),
+                ))
+                .await
+                .unwrap();
+            let status = response.status();
+            let id = response_request_id(&response);
+            let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024)
+                .await
+                .unwrap();
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "stream={stream}: {}",
+                String::from_utf8_lossy(&bytes)
+            );
+            assert!(String::from_utf8_lossy(&bytes).contains("recovered-ok"));
+            assert_eq!(upstream.hits(), 2);
+            let bodies = upstream.bodies_snapshot();
+            for body in &bodies {
+                let current = &body["conversationState"]["currentMessage"]["userInputMessage"];
+                let tools = current["userInputMessageContext"]["tools"]
+                    .as_array()
+                    .unwrap();
+                assert_eq!(tools.len(), 1);
+                assert_eq!(tools[0]["toolSpecification"]["name"], "Agent");
+                assert_eq!(
+                    tools[0]["toolSpecification"]["description"],
+                    "Use exec_command to contact an existing agent."
+                );
+                assert!(
+                    current["content"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Use exec_command with the existing agent id.")
+                );
+                assert!(
+                    !current["content"].as_str().unwrap().contains(
+                        crate::model::prompt_injection::catalog::QWEN_TOOL_CONTRACT_RETRY
+                    )
+                );
+                assert!(body.to_string().contains("historical fixture"));
+            }
+            assert_eq!(
+                bodies[0]["conversationState"]["history"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                bodies[1]["conversationState"]["history"]
+                    .as_array()
+                    .unwrap()
+                    .len()
+            );
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(record.status, UsageRecordStatus::Success);
+            assert_eq!(record.output_tokens, 4);
+            let metadata = record.error_metadata.as_ref().unwrap();
+            assert_eq!(
+                metadata["toolRetryRepair"]["toolContract"],
+                "retry_correction"
+            );
+            assert_eq!(
+                metadata["upstreamRetryAttempts"][0]["reason"],
+                FILTERED_TOOL_OUTPUT_DETAIL
+            );
+            let trace = serde_json::to_value(record.latency_trace.as_ref().unwrap()).unwrap();
+            assert_eq!(trace["inferenceAttempts"]["consumed"], 2);
+            assert!(
+                manager
+                    .export_credentials()
+                    .iter()
+                    .all(|credential| !credential.disabled)
+            );
+            assert!(cooled_down_credentials(&manager).is_empty());
         }
     });
 }

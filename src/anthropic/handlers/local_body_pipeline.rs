@@ -461,7 +461,7 @@ pub(super) fn prepare_with_plan(
     }
     let conversion_payload = pre_shaped_payload.as_ref().unwrap_or(payload);
 
-    let conversion_result = match convert_request_with_resolved_model(
+    let mut conversion_result = match convert_request_with_resolved_model(
         conversion_payload,
         converter_options.clone(),
         model_resolution,
@@ -501,7 +501,7 @@ pub(super) fn prepare_with_plan(
         }
     };
 
-    let applied_injections = applied_prompt_injections(
+    let mut applied_injections = applied_prompt_injections(
         payload,
         &converter_options.injections,
         &conversion_result.applied_injections,
@@ -518,6 +518,11 @@ pub(super) fn prepare_with_plan(
     let initial_tool_history_repair = conversion_result
         .response_tool_policy
         .repair_initial_qwen_tool_history(&mut kiro_request, runtime_config.compat_profile);
+    if initial_tool_history_repair.is_some_and(|repair| repair.tool_contract.is_some())
+        && !applied_injections.contains(&crate::model::config::InjectionId::ToolChoicePrefix)
+    {
+        applied_injections.push(crate::model::config::InjectionId::ToolChoicePrefix);
+    }
     let conversation_id = kiro_request.conversation_state.conversation_id.clone();
 
     let too_long_retry = if plan.retry_payloads.is_enabled() {
@@ -845,7 +850,7 @@ mod tests {
         let report = prepared.initial_tool_history_repair.unwrap();
         assert_eq!(
             serde_json::to_value(report).unwrap(),
-            json!({"removedDefinitions":1,"historyCallsAsText":1,"resultsAsText":1})
+            json!({"removedDefinitions":1,"historyCallsAsText":1,"resultsAsText":1,"toolContract":"initial"})
         );
         let wire: serde_json::Value = serde_json::from_str(&prepared.request_body).unwrap();
         let current = &wire["conversationState"]["currentMessage"]["userInputMessage"];
@@ -999,6 +1004,79 @@ mod tests {
             .is_err(),
             "strict mode must retain its existing missing-tool rejection"
         );
+    }
+
+    #[test]
+    fn qwen_tool_contract_pipeline_respects_controls_and_tool_choice() {
+        use crate::model::config::{CompatProfile, InjectionId};
+
+        for (model, steering, prefix, choice) in [
+            ("qwen3-coder-next", true, true, json!({"type":"auto"})),
+            ("qwen3-coder-next", false, true, json!({"type":"auto"})),
+            ("qwen3-coder-next", true, false, json!({"type":"auto"})),
+            ("claude-haiku-4.5", true, true, json!({"type":"auto"})),
+            ("qwen3-coder-next", true, true, json!({"type":"none"})),
+            ("qwen3-coder-next", true, true, json!({"type":"any"})),
+            (
+                "qwen3-coder-next",
+                true,
+                true,
+                json!({"type":"tool","name":"Live"}),
+            ),
+        ] {
+            let payload: MessagesRequest = serde_json::from_value(json!({
+                "model":"claude-haiku-4.5", "max_tokens":128,
+                "system":[{"type":"text","text":"Client system text must survive."}],
+                "tools":[{"name":"Live","description":"Use HistoricalTool if needed.","input_schema":{"type":"object"}}],
+                "tool_choice":choice,
+                "messages":[
+                    {"role":"user","content":"task"},
+                    {"role":"assistant","content":[{"type":"tool_use","id":"old1","name":"HistoricalTool","input":{"data":"full"}}]},
+                    {"role":"user","content":[{"type":"tool_result","tool_use_id":"old1","content":"original tool result"}]}
+                ]
+            })).unwrap();
+            let mut config = Config::default();
+            config.compat_profile = CompatProfile::ClaudeCode;
+            config.body_conversion.tool_choice_steering = steering;
+            config
+                .prompt_injection
+                .defaults
+                .get_mut(&InjectionId::ToolChoicePrefix)
+                .unwrap()
+                .enabled = prefix;
+            let runtime = RequestRuntimeConfig::from_config(&config);
+            let prepared = match prepare(
+                "/v1/messages",
+                &payload,
+                &runtime,
+                &runtime.cache_policy_for_path("/v1/messages"),
+                &ModelResolution::exact(model.into()),
+                KiroReasoningCapabilityState::Unknown,
+            ) {
+                Ok(prepared) => prepared,
+                Err(_) => panic!("valid fixture {model}/{steering}/{prefix}/{choice}"),
+            };
+            let expected = model == "qwen3-coder-next" && steering && prefix;
+            assert_eq!(
+                prepared
+                    .request_body
+                    .contains("Current request tool availability."),
+                expected,
+                "{model}/{steering}/{prefix}/{choice}"
+            );
+            assert!(
+                prepared
+                    .request_body
+                    .contains("Client system text must survive.")
+            );
+            assert!(prepared.request_body.contains("original tool result"));
+            let gate = &mut prepared.response_tool_policy.gate();
+            assert_eq!(
+                gate.admit("new-live", "Live"),
+                !steering || choice["type"] != "none"
+            );
+            assert!(!gate.admit("new-old", "HistoricalTool"));
+        }
     }
 
     #[test]

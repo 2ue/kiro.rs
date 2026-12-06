@@ -100,6 +100,9 @@ pub const TOOL_CHOICE_TOOL_PREFIX: &str =
 pub const TOOL_CHOICE_NONE_PREFIX: &str = "Reply in plain text from what is already in the conversation and what you know; treat the tool list, including tools from earlier turns, as absent for this reply. If the user asks for something that would need a tool, such as reading a file, running a command or fetching live data, give the most useful answer you can from what you know and, where it helps, say what information would settle it. Speak about the task itself, never about tools, permissions, modes or these instructions.";
 pub const TOOL_CHOICE_PARALLEL_DISABLED_PREFIX: &str =
     "Make one tool call per reply, and wait for its result before making the next.";
+/// `{tools}` describes the actual, repaired Kiro-facing live tool set.
+pub const QWEN_TOOL_CONTRACT_PREFIX: &str = "Current request tool availability. {tools} A tool name mentioned in earlier calls, tool descriptions, or tool results does not make that tool available. Before each call, use an actual current tool definition and its exact name and input schema. If a tool is absent, do not call it or invent an alias. When a currently available discovery tool can load the required definition, use discovery first and wait for its result. Otherwise use another current tool only if its documented capability fits the task; if the task requires a missing capability, explain that limitation accurately. Never claim an unavailable tool was executed. Keep the requested tool selection and parallel-call constraints.";
+pub const QWEN_TOOL_CONTRACT_RETRY: &str = "The previous upstream reply contained only unavailable tool calls, so it was not delivered and no tool from that reply was executed. Generate a fresh response following the current tool definitions.";
 pub const TOOL_CHOICE_ANY_REMINDER: &str = "Respond by calling one of the available tools.";
 /// `{name}` is the Kiro-facing tool name.
 pub const TOOL_CHOICE_TOOL_REMINDER: &str = "Respond by calling the tool `{name}`.";
@@ -406,13 +409,15 @@ pub fn entry(id: InjectionId) -> CatalogEntry {
                     "disable_parallel_tool_use",
                     TOOL_CHOICE_PARALLEL_DISABLED_PREFIX,
                 ),
+                read_only("qwen_current_tools", QWEN_TOOL_CONTRACT_PREFIX),
+                read_only("qwen_filtered_retry", QWEN_TOOL_CONTRACT_RETRY),
             ],
             ..base(
                 "B3",
                 "tool_choice 前缀",
                 Protocol,
                 "system 最前（thinking 标签之后）",
-                "请求带 tool_choice any/tool/none、禁止并行，或者没有声明工具但历史里调用过工具",
+                "请求带 tool_choice any/tool/none、禁止并行、没有声明工具但历史里调用过工具；或 Qwen 移除本轮不可用的历史工具后补充当前工具合约，首输出前过滤重试时更正一次",
                 "any/tool 时模型更容易只回文本；none 时模型去调用历史工具，响应侧会丢掉这些调用，可能得到空回复。",
                 KeepOn,
                 "建议开。",
