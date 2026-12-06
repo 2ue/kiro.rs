@@ -1718,28 +1718,10 @@ export function RuntimePage() {
               <div className="space-y-4">
                 <p className="text-xs leading-5 text-muted-foreground">
                   客户端发了严格校验不收的写法时：开着就改写后继续，关掉就按协议拒绝（多数返回 400）。
-                  改写在请求入口、选路之前完成。前五项是已有行为，默认开着，与之前一致。
+                  改写在请求入口、选路之前完成。effort、思考类型和预算兼容已统一放到“思考与显示策略”，此处只保留消息格式与流式用量兼容。
                 </p>
-                <div className="text-sm font-semibold text-foreground">已有兼容</div>
+                <div className="text-sm font-semibold text-foreground">消息格式兼容</div>
                 <TwoCol>
-                  <TogField
-                    label="effort 为 none 时删除"
-                    desc={'output_config.effort 写成 "none"（不区分大小写）时视为未指定，删掉该字段。'}
-                    checked={draft.localRequestCompat.dropEffortNone}
-                    onChange={setLocalRequestCompat('dropEffortNone')}
-                  />
-                  <TogField
-                    label="thinking 类型别名"
-                    desc="thinking.type 为 between_tools 时改成 adaptive。"
-                    checked={draft.localRequestCompat.thinkingTypeAliases}
-                    onChange={setLocalRequestCompat('thinkingTypeAliases')}
-                  />
-                  <TogField
-                    label="修复 thinking 预算"
-                    desc="预算与 max_tokens 不匹配时自动修复：过小抬到 1024，超出时扩大 max_tokens 或收紧预算；adaptive / disabled 去掉 budget_tokens。"
-                    checked={draft.localRequestCompat.repairThinkingBudget}
-                    onChange={setLocalRequestCompat('repairThinkingBudget')}
-                  />
                   <TogField
                     label="归一非标准消息角色"
                     desc="messages 里的 system / developer 并入系统提示词，其他未知角色丢弃。"
@@ -1753,20 +1735,8 @@ export function RuntimePage() {
                     onChange={setLocalRequestCompat('normalizeMessageContent')}
                   />
                 </TwoCol>
-                <div className="border-t border-border/70 pt-4 text-sm font-semibold text-foreground">新增兼容</div>
+                <div className="border-t border-border/70 pt-4 text-sm font-semibold text-foreground">流式用量兼容</div>
                 <TwoCol>
-                  <TogField
-                    label="effort 大小写纠正"
-                    desc={'output_config.effort 大小写或首尾空白不规范时改成标准值，例如 " High " 改为 high。'}
-                    checked={draft.localRequestCompat.normalizeEffortCase}
-                    onChange={setLocalRequestCompat('normalizeEffortCase')}
-                  />
-                  <TogField
-                    label="未知 effort 删除"
-                    desc="output_config.effort 为空串或不认识的值时删掉，按未指定处理，不再返回 400。关掉时拒绝记录会带上客户端传的原值。"
-                    checked={draft.localRequestCompat.dropUnknownEffort}
-                    onChange={setLocalRequestCompat('dropUnknownEffort')}
-                  />
                   <TogField
                     label="保留期后 message_start 不带用量"
                     desc="流式请求超过首输出静默保留期时会先发出 message_start；打开后它的 usage 全为 0，空回不会留下可计费的用量。正常请求的最终用量仍以 message_delta 为准。"
@@ -1776,7 +1746,6 @@ export function RuntimePage() {
                 </TwoCol>
               </div>
             )}
-
             {activeSection === 'versionEndpoint' && (
               <VersionEndpointSection draft={draft} setConfig={set} onLifecycle={setVersionLifecycle} />
             )}

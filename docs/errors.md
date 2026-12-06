@@ -27,6 +27,8 @@
 
 消息数组存在但没有任何 `user` 轮次时，返回 `messages: at least one user message is required`，转换日志分类为 `missing_user_message`；例如仅有 assistant prefill 的请求。它与字段缺失、空数组分开记录，不补造用户轮次、不发送上游，已有 user 后跟 assistant prefill 的处理保持原样。
 
+`output_config.effort` 的兼容统一放在“思考与显示策略 → 输入参数兼容”：“兼容处理”按未指定处理 none/空串/未知字符串并修正大小写，“不做 effort 容错”关闭这三项修复。已有 effort 细项组合显示为“自定义”并保留。后端继续复用 `localRequestCompat` 的同一组字段，不新增另一套开关；思考计算默认值为“保留请求”时也生效。合法的 low/medium/high/xhigh/max 和未传值保持原意；删除非法字符串后走原来的无显式 effort 路径，不统一硬填某个档位，也不删除同级 format 或整个 output_config 容器。关闭对应兼容开关时不修复该值，跟随请求时仍返回具体参数错误；强制策略继续优先。思考计算强制策略、路由/模型规则、展示和预算默认值保持原优先级。
+
 上游 `REQUEST_BODY_INVALID` 是独立的上游参数拒绝。除非上游明确指出字段，不能将它解释成已经确认缺少 `messages`。
 
 ## 首个工具参数与失败结算
