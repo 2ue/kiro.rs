@@ -8280,6 +8280,10 @@ fn conversion_error_response(e: &ConversionError) -> Response {
             "invalid_request_error",
             "messages: at least one message is required".to_string(),
         ),
+        ConversionError::MissingUserMessage => (
+            "invalid_request_error",
+            "messages: at least one user message is required".to_string(),
+        ),
         ConversionError::UnsupportedContent(message) => ("invalid_request_error", message.clone()),
     };
     // Conversion messages are written for operators; never relay one that names the channel.
