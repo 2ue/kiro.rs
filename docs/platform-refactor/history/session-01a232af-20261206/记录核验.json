@@ -1,0 +1,37 @@
+{
+  "status": "PASS",
+  "recordedAt": "2026-12-06",
+  "implementationHead": "d09f10c7f3c7fa5284cc3c0f872d23c2a82fe659",
+  "branch": "docs/platform-refactor-session-record-20261206",
+  "sourceFilesVerified": 2,
+  "visibleMessagesExactAfterDeclaredRedactions": 835,
+  "counts": {
+    "user": 14,
+    "commentary": 798,
+    "final_answer": 23
+  },
+  "allMessagesPresentInMarkdownVolumes": true,
+  "markdownDisplayTransformation": "仅去行尾空白和文末空行，JSONL保留脱敏后原正文",
+  "predecessorTaskMessages": 16,
+  "predecessorSourceHashAndTaskBodiesVerified": true,
+  "implementationCommitsVerifiedAsAncestors": 20,
+  "authoredDocumentRelativeLinksChecked": 101,
+  "authoredDocumentRelativeLinksMissing": [],
+  "historicalQuotedLinks": "历史消息原链接保留当时措辞；不作为新增导航或当前权威",
+  "secretScan": "通过：无源消息真实key、长sk令牌或本机用户绝对路径",
+  "priorVersionedHistoryModified": [],
+  "productCodeChanged": false,
+  "productTestsRerun": false,
+  "liveUpstreamRequestsSent": false,
+  "checks": [
+    "源文件字节数与SHA256",
+    "筛选口径下源消息集合一一对应",
+    "各正文仅作声明的脱敏替换",
+    "835正文全部出现在11卷中",
+    "20历史提交均是HEAD祖先",
+    "新写导航链接存在",
+    "旧证据内容未修改",
+    "真实密钥与本机用户路径扫描",
+    "跟踪文件差异仅限本任务文档"
+  ]
+}

@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-06",
+  "threadId": "01a232af-141b-7783-a69a-4fb2cb637687",
+  "predecessorThreadId": "03ed2464-c18a-44c5-b623-b5648ce0492e",
+  "implementationHead": "d09f10c7f3c7fa5284cc3c0f872d23c2a82fe659",
+  "recordBranch": "docs/platform-refactor-session-record-20261206",
+  "sources": [
+    {
+      "id": "S1",
+      "fileName": "rollout-2026-12-02T01-37-44-01a232af-141b-7783-a69a-4fb2cb637687.jsonl",
+      "bytes": 96154102,
+      "sha256": "ccfc3e6e2f2f42c20b66cedb5ea53056593363ca4531a2174a657f4eddab51f9"
+    },
+    {
+      "id": "S2",
+      "fileName": "rollout-2026-12-05T00-39-47-01a232af-141b-7783-a69a-4fb2cb637687_01a241ed-1978-75b3-8819-963596cf1dd9.jsonl",
+      "bytes": 12667348,
+      "sha256": "58ff37bfbc1f6490a1673e089f505043c8ff36fead3567dac2b54aa28e807d98"
+    }
+  ],
+  "predecessorSource": {
+    "fileName": "03ed2464-c18a-44c5-b623-b5648ce0492e.jsonl",
+    "bytes": 11745156,
+    "sha256": "58472af0cbfb94d8bb35a9f27836a93a61640d7176cf81cb6a44adff36462507",
+    "taskMessages": 16
+  },
+  "counts": {
+    "user": 14,
+    "commentary": 798,
+    "final_answer": 23
+  },
+  "messageTotal": 835,
+  "parts": [
+    {
+      "path": "对话记录-01.md",
+      "messages": 80,
+      "first": 1,
+      "last": 80
+    },
+    {
+      "path": "对话记录-02.md",
+      "messages": 80,
+      "first": 81,
+      "last": 160
+    },
+    {
+      "path": "对话记录-03.md",
+      "messages": 80,
+      "first": 161,
+      "last": 240
+    },
+    {
+      "path": "对话记录-04.md",
+      "messages": 80,
+      "first": 241,
+      "last": 320
+    },
+    {
+      "path": "对话记录-05.md",
+      "messages": 80,
+      "first": 321,
+      "last": 400
+    },
+    {
+      "path": "对话记录-06.md",
+      "messages": 80,
+      "first": 401,
+      "last": 480
+    },
+    {
+      "path": "对话记录-07.md",
+      "messages": 80,
+      "first": 481,
+      "last": 560
+    },
+    {
+      "path": "对话记录-08.md",
+      "messages": 80,
+      "first": 561,
+      "last": 640
+    },
+    {
+      "path": "对话记录-09.md",
+      "messages": 80,
+      "first": 641,
+      "last": 720
+    },
+    {
+      "path": "对话记录-10.md",
+      "messages": 80,
+      "first": 721,
+      "last": 800
+    },
+    {
+      "path": "对话记录-11.md",
+      "messages": 35,
+      "first": 801,
+      "last": 835
+    }
+  ],
+  "excludedInjectedMessages": {
+    "# AGENTS.md instructions": 1,
+    "<codex_internal_context source=\"goal\">": 6,
+    "<environment_context>": 5
+  },
+  "redactions": {
+    "本机项目路径": 56,
+    "本机用户路径": 19,
+    "PG连接口令": 8,
+    "Bearer令牌": 0,
+    "真实密钥": 1
+  },
+  "rules": [
+    "只提取 response_item/message，排除 event_msg 内的重复消息",
+    "assistant 只保留 commentary/final_answer，不提取 reasoning、analysis 或 compacted",
+    "排除用户槽中的 AGENTS、environment_context 与 codex_internal_context 自动注入",
+    "JSONL正文保留完整内容，仅替换密钥、连接口令、Bearer及本机用户名绝对路径；Markdown展示去除行尾空白和文末空行",
+    "工具结果以既有阶段验收和提交内证据为权威；本包不复制完整运行时日志",
+    "源文件仅记录文件名、字节数、SHA256与行号；原JSONL不进入Git"
+  ]
+}

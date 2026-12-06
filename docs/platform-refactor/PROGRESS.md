@@ -1,12 +1,12 @@
 # 实施进度
 
-更新：2026-12-05。独立 worktree `../2ue_kiro.rs-platform-refactor`，分支 `feat/platform-refactor`，基于 `claude-main@4865c657`（1.0.21）。
+更新：2026-12-06。实现位于独立 worktree `../2ue_kiro.rs-platform-refactor`，原分支 `feat/platform-refactor@d09f10c7`，基于 `claude-main@4865c657`（1.0.21）。本次完整记录在其派生分支 `docs/platform-refactor-session-record-20261206` 提交，未改生产代码；[背景、决策、全过程与835条可见消息](history/session-01a232af-20261206/README.md)。
 
 ## 目标与边界
 
 按 R2→R9→G1→G7 完成平台重构、Gemini账号、前后端平台区分及usage整形。Gemini `has_cache_creation=false`，缓存写入恒为0并回input，成本下限只补input/cacheRead；Claude既有行为及48golden保持。
 
-每步全部门禁通过后中文本地提交（含Co-Authored-By）；不推送、不打tag、不发版、不修改main或现网。2026-12-04继续实施决定：R9本地验收/提交后推进本地G1–G7，实际发布单独待授权与真实结果；G3两个真实Gemini账号/录制样本与G7发布均需真实结果及相应授权。接口权威为[已接受契约](R2-接口契约修正建议.md)与[完整步骤](05-第一期实施步骤.md)，第二期见[09](09-第二期实施步骤.md)。
+每步全部门禁通过后中文本地提交（含Co-Authored-By）；不推送、不打tag、不发版、不修改main或现网。2026-12-04继续实施决定：R9本地验收/提交后推进本地G1–G7，实际发布单独待授权与真实结果；G3两个真实Gemini账号/录制样本与G7发布均需真实结果。2026-12-06已授权使用新提供的一组账号低频真实测试，未授权真实压测或发布。接口权威为[已接受契约](R2-接口契约修正建议.md)与[完整步骤](05-第一期实施步骤.md)，第二期见[09](09-第二期实施步骤.md)。
 
 ## 当前阶段
 
@@ -50,9 +50,9 @@ R7已提交`bab232ef`，quick21/defaults8及独立资源补证PASS，原时序�
 
 ## 活跃TODO
 
-1. G3/G4：真实两账号录制、官方seed/真实模型目录来源待提供；现有52个synthetic样本及mock验收不替代。
+1. G3/G4：2026-12-06已提供一组真实兼容协议账号，允许本地GeminiCLI/反重力CLI低频测试，真实上游禁止压测、压测用mock。随后两回合中断，无真实测试结果；原G3两账号录制、官方seed/真实模型目录来源仍待验，现有52个synthetic样本不替代。密钥不进入Git，完整时间与继续步骤见[最新交接](history/session-01a232af-20261206/当前进度与继续步骤.md)。
 2. B15：原版Gemini CLI两版本posterror静默成功，须实际修复客户端或有已修官方版本后重验；服务端固定Google503与Python/JS路径正确，不改oracle伪造通过。
-3. 发布：远程CI、合并维护线、推送/tag/实际发布未执行，本轮无发布授权，不改版本冒认完成。
+3. 发布：远程CI、合并维护线、推送/tag/实际发布未执行。12-06真实测试授权不包含发布，完整目标及生产验收仍未完成，不改版本冒认完成。
 4. 本地已验证改动与脱敏证据已提交 `3e9066da`；goal工具保留原目标，历史blocked且无恢复API，不虚报complete。usage压测丢弃保留为证据边界，不宣称零损失。
 
 ## 资源与后续检索
