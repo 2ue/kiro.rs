@@ -1836,6 +1836,7 @@ impl SseStateManager {
 const DEFAULT_CONTEXT_WINDOW_TOKENS: i32 = 200_000;
 // Beyond this size preserve ordinary streaming rather than retaining a whole large tool call.
 const INITIAL_TOOL_INPUT_BUFFER_LIMIT: usize = 1024 * 1024;
+const INITIAL_TOOL_INPUT_HOLD_SECS: u64 = 30;
 
 /// 流处理上下文
 pub struct StreamContext {
@@ -1875,6 +1876,8 @@ pub struct StreamContext {
     initial_tool_input: Option<crate::kiro::model::events::ToolUseEvent>,
     initial_tool_input_released: bool,
     initial_tool_input_failed: bool,
+    /// Absolute request deadline: slow headers or earlier retries must not restart this hold.
+    initial_tool_input_deadline: tokio::time::Instant,
     /// 从文本泄漏中恢复出的工具调用，延迟到流末尾发出，以便和后续结构化 toolUseEvent 去重。
     pending_leaked_tools: Vec<(String, String, String)>,
     /// 工具名称反向映射（短名称 → 原始名称），用于响应时还原
@@ -2168,6 +2171,8 @@ impl StreamContext {
             initial_tool_input: None,
             initial_tool_input_released: false,
             initial_tool_input_failed: false,
+            initial_tool_input_deadline: tokio::time::Instant::now()
+                + std::time::Duration::from_secs(INITIAL_TOOL_INPUT_HOLD_SECS),
             pending_leaked_tools: Vec::new(),
             tool_name_map,
             tool_schema_key_map,
@@ -2266,6 +2271,31 @@ impl StreamContext {
             .structured_output()
             .cloned()
             .map(super::structured_output::StructuredOutputStreamRewriter::new);
+    }
+
+    pub(crate) fn set_initial_tool_input_request_start(
+        &mut self,
+        started_at: tokio::time::Instant,
+    ) {
+        self.initial_tool_input_deadline =
+            started_at + std::time::Duration::from_secs(INITIAL_TOOL_INPUT_HOLD_SECS);
+    }
+
+    /// A slow tool is still streamed normally once its bounded validation window ends.
+    /// Called by the SSE loop, including keepalive ticks when no new upstream fragment arrives.
+    pub(crate) fn flush_initial_tool_input_deadline(&mut self) -> Vec<SseEvent> {
+        if self.initial_tool_input.is_none()
+            || tokio::time::Instant::now() < self.initial_tool_input_deadline
+        {
+            return Vec::new();
+        }
+        if self.has_stream_error() || self.upstream_content_filter_refusal.is_some() {
+            self.initial_tool_input = None;
+            self.initial_tool_input_released = true;
+            return Vec::new();
+        }
+        let events = self.release_initial_tool_input(false);
+        self.apply_output_filters(events)
     }
 
     pub fn set_code_execution(
@@ -3100,6 +3130,10 @@ impl StreamContext {
         tool: &crate::kiro::model::events::ToolUseEvent,
         events: &mut Vec<SseEvent>,
     ) -> bool {
+        if tokio::time::Instant::now() >= self.initial_tool_input_deadline {
+            events.extend(self.release_initial_tool_input(false));
+            return false;
+        }
         if self.initial_tool_input.is_none() {
             if self.initial_tool_input_released
                 || !self.response_tool_policy.buffers_initial_tool_input()
@@ -11343,6 +11377,56 @@ mod initial_tool_guard_tests {
             .iter()
             .filter_map(|e| e.data["delta"]["partial_json"].as_str())
             .collect()
+    }
+
+    #[test]
+    fn initial_tool_guard_absolute_deadline_flushes_without_another_fragment() {
+        let mut ctx = context();
+        assert!(
+            ctx.process_kiro_event(&tool("toolu_slow", "Write", "{\"content\":", false))
+                .is_empty()
+        );
+        assert!(ctx.flush_initial_tool_input_deadline().is_empty());
+        ctx.set_initial_tool_input_request_start(
+            tokio::time::Instant::now() - std::time::Duration::from_secs(31),
+        );
+        let events = ctx.flush_initial_tool_input_deadline();
+        assert_eq!(input(&events), "{\"content\":");
+        assert!(events.iter().any(|e| e.event == "content_block_start"));
+        assert!(
+            ctx.flush_initial_tool_input_deadline().is_empty(),
+            "deadline release is once-only"
+        );
+        let tail = ctx.process_kiro_event(&tool("toolu_slow", "Write", "\"done\"}", true));
+        assert_eq!(input(&tail), "\"done\"}");
+        assert!(tail.iter().all(|e| e.event != "content_block_start"));
+        assert!(ctx.upstream_terminal_failure_detail().is_none());
+    }
+
+    #[test]
+    fn initial_tool_guard_slow_header_or_retry_does_not_restart_the_deadline() {
+        for _attempt in 0..3 {
+            let mut ctx = context();
+            ctx.set_initial_tool_input_request_start(
+                tokio::time::Instant::now() - std::time::Duration::from_secs(31),
+            );
+            let events = ctx.process_kiro_event(&tool("toolu_late", "Write", "{", false));
+            assert!(events.iter().any(|e| e.event == "content_block_start"));
+            assert!(ctx.initial_tool_input.is_none());
+        }
+        let mut refused = context();
+        let _ = refused.process_kiro_event(&tool("toolu_refused", "Write", "{", false));
+        let _ = refused.process_kiro_event(&Event::Metadata(
+            serde_json::from_value(json!({
+                "stopReason":"CONTENT_FILTERED", "stopDetails":{"refusal":{"category":"CYBER"}},
+            }))
+            .unwrap(),
+        ));
+        refused.set_initial_tool_input_request_start(
+            tokio::time::Instant::now() - std::time::Duration::from_secs(31),
+        );
+        assert!(refused.flush_initial_tool_input_deadline().is_empty());
+        assert!(!refused.has_delivered_answer());
     }
 
     #[test]
