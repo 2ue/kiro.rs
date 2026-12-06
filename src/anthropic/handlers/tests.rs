@@ -17185,26 +17185,36 @@ async fn run_llm_capture_records_full_local_round_trip() {
         )
     );
 
-    let count_tokens_ingress_id = events
-        .iter()
-        .find(|event| {
-            event["type"] == "http_ingress" && event["data"]["path"] == "/v1/messages/count_tokens"
-        })
-        .and_then(|event| event["data"]["ingressId"].as_str())
-        .expect("count_tokens http_ingress")
-        .to_string();
+    // Native capture is process-global: parallel tests may use this route too.
+    // Bind the captured pair to the exact response this test already received.
+    let count_tokens_request_id = active_count_headers
+        .get("request-id")
+        .and_then(|value| value.to_str().ok())
+        .expect("active count_tokens request id");
     let count_tokens_egress = events
         .iter()
         .find(|event| {
             event["type"] == "http_egress"
                 && event["data"]["status"] == 200
-                && event["data"]["ingressId"] == count_tokens_ingress_id.as_str()
-                && event["data"]["requestId"].is_string()
+                && event["requestId"] == count_tokens_request_id
+                && event["data"]["requestId"] == count_tokens_request_id
         })
         .expect("count_tokens http_egress");
-    let count_tokens_request_id = count_tokens_egress["requestId"]
+    let count_tokens_ingress_id = count_tokens_egress["data"]["ingressId"]
         .as_str()
-        .expect("count_tokens request id");
+        .expect("count_tokens ingress id");
+    let count_tokens_ingress = events
+        .iter()
+        .find(|event| {
+            event["type"] == "http_ingress"
+                && event["data"]["path"] == "/v1/messages/count_tokens"
+                && event["data"]["ingressId"] == count_tokens_ingress_id
+        })
+        .expect("count_tokens http_ingress");
+    assert_eq!(
+        count_tokens_ingress["data"]["body"]["json"]["messages"][0]["content"],
+        "CAPTURE_COUNT_TOKENS_MARKER"
+    );
     assert!(events.iter().any(|event| {
         event["type"] == "count_tokens_result"
             && event["requestId"] == count_tokens_request_id

@@ -5,7 +5,7 @@ use crate::anthropic::language_preference::{
 };
 use crate::anthropic::payload_guard::sanitize_anthropic_messages_for_external_forwarding;
 use crate::anthropic::tool_schema_keys::ToolSchemaKeyMap;
-use crate::anthropic::tool_use_policy::ResponseToolPolicy;
+use crate::anthropic::tool_use_policy::{FilteredToolRetryRepair, ResponseToolPolicy};
 use crate::model::config::PayloadShapingConfig;
 
 pub(super) struct PreparedLocalKiroBody {
@@ -21,6 +21,7 @@ pub(super) struct PreparedLocalKiroBody {
     pub(super) tool_schema_key_map: ToolSchemaKeyMap,
     pub(super) known_tool_names: HashSet<String>,
     pub(super) response_tool_policy: ResponseToolPolicy,
+    pub(super) initial_tool_history_repair: Option<FilteredToolRetryRepair>,
     pub(super) warnings_header: Option<String>,
     pub(super) extract_xml_thinking: bool,
     pub(super) too_long_retry: Option<PayloadTooLongRetryRequest>,
@@ -512,6 +513,11 @@ pub(super) fn prepare_with_plan(
         tool_cache_point_insert_after: conversion_result.tool_cache_point_insert_after.clone(),
         cache_point_plan_recording_enabled: conversion_result.cache_point_plan_recording_enabled,
     };
+    // Repair before creating retry snapshots and before payload validation, so
+    // both the first wire body and any rebuilt body retain the same tool set.
+    let initial_tool_history_repair = conversion_result
+        .response_tool_policy
+        .repair_initial_qwen_tool_history(&mut kiro_request, runtime_config.compat_profile);
     let conversation_id = kiro_request.conversation_state.conversation_id.clone();
 
     let too_long_retry = if plan.retry_payloads.is_enabled() {
@@ -664,6 +670,7 @@ pub(super) fn prepare_with_plan(
         tool_name_map: conversion_result.tool_name_map,
         tool_schema_key_map: conversion_result.tool_schema_key_map,
         known_tool_names: conversion_result.known_tool_names,
+        initial_tool_history_repair,
         response_tool_policy: {
             let mut policy = conversion_result.response_tool_policy;
             if let Some((_, Some(target))) = structured_output {
@@ -804,6 +811,193 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|block| { block.text.contains("Output exactly 12 integer values") })
+        );
+    }
+
+    #[test]
+    fn initial_qwen_pipeline_repairs_before_first_serialization_and_retry_snapshots() {
+        let payload: MessagesRequest = serde_json::from_value(json!({
+            "model":"claude-haiku-4.5", "max_tokens":128, "stream":true,
+            "tools":[{"name":"Live", "description":"loaded current tool", "input_schema":{"type":"object"}}],
+            "messages":[
+                {"role":"user","content":"original task"},
+                {"role":"assistant","content":[{"type":"tool_use","id":"deferred1","name":"DeferredHistoryTool","input":{"full":[1,true]}}]},
+                {"role":"user","content":[{"type":"tool_result","tool_use_id":"deferred1","content":"complete unloaded deferred tool result"},{"type":"text","text":"current user instruction"}]}
+            ]
+        })).unwrap();
+        let mut runtime = RequestRuntimeConfig::from_config(&Config::default());
+        runtime.payload_guard_enabled = true;
+        runtime.payload_guard_mode = PayloadGuardMode::OnTooLong;
+        runtime.payload_guard_max_bytes = 4 * 1024 * 1024;
+        runtime.payload_too_long_handling = crate::model::config::PayloadTooLongHandling::TrimRetry;
+        let cache_route = runtime.cache_policy_for_path("/v1/messages");
+        let prepared = match prepare(
+            "/v1/messages",
+            &payload,
+            &runtime,
+            &cache_route,
+            &ModelResolution::exact("qwen3-coder-next".into()),
+            KiroReasoningCapabilityState::Unknown,
+        ) {
+            Ok(prepared) => prepared,
+            Err(_) => panic!("valid Qwen history should prepare"),
+        };
+        let report = prepared.initial_tool_history_repair.unwrap();
+        assert_eq!(
+            serde_json::to_value(report).unwrap(),
+            json!({"removedDefinitions":1,"historyCallsAsText":1,"resultsAsText":1})
+        );
+        let wire: serde_json::Value = serde_json::from_str(&prepared.request_body).unwrap();
+        let current = &wire["conversationState"]["currentMessage"]["userInputMessage"];
+        assert_eq!(
+            current["modelId"], "qwen3-coder-next",
+            "actual converted model, not requested alias, selects repair"
+        );
+        assert_eq!(
+            current["userInputMessageContext"]["tools"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            current["userInputMessageContext"]["tools"][0]["toolSpecification"]["name"],
+            "Live"
+        );
+        assert!(
+            current["userInputMessageContext"]
+                .get("toolResults")
+                .is_none()
+        );
+        assert!(
+            current["content"]
+                .as_str()
+                .unwrap()
+                .contains("complete unloaded deferred tool result")
+        );
+        assert!(
+            current["content"]
+                .as_str()
+                .unwrap()
+                .contains("current user instruction")
+        );
+        assert!(
+            wire["conversationState"]["history"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|message| message["assistantResponseMessage"]
+                    .get("toolUses")
+                    .is_none())
+        );
+        assert!(
+            prepared
+                .kiro_request
+                .tool_cache_point_insert_after
+                .is_empty()
+        );
+        let retry = prepared
+            .too_long_retry
+            .as_ref()
+            .expect("enabled too-long retry has a snapshot");
+        assert_eq!(
+            serde_json::to_value(&retry.request).unwrap(),
+            serde_json::to_value(&prepared.kiro_request).unwrap(),
+            "fallback retry snapshot uses the repaired history"
+        );
+        assert!(
+            !prepared
+                .response_tool_policy
+                .gate()
+                .admit("new-deferred", "DeferredHistoryTool")
+        );
+        assert!(
+            prepared
+                .response_tool_policy
+                .gate()
+                .admit("new-live", "Live")
+        );
+    }
+
+    #[test]
+    fn initial_qwen_pipeline_preserves_haiku_placeholders_and_strict_rejection() {
+        let payload: MessagesRequest = serde_json::from_value(json!({
+            "model":"qwen3-coder-next", "max_tokens":128, "tool_choice":{"type":"none"},
+            "messages":[
+                {"role":"user","content":"original task"},
+                {"role":"assistant","content":[{"type":"tool_use","id":"old1","name":"Old","input":{"x":1}}]},
+                {"role":"user","content":[{"type":"tool_result","tool_use_id":"old1","content":"complete result"},{"type":"text","text":"current instruction"}]}
+            ]
+        })).unwrap();
+        let mut runtime = RequestRuntimeConfig::from_config(&Config::default());
+        let cache_route = runtime.cache_policy_for_path("/v1/messages");
+        let prepared = match prepare(
+            "/v1/messages",
+            &payload,
+            &runtime,
+            &cache_route,
+            &ModelResolution::exact("claude-haiku-4.5".into()),
+            KiroReasoningCapabilityState::Unknown,
+        ) {
+            Ok(prepared) => prepared,
+            Err(_) => panic!("valid Haiku history should prepare"),
+        };
+        assert!(prepared.initial_tool_history_repair.is_none());
+        let current = &prepared
+            .kiro_request
+            .conversation_state
+            .current_message
+            .user_input_message;
+        assert_eq!(current.model_id, "claude-haiku-4.5");
+        assert!(
+            current
+                .user_input_message_context
+                .tools
+                .iter()
+                .any(|tool| tool.tool_specification.name == "Old")
+        );
+        assert_eq!(current.user_input_message_context.tool_results.len(), 1);
+        assert!(!current.content.contains("[Historical tool result"));
+        for tool_choice in [None, Some(json!({"type":"none"}))] {
+            let mut qwen_payload = payload.clone();
+            qwen_payload.tool_choice = tool_choice;
+            let qwen = match prepare(
+                "/v1/messages",
+                &qwen_payload,
+                &runtime,
+                &cache_route,
+                &ModelResolution::exact("qwen3-coder-next".into()),
+                KiroReasoningCapabilityState::Unknown,
+            ) {
+                Ok(prepared) => prepared,
+                Err(_) => panic!("Qwen without current tools should retain history as text"),
+            };
+            assert!(qwen.initial_tool_history_repair.is_some());
+            let current = &qwen
+                .kiro_request
+                .conversation_state
+                .current_message
+                .user_input_message;
+            assert!(current.user_input_message_context.tools.is_empty());
+            assert!(current.user_input_message_context.tool_results.is_empty());
+            assert!(
+                current.content.contains("complete result")
+                    && current.content.contains("current instruction")
+            );
+            assert!(!qwen.response_tool_policy.gate().admit("new-old", "Old"));
+        }
+        runtime.compat_profile = CompatProfile::AnthropicStrict;
+        assert!(
+            prepare(
+                "/v1/messages",
+                &payload,
+                &runtime,
+                &cache_route,
+                &ModelResolution::exact("qwen3-coder-next".into()),
+                KiroReasoningCapabilityState::Unknown,
+            )
+            .is_err(),
+            "strict mode must retain its existing missing-tool rejection"
         );
     }
 

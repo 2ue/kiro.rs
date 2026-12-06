@@ -10010,6 +10010,7 @@ async fn post_messages_inner_impl(
         tool_schema_key_map,
         known_tool_names,
         response_tool_policy,
+        initial_tool_history_repair,
         warnings_header,
         extract_xml_thinking,
         too_long_retry,
@@ -10059,6 +10060,9 @@ async fn post_messages_inner_impl(
         ),
     );
     usage_context.request_capture = request_capture;
+    if let Some(repair) = initial_tool_history_repair {
+        usage_context.merge_error_metadata(Some(json!({"initialToolHistoryRepair":repair})));
+    }
     if let Some(report) = payload_guard_report.clone() {
         usage_context = usage_context.with_payload_diagnostics(payload_breakdown, report);
     }
