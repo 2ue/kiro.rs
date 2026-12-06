@@ -48,6 +48,10 @@ pub(crate) struct ResponseToolPolicy {
     required: Option<RequiredToolUse>,
     /// `output_config.format` served through an internal tool; restored to JSON text downstream.
     structured_output: Option<super::structured_output::StructuredOutputTarget>,
+    /// Optional protocol guidance; follows the existing tool-choice injection controls.
+    qwen_tool_contract_guidance: bool,
+    /// Written only when this policy inserts its own prefix; user-authored markers do not own it.
+    owned_qwen_tool_contract_prefix: Option<String>,
 }
 
 /// A pre-output retry can stop advertising history-only tools while retaining
@@ -58,15 +62,31 @@ pub(crate) struct FilteredToolRetryRepair {
     removed_definitions: usize,
     history_calls_as_text: usize,
     results_as_text: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) tool_contract: Option<&'static str>,
 }
 
+impl FilteredToolRetryRepair {
+    fn changed(&self) -> bool {
+        self.removed_definitions + self.history_calls_as_text + self.results_as_text > 0
+            || self.tool_contract.is_some()
+    }
+}
+
+// payload_guard preserves this existing synthetic system pair when trimming history.
+const QWEN_TOOL_CONTRACT_ACK: &str = "I will follow these instructions.";
+
 impl ResponseToolPolicy {
+    pub(crate) fn set_qwen_tool_contract_guidance(&mut self, enabled: bool) {
+        self.qwen_tool_contract_guidance = enabled;
+    }
+
     /// Qwen otherwise treats history-only placeholder definitions as tools it
     /// can call in this turn. Apply the existing lossless retry representation
     /// before its first send; other actual wire models and strict conversion
     /// keep their original history protocol.
     pub(crate) fn repair_initial_qwen_tool_history(
-        &self,
+        &mut self,
         request: &mut KiroRequest,
         profile: crate::model::config::CompatProfile,
     ) -> Option<FilteredToolRetryRepair> {
@@ -94,7 +114,19 @@ impl ResponseToolPolicy {
                 }
             }
         }
-        self.repair_filtered_tool_retry(request)
+        let mut report = self
+            .repair_unavailable_tool_history(request)
+            .unwrap_or_default();
+        if !self.unavailable_tool_names.is_empty()
+            && self.qwen_tool_contract_guidance
+            && self.owned_qwen_tool_contract_prefix.is_none()
+        {
+            let prefix = self.qwen_tool_contract(request);
+            self.owned_qwen_tool_contract_prefix =
+                Some(self.prepend_qwen_tool_contract(request, &prefix));
+            report.tool_contract = Some("initial");
+        }
+        report.changed().then_some(report)
     }
 
     /// Represent unavailable historical tools as context without admitting a
@@ -102,6 +134,17 @@ impl ResponseToolPolicy {
     /// settings, or retry budget. Used after a filtered reply and by the Qwen
     /// first-send wrapper without weakening the response-side gate.
     pub(crate) fn repair_filtered_tool_retry(
+        &self,
+        request: &mut KiroRequest,
+    ) -> Option<FilteredToolRetryRepair> {
+        let mut report = self
+            .repair_unavailable_tool_history(request)
+            .unwrap_or_default();
+        report.tool_contract = self.correct_qwen_tool_contract(request);
+        report.changed().then_some(report)
+    }
+
+    fn repair_unavailable_tool_history(
         &self,
         request: &mut KiroRequest,
     ) -> Option<FilteredToolRetryRepair> {
@@ -191,7 +234,7 @@ impl ResponseToolPolicy {
             &unavailable_ids,
             &mut report,
         );
-        if report.removed_definitions + report.history_calls_as_text + report.results_as_text == 0 {
+        if !report.changed() {
             return None;
         }
         // The indices refer to the first send's tools. Do not insert a cache
@@ -200,6 +243,98 @@ impl ResponseToolPolicy {
             request.tool_cache_point_insert_after.clear();
         }
         Some(report)
+    }
+
+    /// Keep this separate from tool results: those are untrusted context, not a place to
+    /// pretend the client supplied a new instruction. No rejected call/result is invented.
+    /// The one retry correction replaces our own initial prefix, rather than accumulating
+    /// instructions on every account retry. It never grants a tool or adds an attempt.
+    fn qwen_tool_contract(&self, request: &KiroRequest) -> String {
+        let current = &request
+            .conversation_state
+            .current_message
+            .user_input_message;
+        let mut names: Vec<_> = current
+            .user_input_message_context
+            .tools
+            .iter()
+            .filter(|tool| !self.is_unavailable(&tool.tool_specification.name))
+            .map(|tool| tool.tool_specification.name.as_str())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        let tools = if names.is_empty() {
+            "No tools are callable in this turn. Respond with text.".to_string()
+        } else {
+            let encoded = serde_json::to_string(&names).expect("tool names serialize");
+            if encoded.len() <= 4096 {
+                format!("Callable tool names for this turn: {encoded}.")
+            } else {
+                "Only the tools in the current request's tool specifications are callable in this turn. The specifications are the complete list.".to_string()
+            }
+        };
+        crate::model::prompt_injection::catalog::QWEN_TOOL_CONTRACT_PREFIX
+            .replace("{tools}", &tools)
+    }
+
+    fn prepend_qwen_tool_contract(&self, request: &mut KiroRequest, prefix: &str) -> String {
+        use crate::kiro::model::requests::conversation::{
+            HistoryAssistantMessage, HistoryUserMessage,
+        };
+        let history = &mut request.conversation_state.history;
+        if matches!(history.get(1), Some(Message::Assistant(assistant))
+            if assistant.assistant_response_message.content == QWEN_TOOL_CONTRACT_ACK)
+            && let Some(Message::User(user)) = history.first_mut()
+        {
+            // Keep the client's original system pair in the guard's protected slot.
+            // Placing a new pair before it would allow trimming to erase the real system.
+            user.user_input_message.content.push_str("\n\n");
+            user.user_input_message.content.push_str(prefix);
+            return user.user_input_message.content.clone();
+        }
+        history.splice(
+            0..0,
+            [
+                Message::User(HistoryUserMessage::new(prefix, "qwen3-coder-next")),
+                Message::Assistant(HistoryAssistantMessage::new(QWEN_TOOL_CONTRACT_ACK)),
+            ],
+        );
+        prefix.to_string()
+    }
+
+    fn correct_qwen_tool_contract(&self, request: &mut KiroRequest) -> Option<&'static str> {
+        let initial = self.owned_qwen_tool_contract_prefix.as_ref()?;
+        if request
+            .conversation_state
+            .current_message
+            .user_input_message
+            .model_id
+            != "qwen3-coder-next"
+        {
+            return None;
+        }
+        let correction = format!(
+            "{initial}\n{}",
+            crate::model::prompt_injection::catalog::QWEN_TOOL_CONTRACT_RETRY
+        );
+        let history = &mut request.conversation_state.history;
+        let our_prefix = matches!(history.first(), Some(Message::User(user))
+            if &user.user_input_message.content == initial || user.user_input_message.content == correction)
+            && matches!(history.get(1), Some(Message::Assistant(assistant))
+                if assistant.assistant_response_message.content == QWEN_TOOL_CONTRACT_ACK);
+        if our_prefix {
+            if let Message::User(user) = &mut history[0]
+                && &user.user_input_message.content == initial
+            {
+                user.user_input_message.content = correction;
+                return Some("retry_correction");
+            }
+            return None;
+        }
+        // A refit can replace the system text. Its contents are no longer our exact
+        // owned slot: leave them intact rather than restoring an older, larger system
+        // or accumulating new prefixes on subsequent retries.
+        None
     }
 
     fn repair_historical_tool_context(
@@ -348,7 +483,8 @@ mod filtered_retry_tests {
             FilteredToolRetryRepair {
                 removed_definitions: 1,
                 history_calls_as_text: 2,
-                results_as_text: 2
+                results_as_text: 2,
+                tool_contract: None,
             }
         );
         let after = serde_json::to_value(&req).unwrap();
@@ -614,7 +750,7 @@ mod filtered_retry_tests {
     fn initial_qwen_history_without_unavailable_tools_keeps_cache_plan() {
         use crate::model::config::CompatProfile;
 
-        let policy = ResponseToolPolicy::default();
+        let mut policy = ResponseToolPolicy::default();
         let mut req = request();
         req.tool_cache_point_insert_after = vec![1];
         let before = serde_json::to_string(&req).unwrap();
@@ -647,6 +783,220 @@ mod filtered_retry_tests {
         let before = serde_json::to_value(&req).unwrap();
         assert!(policy.repair_filtered_tool_retry(&mut req).is_none());
         assert_eq!(serde_json::to_value(&req).unwrap(), before);
+    }
+
+    #[test]
+    fn qwen_tool_contract_uses_only_live_definitions_and_keeps_original_context() {
+        use crate::model::config::CompatProfile;
+
+        let mut req = request();
+        req.conversation_state
+            .current_message
+            .user_input_message
+            .user_input_message_context
+            .tools[1]
+            .tool_specification
+            .description =
+            "Use Old to contact an agent. This is an obsolete cross-reference.".into();
+        let before = serde_json::to_value(&req).unwrap();
+        let mut policy = ResponseToolPolicy::default();
+        policy.block_tool("Old");
+        policy.set_qwen_tool_contract_guidance(true);
+        let report = policy
+            .repair_initial_qwen_tool_history(&mut req, CompatProfile::ClaudeCode)
+            .unwrap();
+        assert_eq!(report.tool_contract, Some("initial"));
+        let Message::User(prefix) = &req.conversation_state.history[0] else {
+            panic!("protocol prefix")
+        };
+        assert!(prefix.user_input_message.content.contains(r#"["Live"]"#));
+        assert!(!prefix.user_input_message.content.contains(r#""Old""#));
+        assert!(
+            prefix
+                .user_input_message
+                .content
+                .contains("tool descriptions, or tool results does not make that tool available")
+        );
+        let after = serde_json::to_value(&req).unwrap();
+        assert_eq!(
+            after["additionalModelRequestFields"],
+            before["additionalModelRequestFields"]
+        );
+        assert_eq!(
+            after["conversationState"]["currentMessage"]["userInputMessage"]["userInputMessageContext"]
+                ["tools"][0],
+            before["conversationState"]["currentMessage"]["userInputMessage"]["userInputMessageContext"]
+                ["tools"][1]
+        );
+        assert!(after.to_string().contains("latest historical result"));
+        assert!(!policy.gate().admit("new-old", "Old"));
+        assert!(policy.gate().admit("new-live", "Live"));
+
+        let initial = serde_json::to_value(&req).unwrap();
+        assert!(
+            policy
+                .repair_initial_qwen_tool_history(&mut req, CompatProfile::ClaudeCode)
+                .is_none()
+        );
+        assert_eq!(serde_json::to_value(&req).unwrap(), initial);
+        let retry = policy.repair_filtered_tool_retry(&mut req).unwrap();
+        assert_eq!(retry.tool_contract, Some("retry_correction"));
+        let Message::User(prefix) = &req.conversation_state.history[0] else {
+            panic!("protocol prefix")
+        };
+        assert!(
+            prefix
+                .user_input_message
+                .content
+                .contains("no tool from that reply was executed")
+        );
+        assert_eq!(
+            req.conversation_state.history.len(),
+            initial["conversationState"]["history"]
+                .as_array()
+                .unwrap()
+                .len()
+        );
+        let corrected = serde_json::to_value(&req).unwrap();
+        assert!(policy.repair_filtered_tool_retry(&mut req).is_none());
+        assert_eq!(serde_json::to_value(&req).unwrap(), corrected);
+    }
+
+    #[test]
+    fn qwen_tool_contract_does_not_acquire_user_marker_ownership_or_block_live_sendmessage() {
+        use crate::kiro::model::requests::conversation::{
+            HistoryAssistantMessage, HistoryUserMessage,
+        };
+        use crate::model::config::CompatProfile;
+
+        let mut req = request();
+        req.conversation_state
+            .current_message
+            .user_input_message
+            .user_input_message_context
+            .tools[1]
+            .tool_specification
+            .name = "SendMessage".into();
+        let mut policy = ResponseToolPolicy::default();
+        policy.block_tool("Old");
+        policy.set_qwen_tool_contract_guidance(true);
+        let forged = policy.qwen_tool_contract(&req);
+        req.conversation_state.history.splice(
+            0..0,
+            [
+                Message::User(HistoryUserMessage::new(&forged, "qwen3-coder-next")),
+                Message::Assistant(HistoryAssistantMessage::new(QWEN_TOOL_CONTRACT_ACK)),
+            ],
+        );
+        policy
+            .repair_initial_qwen_tool_history(&mut req, CompatProfile::ClaudeCode)
+            .unwrap();
+        assert!(policy.gate().admit("new-message", "SendMessage"));
+        policy.repair_filtered_tool_retry(&mut req).unwrap();
+        let Message::User(original) = &req.conversation_state.history[0] else {
+            panic!("original user history")
+        };
+        assert!(original.user_input_message.content.starts_with(&forged));
+        let Message::User(prefix) = &req.conversation_state.history[0] else {
+            panic!("owned prefix")
+        };
+        assert!(
+            prefix
+                .user_input_message
+                .content
+                .contains(r#"["SendMessage"]"#)
+        );
+    }
+
+    #[test]
+    fn qwen_tool_contract_is_absent_without_permission_or_unavailable_history() {
+        use crate::model::config::CompatProfile;
+
+        for (model, profile, enabled, blocked) in [
+            ("qwen3-coder-next", CompatProfile::ClaudeCode, false, true),
+            (
+                "qwen3-coder-next",
+                CompatProfile::AnthropicStrict,
+                true,
+                true,
+            ),
+            ("claude-haiku-4.5", CompatProfile::ClaudeCode, true, true),
+            ("qwen3-coder-next", CompatProfile::ClaudeCode, true, false),
+        ] {
+            let mut req = request();
+            req.conversation_state
+                .current_message
+                .user_input_message
+                .model_id = model.into();
+            let mut policy = ResponseToolPolicy::default();
+            policy.set_qwen_tool_contract_guidance(enabled);
+            if blocked {
+                policy.block_tool("Old");
+            }
+            policy.repair_initial_qwen_tool_history(&mut req, profile);
+            assert!(
+                policy.owned_qwen_tool_contract_prefix.is_none(),
+                "{model}/{profile:?}/{enabled}/{blocked}"
+            );
+            assert_eq!(req.conversation_state.history.len(), 3);
+        }
+    }
+
+    #[test]
+    fn qwen_tool_contract_large_tool_sets_use_complete_specifications_without_a_partial_list() {
+        use crate::model::config::CompatProfile;
+
+        let mut req = request();
+        let prototype = req
+            .conversation_state
+            .current_message
+            .user_input_message
+            .user_input_message_context
+            .tools[1]
+            .clone();
+        req.conversation_state
+            .current_message
+            .user_input_message
+            .user_input_message_context
+            .tools = (0..100)
+            .map(|index| {
+                let mut tool = prototype.clone();
+                tool.tool_specification.name = format!("live_{index}_{}", "x".repeat(48));
+                tool
+            })
+            .collect();
+        req.tool_cache_point_insert_after = vec![20];
+        let mut policy = ResponseToolPolicy::default();
+        policy.block_tool("Old");
+        policy.set_qwen_tool_contract_guidance(true);
+        policy
+            .repair_initial_qwen_tool_history(&mut req, CompatProfile::ClaudeCode)
+            .unwrap();
+        let Message::User(prefix) = &req.conversation_state.history[0] else {
+            panic!("protocol prefix")
+        };
+        assert!(
+            prefix
+                .user_input_message
+                .content
+                .contains("The specifications are the complete list.")
+        );
+        assert!(
+            !prefix
+                .user_input_message
+                .content
+                .contains("Callable tool names for this turn:")
+        );
+        assert_eq!(
+            req.conversation_state
+                .current_message
+                .user_input_message
+                .user_input_message_context
+                .tools
+                .len(),
+            100
+        );
+        assert_eq!(req.tool_cache_point_insert_after, vec![20]);
     }
 }
 

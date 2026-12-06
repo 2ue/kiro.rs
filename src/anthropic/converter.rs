@@ -559,6 +559,9 @@ fn convert_request_with_model_id(
         .collect();
     let tools_unavailable = tools_unavailable_this_turn(req, &options);
     let mut response_tool_policy = ResponseToolPolicy::default();
+    response_tool_policy.set_qwen_tool_contract_guidance(
+        !options.is_strict() && options.inject_tool_choice_item(InjectionId::ToolChoicePrefix),
+    );
     if tools_unavailable {
         // tool_choice=none sends no tools upstream, so any call to a declared tool (including
         // server tools such as code_execution) is dropped instead of reaching the client.
