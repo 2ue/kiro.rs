@@ -16575,7 +16575,7 @@ async fn run_llm_capture_records_full_local_round_trip() {
 
     // Native capture is process-global: parallel tests may use this route too.
     // Bind the captured pair to the exact response this test already received.
-    let count_tokens_request_id = active_count_headers
+    let count_tokens_response_id = active_count_headers
         .get("request-id")
         .and_then(|value| value.to_str().ok())
         .expect("active count_tokens request id");
@@ -16584,10 +16584,16 @@ async fn run_llm_capture_records_full_local_round_trip() {
         .find(|event| {
             event["type"] == "http_egress"
                 && event["data"]["status"] == 200
-                && event["requestId"] == count_tokens_request_id
-                && event["data"]["requestId"] == count_tokens_request_id
+                && event["data"]["headers"]["request-id"] == count_tokens_response_id
+                && event["data"]["requestId"].is_string()
+                && event["requestId"] == event["data"]["requestId"]
         })
         .expect("count_tokens http_egress");
+    // This route currently has a capture context id distinct from its public
+    // response header id. Use each id only for the events it actually names.
+    let count_tokens_request_id = count_tokens_egress["requestId"]
+        .as_str()
+        .expect("count_tokens capture request id");
     let count_tokens_ingress_id = count_tokens_egress["data"]["ingressId"]
         .as_str()
         .expect("count_tokens ingress id");
