@@ -1,16 +1,16 @@
-//! Request-scoped guidance for prompts that require an exact integer-list size.
+//! Explicitly opted-in guidance for prompts that require an exact integer-list size.
 //!
-//! This stays at request-body preparation so ordinary messages, routing, and response protocol
-//! handling keep their existing semantics.
+//! Callers must resolve `InjectionId::IntegerOutputConstraint` before invoking a mutating helper.
+//! Default and strict requests retain the client task without this extra system instruction.
 
 use bytes::Bytes;
 use regex::Regex;
 use serde_json::{Value, json};
 use std::sync::LazyLock;
 
-use super::types::{MessagesRequest, SystemMessage};
+use super::types::{Message, MessagesRequest, SystemMessage};
 
-const MARKER: &str = r#"<integer_output_constraint version="v1">"#;
+pub(crate) const MARKER: &str = r#"<integer_output_constraint version="v1">"#;
 const END_MARKER: &str = "</integer_output_constraint>";
 const MAX_COUNT: usize = 4_096;
 
@@ -57,8 +57,16 @@ pub(crate) fn from_request_body(body: &[u8]) -> Option<IntegerOutputConstraint> 
 }
 
 pub(crate) fn from_messages_request(request: &MessagesRequest) -> Option<IntegerOutputConstraint> {
-    let value = serde_json::to_value(request).ok()?;
-    from_value(&value)
+    from_messages(&request.messages)
+}
+
+pub(crate) fn from_messages(messages: &[Message]) -> Option<IntegerOutputConstraint> {
+    let message = messages
+        .iter()
+        .rev()
+        .find(|message| message.role == "user")?;
+    let text = user_content_text(&message.content)?;
+    from_user_text(&text)
 }
 
 fn from_value(value: &Value) -> Option<IntegerOutputConstraint> {
@@ -67,13 +75,17 @@ fn from_value(value: &Value) -> Option<IntegerOutputConstraint> {
         .iter()
         .rev()
         .find(|message| message.get("role").and_then(Value::as_str) == Some("user"))?;
-    let text = user_message_text(message)?;
+    let text = user_content_text(message.get("content")?)?;
+    from_user_text(&text)
+}
+
+fn from_user_text(text: &str) -> Option<IntegerOutputConstraint> {
     CHINESE_INTEGER_LIST
-        .captures(&text)
+        .captures(text)
         .and_then(|captures| IntegerOutputConstraint::from_match(&captures))
         .or_else(|| {
             ENGLISH_INTEGER_LIST
-                .captures(&text)
+                .captures(text)
                 .and_then(|captures| IntegerOutputConstraint::from_match(&captures))
         })
 }
@@ -82,20 +94,23 @@ pub(crate) fn append_to_messages_request(
     request: &mut MessagesRequest,
     constraint: IntegerOutputConstraint,
 ) -> bool {
-    if request
-        .system
+    append_to_system(&mut request.system, constraint)
+}
+
+pub(crate) fn append_to_system(
+    system: &mut Option<Vec<SystemMessage>>,
+    constraint: IntegerOutputConstraint,
+) -> bool {
+    if system
         .as_ref()
         .is_some_and(|blocks| blocks.iter().any(|block| block.text.contains(MARKER)))
     {
         return false;
     }
-    request
-        .system
-        .get_or_insert_with(Vec::new)
-        .push(SystemMessage {
-            text: constraint.instruction(),
-            cache_control: None,
-        });
+    system.get_or_insert_with(Vec::new).push(SystemMessage {
+        text: constraint.instruction(),
+        cache_control: None,
+    });
     true
 }
 
@@ -150,8 +165,7 @@ pub(crate) fn append_constraint(value: &mut Value, constraint: IntegerOutputCons
     true
 }
 
-fn user_message_text(message: &Value) -> Option<String> {
-    let content = message.get("content")?;
+fn user_content_text(content: &Value) -> Option<String> {
     if let Some(text) = content.as_str() {
         return Some(text.to_string());
     }

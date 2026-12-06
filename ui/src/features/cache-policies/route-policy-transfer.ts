@@ -78,6 +78,7 @@ const INJECTION_IDS: InjectionId[] = [
   'toolChoiceTurnReminder',
   'webSearchGuidance',
   'emptyTurnNudge',
+  'integerOutputConstraint',
 ]
 
 const FEATURE_BOOL_KEYS = ['thinkingModelName', 'channelLeakGuard', 'channelLeakGuardStream', 'modelDrivenWebSearch', 'returnRequestModel'] as const

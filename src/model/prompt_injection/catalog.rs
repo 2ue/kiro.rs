@@ -453,6 +453,16 @@ pub fn entry(id: InjectionId) -> CatalogEntry {
                 "开了 WebSearch 模型驱动时建议开；文本里保留 [n] 引用格式。",
             )
         },
+        InjectionId::IntegerOutputConstraint => base(
+            "A9",
+            "整数列表数量与格式补写",
+            Operator,
+            "system 末尾",
+            "显式开启且最新用户文字匹配中英文整数数量与范围时注入",
+            "保持客户端任务原文，不额外规定数量、分隔符或禁止说明文字。",
+            UserChoice,
+            "默认关闭。开启会补写 system、影响原始任务和输出分布；仅在需要整数列表格式约束的路由明确启用，引用或否定的文字也可能匹配。",
+        ),
         InjectionId::EmptyTurnNudge => base(
             "E1",
             "空轮续写提示",

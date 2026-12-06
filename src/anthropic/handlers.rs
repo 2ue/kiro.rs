@@ -987,6 +987,7 @@ struct ExternalFallbackContext {
     manager: Arc<ExternalPoolManager>,
     config: ExternalPoolsConfig,
     force_hide_thinking: bool,
+    integer_output_constraint_enabled: bool,
     effective_raw_body: Bytes,
     effective_raw_probe: Arc<RawMessagesBodyProbe>,
     raw_body: Bytes,
@@ -2213,6 +2214,9 @@ fn raw_external_route_request_with_hints(
             model_hint.as_deref().unwrap_or(""),
             runtime_config.force_hide_thinking,
         ),
+        integer_output_constraint_enabled: runtime_config
+            .injections_for(endpoint, crate::model::config::UpstreamKind::ExternalPool)
+            .allows(crate::model::config::InjectionId::IntegerOutputConstraint),
         effective_raw_body: raw_body.clone(),
         effective_raw_probe: Some(raw_probe),
         preparation_cache: Arc::new(ExternalRouteRequestPreparationCache::default()),
@@ -2310,6 +2314,9 @@ fn build_external_fallback_context(
             &payload.model,
             runtime_config.force_hide_thinking,
         ),
+        integer_output_constraint_enabled: runtime_config
+            .injections_for(endpoint, crate::model::config::UpstreamKind::ExternalPool)
+            .allows(crate::model::config::InjectionId::IntegerOutputConstraint),
         effective_raw_body,
         effective_raw_probe,
         raw_body,
@@ -2902,6 +2909,7 @@ impl ExternalFallbackContext {
     ) -> Result<ExternalRouteRequest, PayloadGuardError> {
         Ok(ExternalRouteRequest {
             force_hide_thinking: self.force_hide_thinking,
+            integer_output_constraint_enabled: self.integer_output_constraint_enabled,
             effective_raw_body: self.effective_raw_body.clone(),
             effective_raw_probe: Some(self.effective_raw_probe.clone()),
             preparation_cache: Arc::new(ExternalRouteRequestPreparationCache::default()),

@@ -95,6 +95,7 @@ const GROUPS: Group[] = [
     rows: [
       { kind: 'item', id: 'taskQuality' },
       { kind: 'item', id: 'custom' },
+      { kind: 'item', id: 'integerOutputConstraint', note: '默认关闭；开启会补写整数列表的数量与格式要求' },
     ],
   },
   {

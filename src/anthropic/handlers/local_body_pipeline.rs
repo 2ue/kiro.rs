@@ -217,6 +217,11 @@ pub(super) fn applied_prompt_injections(
             }
         }
     }
+    if block(crate::anthropic::integer_output::MARKER).is_some()
+        && injections.allows(InjectionId::IntegerOutputConstraint)
+    {
+        applied.push(InjectionId::IntegerOutputConstraint);
+    }
     applied.extend_from_slice(converted);
     applied
 }
@@ -300,7 +305,12 @@ pub(super) fn prepare_with_plan(
         .as_ref()
         .map(|(request, _)| request)
         .unwrap_or(payload);
-    let integer_output_payload = crate::anthropic::integer_output::from_messages_request(payload)
+    let injections =
+        runtime_config.injections_for(endpoint, crate::model::config::UpstreamKind::Local);
+    let integer_output_payload = injections
+        .allows(crate::model::config::InjectionId::IntegerOutputConstraint)
+        .then(|| crate::anthropic::integer_output::from_messages_request(payload))
+        .flatten()
         .and_then(|constraint| {
             let mut request = payload.clone();
             crate::anthropic::integer_output::append_to_messages_request(&mut request, constraint)
@@ -312,8 +322,6 @@ pub(super) fn prepare_with_plan(
         &native_reasoning_capability,
         KiroReasoningCapabilityState::Supported(_)
     );
-    let injections =
-        runtime_config.injections_for(endpoint, crate::model::config::UpstreamKind::Local);
     let force_visible_thinking = should_force_visible_thinking(
         payload,
         runtime_config.route_features_for(endpoint).thinking_trigger,
@@ -1124,6 +1132,65 @@ mod tests {
                 !steering || choice["type"] != "none"
             );
             assert!(!gate.admit("new-old", "HistoricalTool"));
+        }
+    }
+
+    #[test]
+    fn integer_output_constraint_local_preparation_is_default_off_opt_in_and_retry_idempotent() {
+        use crate::model::config::{CompatProfile, InjectionId};
+        for profile in [CompatProfile::ClaudeCode, CompatProfile::AnthropicStrict] {
+            for enabled in [false, true] {
+                for stream in [false, true] {
+                    let mut payload = messages_request(Some("disabled"), None);
+                    payload.model = "claude-opus-5-5".into();
+                    payload.stream = stream;
+                    payload.messages[0].content =
+                        json!("Choose 300 integers from 1 to 355, inclusive.");
+                    let original = serde_json::to_value(&payload).unwrap();
+                    let mut config = Config::default();
+                    config.compat_profile = profile;
+                    config
+                        .prompt_injection
+                        .defaults
+                        .get_mut(&InjectionId::IntegerOutputConstraint)
+                        .unwrap()
+                        .enabled = enabled;
+                    let runtime = RequestRuntimeConfig::from_config(&config);
+                    let expected = enabled && profile != CompatProfile::AnthropicStrict;
+                    for _ in 0..3 {
+                        let prepared = match prepare(
+                            "/v1/messages",
+                            &payload,
+                            &runtime,
+                            &runtime.cache_policy_for_path("/v1/messages"),
+                            &ModelResolution::exact("claude-opus-5-5".into()),
+                            KiroReasoningCapabilityState::Unknown,
+                        ) {
+                            Ok(p) => p,
+                            Err(_) => panic!("integer fixture must prepare"),
+                        };
+                        assert_eq!(
+                            prepared
+                                .request_body
+                                .matches("<integer_output_constraint")
+                                .count(),
+                            usize::from(expected)
+                        );
+                        assert_eq!(
+                            prepared
+                                .applied_injections
+                                .contains(&InjectionId::IntegerOutputConstraint),
+                            expected
+                        );
+                        assert!(
+                            prepared
+                                .request_body
+                                .contains("Choose 300 integers from 1 to 355, inclusive.")
+                        );
+                        assert_eq!(serde_json::to_value(&payload).unwrap(), original);
+                    }
+                }
+            }
         }
     }
 }

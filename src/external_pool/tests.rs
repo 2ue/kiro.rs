@@ -12336,6 +12336,7 @@ fn external_payload_guard_retry_route_trims_and_disables_second_retry() {
 async fn external_capacity_scheduler_error_uses_request_id_and_error_type() {
     let route = ExternalRouteRequest {
         force_hide_thinking: false,
+        integer_output_constraint_enabled: false,
         effective_raw_body: Bytes::new(),
         effective_raw_probe: None,
         preparation_cache: Arc::new(ExternalRouteRequestPreparationCache::default()),
@@ -13639,6 +13640,7 @@ fn test_route(model: &str) -> ExternalRouteRequest {
     let request_input_tokens = count_external_route_input_tokens(&payload);
     ExternalRouteRequest {
         force_hide_thinking: false,
+        integer_output_constraint_enabled: false,
         effective_raw_body: Bytes::new(),
         effective_raw_probe: None,
         preparation_cache: Arc::new(ExternalRouteRequestPreparationCache::default()),
@@ -25485,5 +25487,213 @@ async fn authoritative_session_refusal_json_probe_replays_unknown_chunks_headers
         server.await.unwrap();
         drop(manager);
         postgres.drop_test_schema().await.unwrap();
+    }
+}
+
+#[test]
+fn integer_output_constraint_external_body_matrix_preserves_default_and_raw_modes() {
+    for stream in [false, true] {
+        for enabled in [false, true] {
+            for body_mode in [
+                ExternalPoolRequestBodyMode::RawPassthrough,
+                ExternalPoolRequestBodyMode::Normalized,
+            ] {
+                for model_mode in [
+                    ExternalPoolRawModelMode::None,
+                    ExternalPoolRawModelMode::ProbeOnly,
+                    ExternalPoolRawModelMode::RewriteTopLevel,
+                ] {
+                    let input = json!({"model":"claude-opus-5-5","max_tokens":8192,"stream":stream,"system":"Client instructions.","messages":[{"role":"user","content":"Choose 300 integers from 1 to 355, inclusive."}],"thinking":{"type":"adaptive"},"output_config":{"effort":"low"},"temperature":0.37,"future_top":{"keep":true}});
+                    let raw =
+                        Bytes::from(format!("  {}\n", serde_json::to_string(&input).unwrap()));
+                    let mut route = raw_test_route(&raw);
+                    route.integer_output_constraint_enabled = enabled;
+                    if body_mode == ExternalPoolRequestBodyMode::Normalized {
+                        route.payload = Some(serde_json::from_slice(&raw).unwrap());
+                        route.body_mode_filter = Some(body_mode);
+                        route.payload_guard_external_enabled = false;
+                    }
+                    let mut pool = test_pool("https://example.com/v1", true);
+                    pool.request_body_mode = body_mode;
+                    pool.raw_model_mode = model_mode;
+                    pool.model_mapping_mode = ExternalPoolModelMappingMode::Passthrough;
+                    for _ in 0..3 {
+                        let prepared = external_pool_prepare_request(&route, &pool).unwrap();
+                        if body_mode == ExternalPoolRequestBodyMode::RawPassthrough && !enabled {
+                            assert_eq!(prepared.body, raw, "raw bytes changed {model_mode:?}");
+                        }
+                        let value: serde_json::Value =
+                            serde_json::from_slice(&prepared.body).unwrap();
+                        for field in [
+                            "model",
+                            "messages",
+                            "stream",
+                            "max_tokens",
+                            "thinking",
+                            "output_config",
+                            "temperature",
+                            "future_top",
+                        ] {
+                            assert_eq!(
+                                value[field], input[field],
+                                "{field}/{body_mode:?}/{model_mode:?}/{enabled}"
+                            );
+                        }
+                        let serialized = serde_json::to_string(&value).unwrap();
+                        assert_eq!(
+                            serialized.matches("<integer_output_constraint").count(),
+                            usize::from(enabled)
+                        );
+                        if enabled {
+                            assert_eq!(value["system"][0]["text"], input["system"]);
+                        } else if body_mode == ExternalPoolRequestBodyMode::RawPassthrough {
+                            assert_eq!(value["system"], input["system"]);
+                        }
+                        assert_eq!(route.effective_raw_body, raw, "snapshot changed");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn integer_output_constraint_http_failover_preserves_opt_in_and_does_not_change_answers() {
+    const ANSWER: &str = "271, 13, 352, 8, 129, 41";
+    async fn success(
+        axum::extract::State(received): axum::extract::State<Arc<SyncMutex<Vec<Bytes>>>>,
+        body: Bytes,
+    ) -> Response {
+        use axum::response::IntoResponse;
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        received.lock().push(body);
+        if value["stream"] == true {
+            let sse = [
+                external_sse_message_start("msg_integer_http", 7),
+                external_sse_text_start(),
+                external_sse_text_delta(ANSWER),
+                external_sse_text_stop(),
+                external_sse_message_delta(7, 12),
+                external_sse_message_stop(),
+            ]
+            .concat();
+            ([("content-type", "text/event-stream")], sse).into_response()
+        } else {
+            axum::Json(fake_external_success_body(ANSWER)).into_response()
+        }
+    }
+    for stream in [false, true] {
+        for enabled in [false, true] {
+            for body_mode in [
+                ExternalPoolRequestBodyMode::RawPassthrough,
+                ExternalPoolRequestBodyMode::Normalized,
+            ] {
+                let Some((manager, postgres)) = test_external_pool_manager().await else {
+                    return;
+                };
+                let primary = ExternalMessagesFakeServer::start(
+                    StatusCode::BAD_GATEWAY,
+                    fake_external_error_body("synthetic retry"),
+                )
+                .await;
+                let received = Arc::new(SyncMutex::new(Vec::new()));
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let address = listener.local_addr().unwrap();
+                let app = axum::Router::new()
+                    .route("/v1/messages", axum::routing::post(success))
+                    .route("/cc/v1/messages", axum::routing::post(success))
+                    .with_state(received.clone());
+                let server = tokio::spawn(async move {
+                    axum::serve(listener, app).await.unwrap();
+                });
+                for (name, priority, base) in [
+                    ("integer-primary", 1, primary.base_url.clone()),
+                    ("integer-secondary", 2, format!("http://{address}")),
+                ] {
+                    let mut request = create_pool_request(name, priority, true);
+                    request.base_url = base;
+                    request.request_body_mode = body_mode;
+                    request.raw_model_mode = ExternalPoolRawModelMode::None;
+                    request.model_mapping_mode = ExternalPoolModelMappingMode::Passthrough;
+                    postgres.create_external_pool(request).await.unwrap();
+                }
+                let value = json!({"model":"claude-opus-5-5","max_tokens":8192,"stream":stream,"system":"Keep client system.","messages":[{"role":"user","content":"Choose 300 integers from 1 to 355, inclusive."}],"thinking":{"type":"adaptive"},"output_config":{"effort":"low"}});
+                let raw = Bytes::from(serde_json::to_vec(&value).unwrap());
+                let mut route = raw_test_route(&raw);
+                route.integer_output_constraint_enabled = enabled;
+                if body_mode == ExternalPoolRequestBodyMode::Normalized {
+                    route.payload = Some(serde_json::from_slice(&raw).unwrap());
+                    route.body_mode_filter = Some(body_mode);
+                    route.payload_guard_external_enabled = false;
+                }
+                let budget = route.inference_attempt_budget.clone();
+                let config = ExternalPoolsConfig {
+                    external_pools_enabled: true,
+                    external_pool_global_max_concurrent_requests: 8,
+                    external_pool_retry_max_attempts: 2,
+                    external_pool_same_pool_retry_count: 1,
+                    external_pool_same_pool_retry_status_codes: vec![502],
+                    external_pool_same_pool_retry_delay_ms: 1,
+                    ..ExternalPoolsConfig::default()
+                };
+                let outcome = timeout(
+                    Duration::from_secs(10),
+                    manager.forward_with_failover_result(config, route),
+                )
+                .await
+                .expect("local synthetic failover deadline");
+                let response = match outcome {
+                    ExternalPoolForwardOutcome::Response(response) => response,
+                    ExternalPoolForwardOutcome::FinalError(error) => {
+                        panic!("expected synthetic HTTP success: {error:?}")
+                    }
+                    ExternalPoolForwardOutcome::Control(control) => {
+                        panic!("unexpected synthetic control: {control:?}")
+                    }
+                };
+                assert_eq!(response.status(), StatusCode::OK);
+                let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap();
+                let text = String::from_utf8(body.to_vec()).unwrap();
+                if stream {
+                    assert!(text.contains(ANSWER));
+                    assert_eq!(text.matches(ANSWER).count(), 1);
+                    assert!(text.contains("message_stop"));
+                } else {
+                    let reply: serde_json::Value = serde_json::from_str(&text).unwrap();
+                    assert_eq!(reply["content"][0]["text"], ANSWER);
+                }
+                let mut sends = primary.request_bodies();
+                sends.extend(received.lock().clone());
+                assert_eq!(primary.snapshot(), 2, "same-pool retry");
+                assert_eq!(received.lock().len(), 1, "one failover send");
+                assert_eq!(budget.snapshot().consumed, 3, "physical send budget");
+                for body in sends {
+                    let sent: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(sent["messages"], value["messages"]);
+                    assert_eq!(sent["model"], value["model"]);
+                    assert_eq!(sent["output_config"], value["output_config"]);
+                    assert_eq!(sent["thinking"], value["thinking"]);
+                    assert_eq!(
+                        String::from_utf8_lossy(&body)
+                            .matches("<integer_output_constraint")
+                            .count(),
+                        usize::from(enabled)
+                    );
+                    if !enabled && body_mode == ExternalPoolRequestBodyMode::RawPassthrough {
+                        assert_eq!(body, raw);
+                    }
+                }
+                assert!(
+                    manager
+                        .drain_release_intents(Duration::from_secs(5))
+                        .await
+                        .drained
+                );
+                server.abort();
+                postgres.drop_test_schema().await.unwrap();
+            }
+        }
     }
 }

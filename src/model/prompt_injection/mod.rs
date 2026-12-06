@@ -50,9 +50,10 @@ pub enum InjectionId {
     ToolChoiceTurnReminder,
     WebSearchGuidance,
     EmptyTurnNudge,
+    IntegerOutputConstraint,
 }
 impl InjectionId {
-    pub const ALL: [InjectionId; 14] = [
+    pub const ALL: [InjectionId; 15] = [
         Self::TaskQuality,
         Self::LanguageConstraint,
         Self::LanguageTurnReminder,
@@ -67,6 +68,7 @@ impl InjectionId {
         Self::ToolChoiceTurnReminder,
         Self::WebSearchGuidance,
         Self::EmptyTurnNudge,
+        Self::IntegerOutputConstraint,
     ];
 
     fn index(self) -> usize {
@@ -89,6 +91,7 @@ impl InjectionId {
             Self::ToolChoiceTurnReminder => "toolChoiceTurnReminder",
             Self::WebSearchGuidance => "webSearchGuidance",
             Self::EmptyTurnNudge => "emptyTurnNudge",
+            Self::IntegerOutputConstraint => "integerOutputConstraint",
         }
     }
 
@@ -102,6 +105,7 @@ impl InjectionId {
                 | Self::Custom
                 | Self::IdentityPrompt
                 | Self::IdentityTurnReminder
+                | Self::IntegerOutputConstraint
         )
     }
 
@@ -109,7 +113,11 @@ impl InjectionId {
     pub fn supports_external_pool(self) -> bool {
         matches!(
             self,
-            Self::TaskQuality | Self::LanguageConstraint | Self::Custom | Self::IdentityPrompt
+            Self::TaskQuality
+                | Self::LanguageConstraint
+                | Self::Custom
+                | Self::IdentityPrompt
+                | Self::IntegerOutputConstraint
         )
     }
 
@@ -147,7 +155,8 @@ impl InjectionId {
             Self::ThinkingControls
             | Self::ThinkingOutputPolicy
             | Self::ToolChoicePrefix
-            | Self::ToolChoiceTurnReminder => &[],
+            | Self::ToolChoiceTurnReminder
+            | Self::IntegerOutputConstraint => &[],
         }
     }
 }
@@ -264,7 +273,7 @@ impl ItemOverride {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PromptInjectionConfig {
-    /// count_tokens 是否计入写进 system 的注入项（任务质量、语言约束、自定义、身份声明）。
+    /// count_tokens 是否计入写进 system 的注入项（包括显式开启的整数列表补写）。
     #[serde(default = "default_true")]
     pub apply_to_count_tokens: bool,
     #[serde(default = "default_item_settings")]
@@ -1021,5 +1030,129 @@ mod tests {
             format!("  {}  ", catalog::DEFAULT_TASK_QUALITY_PROMPT),
         );
         assert!(config.normalized().texts.is_empty());
+    }
+
+    #[test]
+    fn integer_output_constraint_is_opt_in_and_respects_route_scope_and_strict() {
+        let id = InjectionId::IntegerOutputConstraint;
+        let old: serde_json::Value = serde_json::json!({
+            "applyToCountTokens": false,
+            "defaults": {"taskQuality":{"enabled":false,"externalPool":true},"identityPrompt":{"enabled":true,"externalPool":false}},
+            "texts": {"custom":"Existing custom instructions."},
+            "pathOverrides": {"/team":{"identityPrompt":{"enabled":false}}}
+        });
+        let config: PromptInjectionConfig = serde_json::from_value(old.clone()).unwrap();
+        let mut config = config.normalized();
+        assert_eq!(
+            config.defaults[&id],
+            ItemSetting {
+                enabled: false,
+                external_pool: Some(false)
+            }
+        );
+        let normalized = serde_json::to_value(&config).unwrap();
+        assert_eq!(normalized["texts"], old["texts"]);
+        assert_eq!(normalized["pathOverrides"], old["pathOverrides"]);
+        for key in ["taskQuality", "identityPrompt"] {
+            assert_eq!(normalized["defaults"][key], old["defaults"][key]);
+        }
+        assert!(!config.apply_to_count_tokens);
+        config.path_overrides.insert(
+            "/team".into(),
+            BTreeMap::from([(
+                id,
+                ItemOverride {
+                    enabled: Some(true),
+                    external_pool: Some(true),
+                },
+            )]),
+        );
+        config.path_overrides.insert(
+            "/team/local".into(),
+            BTreeMap::from([(
+                id,
+                ItemOverride {
+                    enabled: None,
+                    external_pool: Some(false),
+                },
+            )]),
+        );
+        config.path_overrides.insert(
+            "/team/off".into(),
+            BTreeMap::from([(
+                id,
+                ItemOverride {
+                    enabled: Some(false),
+                    external_pool: None,
+                },
+            )]),
+        );
+        for (path, upstream, profile, expected) in [
+            (
+                "/v1/messages",
+                UpstreamKind::Local,
+                CompatProfile::ClaudeCode,
+                false,
+            ),
+            (
+                "/team/v1/messages",
+                UpstreamKind::Local,
+                CompatProfile::ClaudeCode,
+                true,
+            ),
+            (
+                "/team/v1/messages",
+                UpstreamKind::ExternalPool,
+                CompatProfile::ClaudeCode,
+                true,
+            ),
+            (
+                "/team/local/v1/messages",
+                UpstreamKind::Local,
+                CompatProfile::ClaudeCode,
+                true,
+            ),
+            (
+                "/team/local/v1/messages",
+                UpstreamKind::ExternalPool,
+                CompatProfile::ClaudeCode,
+                false,
+            ),
+            (
+                "/team/off/v1/messages",
+                UpstreamKind::Local,
+                CompatProfile::ClaudeCode,
+                false,
+            ),
+            (
+                "/teamx/v1/messages",
+                UpstreamKind::Local,
+                CompatProfile::ClaudeCode,
+                false,
+            ),
+            (
+                "/team/v1/messages",
+                UpstreamKind::Local,
+                CompatProfile::AnthropicStrict,
+                false,
+            ),
+            (
+                "/team/v1/messages",
+                UpstreamKind::ExternalPool,
+                CompatProfile::AnthropicStrict,
+                false,
+            ),
+        ] {
+            let resolved = ResolvedInjections::resolve(path, upstream, profile, &config);
+            assert_eq!(
+                resolved.allows(id),
+                expected,
+                "{path}/{upstream:?}/{profile:?}"
+            );
+        }
+        let entry = catalog::entry(id);
+        assert!(!entry.default_enabled);
+        assert!(entry.external_pool && entry.strict_blocks && !entry.editable);
+        assert!(entry.recommendation_note.contains("默认关闭"));
     }
 }

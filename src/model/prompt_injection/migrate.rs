@@ -466,6 +466,7 @@ mod tests {
                 !strict && c.enabled && c.tool_choice.enabled && legacy.tool_choice_steering,
             ),
             InjectionId::WebSearchGuidance | InjectionId::EmptyTurnNudge => local_only(true),
+            InjectionId::IntegerOutputConstraint => local_only(false),
         }
     }
 

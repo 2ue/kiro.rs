@@ -25873,3 +25873,193 @@ fn global_pool_screening_raw_technical_rescue_pre_usage_errors_keep_one_terminal
         }
     });
 }
+
+#[test]
+fn integer_output_constraint_external_snapshot_obeys_scope_profile_and_runtime_freeze() {
+    use crate::model::config::InjectionId;
+    use crate::model::prompt_injection::{ItemOverride, ItemSetting};
+    let state = AppState::new(
+        Arc::new(crate::common::auth::RequestApiKeyStore::new(["test-key"])),
+        true,
+        Arc::new(UsageRecorder::new(10)),
+        Arc::new(PromptCacheTracker::default()),
+        Arc::new(PromptCacheCreationController::default()),
+        PromptCacheSimulationMode::HighCache,
+        0.98,
+        CompatProfile::ClaudeCode,
+        false,
+    );
+    let id = InjectionId::IntegerOutputConstraint;
+    for profile in [CompatProfile::ClaudeCode, CompatProfile::AnthropicStrict] {
+        for enabled in [false, true] {
+            for external in [false, true] {
+                let mut config = Config::default();
+                config.compat_profile = profile;
+                config.prompt_injection.defaults.insert(
+                    id,
+                    ItemSetting {
+                        enabled,
+                        external_pool: Some(external),
+                    },
+                );
+                config.prompt_injection.path_overrides.insert(
+                    "/team/off".into(),
+                    BTreeMap::from([(
+                        id,
+                        ItemOverride {
+                            enabled: Some(false),
+                            external_pool: None,
+                        },
+                    )]),
+                );
+                let mut runtime = RequestRuntimeConfig::from_config(&config);
+                for endpoint in ["/team/v1/messages", "/team/off/v1/messages"] {
+                    let route=raw_external_route_request(&state,&runtime,&runtime.cache_policy_for_path(endpoint),HeaderMap::new(),Bytes::from_static(br#"{"model":"claude-opus-5-5","max_tokens":8192,"messages":[{"role":"user","content":"Choose 300 integers from 1 to 355."}]}"#),endpoint,"req_integer_snapshot".into(),UsageRouteSubtype::ExternalFallbackPreflight,None,None,None,Arc::new(InferenceAttemptBudget::new(4)),None);
+                    let expected = enabled
+                        && external
+                        && profile != CompatProfile::AnthropicStrict
+                        && !endpoint.starts_with("/team/off/");
+                    assert_eq!(
+                        route.integer_output_constraint_enabled, expected,
+                        "{endpoint}/{enabled}/{external}/{profile:?}"
+                    );
+                    let old = runtime.prompt_injection.defaults[&id];
+                    runtime
+                        .prompt_injection
+                        .defaults
+                        .get_mut(&id)
+                        .unwrap()
+                        .enabled = !enabled;
+                    assert_eq!(
+                        route.integer_output_constraint_enabled, expected,
+                        "in-flight snapshot changed with runtime"
+                    );
+                    runtime.prompt_injection.defaults.insert(id, old);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn integer_output_constraint_local_only_is_not_forwarded_after_real_local_error() {
+    use crate::model::config::InjectionId;
+    use crate::model::prompt_injection::ItemSetting;
+    run_handler_fixture_on_large_stack_thread("integer-local-external-scope", || async {
+        for body_mode in [
+            ExternalPoolRequestBodyMode::RawPassthrough,
+            ExternalPoolRequestBodyMode::Normalized,
+        ] {
+            for stream in [false, true] {
+                let external = ExternalMessagesUpstream::start().await;
+                let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                    &external.base_url,
+                    body_mode,
+                )
+                .await
+                .expect("isolated storage required");
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::GlobalFeeTarget502,
+                )
+                .await;
+                let (app, recorder) = handler_eventstream_fault_router_with_external(
+                    &local.base_url,
+                    1,
+                    1,
+                    |config| {
+                        config.external_pools.external_pools_enabled = true;
+                        config.external_pools.external_pool_retry_max_attempts = 0;
+                        config.external_pools.local_pool_preflight_enabled = true;
+                        config.credential_server_error_cooldown_secs = 60;
+                        config.credential_transient_cooldown_secs = 60;
+                        config.kiro_upstream_stream_retry_enabled = false;
+                        config.external_pools.local_retry_handoff_enabled = true;
+                        config.external_pools.local_retry_handoff_after_failures = 1;
+                        config.prompt_injection.defaults.insert(
+                            InjectionId::IntegerOutputConstraint,
+                            ItemSetting {
+                                enabled: true,
+                                external_pool: Some(false),
+                            },
+                        );
+                    },
+                    Some(external_manager.clone()),
+                );
+                let value = json!({"model":"claude-opus-5-5","max_tokens":8192,"stream":stream,"system":"Client system must survive this handoff.","thinking":{"type":"disabled"},"messages":[{"role":"user","content":"Choose 300 integers from 1 to 355, inclusive."}]});
+                let request = Request::builder()
+                    .method("POST")
+                    .uri("/cc/v1/messages")
+                    .header("content-type", "application/json")
+                    .header("x-api-key", "b07-handler-key")
+                    .body(Body::from(serde_json::to_vec(&value).unwrap()))
+                    .unwrap();
+                let response = tokio::time::timeout(Duration::from_secs(10), app.oneshot(request))
+                    .await
+                    .expect("local-to-external fixture deadline")
+                    .unwrap();
+                let status = response.status();
+                let id = response
+                    .headers()
+                    .get("request-id")
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_string();
+                let body = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    axum::body::to_bytes(response.into_body(), 1024 * 1024),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                let text = String::from_utf8(body.to_vec()).unwrap();
+                if status != StatusCode::OK {
+                    let record = usage_record_for_request(&recorder, &id);
+                    eprintln!(
+                        "scope fixture {body_mode:?}/{stream}: local_hits={} external_hits={} metadata={:?}",
+                        local.hits(),
+                        external.state.hits(),
+                        record.error_metadata
+                    );
+                }
+                assert_eq!(status, StatusCode::OK, "{body_mode:?}/{stream}: {text}");
+                assert!(text.contains("fake-normalized-external-ok"), "{text}");
+                assert_eq!(local.hits(), 1, "a real local attempt is required");
+                for sent in local.bodies_snapshot() {
+                    let text = serde_json::to_string(&sent).unwrap();
+                    assert_eq!(text.matches("<integer_output_constraint").count(), 1);
+                    assert!(text.contains("Choose 300 integers from 1 to 355, inclusive."));
+                }
+                assert_eq!(external.state.hits(), 1);
+                for sent in external.state.bodies() {
+                    assert!(
+                        !sent.contains("<integer_output_constraint"),
+                        "local-only block leaked to {body_mode:?}: {sent}"
+                    );
+                    let external_value: Value = serde_json::from_str(&sent).unwrap();
+                    assert_eq!(external_value["messages"], value["messages"]);
+                    assert!(
+                        external_value["system"]
+                            .to_string()
+                            .contains("Client system must survive this handoff.")
+                    );
+                }
+                let record = usage_record_for_request(&recorder, &id);
+                assert_eq!(record.status, UsageRecordStatus::Success);
+                assert_eq!(record.route_kind, Some(UsageRouteKind::ExternalPool));
+                assert_eq!(
+                    record.route_subtype,
+                    Some(UsageRouteSubtype::ExternalFallbackAfterLocalAttempts)
+                );
+                assert!(
+                    external_manager
+                        .drain_release_intents(Duration::from_secs(5))
+                        .await
+                        .drained
+                );
+                drop(external_manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        }
+    });
+}

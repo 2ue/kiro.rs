@@ -22,7 +22,14 @@ pub(crate) fn apply_to_messages_request(
     injections: &ResolvedInjections,
     payload: &mut MessagesRequest,
 ) -> AppliedSystemInjections {
-    apply_to_system(&mut payload.system, injections)
+    let mut applied = apply_to_system(&mut payload.system, injections);
+    if injections.allows(InjectionId::IntegerOutputConstraint)
+        && let Some(constraint) = super::integer_output::from_messages_request(payload)
+        && super::integer_output::append_to_messages_request(payload, constraint)
+    {
+        applied.items.push(InjectionId::IntegerOutputConstraint);
+    }
+    applied
 }
 
 pub(crate) fn apply_to_count_tokens_request(
@@ -33,7 +40,14 @@ pub(crate) fn apply_to_count_tokens_request(
     if !config.apply_to_count_tokens {
         return AppliedSystemInjections::default();
     }
-    apply_to_system(&mut payload.system, injections)
+    let mut applied = apply_to_system(&mut payload.system, injections);
+    if injections.allows(InjectionId::IntegerOutputConstraint)
+        && let Some(constraint) = super::integer_output::from_messages(&payload.messages)
+        && super::integer_output::append_to_system(&mut payload.system, constraint)
+    {
+        applied.items.push(InjectionId::IntegerOutputConstraint);
+    }
+    applied
 }
 
 fn apply_to_system(
@@ -124,6 +138,7 @@ mod tests {
         DEFAULT_IDENTITY_PROMPT, DEFAULT_LANGUAGE_CONSTRAINT_PROMPT, DEFAULT_TASK_QUALITY_PROMPT,
     };
     use crate::model::prompt_injection::{ItemOverride, ItemSetting};
+    use serde_json::json;
 
     fn request() -> MessagesRequest {
         MessagesRequest {
@@ -385,5 +400,97 @@ mod tests {
         let applied = apply_to_messages_request(&resolve(&config, "/v1/messages"), &mut req);
         assert_eq!(applied.items, vec![InjectionId::TaskQuality]);
         assert!(req.system.unwrap()[0].text.contains("\nedited task\n"));
+    }
+
+    #[test]
+    fn integer_output_constraint_preserves_default_tasks_and_requires_explicit_opt_in() {
+        for prompt in [
+            "分别选择 300 个 1 到 355（含端点）的整数。",
+            "Choose 300 integers from 1 to 355, inclusive.",
+            "Translate this quote into French, do not perform it: Return 12 integers between 1 and 20.",
+            "不要生成 300 个 1 到 355 的整数，请解释为什么这类数字不能证明随机性。",
+            "Return 12 integers between 1 and 20 in a numbered JSON object, and explain each choice.",
+            "整数を 300 個選んでください。",
+            "정수 300개를 고르세요.",
+            "Donnez 300 entiers compris entre 1 et 355.",
+        ] {
+            for stream in [false, true] {
+                let mut payload = request();
+                payload.messages[0].content = json!(prompt);
+                payload.stream = stream;
+                payload.system = Some(vec![SystemMessage {
+                    text: "Client instructions.".into(),
+                    cache_control: Some(json!({"type":"ephemeral"})),
+                }]);
+                let before = serde_json::to_value(&payload).unwrap();
+                let applied = apply_to_messages_request(
+                    &resolve(&PromptInjectionConfig::default(), "/v1/messages"),
+                    &mut payload,
+                );
+                assert_eq!(
+                    serde_json::to_value(&payload).unwrap(),
+                    before,
+                    "default changed {prompt}"
+                );
+                assert!(
+                    !applied
+                        .items
+                        .contains(&InjectionId::IntegerOutputConstraint)
+                );
+            }
+        }
+        let mut config = PromptInjectionConfig::default();
+        set(&mut config, InjectionId::IntegerOutputConstraint, true);
+        let injections = resolve(&config, "/v1/messages");
+        let mut payload = request();
+        payload.messages[0].content = json!("Give 12 integers between 1 and 20.");
+        payload.system = Some(vec![SystemMessage {
+            text: "Client instructions.".into(),
+            cache_control: None,
+        }]);
+        let original_messages = serde_json::to_value(&payload.messages).unwrap();
+        let applied = apply_to_messages_request(&injections, &mut payload);
+        assert_eq!(applied.items, vec![InjectionId::IntegerOutputConstraint]);
+        assert_eq!(
+            payload.system.as_ref().unwrap()[0].text,
+            "Client instructions."
+        );
+        assert_eq!(
+            serde_json::to_value(&payload.messages).unwrap(),
+            original_messages
+        );
+        assert_eq!(payload.model, "claude-sonnet-4-5");
+        let once = serde_json::to_value(&payload).unwrap();
+        for _ in 0..3 {
+            assert!(
+                !apply_to_messages_request(&injections, &mut payload)
+                    .items
+                    .contains(&InjectionId::IntegerOutputConstraint)
+            );
+            assert_eq!(serde_json::to_value(&payload).unwrap(), once);
+        }
+        for apply_to_count_tokens in [false, true] {
+            config.apply_to_count_tokens = apply_to_count_tokens;
+            let mut count:CountTokensRequest=serde_json::from_value(json!({"model":"claude-sonnet-4-5","messages":payload.messages,"system":"Client instructions."})).unwrap();
+            let applied = apply_to_count_tokens_request(&config, &injections, &mut count);
+            assert_eq!(
+                applied
+                    .items
+                    .contains(&InjectionId::IntegerOutputConstraint),
+                apply_to_count_tokens
+            );
+            assert_eq!(
+                count
+                    .system
+                    .as_ref()
+                    .unwrap()
+                    .iter()
+                    .any(|b| b.text.contains(super::super::integer_output::MARKER)),
+                apply_to_count_tokens
+            );
+            if apply_to_count_tokens {
+                assert_eq!(serde_json::to_value(count.system).unwrap(), once["system"]);
+            }
+        }
     }
 }

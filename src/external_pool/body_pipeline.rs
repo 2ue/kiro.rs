@@ -166,10 +166,12 @@ fn build_normalized_request_base(
     }
     let mut value = normalized_request_value(route, &prepared_payload.payload)
         .map_err(|error| PayloadGuardError::Serialize(error.to_string()))?;
-    if let Some(constraint) =
-        crate::anthropic::integer_output::from_request_body(&route.effective_raw_body)
+    if route.integer_output_constraint_enabled
+        && let Some(constraint) =
+            crate::anthropic::integer_output::from_request_body(&route.effective_raw_body)
     {
-        crate::anthropic::integer_output::append_constraint(&mut value, constraint);
+        let inserted = crate::anthropic::integer_output::append_constraint(&mut value, constraint);
+        tracing::info!(request_id = %route.request_id, prompt_injection = "integerOutputConstraint", inserted, "external integer output constraint active");
     }
     if normalize_thinking {
         super::normalize_external_pool_thinking_value(&mut value);
@@ -534,8 +536,16 @@ fn prepare_raw_request(
     pool: &ExternalPool,
     model_stage: RawModelStagePlan,
 ) -> Result<PreparedExternalRequest, ExternalPoolError> {
-    let rewrite_integer_constraint =
-        |body: Bytes| crate::anthropic::integer_output::rewrite_body(&body);
+    let rewrite_integer_constraint = |body: Bytes| {
+        if !route.integer_output_constraint_enabled {
+            return body;
+        }
+        let rewritten = crate::anthropic::integer_output::rewrite_body(&body);
+        if rewritten != body {
+            tracing::info!(request_id = %route.request_id, prompt_injection = "integerOutputConstraint", "external prompt injection applied");
+        }
+        rewritten
+    };
     match model_stage {
         RawModelStagePlan::None => Ok(PreparedExternalRequest {
             body: rewrite_integer_constraint(route.effective_raw_body.clone()),

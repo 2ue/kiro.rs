@@ -2100,6 +2100,7 @@ export type InjectionId =
   | 'toolChoiceTurnReminder'
   | 'webSearchGuidance'
   | 'emptyTurnNudge'
+  | 'integerOutputConstraint'
 
 export type InjectionTextKey =
   | 'taskQuality'

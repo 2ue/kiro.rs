@@ -1146,6 +1146,8 @@ impl ExternalRouteRequestPreparationCache {
 #[derive(Clone)]
 pub struct ExternalRouteRequest {
     pub force_hide_thinking: bool,
+    /// Frozen, route-resolved opt-in. Raw/normalized retries share the same decision.
+    pub(crate) integer_output_constraint_enabled: bool,
     /// Immutable bytes after entry defaults, before compatibility/body transformations.
     pub effective_raw_body: Bytes,
     /// Probe bound to `effective_raw_body`; shared across every failover candidate.
