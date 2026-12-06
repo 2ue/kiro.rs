@@ -76,6 +76,10 @@ pub struct ScreeningRule {
     /// Optional extra AND condition: at least one active user turn must match.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub required_user_patterns: Vec<String>,
+    /// Require the same user prerequisite to match the entire original user
+    /// text as well as the existing active-context view. Off preserves legacy matching.
+    #[serde(skip_serializing_if = "is_false")]
+    pub required_user_raw_full_match: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required_sequence: Option<ScreeningSequence>,
     pub exclusions: Vec<String>,
@@ -105,6 +109,7 @@ impl Default for ScreeningRule {
             keyword_groups: vec![],
             patterns: vec![],
             required_user_patterns: vec![],
+            required_user_raw_full_match: false,
             required_sequence: None,
             exclusions: vec![],
             routes: vec![],
@@ -441,6 +446,12 @@ impl RequestScreeningConfig {
             {
                 return Err(format!("规则 {} 条目过多", r.id));
             }
+            if r.required_user_raw_full_match && r.required_user_patterns.is_empty() {
+                return Err(format!(
+                    "规则 {} 原始用户全文条件必须配置用户前置正则",
+                    r.id
+                ));
+            }
             for group in &r.keyword_groups {
                 if group.is_empty() || group.len() > 1024 {
                     return Err(format!("规则 {} 关键词组必须包含1~1024个词", r.id));
@@ -506,6 +517,18 @@ impl RequestScreeningConfig {
                     .build()
                     .map_err(|_| format!("规则 {} 正则无效或超出复杂度上限", r.id))?;
             }
+            if r.required_user_raw_full_match {
+                for pattern in &r.required_user_patterns {
+                    regex::RegexBuilder::new(&format!(r"\A(?:{pattern})\z"))
+                        .case_insensitive(true)
+                        .size_limit(512 * 1024)
+                        .dfa_size_limit(512 * 1024)
+                        .build()
+                        .map_err(|_| {
+                            format!("规则 {} 原始用户全文正则无效或超出复杂度上限", r.id)
+                        })?;
+                }
+            }
         }
         if bytes > 128 * 1024 {
             return Err("请求筛查规则文本总量超过128KiB".into());
@@ -517,6 +540,26 @@ impl RequestScreeningConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn request_screening_raw_user_full_match_validation_and_legacy_serialization() {
+        let legacy = serde_json::to_value(ScreeningRule::default()).unwrap();
+        assert!(legacy.get("requiredUserRawFullMatch").is_none());
+        let decoded: ScreeningRule = serde_json::from_value(legacy.clone()).unwrap();
+        assert!(!decoded.required_user_raw_full_match);
+        assert_eq!(serde_json::to_value(decoded).unwrap(), legacy);
+        let mut config = RequestScreeningConfig::default();
+        config.rules[0].required_user_raw_full_match = true;
+        assert!(config.validate().unwrap_err().contains("用户前置正则"));
+        config.rules[0].required_user_patterns = vec![r"active request[\r\n]*".into()];
+        config.validate().unwrap();
+        let encoded = serde_json::to_value(&config.rules[0]).unwrap();
+        assert_eq!(encoded["requiredUserRawFullMatch"], true);
+        assert!(
+            serde_json::from_value::<ScreeningRule>(encoded)
+                .unwrap()
+                .required_user_raw_full_match
+        );
+    }
     #[test]
     fn request_screening_defaults_validation_and_round_trip() {
         let config = RequestScreeningConfig::default();
