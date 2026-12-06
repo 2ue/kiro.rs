@@ -722,6 +722,7 @@ enum McpEndpointSendOutcome {
         physical_attempt: usize,
     },
     BudgetRejected(InferenceAttemptRejection),
+    SchedulerRevoked(crate::kiro::token_manager::LocalSchedulerError),
 }
 
 impl std::fmt::Debug for McpCallResponse {
@@ -984,21 +985,23 @@ impl KiroApiCompletion {
     /// 上游空回（只有 usage/metadata、零帧或空响应体）。默认只释放占用、不冷却、不记会话软失败，
     /// 由调用方在本请求内排除该账号；全局开关 `credentialEmptyTurnCooldownEnabled` 打开时
     /// 按流式错误冷却。
-    pub fn report_refusal(
+    pub(crate) fn report_refusal_with_content_policy(
         &self,
         request_id: &str,
         raw: serde_json::Value,
         model_access_restricted: bool,
+        content_policy: Option<crate::model::request_screening::SessionProtectionConfig>,
     ) {
         if self.reported.swap(true, Ordering::AcqRel) {
             return;
         }
         self.in_flight_lease.lock().take();
-        self.token_manager.report_refusal(
+        self.token_manager.report_refusal_with_content_policy(
             self.credential_id,
             request_id,
             raw,
             model_access_restricted,
+            content_policy,
         );
     }
 
@@ -1207,21 +1210,23 @@ impl KiroStreamCompletion {
     /// 上游空回（只有 usage/metadata、零帧或空响应体）。默认只释放占用、不冷却、不记会话软失败，
     /// 由调用方在本请求内排除该账号；全局开关 `credentialEmptyTurnCooldownEnabled` 打开时
     /// 按流式错误冷却。
-    pub fn report_refusal(
+    pub(crate) fn report_refusal_with_content_policy(
         &self,
         request_id: &str,
         raw: serde_json::Value,
         model_access_restricted: bool,
+        content_policy: Option<crate::model::request_screening::SessionProtectionConfig>,
     ) {
         if self.reported.swap(true, Ordering::AcqRel) {
             return;
         }
         self.in_flight_lease.lock().take();
-        self.token_manager.report_refusal(
+        self.token_manager.report_refusal_with_content_policy(
             self.credential_id,
             request_id,
             raw,
             model_access_restricted,
+            content_policy,
         );
     }
 
@@ -7036,6 +7041,124 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn global_pool_screening_signature_revocation_reselects_with_identity_and_prior_send() {
+        for is_stream in [false, true] {
+            let server = FakeBadRequestServer::start().await;
+            let (provider, manager) = fake_thinking_signature_provider(&server.base_url, 2);
+            let body = thinking_signature_request_body("thinking_signature_root_success", 901);
+            let retry = strip_reasoning_content_for_provider_test(&body);
+            let mutate = manager.clone();
+            let budget = Arc::new(InferenceAttemptBudget::new(4));
+            let (id, attempts) = call_thinking_signature_retry(
+                &provider,
+                &body,
+                is_stream,
+                budget.clone(),
+                false,
+                Some(2),
+                move || {
+                    mutate.set_disabled(1, true).unwrap();
+                    Ok(retry)
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(id, 2);
+            assert_eq!(budget.snapshot().consumed, 2);
+            assert_eq!(
+                server
+                    .state
+                    .scenario_hits("thinking_signature_root_success"),
+                2
+            );
+            assert_eq!(attempts.len(), 3, "{attempts:?}");
+            assert_eq!(attempts[0].status, Some(400));
+            assert_eq!(attempts[0].credential_id, 1);
+            assert_eq!(attempts[1].action, "skip");
+            assert_eq!(
+                attempts[1].error_type.as_deref(),
+                Some("selected_dispatch_revoked")
+            );
+            assert_eq!(attempts[2].credential_id, 2);
+            let captures = server
+                .state
+                .signature_requests("thinking_signature_root_success");
+            assert_ne!(
+                captures[0].body["conversationState"]["conversationId"],
+                captures[1].body["conversationState"]["conversationId"]
+            );
+            assert!(
+                captures[1]
+                    .body
+                    .pointer(
+                        "/conversationState/history/0/assistantResponseMessage/reasoningContent"
+                    )
+                    .is_none()
+            );
+            assert!(
+                manager
+                    .snapshot()
+                    .entries
+                    .iter()
+                    .all(|e| e.in_flight_requests == 0 && e.failure_count == 0)
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn global_pool_screening_mcp_revocation_reselects_without_send_or_health_penalty() {
+        for count in [1, 2] {
+            let server = FakeBadRequestServer::start().await;
+            let (provider, manager) = fake_thinking_signature_provider(&server.base_url, count);
+            let barrier = manager.install_test_selected_dispatch_barrier();
+            let budget = Arc::new(InferenceAttemptBudget::new(4));
+            let shared = budget.clone();
+            let send = tokio::spawn(async move {
+                provider.call_mcp(&serde_json::json!({"testScenario":"mcp_success_header","jsonrpc":"2.0","id":"x"}).to_string(), shared).await
+            });
+            tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                barrier.entered.notified(),
+            )
+            .await
+            .unwrap();
+            manager.set_disabled(1, true).unwrap();
+            barrier.resume.notify_one();
+            let result = send.await.unwrap();
+            if count == 2 {
+                let response = result.unwrap();
+                let (_, completion) = response.into_parts();
+                completion.report_success();
+                let attribution = completion.attribution();
+                assert_eq!(attribution.credential_id, Some(2));
+                assert_eq!(attribution.attempts.len(), 2);
+                assert_eq!(attribution.attempts[0].action, "skip");
+            } else {
+                let error = result.unwrap_err();
+                assert!(
+                    crate::kiro::token_manager::local_scheduler_error_kind(&error).is_some(),
+                    "{error:?}"
+                );
+                let attribution = KiroProvider::mcp_attribution_from_error(&error);
+                assert_eq!(attribution.attempts.len(), 1);
+                assert_eq!(attribution.attempts[0].action, "skip");
+            }
+            assert_eq!(
+                server.state.mcp_hits.load(Ordering::Relaxed),
+                usize::from(count == 2)
+            );
+            assert_eq!(budget.snapshot().consumed, u32::from(count == 2));
+            assert!(
+                manager
+                    .snapshot()
+                    .entries
+                    .iter()
+                    .all(|e| e.in_flight_requests == 0 && e.failure_count == 0)
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn thinking_signature_retry_success_is_lazy_same_credential_and_bounded_five_rounds() {
         let server = FakeBadRequestServer::start().await;
         for scenario in [
@@ -11711,7 +11834,10 @@ impl KiroProvider {
     ) -> Option<anyhow::Error> {
         let budget = budget?;
         let threshold = budget.local_retry_handoff_after_failures();
-        if threshold == 0 || budget.available_attempts(0) == 0 {
+        if threshold == 0
+            || !budget.permits_pool(crate::anthropic::pool_screening::PoolSide::External)
+            || budget.available_attempts(0) == 0
+        {
             return None;
         }
         let failures = attempts
@@ -14640,9 +14766,19 @@ impl KiroProvider {
             .await
         {
             Ok(response) => Ok(response),
-            Err(error) if error.downcast_ref::<McpCallError>().is_some() => Err(error),
+            Err(error)
+                if error.downcast_ref::<McpCallError>().is_some()
+                    || crate::anthropic::pool_screening::PoolScreeningControl::from_error(
+                        &error,
+                    )
+                    .is_some() =>
+            {
+                Err(error)
+            }
             Err(error) => {
-                let kind = if Self::call_failure_kind_from_error(&error).is_some() {
+                let kind = if local_scheduler_error_kind(&error).is_some() {
+                    McpCallFailureKind::Scheduler
+                } else if Self::call_failure_kind_from_error(&error).is_some() {
                     McpCallFailureKind::AttemptLimit
                 } else {
                     McpCallFailureKind::Upstream
@@ -14763,6 +14899,12 @@ impl KiroProvider {
                 .header("content-type", endpoint.mcp_content_type())
                 .header("Connection", "close");
             let request = endpoint.decorate_mcp(base, &rctx);
+            if let Err(error) =
+                self.token_manager
+                    .validate_selected_dispatch(ctx.id, None, budget.dispatch_route())
+            {
+                return McpEndpointSendOutcome::SchedulerRevoked(error);
+            }
             let physical_attempt = match budget.reserve(InferenceAttemptKind::Mcp, 0) {
                 Ok(sequence) => sequence.saturating_sub(1) as usize,
                 Err(rejection) => return McpEndpointSendOutcome::BudgetRejected(rejection),
@@ -14788,6 +14930,9 @@ impl KiroProvider {
                     };
                 }
             };
+            if let Some(policy) = budget.pool_screening() {
+                policy.mark_replay_unsafe();
+            }
             let upstream_header_started_at = Instant::now();
             let response = execute_with_response_header_timeout(
                 client,
@@ -14932,7 +15077,11 @@ impl KiroProvider {
         attribution_sink: Arc<McpCallAttributionSink>,
         request_id: Option<&str>,
     ) -> anyhow::Result<McpCallResponse> {
-        let mut request_config = self.token_manager.runtime_config();
+        inference_attempt_budget.begin_retry_dispatch();
+        let mut request_config = inference_attempt_budget
+            .provider_config()
+            .map(|config| (*config).clone())
+            .unwrap_or_else(|| self.token_manager.runtime_config());
         request_config.snapshot_kiro_version_for_request();
         let request_kiro_version = request_config.effective_kiro_version();
         let total_credentials = self.token_manager.total_count();
@@ -14959,7 +15108,13 @@ impl KiroProvider {
             self.route_excluded_credential_ids(Some(inference_attempt_budget));
         let auxiliary_attempt_budget = inference_attempt_budget.auxiliary_budget();
 
-        for attempt in 0..max_retries {
+        let mut next_attempt = 0usize;
+        let mut revoked_selections = 0usize;
+        let mut last_scheduler_revocation = None;
+        while next_attempt < max_retries {
+            inference_attempt_budget.begin_retry_dispatch();
+            let attempt = next_attempt;
+            next_attempt += 1;
             // MCP 调用（WebSearch 等工具）不涉及模型选择，无需按模型过滤凭据
             let acquire_started_at = Instant::now();
             let acquire_result = self
@@ -15008,6 +15163,13 @@ impl KiroProvider {
                     break;
                 }
             };
+            inference_attempt_budget
+                .gate_pool(crate::anthropic::pool_screening::PoolSide::Local)
+                .await?;
+            #[cfg(test)]
+            self.token_manager
+                .wait_test_selected_dispatch_barrier()
+                .await;
             ctx.mark_in_flight_kind(InFlightKind::Mcp);
             let credential_label = self.credential_log_label(ctx.id);
             let credential_context = format!("账号 {}", credential_label);
@@ -15127,6 +15289,36 @@ impl KiroProvider {
                 .await;
             let (response, status, preloaded_body, endpoint, endpoint_region, physical_attempt) =
                 match outcome {
+                    McpEndpointSendOutcome::SchedulerRevoked(error) => {
+                        Self::push_mcp_attempt(
+                            attribution_sink.as_ref(),
+                            &mut attempts,
+                            attempt,
+                            ctx.id,
+                            &credential_label,
+                            None,
+                            "skip",
+                            Some("selected_dispatch_revoked"),
+                            Some(error.to_string()),
+                            attempt_started_at,
+                            None,
+                        );
+                        excluded_ids.insert(ctx.id);
+                        self.finish_attempt(&mut ctx);
+                        last_error = Some(Self::mcp_failure_error(
+                            McpCallFailureKind::Scheduler,
+                            error.to_string(),
+                        ));
+                        last_scheduler_revocation = Some(error);
+                        // A revoked selection sends no request and changes no account health.
+                        // Bound reselections by the original candidate count as well as exclusions.
+                        revoked_selections += 1;
+                        if revoked_selections >= total_credentials {
+                            break;
+                        }
+                        next_attempt = next_attempt.saturating_sub(1);
+                        continue;
+                    }
                     McpEndpointSendOutcome::BudgetRejected(rejection) => {
                         tracing::warn!(
                             credential_id = ctx.id,
@@ -15901,13 +16093,17 @@ impl KiroProvider {
                 McpCallFailureKind::AttemptLimit,
                 format!("MCP 请求失败：已达到最大重试次数（{}次）", max_retries),
             ));
-        Err(Self::mcp_failure_error_with_attribution(
+        let error = Self::mcp_failure_error_with_attribution(
             kind,
             message,
             last_credential_id,
             last_credential_label,
             attempts,
-        ))
+        );
+        Err(match last_scheduler_revocation {
+            Some(scheduler) => error.context(scheduler),
+            None => error,
+        })
     }
 
     /// 内部方法：带重试逻辑的 API 调用
@@ -15929,10 +16125,15 @@ impl KiroProvider {
         max_sends: Option<usize>,
         thinking_signature_retry_body_builder: Option<ThinkingSignatureRetryBodyBuilder<'_>>,
     ) -> anyhow::Result<ApiCallResponse> {
+        if let Some(budget) = inference_attempt_budget {
+            budget.begin_retry_dispatch();
+        }
         let total_credentials = self.token_manager.total_count();
         // 请求开始时拍一次配置快照：热重载不得在同一请求中途改变轮换语义，
         // 否则轮换计划会前后不一致。
-        let initial_config = self.token_manager.runtime_config_snapshot();
+        let initial_config = inference_attempt_budget
+            .and_then(|budget| budget.provider_config())
+            .unwrap_or_else(|| self.token_manager.runtime_config_snapshot());
         let request_kiro_version = initial_config.effective_kiro_version();
         let berserk_plan = BerserkPlan::from_config(&initial_config);
         let mut rotation_cursor = RotationCursor::new(&berserk_plan);
@@ -16014,7 +16215,8 @@ impl KiroProvider {
         // 签名原地重试占用发送），因此用 while 每轮重新判断上限。
         let mut next_attempt: usize = 0;
         let mut total_send_attempts: usize = 0;
-        while next_attempt < max_retries {
+        let mut revoked_selections = 0usize;
+        'credential_attempt: while next_attempt < max_retries {
             if let Some(error) =
                 Self::retry_handoff_error(inference_attempt_budget, &attempts).await
             {
@@ -16032,6 +16234,9 @@ impl KiroProvider {
                 break;
             }
             // 获取调用上下文（绑定 index、credentials、token）
+            if let Some(budget) = inference_attempt_budget {
+                budget.begin_retry_dispatch();
+            }
             let acquire_started_at = Instant::now();
             // A stream retried before its first downstream event re-enters this loop with the
             // same budget, so earlier local sends of the request count too.
@@ -16089,6 +16294,15 @@ impl KiroProvider {
                     break;
                 }
             };
+            if let Some(budget) = inference_attempt_budget {
+                budget
+                    .gate_pool(crate::anthropic::pool_screening::PoolSide::Local)
+                    .await?;
+            }
+            #[cfg(test)]
+            self.token_manager
+                .wait_test_selected_dispatch_barrier()
+                .await;
             self.ensure_tier_model_list(&ctx);
             ctx.mark_in_flight_kind(if is_stream {
                 InFlightKind::Stream
@@ -16327,6 +16541,36 @@ impl KiroProvider {
                     &request,
                 );
 
+                if let Err(error) = self.token_manager.validate_selected_dispatch(
+                    ctx.id,
+                    model.as_deref(),
+                    inference_attempt_budget.and_then(|budget| budget.dispatch_route()),
+                ) {
+                    Self::push_attempt(
+                        &mut attempts,
+                        attempt,
+                        ctx.id,
+                        &credential_label,
+                        None,
+                        "skip",
+                        Some("selected_dispatch_revoked"),
+                        Some(error.to_string()),
+                        attempt_started_at,
+                        model.as_deref(),
+                    );
+                    last_scheduler_error_kind = Some(error.kind());
+                    last_error = Some(error.into());
+                    excluded_ids.insert(ctx.id);
+                    self.finish_attempt(&mut ctx);
+                    revoked_selections += 1;
+                    if revoked_selections >= total_credentials {
+                        break 'credential_attempt;
+                    }
+                    // The fence consumes no physical send. Reuse the selection slot while
+                    // preserving all earlier sends and the original shared budget/deadline.
+                    next_attempt = next_attempt.saturating_sub(1);
+                    continue 'credential_attempt;
+                }
                 if let Some(budget) = inference_attempt_budget {
                     if let Err(rejection) = budget.reserve(
                         InferenceAttemptKind::LocalCredential,
@@ -17368,6 +17612,38 @@ impl KiroProvider {
                     }
                 };
 
+                if let Err(error) = self.token_manager.validate_selected_dispatch(
+                    ctx.id,
+                    model.as_deref(),
+                    inference_attempt_budget.and_then(|budget| budget.dispatch_route()),
+                ) {
+                    Self::push_attempt(
+                        &mut attempts,
+                        attempt,
+                        ctx.id,
+                        &credential_label,
+                        None,
+                        "skip",
+                        Some("selected_dispatch_revoked"),
+                        Some(error.to_string()),
+                        attempt_started_at,
+                        model.as_deref(),
+                    );
+                    last_scheduler_error_kind = Some(error.kind());
+                    last_error = Some(error.into());
+                    excluded_ids.insert(ctx.id);
+                    self.finish_attempt(&mut ctx);
+                    revoked_selections += 1;
+                    if revoked_selections >= total_credentials {
+                        break 'credential_attempt;
+                    }
+                    // The fence consumes no physical send. Reuse the selection slot while
+                    // preserving all earlier sends and the original shared budget/deadline.
+                    refreshed_request_body =
+                        Some(refresh_kiro_request_identity(&retry_body).unwrap_or(retry_body));
+                    next_attempt = next_attempt.saturating_sub(1);
+                    continue 'credential_attempt;
+                }
                 if let Some(budget) = inference_attempt_budget {
                     if let Err(rejection) = budget.reserve(InferenceAttemptKind::LocalCredential, 0)
                     {

@@ -799,6 +799,18 @@ pub struct SetCredentialRegionsRequest {
     pub api_region: Option<Option<String>>,
 }
 
+fn deserialize_request_screening_update<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<crate::model::request_screening::RequestScreeningUpdate>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    if value.is_null() {
+        return Err(serde::de::Error::custom("requestScreening不能为null"));
+    }
+    Ok(Some(
+        crate::model::request_screening::RequestScreeningUpdate(value),
+    ))
+}
+
 fn deserialize_optional_f64_update<'de, D>(deserializer: D) -> Result<Option<Option<f64>>, D::Error>
 where
     D: Deserializer<'de>,
@@ -2384,8 +2396,8 @@ pub struct UpdateRuntimeConfigRequest {
     pub force_hide_thinking: Option<bool>,
     #[serde(default)]
     pub reasoning_extraction_guard: Option<crate::model::config::ReasoningExtractionGuard>,
-    #[serde(default)]
-    pub request_screening: Option<crate::model::config::RequestScreeningConfig>,
+    #[serde(default, deserialize_with = "deserialize_request_screening_update")]
+    pub request_screening: Option<crate::model::request_screening::RequestScreeningUpdate>,
     #[serde(default)]
     pub thinking_policy: Option<crate::model::thinking_policy::ThinkingPolicyConfig>,
     /// 已停用的旧字段，现在是 `routeFeatures.defaults.thinkingTrigger`。收到时返回 400。

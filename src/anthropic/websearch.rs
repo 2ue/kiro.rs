@@ -114,6 +114,7 @@ pub struct WebSearchResult {
 }
 
 pub enum WebSearchOutcome {
+    Control(super::pool_screening::PoolScreeningControl),
     Success {
         response: Response,
         /// 原始（整形前）input tokens；模型驱动模式下是所有模型调用的累加值。
@@ -278,6 +279,7 @@ struct WebSearchFailure {
     kind: WebSearchFailureKind,
     internal_reason: &'static str,
     attribution: Box<McpCallAttribution>,
+    control: Option<Box<super::pool_screening::PoolScreeningControl>>,
 }
 
 impl WebSearchFailure {
@@ -286,6 +288,7 @@ impl WebSearchFailure {
             kind,
             internal_reason,
             attribution: Box::default(),
+            control: None,
         }
     }
 
@@ -295,6 +298,11 @@ impl WebSearchFailure {
     }
 
     fn from_provider_error(error: &anyhow::Error) -> Self {
+        if let Some(control) = super::pool_screening::PoolScreeningControl::from_error(error) {
+            let mut failure = Self::new(WebSearchFailureKind::Upstream, "pool_screening_control");
+            failure.control = Some(Box::new(control));
+            return failure;
+        }
         let failure = match crate::kiro::provider::KiroProvider::mcp_failure_kind_from_error(error)
         {
             Some(McpCallFailureKind::Scheduler) => Self::new(
@@ -354,6 +362,9 @@ impl WebSearchFailure {
         error_id: &str,
         tool_error: Option<WebSearchToolErrorOutcome>,
     ) -> WebSearchOutcome {
+        if let Some(control) = self.control {
+            return WebSearchOutcome::Control(*control);
+        }
         let (status, error_type, message, retry_after) = match self.kind {
             WebSearchFailureKind::Scheduler => (
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -1369,6 +1380,9 @@ pub async fn handle_websearch_request(context: WebSearchRequestContext<'_>) -> W
     {
         Ok(result) => result,
         Err(failure) => {
+            if let Some(control) = failure.control {
+                return WebSearchOutcome::Control(*control);
+            }
             tracing::warn!(
                 request_id,
                 failure = failure.internal_reason,
@@ -1516,6 +1530,11 @@ pub(crate) fn native_web_search_max_uses(req: &MessagesRequest) -> Option<i32> {
 
 /// Runs one search for the model-driven mode: query truncation and domain filters as in the
 /// template mode. Errors are returned as the Anthropic `web_search_tool_result_error` code.
+pub(crate) enum SearchExecutionError {
+    Tool(&'static str),
+    Control(Box<super::pool_screening::PoolScreeningControl>),
+}
+
 pub(crate) async fn execute_search(
     provider: &crate::kiro::provider::KiroProvider,
     payload: &MessagesRequest,
@@ -1523,7 +1542,7 @@ pub(crate) async fn execute_search(
     inference_attempt_budget: Arc<InferenceAttemptBudget>,
     attribution_sink: Arc<McpCallAttributionSink>,
     request_id: &str,
-) -> Result<Vec<WebSearchResult>, &'static str> {
+) -> Result<Vec<WebSearchResult>, SearchExecutionError> {
     let query = truncate_search_query(query, MAX_WEB_SEARCH_QUERY_CHARS);
     let domain_filter = WebSearchDomainFilter::from_request(payload);
     let (_, mcp_request) = create_mcp_request(&domain_filter.mcp_query(&query));
@@ -1546,7 +1565,12 @@ pub(crate) async fn execute_search(
                 failure = failure.internal_reason,
                 "model-driven WebSearch search failed"
             );
-            Err(websearch_tool_error_code_for_failure(&failure).as_str())
+            if let Some(control) = failure.control {
+                return Err(SearchExecutionError::Control(control));
+            }
+            Err(SearchExecutionError::Tool(
+                websearch_tool_error_code_for_failure(&failure).as_str(),
+            ))
         }
     }
 }
@@ -1568,12 +1592,15 @@ async fn call_mcp_api(
     let response = provider
         .call_mcp_with_attribution_sink(
             &request_body,
-            inference_attempt_budget,
+            inference_attempt_budget.clone(),
             attribution_sink,
             Some(request_id),
         )
         .await
         .map_err(|error| WebSearchFailure::from_provider_error(&error))?;
+    if let Some(policy) = inference_attempt_budget.pool_screening() {
+        policy.mark_replay_unsafe();
+    }
     let (response, completion) = response.into_parts();
 
     let response_status = response.status();

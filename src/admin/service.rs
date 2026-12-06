@@ -7875,7 +7875,10 @@ impl AdminService {
             .map_err(AdminServiceError::InvalidCredential)?;
         let request_screening = req
             .request_screening
-            .clone()
+            .as_ref()
+            .map(|update| update.merge_update(&current_config.request_screening))
+            .transpose()
+            .map_err(AdminServiceError::InvalidCredential)?
             .unwrap_or_else(|| current_config.request_screening.clone());
         let reasoning_extraction_guard = req
             .reasoning_extraction_guard
@@ -8240,8 +8243,9 @@ impl AdminService {
         let credential_rpm = (req.credential_rpm > 0).then_some(req.credential_rpm);
         let compression = req.compression();
 
+        let screening_patch = req.request_screening.clone();
         self.token_manager
-            .update_runtime_config(|config| {
+            .try_update_runtime_config(|config| {
                 config.credential_rpm = credential_rpm;
                 config.request_admission = request_admission;
                 config.credential_max_concurrent_requests = req.credential_max_concurrent_requests;
@@ -8400,11 +8404,18 @@ impl AdminService {
                 config.extract_thinking = extract_thinking;
                 config.force_hide_thinking = force_hide_thinking;
                 config.reasoning_extraction_guard = reasoning_extraction_guard;
-                config.request_screening = request_screening.clone();
+                // Re-merge under the manager's write transaction, so an old
+                // client's omitted field cannot restore a stale scope snapshot.
+                if let Some(patch) = &screening_patch {
+                    config.request_screening = patch
+                        .merge_update(&config.request_screening)
+                        .map_err(anyhow::Error::msg)?;
+                }
                 config.thinking_policy = thinking_policy.clone();
                 config.expose_proxy_warnings = expose_proxy_warnings;
                 config.audit_log_retention_enabled = audit_log_retention_enabled;
                 config.audit_log_retention_days = audit_log_retention_days;
+                Ok(())
             })
             .map_err(|e| AdminServiceError::InternalError(e.to_string()))?;
         self.request_admission.update_config(request_admission);

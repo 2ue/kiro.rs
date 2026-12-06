@@ -208,6 +208,11 @@ pub(crate) struct InferenceAttemptBudget {
     exhausted: AtomicBool,
     auxiliary: Arc<AuxiliaryAttemptBudget>,
     started_at: Instant,
+    request_id: String,
+    final_usage_recorded: AtomicBool,
+    deferred_usage: Mutex<Option<DeferredUsage>>,
+    reschedule_started: AtomicBool,
+    frozen_provider_config: OnceLock<Arc<crate::model::config::Config>>,
     dispatch_deadline: OnceLock<Instant>,
     first_output_deadline: OnceLock<Instant>,
     semantic_output_seen: AtomicBool,
@@ -218,6 +223,7 @@ pub(crate) struct InferenceAttemptBudget {
     screening_metadata: OnceLock<serde_json::Value>,
     thinking_policy_metadata: OnceLock<serde_json::Value>,
     external_only: AtomicBool,
+    pool_screening: OnceLock<Arc<super::pool_screening::RequestPoolScreening>>,
     policy_stopped: AtomicBool,
     protection: OnceLock<Arc<super::session_protection::ProtectionContext>>,
     risk_error: OnceLock<super::risk_error::RiskError>,
@@ -230,6 +236,17 @@ pub(crate) struct InferenceAttemptBudget {
     /// Credentials selected for this request so far, so a request cancelled before the
     /// upstream answered can still be attributed in its usage record.
     attribution: Arc<crate::kiro::call_trace::McpCallAttributionSink>,
+}
+
+struct DeferredUsage {
+    recorder: Arc<super::usage::UsageRecorder>,
+    record: Box<super::usage::UsageRecord>,
+}
+
+impl std::fmt::Debug for DeferredUsage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeferredUsage").finish_non_exhaustive()
+    }
 }
 
 const DOWNSTREAM_COMMITTED_BIT: u32 = 1 << 31;
@@ -257,6 +274,11 @@ impl InferenceAttemptBudget {
             exhausted: AtomicBool::new(false),
             auxiliary: Arc::new(AuxiliaryAttemptBudget::new(auxiliary_max_attempts)),
             started_at: Instant::now(),
+            request_id: super::envelope::request_id(),
+            final_usage_recorded: AtomicBool::new(false),
+            deferred_usage: Mutex::new(None),
+            reschedule_started: AtomicBool::new(false),
+            frozen_provider_config: OnceLock::new(),
             dispatch_deadline: OnceLock::new(),
             first_output_deadline: OnceLock::new(),
             semantic_output_seen: AtomicBool::new(false),
@@ -265,6 +287,7 @@ impl InferenceAttemptBudget {
             screening_metadata: OnceLock::new(),
             thinking_policy_metadata: OnceLock::new(),
             external_only: AtomicBool::new(false),
+            pool_screening: OnceLock::new(),
             policy_stopped: AtomicBool::new(false),
             protection: OnceLock::new(),
             risk_error: OnceLock::new(),
@@ -274,6 +297,342 @@ impl InferenceAttemptBudget {
             upstream_header_wait_ms: AtomicU64::new(0),
             attribution: Arc::default(),
         }
+    }
+
+    pub(crate) fn claim_final_usage(&self) -> bool {
+        // Legacy technical rescue historically replaces a zero-delivery
+        // intermediate record. Explicit mode defers those rows, so every path
+        // (including cancellation guards) has one atomic settlement owner.
+        if self.pool_screening().is_none() {
+            self.final_usage_recorded.store(true, Ordering::Release);
+            return true;
+        }
+        !self.final_usage_recorded.swap(true, Ordering::AcqRel)
+    }
+    /// An external technical failure can still be rescued by local dispatch.
+    /// Keep its provisional bill outside all recorder/KeyLimiter sinks until
+    /// the request either terminates here or another owner records the result.
+    pub(crate) fn defer_usage(
+        &self,
+        recorder: Arc<super::usage::UsageRecorder>,
+        record: super::usage::UsageRecord,
+    ) {
+        self.reschedule_started.store(false, Ordering::Release);
+        *self.deferred_usage.lock() = Some(DeferredUsage {
+            recorder,
+            record: Box::new(record),
+        });
+    }
+    /// Entry/media/conversion rejects after a real source send are business
+    /// terminal candidates, not an independent sampled zero-usage request.
+    pub(crate) fn defer_pre_usage_rejection(
+        &self,
+        recorder: Arc<super::usage::UsageRecorder>,
+        mut record: super::usage::UsageRecord,
+    ) {
+        record.id = self.request_id.clone();
+        record.external_attempts = self.merge_deferred_external_attempts(record.external_attempts);
+        let previous = self.deferred_usage.lock().take();
+        if let Some(previous) = previous {
+            let mut metadata = previous
+                .record
+                .error_metadata
+                .unwrap_or_else(|| serde_json::json!({}));
+            if let Some(serde_json::Value::Object(target)) = record.error_metadata.take()
+                && let Some(source) = metadata.as_object_mut()
+            {
+                source.extend(target);
+            }
+            record.error_metadata = Some(metadata);
+            record.latency_trace = previous.record.latency_trace;
+            record.output_tokens = previous.record.output_tokens;
+            record.estimated_cost_usd = previous.record.estimated_cost_usd;
+            record.pricing_available = previous.record.pricing_available;
+            record.pricing_model = previous.record.pricing_model;
+        }
+        record.duration_ms = self.started_at.elapsed().as_millis() as u64;
+        record.response_latency_ms = Some(record.duration_ms);
+        record
+            .latency_trace
+            .get_or_insert_with(Default::default)
+            .inference_attempts = Some(self.snapshot());
+        record.credential_attempts = self.attribution.snapshot_for_client_drop().attempts;
+        record.route_kind = Some(super::usage::UsageRouteKind::LocalCredential);
+        record.route_subtype = Some(super::usage::UsageRouteSubtype::LocalRescueAfterExternal);
+        record.local_attempted = Some(true);
+        record.error_metadata = self.merge_screening_metadata(record.error_metadata);
+        if let Some(metadata) = record
+            .error_metadata
+            .as_mut()
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            metadata.insert("sampled".into(), serde_json::json!(false));
+            metadata.insert("observedCount".into(), serde_json::json!(1));
+            metadata.insert("observedCountIsExact".into(), serde_json::json!(true));
+        }
+        *self.deferred_usage.lock() = Some(DeferredUsage {
+            recorder,
+            record: Box::new(record),
+        });
+        self.reschedule_started.store(true, Ordering::Release);
+    }
+    pub(crate) fn needs_pre_usage_terminal_projection(&self) -> bool {
+        !self.has_final_usage()
+            && self.reschedule_started.load(Ordering::Acquire)
+            && self.deferred_usage.lock().is_some()
+    }
+    /// The actual proxy-generated early response owns status/type/message.
+    /// This covers every pre-dispatch exit, even one without attributed usage.
+    pub(crate) fn project_pre_usage_terminal(
+        &self,
+        status: u16,
+        error_type: Option<&str>,
+        message: Option<&str>,
+        pricing: &super::pricing::PricingCatalog,
+    ) {
+        let mut pending = self.deferred_usage.lock();
+        let Some(pending) = pending.as_mut() else {
+            return;
+        };
+        let record = &mut pending.record;
+        record.status = super::usage::UsageRecordStatus::Error;
+        record.id = self.request_id.clone();
+        record.error_status_code = Some(status);
+        record.public_error_status_code = Some(status);
+        record.public_error_type = error_type.map(str::to_string);
+        record.public_error_message = message.map(str::to_string);
+        record.error_type = Some(error_type.unwrap_or("request_rejection").into());
+        record.error_message = message.map(str::to_string);
+        record.error_detail = Some(format!(
+            "pre_dispatch_terminal status={status}: {}: {}",
+            error_type.unwrap_or("request_rejection"),
+            message.unwrap_or("request rejected before target dispatch")
+        ));
+        record.error_source = Some("local_pre_dispatch".into());
+        record.raw_upstream_error = None;
+        record.external_pool_id = None;
+        record.external_pool_name = None;
+        let external_target = self.pool_screening().and_then(|policy| policy.target())
+            == Some(super::pool_screening::PoolSide::External);
+        record.route_kind = Some(if external_target {
+            super::usage::UsageRouteKind::ExternalPool
+        } else {
+            super::usage::UsageRouteKind::LocalCredential
+        });
+        record.route_subtype = Some(if external_target {
+            super::usage::UsageRouteSubtype::ExternalFallbackAfterLocalAttempts
+        } else {
+            super::usage::UsageRouteSubtype::LocalRescueAfterExternal
+        });
+        record.local_attempted = Some(true);
+        record.duration_ms = self.started_at.elapsed().as_millis() as u64;
+        record.response_latency_ms = Some(record.duration_ms);
+        record
+            .latency_trace
+            .get_or_insert_with(Default::default)
+            .inference_attempts = Some(self.snapshot());
+        if let Some(fee) = self.handling_fee() {
+            fee.begin_new_attempt();
+            if let Ok(Some(charge)) = fee.charge(pricing, &record.model, 0) {
+                record.output_tokens = charge.billable_output_tokens;
+                record.estimated_cost_usd = charge
+                    .output_cost_per_token
+                    .map(|price| f64::from(charge.added_output_tokens) * price)
+                    .unwrap_or(0.0);
+                record
+                    .error_metadata
+                    .get_or_insert_with(|| serde_json::json!({}))["upstreamTokenSurcharge"] =
+                    charge.audit_json();
+            }
+        }
+        record.error_metadata = self.merge_screening_metadata(record.error_metadata.take());
+    }
+    pub(crate) fn merge_deferred_external_attempts(
+        &self,
+        mut attempts: Vec<super::usage::ExternalPoolAttempt>,
+    ) -> Vec<super::usage::ExternalPoolAttempt> {
+        if let Some(pending) = self.deferred_usage.lock().as_ref() {
+            let mut merged = pending.record.external_attempts.clone();
+            for attempt in attempts.drain(..) {
+                if !merged.contains(&attempt) {
+                    merged.push(attempt);
+                }
+            }
+            return merged;
+        }
+        attempts
+    }
+    pub(crate) fn finish_deferred_usage(&self, stream_body_owns_result: bool) {
+        if stream_body_owns_result && !self.has_final_usage() {
+            return;
+        }
+        let pending = self.deferred_usage.lock().take();
+        if !self.has_final_usage()
+            && let Some(pending) = pending
+            && self.claim_final_usage()
+        {
+            pending.recorder.record(*pending.record);
+        }
+    }
+    /// Begin scheduling the next attempt, before queue acquisition or deadline
+    /// checks. Even a zero-send target owns its technical terminal result;
+    /// historical source fee evidence must not project that result as success.
+    pub(crate) fn begin_retry_dispatch(&self) {
+        if self.pool_screening().is_some() && self.snapshot().consumed > 0 {
+            self.reschedule_started.store(true, Ordering::Release);
+            // Keep the deferred source until a target actually records. A raw
+            // external target can still be cancelled before it has a body guard.
+            if let Some(fee) = self.handling_fee() {
+                fee.begin_new_attempt();
+            }
+        }
+    }
+    pub(crate) fn begin_risk_handoff_usage(&self) {
+        self.final_usage_recorded.store(false, Ordering::Release);
+        if let Some(fee) = self.handling_fee() {
+            fee.begin_risk_handoff();
+        }
+    }
+    pub(crate) fn has_final_usage(&self) -> bool {
+        self.final_usage_recorded.load(Ordering::Acquire)
+    }
+    pub(crate) fn freeze_provider_config(&self, config: Arc<crate::model::config::Config>) {
+        let _ = self.frozen_provider_config.set(config);
+    }
+    pub(crate) fn provider_config(&self) -> Option<Arc<crate::model::config::Config>> {
+        self.frozen_provider_config.get().cloned()
+    }
+    pub(crate) fn request_id(&self) -> &str {
+        &self.request_id
+    }
+    pub(crate) fn set_pool_screening(
+        &self,
+        policy: Arc<super::pool_screening::RequestPoolScreening>,
+    ) {
+        let _ = self.pool_screening.set(policy);
+    }
+    pub(crate) fn pool_screening(
+        &self,
+    ) -> Option<&Arc<super::pool_screening::RequestPoolScreening>> {
+        self.pool_screening.get()
+    }
+    pub(crate) fn pool_control(&self) -> Option<super::pool_screening::PoolScreeningControl> {
+        self.pool_screening().and_then(|p| p.pending())
+    }
+    pub(crate) async fn gate_pool(
+        &self,
+        side: super::pool_screening::PoolSide,
+    ) -> Result<(), super::pool_screening::PoolScreeningControl> {
+        let Some(policy) = self.pool_screening() else {
+            return Ok(());
+        };
+        let result = policy.gate(side, self.protection()).await;
+        if let Err(control) = &result {
+            self.set_risk_error(control.public_risk());
+            if control.to.is_none() {
+                self.stop_for_policy();
+            }
+        }
+        result
+    }
+    pub(crate) fn policy_interrupted(&self) -> bool {
+        self.policy_stopped() || self.pool_control().is_some()
+    }
+    pub(crate) fn permits_pool(&self, side: super::pool_screening::PoolSide) -> bool {
+        self.pool_screening().is_none_or(|p| p.permits(side))
+    }
+    /// Frozen content policy; independent account-health cooldowns and fees do
+    /// not gain permission to perform content actions through this accessor.
+    pub(crate) fn content_policy(
+        &self,
+        side: super::pool_screening::PoolSide,
+    ) -> Option<&crate::model::request_screening::SessionProtectionConfig> {
+        if let Some(policy) = self.pool_screening() {
+            return policy
+                .applies(side)
+                .then_some(&policy.config.session_protection);
+        }
+        self.protection().map(|p| &p.config)
+    }
+
+    pub(crate) fn observe_upstream_refusal(
+        &self,
+        side: super::pool_screening::PoolSide,
+        metadata: &crate::kiro::model::events::MetadataEvent,
+    ) -> bool {
+        let fee_matched = self
+            .handling_fee()
+            .is_some_and(|fee| fee.observe_trusted(metadata));
+        self.apply_upstream_refusal(side, metadata, fee_matched)
+    }
+
+    /// External fee provenance is the original JSON error envelope. Derived
+    /// CONTENT_FILTERED metadata is for actions only, never another fee probe.
+    pub(crate) fn observe_classified_external_refusal(
+        &self,
+        metadata: &crate::kiro::model::events::MetadataEvent,
+        original_fee_matched: bool,
+    ) -> bool {
+        self.apply_upstream_refusal(
+            super::pool_screening::PoolSide::External,
+            metadata,
+            original_fee_matched,
+        )
+    }
+
+    fn apply_upstream_refusal(
+        &self,
+        side: super::pool_screening::PoolSide,
+        metadata: &crate::kiro::model::events::MetadataEvent,
+        fee_matched: bool,
+    ) -> bool {
+        // Persisted Legacy keeps its billable-refusal contract. Explicit global
+        // scopes separate independent fee observation from content blocking.
+        if fee_matched && self.pool_screening().is_none() {
+            let risk = super::risk_error::RiskError::from_metadata(metadata)
+                .with_policy_stop(true)
+                .with_non_retryable_request(
+                    self.protection()
+                        .is_some_and(|p| p.config.non_retryable_upstream_refusal),
+                );
+            self.set_risk_error(risk);
+            self.stop_for_policy();
+            return true;
+        }
+        let Some(config) = self.content_policy(side) else {
+            return false;
+        };
+        let session_block = config.enabled
+            && (metadata.session_block_signal(
+                config.block_content_filtered_session,
+                config.block_cyber_session,
+                config.block_model_access_restricted_session,
+            ) || (config.block_matched_error_session
+                && !metadata.matched_error_markers.is_empty()));
+        let account_disable = metadata
+            .account_protection_tag(
+                config.enabled && config.disable_selected_model_account,
+                config.enabled && config.disable_model_access_restricted_account,
+            )
+            .is_some();
+        if !(session_block || account_disable) {
+            return false;
+        }
+        let risk = super::risk_error::RiskError::from_metadata(metadata)
+            .with_policy_stop(true)
+            .with_non_retryable_request(config.non_retryable_upstream_refusal);
+        if let Some(policy) = self.pool_screening() {
+            policy.set_upstream_hold(session_block);
+            let control = policy.control(side, "authoritative_upstream", risk);
+            self.set_risk_error(control.public_risk());
+            if control.to.is_none() {
+                self.stop_for_policy();
+            }
+        } else {
+            self.set_risk_error(risk);
+            self.stop_for_policy();
+        }
+        true
     }
 
     pub(crate) fn restrict_to_external(&self) {
@@ -337,8 +696,17 @@ impl InferenceAttemptBudget {
         event: &'a crate::kiro::model::events::Event,
     ) -> Option<std::borrow::Cow<'a, crate::kiro::model::events::MetadataEvent>> {
         event.refusal_metadata_with_markers(
-            self.protection()
-                .map(|p| p.config.upstream_error_markers.as_slice())
+            self.pool_screening()
+                .map(|p| {
+                    p.config
+                        .session_protection
+                        .upstream_error_markers
+                        .as_slice()
+                })
+                .or_else(|| {
+                    self.protection()
+                        .map(|p| p.config.upstream_error_markers.as_slice())
+                })
                 .unwrap_or_default(),
         )
     }
@@ -348,6 +716,12 @@ impl InferenceAttemptBudget {
     }
 
     pub(crate) fn risk_error(&self) -> Option<&super::risk_error::RiskError> {
+        if self
+            .pool_screening()
+            .is_some_and(|p| p.target().is_some() && p.pending().is_none())
+        {
+            return None;
+        }
         self.risk_error.get()
     }
 
@@ -358,6 +732,9 @@ impl InferenceAttemptBudget {
     }
 
     pub(crate) fn policy_error_response(&self, request_id: &str) -> axum::response::Response {
+        if let Some(control) = self.pool_control() {
+            return control.response(request_id);
+        }
         if let Some(error) = self.risk_error() {
             return error.response(axum::http::StatusCode::FORBIDDEN, request_id);
         }
@@ -393,7 +770,9 @@ impl InferenceAttemptBudget {
         &self,
         metadata: Option<serde_json::Value>,
     ) -> Option<serde_json::Value> {
-        if self.screening_metadata.get().is_none() && self.thinking_policy_metadata.get().is_none()
+        if self.screening_metadata.get().is_none()
+            && self.thinking_policy_metadata.get().is_none()
+            && self.pool_screening().and_then(|p| p.metadata()).is_none()
         {
             return metadata;
         }
@@ -402,6 +781,9 @@ impl InferenceAttemptBudget {
             .unwrap_or_else(|| serde_json::json!({}));
         if let Some(screening) = self.screening_metadata.get() {
             metadata["requestScreening"] = screening.clone();
+        }
+        if let Some(policy) = self.pool_screening().and_then(|p| p.metadata()) {
+            metadata["poolScreening"] = policy;
         }
         if let Some(thinking) = self.thinking_policy_metadata.get() {
             metadata["thinkingPolicy"] = thinking.clone();
@@ -505,6 +887,9 @@ impl InferenceAttemptBudget {
     }
 
     pub(crate) fn local_retry_handoff_after_failures(&self) -> u32 {
+        if !self.permits_pool(super::pool_screening::PoolSide::External) {
+            return 0;
+        }
         self.local_retry_handoff
             .lock()
             .as_ref()
@@ -512,6 +897,9 @@ impl InferenceAttemptBudget {
     }
 
     pub(crate) async fn local_retry_handoff_ready(&self) -> bool {
+        if !self.permits_pool(super::pool_screening::PoolSide::External) {
+            return false;
+        }
         let readiness = self
             .local_retry_handoff
             .lock()
@@ -548,7 +936,12 @@ impl InferenceAttemptBudget {
         kind: InferenceAttemptKind,
         preserve_attempts: u32,
     ) -> Result<u32, InferenceAttemptRejection> {
-        if self.policy_stopped() {
+        if self.policy_stopped()
+            || !self.permits_pool(match kind {
+                InferenceAttemptKind::ExternalPool => super::pool_screening::PoolSide::External,
+                _ => super::pool_screening::PoolSide::Local,
+            })
+        {
             return Err(InferenceAttemptRejection::PolicyBlocked);
         }
         if self.external_only.load(Ordering::Acquire) && kind != InferenceAttemptKind::ExternalPool
@@ -579,6 +972,14 @@ impl InferenceAttemptBudget {
                 }
             })?;
 
+        if self.pool_screening().is_some()
+            && next > 1
+            && let Some(fee) = self.handling_fee()
+        {
+            // An earlier explicit-mode attempt can add a fee, but it cannot
+            // replace the result of a new physical attempt with its refusal.
+            fee.begin_new_attempt();
+        }
         match kind {
             InferenceAttemptKind::LocalCredential => {
                 self.local_attempts.fetch_add(1, Ordering::Relaxed);
@@ -596,6 +997,9 @@ impl InferenceAttemptBudget {
     pub(crate) fn mark_downstream_committed(&self) {
         self.state
             .fetch_or(DOWNSTREAM_COMMITTED_BIT, Ordering::AcqRel);
+        if let Some(policy) = self.pool_screening() {
+            policy.public_committed.store(true, Ordering::Release);
+        }
     }
 
     pub(crate) fn available_attempts(&self, preserve_attempts: u32) -> u32 {
@@ -634,6 +1038,35 @@ fn saturating_add_ms(target: &AtomicU64, elapsed: Duration) {
     });
 }
 
+impl Drop for InferenceAttemptBudget {
+    fn drop(&mut self) {
+        // Cancellation between the external final error and the local usage
+        // guard must retain one business record. After target dispatch starts,
+        // its existing cancellation guard owns this instead.
+        if !self.has_final_usage()
+            && let Some(mut pending) = self.deferred_usage.get_mut().take()
+        {
+            pending.record.status = super::usage::UsageRecordStatus::ClientDropped;
+            pending.record.error_type = Some("client_disconnected".into());
+            pending.record.error_message =
+                Some("Client disconnected before fallback dispatch".into());
+            pending.record.error_detail = pending.record.error_message.clone();
+            pending.record.error_source = Some("downstream_client".into());
+            pending.record.error_status_code = None;
+            pending.record.raw_upstream_error = None;
+            pending.record.public_error_status_code = None;
+            pending.record.public_error_type = None;
+            pending.record.public_error_message = None;
+            if let Some(trace) = pending.record.latency_trace.as_mut() {
+                trace.inference_attempts = Some(self.snapshot());
+            }
+            pending.record.error_metadata =
+                self.merge_screening_metadata(pending.record.error_metadata.take());
+            pending.recorder.record(*pending.record);
+        }
+    }
+}
+
 fn nonzero_ms(target: &AtomicU64) -> Option<u64> {
     let value = target.load(Ordering::Acquire);
     (value > 0).then_some(value)
@@ -641,6 +1074,48 @@ fn nonzero_ms(target: &AtomicU64) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn global_pool_screening_deferred_source_cancellation_has_client_terminal_and_keeps_fee() {
+        use super::*;
+        let recorder = Arc::new(super::super::usage::UsageRecorder::new(10));
+        let budget = InferenceAttemptBudget::new(4);
+        let mut source =
+            super::super::usage::sampled_request_rejection_usage_record_with_metadata_and_context(
+                budget.request_id(),
+                "/v1/messages",
+                None,
+                "source_fixture",
+                "external_dispatch",
+                http::StatusCode::TOO_MANY_REQUESTS,
+                1,
+                None,
+                None,
+            );
+        source.output_tokens = 1234;
+        source.error_source = Some("external_account".into());
+        source.public_error_status_code = Some(429);
+        source.public_error_type = Some("rate_limit_error".into());
+        source.public_error_message = Some("source fixture".into());
+        budget.defer_usage(recorder.clone(), source);
+        drop(budget);
+        let records = recorder
+            .query(super::super::usage::UsageRecordQuery::default())
+            .records;
+        assert_eq!(records.len(), 1);
+        assert_eq!(
+            records[0].status,
+            super::super::usage::UsageRecordStatus::ClientDropped
+        );
+        assert_eq!(records[0].output_tokens, 1234);
+        assert_eq!(
+            records[0].error_source.as_deref(),
+            Some("downstream_client")
+        );
+        assert_eq!(records[0].error_status_code, None);
+        assert_eq!(records[0].public_error_status_code, None);
+        assert_eq!(records[0].public_error_type, None);
+    }
+
     #[test]
     fn configured_inference_budget_supports_thirty_two_real_sends_and_clamps_overflow() {
         use super::*;

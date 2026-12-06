@@ -22,6 +22,7 @@ pub struct ExternalEarlyCommitDownstream {
     /// 已向下游发出 message_start；之后的尝试只能丢弃自己的 message_start。
     message_start_sent: AtomicBool,
     response_committed: AtomicBool,
+    pool_policy: SyncMutex<Option<Arc<crate::anthropic::pool_screening::RequestPoolScreening>>>,
     /// 上游真实 message_start 中的 usage（未清零），用于补全 message_delta 缺失的输入侧字段。
     upstream_start_usage: SyncMutex<Option<serde_json::Value>>,
     started_at: Instant,
@@ -52,12 +53,26 @@ impl ExternalEarlyCommitDownstream {
                 ready_sender: SyncMutex::new(Some(ready_sender)),
                 message_start_sent: AtomicBool::new(false),
                 response_committed: AtomicBool::new(false),
+                pool_policy: SyncMutex::new(None),
                 upstream_start_usage: SyncMutex::new(None),
                 started_at,
                 latency_trace,
             }),
             receiver,
         )
+    }
+
+    pub(super) fn set_pool_policy(
+        &self,
+        policy: Option<Arc<crate::anthropic::pool_screening::RequestPoolScreening>>,
+    ) {
+        *self.pool_policy.lock() = policy;
+    }
+
+    fn mark_policy_public_commit(&self) {
+        if let Some(policy) = self.pool_policy.lock().as_ref() {
+            policy.public_committed.store(true, Ordering::Release);
+        }
     }
 
     pub(super) fn message_start_sent(&self) -> bool {
@@ -69,6 +84,7 @@ impl ExternalEarlyCommitDownstream {
     }
 
     pub(super) fn mark_response_committed(&self) {
+        self.mark_policy_public_commit();
         self.response_committed.store(true, Ordering::Release);
         if let Some(sender) = self.ready_sender.lock().take() {
             let _ = sender.send(EarlyCommitResponseReady::Committed);
@@ -80,6 +96,15 @@ impl ExternalEarlyCommitDownstream {
             .lock()
             .take()
             .is_some_and(|sender| sender.send(EarlyCommitResponseReady::Failed(error)).is_ok())
+    }
+
+    pub(super) fn control_before_response_commit(
+        &self,
+        control: crate::anthropic::pool_screening::PoolScreeningControl,
+    ) {
+        if let Some(sender) = self.ready_sender.lock().take() {
+            let _ = sender.send(EarlyCommitResponseReady::Control(control));
+        }
     }
 
     /// 清除上一轮上游尝试的 usage，避免最终尝试缺少 message_start usage 时误用旧值。
@@ -94,6 +119,7 @@ impl ExternalEarlyCommitDownstream {
         }
         let sent = self.sender.send(bytes).await.is_ok();
         if sent {
+            self.mark_policy_public_commit();
             self.latency_trace
                 .mark_downstream_first_byte(self.started_at);
         }
@@ -314,6 +340,7 @@ pub(super) enum EarlyCommitPreRead {
 pub(super) enum EarlyCommitResponseReady {
     Committed,
     Failed(ExternalPoolFinalError),
+    Control(crate::anthropic::pool_screening::PoolScreeningControl),
 }
 
 pub(super) struct EarlyCommitTaskGuard(Option<tokio::task::JoinHandle<()>>);
@@ -641,6 +668,63 @@ mod tests {
 
     fn sse(event: &str, data: serde_json::Value) -> Vec<u8> {
         format!("event: {event}\ndata: {}\n\n", data).into_bytes()
+    }
+
+    #[tokio::test]
+    async fn global_pool_screening_headers_start_and_ping_commit_without_semantic_output() {
+        use crate::anthropic::pool_screening::{PoolSide, RequestPoolScreening};
+        use crate::model::request_screening::{GlobalScreeningPolicy, RequestScreeningConfig};
+        for commit in ["headers", "start", "ping"] {
+            let mut config = RequestScreeningConfig::default();
+            config.rules.clear();
+            config.global_policy = Some(GlobalScreeningPolicy {
+                enabled: true,
+                local_pool_enabled: false,
+                external_pool_enabled: true,
+                risk_fallback_enabled: true,
+            });
+            let policy = RequestPoolScreening::new(
+                config,
+                Bytes::from_static(b"{}"),
+                Default::default(),
+                "/v1/messages".into(),
+                None,
+                "req_start_commit".into(),
+                true,
+                true,
+            );
+            let (ready_tx, _ready_rx) = oneshot::channel();
+            let trace = Arc::new(ExternalLatencyTraceState::default());
+            let (downstream, mut receiver) =
+                ExternalEarlyCommitDownstream::new(Instant::now(), trace.clone(), ready_tx);
+            downstream.set_pool_policy(Some(policy.clone()));
+            match commit {
+                "headers" => downstream.mark_response_committed(),
+                "start" => {
+                    assert!(downstream.forward_message_start(&sse("message_start", json!({"type":"message_start","message":{"usage":{"input_tokens":3,"output_tokens":0}}}))).await);
+                }
+                _ => {
+                    assert!(downstream.send_ping().await);
+                }
+            }
+            assert!(policy.public_committed.load(Ordering::Acquire), "{commit}");
+            assert_eq!(
+                trace.first_output_delta_ms.load(Ordering::Acquire),
+                0,
+                "no semantic output"
+            );
+            let control = policy.control(
+                PoolSide::External,
+                "authoritative_upstream",
+                crate::anthropic::risk_error::RiskError::blocked_session(),
+            );
+            assert!(control.to.is_none(), "{commit}: no cross-pool replay");
+            if commit != "headers" {
+                assert!(receiver.recv().await.is_some());
+            }
+            drop(receiver);
+            assert!(downstream.downstream_closed());
+        }
     }
 
     #[test]

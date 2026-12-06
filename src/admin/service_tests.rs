@@ -2567,8 +2567,34 @@ fn request_screening_update_and_audit_preserve_editable_rules() {
         .unwrap()
         .request_screening
         .unwrap();
-    assert_eq!(policy, after.request_screening);
-    policy.validate().unwrap();
+    let merged = policy.merge_update(&before.request_screening).unwrap();
+    assert_eq!(merged, after.request_screening);
+    merged.validate().unwrap();
     base["requestScreening"]["rules"][0]["action"] = serde_json::json!("unknown");
-    assert!(serde_json::from_value::<UpdateRuntimeConfigRequest>(base).is_err());
+    assert!(
+        serde_json::from_value::<UpdateRuntimeConfigRequest>(base)
+            .unwrap()
+            .request_screening
+            .unwrap()
+            .merge_update(&before.request_screening)
+            .is_err()
+    );
+}
+
+#[test]
+fn global_pool_screening_admin_update_rejects_null_namespace_and_preserves_omission() {
+    let mut required = serde_json::json!({"credentialRpm":0,"credentialTransientCooldownSecs":10,"credentialMaxCooldownSecs":300,"credentialWarmupRequests":0,"compressionEnabled":false});
+    assert!(
+        serde_json::from_value::<UpdateRuntimeConfigRequest>(required.clone())
+            .unwrap()
+            .request_screening
+            .is_none()
+    );
+    required["requestScreening"] = serde_json::Value::Null;
+    assert!(
+        serde_json::from_value::<UpdateRuntimeConfigRequest>(required)
+            .unwrap_err()
+            .to_string()
+            .contains("不能为null")
+    );
 }

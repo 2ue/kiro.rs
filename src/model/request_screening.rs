@@ -128,11 +128,197 @@ impl Default for ScreeningRule {
         }
     }
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+/// Global policy bounds every local content rule, guard and session action.
+/// Missing is deliberately legacy, distinct from an explicitly disabled policy.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct GlobalScreeningPolicy {
+    pub enabled: bool,
+    pub local_pool_enabled: bool,
+    pub external_pool_enabled: bool,
+    pub risk_fallback_enabled: bool,
+}
+
+impl GlobalScreeningPolicy {
+    pub fn single_side(&self) -> bool {
+        self.enabled && self.local_pool_enabled != self.external_pool_enabled
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        if self.risk_fallback_enabled && !self.single_side() {
+            return Err("风险 fallback 仅允许在全局恰好检查本地或外部一侧时开启".into());
+        }
+        Ok(())
+    }
+    pub fn mode(&self) -> &'static str {
+        match (
+            self.enabled,
+            self.local_pool_enabled,
+            self.external_pool_enabled,
+        ) {
+            (false, _, _) | (true, false, false) => "off",
+            (true, true, false) => "local_only",
+            (true, false, true) => "external_only",
+            (true, true, true) => "both",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RequestScreeningConfig {
     pub rules: Vec<ScreeningRule>,
     pub session_protection: SessionProtectionConfig,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub global_policy: Option<GlobalScreeningPolicy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<u32>,
+}
+
+impl PartialEq for RequestScreeningConfig {
+    fn eq(&self, other: &Self) -> bool {
+        self.rules == other.rules
+            && self.session_protection == other.session_protection
+            && self.global_policy == other.global_policy
+            && self.schema_version == other.schema_version
+    }
+}
+impl Eq for RequestScreeningConfig {}
+
+impl<'de> Deserialize<'de> for RequestScreeningConfig {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Wire {
+            #[serde(default = "default_rules")]
+            rules: Vec<ScreeningRule>,
+            #[serde(default)]
+            session_protection: SessionProtectionConfig,
+            #[serde(default)]
+            schema_version: Option<u32>,
+            #[serde(default)]
+            global_policy: Option<serde_json::Value>,
+        }
+        fn default_rules() -> Vec<ScreeningRule> {
+            RequestScreeningConfig::default().rules
+        }
+        let raw = serde_json::Value::deserialize(deserializer)?;
+        if raw
+            .get("globalPolicy")
+            .is_some_and(serde_json::Value::is_null)
+        {
+            return Err(serde::de::Error::custom("globalPolicy不能为null"));
+        }
+        let wire: Wire = serde_json::from_value(raw).map_err(serde::de::Error::custom)?;
+        let global_policy = wire
+            .global_policy
+            .map(|value| {
+                if value.as_object().is_none_or(|o| o.len() != 4) {
+                    return Err("持久化globalPolicy必须提供四个开关".to_string());
+                }
+                let policy: GlobalScreeningPolicy =
+                    serde_json::from_value(value).map_err(|e| e.to_string())?;
+                policy.validate()?;
+                Ok(policy)
+            })
+            .transpose()
+            .map_err(serde::de::Error::custom)?;
+        if wire.schema_version.is_some_and(|v| v != 2) {
+            return Err(serde::de::Error::custom(
+                "不支持的requestScreening schemaVersion",
+            ));
+        }
+        Ok(Self {
+            rules: wire.rules,
+            session_protection: wire.session_protection,
+            global_policy,
+            schema_version: wire.schema_version,
+        })
+    }
+}
+
+/// Only the admin update DTO accepts partial objects. Persisted policies and
+/// request snapshots are canonical and cannot silently default a missing switch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RequestScreeningUpdate(pub serde_json::Value);
+impl RequestScreeningUpdate {
+    pub fn merge_update(
+        &self,
+        current: &RequestScreeningConfig,
+    ) -> Result<RequestScreeningConfig, String> {
+        let patch = self.0.as_object().ok_or("requestScreening必须为对象")?;
+        let mut value = serde_json::to_value(current).map_err(|e| e.to_string())?;
+        fn merge(target: &mut serde_json::Value, patch: &serde_json::Value) -> Result<(), String> {
+            if let (Some(target), Some(patch)) = (target.as_object_mut(), patch.as_object()) {
+                for (key, update) in patch {
+                    if let Some(existing) = target.get_mut(key) {
+                        merge(existing, update)?;
+                    } else {
+                        target.insert(key.clone(), update.clone());
+                    }
+                }
+            } else {
+                *target = patch.clone();
+            }
+            Ok(())
+        }
+        if let Some(global) = patch.get("globalPolicy") {
+            let fields = global
+                .as_object()
+                .ok_or("globalPolicy必须为对象，不能为null")?;
+            if current.global_policy.is_none() && fields.len() != 4 {
+                return Err("首次配置全局池策略须同时提供四个开关".into());
+            }
+        }
+        let mut canonical_patch = self.0.clone();
+        if let Some(rules) = patch.get("rules") {
+            let list = rules.as_array().ok_or("rules必须为数组")?;
+            let mut next = Vec::with_capacity(list.len());
+            let mut ids = std::collections::HashSet::new();
+            for update in list {
+                let id = update
+                    .get("id")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|id| !id.is_empty())
+                    .ok_or("规则更新必须包含非空id")?;
+                if !ids.insert(id) {
+                    return Err("规则id重复".into());
+                }
+                let mut base = current
+                    .rules
+                    .iter()
+                    .find(|rule| rule.id == id)
+                    .map(serde_json::to_value)
+                    .transpose()
+                    .map_err(|e| e.to_string())?
+                    .unwrap_or_else(|| {
+                        serde_json::to_value(ScreeningRule::default()).expect("rule serializes")
+                    });
+                merge(&mut base, update)?;
+                next.push(base);
+            }
+            canonical_patch["rules"] = serde_json::Value::Array(next);
+        }
+        merge(&mut value, &canonical_patch)?;
+        if let Some(fields) = patch
+            .get("globalPolicy")
+            .and_then(serde_json::Value::as_object)
+        {
+            if !fields.contains_key("riskFallbackEnabled") {
+                let global = &value["globalPolicy"];
+                let single = global["enabled"] == true
+                    && global["localPoolEnabled"] != global["externalPoolEnabled"];
+                if !single {
+                    value["globalPolicy"]["riskFallbackEnabled"] = serde_json::json!(false);
+                }
+            }
+            value["schemaVersion"] = serde_json::json!(2);
+        }
+        let merged: RequestScreeningConfig =
+            serde_json::from_value(value).map_err(|e| e.to_string())?;
+        merged.validate()?;
+        Ok(merged)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -293,14 +479,31 @@ impl Default for RequestScreeningConfig {
         Self {
             rules: templates.rules,
             session_protection: SessionProtectionConfig::default(),
+            global_policy: None,
+            schema_version: None,
         }
     }
 }
 impl RequestScreeningConfig {
+    pub fn new_install() -> Self {
+        Self {
+            global_policy: Some(GlobalScreeningPolicy::default()),
+            schema_version: Some(2),
+            ..Self::default()
+        }
+    }
+    pub fn global_mode(&self) -> &'static str {
+        self.global_policy
+            .as_ref()
+            .map_or("legacy", GlobalScreeningPolicy::mode)
+    }
     pub fn enabled(&self) -> bool {
         self.rules.iter().any(|r| r.action != ScreeningAction::Off)
     }
     pub fn validate(&self) -> Result<(), String> {
+        if let Some(global) = self.global_policy {
+            global.validate()?;
+        }
         self.session_protection.handling_fee.validate()?;
         if self.session_protection.upstream_error_markers.len() > 64
             || self
@@ -541,6 +744,145 @@ impl RequestScreeningConfig {
 mod tests {
     use super::*;
     #[test]
+    fn global_pool_screening_canonical_rule_roundtrip_keeps_nullable_limits() {
+        use serde_json::json;
+        let mut config = RequestScreeningConfig::new_install();
+        config.rules[0].max_output_tokens = Some(100);
+        config.rules[0].max_messages = Some(20);
+        let full = RequestScreeningUpdate(serde_json::to_value(&config).unwrap())
+            .merge_update(&config)
+            .unwrap();
+        assert_eq!(full, config);
+        let id = config.rules[0].id.clone();
+        let cleared=RequestScreeningUpdate(json!({"rules":[{"id":id,"maxOutputTokens":null,"maxMessages":null,"requiredSequence":null}]})).merge_update(&config).unwrap();
+        assert_eq!(cleared.rules[0].max_output_tokens, None);
+        assert_eq!(cleared.rules[0].max_messages, None);
+        assert_eq!(cleared.rules[0].required_sequence, None);
+        assert!(
+            RequestScreeningUpdate(json!({"sessionProtection":null}))
+                .merge_update(&config)
+                .is_err()
+        );
+        assert!(
+            RequestScreeningUpdate(json!({"globalPolicy":null}))
+                .merge_update(&config)
+                .is_err()
+        );
+    }
+    #[test]
+    fn global_pool_screening_rule_id_patch_preserves_actions_and_membership() {
+        use serde_json::json;
+        let mut config = RequestScreeningConfig::new_install();
+        config.rules = vec![
+            ScreeningRule {
+                id: "keep".into(),
+                name: "Existing".into(),
+                action: ScreeningAction::Block,
+                keyword_groups: vec![vec!["old".into()]],
+                ignore_quoted: false,
+                ..Default::default()
+            },
+            ScreeningRule {
+                id: "remove".into(),
+                name: "Removed".into(),
+                action: ScreeningAction::Observe,
+                ..Default::default()
+            },
+        ];
+        let result=RequestScreeningUpdate(json!({"rules":[{"id":"keep","name":"Renamed","keywordGroups":[["new"]]},{"id":"new","name":"New","keywordGroups":[["new"]]}]})).merge_update(&config).unwrap();
+        assert_eq!(result.rules.len(), 2);
+        assert_eq!(result.rules[0].action, ScreeningAction::Block);
+        assert!(!result.rules[0].ignore_quoted);
+        assert_eq!(result.rules[0].name, "Renamed");
+        assert_eq!(result.rules[1].action, ScreeningAction::Off);
+        assert!(!result.rules.iter().any(|r| r.id == "remove"));
+        let explicit = RequestScreeningUpdate(json!({"rules":[{"id":"keep","action":"observe"}]}))
+            .merge_update(&result)
+            .unwrap();
+        assert_eq!(explicit.rules[0].action, ScreeningAction::Observe);
+        assert_eq!(
+            RequestScreeningUpdate(json!({"rules":[]}))
+                .merge_update(&explicit)
+                .unwrap()
+                .rules
+                .len(),
+            0
+        );
+    }
+    #[test]
+    fn global_policy_presence_updates_preserve_legacy_and_explicit_off() {
+        use serde_json::json;
+        let legacy: RequestScreeningConfig = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(legacy.global_mode(), "legacy");
+        let fresh = crate::model::config::Config::default().request_screening;
+        assert_eq!(fresh.global_mode(), "off");
+        assert_eq!(fresh.schema_version, Some(2));
+        let active:RequestScreeningConfig=serde_json::from_value(json!({"rules":[],"globalPolicy":{"enabled":true,"localPoolEnabled":true,"externalPoolEnabled":false,"riskFallbackEnabled":true},"sessionProtection":{"enabled":true,"handlingFee":{"enabled":true,"amountUsd":"0.5"}}})).unwrap();
+        let old_client = RequestScreeningUpdate(json!({"rules":[]}))
+            .merge_update(&active)
+            .unwrap();
+        assert_eq!(old_client.global_policy, active.global_policy);
+        assert_eq!(old_client.session_protection, active.session_protection);
+        let partial =
+            RequestScreeningUpdate(json!({"sessionProtection":{"blockCyberSession":false}}))
+                .merge_update(&active)
+                .unwrap();
+        assert!(partial.session_protection.enabled);
+        assert_eq!(
+            partial.session_protection.handling_fee,
+            active.session_protection.handling_fee
+        );
+        let off = RequestScreeningUpdate(json!({"globalPolicy":{"enabled":false}}))
+            .merge_update(&active)
+            .unwrap();
+        assert_eq!(off.global_mode(), "off");
+        assert!(!off.global_policy.unwrap().risk_fallback_enabled);
+        assert_eq!(off.rules, active.rules);
+        assert_eq!(
+            RequestScreeningUpdate(json!({"rules":[]}))
+                .merge_update(&off)
+                .unwrap()
+                .global_mode(),
+            "off"
+        );
+        assert!(
+            RequestScreeningUpdate(json!({"globalPolicy":null}))
+                .merge_update(&active)
+                .is_err()
+        );
+        assert!(
+            RequestScreeningUpdate(
+                json!({"globalPolicy":{"externalPoolEnabled":true,"riskFallbackEnabled":true}})
+            )
+            .merge_update(&active)
+            .is_err()
+        );
+        assert!(
+            RequestScreeningUpdate(json!({"globalPolicy":{"enabled":true}}))
+                .merge_update(&legacy)
+                .is_err()
+        );
+        assert!(
+            serde_json::from_value::<RequestScreeningConfig>(
+                json!({"globalPolicy":{"enabled":true}})
+            )
+            .is_err()
+        );
+        assert!(
+            serde_json::from_value::<RequestScreeningConfig>(json!({"globalPolicy":null})).is_err()
+        );
+        let both = RequestScreeningUpdate(json!({"globalPolicy":{"externalPoolEnabled":true}}))
+            .merge_update(&active)
+            .unwrap();
+        assert_eq!(both.global_mode(), "both");
+        assert!(!both.global_policy.unwrap().risk_fallback_enabled);
+        assert_eq!(
+            serde_json::from_value::<RequestScreeningConfig>(serde_json::to_value(&both).unwrap())
+                .unwrap(),
+            both
+        );
+    }
+    #[test]
     fn request_screening_raw_user_full_match_validation_and_legacy_serialization() {
         let legacy = serde_json::to_value(ScreeningRule::default()).unwrap();
         assert!(legacy.get("requiredUserRawFullMatch").is_none());
@@ -583,5 +925,34 @@ mod tests {
         assert!(invalid.validate().is_err());
         let old: crate::model::config::Config = serde_json::from_str("{}").unwrap();
         assert_eq!(old.request_screening, config);
+    }
+}
+
+#[cfg(test)]
+mod global_storage_tests {
+    use super::*;
+    #[tokio::test]
+    async fn global_pool_screening_persisted_legacy_and_explicit_off_roundtrip() {
+        let url = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL")
+            .expect("isolated PG required");
+        let mut config = crate::model::config::Config::default();
+        config.postgres.url = Some(url);
+        config.postgres.max_connections = 2;
+        let store = crate::storage::postgres::PostgresStore::connect_test(&config)
+            .await
+            .unwrap();
+        for policy in [
+            RequestScreeningConfig::default(),
+            RequestScreeningConfig::new_install(),
+        ] {
+            config.request_screening = policy.clone();
+            store.save_runtime_config(&config).await.unwrap();
+            let loaded = store.load_runtime_config().await.unwrap().unwrap();
+            assert_eq!(loaded.request_screening, policy);
+            let file = serde_json::to_vec(&loaded).unwrap();
+            let file_loaded: crate::model::config::Config = serde_json::from_slice(&file).unwrap();
+            assert_eq!(file_loaded.request_screening, policy);
+        }
+        store.drop_test_schema().await.unwrap();
     }
 }

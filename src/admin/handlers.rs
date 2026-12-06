@@ -1486,8 +1486,18 @@ pub async fn preview_request_screening(
 /// 更新运行时全局配置
 pub async fn update_runtime_config(
     State(state): State<AdminState>,
-    Json(payload): Json<UpdateRuntimeConfigRequest>,
+    payload: Result<Json<UpdateRuntimeConfigRequest>, axum::extract::rejection::JsonRejection>,
 ) -> impl IntoResponse {
+    let payload = match payload {
+        Ok(Json(payload)) => payload,
+        Err(error) => {
+            return (
+                axum::http::StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({"error":error.body_text()})),
+            )
+                .into_response();
+        }
+    };
     match state.service.update_runtime_config(payload) {
         Ok(response) => Json(response).into_response(),
         Err(e) => (e.status_code(), Json(e.into_response())).into_response(),

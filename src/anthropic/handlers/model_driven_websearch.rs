@@ -148,6 +148,7 @@ fn processing_failure_for(
 struct Accounting {
     input_tokens: i32,
     output_tokens: i32,
+    searches: u32,
     credential_id: Option<u64>,
     attempts: Vec<KiroCredentialAttempt>,
 }
@@ -242,6 +243,7 @@ async fn with_keepalive<F: std::future::Future>(
 enum DriveError {
     /// Boxed: `CallFailure` holds a whole error response.
     Model(Box<CallFailure>),
+    Control(super::super::pool_screening::PoolScreeningControl),
     ClientGone,
 }
 
@@ -255,12 +257,18 @@ pub(super) async fn run(ctx: ModelDrivenWebSearchContext) -> websearch::WebSearc
         .map_or(DEFAULT_MAX_SEARCHES, |uses| uses.max(1) as u32)
         .min(MAX_SEARCHES_CEILING);
     // Each search costs one MCP send and one more model call, plus one answer-only retry.
-    ctx.inference_attempt_budget.raise_max_attempts(
-        ctx.inference_attempt_budget
-            .max_attempts()
-            .saturating_add(max_searches.saturating_mul(2))
-            .saturating_add(1),
-    );
+    if ctx
+        .inference_attempt_budget
+        .pool_screening()
+        .is_none_or(|p| p.take_websearch_budget_raise())
+    {
+        ctx.inference_attempt_budget.raise_max_attempts(
+            ctx.inference_attempt_budget
+                .max_attempts()
+                .saturating_add(max_searches.saturating_mul(2))
+                .saturating_add(1),
+        );
+    }
 
     let injections = ctx
         .runtime_config
@@ -303,6 +311,9 @@ pub(super) async fn run(ctx: ModelDrivenWebSearchContext) -> websearch::WebSearc
         {
             Ok(result) => result,
             Err(DriveError::Model(failure)) => return failure_outcome(*failure),
+            Err(DriveError::Control(control)) => {
+                return websearch::WebSearchOutcome::Control(control);
+            }
             Err(DriveError::ClientGone) => unreachable!("non-streaming output has no client"),
         };
         let raw = websearch::raw_websearch_usage(accounting.input_tokens, accounting.output_tokens);
@@ -340,6 +351,11 @@ pub(super) async fn run(ctx: ModelDrivenWebSearchContext) -> websearch::WebSearc
     let keepalive = Duration::from_secs(normalize_stream_keepalive_interval_secs(
         ctx.runtime_config.stream_keepalive_interval_secs,
     ));
+    if let Some(policy) = ctx.inference_attempt_budget.pool_screening() {
+        policy
+            .public_committed
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
     tokio::spawn(stream_loop(
         ctx,
         request,
@@ -368,6 +384,13 @@ pub(super) async fn run(ctx: ModelDrivenWebSearchContext) -> websearch::WebSearc
 }
 
 fn failure_outcome(failure: CallFailure) -> websearch::WebSearchOutcome {
+    if let Some(control) = failure
+        .response
+        .extensions()
+        .get::<super::super::pool_screening::PoolScreeningControl>()
+    {
+        return websearch::WebSearchOutcome::Control(control.clone());
+    }
     websearch::WebSearchOutcome::Failure {
         response: failure.response,
         error_type: failure.error_type,
@@ -447,7 +470,46 @@ async fn stream_loop(
             }
         }
         Err(DriveError::ClientGone) => {}
+        Err(DriveError::Control(control)) => {
+            *completion.lock() = Some(websearch::WebSearchStreamCompletion {
+                raw_input_tokens: accounting.input_tokens,
+                output_tokens: accounting.output_tokens,
+                reported_usage: raw,
+                attribution: accounting.attribution(&ctx.provider),
+                web_search_requests: accounting.searches,
+                stop_reason: "error",
+                failure: Some((control.public_type(), "pool_screening_control")),
+            });
+            let _ = writer
+                .send(SseEvent::new(
+                    "error",
+                    json!({"type":"error","error":control.public_risk().public_error()}),
+                ))
+                .await;
+        }
         Err(DriveError::Model(failure)) => {
+            if let Some(control) = failure
+                .response
+                .extensions()
+                .get::<super::super::pool_screening::PoolScreeningControl>()
+            {
+                *completion.lock() = Some(websearch::WebSearchStreamCompletion {
+                    raw_input_tokens: accounting.input_tokens,
+                    output_tokens: accounting.output_tokens,
+                    reported_usage: raw,
+                    attribution: failure.attribution,
+                    web_search_requests: accounting.searches,
+                    stop_reason: "error",
+                    failure: Some((control.public_type(), "pool_screening_control")),
+                });
+                let _ = writer
+                    .send(SseEvent::new(
+                        "error",
+                        json!({"type":"error","error":control.public_risk().public_error()}),
+                    ))
+                    .await;
+                return;
+            }
             // Headers are already sent, so the failure ends the stream with an error event,
             // the shape the official API uses for mid-stream errors.
             *completion.lock() = Some(websearch::WebSearchStreamCompletion {
@@ -455,7 +517,7 @@ async fn stream_loop(
                 output_tokens: accounting.output_tokens,
                 reported_usage: raw,
                 attribution: failure.attribution,
-                web_search_requests: 0,
+                web_search_requests: accounting.searches,
                 stop_reason: "error",
                 failure: Some((failure.error_type, failure.internal_reason)),
             });
@@ -559,6 +621,7 @@ async fn drive(
                 )
             } else {
                 searches += 1;
+                accounting.searches = searches;
                 let search = websearch::execute_search(
                     &ctx.provider,
                     &ctx.payload,
@@ -590,7 +653,10 @@ async fn drive(
                             text,
                         )
                     }
-                    Err(error_code) => (
+                    Err(websearch::SearchExecutionError::Control(control)) => {
+                        return Err(DriveError::Control(*control));
+                    }
+                    Err(websearch::SearchExecutionError::Tool(error_code)) => (
                         websearch::web_search_error_block(error_code),
                         format!(
                             "The web search failed ({error_code}). Answer without live results and say that the search was unavailable."
@@ -853,7 +919,10 @@ async fn call_model(
         .get(REQWEST_CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .map(str::to_string);
-    let runtime = ctx.provider.runtime_config_snapshot();
+    let runtime = ctx
+        .inference_attempt_budget
+        .provider_config()
+        .unwrap_or_else(|| ctx.provider.runtime_config_snapshot());
     let processing_failure = |detail: String| {
         tracing::warn!(
             request_id = %ctx.request_id,
@@ -891,12 +960,9 @@ async fn call_model(
         Err(NonStreamBodyError::PolicyBlocked) => {
             completion.release();
             return Err(CallFailure {
-                response: envelope::error_response_with_id(
-                    StatusCode::FORBIDDEN,
-                    "permission_error",
-                    "Request stopped by the configured upstream refusal protection policy.",
-                    &ctx.request_id,
-                ),
+                response: ctx
+                    .inference_attempt_budget
+                    .policy_error_response(&ctx.request_id),
                 error_type: "permission_error",
                 internal_reason: "upstream_refusal_policy_blocked",
                 attribution: accounting.attribution(&ctx.provider),

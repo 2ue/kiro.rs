@@ -17917,3 +17917,58 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
     })
     .await;
 }
+
+#[test]
+fn global_pool_screening_concurrent_partial_updates_merge_under_runtime_write_transaction() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, RequestScreeningUpdate};
+    use serde_json::json;
+    let mut config = Config::default();
+    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+        enabled: true,
+        local_pool_enabled: true,
+        external_pool_enabled: false,
+        risk_fallback_enabled: true,
+    });
+    let manager = Arc::new(
+        MultiTokenManager::new(config, vec![KiroCredentials::default()], None, None, false)
+            .unwrap(),
+    );
+    let barrier = Arc::new(std::sync::Barrier::new(3));
+    let threads = [
+        json!({"globalPolicy":{"enabled":false}}),
+        json!({"sessionProtection":{"enabled":true}}),
+    ]
+    .into_iter()
+    .map(|patch| {
+        let manager = manager.clone();
+        let barrier = barrier.clone();
+        std::thread::spawn(move || {
+            barrier.wait();
+            manager
+                .try_update_runtime_config(|config| {
+                    config.request_screening = RequestScreeningUpdate(patch)
+                        .merge_update(&config.request_screening)
+                        .map_err(anyhow::Error::msg)?;
+                    Ok(())
+                })
+                .unwrap();
+        })
+    })
+    .collect::<Vec<_>>();
+    barrier.wait();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    let policy = &manager.runtime_config().request_screening;
+    assert_eq!(policy.global_mode(), "off");
+    assert!(!policy.global_policy.unwrap().risk_fallback_enabled);
+    assert!(policy.session_protection.enabled);
+    let before = manager.runtime_config();
+    assert!(manager.try_update_runtime_config(|config| {
+        config.request_screening=RequestScreeningUpdate(json!({"globalPolicy":{"enabled":true,"externalPoolEnabled":true,"riskFallbackEnabled":true}})).merge_update(&config.request_screening).map_err(anyhow::Error::msg)?;Ok(())
+    }).is_err());
+    assert_eq!(
+        manager.runtime_config().request_screening,
+        before.request_screening
+    );
+}

@@ -3590,7 +3590,19 @@ export interface SessionProtectionConfig {
   blockMatchedErrorSession: boolean
   handlingFee: { enabled: boolean; amountUsd: string; mode?: 'usd' | 'output_tokens'; outputTokens?: number }
 }
-export interface RequestScreeningConfig { rules: ScreeningRule[]; sessionProtection?: SessionProtectionConfig }
+export interface GlobalScreeningPolicy {
+  enabled: boolean
+  localPoolEnabled: boolean
+  externalPoolEnabled: boolean
+  riskFallbackEnabled: boolean
+}
+export interface RequestScreeningConfig {
+  /** Missing preserves the pre-upgrade policy; it is not an explicit Off. */
+  globalPolicy?: GlobalScreeningPolicy
+  schemaVersion?: 2
+  rules: ScreeningRule[]
+  sessionProtection?: SessionProtectionConfig
+}
 
 export interface ThinkingDefaults {
   computation: 'preserve' | 'official' | 'enabled' | 'disabled'

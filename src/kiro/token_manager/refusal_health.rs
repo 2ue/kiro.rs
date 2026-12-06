@@ -116,6 +116,7 @@ impl MultiTokenManager {
         self.redis_store.clone()
     }
 
+    #[cfg(test)]
     pub(crate) fn report_refusal(
         &self,
         id: u64,
@@ -123,17 +124,35 @@ impl MultiTokenManager {
         raw: serde_json::Value,
         model_access_restricted: bool,
     ) {
+        let policy = self
+            .runtime_config_snapshot()
+            .request_screening
+            .session_protection
+            .clone();
+        self.report_refusal_with_content_policy(
+            id,
+            request_id,
+            raw,
+            model_access_restricted,
+            Some(policy),
+        );
+    }
+
+    pub(crate) fn report_refusal_with_content_policy(
+        &self,
+        id: u64,
+        request_id: &str,
+        raw: serde_json::Value,
+        model_access_restricted: bool,
+        content_policy: Option<crate::model::request_screening::SessionProtectionConfig>,
+    ) {
         let config = self
             .runtime_config_snapshot()
             .refusal_protection
             .clone()
             .normalized();
         let now = Instant::now();
-        let protection = self
-            .runtime_config_snapshot()
-            .request_screening
-            .session_protection
-            .clone();
+        let protection = content_policy.unwrap_or_default();
         let metadata =
             serde_json::from_value::<crate::kiro::model::events::MetadataEvent>(raw.clone()).ok();
         if protection.enabled

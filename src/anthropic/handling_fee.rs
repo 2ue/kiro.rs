@@ -67,6 +67,7 @@ struct FeeObservation {
     matched_markers: BTreeSet<String>,
     reason_code: Option<String>,
     public_refusal: Option<super::risk_error::RiskError>,
+    terminal_public_refusal: Option<super::risk_error::RiskError>,
     charge: Option<HandlingFeeCharge>,
     error: Option<HandlingFeeError>,
 }
@@ -111,13 +112,36 @@ impl HandlingFeeState {
         let risk = public_refusal
             .unwrap_or_else(|| super::risk_error::RiskError::from_metadata(&effective));
         state.reason_code.get_or_insert_with(|| risk.code.clone());
+        let risk = risk.with_policy_stop(true);
         state
-            .public_refusal
-            .get_or_insert_with(|| risk.with_policy_stop(true));
+            .terminal_public_refusal
+            .get_or_insert_with(|| risk.clone());
+        state.public_refusal.get_or_insert(risk);
         true
     }
+    #[cfg(test)]
     pub(crate) fn public_refusal(&self) -> Option<super::risk_error::RiskError> {
         self.inner.lock().public_refusal.clone()
+    }
+    /// Source risk evidence can add the configured fee, but cannot replace a
+    /// target channel's independent result. A later trusted target refusal
+    /// creates a new terminal projection without adding a second charge.
+    pub(crate) fn begin_risk_handoff(&self) {
+        let mut state = self.inner.lock();
+        state.terminal_public_refusal = None;
+    }
+    /// A replacement attempt is an explicit final-owner handoff. Intermediate
+    /// usage may have provisionally selected raw=0; the eventual target owns its
+    /// raw usage and price. Historical markers remain and the fee is still one
+    /// additive amount, never accumulated across attempts.
+    pub(crate) fn begin_new_attempt(&self) {
+        let mut state = self.inner.lock();
+        state.terminal_public_refusal = None;
+        state.charge = None;
+        state.error = None;
+    }
+    pub(crate) fn terminal_public_refusal(&self) -> Option<super::risk_error::RiskError> {
+        self.inner.lock().terminal_public_refusal.clone()
     }
     /// Inspect only an actual upstream HTTP-error body or SSE `error` frame.
     /// The caller establishes transport provenance; this parser never visits
@@ -247,6 +271,38 @@ impl HandlingFeeState {
             "applied":state.charge.is_some(),"calculationError":state.error.as_ref().map(|e|e.code)}),
         )
     }
+    /// Progress usage is a projection, not settlement. Reuse the selected fee
+    /// amount when available, while leaving final raw usage to the terminal owner.
+    pub(crate) fn preview_charge(
+        &self,
+        pricing: &PricingCatalog,
+        model: &str,
+        raw_output_tokens: i32,
+    ) -> Result<Option<HandlingFeeCharge>, HandlingFeeError> {
+        let state = self.inner.lock();
+        if let Some(charge) = state.charge.as_ref() {
+            let mut projection = charge.clone();
+            projection.raw_output_tokens = raw_output_tokens;
+            projection.billable_output_tokens = raw_output_tokens
+                .checked_add(charge.added_output_tokens)
+                .ok_or_else(|| {
+                    invalid(
+                        "handling_fee_output_overflow",
+                        "Billable output tokens exceed the supported signed 32-bit range.",
+                    )
+                })?;
+            return Ok(Some(projection));
+        }
+        let copy = HandlingFeeState::new(self.config.clone(), self.markers.clone());
+        {
+            let mut observation = copy.inner.lock();
+            observation.matched_markers = state.matched_markers.clone();
+            observation.reason_code = state.reason_code.clone();
+        }
+        drop(state);
+        copy.charge(pricing, model, raw_output_tokens)
+    }
+
     /// Select the additive amount once at the final public model's output price.
     /// The first terminal caller supplies canonical unadjusted raw tokens. That
     /// finalization is immutable: all later protocol/record projections receive

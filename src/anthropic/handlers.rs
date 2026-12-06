@@ -1070,6 +1070,7 @@ struct CredentialErrorHint {
 
 #[derive(Debug, Clone)]
 struct RequestRuntimeConfig {
+    provider_config: Option<Arc<Config>>,
     extract_thinking: bool,
     force_hide_thinking: bool,
     reasoning_extraction_guard: crate::model::config::ReasoningExtractionGuard,
@@ -1158,6 +1159,7 @@ impl RequestRuntimeConfig {
 
     fn from_app_state(state: &AppState) -> Self {
         Self {
+            provider_config: None,
             extract_thinking: state.extract_thinking,
             force_hide_thinking: state.force_hide_thinking,
             reasoning_extraction_guard: state.reasoning_extraction_guard,
@@ -1243,6 +1245,7 @@ impl RequestRuntimeConfig {
         fallback_token_scale: f64,
     ) -> Self {
         Self {
+            provider_config: Some(Arc::new(config.clone())),
             extract_thinking: config.extract_thinking,
             force_hide_thinking: config.force_hide_thinking,
             reasoning_extraction_guard: config.reasoning_extraction_guard,
@@ -1806,13 +1809,21 @@ impl CachePointRetryRequest {
     }
 }
 
-/// Per-request view of the runtime config, shared across requests until the config changes.
-///
-/// Building it normalizes and copies several config sections (the cache policy alone is tens of
-/// KB in production). Every request needs it, including requests that are about to be turned
-/// away during an overload, so it is built once per config generation and route fallback and
-/// handed out as an `Arc`.
+// Per-request view of the runtime config, shared across requests until the config changes.
+//
+// Building it normalizes and copies several config sections (the cache policy alone is tens of
+// KB in production). Every request needs it, including requests that are about to be turned
+// away during an overload, so it is built once per config generation and route fallback and
+// handed out as an `Arc`.
+tokio::task_local! {
+    static FROZEN_REQUEST_RUNTIME: Arc<RequestRuntimeConfig>;
+}
+
 fn request_runtime_config(state: &AppState, provider: &KiroProvider) -> Arc<RequestRuntimeConfig> {
+    if let Ok(snapshot) = FROZEN_REQUEST_RUNTIME.try_with(Arc::clone) {
+        return snapshot;
+    }
+
     let (config, generation) = provider.runtime_config_snapshot_with_generation();
     let key = RequestRuntimeConfigCacheKey {
         provider: std::ptr::from_ref(provider) as usize,
@@ -1827,10 +1838,12 @@ fn request_runtime_config(state: &AppState, provider: &KiroProvider) -> Arc<Requ
             return cached.clone();
         }
     }
-    let built = Arc::new(RequestRuntimeConfig::from_config_with_fallback(
+    let mut built = RequestRuntimeConfig::from_config_with_fallback(
         &config,
         RequestRuntimeConfig::from_app_state(state),
-    ));
+    );
+    built.provider_config = Some(config);
+    let built = Arc::new(built);
     let mut cache = REQUEST_RUNTIME_CONFIG_CACHE.lock();
     // Entries of older generations are never asked for again.
     cache.retain(|(cached_key, _)| {
@@ -1908,7 +1921,7 @@ async fn maybe_raw_external_direct_response(
     let reason = manager
         .direct_policy_reason(&config, endpoint, raw_probe.model.as_deref().unwrap_or(""))
         .await?;
-    let request_id = envelope::request_id();
+    let request_id = inference_attempt_budget.request_id().to_string();
     let direct_model_resolution = raw_probe
         .model
         .as_deref()
@@ -1994,7 +2007,7 @@ async fn maybe_raw_external_preflight_response(
         return None;
     }
 
-    let request_id = envelope::request_id();
+    let request_id = inference_attempt_budget.request_id().to_string();
     tracing::warn!(
         request_id,
         reason = %reason,
@@ -2032,6 +2045,9 @@ async fn maybe_raw_external_preflight_response(
         .forward_with_failover_result(config.clone(), route)
         .await;
     Some(match outcome {
+        ExternalPoolForwardOutcome::Control(control) => {
+            RawExternalPreflightDecision::Response(control.response(&request_id))
+        }
         ExternalPoolForwardOutcome::Response(response) => {
             RawExternalPreflightDecision::Response(response)
         }
@@ -2427,6 +2443,10 @@ impl ExternalFallbackContext {
     }
 
     fn configure_local_retry_handoff(&self, budget: &InferenceAttemptBudget) {
+        if !budget.permits_pool(super::pool_screening::PoolSide::External) {
+            budget.configure_local_retry_handoff(0, Arc::new(|| Box::pin(async { false })));
+            return;
+        }
         if !self.config.local_retry_handoff_enabled
             || !self.config.fallback_on_local_transient_exhausted
         {
@@ -2514,6 +2534,13 @@ impl ExternalFallbackContext {
         request_id: &str,
         model_resolution: Option<ModelResolution>,
     ) -> Option<Response> {
+        if !self
+            .inference_attempt_budget
+            .permits_pool(super::pool_screening::PoolSide::External)
+        {
+            return None;
+        }
+
         let reason = self
             .manager
             .direct_policy_reason(&self.config, &self.endpoint, &self.payload.model)
@@ -2538,6 +2565,7 @@ impl ExternalFallbackContext {
             .await
         {
             ExternalPoolForwardOutcome::Response(response) => Some(response),
+            ExternalPoolForwardOutcome::Control(control) => Some(control.response(request_id)),
             // Explicit direct mode is a hard routing boundary. The external
             // manager may retry or switch external pools internally, but a
             // terminal external error must never fall through to local
@@ -2551,6 +2579,13 @@ impl ExternalFallbackContext {
         request_id: &str,
         model_resolution: Option<ModelResolution>,
     ) -> Option<Response> {
+        if !self
+            .inference_attempt_budget
+            .permits_pool(super::pool_screening::PoolSide::External)
+        {
+            return None;
+        }
+
         let mut external = self.clone();
         external.model_resolution = model_resolution;
         let route = match external.route_request(
@@ -2573,6 +2608,7 @@ impl ExternalFallbackContext {
             .await
         {
             ExternalPoolForwardOutcome::Response(response) => Some(response),
+            ExternalPoolForwardOutcome::Control(control) => Some(control.response(request_id)),
             ExternalPoolForwardOutcome::FinalError(err) => Some(err.into_response(request_id)),
         }
     }
@@ -2582,6 +2618,13 @@ impl ExternalFallbackContext {
         request_id: &str,
         model: Option<&str>,
     ) -> Option<LocalPoolPreflightExternalOutcome> {
+        if !self
+            .inference_attempt_budget
+            .permits_pool(super::pool_screening::PoolSide::External)
+        {
+            return None;
+        }
+
         if !self.config.local_pool_preflight_enabled {
             return None;
         }
@@ -2661,6 +2704,7 @@ impl ExternalFallbackContext {
             .await?
         {
             ExternalPoolForwardOutcome::Response(response) => Some(response),
+            ExternalPoolForwardOutcome::Control(control) => Some(control.response(request_id)),
             ExternalPoolForwardOutcome::FinalError(err) => Some(err.into_response(request_id)),
         }
     }
@@ -2719,6 +2763,16 @@ impl ExternalFallbackContext {
         diagnostic_attempts: Vec<KiroCredentialAttempt>,
         stage: Option<&'static str>,
     ) -> Option<ExternalPoolForwardOutcome> {
+        if let Some(control) = self.inference_attempt_budget.pool_control() {
+            return Some(ExternalPoolForwardOutcome::Control(control));
+        }
+        if !self
+            .inference_attempt_budget
+            .permits_pool(super::pool_screening::PoolSide::External)
+        {
+            return None;
+        }
+
         let Some(classified_reason) =
             classify_local_error_for_external_fallback_with_scheduler_kind(
                 error_message,
@@ -3533,47 +3587,34 @@ impl RequestUsageContext {
         metadata: &crate::kiro::model::events::MetadataEvent,
     ) {
         let budget = &self.latency.inference_attempt_budget;
-        let chargeable = budget
-            .handling_fee()
-            .is_some_and(|fee| fee.observe_trusted(metadata));
-        let risk = super::risk_error::RiskError::from_metadata(metadata);
+        let applied =
+            budget.observe_upstream_refusal(super::pool_screening::PoolSide::Local, metadata);
+        let risk = super::risk_error::RiskError::from_metadata(metadata).with_policy_stop(applied);
+        self.merge_error_metadata(Some(json!({"riskError":risk,"poolScreening":budget.pool_screening().and_then(|p|p.metadata())})));
+        // A fee receipt never grants permission to write content holds or tags.
+        if budget
+            .content_policy(super::pool_screening::PoolSide::Local)
+            .is_none()
+        {
+            return;
+        }
         let Some(protection) = budget.protection() else {
-            self.merge_error_metadata(Some(json!({"riskError":risk})));
             return;
         };
         if let Some(fee) = protection.handling_fee_assessment(metadata) {
             self.merge_error_metadata(Some(json!({"handlingFeeAssessment":fee})));
         }
-        let session_block = protection.config.enabled
-            && (metadata.session_block_signal(
-                protection.config.block_content_filtered_session,
-                protection.config.block_cyber_session,
-                protection.config.block_model_access_restricted_session,
-            ) || (protection.config.block_matched_error_session
-                && !metadata.matched_error_markers.is_empty()));
-        let account_disable = metadata
-            .account_protection_tag(
-                protection.config.enabled && protection.config.disable_selected_model_account,
-                protection.config.enabled
-                    && protection.config.disable_model_access_restricted_account,
-            )
-            .is_some();
-        let risk = risk
-            .with_policy_stop(session_block || account_disable || chargeable)
-            .with_non_retryable_request(protection.config.non_retryable_upstream_refusal);
-        self.merge_error_metadata(Some(json!({"riskError":risk})));
-        if session_block || account_disable || chargeable {
-            budget.set_risk_error(risk);
-            // This stops every local/external retry sharing the request budget,
-            // even when the client supplied no stable conversation identity.
-            budget.stop_for_policy();
-        }
-        match protection.upstream(&self.request_id,credential_id,credential_label,metadata).await {
-            Ok(incident)=>self.merge_error_metadata(Some(json!({"screeningIncident":{"id":incident,"sessionBlockRequested":session_block,"accountDisableRequested":account_disable}}))),
-            Err(error)=>{
-                tracing::error!(%error,request_id=%self.request_id,"upstream screening incident persistence failed; current request retries remain stopped");
-                self.merge_error_metadata(Some(json!({"screeningIncident":{"persistenceFailed":true,"sessionBlockRequested":session_block,"accountDisableRequested":account_disable}})));
-            },
+        match protection
+            .upstream(&self.request_id, credential_id, credential_label, metadata)
+            .await
+        {
+            Ok(incident) => self.merge_error_metadata(Some(
+                json!({"screeningIncident":{"id":incident,"policyActionRequested":applied}}),
+            )),
+            Err(error) => {
+                tracing::error!(%error,request_id=%self.request_id,"upstream screening incident persistence failed");
+                self.merge_error_metadata(Some(json!({"screeningIncident":{"persistenceFailed":true,"policyActionRequested":applied}})));
+            }
         }
     }
     fn elapsed_ms(&self) -> u64 {
@@ -5540,7 +5581,7 @@ impl CredentialUsageContext {
             .request
             .latency
             .inference_attempt_budget
-            .policy_stopped()
+            .policy_interrupted()
             .then(|| {
                 self.request
                     .error_metadata
@@ -5620,7 +5661,7 @@ impl CredentialUsageContext {
             .request
             .latency
             .inference_attempt_budget
-            .policy_stopped()
+            .policy_interrupted()
         {
             self.request
                 .latency
@@ -5963,6 +6004,22 @@ impl CredentialUsageContext {
         public_error: Option<UsagePublicError>,
         kiro_metering_usage: Option<f64>,
     ) {
+        if let Some(policy) = self
+            .request
+            .latency
+            .inference_attempt_budget
+            .pool_screening()
+            && policy.suppress_intermediate_usage(super::pool_screening::PoolSide::Local)
+        {
+            policy.record_source_evidence(super::pool_screening::PoolSide::Local,json!({
+                "status":status,"credentialId":self.credential_id,"credentialLabel":self.credential_label,
+                "attempts":self.credential_attempts,"rawUsage":raw_usage.map(|usage|usage.to_anthropic_usage_json()),"kiroMeteringUsage":kiro_metering_usage,
+                "errorType":error_type,"errorDetail":error_detail,
+                "priorExternalAttempts":self.request.external_attempts,
+                "localPreflight":self.request.local_preflight,
+            }));
+            return;
+        }
         let delivery = self.request.delivered.lock().clone();
         let billing_override = *self.request.billing_override.lock();
         let empty_delivery = billing_override.is_some() && !delivery.has_answer();
@@ -6072,6 +6129,14 @@ impl CredentialUsageContext {
                 self.error_metadata.clone(),
                 self.request.error_metadata.lock().clone(),
             ));
+        if !self
+            .request
+            .latency
+            .inference_attempt_budget
+            .claim_final_usage()
+        {
+            return;
+        }
         self.request.recorded.store(true, Ordering::Release);
         self.request.recorder.record(UsageRecord {
             id: self.request.request_id.clone(),
@@ -6134,7 +6199,11 @@ impl CredentialUsageContext {
             local_preflight: self.request.local_preflight.clone(),
             external_pool_id: None,
             external_pool_name: None,
-            external_attempts: self.request.external_attempts.clone(),
+            external_attempts: self
+                .request
+                .latency
+                .inference_attempt_budget
+                .merge_deferred_external_attempts(self.request.external_attempts.clone()),
             usage_projection_applied: None,
             external_pool_billing: None,
             error_type,
@@ -6503,7 +6572,21 @@ fn wrap_model_driven_websearch_stream(
         (data_stream, Some(guard), completion),
         move |(mut data_stream, mut guard, completion)| async move {
             match data_stream.next().await {
-                Some(Ok(chunk)) => Some((Ok(chunk), (data_stream, guard, completion))),
+                Some(Ok(chunk)) => {
+                    if let Some(guard) = guard.as_ref()
+                        && let Ok(text) = std::str::from_utf8(&chunk)
+                    {
+                        let mut delivered = guard.context().request.delivered.lock();
+                        for line in text.lines() {
+                            if let Some(data) = line.strip_prefix("data:")
+                                && let Ok(value) = serde_json::from_str::<Value>(data.trim())
+                            {
+                                delivered.observe_value(&value);
+                            }
+                        }
+                    }
+                    Some((Ok(chunk), (data_stream, guard, completion)))
+                }
                 Some(Err(error)) => {
                     if let Some(guard) = guard.take() {
                         tracing::warn!(
@@ -6571,7 +6654,36 @@ fn finish_model_driven_websearch_stream(
         .context()
         .clone()
         .with_credential_attribution(result.attribution);
+    context
+        .request
+        .set_web_search_requests(result.web_search_requests);
     if let Some((error_type, internal_reason)) = result.failure {
+        *context.request.billing_override.lock() =
+            Some(context.request.delivered.lock().partial_usage());
+        if let Some(control) = context
+            .request
+            .latency
+            .inference_attempt_budget
+            .pool_control()
+        {
+            context
+                .request
+                .mark_stream_terminal(StreamTerminalReason::UpstreamStatusError);
+            context.record_stream_failure_from_context_with_public_error(
+                UsageRecordStatus::StreamError,
+                Some(raw_usage),
+                Some((control.public_type().into(), control.public_risk().detail())),
+                None,
+                None,
+                None,
+                Some(UsagePublicError {
+                    status_code: control.public_status().as_u16(),
+                    error_type: control.public_type().into(),
+                    message: control.public_risk().message,
+                }),
+            );
+            return;
+        }
         context
             .request
             .mark_stream_terminal(StreamTerminalReason::UpstreamStatusError);
@@ -6772,7 +6884,7 @@ fn prepare_usage_context_with_inference_attempt_budget(
         .as_ref()
         .map(|plan| plan.cache_jitter_seed())
         .unwrap_or(0);
-    let request_id = envelope::request_id();
+    let request_id = inference_attempt_budget.request_id().to_string();
     let error_id = request_id.clone();
     let reported_cache_creation_seed = prompt_cache_profile
         .as_ref()
@@ -6890,7 +7002,7 @@ fn prepare_usage_context_with_inference_attempt_budget(
         fallback_reason: None,
         local_preflight: None,
         external_attempts: Vec::new(),
-        started_at: Instant::now(),
+        started_at: inference_attempt_budget.started_at().into(),
         first_token_latency_ms: Arc::new(AtomicU64::new(0)),
         capacity_weight_units: Arc::new(AtomicU32::new(1)),
         recorded: Arc::new(AtomicBool::new(false)),
@@ -7385,6 +7497,9 @@ fn map_provider_error_with_admission_feedback(
     attribution: Option<&RequestRejectionAttribution>,
     prompt_context: Option<ProviderErrorContext<'_>>,
 ) -> Response {
+    if let Some(control) = super::pool_screening::PoolScreeningControl::from_error(&err) {
+        return control.response(request_id.unwrap_or("req_risk"));
+    }
     apply_local_temporary_admission_backoff(attribution, &err, provider);
     map_provider_error(err, request_id, error_id, provider, prompt_context)
 }
@@ -7396,6 +7511,9 @@ fn map_provider_error(
     provider: Option<&crate::kiro::provider::KiroProvider>,
     prompt_context: Option<ProviderErrorContext<'_>>,
 ) -> Response {
+    if let Some(control) = super::pool_screening::PoolScreeningControl::from_error(&err) {
+        return control.response(request_id.unwrap_or("req_risk"));
+    }
     if let Some(kind) = err.downcast_ref::<UpstreamTimeoutKind>() {
         return kind.response(request_id.or(error_id).unwrap_or("req_upstream_timeout"));
     }
@@ -8460,6 +8578,10 @@ pub(crate) fn missing_max_tokens_default_value(state: &AppState) -> i32 {
 
 /// Live runtime config so admin changes apply without a restart.
 fn live_runtime_config(state: &AppState) -> Arc<RequestRuntimeConfig> {
+    if let Ok(snapshot) = FROZEN_REQUEST_RUNTIME.try_with(Arc::clone) {
+        return snapshot;
+    }
+
     match state.kiro_provider.as_ref() {
         Some(provider) => request_runtime_config(state, provider),
         None => Arc::new(RequestRuntimeConfig::from_app_state(state)),
@@ -8922,7 +9044,7 @@ async fn post_messages_inner(
             );
             thinking_intent.restore(&mut external_payload);
             external.refresh_payload(&external_payload);
-            let request_id = envelope::request_id();
+            let request_id = inference_attempt_budget.request_id().to_string();
             let direct_model_resolution = Some(external_request_model_resolution(&payload.model));
             if let Some(response) = external
                 .route_policy_response(&request_id, direct_model_resolution)
@@ -9006,7 +9128,7 @@ async fn post_messages_inner(
         return envelope::error_response(StatusCode::BAD_REQUEST, "invalid_request_error", message);
     }
     if let Some(external) = external_fallback.as_ref() {
-        let request_id = envelope::request_id();
+        let request_id = inference_attempt_budget.request_id().to_string();
         let direct_model_resolution = Some(external_request_model_resolution(&payload.model));
         if let Some(response) = external
             .direct_policy_response(&request_id, direct_model_resolution)
@@ -9101,7 +9223,7 @@ async fn post_messages_inner(
         );
 
         if let Some(external) = external_fallback.as_ref() {
-            let request_id = envelope::request_id();
+            let request_id = inference_attempt_budget.request_id().to_string();
             let preflight_model = model_resolution
                 .upstream_model
                 .as_deref()
@@ -9227,6 +9349,18 @@ async fn post_messages_inner(
         };
         let usage_context = usage_guard.take();
         return match outcome {
+            websearch::WebSearchOutcome::Control(control) => {
+                if control.to.is_none() {
+                    usage_context
+                        .attach_credential(None, None, false, false, Vec::new())
+                        .record_websearch_failure(
+                            control.response(&request_id).status(),
+                            control.public_type(),
+                            "pool_screening_control",
+                        );
+                }
+                return control.response(&request_id);
+            }
             websearch::WebSearchOutcome::StreamingSuccess {
                 response,
                 completion,
@@ -9610,6 +9744,7 @@ async fn call_api_stream_maybe_fail_fast(
     dispatch_model_filter: Option<&str>,
     inference_attempt_budget: Arc<InferenceAttemptBudget>,
 ) -> anyhow::Result<crate::kiro::provider::KiroStreamResponse> {
+    inference_attempt_budget.begin_retry_dispatch();
     within_first_output_deadline(
         inference_attempt_budget.as_ref(),
         Box::pin(call_api_stream_maybe_fail_fast_within_attempt(
@@ -9637,7 +9772,16 @@ async fn call_api_stream_maybe_fail_fast_within_attempt(
     dispatch_model_filter: Option<&str>,
     inference_attempt_budget: Arc<InferenceAttemptBudget>,
 ) -> anyhow::Result<crate::kiro::provider::KiroStreamResponse> {
-    let (acquire_mode, preserve_external_attempt) = if let Some(external) = external_fallback {
+    if let Some(control) = inference_attempt_budget.pool_control() {
+        return Err(control.into());
+    }
+    let target_local = inference_attempt_budget
+        .pool_screening()
+        .and_then(|p| p.target())
+        == Some(super::pool_screening::PoolSide::Local);
+    let (acquire_mode, preserve_external_attempt) = if target_local {
+        (AcquireMode::WaitForCapacity, false)
+    } else if let Some(external) = external_fallback {
         external.local_attempt_policy().await
     } else {
         (AcquireMode::WaitForCapacity, false)
@@ -9687,6 +9831,7 @@ async fn call_api_maybe_fail_fast(
     dispatch_model_filter: Option<&str>,
     inference_attempt_budget: Arc<InferenceAttemptBudget>,
 ) -> anyhow::Result<crate::kiro::provider::KiroApiResponse> {
+    inference_attempt_budget.begin_retry_dispatch();
     within_first_output_deadline(
         inference_attempt_budget.as_ref(),
         Box::pin(call_api_maybe_fail_fast_within_attempt(
@@ -9714,7 +9859,16 @@ async fn call_api_maybe_fail_fast_within_attempt(
     dispatch_model_filter: Option<&str>,
     inference_attempt_budget: Arc<InferenceAttemptBudget>,
 ) -> anyhow::Result<crate::kiro::provider::KiroApiResponse> {
-    let (acquire_mode, preserve_external_attempt) = if let Some(external) = external_fallback {
+    if let Some(control) = inference_attempt_budget.pool_control() {
+        return Err(control.into());
+    }
+    let target_local = inference_attempt_budget
+        .pool_screening()
+        .and_then(|p| p.target())
+        == Some(super::pool_screening::PoolSide::Local);
+    let (acquire_mode, preserve_external_attempt) = if target_local {
+        (AcquireMode::WaitForCapacity, false)
+    } else if let Some(external) = external_fallback {
         external.local_attempt_policy().await
     } else {
         (AcquireMode::WaitForCapacity, false)
@@ -9825,6 +9979,7 @@ async fn maybe_local_pool_preflight_external_response(
         maybe_local_pool_preflight_external_outcome(external_fallback, request_id, model).await?;
     Some(match preflight.outcome {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => control.response(request_id),
         ExternalPoolForwardOutcome::FinalError(err) => err.into_response(request_id),
     })
 }
@@ -9939,6 +10094,7 @@ async fn maybe_external_fallback_after_websearch_mcp_failure(
     .await?;
     Some(match outcome {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => control.response(request_id),
         ExternalPoolForwardOutcome::FinalError(err) => err.into_response(request_id),
     })
 }
@@ -10107,6 +10263,7 @@ async fn call_stream_local_rescue_after_external_error(
     capacity_weight_units: u32,
     dispatch_model_filter: Option<&str>,
 ) -> anyhow::Result<crate::kiro::provider::KiroStreamResponse> {
+    external.inference_attempt_budget.begin_retry_dispatch();
     within_first_output_deadline(
         external.inference_attempt_budget.as_ref(),
         Box::pin(
@@ -10187,6 +10344,7 @@ async fn call_non_stream_local_rescue_after_external_error(
     capacity_weight_units: u32,
     dispatch_model_filter: Option<&str>,
 ) -> anyhow::Result<crate::kiro::provider::KiroApiResponse> {
+    external.inference_attempt_budget.begin_retry_dispatch();
     within_first_output_deadline(
         external.inference_attempt_budget.as_ref(),
         Box::pin(
@@ -10607,6 +10765,7 @@ async fn handle_stream_request(
         let local_reason = outcome.local_reason;
         match outcome.outcome {
             ExternalPoolForwardOutcome::Response(response) => return response,
+            ExternalPoolForwardOutcome::Control(control) => return control.response(&request_id),
             ExternalPoolForwardOutcome::FinalError(err) => {
                 if let Some(external) = external_fallback.as_ref() {
                     if let Some(reason) = budgeted_local_rescue_reason_after_external_route_error(
@@ -10804,6 +10963,9 @@ async fn handle_stream_request(
                                     ExternalPoolForwardOutcome::Response(response) => {
                                         return response;
                                     }
+                                    ExternalPoolForwardOutcome::Control(control) => {
+                                        return control.response(&request_id);
+                                    }
                                     ExternalPoolForwardOutcome::FinalError(err) => {
                                         return err.into_response(&request_id);
                                     }
@@ -10911,6 +11073,9 @@ async fn handle_stream_request(
                                 match outcome {
                                     ExternalPoolForwardOutcome::Response(response) => {
                                         return response;
+                                    }
+                                    ExternalPoolForwardOutcome::Control(control) => {
+                                        return control.response(&request_id);
                                     }
                                     ExternalPoolForwardOutcome::FinalError(err) => {
                                         if let Some(external) = external_fallback.as_ref() {
@@ -11057,6 +11222,9 @@ async fn handle_stream_request(
                     {
                         match outcome {
                             ExternalPoolForwardOutcome::Response(response) => return response,
+                            ExternalPoolForwardOutcome::Control(control) => {
+                                return control.response(&request_id);
+                            }
                             ExternalPoolForwardOutcome::FinalError(err) => {
                                 if let Some(external) = external_fallback.as_ref() {
                                     let local_fallback_reason =
@@ -11265,7 +11433,12 @@ async fn handle_stream_request(
 
     // 创建 SSE 流
     let response_request_id = credential_usage.request.request_id.clone();
-    let empty_turn_config = provider.runtime_config_snapshot();
+    let empty_turn_config = credential_usage
+        .request
+        .latency
+        .inference_attempt_budget
+        .provider_config()
+        .unwrap_or_else(|| provider.runtime_config_snapshot());
     credential_usage.request.latency.empty_turn_status.store(
         super::empty_turn_policy::empty_turn_status(&empty_turn_config)
             .0
@@ -11468,40 +11641,19 @@ struct NonStreamProtection<'a> {
 
 impl NonStreamProtection<'_> {
     async fn inspect(&self, metadata: &crate::kiro::model::events::MetadataEvent) -> bool {
-        let Some(protection) = self.budget.protection() else {
-            return false;
-        };
-        if metadata.content_filter_refusal().is_none() {
+        if metadata.content_filter_refusal().is_none() && metadata.matched_error_markers.is_empty()
+        {
             return false;
         }
-        let session_block = protection.config.enabled
-            && (metadata.session_block_signal(
-                protection.config.block_content_filtered_session,
-                protection.config.block_cyber_session,
-                protection.config.block_model_access_restricted_session,
-            ) || (protection.config.block_matched_error_session
-                && !metadata.matched_error_markers.is_empty()));
-        let account_disable = metadata
-            .account_protection_tag(
-                protection.config.enabled && protection.config.disable_selected_model_account,
-                protection.config.enabled
-                    && protection.config.disable_model_access_restricted_account,
-            )
-            .is_some();
-        let fee_only = protection.config.handling_fee.configured_positive()
-            && !metadata
-                .matching_error_markers(&protection.config.upstream_error_markers)
-                .is_empty();
-        if !(session_block || account_disable || fee_only) {
-            return false;
-        }
-        if session_block || account_disable {
-            self.completion.report_refusal(
-                self.request_id,
-                json!(metadata),
-                metadata.model_access_restricted(),
-            );
-        }
+        // Short health cooldowns remain independent from content/account policy.
+        self.completion.report_refusal_with_content_policy(
+            self.request_id,
+            json!(metadata),
+            metadata.model_access_restricted(),
+            self.budget
+                .content_policy(super::pool_screening::PoolSide::Local)
+                .cloned(),
+        );
         if let Some(usage) = self.usage {
             usage.merge_error_metadata(Some(json!({"upstreamRefusal":metadata})));
             usage
@@ -11512,33 +11664,26 @@ impl NonStreamProtection<'_> {
                 )
                 .await;
         } else {
-            let chargeable = self
+            self.budget
+                .observe_upstream_refusal(super::pool_screening::PoolSide::Local, metadata);
+            if self
                 .budget
-                .handling_fee()
-                .is_some_and(|fee| fee.observe_trusted(metadata));
-            if session_block || account_disable || chargeable {
-                self.budget.set_risk_error(
-                    super::risk_error::RiskError::from_metadata(metadata)
-                        .with_policy_stop(true)
-                        .with_non_retryable_request(
-                            protection.config.non_retryable_upstream_refusal,
-                        ),
-                );
-                self.budget.stop_for_policy();
-            }
-            if let Err(error) = protection
-                .upstream(
-                    self.request_id,
-                    self.completion.credential_id(),
-                    self.credential_label.clone(),
-                    metadata,
-                )
-                .await
+                .content_policy(super::pool_screening::PoolSide::Local)
+                .is_some()
+                && let Some(protection) = self.budget.protection()
+                && let Err(error) = protection
+                    .upstream(
+                        self.request_id,
+                        self.completion.credential_id(),
+                        self.credential_label.clone(),
+                        metadata,
+                    )
+                    .await
             {
-                tracing::error!(%error,request_id=self.request_id,"WebSearch refusal evidence persistence failed; policy stop remains enforced");
+                tracing::error!(%error,request_id=self.request_id,"WebSearch refusal evidence persistence failed");
             }
         }
-        self.budget.policy_stopped()
+        self.budget.policy_interrupted()
     }
 }
 
@@ -11687,9 +11832,13 @@ async fn read_non_stream_body_with_first_output_deadline(
             }
         }
         if saw_content
-            && protection
-                .as_ref()
-                .is_none_or(|p| p.budget.protection().is_none())
+            && protection.as_ref().is_none_or(|p| {
+                p.budget.protection().is_none()
+                    && p.budget.handling_fee().is_none()
+                    && p.budget
+                        .content_policy(super::pool_screening::PoolSide::Local)
+                        .is_none()
+            })
         {
             policy_decoder = None;
         }
@@ -12655,7 +12804,7 @@ fn finish_stream_error(
         .request
         .latency
         .inference_attempt_budget
-        .policy_stopped()
+        .policy_interrupted()
         && !state
             .usage_guard
             .context()
@@ -12927,7 +13076,9 @@ async fn wait_before_empty_turn_retry(
     attempt_budget: &InferenceAttemptBudget,
 ) {
     let delay = super::empty_turn_policy::empty_turn_retry_delay(
-        &provider.runtime_config_snapshot(),
+        &attempt_budget
+            .provider_config()
+            .unwrap_or_else(|| provider.runtime_config_snapshot()),
         retry_index,
         fastrand::f64(),
     );
@@ -13125,7 +13276,7 @@ async fn retry_stream_before_downstream_commit_inner(
         .request
         .latency
         .inference_attempt_budget
-        .policy_stopped()
+        .policy_interrupted()
     {
         return StreamRetryOutcome::NotRetried(state);
     }
@@ -13148,22 +13299,20 @@ async fn retry_stream_before_downstream_commit_inner(
             .as_deref()
             .cloned()
             .or_else(|| serde_json::from_str::<KiroRequest>(&plan.request_body).ok());
-        if let Some(mut request) = request {
-            if let Some(repair) = plan
+        if let Some(mut request) = request
+            && let Some(repair) = plan
                 .context_template
                 .response_tool_policy
                 .repair_filtered_tool_retry(&mut request)
-            {
-                if let Ok(body) = serialize_kiro_request(&request) {
-                    plan.request_body = Arc::<str>::from(body);
-                    plan.kiro_request = Some(Arc::new(request));
-                    plan.base_usage_context
-                        .merge_error_metadata(Some(json!({"toolRetryRepair":repair})));
-                    // A later read/usage-only retry must not resurrect the
-                    // original placeholder definitions after this repair.
-                    state.retry_plan = Some(plan.clone());
-                }
-            }
+            && let Ok(body) = serialize_kiro_request(&request)
+        {
+            plan.request_body = Arc::<str>::from(body);
+            plan.kiro_request = Some(Arc::new(request));
+            plan.base_usage_context
+                .merge_error_metadata(Some(json!({"toolRetryRepair":repair})));
+            // A later read/usage-only retry must not resurrect the
+            // original placeholder definitions after this repair.
+            state.retry_plan = Some(plan.clone());
         }
     }
 
@@ -13229,7 +13378,12 @@ async fn retry_stream_before_downstream_commit_inner(
     if reason == StreamRetryReason::UsageOnly || is_empty_turn_detail(&detail) {
         // 空回重试的等待：原账号的并发已经释放，等待期间不占账号。等待不能越过首输出前的
         // 保留窗口——窗口一到就要开始给客户端发字节，之后不能再换号。
-        let config = plan.provider.runtime_config_snapshot();
+        let config = plan
+            .base_usage_context
+            .latency
+            .inference_attempt_budget
+            .provider_config()
+            .unwrap_or_else(|| plan.provider.runtime_config_snapshot());
         let delay = super::empty_turn_policy::empty_turn_retry_delay(
             &config,
             state.attempt_number,
@@ -13331,6 +13485,12 @@ async fn retry_stream_before_downstream_commit_inner(
             StreamRetryOutcome::Retried(state)
         }
         Err(err) => {
+            if let Some(control) = super::pool_screening::PoolScreeningControl::from_error(&err) {
+                state
+                    .ctx
+                    .record_stream_error("permission_error", control.public_risk().detail());
+                return StreamRetryOutcome::NotRetried(state);
+            }
             let retry_detail = format!("stream retry dispatch failed: {}", err);
             if let Some(external) = plan.external_fallback.as_ref() {
                 let message = err.to_string();
@@ -13359,6 +13519,18 @@ async fn retry_stream_before_downstream_commit_inner(
                     );
                     // The external manager records usage for this request from here on, so the
                     // local attempt must not write a second, failed record.
+                    if let ExternalPoolForwardOutcome::Control(control) = outcome {
+                        state.ctx.record_stream_error(
+                            "permission_error",
+                            control.public_risk().detail(),
+                        );
+                        // The caller has not committed any response. Leave the
+                        // typed receipt on the budget and finish without bytes;
+                        // request entry performs the single legal handoff.
+                        state.retry_plan = None;
+                        state.external_passthrough = None;
+                        return StreamRetryOutcome::NotRetried(state);
+                    }
                     state.retry_plan = None;
                     state.external_passthrough =
                         Some(external_passthrough_stream(outcome, &plan.request_id).await);
@@ -13410,6 +13582,10 @@ async fn external_passthrough_stream(
     request_id: &str,
 ) -> BoxStream<'static, Result<Bytes, axum::Error>> {
     let (error_type, message) = match outcome {
+        ExternalPoolForwardOutcome::Control(control) => (
+            "permission_error".to_string(),
+            control.public_risk().message,
+        ),
         ExternalPoolForwardOutcome::Response(response) if response.status().is_success() => {
             return response.into_body().into_data_stream().boxed();
         }
@@ -13589,7 +13765,7 @@ fn create_sse_stream(
                 return Some((stream::iter(bytes), state));
             }
 
-            if !state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
+            if !state.usage_guard.context().request.latency.inference_attempt_budget.policy_interrupted() {
                 let tool_events = state.ctx.flush_initial_tool_input_deadline();
                 if !tool_events.is_empty() {
                     state.usage_guard.context().request.mark_stream_events(&tool_events);
@@ -13603,7 +13779,7 @@ fn create_sse_stream(
             }
             let idle_sleep = sleep_until(state.idle_deadline);
             tokio::pin!(idle_sleep);
-            let initial_tool_deadline = if state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
+            let initial_tool_deadline = if state.usage_guard.context().request.latency.inference_attempt_budget.policy_interrupted() {
                 None
             } else {
                 state.ctx.pending_initial_tool_input_deadline()
@@ -13658,10 +13834,10 @@ fn create_sse_stream(
                                     if let Some(raw) = &error.raw_error_body {
                                         let event = Event::Exception { exception_type:"json_error".into(), message:raw.clone() };
                                         if let Some(metadata) = state.usage_guard.context().request.latency.inference_attempt_budget.refusal_metadata(&event) {
-                                            state.completion.report_refusal(&state.usage_guard.context().request.request_id,json!(metadata),metadata.model_access_restricted());
+                                            state.completion.report_refusal_with_content_policy(&state.usage_guard.context().request.request_id,json!(metadata),metadata.model_access_restricted(),state.usage_guard.context().request.latency.inference_attempt_budget.content_policy(super::pool_screening::PoolSide::Local).cloned());
                                             state.usage_guard.context().request.merge_error_metadata(Some(json!({"upstreamRefusal":metadata})));
                                             state.usage_guard.context().request.record_upstream_screening_incident(state.completion.credential_id(),state.usage_guard.context().credential_label.clone(),&metadata).await;
-                                            if state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
+                                            if state.usage_guard.context().request.latency.inference_attempt_budget.policy_interrupted() {
                                                 state.ctx.record_stream_error("permission_error",state.usage_guard.context().request.latency.inference_attempt_budget.policy_error_detail());
                                                 let bytes=finish_stream_error(&mut state,UsageRecordStatus::StreamError,StreamTerminalReason::UpstreamJsonException);
                                                 return Some((stream::iter(bytes),state));
@@ -13781,15 +13957,16 @@ fn create_sse_stream(
                                                     .suppressed_tool_context_leak_blocks();
                                                 if let Some(metadata) = state.usage_guard.context().request.latency.inference_attempt_budget.refusal_metadata(&event)
                                                 {
-                                                    state.completion.report_refusal(
+                                                    state.completion.report_refusal_with_content_policy(
                                                         &state.usage_guard.context().request.request_id,
                                                         json!(metadata),
                                                         metadata.model_access_restricted(),
+                                                        state.usage_guard.context().request.latency.inference_attempt_budget.content_policy(super::pool_screening::PoolSide::Local).cloned(),
                                                     );
                                                     state.usage_guard.context().request.record_upstream_screening_incident(
                                                         state.completion.credential_id(),state.usage_guard.context().credential_label.clone(),&metadata).await;
                                                     state.usage_guard.context().request.merge_error_metadata(Some(json!({ "upstreamRefusal": metadata })));
-                                                    if state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
+                                                    if state.usage_guard.context().request.latency.inference_attempt_budget.policy_interrupted() {
                                                         // Do not process later content/tool frames from this chunk,
                                                         // or wait for EOF before enforcing the configured hold.
                                                         break;
@@ -13802,6 +13979,7 @@ fn create_sse_stream(
                                                 for pending in
                                                     state.ctx.take_pending_code_executions()
                                                 {
+                                                    if let Some(policy)=state.usage_guard.context().request.latency.inference_attempt_budget.pool_screening() {policy.mark_replay_unsafe();}
                                                     let input = pending.input.clone();
                                                     let result =
                                                         super::code_execution::execute_blocking(
@@ -13907,7 +14085,7 @@ fn create_sse_stream(
                                     }
                                 }
                             }
-                            if state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
+                            if state.usage_guard.context().request.latency.inference_attempt_budget.policy_interrupted() {
                                 state.ctx.record_stream_error("permission_error", state.usage_guard.context().request.latency.inference_attempt_budget.policy_error_detail());
                                 let bytes = finish_stream_error(&mut state, UsageRecordStatus::StreamError, StreamTerminalReason::UpstreamJsonException);
                                 return Some((stream::iter(bytes), state));
@@ -14042,7 +14220,7 @@ fn create_sse_stream(
                                 return Some((stream::iter(bytes), state));
                             }
 
-                            if state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
+                            if state.usage_guard.context().request.latency.inference_attempt_budget.policy_interrupted() {
                                 state.ctx.record_stream_error("permission_error",state.usage_guard.context().request.latency.inference_attempt_budget.policy_error_detail());
                                 let bytes=finish_stream_error(&mut state,UsageRecordStatus::StreamError,StreamTerminalReason::UpstreamJsonException);
                                 return Some((stream::iter(bytes),state));
@@ -14175,11 +14353,10 @@ fn create_sse_stream(
                             // EventStream frame and then close the stream. That path does
                             // not produce a decoder/read/protocol error, so handle it here
                             // while replay is still safe (nothing reached the downstream).
-                            if !state.downstream_committed {
-                                if let Some((error_type, detail)) =
+                            if !state.downstream_committed
+                                && let Some((error_type, detail)) =
                                     state.ctx.stream_error_detail()
-                                {
-                                    if error_type != "invalid_request_error" {
+                                    && error_type != "invalid_request_error" {
                                         let retry_detail =
                                             format!("{}: {}", error_type, detail);
                                         match retry_stream_before_downstream_commit(
@@ -14199,8 +14376,6 @@ fn create_sse_stream(
                                             }
                                         }
                                     }
-                                }
-                            }
 
                             if !state.ctx.has_delivered_answer() && !state.ctx.has_emitted_content() && state.ctx.upstream_content_filter_refusal().is_some() {
                                 let scenario = if state.ctx.upstream_model_access_restricted() { EmptyResponseScenario::ModelAccessRestricted } else { EmptyResponseScenario::ContentRefusal };
@@ -14484,8 +14659,7 @@ fn create_sse_stream(
                         // 看到的 usage 就是这里的输入估算，接入方可能据此计费。按开关把它清零，
                         // 正常请求的最终 usage 仍以 message_delta 为准。
                         let zero_usage = state.retry_plan.as_ref().is_some_and(|plan| {
-                            plan.provider
-                                .runtime_config_snapshot()
+                            plan.base_usage_context.latency.inference_attempt_budget.provider_config().unwrap_or_else(||plan.provider.runtime_config_snapshot())
                                 .local_request_compat
                                 .zero_usage_on_hold_expired_message_start
                         });
@@ -14745,6 +14919,11 @@ async fn handle_non_stream_request(
     stream_retry_config: LocalStreamRetryConfig,
     capacity_weight_units: u32,
 ) -> Response {
+    let frozen_config = usage_context
+        .latency
+        .inference_attempt_budget
+        .provider_config()
+        .unwrap_or_else(|| provider.runtime_config_snapshot());
     let requested_model = usage_context.model.clone();
     let prompt_too_long_context = ProviderErrorContext {
         estimated_input_tokens: input_tokens,
@@ -14767,6 +14946,7 @@ async fn handle_non_stream_request(
         let local_reason = outcome.local_reason;
         match outcome.outcome {
             ExternalPoolForwardOutcome::Response(response) => return response,
+            ExternalPoolForwardOutcome::Control(control) => return control.response(&request_id),
             ExternalPoolForwardOutcome::FinalError(err) => {
                 if let Some(external) = external_fallback.as_ref() {
                     if let Some(reason) = budgeted_local_rescue_reason_after_external_route_error(
@@ -14961,6 +15141,9 @@ async fn handle_non_stream_request(
                                     ExternalPoolForwardOutcome::Response(response) => {
                                         return response;
                                     }
+                                    ExternalPoolForwardOutcome::Control(control) => {
+                                        return control.response(&request_id);
+                                    }
                                     ExternalPoolForwardOutcome::FinalError(err) => {
                                         return err.into_response(&request_id);
                                     }
@@ -15065,6 +15248,9 @@ async fn handle_non_stream_request(
                                 match outcome {
                                     ExternalPoolForwardOutcome::Response(response) => {
                                         return response;
+                                    }
+                                    ExternalPoolForwardOutcome::Control(control) => {
+                                        return control.response(&request_id);
                                     }
                                     ExternalPoolForwardOutcome::FinalError(err) => {
                                         if let Some(external) = external_fallback.as_ref() {
@@ -15202,6 +15388,9 @@ async fn handle_non_stream_request(
                     {
                         match outcome {
                             ExternalPoolForwardOutcome::Response(response) => return response,
+                            ExternalPoolForwardOutcome::Control(control) => {
+                                return control.response(&request_id);
+                            }
                             ExternalPoolForwardOutcome::FinalError(err) => {
                                 if let Some(external) = external_fallback.as_ref() {
                                     let local_fallback_reason =
@@ -15343,7 +15532,7 @@ async fn handle_non_stream_request(
             .map(str::to_string);
 
         // 读取响应体
-        let runtime = provider.runtime_config_snapshot();
+        let runtime = frozen_config.clone();
         let body_read = read_non_stream_body_with_first_output_deadline(
             response,
             runtime.kiro_upstream_stream_idle_timeout_secs,
@@ -15454,7 +15643,7 @@ async fn handle_non_stream_request(
                     credential_usage.record_failure(UsageRecordStatus::Error, "api_error", detail);
                     completion.release();
                     return empty_response_terminal_response(
-                        &provider.runtime_config_snapshot(),
+                        &frozen_config.clone(),
                         &request_id,
                         model,
                         EmptyResponseScenario::ReadError,
@@ -15586,7 +15775,7 @@ async fn handle_non_stream_request(
                             error.internal_detail.clone(),
                         );
                         return empty_response_terminal_response(
-                            &provider.runtime_config_snapshot(),
+                            &frozen_config.clone(),
                             &credential_usage.request.request_id,
                             model,
                             empty_response_scenario(
@@ -15663,7 +15852,7 @@ async fn handle_non_stream_request(
                             detail.clone(),
                         );
                         return empty_response_terminal_response(
-                            &provider.runtime_config_snapshot(),
+                            &frozen_config.clone(),
                             &credential_usage.request.request_id,
                             model,
                             empty_response_scenario(StreamRetryReason::ProtocolError, &detail)
@@ -15693,10 +15882,16 @@ async fn handle_non_stream_request(
                 credential_usage
                     .request
                     .merge_error_metadata(Some(json!({ "upstreamRefusal": metadata })));
-                completion.report_refusal(
+                completion.report_refusal_with_content_policy(
                     &credential_usage.request.request_id,
                     json!(metadata),
                     metadata.model_access_restricted(),
+                    credential_usage
+                        .request
+                        .latency
+                        .inference_attempt_budget
+                        .content_policy(super::pool_screening::PoolSide::Local)
+                        .cloned(),
                 );
                 credential_usage
                     .request
@@ -15712,7 +15907,7 @@ async fn handle_non_stream_request(
             .request
             .latency
             .inference_attempt_budget
-            .policy_stopped()
+            .policy_interrupted()
         {
             completion.release();
             credential_usage.record_failure(
@@ -15881,7 +16076,7 @@ async fn handle_non_stream_request(
                         == EmptyResponseAction::ReturnEmpty
                 {
                     return empty_response_terminal_response(
-                        &provider.runtime_config_snapshot(),
+                        &frozen_config.clone(),
                         &request_id,
                         model,
                         EmptyResponseScenario::FirstOutputTimeout,
@@ -15932,7 +16127,7 @@ async fn handle_non_stream_request(
                     None,
                     metering,
                 );
-                return empty_turn_error_response(&provider.runtime_config_snapshot(), &request_id);
+                return empty_turn_error_response(&frozen_config.clone(), &request_id);
             }
         }
 
@@ -15945,74 +16140,72 @@ async fn handle_non_stream_request(
             "",
             non_stream_status_retry_attempt,
         ) && non_stream_events_are_usage_only(&upstream_events)
-        {
-            if let Some((retry_body, retry_request)) = usage_only_retry_request(
+            && let Some((retry_body, retry_request)) = usage_only_retry_request(
                 request_body,
                 Some(kiro_request),
                 stream_retry_config.empty_turn_nudge.as_deref(),
-            ) {
-                let next_attempt = non_stream_status_retry_attempt.saturating_add(1);
-                tracing::warn!(
-                    request_id = %request_id,
-                    attempt = non_stream_status_retry_attempt,
-                    next_attempt,
-                    max_attempts = usage_only_max_attempts,
-                    "本地 Kiro 非流式响应只返回 usage/metadata，带续写提示换号重试"
-                );
-                retry_attempt_prefix =
-                    merge_credential_attempts(retry_attempt_prefix, completion.attempts().to_vec());
-                let attempt_budget = usage_context.latency.inference_attempt_budget.clone();
-                // 空回：本请求内排除该账号换号；是否冷却由全局开关决定（默认不冷却）。
-                if stream_retry_config
-                    .rule_for(StreamRetryReason::UsageOnly, "")
-                    .force_different_credential
-                {
-                    attempt_budget.exclude_empty_turn_credential(completion.credential_id());
+            )
+        {
+            let next_attempt = non_stream_status_retry_attempt.saturating_add(1);
+            tracing::warn!(
+                request_id = %request_id,
+                attempt = non_stream_status_retry_attempt,
+                next_attempt,
+                max_attempts = usage_only_max_attempts,
+                "本地 Kiro 非流式响应只返回 usage/metadata，带续写提示换号重试"
+            );
+            retry_attempt_prefix =
+                merge_credential_attempts(retry_attempt_prefix, completion.attempts().to_vec());
+            let attempt_budget = usage_context.latency.inference_attempt_budget.clone();
+            // 空回：本请求内排除该账号换号；是否冷却由全局开关决定（默认不冷却）。
+            if stream_retry_config
+                .rule_for(StreamRetryReason::UsageOnly, "")
+                .force_different_credential
+            {
+                attempt_budget.exclude_empty_turn_credential(completion.credential_id());
+            }
+            completion.report_empty_turn(super::stream::UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL);
+            wait_before_empty_turn_retry(
+                &provider,
+                non_stream_status_retry_attempt.max(1),
+                &attempt_budget,
+            )
+            .await;
+            let consumed_before = attempt_budget.snapshot().consumed;
+            let retry_dispatch = call_api_maybe_fail_fast(
+                &provider,
+                &retry_body,
+                Some(&retry_request),
+                Some(&request_id),
+                external_fallback.as_ref(),
+                capacity_weight_units,
+                Some(preflight_model),
+                attempt_budget.clone(),
+            )
+            .await;
+            let retry_sends = attempt_budget
+                .snapshot()
+                .consumed
+                .saturating_sub(consumed_before);
+            if retry_sends > 0 {
+                usage_context.mark_stream_retry_sends(retry_sends, StreamRetryReason::UsageOnly);
+            } else if retry_dispatch.is_err() {
+                usage_context.mark_stream_retry_dispatch_failure(StreamRetryReason::UsageOnly);
+            }
+            match retry_dispatch {
+                Ok(response) => {
+                    api_response = response;
+                    effective_retry_request = Some((retry_body, retry_request));
+                    non_stream_status_retry_attempt = next_attempt;
+                    continue;
                 }
-                completion.report_empty_turn(super::stream::UPSTREAM_SIDE_CHANNEL_ONLY_EOF_DETAIL);
-                wait_before_empty_turn_retry(
-                    &provider,
-                    non_stream_status_retry_attempt.max(1),
-                    &attempt_budget,
-                )
-                .await;
-                let consumed_before = attempt_budget.snapshot().consumed;
-                let retry_dispatch = call_api_maybe_fail_fast(
-                    &provider,
-                    &retry_body,
-                    Some(&retry_request),
-                    Some(&request_id),
-                    external_fallback.as_ref(),
-                    capacity_weight_units,
-                    Some(preflight_model),
-                    attempt_budget.clone(),
-                )
-                .await;
-                let retry_sends = attempt_budget
-                    .snapshot()
-                    .consumed
-                    .saturating_sub(consumed_before);
-                if retry_sends > 0 {
-                    usage_context
-                        .mark_stream_retry_sends(retry_sends, StreamRetryReason::UsageOnly);
-                } else if retry_dispatch.is_err() {
-                    usage_context.mark_stream_retry_dispatch_failure(StreamRetryReason::UsageOnly);
-                }
-                match retry_dispatch {
-                    Ok(response) => {
-                        api_response = response;
-                        effective_retry_request = Some((retry_body, retry_request));
-                        non_stream_status_retry_attempt = next_attempt;
-                        continue;
-                    }
-                    // 重试没能发出时，继续走下面的 usage-only fail-closed 分支。
-                    Err(retry_error) => {
-                        tracing::warn!(
-                            request_id = %request_id,
-                            error = %retry_error,
-                            "非流式空轮次的续写重试未能发出"
-                        );
-                    }
+                // 重试没能发出时，继续走下面的 usage-only fail-closed 分支。
+                Err(retry_error) => {
+                    tracing::warn!(
+                        request_id = %request_id,
+                        error = %retry_error,
+                        "非流式空轮次的续写重试未能发出"
+                    );
                 }
             }
         }
@@ -16048,7 +16241,7 @@ async fn handle_non_stream_request(
             );
             completion.release();
             return empty_response_terminal_response(
-                &provider.runtime_config_snapshot(),
+                &frozen_config.clone(),
                 &request_id,
                 model,
                 EmptyResponseScenario::IncompleteTool,
@@ -16404,10 +16597,16 @@ async fn handle_non_stream_request(
                 Event::Metadata(metadata) => {
                     saw_upstream_metadata = true;
                     if let Some(refusal) = metadata.content_filter_refusal() {
-                        completion.report_refusal(
+                        completion.report_refusal_with_content_policy(
                             &credential_usage.request.request_id,
                             json!(metadata),
                             metadata.model_access_restricted(),
+                            credential_usage
+                                .request
+                                .latency
+                                .inference_attempt_budget
+                                .content_policy(super::pool_screening::PoolSide::Local)
+                                .cloned(),
                         );
                         credential_usage
                             .request
@@ -16649,7 +16848,7 @@ async fn handle_non_stream_request(
                 kiro_metering_usage,
             );
             return empty_turn_error_response(
-                &provider.runtime_config_snapshot(),
+                &frozen_config.clone(),
                 &credential_usage.request.request_id,
             );
         }
@@ -16685,7 +16884,7 @@ async fn handle_non_stream_request(
                         kiro_metering_usage,
                     );
                     return empty_turn_error_response(
-                        &provider.runtime_config_snapshot(),
+                        &frozen_config.clone(),
                         &credential_usage.request.request_id,
                     );
                 }
@@ -16700,7 +16899,7 @@ async fn handle_non_stream_request(
                 );
                 if !saw_meaningful_upstream_response {
                     return empty_response_terminal_response(
-                        &provider.runtime_config_snapshot(),
+                        &frozen_config.clone(),
                         &request_id,
                         model,
                         EmptyResponseScenario::NonStreamMissingCompletion,
@@ -16811,7 +17010,7 @@ async fn handle_non_stream_request(
             if allow_empty {
                 completion.release();
                 return empty_response_terminal_response(
-                    &provider.runtime_config_snapshot(),
+                    &frozen_config.clone(),
                     &request_id,
                     model,
                     EmptyResponseScenario::FilteredOutput,
@@ -16842,6 +17041,18 @@ async fn handle_non_stream_request(
         credential_usage
             .request
             .mark_response_tool_gate(&response_tool_gate);
+        if code_execution.is_some()
+            && content
+                .iter()
+                .any(|block| block.get("type").and_then(Value::as_str) == Some("tool_use"))
+            && let Some(policy) = credential_usage
+                .request
+                .latency
+                .inference_attempt_budget
+                .pool_screening()
+        {
+            policy.mark_replay_unsafe();
+        }
         let code_execution_handled = match code_execution.as_ref() {
             Some(config) => super::code_execution::rewrite_blocks(&mut content, config).await,
             None => 0,

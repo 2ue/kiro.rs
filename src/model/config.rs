@@ -7617,7 +7617,7 @@ impl Default for Config {
             extract_thinking: default_extract_thinking(),
             force_hide_thinking: false,
             reasoning_extraction_guard: ReasoningExtractionGuard::default(),
-            request_screening: RequestScreeningConfig::default(),
+            request_screening: RequestScreeningConfig::new_install(),
             thinking_policy: Default::default(),
             thinking_trigger_mode: None,
             prompt_cache_target_read_ratio: default_prompt_cache_target_read_ratio(),

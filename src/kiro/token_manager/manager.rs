@@ -998,6 +998,9 @@ pub struct MultiTokenManager {
     /// it carries the cache policy and other maps (tens of KB in production) and, behind one
     /// lock, every request used to copy it several times.
     config: RwLock<Arc<Config>>,
+    runtime_config_write: Mutex<()>,
+    #[cfg(test)]
+    selected_dispatch_barrier: Mutex<Option<Arc<TestSelectedDispatchBarrier>>>,
     /// Changes on every config swap, so per-request views derived from the config can be cached
     /// and rebuilt only when it changes. Drawn from a process-wide counter: two managers (tests,
     /// or a provider rebuilt at the same address) never share a generation, so a cache keyed by
@@ -2808,6 +2811,9 @@ impl MultiTokenManager {
         auxiliary_runtime.set_token_refresh_redis_store(redis_store.clone());
         let manager = Self {
             config: RwLock::new(Arc::new(config)),
+            runtime_config_write: Mutex::new(()),
+            #[cfg(test)]
+            selected_dispatch_barrier: Mutex::new(None),
             config_generation: AtomicU64::new(next_config_generation()),
             proxy,
             entries: Arc::new(Mutex::new(entries)),
@@ -3437,10 +3443,25 @@ impl MultiTokenManager {
 
     /// 更新当前运行时配置并写入 PgSQL。
     pub fn update_runtime_config(&self, update: impl FnOnce(&mut Config)) -> anyhow::Result<()> {
+        self.try_update_runtime_config(|config| {
+            update(config);
+            Ok(())
+        })
+    }
+
+    pub(crate) fn try_update_runtime_config(
+        &self,
+        update: impl FnOnce(&mut Config) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let _write = self.runtime_config_write.lock();
         let previous_config = self.runtime_config();
         let mut updated = previous_config.clone();
-        update(&mut updated);
+        update(&mut updated)?;
         updated.set_config_path_for_runtime(None);
+        updated
+            .request_screening
+            .validate()
+            .map_err(anyhow::Error::msg)?;
         validate_token_refresh_admission_config(&updated)?;
 
         let mut saved_version: Option<i64> = None;
@@ -3474,6 +3495,7 @@ impl MultiTokenManager {
 
     /// 从 PgSQL 重新加载运行配置。用于 Redis pub/sub 通知或定时兜底检查。
     pub fn reload_runtime_config_from_postgres(&self) -> anyhow::Result<bool> {
+        let _write = self.runtime_config_write.lock();
         let Some(store) = &self.postgres_store else {
             return Ok(false);
         };
@@ -3562,6 +3584,67 @@ impl MultiTokenManager {
 
     /// Credential ids whose route rules reject `route`; a request on that route must not be
     /// dispatched to them.
+    /// Recheck a selected credential immediately before a physical send. This
+    /// deliberately ignores capacity/RPM: the request already owns its lease.
+    #[cfg(test)]
+    pub(crate) fn install_test_selected_dispatch_barrier(
+        &self,
+    ) -> Arc<TestSelectedDispatchBarrier> {
+        let barrier = Arc::new(TestSelectedDispatchBarrier::default());
+        *self.selected_dispatch_barrier.lock() = Some(barrier.clone());
+        barrier
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn wait_test_selected_dispatch_barrier(&self) {
+        let barrier = self.selected_dispatch_barrier.lock().take();
+        if let Some(barrier) = barrier {
+            barrier.entered.notify_one();
+            barrier.resume.notified().await;
+        }
+    }
+
+    pub(crate) fn validate_selected_dispatch(
+        &self,
+        id: u64,
+        model: Option<&str>,
+        route: Option<&str>,
+    ) -> Result<(), LocalSchedulerError> {
+        let config = self.runtime_config_snapshot();
+        let entries = self.entries.lock();
+        let Some(entry) = entries.iter().find(|entry| entry.id == id) else {
+            return Err(LocalSchedulerError::new(
+                LocalSchedulerErrorKind::AllDisabled,
+                "selected credential was removed before dispatch",
+            ));
+        };
+        if entry.disabled || entry.removal_in_progress || entry.account_quota_blocked {
+            return Err(LocalSchedulerError::new(
+                LocalSchedulerErrorKind::AllDisabled,
+                "selected credential is no longer eligible before dispatch",
+            ));
+        }
+        if !credential_is_usable_for_model(entry, model, &config.subscription_model_lists) {
+            return Err(LocalSchedulerError::new(
+                LocalSchedulerErrorKind::NoModelCompatible,
+                "selected credential model access changed before dispatch",
+            ));
+        }
+        if route.is_some_and(|route| !entry.credentials.allows_route(route)) {
+            return Err(LocalSchedulerError::new(
+                LocalSchedulerErrorKind::RequestExcludedAll,
+                "selected credential route permission changed before dispatch",
+            ));
+        }
+        if !credential_proxy_is_dispatchable(&entry.credentials, &self.proxy_resources.lock()) {
+            return Err(LocalSchedulerError::new(
+                LocalSchedulerErrorKind::ProxyBlocked,
+                "selected credential proxy changed before dispatch",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn credential_ids_rejecting_route(&self, route: &str) -> Vec<u64> {
         self.entries
             .lock()
@@ -16976,3 +17059,12 @@ impl Drop for MultiTokenManager {
 #[cfg(test)]
 #[path = "manager_tests.rs"]
 mod tests;
+
+/// Per-manager, one-shot test synchronization after a real selection and content
+/// gate. No table locks, sleeps, or production behavior are involved.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct TestSelectedDispatchBarrier {
+    pub(crate) entered: tokio::sync::Notify,
+    pub(crate) resume: tokio::sync::Notify,
+}

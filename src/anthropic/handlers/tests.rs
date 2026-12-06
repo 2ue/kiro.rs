@@ -216,8 +216,18 @@ struct WebSearchHandlerUpstream {
     task: tokio::task::JoinHandle<()>,
 }
 
+type ExternalHitCallback = Arc<dyn Fn() + Send + Sync>;
+
 #[derive(Clone, Default)]
 struct ExternalMessagesUpstreamState {
+    failure: Arc<StdMutex<Option<(u16, Value)>>>,
+    failure_retry_after: Arc<AtomicUsize>,
+    committed_refusal: Arc<std::sync::atomic::AtomicBool>,
+    start_only_refusal: Arc<std::sync::atomic::AtomicBool>,
+    precommit_refusal: Arc<std::sync::atomic::AtomicBool>,
+    technical_stream_error: Arc<std::sync::atomic::AtomicBool>,
+    headers_pending: Arc<std::sync::atomic::AtomicBool>,
+    on_first_hit: Arc<StdMutex<Option<ExternalHitCallback>>>,
     hits: Arc<AtomicUsize>,
     bodies: Arc<StdMutex<Vec<String>>>,
 }
@@ -318,6 +328,7 @@ impl ExternalMessagesUpstream {
         let state = ExternalMessagesUpstreamState::default();
         let app = Router::new()
             .route("/v1/messages", post(external_messages_upstream))
+            .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
             .with_state(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -544,12 +555,96 @@ async fn external_messages_upstream(
     body: Bytes,
 ) -> Response {
     state.hits.fetch_add(1, Ordering::AcqRel);
+    if let Some(callback) = state.on_first_hit.lock().unwrap().take() {
+        callback();
+    }
     let body_text = String::from_utf8_lossy(&body).into_owned();
     state
         .bodies
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .push(body_text.clone());
+    if state.headers_pending.load(Ordering::Acquire) {
+        return futures::future::pending().await;
+    }
+    if state.technical_stream_error.load(Ordering::Acquire) {
+        let first = Bytes::from(format!(
+            "event: message_start\ndata: {}\n\nevent: content_block_delta\ndata: {}\n\n",
+            json!({"type":"message_start","message":{"id":"msg_target_tech","type":"message","model":"fixture","role":"assistant","content":[],"usage":{"input_tokens":8,"output_tokens":0}}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial target answer"}})
+        ));
+        let last = Bytes::from(
+            "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"private_target_technical_error\"}}\n\n",
+        );
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from_stream(
+                stream::once(async move { Ok::<_, Infallible>(first) }).chain(stream::once(
+                    async move {
+                        tokio::time::sleep(Duration::from_millis(60)).await;
+                        Ok::<_, Infallible>(last)
+                    },
+                )),
+            ))
+            .unwrap();
+    }
+    if state.precommit_refusal.load(Ordering::Acquire) {
+        return Response::builder().status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from(format!("event: error\ndata: {}\n\n",
+                json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue","message":"private_external_host_and_account"}}))))
+            .unwrap();
+    }
+    if state.committed_refusal.load(Ordering::Acquire)
+        || state.start_only_refusal.load(Ordering::Acquire)
+    {
+        let start = Bytes::from(format!(
+            "event: message_start\ndata: {}\n\nevent: content_block_start\ndata: {}\n\nevent: content_block_delta\ndata: {}\n\n",
+            json!({"type":"message_start","message":{"id":"msg_public_fixture","type":"message","role":"assistant","model":"fixture","content":[],"usage":{"input_tokens":8,"output_tokens":0}}}),
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"public answer"}})
+        ));
+        let start = if state.start_only_refusal.load(Ordering::Acquire) {
+            Bytes::from(format!(
+                "event: message_start\ndata: {}\n\nevent: ping\ndata: {{\"type\":\"ping\"}}\n\n",
+                json!({"type":"message_start","message":{"id":"msg_start_only","type":"message","role":"assistant","model":"fixture","content":[],"usage":{"input_tokens":8,"output_tokens":0}}})
+            ))
+        } else {
+            start
+        };
+        let refusal = Bytes::from(format!(
+            "event: error\ndata: {}\n\n",
+            json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue","message":"private_external_host_and_account"}})
+        ));
+        let chunks = stream::once(async move { Ok::<_, Infallible>(start) }).chain(stream::once(
+            async move {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                Ok::<_, Infallible>(refusal)
+            },
+        ));
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from_stream(chunks))
+            .unwrap();
+    }
+    let failure = state.failure.lock().unwrap().clone();
+    if let Some((status, value)) = failure {
+        return (
+            StatusCode::from_u16(status).unwrap(),
+            [(
+                header::RETRY_AFTER,
+                state
+                    .failure_retry_after
+                    .load(Ordering::Acquire)
+                    .max(3)
+                    .to_string(),
+            )],
+            axum::Json(value),
+        )
+            .into_response();
+    }
     let stream = serde_json::from_slice::<Value>(&body)
         .ok()
         .and_then(|value| value.get("stream").and_then(Value::as_bool))
@@ -4038,6 +4133,12 @@ enum HandlerEventStreamFault {
     NonStreamChunkedOverLimit,
     NonStreamExactLimit,
     NonStreamSmallBody,
+    Transient503TwiceThenNormal,
+    GlobalFeeTarget429,
+    GlobalFeeTarget502,
+    GlobalFeeMarkerThenNormal,
+    GlobalFeeModelAccessThen429,
+    GlobalFeeModelAccessThen502,
 }
 
 #[derive(Clone)]
@@ -4293,6 +4394,56 @@ async fn handler_eventstream_fault_upstream(
             2 => handler_eventstream_usage_only_body(),
             _ => handler_eventstream_normal_body(),
         });
+    }
+    if matches!(
+        state.fault,
+        HandlerEventStreamFault::GlobalFeeTarget429 | HandlerEventStreamFault::GlobalFeeTarget502
+    ) {
+        return (
+            if matches!(state.fault, HandlerEventStreamFault::GlobalFeeTarget429) {
+                StatusCode::TOO_MANY_REQUESTS
+            } else {
+                StatusCode::BAD_GATEWAY
+            },
+            [(header::RETRY_AFTER, "3")],
+            Json(json!({"message":"temporary target technical failure"})),
+        )
+            .into_response();
+    }
+    if matches!(
+        state.fault,
+        HandlerEventStreamFault::Transient503TwiceThenNormal
+    ) {
+        return if hit <= 2 {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"message":"temporary fixture failure"})),
+            )
+                .into_response()
+        } else {
+            handler_eventstream_bytes_response(handler_eventstream_normal_body())
+        };
+    }
+    if hit > 1
+        && matches!(
+            state.fault,
+            HandlerEventStreamFault::GlobalFeeModelAccessThen429
+                | HandlerEventStreamFault::GlobalFeeModelAccessThen502
+        )
+    {
+        return (
+            if matches!(
+                state.fault,
+                HandlerEventStreamFault::GlobalFeeModelAccessThen429
+            ) {
+                StatusCode::TOO_MANY_REQUESTS
+            } else {
+                StatusCode::BAD_GATEWAY
+            },
+            [(header::RETRY_AFTER, "3")],
+            Json(json!({"message":"temporary target technical failure"})),
+        )
+            .into_response();
     }
     if hit > 1 {
         return match state.fault {
@@ -4567,7 +4718,9 @@ async fn handler_eventstream_fault_upstream(
         HandlerEventStreamFault::CompletedWithoutContentEveryAttempt => {
             handler_eventstream_bytes_response(handler_eventstream_completed_without_content_body())
         }
-        HandlerEventStreamFault::ModelAccessRestrictedThenNormal => {
+        HandlerEventStreamFault::ModelAccessRestrictedThenNormal
+        | HandlerEventStreamFault::GlobalFeeModelAccessThen429
+        | HandlerEventStreamFault::GlobalFeeModelAccessThen502 => {
             if state.hits.load(Ordering::Acquire) > 1 {
                 handler_eventstream_bytes_response(handler_eventstream_normal_body())
             } else {
@@ -5034,6 +5187,16 @@ async fn handler_eventstream_fault_upstream(
         HandlerEventStreamFault::NonStreamSmallBody => {
             handler_eventstream_bytes_response(handler_eventstream_normal_body())
         }
+        HandlerEventStreamFault::GlobalFeeMarkerThenNormal => {
+            let mut body=eventstream_test_frame("metadataEvent",json!({"stopReason":"FEE_FIXTURE"}));
+            body.extend(handler_eventstream_normal_body());
+            handler_eventstream_bytes_response(body)
+        }
+        HandlerEventStreamFault::GlobalFeeTarget429 | HandlerEventStreamFault::GlobalFeeTarget502 => unreachable!("handled above"),
+        HandlerEventStreamFault::Transient503TwiceThenNormal => {
+            if hit<=2 {(StatusCode::SERVICE_UNAVAILABLE,Json(json!({"message":"temporary fixture failure"}))).into_response()}
+            else {handler_eventstream_bytes_response(handler_eventstream_normal_body())}
+        }
     }
 }
 
@@ -5114,8 +5277,29 @@ fn handler_eventstream_fault_router_with_store(
     external_pool_manager: Option<Arc<ExternalPoolManager>>,
     store: Option<Arc<PostgresStore>>,
 ) -> (Router, Arc<UsageRecorder>, Arc<MultiTokenManager>) {
+    handler_eventstream_fault_router_with_store_and_pricing(
+        base_url,
+        credential_count,
+        credential_retry_max_attempts,
+        configure,
+        external_pool_manager,
+        store,
+        None,
+    )
+}
+
+fn handler_eventstream_fault_router_with_store_and_pricing(
+    base_url: &str,
+    credential_count: u64,
+    credential_retry_max_attempts: u32,
+    configure: impl FnOnce(&mut Config),
+    external_pool_manager: Option<Arc<ExternalPoolManager>>,
+    store: Option<Arc<PostgresStore>>,
+    pricing: Option<Arc<PricingCatalog>>,
+) -> (Router, Arc<UsageRecorder>, Arc<MultiTokenManager>) {
     assert!(credential_count > 0);
     let mut config = Config::default();
+    config.request_screening = crate::model::request_screening::RequestScreeningConfig::default();
     config.empty_response_policy = crate::model::empty_response::legacy_empty_response_policy();
     config.kiro_upstream_base_url = Some(base_url.to_string());
     // The non-stream exact-limit fixture intentionally reads and decodes a 16 MiB
@@ -5179,7 +5363,7 @@ fn handler_eventstream_fault_router_with_store(
             usage_recorder: usage_recorder.clone(),
             prompt_cache: Arc::new(PromptCacheTracker::default()),
             prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
-            pricing_catalog: Arc::new(PricingCatalog::new()),
+            pricing_catalog: pricing.unwrap_or_else(|| Arc::new(PricingCatalog::new())),
             model_capabilities,
             external_pool_manager,
         },
@@ -5892,6 +6076,28 @@ fn boxed_precommit_retry_matrix() -> Pin<Box<dyn Future<Output = ()> + Send>> {
 /// Debug builds keep large async handler futures on the stack (the route-policy matrix needs
 /// about 5 MiB unoptimized); release builds run the same fixture within 1 MiB, below the
 /// 2 MiB tokio worker stack used in production.
+fn run_storage_mutation_fixture_on_large_stack_thread<F, Fut>(thread_name: &'static str, fixture: F)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + 'static,
+{
+    std::thread::Builder::new()
+        .name(thread_name.into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_stack_size(8 * 1024 * 1024)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(fixture());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 fn run_handler_fixture_on_large_stack_thread<F, Fut>(thread_name: &'static str, fixture: F)
 where
     F: FnOnce() -> Fut + Send + 'static,
@@ -9350,6 +9556,7 @@ fn runtime_config_for_payload_guard(
     max_bytes: usize,
 ) -> RequestRuntimeConfig {
     RequestRuntimeConfig {
+        provider_config: None,
         subscription_model_lists: Default::default(),
         empty_response_policy: Default::default(),
         extract_thinking: true,
@@ -10003,6 +10210,7 @@ fn request_body_invalid_errors_can_fallback_without_triggering_local_rescue() {
     }
 
     let err = ExternalPoolFinalError {
+        retry_after_secs: None,
         status: StatusCode::BAD_REQUEST,
         response_error_type: "invalid_request_error".to_string(),
         route_error_type: "client_error".to_string(),
@@ -15497,6 +15705,7 @@ fn external_fallback_classifier_gates_unsupported_model() {
 fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     let config = ExternalPoolsConfig::default();
     let rate_limit = ExternalPoolFinalError {
+            retry_after_secs: None,
             status: StatusCode::TOO_MANY_REQUESTS,
             response_error_type: "rate_limit_error".to_string(),
             route_error_type: "rate_limit".to_string(),
@@ -15547,6 +15756,7 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     );
 
     let timeout = ExternalPoolFinalError {
+        retry_after_secs: None,
         status: StatusCode::BAD_GATEWAY,
         response_error_type: "api_error".to_string(),
         route_error_type: "network_error".to_string(),
@@ -15568,6 +15778,7 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     );
 
     let capacity = ExternalPoolFinalError {
+        retry_after_secs: None,
         status: StatusCode::SERVICE_UNAVAILABLE,
         response_error_type: "api_error".to_string(),
         route_error_type: "external_pool_capacity_full".to_string(),
@@ -15589,6 +15800,7 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     );
 
     let bad_request = ExternalPoolFinalError {
+        retry_after_secs: None,
         status: StatusCode::BAD_REQUEST,
         response_error_type: "invalid_request_error".to_string(),
         route_error_type: "client_error".to_string(),
@@ -15653,6 +15865,7 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     );
 
     let server_error = ExternalPoolFinalError {
+        retry_after_secs: None,
         status: StatusCode::BAD_GATEWAY,
         response_error_type: "api_error".to_string(),
         route_error_type: "server_error".to_string(),
@@ -15687,6 +15900,7 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
 fn external_local_rescue_is_blocked_after_terminal_local_route_reasons() {
     let config = ExternalPoolsConfig::default();
     let capacity = ExternalPoolFinalError {
+        retry_after_secs: None,
         status: StatusCode::SERVICE_UNAVAILABLE,
         response_error_type: "api_error".to_string(),
         route_error_type: "external_pool_capacity_full".to_string(),
@@ -15722,6 +15936,7 @@ fn external_local_rescue_is_blocked_after_terminal_local_route_reasons() {
 fn external_local_rescue_waits_for_capacity_based_local_fallbacks() {
     let config = ExternalPoolsConfig::default();
     let rate_limit = ExternalPoolFinalError {
+        retry_after_secs: None,
         status: StatusCode::TOO_MANY_REQUESTS,
         response_error_type: "rate_limit_error".to_string(),
         route_error_type: "rate_limit".to_string(),
@@ -15795,6 +16010,7 @@ fn local_rescue_requires_remaining_shared_attempt_budget_for_five_rounds() {
 
     let config = ExternalPoolsConfig::default();
     let rate_limit = ExternalPoolFinalError {
+        retry_after_secs: None,
         status: StatusCode::TOO_MANY_REQUESTS,
         response_error_type: "rate_limit_error".to_string(),
         route_error_type: "rate_limit".to_string(),
@@ -15862,6 +16078,7 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
     let cases = [
         (
             ExternalPoolFinalError {
+                retry_after_secs: None,
                 status: StatusCode::TOO_MANY_REQUESTS,
                 response_error_type: "rate_limit_error".to_string(),
                 route_error_type: "rate_limit".to_string(),
@@ -15876,6 +16093,7 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
         ),
         (
             ExternalPoolFinalError {
+                retry_after_secs: None,
                 status: StatusCode::BAD_GATEWAY,
                 response_error_type: "api_error".to_string(),
                 route_error_type: "network_error".to_string(),
@@ -15890,6 +16108,7 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
         ),
         (
             ExternalPoolFinalError {
+                retry_after_secs: None,
                 status: StatusCode::SERVICE_UNAVAILABLE,
                 response_error_type: "api_error".to_string(),
                 route_error_type: "external_pool_capacity_full".to_string(),
@@ -15904,6 +16123,7 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
         ),
         (
             ExternalPoolFinalError {
+                retry_after_secs: None,
                 status: StatusCode::BAD_REQUEST,
                 response_error_type: "invalid_request_error".to_string(),
                 route_error_type: "client_error".to_string(),
@@ -15918,6 +16138,7 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
         ),
         (
             ExternalPoolFinalError {
+                retry_after_secs: None,
                 status: StatusCode::BAD_GATEWAY,
                 response_error_type: "api_error".to_string(),
                 route_error_type: "server_error".to_string(),
@@ -15999,6 +16220,7 @@ fn direct_external_route_subtype_never_rescues_into_local_even_without_global_di
         ..Default::default()
     };
     let server_error = ExternalPoolFinalError {
+        retry_after_secs: None,
         status: StatusCode::BAD_GATEWAY,
         response_error_type: "api_error".to_string(),
         route_error_type: "server_error".to_string(),
@@ -16061,6 +16283,7 @@ fn preflight_external_error_can_rescue_once_then_attempt_budget_blocks_cycle_fiv
 
     let config = ExternalPoolsConfig::default();
     let capacity = ExternalPoolFinalError {
+        retry_after_secs: None,
         status: StatusCode::SERVICE_UNAVAILABLE,
         response_error_type: "api_error".to_string(),
         route_error_type: "external_pool_capacity_full".to_string(),
@@ -18109,6 +18332,7 @@ struct ModelDrivenUpstreamState {
     model_hits: Arc<AtomicUsize>,
     mcp_hits: Arc<AtomicUsize>,
     fail_answer_round: Arc<std::sync::atomic::AtomicBool>,
+    refusal_answer_round: Arc<std::sync::atomic::AtomicBool>,
     mcp_delay_ms: Arc<std::sync::atomic::AtomicU64>,
 }
 
@@ -18143,6 +18367,12 @@ async fn model_driven_model_upstream(
             "toolUseEvent",
             json!({"name": "web_search", "toolUseId": "tooluse_md_1",
                 "input": "{\"query\":\"rust release\"}", "stop": true}),
+        )]);
+    }
+    if state.refusal_answer_round.load(Ordering::Acquire) {
+        return model_driven_eventstream(vec![eventstream_test_frame(
+            "metadataEvent",
+            json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER","explanation":"The selected model cannot continue this conversation"}},"tokenUsage":{"uncachedInputTokens":17,"outputTokens":9}}),
         )]);
     }
     if state.fail_answer_round.load(Ordering::Acquire) {
@@ -20363,6 +20593,7 @@ fn empty_response_incomplete_tools_keep_legal_empty_object_and_classify_fragment
 #[test]
 fn empty_response_policy_migrates_old_fields_once_without_two_runtime_authorities() {
     let mut config = Config::default();
+    config.request_screening = crate::model::request_screening::RequestScreeningConfig::default();
     config.empty_response_policy = crate::model::empty_response::legacy_empty_response_policy();
     config.kiro_upstream_stream_retry_max_attempts = 4;
     config.kiro_upstream_usage_only_retry_max_attempts = 3;
@@ -22335,6 +22566,7 @@ fn authoritative_session_refusal_never_uses_local_rescue_but_other_errors_keep_t
     };
     for status in [StatusCode::OK, StatusCode::BAD_REQUEST] {
         let refusal = ExternalPoolFinalError {
+            retry_after_secs: None,
             status,
             response_error_type: "invalid_request_error".into(),
             route_error_type: "upstream_session_cannot_continue".into(),
@@ -22358,6 +22590,7 @@ fn authoritative_session_refusal_never_uses_local_rescue_but_other_errors_keep_t
         }
     }
     let generic = ExternalPoolFinalError {
+        retry_after_secs: None,
         status: StatusCode::SERVICE_UNAVAILABLE,
         response_error_type: "api_error".into(),
         route_error_type: "network_error".into(),
@@ -22741,5 +22974,2902 @@ fn error_followup_eof_buffered_text_success_records_committed_delivery() {
             "first semantic content and final events are flushed at EOF before the success snapshot"
         );
         assert_eq!(upstream.hits(), 1);
+    });
+}
+
+#[test]
+fn global_pool_screening_presend_wire_matrix() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction, ScreeningRule};
+    run_handler_fixture_on_large_stack_thread("global-pool-screening-wire", || async {
+        for body_mode in [
+            ExternalPoolRequestBodyMode::RawPassthrough,
+            ExternalPoolRequestBodyMode::Normalized,
+        ] {
+            let external = ExternalMessagesUpstream::start().await;
+            let (external_manager, store) =
+                test_external_pool_manager_with_store_for_handlers(&external.base_url, body_mode)
+                    .await
+                    .expect("isolated storage required");
+            for stream in [false, true] {
+                for (enabled, local_scope, external_scope, fallback, action, deny_external) in [
+                    (false, true, true, false, ScreeningAction::Block, false),
+                    (true, true, true, false, ScreeningAction::Observe, false),
+                    (true, true, true, false, ScreeningAction::Off, false),
+                    (true, true, true, false, ScreeningAction::Block, false),
+                    (true, true, false, false, ScreeningAction::Block, false),
+                    (true, true, false, true, ScreeningAction::Block, false),
+                    (
+                        true,
+                        true,
+                        false,
+                        true,
+                        ScreeningAction::ExternalOnly,
+                        false,
+                    ),
+                    (true, true, false, true, ScreeningAction::Block, true),
+                    (true, false, true, true, ScreeningAction::Block, false),
+                ] {
+                    let local = HandlerEventStreamFaultUpstream::start(
+                        HandlerEventStreamFault::NonStreamSmallBody,
+                    )
+                    .await;
+                    let before = external.state.hits();
+                    let (app, recorder) = handler_eventstream_fault_router_with_external(
+                        &local.base_url,
+                        2,
+                        1,
+                        |config| {
+                            config.external_pools.external_pools_enabled = true;
+                            config.external_pools.external_pool_retry_max_attempts = 0;
+                            config.external_pools.external_pool_local_rescue_enabled = true;
+                            config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                                enabled,
+                                local_pool_enabled: local_scope,
+                                external_pool_enabled: external_scope,
+                                risk_fallback_enabled: fallback,
+                            });
+                            config.request_screening.rules = vec![ScreeningRule {
+                                id: "sensitive-internal-id".into(),
+                                name: "internal-private-rule-name".into(),
+                                action,
+                                keyword_groups: vec![vec!["eventstream".into()]],
+                                ignore_discussion: false,
+                                ..Default::default()
+                            }];
+                            if deny_external {
+                                config.external_pools.external_pool_route_mode =
+                                    crate::model::config::ExternalPoolRouteMode::DenyList;
+                                config.external_pools.external_pool_route_rules =
+                                    vec!["/cc".into()];
+                            }
+                        },
+                        Some(external_manager.clone()),
+                    );
+                    let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+                    let is_block = enabled
+                        && local_scope
+                        && matches!(
+                            action,
+                            ScreeningAction::Block | ScreeningAction::ExternalOnly
+                        );
+                    let transfer = is_block && !external_scope && fallback && !deny_external;
+                    let reject = is_block && !transfer;
+                    assert_eq!(
+                        local.hits(),
+                        usize::from(!is_block),
+                        "L sends mode={body_mode:?} stream={stream} {enabled}/{local_scope}/{external_scope}/{fallback}/{action:?}/{deny_external}: {body}"
+                    );
+                    assert_eq!(
+                        external.state.hits() - before,
+                        usize::from(transfer),
+                        "E sends {body}"
+                    );
+                    assert_eq!(status.is_success(), !reject, "{body}");
+                    eprintln!(
+                        "presend case {body_mode:?}/{stream}/{enabled}/{local_scope}/{external_scope}/{fallback}/{action:?}/{deny_external} status={status}"
+                    );
+                    let record = usage_record_for_request(&recorder, &id);
+                    if transfer {
+                        assert_eq!(record.status, UsageRecordStatus::Success);
+                        assert!(body.contains("fake-normalized-external-ok"), "{body}");
+                    }
+                    if reject {
+                        assert!(
+                            body.contains("blocked") || body.contains("screening"),
+                            "{body}"
+                        );
+                    }
+                }
+            }
+            drop(external_manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_external_to_local_real_route_and_lock() {
+    use crate::kiro::token_manager::{AcquireMode, DispatchAdmission};
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction, ScreeningRule};
+    run_handler_fixture_on_large_stack_thread("global-external-local-wire", || async {
+        for body_mode in [
+            ExternalPoolRequestBodyMode::RawPassthrough,
+            ExternalPoolRequestBodyMode::Normalized,
+        ] {
+            for stream in [false, true] {
+                for local_fails in [false, true] {
+                    let external = ExternalMessagesUpstream::start().await;
+                    let (external_manager, store) =
+                        test_external_pool_manager_with_store_for_handlers(
+                            &external.base_url,
+                            body_mode,
+                        )
+                        .await
+                        .expect("isolated storage required");
+                    let local = HandlerEventStreamFaultUpstream::start(if local_fails {
+                        HandlerEventStreamFault::UsageOnlyEveryAttempt
+                    } else {
+                        HandlerEventStreamFault::NonStreamSmallBody
+                    })
+                    .await;
+                    let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                        &local.base_url,
+                        1,
+                        1,
+                        |config| {
+                            config.credential_max_concurrent_requests = 1;
+                            config.credential_dispatch_max_wait_secs = 2;
+                            config.external_pools.external_pools_enabled = true;
+                            config.external_pools.external_pool_dispatch_max_wait_secs = 2;
+                            config.external_pools.external_pool_retry_max_attempts = 0;
+                            config.external_pools.external_pool_local_rescue_enabled = true;
+                            config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                                enabled: true,
+                                local_pool_enabled: false,
+                                external_pool_enabled: true,
+                                risk_fallback_enabled: true,
+                            });
+                            config.request_screening.rules = vec![ScreeningRule {
+                                id: "external-risk".into(),
+                                name: "private-external-risk".into(),
+                                action: ScreeningAction::Block,
+                                keyword_groups: vec![vec!["eventstream".into()]],
+                                ignore_discussion: false,
+                                ..Default::default()
+                            }];
+                        },
+                        Some(external_manager.clone()),
+                    );
+                    // Original scheduler selects E because L is briefly occupied.
+                    // The risk target must use the same L wait/queue policy.
+                    let held = manager
+                        .acquire_context_for_dispatch(
+                            None,
+                            None,
+                            &HashSet::new(),
+                            AcquireMode::FailFastOnCapacity,
+                            DispatchAdmission::New,
+                            1,
+                            None,
+                        )
+                        .await
+                        .unwrap();
+                    let release = tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(400)).await;
+                        drop(held);
+                    });
+                    let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+                    release.await.unwrap();
+                    assert_eq!(
+                        external.state.hits(),
+                        0,
+                        "blocked E has zero wire sends; no L failure may return to E: {body}"
+                    );
+                    assert!(local.hits() > 0, "target L must run after release: {body}");
+                    if !local_fails {
+                        assert_eq!(status, StatusCode::OK, "{body}");
+                    }
+                    let record = usage_record_for_request(&recorder, &id);
+                    assert_eq!(
+                        record.error_metadata.as_ref().unwrap()["poolScreening"]["from"],
+                        "external"
+                    );
+                    assert_eq!(
+                        record.error_metadata.as_ref().unwrap()["poolScreening"]["target"],
+                        "local"
+                    );
+                    drop(manager);
+                    drop(external_manager);
+                    store.drop_test_schema().await.unwrap();
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_upstream_local_refusal_handoff_preserves_hold_and_fee() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("global-upstream-risk-wire", || async {
+        for stream in [false, true] {
+            let external = ExternalMessagesUpstream::start().await;
+            let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                &external.base_url,
+                ExternalPoolRequestBodyMode::RawPassthrough,
+            )
+            .await
+            .expect("isolated storage required");
+            let local = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::SelectedModelRefusalThenPending,
+            )
+            .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                &local.base_url,
+                2,
+                2,
+                |config| {
+                    config.external_pools.external_pools_enabled = true;
+                    config.external_pools.external_pool_retry_max_attempts = 0;
+                    config.stream_pre_output_hold_secs = 180;
+                    config.request_screening.rules.clear();
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled: true,
+                        local_pool_enabled: true,
+                        external_pool_enabled: false,
+                        risk_fallback_enabled: true,
+                    });
+                    config.request_screening.session_protection = SessionProtectionConfig {
+                        enabled: true,
+                        block_content_filtered_session: true,
+                        disable_selected_model_account: false,
+                        disable_model_access_restricted_account: false,
+                        ..Default::default()
+                    };
+                },
+                Some(external_manager.clone()),
+                Some(store.clone()),
+            );
+            let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(local.hits(), 1);
+            assert_eq!(external.state.hits(), 1);
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(record.status, UsageRecordStatus::Success);
+            let policy = &record.error_metadata.as_ref().unwrap()["poolScreening"];
+            assert_eq!(policy["cause"], "authoritative_upstream");
+            assert!(!policy["sourceEvidence"].as_array().unwrap().is_empty());
+            assert!(manager.export_credentials().iter().all(|c| !c.disabled));
+            drop(manager);
+            drop(external_manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_risk_target_external_failure_never_returns_local() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction, ScreeningRule};
+    run_handler_fixture_on_large_stack_thread("global-risk-lock-external-failure", || async {
+        for stream in [false, true] {
+            for (status, same_retries) in [(429, 0), (502, 0), (429, 1)] {
+                let external = ExternalMessagesUpstream::start().await;
+                *external.state.failure.lock().unwrap() = Some((
+                    status,
+                    json!({"error":{"type":"api_error","message":"private-provider-host-secret"}}),
+                ));
+                let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                    &external.base_url,
+                    ExternalPoolRequestBodyMode::RawPassthrough,
+                )
+                .await
+                .expect("isolated storage required");
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::NonStreamSmallBody,
+                )
+                .await;
+                let (app, recorder) = handler_eventstream_fault_router_with_external(
+                    &local.base_url,
+                    2,
+                    1,
+                    |config| {
+                        config.external_pools.external_pools_enabled = true;
+                        config.external_pools.external_pool_retry_max_attempts = 0;
+                        config.external_pools.external_pool_same_pool_retry_count = same_retries;
+                        config.external_pools.external_pool_local_rescue_enabled = true;
+                        config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                            enabled: true,
+                            local_pool_enabled: true,
+                            external_pool_enabled: false,
+                            risk_fallback_enabled: true,
+                        });
+                        config.request_screening.rules = vec![ScreeningRule {
+                            id: "risk-target".into(),
+                            name: "Risk target fixture".into(),
+                            action: ScreeningAction::Block,
+                            keyword_groups: vec![vec!["eventstream".into()]],
+                            ignore_discussion: false,
+                            ..Default::default()
+                        }];
+                    },
+                    Some(external_manager.clone()),
+                );
+                let (result, id, body) = call_handler_eventstream_fault(app, stream).await;
+                assert!(!result.is_success(), "{body}");
+                assert_eq!(local.hits(), 0, "no backflow even with budget remaining");
+                assert_eq!(
+                    external.state.hits(),
+                    1 + same_retries as usize,
+                    "target failed to send, status={result}, body={body}"
+                );
+                assert!(!body.contains("private-provider-host-secret"), "{body}");
+                let record = usage_record_for_request(&recorder, &id);
+                let attempts = record
+                    .latency_trace
+                    .as_ref()
+                    .unwrap()
+                    .inference_attempts
+                    .as_ref()
+                    .unwrap();
+                assert_eq!(attempts.external_attempts, 1 + same_retries);
+                assert_eq!(attempts.local_attempts, 0);
+                assert_eq!(attempts.consumed, 1 + same_retries);
+                assert_eq!(
+                    record.error_metadata.as_ref().unwrap()["poolScreening"]["target"],
+                    "external"
+                );
+                drop(external_manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_committed_local_refusal_cannot_transfer() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("global-risk-committed", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated storage required");
+        let local = HandlerEventStreamFaultUpstream::start(
+            HandlerEventStreamFault::CommittedTextThenToolRefusal,
+        )
+        .await;
+        let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+            &local.base_url,
+            2,
+            1,
+            |config| {
+                config.external_pools.external_pools_enabled = true;
+                config.stream_pre_output_hold_secs = 180;
+                config.request_screening.rules.clear();
+                config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                    enabled: true,
+                    local_pool_enabled: true,
+                    external_pool_enabled: false,
+                    risk_fallback_enabled: true,
+                });
+                config.request_screening.session_protection = SessionProtectionConfig {
+                    enabled: true,
+                    block_cyber_session: true,
+                    disable_selected_model_account: false,
+                    disable_model_access_restricted_account: false,
+                    ..Default::default()
+                };
+            },
+            Some(external_manager.clone()),
+            Some(store.clone()),
+        );
+        let (status, id, body) = call_handler_eventstream_fault(app, true).await;
+        assert_eq!(status, StatusCode::OK, "headers already committed: {body}");
+        assert!(body.contains("risk protection policy"), "{body}");
+        assert!(!body.contains("toolu_discarded"));
+        assert_eq!(local.hits(), 1);
+        assert_eq!(external.state.hits(), 0);
+        let record = usage_record_for_request(&recorder, &id);
+        let policy = &record.error_metadata.as_ref().unwrap()["poolScreening"];
+        assert_eq!(policy["publicCommitted"], true);
+        assert!(policy["target"].is_null());
+        assert_eq!(record.output_tokens, 1);
+        assert_eq!(record.raw_usage.as_ref().unwrap().output_tokens, 10);
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn global_pool_screening_existing_hold_uses_uninspected_side_without_release() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("global-existing-hold", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated storage required");
+        let session = uuid::Uuid::new_v4().to_string();
+        let key = crate::common::auth::request_api_key_id("b07-handler-key");
+        let incident = "inc_global_pool_existing_hold";
+        crate::storage::screening::record(
+            store.pool(),
+            crate::storage::screening::NewIncident {
+                id: incident.into(),
+                request_id: "historical-request".into(),
+                request_key_id: Some(key.clone()),
+                conversation_id: Some(session.clone()),
+                credential_id: None,
+                source: "fixture".into(),
+                data: json!({"historical":true}),
+                raw_body: "{}".into(),
+            },
+            true,
+        )
+        .await
+        .unwrap();
+        for (
+            enabled,
+            local_scope,
+            external_scope,
+            fallback,
+            expected_local,
+            expected_external,
+            expected_ok,
+        ) in [
+            (false, true, true, false, 1, 0, true),
+            (true, true, false, true, 0, 1, true),
+            (true, false, true, true, 1, 0, true),
+            (true, true, true, false, 0, 0, false),
+        ] {
+            let local =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                    .await;
+            let before = external.state.hits();
+            let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+                &local.base_url,
+                2,
+                1,
+                |config| {
+                    config.external_pools.external_pools_enabled = true;
+                    config.request_screening.rules.clear();
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled,
+                        local_pool_enabled: local_scope,
+                        external_pool_enabled: external_scope,
+                        risk_fallback_enabled: fallback,
+                    });
+                    config.request_screening.session_protection = SessionProtectionConfig {
+                        enabled: true,
+                        ..Default::default()
+                    };
+                },
+                Some(external_manager.clone()),
+                Some(store.clone()),
+            );
+            let mut request = handler_eventstream_fault_request_for_path("/cc/v1/messages", false);
+            request
+                .headers_mut()
+                .insert("x-kiro-session-id", session.parse().unwrap());
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let id = response_request_id(&response);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(
+                status.is_success(),
+                expected_ok,
+                "{}",
+                String::from_utf8_lossy(&body)
+            );
+            assert_eq!(local.hits(), expected_local);
+            assert_eq!(external.state.hits() - before, expected_external);
+            usage_record_for_request(&recorder, &id);
+            assert_eq!(
+                crate::storage::screening::blocked(store.pool(), &key, &session)
+                    .await
+                    .unwrap()
+                    .as_deref(),
+                Some(incident)
+            );
+        }
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn global_pool_screening_explicit_off_no_protection_store_needed() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, ScreeningAction, SessionProtectionConfig,
+    };
+    run_handler_fixture_on_large_stack_thread("global-off-no-store", || async {
+        let local =
+            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                .await;
+        let (app, recorder) =
+            handler_eventstream_fault_router_with_config(&local.base_url, 1, 1, |config| {
+                config.request_screening.global_policy = Some(GlobalScreeningPolicy::default());
+                config.request_screening.session_protection = SessionProtectionConfig {
+                    enabled: true,
+                    disable_selected_model_account: true,
+                    ..Default::default()
+                };
+                config
+                    .request_screening
+                    .rules
+                    .iter_mut()
+                    .for_each(|r| r.action = ScreeningAction::Block);
+                config.reasoning_extraction_guard.enabled = true;
+            });
+        let (status, id, body) = call_handler_eventstream_fault(app, false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(local.hits(), 1);
+        usage_record_for_request(&recorder, &id);
+    });
+}
+
+#[test]
+fn global_pool_screening_external_lookup_unavailable_is_technical_503_in_wire_and_usage() {
+    use crate::model::request_screening::GlobalScreeningPolicy;
+    run_handler_fixture_on_large_stack_thread("global-lookup-technical", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated storage required");
+        let local =
+            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                .await;
+        let (app, recorder) = handler_eventstream_fault_router_with_external(
+            &local.base_url,
+            1,
+            1,
+            |config| {
+                config.external_pools.external_pools_enabled = true;
+                config.external_pools.external_direct_policy_enabled = true;
+                config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                    enabled: true,
+                    local_pool_enabled: false,
+                    external_pool_enabled: true,
+                    risk_fallback_enabled: true,
+                });
+                config.request_screening.session_protection.enabled = true;
+            },
+            Some(external_manager.clone()),
+        );
+        let (status, id, body) = call_handler_eventstream_fault(app, false).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert!(body.contains("api_error"));
+        assert_eq!(external.state.hits(), 0);
+        assert_eq!(local.hits(), 0);
+        let record = usage_record_for_request(&recorder, &id);
+        assert_eq!(record.public_error_status_code, Some(503));
+        assert_eq!(record.public_error_type.as_deref(), Some("api_error"));
+        assert!(record.external_attempts.is_empty());
+        assert_eq!(record.output_tokens, 0);
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn global_pool_screening_committed_external_refusal_persists_scoped_hold() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("global-external-committed-hold", || async {
+        for (scope, action) in [(true, true), (false, true), (true, false)] {
+            let external = ExternalMessagesUpstream::start().await;
+            external
+                .state
+                .committed_refusal
+                .store(true, Ordering::Release);
+            let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                &external.base_url,
+                ExternalPoolRequestBodyMode::RawPassthrough,
+            )
+            .await
+            .expect("isolated storage required");
+            let local =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                    .await;
+            let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+                &local.base_url,
+                1,
+                1,
+                |config| {
+                    config.external_pools.external_pools_enabled = true;
+                    config.external_pools.external_direct_policy_enabled = true;
+                    config.request_screening.rules.clear();
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled: true,
+                        local_pool_enabled: !scope,
+                        external_pool_enabled: scope,
+                        risk_fallback_enabled: true,
+                    });
+                    config.request_screening.session_protection = SessionProtectionConfig {
+                        enabled: true,
+                        block_content_filtered_session: action,
+                        block_cyber_session: false,
+                        disable_selected_model_account: false,
+                        disable_model_access_restricted_account: false,
+                        ..Default::default()
+                    };
+                },
+                Some(external_manager.clone()),
+                Some(store.clone()),
+            );
+            let session = uuid::Uuid::new_v4().to_string();
+            let mut request = handler_eventstream_fault_request_for_path("/cc/v1/messages", true);
+            request
+                .headers_mut()
+                .insert("x-kiro-session-id", session.parse().unwrap());
+            let response = app.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let id = response_request_id(&response);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body);
+            assert_eq!(external.state.hits(), 1);
+            assert_eq!(local.hits(), 0);
+            assert!(!body.contains("private_external_host_and_account"));
+            let key = crate::common::auth::request_api_key_id("b07-handler-key");
+            assert_eq!(
+                crate::storage::screening::blocked(store.pool(), &key, &session)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                scope && action,
+                "{body}"
+            );
+            let incidents = crate::storage::screening::list(store.pool(), 50, None)
+                .await
+                .unwrap();
+            assert_eq!(incidents.len(), usize::from(scope && action));
+            if let Some(incident) = incidents.first() {
+                assert!(incident["credentialId"].is_null());
+                assert_eq!(incident["requestId"], id);
+            }
+            usage_record_for_request(&recorder, &id);
+            drop(external_manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_external_risk_target_local_keeps_third_same_side_attempt() {
+    use crate::kiro::token_manager::{AcquireMode, DispatchAdmission};
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction, ScreeningRule};
+    run_handler_fixture_on_large_stack_thread("global-risk-local-third-attempt", || async {
+        for stream in [false, true] {
+            let external = ExternalMessagesUpstream::start().await;
+            let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                &external.base_url,
+                ExternalPoolRequestBodyMode::RawPassthrough,
+            )
+            .await
+            .expect("isolated storage required");
+            let local = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::Transient503TwiceThenNormal,
+            )
+            .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                &local.base_url,
+                3,
+                3,
+                |config| {
+                    config.credential_max_concurrent_requests = 1;
+                    config.credential_dispatch_max_wait_secs = 3;
+                    config.external_pools.external_pools_enabled = true;
+                    config.external_pools.external_pool_dispatch_max_wait_secs = 3;
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled: true,
+                        local_pool_enabled: false,
+                        external_pool_enabled: true,
+                        risk_fallback_enabled: true,
+                    });
+                    config.request_screening.rules = vec![ScreeningRule {
+                        id: "local-third".into(),
+                        name: "Local third fixture".into(),
+                        action: ScreeningAction::Block,
+                        keyword_groups: vec![vec!["eventstream".into()]],
+                        ignore_discussion: false,
+                        ..Default::default()
+                    }];
+                },
+                Some(external_manager.clone()),
+            );
+            let mut held = Vec::new();
+            for _ in 0..3 {
+                held.push(
+                    manager
+                        .acquire_context_for_dispatch(
+                            None,
+                            None,
+                            &HashSet::new(),
+                            AcquireMode::FailFastOnCapacity,
+                            DispatchAdmission::New,
+                            1,
+                            None,
+                        )
+                        .await
+                        .unwrap(),
+                );
+            }
+            let release = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                drop(held);
+            });
+            let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+            release.await.unwrap();
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(body.contains("recovered-ok"));
+            assert_eq!(external.state.hits(), 0);
+            assert_eq!(local.hits(), 3);
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(record.status, UsageRecordStatus::Success);
+            let attempts = record.latency_trace.unwrap().inference_attempts.unwrap();
+            assert_eq!(attempts.local_attempts, 3);
+            assert_eq!(attempts.external_attempts, 0);
+            drop(manager);
+            drop(external_manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_mcp_and_model_driven_presend_transfer_are_typed() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction, ScreeningRule};
+    run_handler_fixture_on_large_stack_thread("global-search-typed-control", || async {
+        for model_driven in [false, true] {
+            for stream in [false, true] {
+                let external = ExternalMessagesUpstream::start().await;
+                let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                    &external.base_url,
+                    ExternalPoolRequestBodyMode::RawPassthrough,
+                )
+                .await
+                .expect("isolated storage required");
+                let local = WebSearchHandlerUpstream::start().await;
+                let (app, recorder) = handler_eventstream_fault_router_with_external(
+                    &local.base_url,
+                    2,
+                    1,
+                    |config| {
+                        config.external_pools.external_pools_enabled = true;
+                        config.route_features.defaults.model_driven_web_search = model_driven;
+                        config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                            enabled: true,
+                            local_pool_enabled: true,
+                            external_pool_enabled: false,
+                            risk_fallback_enabled: true,
+                        });
+                        config.request_screening.rules = vec![ScreeningRule {
+                            id: "mcp-presend".into(),
+                            name: "MCP presend fixture".into(),
+                            action: ScreeningAction::Block,
+                            keyword_groups: vec![vec!["screeningfixture".into()]],
+                            ignore_discussion: false,
+                            ..Default::default()
+                        }];
+                    },
+                    Some(external_manager.clone()),
+                );
+                let request = multimodal_handler_request(
+                    "/cc/v1/messages",
+                    single_query_websearch_body("screeningfixture", stream),
+                );
+                let response = app.oneshot(request).await.unwrap();
+                let status = response.status();
+                let id = response_request_id(&response);
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+                assert_eq!(local.state.mcp_hits(), 0);
+                assert_eq!(local.state.normal_hits(), 0);
+                assert_eq!(external.state.hits(), 1);
+                usage_record_for_request(&recorder, &id);
+                drop(external_manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_late_model_driven_refusal_keeps_terminal_accounting() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("global-search-late-risk", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated storage required");
+        let local = ModelDrivenUpstream::start().await;
+        local
+            .state
+            .refusal_answer_round
+            .store(true, Ordering::Release);
+        let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+            &local.base_url,
+            3,
+            2,
+            |config| {
+                config.external_pools.external_pools_enabled = true;
+                config.route_features.defaults.model_driven_web_search = true;
+                config.request_screening.rules.clear();
+                config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                    enabled: true,
+                    local_pool_enabled: true,
+                    external_pool_enabled: false,
+                    risk_fallback_enabled: true,
+                });
+                config.request_screening.session_protection = SessionProtectionConfig {
+                    enabled: true,
+                    block_cyber_session: true,
+                    disable_selected_model_account: false,
+                    disable_model_access_restricted_account: false,
+                    ..Default::default()
+                };
+            },
+            Some(external_manager.clone()),
+            Some(store.clone()),
+        );
+        let session = uuid::Uuid::new_v4().to_string();
+        let mut request = multimodal_handler_request(
+            "/cc/v1/messages",
+            single_query_websearch_body("latest rust news", true),
+        );
+        request
+            .headers_mut()
+            .insert("x-kiro-session-id", session.parse().unwrap());
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let id = response_request_id(&response);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("risk protection policy"), "{body}");
+        assert_eq!(body.matches("event: error").count(), 1);
+        assert_eq!(external.state.hits(), 0);
+        assert_eq!(local.state.model_hits.load(Ordering::Acquire), 2);
+        assert_eq!(local.state.mcp_hits.load(Ordering::Acquire), 1);
+        let record = usage_record_for_request(&recorder, &id);
+        assert_eq!(record.status, UsageRecordStatus::StreamError);
+        assert_eq!(
+            record.public_error_type.as_deref(),
+            Some("permission_error")
+        );
+        assert!(
+            record
+                .public_error_message
+                .as_deref()
+                .unwrap()
+                .contains("risk protection policy")
+        );
+        let trace = record.latency_trace.unwrap();
+        assert_eq!(trace.web_search_requests, Some(1));
+        assert!(record.credential_attempts.len() >= 2);
+        assert!(
+            !record
+                .error_detail
+                .as_deref()
+                .unwrap()
+                .contains("ended_without_result")
+        );
+        let key = crate::common::auth::request_api_key_id("b07-handler-key");
+        assert!(
+            crate::storage::screening::blocked(store.pool(), &key, &session)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn global_pool_screening_runtime_snapshot_survives_hot_update_barrier() {
+    use crate::kiro::token_manager::{AcquireMode, DispatchAdmission};
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction, ScreeningRule};
+    run_handler_fixture_on_large_stack_thread("global-freeze-barrier", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated storage required");
+        let local =
+            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                .await;
+        let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+            &local.base_url,
+            1,
+            1,
+            |config| {
+                config.credential_max_concurrent_requests = 1;
+                config.credential_dispatch_max_wait_secs = 3;
+                config.external_pools.external_pools_enabled = true;
+                config.external_pools.external_pool_dispatch_max_wait_secs = 3;
+                config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                    enabled: true,
+                    local_pool_enabled: false,
+                    external_pool_enabled: true,
+                    risk_fallback_enabled: true,
+                });
+                config.request_screening.rules = vec![ScreeningRule {
+                    id: "frozen-risk".into(),
+                    name: "Frozen fixture".into(),
+                    action: ScreeningAction::Block,
+                    keyword_groups: vec![vec!["eventstream".into()]],
+                    ignore_discussion: false,
+                    ..Default::default()
+                }];
+            },
+            Some(external_manager.clone()),
+        );
+        let held = manager
+            .acquire_context_for_dispatch(
+                None,
+                None,
+                &HashSet::new(),
+                AcquireMode::FailFastOnCapacity,
+                DispatchAdmission::New,
+                1,
+                None,
+            )
+            .await
+            .unwrap();
+        let next_app = app.clone();
+        let send = tokio::spawn(async move { call_handler_eventstream_fault(app, false).await });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while manager
+                .dispatch_is_progressing(Duration::from_secs(1))
+                .queued_requests
+                == 0
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("q1 entered target-local queue after frozen E risk decision");
+        manager
+            .update_runtime_config(|config| {
+                config.request_screening.global_policy = Some(GlobalScreeningPolicy::default());
+                config.external_pools.local_pool_route_mode =
+                    crate::model::config::ExternalPoolRouteMode::DenyList;
+                config.external_pools.local_pool_route_rules = vec!["/cc".into()];
+            })
+            .unwrap();
+        drop(held);
+        let (status, id, body) = send.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(local.hits(), 1);
+        assert_eq!(external.state.hits(), 0);
+        let record = usage_record_for_request(&recorder, &id);
+        assert_eq!(
+            record.error_metadata.as_ref().unwrap()["poolScreening"]["globalMode"],
+            "external_only"
+        );
+        let (next_status, next_id, next_body) =
+            call_handler_eventstream_fault(next_app, false).await;
+        assert_eq!(next_status, StatusCode::OK, "{next_body}");
+        assert_eq!(local.hits(), 1);
+        assert_eq!(external.state.hits(), 1);
+        usage_record_for_request(&recorder, &next_id);
+        drop(manager);
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn global_pool_screening_actual_admin_put_null_400_and_partial_persistence() {
+    use crate::admin::{AdminService, AdminServiceDependencies, AdminState, create_admin_router};
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction};
+    run_storage_mutation_fixture_on_large_stack_thread("global-admin-put-wire", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated storage required");
+        let mut config = Config::default();
+        config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+            enabled: true,
+            local_pool_enabled: true,
+            external_pool_enabled: false,
+            risk_fallback_enabled: true,
+        });
+        config.request_screening.rules[0].action = ScreeningAction::Block;
+        store.save_runtime_config(&config).await.unwrap();
+        let manager = Arc::new(
+            MultiTokenManager::new_with_postgres_store(
+                config.clone(),
+                vec![],
+                None,
+                None,
+                false,
+                Some(store.clone()),
+            )
+            .unwrap(),
+        );
+        let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+        endpoints.insert("ide".into(), Arc::new(IdeEndpoint));
+        let provider = Arc::new(KiroProvider::with_proxy(
+            manager.clone(),
+            None,
+            endpoints,
+            "ide".into(),
+        ));
+        let service = AdminService::new(AdminServiceDependencies {
+            token_manager: manager.clone(),
+            known_endpoints: vec![
+                "ide".into(),
+                "codewhisperer".into(),
+                "runtime".into(),
+                "amazonq".into(),
+            ],
+            usage_recorder: Arc::new(UsageRecorder::new(100)),
+            prompt_cache: Arc::new(PromptCacheTracker::default()),
+            prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
+            pricing_catalog: Arc::new(PricingCatalog::new()),
+            model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
+            kiro_provider: provider,
+            postgres_store: store.clone(),
+            observability_redis_store: None,
+            request_api_key_store: Arc::new(RequestApiKeyStore::new(["fixture-key"])),
+            request_admission: Arc::new(RequestAdmissionController::new(
+                RequestAdmissionConfig::disabled(),
+            )),
+            external_pool_manager: external_manager.clone(),
+        });
+        let app = create_admin_router(AdminState::new("admin-fixture", service));
+        let required = json!({"credentialRpm":0,"credentialTransientCooldownSecs":10,"credentialMaxCooldownSecs":300,"credentialWarmupRequests":0,"compressionEnabled":false});
+        for patch in [
+            json!({"requestScreening":null}),
+            json!({"requestScreening":{"globalPolicy":null}}),
+        ] {
+            let mut body = required.clone();
+            body.as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PUT")
+                        .uri("/config/runtime")
+                        .header("x-api-key", "admin-fixture")
+                        .header("content-type", "application/json")
+                        .body(Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "{}",
+                String::from_utf8_lossy(
+                    &axum::body::to_bytes(response.into_body(), usize::MAX)
+                        .await
+                        .unwrap()
+                )
+            );
+            assert_eq!(
+                store
+                    .load_runtime_config()
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .request_screening,
+                config.request_screening
+            );
+        }
+        let mut body = required;
+        let id = config.request_screening.rules[0].id.clone();
+        body["requestScreening"] = json!({"rules":[{"id":id,"name":"Renamed by legacy client"}]});
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/config/runtime")
+                    .header("x-api-key", "admin-fixture")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(
+                &axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+            )
+        );
+        let loaded = store.load_runtime_config().await.unwrap().unwrap();
+        assert_eq!(
+            loaded.request_screening.global_policy,
+            config.request_screening.global_policy
+        );
+        assert_eq!(
+            loaded.request_screening.rules[0].action,
+            ScreeningAction::Block
+        );
+        assert_eq!(
+            loaded.request_screening.rules[0].name,
+            "Renamed by legacy client"
+        );
+        assert_eq!(loaded.request_screening.rules.len(), 1);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/config/runtime")
+                    .header("x-api-key", "admin-fixture")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let canonical: Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let mut full = json!({"credentialRpm":0,"credentialTransientCooldownSecs":10,"credentialMaxCooldownSecs":300,"credentialWarmupRequests":0,"compressionEnabled":false});
+        full["requestScreening"] = canonical["requestScreening"].clone();
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/config/runtime")
+                    .header("x-api-key", "admin-fixture")
+                    .header("content-type", "application/json")
+                    .body(Body::from(full.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(
+                &axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+            )
+        );
+        assert_eq!(
+            store
+                .load_runtime_config()
+                .await
+                .unwrap()
+                .unwrap()
+                .request_screening,
+            loaded.request_screening
+        );
+        drop(manager);
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn global_pool_screening_selected_credential_revoked_during_gate_never_sends() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_storage_mutation_fixture_on_large_stack_thread("global-selected-send-fence", || async {
+        for (revoke, candidate_count) in [
+            ("disable", 1),
+            ("model", 1),
+            ("route", 1),
+            ("disable", 2),
+            ("model", 2),
+            ("route", 2),
+        ] {
+            let mut storage = Config::default();
+            storage.postgres.url = Some(
+                crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL")
+                    .expect("isolated PG required"),
+            );
+            storage.postgres.max_connections = 4;
+            let store = Arc::new(PostgresStore::connect_test(&storage).await.unwrap());
+            let local =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                    .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                &local.base_url,
+                candidate_count,
+                1,
+                |config| {
+                    config.request_screening.rules.clear();
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled: true,
+                        local_pool_enabled: true,
+                        external_pool_enabled: false,
+                        risk_fallback_enabled: false,
+                    });
+                    config.request_screening.session_protection = SessionProtectionConfig {
+                        enabled: true,
+                        ..Default::default()
+                    };
+                },
+                None,
+                Some(store.clone()),
+            );
+            let barrier = manager.install_test_selected_dispatch_barrier();
+            let session = uuid::Uuid::new_v4().to_string();
+            let mut request = handler_eventstream_fault_request_for_path("/cc/v1/messages", false);
+            request
+                .headers_mut()
+                .insert("x-kiro-session-id", session.parse().unwrap());
+            let send = tokio::spawn(async move {
+                let response = app.oneshot(request).await.unwrap();
+                let status = response.status();
+                let id = response_request_id(&response);
+                let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                (status, id, String::from_utf8_lossy(&bytes).to_string())
+            });
+            tokio::time::timeout(Duration::from_secs(2), barrier.entered.notified())
+                .await
+                .unwrap();
+            assert_eq!(manager.base_snapshot().global_in_flight_requests, 1);
+            match revoke {
+                "disable" => manager.set_disabled(1, true).unwrap(),
+                "model" => {
+                    manager
+                        .set_credential_supported_models(
+                            1,
+                            vec!["different-unavailable-model".into()],
+                        )
+                        .unwrap();
+                }
+                _ => {
+                    manager
+                        .set_credential_route_policy(
+                            1,
+                            crate::model::config::ExternalPoolRouteMode::DenyList,
+                            vec!["/cc".into()],
+                        )
+                        .unwrap();
+                }
+            }
+            barrier.resume.notify_one();
+            let (status, id, body) = send.await.unwrap();
+            assert_eq!(
+                status.is_success(),
+                candidate_count > 1,
+                "{revoke}/{candidate_count}: {body}"
+            );
+            assert_eq!(
+                local.hits(),
+                usize::from(candidate_count > 1),
+                "{revoke}/{candidate_count}"
+            );
+            assert_eq!(manager.base_snapshot().global_in_flight_requests, 0);
+            let record = usage_record_for_request(&recorder, &id);
+            assert!(
+                record
+                    .credential_attempts
+                    .iter()
+                    .any(|a| a.credential_id == 1
+                        && a.action == "skip"
+                        && a.error_type.as_deref() == Some("selected_dispatch_revoked")),
+                "{revoke}/{candidate_count}: {:?}",
+                record.credential_attempts
+            );
+            assert_eq!(
+                record
+                    .latency_trace
+                    .unwrap()
+                    .inference_attempts
+                    .unwrap()
+                    .consumed,
+                u32::from(candidate_count > 1)
+            );
+            drop(manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_upstream_external_refusal_transfers_only_before_public_commit() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("global-external-refusal-transfer", || async {
+        // HTTP error JSON, successful HTTP JSON, pre-output SSE, and start/ping-only
+        // early commit all carry the same trusted code/type pair.
+        for (mode, strict) in [
+            ("http400", false),
+            ("json200", false),
+            ("sse", false),
+            ("start_only", false),
+            ("http400", true),
+            ("json200", true),
+            ("sse", true),
+        ] {
+            let external = ExternalMessagesUpstream::start().await;
+            match mode {
+                "sse" => {
+                    external
+                        .state
+                        .precommit_refusal
+                        .store(true, Ordering::Release);
+                }
+                "start_only" => {
+                    external
+                        .state
+                        .start_only_refusal
+                        .store(true, Ordering::Release);
+                }
+                _ => {
+                    *external.state.failure.lock().unwrap() = Some((
+                        if mode == "http400" { 400 } else { 200 },
+                        json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue","message":"private_external_host_and_account"}}),
+                    ));
+                }
+            }
+            let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                &external.base_url,
+                ExternalPoolRequestBodyMode::RawPassthrough,
+            )
+            .await
+            .expect("isolated storage required");
+            if mode == "start_only" {
+                let pool = store.list_external_pools(false).await.unwrap().remove(0);
+                store
+                    .update_external_pool(
+                        pool.id,
+                        crate::external_pool::UpdateExternalPoolRequest {
+                            pre_output_stream_retry_mode: Some(
+                                crate::external_pool::ExternalPoolStreamRetryMode::EarlyCommit,
+                            ),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                external_manager.invalidate_static_pool_snapshot();
+            }
+            let local =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                    .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                &local.base_url,
+                2,
+                1,
+                |config| {
+                    config.external_pools.external_pools_enabled = true;
+                    config.external_pools.external_direct_policy_enabled = strict;
+                    config.external_pools.local_pool_preflight_enabled = true;
+                    config.credential_max_concurrent_requests = 1;
+                    config.external_pools.external_pool_local_rescue_enabled = true;
+                    config.request_screening.rules.clear();
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled: true,
+                        local_pool_enabled: false,
+                        external_pool_enabled: true,
+                        risk_fallback_enabled: true,
+                    });
+                    config.request_screening.session_protection = SessionProtectionConfig {
+                        enabled: true,
+                        block_content_filtered_session: true,
+                        block_cyber_session: false,
+                        disable_selected_model_account: false,
+                        disable_model_access_restricted_account: false,
+                        ..Default::default()
+                    };
+                },
+                Some(external_manager.clone()),
+                Some(store.clone()),
+            );
+            let session = uuid::Uuid::new_v4().to_string();
+            let mut request = handler_eventstream_fault_request_for_path(
+                "/v1/messages",
+                mode == "sse" || mode == "start_only",
+            );
+            request
+                .headers_mut()
+                .insert("x-kiro-session-id", session.parse().unwrap());
+            let mut held = Vec::new();
+            if !strict {
+                for _ in 0..2 {
+                    held.push(
+                        manager
+                            .acquire_context_for_dispatch(
+                                None,
+                                None,
+                                &HashSet::new(),
+                                crate::kiro::token_manager::AcquireMode::FailFastOnCapacity,
+                                crate::kiro::token_manager::DispatchAdmission::New,
+                                1,
+                                None,
+                            )
+                            .await
+                            .unwrap(),
+                    );
+                }
+            }
+            let source_state = external.state.clone();
+            let release = tokio::spawn(async move {
+                if !held.is_empty() {
+                    tokio::time::timeout(Duration::from_secs(2), async {
+                        while source_state.hits() == 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                }
+                drop(held);
+            });
+            let response = app.oneshot(request).await.unwrap();
+            release.await.unwrap();
+            let status = response.status();
+            let id = response_request_id(&response);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body);
+            assert_eq!(
+                status,
+                if strict {
+                    StatusCode::FORBIDDEN
+                } else {
+                    StatusCode::OK
+                },
+                "{mode}/strict={strict}: {body}"
+            );
+            assert_eq!(external.state.hits(), 1, "{mode}: {body}");
+            assert_eq!(
+                local.hits(),
+                usize::from(mode != "start_only" && !strict),
+                "{mode}: {body}"
+            );
+            assert!(
+                !body.contains("private_external_host_and_account"),
+                "{mode}: {body}"
+            );
+            assert_eq!(
+                body.matches("event: error").count(),
+                usize::from(mode == "start_only" || strict && mode == "sse" && status.is_success()),
+                "{mode}: {body}"
+            );
+            let key = crate::common::auth::request_api_key_id("b07-handler-key");
+            assert!(
+                crate::storage::screening::blocked(store.pool(), &key, &session)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                "{mode}"
+            );
+            let incidents = crate::storage::screening::list(store.pool(), 50, None)
+                .await
+                .unwrap();
+            assert_eq!(incidents.len(), 1, "{mode}");
+            assert!(incidents[0]["credentialId"].is_null());
+            let record = usage_record_for_request(&recorder, &id);
+            let metadata = &record.error_metadata.as_ref().unwrap()["poolScreening"];
+            if mode == "start_only" || strict {
+                assert_eq!(metadata["publicCommitted"], mode == "start_only");
+                assert!(metadata["target"].is_null());
+                assert!(body.contains("risk"), "{body}");
+            } else {
+                assert_eq!(metadata["target"], "local");
+                assert!(!metadata["sourceEvidence"].as_array().unwrap().is_empty());
+            }
+            assert_eq!(manager.base_snapshot().global_in_flight_requests, 0);
+            drop(manager);
+            drop(external_manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, SessionProtectionConfig, UpstreamHandlingFeeConfig,
+        UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-fee-transfer-matrix", || async {
+        for local_source in [true, false] {
+            for stream in [false, true] {
+                for target in ["success", "429", "502", "stream_error"] {
+                    if target == "stream_error" && !stream {
+                        continue;
+                    }
+                    let external = ExternalMessagesUpstream::start().await;
+                    if !local_source {
+                        *external.state.failure.lock().unwrap() = Some((
+                            400,
+                            json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue","message":"private_source_risk"}}),
+                        ));
+                    } else if target == "429" || target == "502" {
+                        *external.state.failure.lock().unwrap() = Some((
+                            target.parse().unwrap(),
+                            json!({"type":"error","error":{"type":"api_error","message":"private_target_technical"}}),
+                        ));
+                    } else if target == "stream_error" {
+                        external
+                            .state
+                            .technical_stream_error
+                            .store(true, Ordering::Release);
+                    }
+                    let (external_manager, store) =
+                        test_external_pool_manager_with_store_for_handlers(
+                            &external.base_url,
+                            ExternalPoolRequestBodyMode::RawPassthrough,
+                        )
+                        .await
+                        .expect("isolated storage required");
+                    let local = HandlerEventStreamFaultUpstream::start(if local_source {
+                        HandlerEventStreamFault::SelectedModelRefusalThenPending
+                    } else {
+                        match target {
+                            "429" => HandlerEventStreamFault::GlobalFeeTarget429,
+                            "502" => HandlerEventStreamFault::GlobalFeeTarget502,
+                            "stream_error" => HandlerEventStreamFault::TextThenReadError,
+                            _ => HandlerEventStreamFault::NonStreamSmallBody,
+                        }
+                    })
+                    .await;
+                    let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                        &local.base_url,
+                        2,
+                        1,
+                        |config| {
+                            config.external_pools.external_pools_enabled = true;
+                            config.external_pools.external_direct_policy_enabled = false;
+                            config.external_pools.local_pool_preflight_enabled = true;
+                            config.credential_max_concurrent_requests = 1;
+                            config.external_pools.external_pool_same_pool_retry_count = 0;
+                            config.external_pools.external_pool_retry_max_attempts = 1;
+                            config.external_pools.external_pool_local_rescue_enabled = true;
+                            config.stream_pre_output_hold_secs =
+                                if target == "stream_error" { 0 } else { 180 };
+                            config.request_screening.rules.clear();
+                            config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                                enabled: true,
+                                local_pool_enabled: local_source,
+                                external_pool_enabled: !local_source,
+                                risk_fallback_enabled: true,
+                            });
+                            config.request_screening.session_protection = SessionProtectionConfig {
+                                enabled: true,
+                                disable_selected_model_account: false,
+                                disable_model_access_restricted_account: false,
+                                upstream_error_markers: vec![
+                                    "CONTENT_FILTERED".into(),
+                                    "CYBER".into(),
+                                    "session_cannot_continue".into(),
+                                ],
+                                handling_fee: UpstreamHandlingFeeConfig {
+                                    enabled: true,
+                                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                                    output_tokens: 1234,
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            };
+                        },
+                        Some(external_manager.clone()),
+                        Some(store.clone()),
+                    );
+                    let mut held = Vec::new();
+                    if !local_source {
+                        for _ in 0..2 {
+                            held.push(
+                                manager
+                                    .acquire_context_for_dispatch(
+                                        None,
+                                        None,
+                                        &HashSet::new(),
+                                        crate::kiro::token_manager::AcquireMode::FailFastOnCapacity,
+                                        crate::kiro::token_manager::DispatchAdmission::New,
+                                        1,
+                                        None,
+                                    )
+                                    .await
+                                    .unwrap(),
+                            );
+                        }
+                    }
+                    let source_state = external.state.clone();
+                    let release = tokio::spawn(async move {
+                        if !held.is_empty() {
+                            tokio::time::timeout(Duration::from_secs(2), async {
+                                while source_state.hits() == 0 {
+                                    tokio::task::yield_now().await;
+                                }
+                            })
+                            .await
+                            .unwrap();
+                        }
+                        drop(held);
+                    });
+                    let response = app
+                        .oneshot(handler_eventstream_fault_request_for_path(
+                            "/v1/messages",
+                            stream,
+                        ))
+                        .await
+                        .unwrap();
+                    release.await.unwrap();
+                    let status = response.status();
+                    let id = response_request_id(&response);
+                    let headers = response.headers().clone();
+                    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                        .await
+                        .unwrap();
+                    let body = String::from_utf8_lossy(&bytes);
+                    let label =
+                        format!("local_source={local_source} stream={stream} target={target}");
+                    assert_eq!(external.state.hits(), 1, "{label}: {body}");
+                    assert_eq!(local.hits(), 1, "{label}: {body}");
+                    assert!(
+                        !body.contains("private_source_risk")
+                            && !body.contains("private_target_technical"),
+                        "{label}: {body}"
+                    );
+                    let record = usage_record_for_request(&recorder, &id);
+                    let fee = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
+                    assert_eq!(fee["addedOutputTokens"], 1234, "{label}: {fee}");
+                    assert_eq!(fee["billableOutputTokens"], record.output_tokens, "{label}");
+                    assert_eq!(fee["oncePerRequest"], true);
+                    assert!(
+                        !record.error_metadata.as_ref().unwrap()["poolScreening"]["sourceEvidence"]
+                            .as_array()
+                            .unwrap()
+                            .is_empty()
+                    );
+                    if target == "success" {
+                        assert_eq!(status, StatusCode::OK, "{label}: {body}");
+                        assert_eq!(record.status, UsageRecordStatus::Success, "{label}");
+                        let wire_output = if stream {
+                            body.lines()
+                                .filter_map(|line| line.strip_prefix("data: "))
+                                .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+                                .rfind(|v| v["type"] == "message_delta")
+                                .unwrap()["usage"]["output_tokens"]
+                                .as_i64()
+                                .unwrap()
+                        } else {
+                            serde_json::from_str::<Value>(&body).unwrap()["usage"]["output_tokens"]
+                                .as_i64()
+                                .unwrap()
+                        };
+                        assert_eq!(
+                            wire_output,
+                            i64::from(record.output_tokens),
+                            "{label}: {body}"
+                        );
+                        assert!(record.output_tokens >= 1234);
+                        assert!(
+                            !body.contains("Request refused by the upstream"),
+                            "{label}: {body}"
+                        );
+                        if let Some(raw) = record.raw_usage {
+                            assert_eq!(i64::from(raw.output_tokens) + 1234, wire_output, "{label}");
+                        }
+                    } else if target == "stream_error" {
+                        assert_eq!(status, StatusCode::OK, "{label}");
+                        assert!(body.contains("event: error"), "{label}: {body}");
+                        assert!(
+                            !body.contains("Request refused by the upstream"),
+                            "{label}: {body}"
+                        );
+                        assert_ne!(record.status, UsageRecordStatus::Success, "{label}");
+                    } else {
+                        assert!(!status.is_success(), "{label}: {body}");
+                        assert_ne!(record.status, UsageRecordStatus::Success, "{label}");
+                        assert!(
+                            !body.contains("Request refused by the upstream"),
+                            "{label}: {body}"
+                        );
+                        if target == "429" {
+                            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{label}: {body}");
+                            assert!(
+                                headers.get(header::RETRY_AFTER).is_some(),
+                                "{label}: retry-after lost"
+                            );
+                        }
+                    }
+                    assert_eq!(manager.base_snapshot().global_in_flight_requests, 0);
+                    drop(manager);
+                    drop(external_manager);
+                    store.drop_test_schema().await.unwrap();
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_target_local_queue_full_and_cancel_keep_identity_and_release() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("global-target-local-queue", || async {
+        for cancel in [false, true] {
+            for stream in [false, true] {
+                let external = ExternalMessagesUpstream::start().await;
+                *external.state.failure.lock().unwrap() = Some((
+                    400,
+                    json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue","message":"private source risk"}}),
+                ));
+                let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                    &external.base_url,
+                    ExternalPoolRequestBodyMode::RawPassthrough,
+                )
+                .await
+                .expect("isolated storage required");
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                    "http://127.0.0.1:9",
+                    1,
+                    1,
+                    |config| {
+                        config.external_pools.external_pools_enabled = true;
+                        config.external_pools.local_pool_preflight_enabled = true;
+                        config.credential_max_concurrent_requests = 1;
+                        config.dispatch_max_queued_requests = 1;
+                        config.credential_dispatch_max_wait_secs = 30;
+                        config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                            enabled: true,
+                            local_pool_enabled: false,
+                            external_pool_enabled: true,
+                            risk_fallback_enabled: true,
+                        });
+                        config.request_screening.rules.clear();
+                        config.request_screening.session_protection = SessionProtectionConfig {
+                            enabled: true,
+                            disable_selected_model_account: false,
+                            disable_model_access_restricted_account: false,
+                            ..Default::default()
+                        };
+                    },
+                    Some(external_manager.clone()),
+                    Some(store.clone()),
+                );
+                let held = manager.acquire_in_flight_lease_for_test(1).unwrap();
+                if !cancel {
+                    let target = manager.clone();
+                    *external.state.on_first_hit.lock().unwrap() =
+                        Some(Arc::new(move || target.set_queued_requests_for_test(1)));
+                }
+                let request = handler_eventstream_fault_request_for_path("/v1/messages", stream);
+                let send = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
+                if cancel {
+                    tokio::time::timeout(Duration::from_secs(2), async {
+                        while manager.base_snapshot().queued_requests == 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    send.abort();
+                    let _ = send.await;
+                    tokio::time::timeout(Duration::from_secs(2), async {
+                        while manager.base_snapshot().queued_requests != 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    let records = recorder.query(UsageRecordQuery::default()).records;
+                    assert_eq!(records.len(), 1, "cancel stream={stream}: {records:?}");
+                    assert_eq!(records[0].status, UsageRecordStatus::ClientDropped);
+                    assert_eq!(
+                        records[0].error_metadata.as_ref().unwrap()["poolScreening"]["target"],
+                        "local"
+                    );
+                    assert_eq!(
+                        records[0]
+                            .latency_trace
+                            .as_ref()
+                            .unwrap()
+                            .inference_attempts
+                            .as_ref()
+                            .unwrap()
+                            .consumed,
+                        1
+                    );
+                } else {
+                    let response = tokio::time::timeout(Duration::from_secs(2), send)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+                    let id = response_request_id(&response);
+                    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                        .await
+                        .unwrap();
+                    assert!(!String::from_utf8_lossy(&bytes).contains("content risk"));
+                    let record = usage_record_for_request(&recorder, &id);
+                    assert_eq!(
+                        record.error_metadata.as_ref().unwrap()["poolScreening"]["target"],
+                        "local"
+                    );
+                    assert_eq!(
+                        record
+                            .latency_trace
+                            .as_ref()
+                            .unwrap()
+                            .inference_attempts
+                            .as_ref()
+                            .unwrap()
+                            .consumed,
+                        1
+                    );
+                    manager.set_queued_requests_for_test(0);
+                }
+                assert_eq!(
+                    external.state.hits(),
+                    1,
+                    "one real source refusal, no backflow"
+                );
+                drop(held);
+                assert_eq!(manager.base_snapshot().global_in_flight_requests, 0);
+                assert_eq!(manager.base_snapshot().queued_requests, 0);
+                drop(manager);
+                drop(external_manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_technical_external_local_risk_external_keeps_original_soft_failure() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction, ScreeningRule};
+    run_handler_fixture_on_large_stack_thread("global-technical-risk-return", || async {
+        for stream in [false, true] {
+            let bad = ExternalMessagesUpstream::start().await;
+            bad.state.failure_retry_after.store(120, Ordering::Release);
+            *bad.state.failure.lock().unwrap() = Some((
+                429,
+                json!({"type":"error","error":{"type":"rate_limit_error","message":"temporary rate limit"}}),
+            ));
+            let good = ExternalMessagesUpstream::start().await;
+            let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                &bad.base_url,
+                ExternalPoolRequestBodyMode::RawPassthrough,
+            )
+            .await
+            .expect("isolated storage required");
+            let original = store.list_external_pools(false).await.unwrap().remove(0);
+            let mut create: crate::external_pool::CreateExternalPoolRequest =
+                serde_json::from_value(serde_json::to_value(&original).unwrap()).unwrap();
+            create.name = "good-risk-target".into();
+            create.base_url = good.base_url.clone();
+            create.priority = 5;
+            store.create_external_pool(create).await.unwrap();
+            external_manager.invalidate_static_pool_snapshot();
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                "http://127.0.0.1:9",
+                1,
+                1,
+                |config| {
+                    config.external_pools.external_pools_enabled = true;
+                    config.external_pools.local_pool_preflight_enabled = true;
+                    config.external_pools.external_pool_retry_max_attempts = 1;
+                    config.external_pools.external_pool_same_pool_retry_count = 0;
+                    config.external_pools.external_pool_local_rescue_enabled = true;
+                    config
+                        .external_pools
+                        .external_pool_quality_aware_scheduling_enabled = true;
+                    config
+                        .external_pools
+                        .external_pool_local_rescue_on_rate_limit = true;
+                    config.credential_max_concurrent_requests = 1;
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled: true,
+                        local_pool_enabled: true,
+                        external_pool_enabled: false,
+                        risk_fallback_enabled: true,
+                    });
+                    config.request_screening.rules = vec![ScreeningRule {
+                        id: "technical-risk".into(),
+                        name: "technical risk".into(),
+                        action: ScreeningAction::Block,
+                        keyword_groups: vec![vec!["eventstream".into()]],
+                        ignore_discussion: false,
+                        ..Default::default()
+                    }];
+                },
+                Some(external_manager.clone()),
+            );
+            let held = manager.acquire_in_flight_lease_for_test(1).unwrap();
+            let signal = bad.state.clone();
+            let release = tokio::spawn(async move {
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    while signal.hits() == 0 {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .unwrap();
+                drop(held);
+            });
+            let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+            release.await.unwrap();
+            assert_eq!(status, StatusCode::OK, "stream={stream}: {body}");
+            assert_eq!(
+                bad.state.hits(),
+                1,
+                "original technical pool must stay cooling"
+            );
+            assert_eq!(
+                good.state.hits(),
+                1,
+                "risk target should select healthy external alternative: {body}"
+            );
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(record.status, UsageRecordStatus::Success);
+            let trace = record
+                .latency_trace
+                .as_ref()
+                .unwrap()
+                .inference_attempts
+                .as_ref()
+                .unwrap();
+            assert_eq!(trace.external_attempts, 2);
+            assert_eq!(trace.local_attempts, 0);
+            assert_eq!(trace.consumed, 2);
+            assert_eq!(
+                record.error_metadata.as_ref().unwrap()["poolScreening"]["target"],
+                "external"
+            );
+            let evidence =
+                &record.error_metadata.as_ref().unwrap()["poolScreening"]["sourceEvidence"];
+            let serialized = evidence.to_string();
+            assert!(
+                serialized.contains("rate_limit"),
+                "prior source error missing: {evidence}"
+            );
+            assert!(
+                evidence.as_array().unwrap().iter().any(|entry| {
+                    entry["evidence"]["attempts"]
+                        .as_array()
+                        .is_some_and(|attempts| {
+                            attempts.iter().any(|attempt| {
+                                attempt["poolId"] == original.id
+                                    && attempt["status"] == 429
+                                    && !attempt["rawUpstreamError"].is_null()
+                            })
+                        })
+                        || entry["evidence"]["priorExternalAttempts"]
+                            .as_array()
+                            .is_some_and(|attempts| {
+                                attempts.iter().any(|attempt| {
+                                    attempt["poolId"] == original.id
+                                        && attempt["status"] == 429
+                                        && !attempt["rawUpstreamError"].is_null()
+                                })
+                            })
+                }),
+                "E1 attribution missing: {evidence}"
+            );
+            assert!(
+                record
+                    .external_attempts
+                    .iter()
+                    .any(|attempt| attempt.pool_id != original.id && attempt.status == Some(200)),
+                "E2 success attribution missing: {:?}",
+                record.external_attempts
+            );
+            let soft = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let soft = external_manager
+                        .pool_soft_failure_snapshot(original.id)
+                        .await
+                        .unwrap();
+                    if soft.1.is_some() {
+                        break soft;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                soft.0, 1,
+                "source 429 soft failure streak must survive risk transfer"
+            );
+            let quality = soft.1.unwrap();
+            assert_eq!(quality.sample_count, 1);
+            assert_eq!(quality.degrade_window_failure_count, 1);
+            let alpha = manager
+                .runtime_config()
+                .external_pools
+                .external_pool_quality_ewma_alpha;
+            assert!(
+                (quality.recent_error_rate - alpha).abs() < 1e-9,
+                "first failed EWMA sample must apply configured alpha: {:?}",
+                quality
+            );
+            let runtime = external_manager
+                .pool_runtime_snapshot(original.id)
+                .await
+                .unwrap();
+            assert_eq!(
+                runtime.2, 0,
+                "one 429 must retain existing soft-health semantics"
+            );
+            assert_eq!(manager.base_snapshot().global_in_flight_requests, 0);
+            drop(manager);
+            drop(external_manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_explicit_off_fee_observation_keeps_normal_success_and_usage() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-off-independent-fee", || async {
+        for (stream, fault) in [
+            (false, HandlerEventStreamFault::GlobalFeeMarkerThenNormal),
+            (true, HandlerEventStreamFault::GlobalFeeMarkerThenNormal),
+            (
+                false,
+                HandlerEventStreamFault::ModelAccessRestrictedThenNormal,
+            ),
+            (
+                true,
+                HandlerEventStreamFault::ModelAccessRestrictedThenNormal,
+            ),
+        ] {
+            let local = HandlerEventStreamFaultUpstream::start(fault).await;
+            let (app, recorder) =
+                handler_eventstream_fault_router_with_config(&local.base_url, 2, 2, |config| {
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy::default());
+                    config.request_screening.session_protection.enabled = false;
+                    config
+                        .request_screening
+                        .session_protection
+                        .upstream_error_markers = vec![
+                        "FEE_FIXTURE".into(),
+                        "CONTENT_FILTERED".into(),
+                        "model_access_restricted".into(),
+                    ];
+                    config.request_screening.session_protection.handling_fee =
+                        UpstreamHandlingFeeConfig {
+                            enabled: true,
+                            mode: UpstreamHandlingFeeMode::OutputTokens,
+                            output_tokens: 1234,
+                            ..Default::default()
+                        };
+                });
+            let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(body.contains("recovered-ok"), "{body}");
+            assert!(
+                !body.contains("Request refused by the upstream") && !body.contains("event: error"),
+                "{body}"
+            );
+            assert_eq!(
+                local.hits(),
+                if matches!(
+                    fault,
+                    HandlerEventStreamFault::ModelAccessRestrictedThenNormal
+                ) {
+                    2
+                } else {
+                    1
+                }
+            );
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(record.status, UsageRecordStatus::Success);
+            let output = handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream);
+            assert_eq!(output, i64::from(record.output_tokens));
+            let fee = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
+            assert_eq!(fee["addedOutputTokens"], 1234);
+            assert_eq!(fee["billableOutputTokens"].as_i64(), Some(output));
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_explicit_off_fee_source_does_not_replace_later_technical_failure() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-fee-ordinary-retry", || async {
+        for stream in [false, true] {
+            for target in [429, 502] {
+                let local = HandlerEventStreamFaultUpstream::start(if target == 429 {
+                    HandlerEventStreamFault::GlobalFeeModelAccessThen429
+                } else {
+                    HandlerEventStreamFault::GlobalFeeModelAccessThen502
+                })
+                .await;
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                    &local.base_url,
+                    2,
+                    2,
+                    |config| {
+                        config.request_screening.global_policy =
+                            Some(GlobalScreeningPolicy::default());
+                        config.stream_pre_output_hold_secs = 180;
+                        config.request_screening.session_protection.enabled = false;
+                        config.request_screening.session_protection.handling_fee =
+                            UpstreamHandlingFeeConfig {
+                                enabled: true,
+                                mode: UpstreamHandlingFeeMode::OutputTokens,
+                                output_tokens: 1234,
+                                ..Default::default()
+                            };
+                    },
+                    None,
+                );
+                let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+                assert!(
+                    !status.is_success(),
+                    "target={target} stream={stream}: {body}"
+                );
+                // The normal stream 502 path retries the second credential
+                // once before returning its technical failure.
+                assert_eq!(
+                    local.hits(),
+                    if target == 502 && stream { 3 } else { 2 },
+                    "target={target} stream={stream}: {body}"
+                );
+                assert!(!body.contains("Request refused by the upstream"), "{body}");
+                let record = usage_record_for_request(&recorder, &id);
+                assert_ne!(record.status, UsageRecordStatus::Success);
+                assert_eq!(
+                    record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"]["addedOutputTokens"],
+                    1234
+                );
+                assert!(
+                    manager
+                        .export_credentials()
+                        .iter()
+                        .all(|c| !c.disabled && !c.tags.iter().any(|t| t.contains("受限")))
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_explicit_off_technical_rescue_fee_uses_final_target_raw() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-off-technical-fee-owner", || async {
+        for stream in [false, true] {
+            for fee_enabled in [false, true] {
+                let external = ExternalMessagesUpstream::start().await;
+                *external.state.failure.lock().unwrap() = Some((
+                    429,
+                    json!({"type":"error","error":{"type":"rate_limit_error","message":"fixture_rate_marker"}}),
+                ));
+                let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                    &external.base_url,
+                    ExternalPoolRequestBodyMode::RawPassthrough,
+                )
+                .await
+                .expect("isolated storage required");
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::NonStreamSmallBody,
+                )
+                .await;
+                let pricing = Arc::new(PricingCatalog::new());
+                let price = crate::anthropic::pricing::ModelPricing {
+                    input_cost_per_token: 0.000001,
+                    output_cost_per_token: 0.000025,
+                    cache_creation_input_token_cost: 0.00000125,
+                    cache_read_input_token_cost: 0.0000001,
+                    ..Default::default()
+                };
+                for model in ["claude-sonnet-4-20250514", "claude-sonnet-4"] {
+                    pricing.upsert_manual_price(model, price).unwrap();
+                }
+                let (app, recorder, manager) =
+                    handler_eventstream_fault_router_with_store_and_pricing(
+                        &local.base_url,
+                        1,
+                        1,
+                        |config| {
+                            config.external_pools.external_pools_enabled = true;
+                            config.external_pools.local_pool_preflight_enabled = true;
+                            config.external_pools.external_pool_retry_max_attempts = 1;
+                            config.external_pools.external_pool_same_pool_retry_count = 0;
+                            config.external_pools.external_pool_local_rescue_enabled = true;
+                            config
+                                .external_pools
+                                .external_pool_local_rescue_on_rate_limit = true;
+                            config.credential_max_concurrent_requests = 1;
+                            config.request_screening.global_policy =
+                                Some(GlobalScreeningPolicy::default());
+                            config.request_screening.session_protection.enabled = false;
+                            config
+                                .request_screening
+                                .session_protection
+                                .upstream_error_markers = vec!["fixture_rate_marker".into()];
+                            config.request_screening.session_protection.handling_fee =
+                                UpstreamHandlingFeeConfig {
+                                    enabled: fee_enabled,
+                                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                                    output_tokens: 1234,
+                                    ..Default::default()
+                                };
+                        },
+                        Some(external_manager.clone()),
+                        Some(store.clone()),
+                        Some(pricing),
+                    );
+                let (limiter, key) = global_fee_test_limiter(&recorder).await;
+                let held = manager.acquire_in_flight_lease_for_test(1).unwrap();
+                let signal = external.state.clone();
+                let release = tokio::spawn(async move {
+                    tokio::time::timeout(Duration::from_secs(2), async {
+                        while signal.hits() == 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    drop(held);
+                });
+                let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+                release.await.unwrap();
+                assert_eq!(status, StatusCode::OK, "{body}");
+                assert!(body.contains("recovered-ok"), "{body}");
+                assert!(!body.contains("Request refused by the upstream"), "{body}");
+                assert_eq!(external.state.hits(), 1);
+                assert_eq!(local.hits(), 1);
+                let record = usage_record_for_request(&recorder, &id);
+                let raw = record.raw_usage.as_ref().unwrap().output_tokens;
+                assert!(raw > 0);
+                let added = if fee_enabled { 1234 } else { 0 };
+                assert_eq!(record.output_tokens, raw + added);
+                assert_eq!(
+                    handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
+                    i64::from(raw + added)
+                );
+                if fee_enabled {
+                    let fee = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
+                    assert_eq!(fee["rawOutputTokens"], raw);
+                    assert_eq!(fee["addedOutputTokens"], 1234);
+                } else {
+                    assert!(
+                        record
+                            .error_metadata
+                            .as_ref()
+                            .is_none_or(|m| m.get("upstreamTokenSurcharge").is_none())
+                    );
+                }
+                assert!(
+                    record
+                        .external_attempts
+                        .iter()
+                        .any(|a| a.status == Some(429) && a.raw_upstream_error.is_some())
+                );
+                assert_eq!(
+                    crate::storage::screening::list(store.pool(), 50, None)
+                        .await
+                        .unwrap()
+                        .len(),
+                    0
+                );
+                assert!(manager.export_credentials().iter().all(|c| !c.disabled));
+                assert!(record.estimated_cost_usd > 0.0);
+                assert_global_fee_key_delta(&limiter, &key, &record).await;
+                drop(manager);
+                drop(external_manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        }
+    });
+}
+
+async fn global_fee_test_limiter(
+    recorder: &Arc<UsageRecorder>,
+) -> (
+    Arc<crate::anthropic::request_key_limits::RequestKeyLimiter>,
+    String,
+) {
+    use crate::anthropic::request_key_limits::{
+        KeyLimitMetric, KeyLimitPeriod, KeyUsageLimit, RequestKeyLimiter,
+    };
+    let mut config = Config::default();
+    config.redis.url = Some(
+        crate::storage::integration_test_url("KIRO_RS_TEST_REDIS_URL")
+            .expect("isolated Redis required"),
+    );
+    config.redis.key_prefix = format!("kiro_rs:test:global-fee-owner:{}", uuid::Uuid::new_v4());
+    let redis = Arc::new(RedisStore::connect(&config).await.unwrap());
+    let limiter = Arc::new(RequestKeyLimiter::new(Some(redis)));
+    let key = crate::common::auth::request_api_key_id("b07-handler-key");
+    limiter.update_limits([(
+        key.clone(),
+        [KeyLimitMetric::Tokens, KeyLimitMetric::CostUsd]
+            .into_iter()
+            .map(|metric| KeyUsageLimit {
+                metric,
+                period: KeyLimitPeriod::Total,
+                limit: 1_000_000.0,
+            })
+            .collect(),
+    )]);
+    recorder.set_key_limits(limiter.clone());
+    (limiter, key)
+}
+
+async fn assert_global_fee_key_delta(
+    limiter: &crate::anthropic::request_key_limits::RequestKeyLimiter,
+    key: &str,
+    record: &crate::anthropic::usage::UsageRecord,
+) {
+    use crate::anthropic::request_key_limits::KeyLimitMetric;
+    let tokens = [
+        record.compat_input_tokens,
+        record.output_tokens,
+        record.cache_read_input_tokens,
+        record.cache_creation_input_tokens,
+    ]
+    .into_iter()
+    .map(|n| i64::from(n.max(0)))
+    .sum::<i64>() as f64;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let statuses = limiter.statuses(key, Utc::now()).await.unwrap().unwrap();
+            if statuses
+                .iter()
+                .any(|s| s.metric == KeyLimitMetric::Tokens && s.used >= tokens)
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("final KeyLimiter settlement");
+    // Let all spawned recorder writes complete; a second provisional charge
+    // must not arrive after the final row has replaced it in memory.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    for status in limiter.statuses(key, Utc::now()).await.unwrap().unwrap() {
+        let expected = match status.metric {
+            KeyLimitMetric::Tokens => tokens,
+            KeyLimitMetric::CostUsd => record.estimated_cost_usd,
+            KeyLimitMetric::Credits => unreachable!(),
+        };
+        assert!(
+            (status.used - expected).abs() < 1e-10,
+            "metric={:?}, used={}, final={expected}",
+            status.metric,
+            status.used
+        );
+    }
+}
+
+#[test]
+fn global_pool_screening_explicit_off_fee_retry_zero_send_keeps_technical_terminal() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-fee-zero-send-retry", || async {
+        for stream in [false, true] {
+            for budget in [1, 4] {
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::ModelAccessRestrictedThenNormal,
+                )
+                .await;
+                let (app, recorder, _) = handler_eventstream_fault_router_with_manager(
+                    &local.base_url,
+                    1,
+                    2,
+                    |config| {
+                        config.inference_upstream_max_attempts = budget;
+                        config.request_screening.global_policy =
+                            Some(GlobalScreeningPolicy::default());
+                        config.request_screening.session_protection.enabled = false;
+                        config.request_screening.session_protection.handling_fee =
+                            UpstreamHandlingFeeConfig {
+                                enabled: true,
+                                mode: UpstreamHandlingFeeMode::OutputTokens,
+                                output_tokens: 1234,
+                                ..Default::default()
+                            };
+                    },
+                    None,
+                );
+                let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+                assert!(
+                    !status.is_success(),
+                    "stream={stream}, budget={budget}: {body}"
+                );
+                assert!(!body.contains("Request refused by the upstream"), "{body}");
+                assert_eq!(local.hits(), 1, "stream={stream}, budget={budget}: {body}");
+                let record = usage_record_for_request(&recorder, &id);
+                assert_ne!(record.status, UsageRecordStatus::Success);
+                assert_eq!(
+                    record
+                        .latency_trace
+                        .as_ref()
+                        .unwrap()
+                        .inference_attempts
+                        .as_ref()
+                        .unwrap()
+                        .consumed,
+                    1
+                );
+                assert_eq!(
+                    record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"]["addedOutputTokens"],
+                    1234
+                );
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_explicit_off_fee_rescue_zero_send_queue_and_cancel_settle_once() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-fee-zero-send-rescue", || async {
+        for stream in [false, true] {
+            for cancel in [false, true] {
+                let external = ExternalMessagesUpstream::start().await;
+                *external.state.failure.lock().unwrap() = Some((
+                    429,
+                    json!({"error":{"type":"rate_limit_error","message":"fixture_rate_marker"}}),
+                ));
+                let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                    &external.base_url,
+                    ExternalPoolRequestBodyMode::RawPassthrough,
+                )
+                .await
+                .expect("isolated storage required");
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::NonStreamSmallBody,
+                )
+                .await;
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                    &local.base_url,
+                    1,
+                    1,
+                    |config| {
+                        config.external_pools.external_pools_enabled = true;
+                        config.external_pools.local_pool_preflight_enabled = true;
+                        config.external_pools.external_pool_retry_max_attempts = 1;
+                        config.external_pools.external_pool_same_pool_retry_count = 0;
+                        config.external_pools.external_pool_local_rescue_enabled = true;
+                        config
+                            .external_pools
+                            .external_pool_local_rescue_on_rate_limit = true;
+                        config
+                            .external_pools
+                            .external_pool_local_rescue_max_wait_secs = 30;
+                        config.credential_max_concurrent_requests = 1;
+                        config.dispatch_max_queued_requests = 1;
+                        config.credential_dispatch_max_wait_secs = 30;
+                        config.request_screening.global_policy =
+                            Some(GlobalScreeningPolicy::default());
+                        config.request_screening.session_protection.enabled = false;
+                        config
+                            .request_screening
+                            .session_protection
+                            .upstream_error_markers = vec!["fixture_rate_marker".into()];
+                        config.request_screening.session_protection.handling_fee =
+                            UpstreamHandlingFeeConfig {
+                                enabled: true,
+                                mode: UpstreamHandlingFeeMode::OutputTokens,
+                                output_tokens: 1234,
+                                ..Default::default()
+                            };
+                    },
+                    Some(external_manager.clone()),
+                    Some(store.clone()),
+                );
+                let (limiter, key) = global_fee_test_limiter(&recorder).await;
+                let held = manager.acquire_in_flight_lease_for_test(1).unwrap();
+                if !cancel {
+                    let target = manager.clone();
+                    *external.state.on_first_hit.lock().unwrap() =
+                        Some(Arc::new(move || target.set_queued_requests_for_test(1)));
+                }
+                let request = handler_eventstream_fault_request_for_path("/v1/messages", stream);
+                let send = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
+                if cancel {
+                    tokio::time::timeout(Duration::from_secs(2), async {
+                        while manager.base_snapshot().queued_requests == 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    assert_eq!(external.state.hits(), 1);
+                    send.abort();
+                    let _ = send.await;
+                } else {
+                    let response = tokio::time::timeout(Duration::from_secs(2), send)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert!(!response.status().is_success());
+                    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                        .await
+                        .unwrap();
+                    let body = String::from_utf8_lossy(&bytes);
+                    assert!(!body.contains("Request refused by the upstream"), "{body}");
+                    manager.set_queued_requests_for_test(0);
+                }
+                let records = recorder.query(UsageRecordQuery::default()).records;
+                assert_eq!(
+                    records.len(),
+                    1,
+                    "stream={stream}, cancel={cancel}: {records:?}"
+                );
+                let record = &records[0];
+                assert_ne!(record.status, UsageRecordStatus::Success);
+                if cancel {
+                    assert_eq!(record.status, UsageRecordStatus::ClientDropped);
+                }
+                assert_eq!(record.output_tokens, 1234);
+                assert_eq!(
+                    record
+                        .latency_trace
+                        .as_ref()
+                        .unwrap()
+                        .inference_attempts
+                        .as_ref()
+                        .unwrap()
+                        .consumed,
+                    1
+                );
+                assert!(
+                    record
+                        .external_attempts
+                        .iter()
+                        .any(|a| a.status == Some(429) && a.raw_upstream_error.is_some())
+                );
+                assert_global_fee_key_delta(&limiter, &key, record).await;
+                assert_eq!(local.hits(), 0);
+                assert_eq!(external.state.hits(), 1);
+                drop(held);
+                assert_eq!(manager.base_snapshot().queued_requests, 0);
+                drop(manager);
+                drop(external_manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_external_risk_target_header_cancel_has_one_exact_owner() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, SessionProtectionConfig, UpstreamHandlingFeeConfig,
+        UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-external-target-header-cancel", || async {
+        for stream in [false, true] {
+            for fee_enabled in [false, true] {
+                for early_commit in [false, true] {
+                    if early_commit && !stream {
+                        continue;
+                    }
+                    let external = ExternalMessagesUpstream::start().await;
+                    external
+                        .state
+                        .headers_pending
+                        .store(true, Ordering::Release);
+                    let (external_manager, store) =
+                        test_external_pool_manager_with_store_for_handlers(
+                            &external.base_url,
+                            ExternalPoolRequestBodyMode::RawPassthrough,
+                        )
+                        .await
+                        .expect("isolated storage required");
+                    let pool = store.list_external_pools(false).await.unwrap().remove(0);
+                    if early_commit {
+                        store.update_external_pool(pool.id, crate::external_pool::UpdateExternalPoolRequest {
+                        pre_output_stream_retry_mode: Some(crate::external_pool::ExternalPoolStreamRetryMode::EarlyCommit),
+                        ..Default::default()
+                    }).await.unwrap();
+                        external_manager.invalidate_static_pool_snapshot();
+                    }
+
+                    let local = HandlerEventStreamFaultUpstream::start(
+                        HandlerEventStreamFault::SelectedModelRefusalThenPending,
+                    )
+                    .await;
+                    let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                        &local.base_url,
+                        1,
+                        1,
+                        |config| {
+                            config.external_pools.external_pools_enabled = true;
+                            config.external_pools.external_pool_retry_max_attempts = 0;
+                            config.stream_pre_output_hold_secs = 180;
+                            config.request_screening.rules.clear();
+                            config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                                enabled: true,
+                                local_pool_enabled: true,
+                                external_pool_enabled: false,
+                                risk_fallback_enabled: true,
+                            });
+                            config.request_screening.session_protection = SessionProtectionConfig {
+                                enabled: true,
+                                disable_selected_model_account: false,
+                                disable_model_access_restricted_account: false,
+                                handling_fee: UpstreamHandlingFeeConfig {
+                                    enabled: fee_enabled,
+                                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                                    output_tokens: 1234,
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            };
+                        },
+                        Some(external_manager.clone()),
+                        Some(store.clone()),
+                    );
+                    let (limiter, key) = global_fee_test_limiter(&recorder).await;
+                    let send = tokio::spawn(async move {
+                        app.oneshot(handler_eventstream_fault_request_for_path(
+                            "/v1/messages",
+                            stream,
+                        ))
+                        .await
+                        .unwrap()
+                    });
+                    tokio::time::timeout(Duration::from_secs(2), async {
+                        while external.state.hits() == 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    send.abort();
+                    let _ = send.await;
+                    let records = recorder.query(UsageRecordQuery::default()).records;
+                    assert_eq!(
+                        records.len(),
+                        1,
+                        "stream={stream}, fee={fee_enabled}: {records:?}"
+                    );
+                    let record = &records[0];
+                    assert_eq!(record.status, UsageRecordStatus::ClientDropped);
+                    assert_eq!(record.route_kind, Some(UsageRouteKind::ExternalPool));
+                    assert_eq!(record.external_pool_id, Some(pool.id));
+                    assert_eq!(
+                        record.external_pool_name.as_deref(),
+                        Some(pool.name.as_str())
+                    );
+                    assert_eq!(record.output_tokens, if fee_enabled { 1234 } else { 0 });
+                    let attempts = record
+                        .latency_trace
+                        .as_ref()
+                        .unwrap()
+                        .inference_attempts
+                        .as_ref()
+                        .unwrap();
+                    assert_eq!(
+                        (
+                            attempts.consumed,
+                            attempts.local_attempts,
+                            attempts.external_attempts
+                        ),
+                        (2, 1, 1)
+                    );
+                    assert!(
+                        record
+                            .external_attempts
+                            .iter()
+                            .any(|a| a.pool_id == pool.id && a.action == "client_dropped")
+                    );
+                    assert_eq!(
+                        record.error_metadata.as_ref().unwrap()["poolScreening"]["target"],
+                        "external"
+                    );
+                    assert_global_fee_key_delta(&limiter, &key, record).await;
+                    tokio::time::timeout(Duration::from_secs(2), async {
+                        while external_manager
+                            .pool_runtime_snapshot(pool.id)
+                            .await
+                            .unwrap()
+                            .0
+                            != 0
+                        {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    assert_eq!(manager.base_snapshot().global_in_flight_requests, 0);
+                    assert_eq!(local.hits(), 1);
+                    assert_eq!(external.state.hits(), 1);
+                    drop(manager);
+                    drop(external_manager);
+                    store.drop_test_schema().await.unwrap();
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_raw_technical_rescue_pre_usage_errors_keep_one_terminal_and_fee() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-raw-rescue-pre-usage-owner", || async {
+        let oversized_image = oversized_noise_png_base64();
+        for stream in [false, true] {
+            for fee_enabled in [false, true] {
+                for kind in ["typed_metadata", "unsupported_media", "oversized_image"] {
+                    let external = ExternalMessagesUpstream::start().await;
+                    *external.state.failure.lock().unwrap() = Some((
+                        429,
+                        json!({"error":{"type":"rate_limit_error","message":"fixture_rate_marker"}}),
+                    ));
+                    let (external_manager, store) =
+                        test_external_pool_manager_with_store_for_handlers(
+                            &external.base_url,
+                            ExternalPoolRequestBodyMode::RawPassthrough,
+                        )
+                        .await
+                        .expect("isolated storage required");
+                    let local = HandlerEventStreamFaultUpstream::start(
+                        HandlerEventStreamFault::NonStreamSmallBody,
+                    )
+                    .await;
+                    let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                        &local.base_url,
+                        1,
+                        1,
+                        |config| {
+                            config.external_pools.external_pools_enabled = true;
+                            config.external_pools.local_pool_preflight_enabled = true;
+                            config.external_pools.external_pool_retry_max_attempts = 1;
+                            config.external_pools.external_pool_same_pool_retry_count = 0;
+                            config.external_pools.external_pool_local_rescue_enabled = true;
+                            config
+                                .external_pools
+                                .external_pool_local_rescue_on_rate_limit = true;
+                            config.credential_max_concurrent_requests = 1;
+                            config.request_screening.global_policy =
+                                Some(GlobalScreeningPolicy::default());
+                            config.request_screening.session_protection.enabled = false;
+                            config
+                                .request_screening
+                                .session_protection
+                                .upstream_error_markers = vec!["fixture_rate_marker".into()];
+                            config.request_screening.session_protection.handling_fee =
+                                UpstreamHandlingFeeConfig {
+                                    enabled: fee_enabled,
+                                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                                    output_tokens: 1234,
+                                    ..Default::default()
+                                };
+                        },
+                        Some(external_manager.clone()),
+                        Some(store.clone()),
+                    );
+                    let (limiter, key) = global_fee_test_limiter(&recorder).await;
+                    // Release capacity synchronously at the source's actual
+                    // request, so Local parse (not queue timing) owns the exit.
+                    let held = Arc::new(StdMutex::new(Some(
+                        manager.acquire_in_flight_lease_for_test(1).unwrap(),
+                    )));
+                    let release = held.clone();
+                    *external.state.on_first_hit.lock().unwrap() = Some(Arc::new(move || {
+                        drop(release.lock().unwrap().take());
+                    }));
+                    let mut body = json!({"model":"claude-sonnet-4-20250514","max_tokens":256,"stream":stream,"messages":[{"role":"user","content":"ordinary fixture"}]});
+                    match kind {
+                        "typed_metadata" => body["metadata"] = json!({"user_id":7}),
+                        "unsupported_media" => {
+                            body["messages"][0]["content"] = json!([{"type":"image","source":{"type":"base64","media_type":"text/html","data":BASE64_STANDARD.encode("<html>fixture</html>")}}])
+                        }
+                        _ => {
+                            body["messages"][0]["content"] = json!([{"type":"image","source":{"type":"base64","media_type":"image/png","data":oversized_image}}])
+                        }
+                    }
+                    let response = tokio::time::timeout(
+                        Duration::from_secs(10),
+                        app.oneshot(multimodal_handler_request("/v1/messages", body.to_string())),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                    assert_eq!(
+                        response.status(),
+                        StatusCode::BAD_REQUEST,
+                        "{kind}, stream={stream}, fee={fee_enabled}"
+                    );
+                    let id = response_request_id(&response);
+                    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                        .await
+                        .unwrap();
+                    let public: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(
+                        public["error"]["type"], "invalid_request_error",
+                        "{kind}: {public}"
+                    );
+                    assert_eq!(public["request_id"], id);
+                    assert!(
+                        !String::from_utf8_lossy(&bytes)
+                            .contains("Request refused by the upstream")
+                    );
+                    assert_eq!(external.state.hits(), 1, "{kind}");
+                    assert_eq!(local.hits(), 0, "{kind}");
+                    let records = recorder.query(UsageRecordQuery::default()).records;
+                    assert_eq!(records.len(), 1, "{kind}: {records:?}");
+                    let record = &records[0];
+                    assert_eq!(record.id, id);
+                    assert_eq!(record.status, UsageRecordStatus::Error);
+                    assert_eq!(record.error_status_code, Some(400));
+                    assert_eq!(record.public_error_status_code, Some(400));
+                    assert_eq!(
+                        record.public_error_type.as_deref(),
+                        public["error"]["type"].as_str()
+                    );
+                    assert_eq!(
+                        record.public_error_message.as_deref(),
+                        public["error"]["message"].as_str()
+                    );
+                    assert_eq!(record.output_tokens, if fee_enabled { 1234 } else { 0 });
+                    assert!(
+                        record
+                            .external_attempts
+                            .iter()
+                            .any(|a| a.status == Some(429) && a.raw_upstream_error.is_some())
+                    );
+                    let sends = record
+                        .latency_trace
+                        .as_ref()
+                        .unwrap()
+                        .inference_attempts
+                        .as_ref()
+                        .unwrap();
+                    assert_eq!(
+                        (
+                            sends.consumed,
+                            sends.local_attempts,
+                            sends.external_attempts
+                        ),
+                        (1, 0, 1)
+                    );
+                    assert_global_fee_key_delta(&limiter, &key, record).await;
+                    assert!(held.lock().unwrap().is_none());
+                    drop(manager);
+                    drop(external_manager);
+                    store.drop_test_schema().await.unwrap();
+                }
+            }
+        }
     });
 }

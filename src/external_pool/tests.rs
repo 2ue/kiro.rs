@@ -1867,6 +1867,9 @@ async fn external_pool_stream_pre_output_error_event_fails_over_and_keeps_succes
     .expect("pre-output error event failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("pre-output error should fail over to healthy pool: {error:?}")
         }
@@ -1939,6 +1942,9 @@ async fn external_pool_stream_keepalive_emits_ping_during_silent_gap_after_outpu
     .expect("keepalive stream should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("keepalive stream should not fail over: {error:?}")
         }
@@ -2012,6 +2018,9 @@ async fn external_pool_stream_pre_output_hold_commits_message_start_and_pings_be
     .expect("held stream should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("held stream should not fail over: {error:?}")
         }
@@ -2083,6 +2092,9 @@ async fn external_pool_first_output_timeout_fails_over_a_pool_that_stalls_after_
     .expect("first-output timeout must end the stalled attempt")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("a pool with no first output must fail over: {error:?}")
         }
@@ -2239,6 +2251,9 @@ async fn external_pool_non_stream_response_after_dispatch_deadline_is_not_cut_of
     .expect("slow non-stream response should finish within the request timeout")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("the dispatch deadline must not cut off a request already sent: {error:?}")
         }
@@ -2287,6 +2302,9 @@ async fn external_pool_pre_output_failure_fails_over_past_the_shared_dispatch_de
     .expect("failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!(
                 "a pre-output failure after the dispatch deadline must still fail over: {error:?}"
@@ -2342,6 +2360,9 @@ async fn external_pool_stream_error_inside_pre_output_hold_still_fails_over_with
     .expect("failover stream should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("an error inside the hold window must fail over: {error:?}")
         }
@@ -2402,6 +2423,9 @@ async fn external_pool_stream_protocol_only_then_error_event_fails_over_without_
     .expect("protocol-only pre-output error failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("protocol-only pre-output error should fail over: {error:?}")
         }
@@ -2487,6 +2511,9 @@ async fn external_pool_stream_pre_output_eof_read_error_and_idle_fail_over_to_ne
         .unwrap_or_else(|_| panic!("{case}: failover should finish"))
         {
             ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("{case}: pre-output stream failure should fail over: {error:?}")
             }
@@ -2560,6 +2587,9 @@ async fn external_pool_stream_pre_output_retry_disabled_returns_original_stream_
     .expect("disabled retry stream should return response")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!(
                 "disabled retry keeps current stream behavior, not final dispatch error: {error:?}"
@@ -2619,6 +2649,9 @@ async fn external_pool_stream_error_after_content_start_does_not_replay_request(
     .expect("post-commit stream should return original response")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("post-commit stream error must not become pre-response failover: {error:?}")
         }
@@ -5625,6 +5658,9 @@ async fn external_pool_local_mutation_seed_survives_pg_lock_for_scheduler_degrad
     .expect("scheduler degraded fallback should finish with local mutation seed under PG lock");
     let response = match response {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("scheduler degraded fallback must use seeded external pool: {error:?}")
         }
@@ -6767,6 +6803,9 @@ async fn external_pool_dispatch_deadline_is_shared_with_capacity_wait() {
         "capacity wait must use the request's remaining deadline"
     );
     match outcome {
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             assert_eq!(error.route_error_type, "external_pool_deadline_exceeded");
         }
@@ -6826,6 +6865,9 @@ async fn external_pool_dispatch_uses_shared_request_deadline_before_pool_timeout
         "shared deadline should win over the configured 60 second pool timeout"
     );
     match outcome {
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             assert_eq!(error.route_error_type, "external_pool_deadline_exceeded");
         }
@@ -7777,6 +7819,9 @@ async fn external_pool_same_pool_retry_precedes_cross_pool_failover_for_configur
     .expect("same-pool retry failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("configured retryable status should reach secondary pool: {error:?}")
         }
@@ -7847,6 +7892,9 @@ async fn external_pool_same_pool_retry_is_capped_to_one_before_cross_pool_failov
     .expect("capped same-pool failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("capped same-pool retry should still fail over: {error:?}")
         }
@@ -7914,6 +7962,9 @@ async fn external_pool_same_pool_retry_skips_statuses_not_in_config() {
     .expect("status-filtered failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("unconfigured status should switch pools without same-pool retry: {error:?}")
         }
@@ -8034,6 +8085,9 @@ async fn external_pool_not_found_invalid_model_uses_default_cross_pool_retry_sta
     .expect("not found invalid-model failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("404 invalid-model should fail over to the next pool: {error:?}")
         }
@@ -8090,6 +8144,9 @@ async fn external_pool_bare_not_found_fails_over_to_the_next_pool() {
     .expect("bare 404 failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("bare 404 from a misconfigured pool must fail over: {error:?}")
         }
@@ -8160,6 +8217,9 @@ async fn external_pool_bad_request_model_unavailable_fails_over_without_same_poo
     .expect("400 model-unavailable failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("400 model-unavailable should fail over to the next pool: {error:?}")
         }
@@ -8225,6 +8285,9 @@ async fn external_pool_terminal_account_error_skips_same_pool_retry_and_fails_ov
     .expect("terminal account failover should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("terminal account error should fail over to the next pool: {error:?}")
         }
@@ -8443,6 +8506,9 @@ async fn external_pool_transient_failure_penalty_moves_sustained_traffic_to_heal
     .expect("first failover request should finish")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("primary 502 should fail over to a healthy backup: {error:?}")
         }
@@ -8491,6 +8557,9 @@ async fn external_pool_transient_failure_penalty_moves_sustained_traffic_to_heal
         .expect("sequential backup request should finish")
         {
             ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("sequential traffic should stay on a healthy backup: {error:?}")
             }
@@ -8525,6 +8594,9 @@ async fn external_pool_transient_failure_penalty_moves_sustained_traffic_to_heal
         match outcome {
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("concurrent traffic should stay on healthy backup pools: {error:?}")
@@ -8672,6 +8744,9 @@ async fn external_pool_one_wave_all_pools_transient_502_does_not_blackout_recove
         ExternalPoolForwardOutcome::Response(response) => {
             assert_eq!(response.status(), StatusCode::OK);
         }
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("recovered transient pools should not remain blacked out: {error:?}")
         }
@@ -8766,6 +8841,9 @@ async fn external_pool_high_concurrency_sustained_primary_502_transfers_to_backu
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
             }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("healthy backup should absorb concurrent primary failures: {error:?}")
             }
@@ -8795,6 +8873,9 @@ async fn external_pool_high_concurrency_sustained_primary_502_transfers_to_backu
         match outcome {
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("healthy backup should keep absorbing traffic after soft penalty: {error:?}")
@@ -8917,6 +8998,9 @@ async fn external_pool_high_concurrency_random_mixed_status_turbulence_transfers
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
             }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("healthy external pools should absorb mixed temporary failures: {error:?}")
             }
@@ -8962,6 +9046,9 @@ async fn external_pool_high_concurrency_random_mixed_status_turbulence_transfers
         match outcome {
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!(
@@ -9088,6 +9175,9 @@ async fn external_pool_mock_error_matrix_limits_repeated_failures_and_preserves_
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
             }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("healthy pools should absorb warmup failures: {error:?}")
             }
@@ -9135,6 +9225,9 @@ async fn external_pool_mock_error_matrix_limits_repeated_failures_and_preserves_
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
             }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("healthy pools should absorb sustained mixed failures: {error:?}")
             }
@@ -9171,6 +9264,9 @@ async fn external_pool_mock_error_matrix_limits_repeated_failures_and_preserves_
         match outcome {
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!(
@@ -9241,6 +9337,9 @@ async fn external_pool_mock_sporadic_failures_recover_without_long_blackout() {
         match outcome {
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("backup should absorb sporadic failures: {error:?}")
@@ -9354,6 +9453,9 @@ async fn external_pool_high_concurrency_network_turbulence_transfers_to_healthy_
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
             }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("healthy pools should absorb network failures: {error:?}")
             }
@@ -9379,6 +9481,9 @@ async fn external_pool_high_concurrency_network_turbulence_transfers_to_healthy_
         match outcome {
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK);
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("subsequent traffic should stay on healthy pools: {error:?}")
@@ -9514,6 +9619,9 @@ async fn external_pool_all_pools_sustained_502_recovers_without_long_blackout() 
         ExternalPoolForwardOutcome::Response(response) => {
             assert_eq!(response.status(), StatusCode::OK);
         }
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("recovered sustained-failure pools should not remain blacked out: {error:?}")
         }
@@ -9630,6 +9738,9 @@ async fn external_pool_one_wave_account_capacity_and_quota_errors_soft_recover()
         match recovered {
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(response.status(), StatusCode::OK, "{case}");
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("{case}: recovered temporary pools should not remain blacked out: {error:?}")
@@ -12646,6 +12757,9 @@ async fn external_fallback_usage_matches_real_refresh_profile_and_inference_hits
                 .await
             {
                 ExternalPoolForwardOutcome::Response(response) => response,
+                ExternalPoolForwardOutcome::Control(control) => {
+                    panic!("unexpected pool screening control: {control:?}")
+                }
                 ExternalPoolForwardOutcome::FinalError(error) => {
                     panic!(
                         "case={case} round={round}: external fallback failed: {}",
@@ -13056,6 +13170,9 @@ async fn external_pool_max_input_tokens_does_not_short_circuit_dispatch() {
 
     let response = match manager.forward_with_failover_result(config, route).await {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!(
                 "external max-input compatibility field must not reject before dispatch: {}",
@@ -13092,6 +13209,9 @@ async fn external_pool_dispatch_preserves_caller_model_when_upstream_model_is_ki
 
     let response = match manager.forward_with_failover_result(config, route).await {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("external pool dispatch should succeed: {}", error.message)
         }
@@ -14302,6 +14422,9 @@ async fn raw_route_failover_reselects_normalized_pool_by_model_after_raw_pool_50
 
     let response = match manager.forward_with_failover_result(config, route).await {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("raw 502 should retry a model-supported normalized pool: {error:?}");
         }
@@ -20939,6 +21062,9 @@ fn count_successes(outcomes: &[ExternalPoolForwardOutcome]) -> usize {
         .iter()
         .filter(|outcome| match outcome {
             ExternalPoolForwardOutcome::Response(response) => response.status() == StatusCode::OK,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(_) => false,
         })
         .count()
@@ -21692,6 +21818,9 @@ async fn forward_early_commit(
     .expect("early-commit dispatch must return immediately")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("early-commit mode must always answer with a committed SSE stream: {error:?}")
         }
@@ -22082,6 +22211,9 @@ async fn external_stream_client_closing_after_message_stop_records_success() {
     .expect("stream response headers")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => panic!("unexpected error: {error:?}"),
     };
     assert_eq!(response.status(), StatusCode::OK);
@@ -22152,6 +22284,9 @@ async fn external_stream_empty_finish_reason_drop_mid_stream_records_client_drop
     .expect("stream response headers")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => panic!("unexpected error: {error:?}"),
     };
     assert_eq!(response.status(), StatusCode::OK);
@@ -22448,6 +22583,9 @@ async fn early_commit_is_not_used_when_the_top_priority_pools_are_mixed() {
     .expect("mixed dispatch must finish");
     // 普通语义：首个内容前全部失败时返回最终错误（502），而不是已提交的 200 流。
     match outcome {
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             assert_eq!(error.route_error_type, "protocol_error");
         }
@@ -22951,6 +23089,9 @@ async fn external_non_stream_returns_client_model_instead_of_mapped_or_upstream_
 
     let response = match manager.forward_with_failover_result(config, route).await {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("account dispatch should succeed: {}", error.message)
         }
@@ -23973,6 +24114,9 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
     .expect("external fee fixture completes")
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("partial output risk stays in the same response: {error:?}")
         }
@@ -24190,6 +24334,9 @@ async fn check_external_stream_read_error_ends_with_sse_503(with_partial: bool) 
         .expect("localhost transport error returns a response")
         {
             ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("a committed stream must retain its response: {error:?}")
             }
@@ -24352,6 +24499,9 @@ async fn external_pool_transport_read_error_after_terminal_preserves_error_fee_a
         .unwrap()
         {
             ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => panic!("retained stream: {error:?}"),
         };
         // Consume through EOF to exercise a body failure after the original
@@ -24500,6 +24650,9 @@ async fn external_pool_transport_read_error_message_start_only_exhausts_original
             ExternalPoolForwardOutcome::Response(response) => {
                 assert_eq!(mode, ExternalPoolStreamRetryMode::EarlyCommit);
                 response
+            }
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
             }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 assert_eq!(mode, ExternalPoolStreamRetryMode::Enabled);
@@ -24859,6 +25012,9 @@ async fn authoritative_session_refusal_all_off_stream_modes_preserve_reason_and_
                     assert_eq!(response.status(), StatusCode::OK);
                     response
                 }
+                ExternalPoolForwardOutcome::Control(control) => {
+                    panic!("unexpected pool screening control: {control:?}")
+                }
                 ExternalPoolForwardOutcome::FinalError(error) => {
                     assert!(!error.retryable);
                     assert_eq!(
@@ -24943,6 +25099,9 @@ async fn authoritative_session_refusal_http_error_and_success_json_keep_original
             .await
             .unwrap()
             {
+                ExternalPoolForwardOutcome::Control(control) => {
+                    panic!("unexpected pool screening control: {control:?}")
+                }
                 ExternalPoolForwardOutcome::FinalError(error) => error,
                 ExternalPoolForwardOutcome::Response(_) => {
                     panic!("authoritative JSON refusal must be an uncommitted request error")
@@ -25008,6 +25167,9 @@ async fn authoritative_session_refusal_survives_late_transport_failure_or_client
             .await
         {
             ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("partial stream must remain committed: {error:?}")
             }
@@ -25101,6 +25263,9 @@ async fn authoritative_session_refusal_fee_uses_only_original_enabled_positive_m
             .await
         {
             ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => panic!("committed fixture: {error:?}"),
         };
         let response = crate::anthropic::handling_fee_delivery::deliver(
@@ -25195,6 +25360,9 @@ async fn authoritative_session_refusal_quoted_assistant_output_stays_normal_and_
         .await
     {
         ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected pool screening control: {control:?}")
+        }
         ExternalPoolForwardOutcome::FinalError(error) => {
             panic!("ordinary quoted output: {error:?}")
         }
@@ -25278,6 +25446,9 @@ async fn authoritative_session_refusal_json_probe_replays_unknown_chunks_headers
         .unwrap()
         {
             ExternalPoolForwardOutcome::Response(response) => response,
+            ExternalPoolForwardOutcome::Control(control) => {
+                panic!("unexpected pool screening control: {control:?}")
+            }
             ExternalPoolForwardOutcome::FinalError(error) => {
                 panic!("unknown JSON preserves original streaming path: {error:?}")
             }

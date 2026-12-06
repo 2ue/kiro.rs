@@ -22,6 +22,39 @@ pub(super) async fn handle_messages_endpoint(
         .as_ref()
         .map(|provider| request_runtime_config(&state, provider))
         .unwrap_or_else(|| Arc::new(RequestRuntimeConfig::from_app_state(&state)));
+    FROZEN_REQUEST_RUNTIME
+        .scope(
+            runtime,
+            Box::pin(handle_messages_endpoint_scoped(
+                state,
+                headers,
+                raw_body,
+                endpoint,
+                request_api_key_id,
+                ingress_id,
+                attribution,
+                original_body,
+            )),
+        )
+        .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn handle_messages_endpoint_scoped(
+    state: AppState,
+    headers: HeaderMap,
+    raw_body: Bytes,
+    endpoint: String,
+    request_api_key_id: Option<String>,
+    ingress_id: Option<String>,
+    attribution: Option<RequestRejectionAttribution>,
+    original_body: Option<Bytes>,
+) -> Response {
+    let runtime = state
+        .kiro_provider
+        .as_ref()
+        .map(|provider| request_runtime_config(&state, provider))
+        .unwrap_or_else(|| Arc::new(RequestRuntimeConfig::from_app_state(&state)));
     let policy = &runtime.request_screening.session_protection;
     let fee = policy.handling_fee.configured_positive().then(|| {
         Arc::new(super::super::handling_fee::HandlingFeeState::new(
@@ -39,18 +72,134 @@ pub(super) async fn handle_messages_endpoint(
         .and_then(|probe| probe.stream)
         .unwrap_or(false);
     let pricing = state.pricing_catalog.clone();
-    let response = handle_messages_endpoint_inner(
-        state,
-        headers,
-        raw_body,
-        endpoint,
-        request_api_key_id,
-        ingress_id,
-        attribution,
-        original_body,
-        fee.clone(),
-    )
-    .await;
+    let budget = Arc::new(InferenceAttemptBudget::with_auxiliary_max_attempts(
+        runtime.inference_upstream_max_attempts,
+        runtime.auxiliary_upstream_max_attempts,
+    ));
+    if let Some(config) = runtime.provider_config.clone() {
+        budget.freeze_provider_config(config);
+    }
+    let attribution = attribution.map(|attribution| attribution.with_inference_budget(&budget));
+    let mut transferred = false;
+    let response = loop {
+        let response = Box::pin(handle_messages_endpoint_inner(
+            state.clone(),
+            headers.clone(),
+            raw_body.clone(),
+            endpoint.clone(),
+            request_api_key_id.clone(),
+            ingress_id.clone(),
+            attribution.clone(),
+            original_body.clone(),
+            fee.clone(),
+            budget.clone(),
+            runtime.clone(),
+        ))
+        .await;
+        let control = response
+            .extensions()
+            .get::<super::super::pool_screening::PoolScreeningControl>()
+            .cloned()
+            .or_else(|| budget.pool_control());
+        if let Some(control) = control
+            && let Some(policy) = budget.pool_screening()
+        {
+            if !policy
+                .public_committed
+                .load(std::sync::atomic::Ordering::Acquire)
+            {
+                drop(response);
+                if !transferred && control.to.is_some() {
+                    // Drop the old body/lease before entering the target queue.
+                    policy.mark_handoff_handled();
+                    budget.begin_risk_handoff_usage();
+                    transferred = true;
+                    continue;
+                }
+                if !budget.has_final_usage()
+                    && let Ok(payload) = serde_json::from_slice::<MessagesRequest>(&raw_body)
+                {
+                    let input = token::count_all_tokens(
+                        &payload.model,
+                        payload.system.as_deref(),
+                        &payload.messages,
+                        payload.tools.as_deref(),
+                    ) as i32;
+                    let context = prepare_usage_context_with_inference_attempt_budget(
+                        &state,
+                        runtime.cache_policy_for_path(&endpoint),
+                        &endpoint,
+                        payload.stream,
+                        &payload,
+                        None,
+                        None,
+                        None,
+                        input,
+                        budget.clone(),
+                        request_api_key_id.clone(),
+                        None,
+                        false,
+                        false,
+                    );
+                    context
+                        .attach_credential(None, None, false, false, Vec::new())
+                        .record_failure_with_public_error(
+                            UsageRecordStatus::Error,
+                            control.public_type(),
+                            control.public_risk().detail(),
+                            Some(UsagePublicError {
+                                status_code: control.public_status().as_u16(),
+                                error_type: control.public_type().into(),
+                                message: control.public_risk().message,
+                            }),
+                        );
+                }
+                break control.response(budget.request_id());
+            }
+        }
+        break response;
+    };
+    let response = if !response.status().is_success()
+        && budget.needs_pre_usage_terminal_projection()
+    {
+        let (mut parts, body) = response.into_parts();
+        let bytes = match axum::body::to_bytes(body, usize::MAX).await {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                parts.status = StatusCode::BAD_GATEWAY;
+                Bytes::from(serde_json::to_vec(&json!({"type":"error", "request_id":budget.request_id(), "error":{"type":"api_error", "message":envelope::PUBLIC_PROCESSING_FAILED_MESSAGE}})).unwrap())
+            }
+        };
+        let mut value = serde_json::from_slice::<Value>(&bytes).ok();
+        budget.project_pre_usage_terminal(
+            parts.status.as_u16(),
+            value.as_ref().and_then(|v| v["error"]["type"].as_str()),
+            value.as_ref().and_then(|v| v["error"]["message"].as_str()),
+            &pricing,
+        );
+        parts.headers.remove("request-id");
+        parts.headers.remove("anthropic-request-id");
+        envelope::insert_request_id_headers(&mut parts.headers, budget.request_id());
+        let bytes = if let Some(value) = value.as_mut() {
+            if value.get("request_id").is_some() {
+                value["request_id"] = json!(budget.request_id());
+            }
+            Bytes::from(serde_json::to_vec(value).unwrap_or_else(|_| bytes.to_vec()))
+        } else {
+            bytes
+        };
+        parts.headers.remove(header::CONTENT_LENGTH);
+        Response::from_parts(parts, Body::from(bytes))
+    } else {
+        response
+    };
+    let stream_body_owns_result = response.status().is_success()
+        && response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("text/event-stream"));
+    budget.finish_deferred_usage(stream_body_owns_result);
     match fee {
         Some(fee) => {
             super::super::handling_fee_delivery::deliver(
@@ -77,17 +226,10 @@ async fn handle_messages_endpoint_inner(
     attribution: Option<RequestRejectionAttribution>,
     original_body: Option<Bytes>,
     handling_fee: Option<Arc<super::super::handling_fee::HandlingFeeState>>,
+    inference_attempt_budget: Arc<InferenceAttemptBudget>,
+    runtime_config: Arc<RequestRuntimeConfig>,
 ) -> Response {
     let original_body = original_body.unwrap_or_else(|| raw_body.clone());
-    let runtime_config = state
-        .kiro_provider
-        .as_ref()
-        .map(|provider| request_runtime_config(&state, provider))
-        .unwrap_or_else(|| Arc::new(RequestRuntimeConfig::from_app_state(&state)));
-    let inference_attempt_budget = Arc::new(InferenceAttemptBudget::with_auxiliary_max_attempts(
-        runtime_config.inference_upstream_max_attempts,
-        runtime_config.auxiliary_upstream_max_attempts,
-    ));
     inference_attempt_budget.set_dispatch_route(&endpoint);
     inference_attempt_budget
         .set_first_output_deadline_after(runtime_config.inference_first_output_timeout_secs);
@@ -98,8 +240,9 @@ async fn handle_messages_endpoint_inner(
         .kiro_provider
         .as_ref()
         .map(|provider| {
-            provider
-                .runtime_config_snapshot()
+            inference_attempt_budget
+                .provider_config()
+                .unwrap_or_else(|| provider.runtime_config_snapshot())
                 .credential_dispatch_max_wait_secs
         })
         .unwrap_or(5);
@@ -125,7 +268,7 @@ async fn handle_messages_endpoint_inner(
         runtime_config.missing_max_tokens,
         &mut defaulted_max_tokens,
     ) {
-        let request_id = envelope::request_id();
+        let request_id = inference_attempt_budget.request_id().to_string();
         record_entry_request_error(
             attribution.as_ref(),
             &endpoint,
@@ -139,7 +282,7 @@ async fn handle_messages_endpoint_inner(
         raw_probe = probe_raw_messages_body(&raw_body);
     }
     if let Some(probe_error) = raw_probe.scan_error() {
-        let request_id = envelope::request_id();
+        let request_id = inference_attempt_budget.request_id().to_string();
         let error = entry_error_from_raw_probe(probe_error);
         record_entry_request_error(
             attribution.as_ref(),
@@ -150,12 +293,44 @@ async fn handle_messages_endpoint_inner(
         );
         return error.to_response(&request_id);
     }
-    let session_protection = if runtime_config.request_screening.session_protection.enabled
+    let explicit_global = runtime_config.request_screening.global_policy.is_some();
+    if explicit_global && inference_attempt_budget.pool_screening().is_none() {
+        let external = &runtime_config.external_pools;
+        let strict_external = external.external_pools_enabled
+            && external.external_direct_policy_enabled
+            && external.external_pool_route_allowed(&endpoint);
+        inference_attempt_budget.set_pool_screening(
+            super::super::pool_screening::RequestPoolScreening::new(
+                runtime_config.request_screening.clone(),
+                raw_body.clone(),
+                runtime_config.reasoning_extraction_guard,
+                endpoint.clone(),
+                request_api_key_id.clone(),
+                inference_attempt_budget.request_id().to_string(),
+                external.local_pool_route_allowed(&endpoint) && !strict_external,
+                external.external_pools_enabled && external.external_pool_route_allowed(&endpoint),
+            ),
+        );
+    }
+    let global_active = runtime_config
+        .request_screening
+        .global_policy
+        .is_none_or(|p| p.enabled && (p.local_pool_enabled || p.external_pool_enabled));
+    let session_protection = if let Some(existing) = inference_attempt_budget.protection() {
+        Some(existing.clone())
+    } else if (global_active && runtime_config.request_screening.session_protection.enabled
         || runtime_config
             .request_screening
             .session_protection
             .handling_fee
             .configured_positive()
+            && !explicit_global)
+        && (!explicit_global
+            || state
+                .kiro_provider
+                .as_ref()
+                .and_then(|p| p.screening_pool())
+                .is_some())
     {
         let Some(pool) = state
             .kiro_provider
@@ -169,7 +344,9 @@ async fn handle_messages_endpoint_inner(
             );
         };
         let key_name = state.kiro_provider.as_ref().and_then(|provider| {
-            let config = provider.runtime_config_snapshot();
+            let config = inference_attempt_budget
+                .provider_config()
+                .unwrap_or_else(|| provider.runtime_config_snapshot());
             config
                 .request_api_keys()
                 .iter()
@@ -208,39 +385,41 @@ async fn handle_messages_endpoint_inner(
                 );
             }
         };
-        match context.existing_block().await {
-            Ok(Some(incident)) => {
-                let risk = super::super::risk_error::RiskError::blocked_session()
-                    .with_non_retryable_request(
-                        runtime_config
-                            .request_screening
-                            .session_protection
-                            .non_retryable_upstream_refusal,
+        if !explicit_global {
+            match context.existing_block().await {
+                Ok(Some(incident)) => {
+                    let risk = super::super::risk_error::RiskError::blocked_session()
+                        .with_non_retryable_request(
+                            runtime_config
+                                .request_screening
+                                .session_protection
+                                .non_retryable_upstream_refusal,
+                        );
+                    let response = risk.response(StatusCode::FORBIDDEN, &envelope::request_id());
+                    let mut usage_context =
+                        request_rejection_usage_context_from_probe(&raw_probe).unwrap_or_default();
+                    usage_context.conversation_id = context.session_id.clone();
+                    record_pre_usage_rejection_with_metadata_and_context(
+                        attribution.as_ref(),
+                        RequestRejectionReason::RequestScreeningBlocked,
+                        &endpoint,
+                        &response,
+                        Some(
+                            json!({"riskError":risk,"requestScreening":{"action":"block","sessionBlocked":true,"incidentId":incident}}),
+                        ),
+                        Some(usage_context),
                     );
-                let response = risk.response(StatusCode::FORBIDDEN, &envelope::request_id());
-                let mut usage_context =
-                    request_rejection_usage_context_from_probe(&raw_probe).unwrap_or_default();
-                usage_context.conversation_id = context.session_id.clone();
-                record_pre_usage_rejection_with_metadata_and_context(
-                    attribution.as_ref(),
-                    RequestRejectionReason::RequestScreeningBlocked,
-                    &endpoint,
-                    &response,
-                    Some(
-                        json!({"riskError":risk,"requestScreening":{"action":"block","sessionBlocked":true,"incidentId":incident}}),
-                    ),
-                    Some(usage_context),
-                );
-                return response;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::error!(%error,"session protection lookup failed; no upstream dispatch");
-                return envelope::error_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "api_error",
-                    "Session protection storage unavailable; request was not sent upstream.",
-                );
+                    return response;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::error!(%error,"session protection lookup failed; no upstream dispatch");
+                    return envelope::error_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "api_error",
+                        "Session protection storage unavailable; request was not sent upstream.",
+                    );
+                }
             }
         }
         inference_attempt_budget.set_protection(context.clone());
@@ -248,42 +427,50 @@ async fn handle_messages_endpoint_inner(
     } else {
         None
     };
-    let mut screening_hits = match super::super::request_screening::inspect(
-        &raw_body,
-        &runtime_config.request_screening,
-        &endpoint,
-        request_api_key_id.as_deref(),
-        false,
-    ) {
-        Ok(hits) => hits,
-        Err(error) => {
-            tracing::error!(
-                endpoint,
-                error,
-                "request screening configuration or request is invalid"
-            );
-            let response = envelope::error_response(
-                StatusCode::BAD_REQUEST,
-                "invalid_request_error",
-                "Request screening could not evaluate this request.",
-            );
-            record_pre_usage_rejection_with_metadata_and_context(
-                attribution.as_ref(),
-                RequestRejectionReason::RequestScreeningBlocked,
-                &endpoint,
-                &response,
-                Some(
-                    json!({"requestScreening":{"action":"block","evaluationFailed":true,"matchedRules":0,"hits":[]}}),
-                ),
-                request_rejection_usage_context_from_probe(&raw_probe),
-            );
-            return response;
+    let mut screening_hits = if explicit_global {
+        Vec::new()
+    } else {
+        match super::super::request_screening::inspect(
+            &raw_body,
+            &runtime_config.request_screening,
+            &endpoint,
+            request_api_key_id.as_deref(),
+            false,
+        ) {
+            Ok(hits) => hits,
+            Err(error) => {
+                tracing::error!(
+                    endpoint,
+                    error,
+                    "request screening configuration or request is invalid"
+                );
+                let response = envelope::error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request_error",
+                    "Request screening could not evaluate this request.",
+                );
+                record_pre_usage_rejection_with_metadata_and_context(
+                    attribution.as_ref(),
+                    RequestRejectionReason::RequestScreeningBlocked,
+                    &endpoint,
+                    &response,
+                    Some(
+                        json!({"requestScreening":{"action":"block","evaluationFailed":true,"matchedRules":0,"hits":[]}}),
+                    ),
+                    request_rejection_usage_context_from_probe(&raw_probe),
+                );
+                return response;
+            }
         }
     };
-    let reasoning_guard_clause = super::super::reasoning_guard::matched_clause(
-        &raw_body,
-        runtime_config.reasoning_extraction_guard,
-    );
+    let reasoning_guard_clause = if explicit_global {
+        None
+    } else {
+        super::super::reasoning_guard::matched_clause(
+            &raw_body,
+            runtime_config.reasoning_extraction_guard,
+        )
+    };
     let reasoning_guard_blocked = reasoning_guard_clause.is_some();
     if let Some(clause) = reasoning_guard_clause {
         screening_hits.push(super::super::request_screening::reasoning_guard_hit(
@@ -298,9 +485,13 @@ async fn handle_messages_endpoint_inner(
             attribution.set_screening_metadata(metadata.clone());
         }
     }
-    let screening_external_only = screening_hits
-        .iter()
-        .any(|hit| hit.action == crate::model::request_screening::ScreeningAction::ExternalOnly);
+    let screening_external_only = inference_attempt_budget
+        .pool_screening()
+        .and_then(|p| p.target())
+        == Some(super::super::pool_screening::PoolSide::External)
+        || screening_hits.iter().any(|hit| {
+            hit.action == crate::model::request_screening::ScreeningAction::ExternalOnly
+        });
     if screening_external_only {
         inference_attempt_budget.restrict_to_external();
     }
@@ -417,7 +608,7 @@ async fn handle_messages_endpoint_inner(
         }
         Ok(None) => {}
         Err(message) => {
-            let request_id = envelope::request_id();
+            let request_id = inference_attempt_budget.request_id().to_string();
             let error = EntryRequestError::invalid(message, "reasoning_alias_normalization_failed");
             record_entry_request_error(
                 attribution.as_ref(),
@@ -462,7 +653,7 @@ async fn handle_messages_endpoint_inner(
             }
             Ok(None) => {}
             Err(message) => {
-                let request_id = envelope::request_id();
+                let request_id = inference_attempt_budget.request_id().to_string();
                 let error = EntryRequestError::invalid(message, "thinking_policy_invalid");
                 record_entry_request_error(
                     attribution.as_ref(),
@@ -508,7 +699,7 @@ async fn handle_messages_endpoint_inner(
         }
         Ok(None) => {}
         Err(message) => {
-            let request_id = envelope::request_id();
+            let request_id = inference_attempt_budget.request_id().to_string();
             let error = EntryRequestError::invalid(message, "reasoning_normalization_failed");
             record_entry_request_error(
                 attribution.as_ref(),
@@ -563,7 +754,7 @@ async fn handle_messages_endpoint_inner(
     if let Err(message) =
         validate_raw_reasoning_protocol_with_probe(&effective_raw_body, &raw_probe)
     {
-        let request_id = envelope::request_id();
+        let request_id = inference_attempt_budget.request_id().to_string();
         let original_effort = message
             .starts_with("output_config.effort")
             .then(|| {
@@ -594,7 +785,7 @@ async fn handle_messages_endpoint_inner(
     let raw_history_sanitization = match raw_history_sanitization {
         Ok(sanitization) => sanitization,
         Err(error) => {
-            let request_id = envelope::request_id();
+            let request_id = inference_attempt_budget.request_id().to_string();
             let error = EntryRequestError::invalid(
                 format!("Invalid JSON body: {error}"),
                 "request_history_inspection_failed",
@@ -616,7 +807,7 @@ async fn handle_messages_endpoint_inner(
     let mut parsed_raw_probe = effective_raw_probe.clone();
     if let Some((sanitized_body, report)) = raw_history_sanitization.sanitized_body {
         if runtime_config.compat_profile.is_strict() && report.blocks > 0 {
-            let request_id = envelope::request_id();
+            let request_id = inference_attempt_budget.request_id().to_string();
             let error = EntryRequestError::invalid(
                 envelope::PUBLIC_INVALID_REQUEST_MESSAGE,
                 "strict_request_protocol_contamination",
@@ -656,7 +847,12 @@ async fn handle_messages_endpoint_inner(
         ))
         .await;
     }
-    if should_try_raw_external_routes(requires_normalized_body) {
+    if should_try_raw_external_routes(requires_normalized_body)
+        && inference_attempt_budget
+            .pool_screening()
+            .and_then(|p| p.target())
+            != Some(super::super::pool_screening::PoolSide::Local)
+    {
         if let Some(response) = maybe_raw_external_direct_response(
             &state,
             headers.clone(),
@@ -687,6 +883,7 @@ async fn handle_messages_endpoint_inner(
             match decision {
                 RawExternalPreflightDecision::Response(response) => return response,
                 RawExternalPreflightDecision::ContinueWithLocalRescue(failure) => {
+                    inference_attempt_budget.begin_retry_dispatch();
                     raw_preflight_failure = Some(failure);
                 }
             }
@@ -741,13 +938,14 @@ async fn screening_external_only_response(
 ) -> Response {
     if external_pool_enabled_for_endpoint(&runtime.external_pools, endpoint)
         && let Some(manager) = &state.external_pool_manager
-        && manager
-            .has_eligible_pool_for_route_and_model(
-                &runtime.external_pools,
-                endpoint,
-                probe.model.as_deref().unwrap_or(""),
-            )
-            .await
+        && (budget.pool_screening().is_some()
+            || manager
+                .has_eligible_pool_for_route_and_model(
+                    &runtime.external_pools,
+                    endpoint,
+                    probe.model.as_deref().unwrap_or(""),
+                )
+                .await)
     {
         let mut route = raw_external_route_request_with_hints(
             state,
@@ -756,7 +954,7 @@ async fn screening_external_only_response(
             headers,
             body.clone(),
             endpoint,
-            envelope::request_id(),
+            budget.request_id().to_string(),
             UsageRouteSubtype::ExternalDirectPolicy,
             None,
             Some("request_screening_external_only".into()),
@@ -816,10 +1014,11 @@ async fn continue_messages_endpoint_after_raw_external_routes(
         &endpoint,
         attribution.as_ref(),
         &parsed_raw_probe,
+        &inference_attempt_budget,
     ) {
         return response;
     }
-    let request_id = envelope::request_id();
+    let request_id = inference_attempt_budget.request_id().to_string();
     let payload = match parse_messages_payload_with_probe(
         &raw_body,
         &parsed_raw_probe,
@@ -871,7 +1070,16 @@ fn maybe_local_pool_unavailable_fast_fail_response(
     endpoint: &str,
     attribution: Option<&RequestRejectionAttribution>,
     raw_probe: &RawMessagesBodyProbe,
+    budget: &InferenceAttemptBudget,
 ) -> Option<Response> {
+    // A transferred request already owns its identity, evidence and usage owner.
+    // Let the normal target scheduler produce its terminal result and accounting.
+    if budget
+        .pool_screening()
+        .is_some_and(|policy| policy.target().is_some())
+    {
+        return None;
+    }
     let provider = state.kiro_provider.as_ref()?;
     let model = raw_probe
         .model
@@ -897,7 +1105,7 @@ fn maybe_local_pool_unavailable_fast_fail_response(
         if let Some(attribution) = attribution {
             attribution.apply_local_temporary_backoff(retry_after_secs);
         }
-        let request_id = envelope::request_id();
+        let request_id = budget.request_id().to_string();
         // Every arriving request takes this path while the queue is full: log one line a second.
         if let Some(suppressed) = EARLY_REJECTION_LOG_THROTTLE.admit() {
             tracing::warn!(
@@ -921,7 +1129,9 @@ fn maybe_local_pool_unavailable_fast_fail_response(
             RequestRejectionReason::LocalPoolTemporaryUnavailable,
             endpoint,
             &response,
-            Some(serde_json::json!({ "localState": "dispatch_queue_full" })),
+            budget.merge_screening_metadata(Some(
+                serde_json::json!({ "localState": "dispatch_queue_full" }),
+            )),
             request_rejection_usage_context_from_probe(raw_probe),
         );
         return Some(response);
@@ -942,7 +1152,7 @@ fn maybe_local_pool_unavailable_fast_fail_response(
         attribution.apply_local_temporary_backoff(retry_after_secs);
     }
 
-    let request_id = envelope::request_id();
+    let request_id = budget.request_id().to_string();
     tracing::warn!(
         request_id,
         endpoint,
@@ -970,7 +1180,7 @@ fn maybe_local_pool_unavailable_fast_fail_response(
         reason,
         endpoint,
         &response,
-        None,
+        budget.merge_screening_metadata(None),
         request_rejection_usage_context_from_probe(raw_probe),
     );
     Some(response)

@@ -1,4 +1,5 @@
 import screeningTemplates from './request-screening-templates.json' with { type: 'json' }
+import { defaultGlobalScreeningPolicy } from './request-screening-policy.ts'
 import type {
   EmptyResponsePolicy,
   EmptyResponseScenario,
@@ -712,7 +713,10 @@ export const emptyRuntimeConfig: RuntimeConfig = {
     overrides: { mode: 'follow_user', display: 'follow_user' },
     rules: [],
   },
-  requestScreening: screeningTemplates as unknown as RuntimeConfig['requestScreening'],
+  requestScreening: {
+    ...(screeningTemplates as unknown as RuntimeConfig['requestScreening']),
+    globalPolicy: defaultGlobalScreeningPolicy(),
+  },
   exposeProxyWarnings: false,
   auditLogRetentionEnabled: false,
   auditLogRetentionDays: 15,

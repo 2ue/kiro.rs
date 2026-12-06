@@ -60,6 +60,7 @@ pub(crate) mod model_capabilities;
 mod openai;
 pub(crate) mod payload_guard;
 pub(crate) mod payload_guard_runtime;
+pub(crate) mod pool_screening;
 pub(crate) mod pricing;
 pub(crate) mod prompt_cache;
 pub(crate) mod prompt_cache_creation_control;

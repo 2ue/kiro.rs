@@ -331,6 +331,8 @@ pub(crate) struct RequestRejectionAttribution {
     identity: RequestApiKeyIdentity,
     key_state: Option<Arc<KeyState>>,
     screening_metadata: Arc<Mutex<Option<serde_json::Value>>>,
+    inference_budget:
+        Option<std::sync::Weak<super::inference_attempt_budget::InferenceAttemptBudget>>,
 }
 
 impl RequestRejectionAttribution {
@@ -346,11 +348,19 @@ impl RequestRejectionAttribution {
             identity,
             key_state,
             screening_metadata: Arc::new(Mutex::new(None)),
+            inference_budget: None,
         }
     }
 
     pub(crate) fn set_screening_metadata(&self, metadata: serde_json::Value) {
         *self.screening_metadata.lock() = Some(metadata);
+    }
+    pub(crate) fn with_inference_budget(
+        mut self,
+        budget: &Arc<super::inference_attempt_budget::InferenceAttemptBudget>,
+    ) -> Self {
+        self.inference_budget = Some(Arc::downgrade(budget));
+        self
     }
 
     #[cfg(test)]
@@ -433,6 +443,11 @@ impl RequestRejectionAttribution {
                 .clone()
                 .or_else(|| self.controller.state_for(self.identity).ok())
         };
+        let final_budget = self
+            .inference_budget
+            .as_ref()
+            .and_then(std::sync::Weak::upgrade)
+            .filter(|budget| budget.pool_screening().is_some() && budget.snapshot().consumed > 0);
         let Some(sample) = self
             .controller
             .record_attributed_rejection(
@@ -445,7 +460,7 @@ impl RequestRejectionAttribution {
                 endpoint,
             )
             .or_else(|| {
-                screened.then(|| SampledRequestRejection {
+                (screened || final_budget.is_some()).then(|| SampledRequestRejection {
                     request_api_key_id: self.identity.stable_id(),
                     observed_count: 1,
                 })
@@ -453,19 +468,26 @@ impl RequestRejectionAttribution {
         else {
             return false;
         };
-        self.recorder.record(
-            sampled_request_rejection_usage_record_with_metadata_and_context(
-                request_id,
-                endpoint,
-                Some(sample.request_api_key_id),
-                reason.as_str(),
-                stage,
-                status,
-                if screened { 1 } else { sample.observed_count },
-                extra_metadata,
-                request_context,
-            ),
+        let record = sampled_request_rejection_usage_record_with_metadata_and_context(
+            request_id,
+            endpoint,
+            Some(sample.request_api_key_id),
+            reason.as_str(),
+            stage,
+            status,
+            if screened || final_budget.is_some() {
+                1
+            } else {
+                sample.observed_count
+            },
+            extra_metadata,
+            request_context,
         );
+        if let Some(budget) = final_budget {
+            budget.defer_pre_usage_rejection(self.recorder.clone(), record);
+        } else {
+            self.recorder.record(record);
+        }
         true
     }
 }

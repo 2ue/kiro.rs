@@ -135,7 +135,37 @@ pub(crate) async fn deliver(
         });
         return Response::from_parts(parts, Body::from_stream(wrapped));
     }
+    if response.status().is_success() && fee.matched() {
+        // The existing upstream/handler response limits remain authoritative.
+        // Add no new response-size cap and preserve bodies without standard usage.
+        let (mut parts, body) = response.into_parts();
+        let bytes = match axum::body::to_bytes(body, usize::MAX).await {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                return super::envelope::error_response(
+                    StatusCode::BAD_GATEWAY,
+                    "api_error",
+                    "The response could not be read.",
+                );
+            }
+        };
+        if let Ok(mut value) = serde_json::from_slice::<Value>(&bytes)
+            && value.get("type").and_then(Value::as_str) == Some("message")
+            && let Some(output) = value
+                .pointer("/usage/output_tokens")
+                .and_then(Value::as_i64)
+            && let Ok(output) = i32::try_from(output)
+            && let Ok(Some(charge)) = fee.charge(&pricing, &model, output)
+        {
+            value["usage"]["output_tokens"] = json!(charge.billable_output_tokens);
+            parts.headers.remove(header::CONTENT_LENGTH);
+            parts.headers.remove(header::CONTENT_ENCODING);
+            return Response::from_parts(parts, Json(value).into_response().into_body());
+        }
+        return Response::from_parts(parts, Body::from(bytes));
+    }
     if !fee.matched()
+        || fee.terminal_public_refusal().is_none()
         || !response.status().is_client_error() && !response.status().is_server_error()
     {
         return response;
@@ -148,7 +178,7 @@ pub(crate) async fn deliver(
     // The classified upstream evidence supplies the safe, specific refusal;
     // the external transport may already have masked its public error body.
     let text = fee
-        .public_refusal()
+        .terminal_public_refusal()
         .map(|risk| {
             format!(
                 "Request refused by the upstream ({}): {}",
@@ -213,7 +243,7 @@ fn billable_http_sse_refusal(
     if !fee.matched() {
         return response;
     }
-    let Some(risk) = fee.public_refusal() else {
+    let Some(risk) = fee.terminal_public_refusal() else {
         return response;
     };
     let Ok(Some(charge)) = fee.charge(pricing, model, 0) else {
@@ -406,6 +436,18 @@ impl FeeStream {
                     }
                 }
             }
+            if kind == "message_delta"
+                && self.fee.matched()
+                && let Some(output) = value
+                    .pointer("/usage/output_tokens")
+                    .and_then(Value::as_i64)
+                && let Ok(output) = i32::try_from(output)
+                && let Ok(Some(charge)) =
+                    self.fee.preview_charge(&self.pricing, &self.model, output)
+            {
+                value["usage"]["output_tokens"] = json!(charge.billable_output_tokens);
+                rewritten = true;
+            }
             self.delivered.observe_value(value);
         }
         if rewritten {
@@ -437,12 +479,12 @@ impl FeeStream {
     }
 
     fn billable_refusal(&mut self, error: Option<&Value>) -> bool {
-        if !self.fee.matched() {
+        if !self.fee.matched() || self.fee.terminal_public_refusal().is_none() {
             return false;
         }
         let text = self
             .fee
-            .public_refusal()
+            .terminal_public_refusal()
             .map(|risk| {
                 format!(
                     "Request refused by the upstream ({}): {}",
@@ -642,6 +684,55 @@ mod tests {
             rule_ids: vec![],
         }
         .response(StatusCode::FORBIDDEN, "req_fee_delivery")
+    }
+
+    #[tokio::test]
+    async fn global_pool_screening_fee_progress_usage_does_not_settle_intermediate_total() {
+        let fee = fee(true);
+        fee.begin_risk_handoff();
+        let mut wire = SseEvent::new("message_start", json!({"type":"message_start","message":{"model":"claude-sonnet-4-6","usage":{"output_tokens":0}}})).to_sse_string();
+        for output in [1, 4, 9] {
+            wire.push_str(&SseEvent::new("message_delta", json!({"type":"message_delta","delta":{"stop_reason":if output==9 {Some("end_turn")}else{None}},"usage":{"output_tokens":output}})).to_sse_string());
+        }
+        wire.push_str(
+            &SseEvent::new("message_stop", json!({"type":"message_stop"})).to_sse_string(),
+        );
+        let source = Response::builder()
+            .header(header::CONTENT_TYPE, "text/event-stream")
+            .body(Body::from(wire))
+            .unwrap();
+        let response = deliver(
+            source,
+            fee.clone(),
+            Arc::new(PricingCatalog::default()),
+            "claude-sonnet-4-6".into(),
+            true,
+        )
+        .await;
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&bytes);
+        let outputs: Vec<_> = body
+            .lines()
+            .filter_map(|s| s.strip_prefix("data: "))
+            .filter_map(|s| serde_json::from_str::<Value>(s).ok())
+            .filter(|v| v["type"] == "message_delta")
+            .map(|v| v["usage"]["output_tokens"].as_i64().unwrap())
+            .collect();
+        assert_eq!(outputs, vec![1235, 1238, 1243]);
+        assert_eq!(
+            fee.audit().unwrap()["applied"],
+            false,
+            "progress does not settle"
+        );
+        assert_eq!(
+            fee.charge(&PricingCatalog::default(), "claude-sonnet-4-6", 9)
+                .unwrap()
+                .unwrap()
+                .billable_output_tokens,
+            1243
+        );
     }
 
     #[tokio::test]

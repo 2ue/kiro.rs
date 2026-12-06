@@ -13,6 +13,7 @@ import {
   GitBranch,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { loadedRequestScreening } from '@/lib/request-screening-policy'
 import {
   ErrorState,
   LoadingState,
@@ -345,7 +346,7 @@ function normalizeConfig(draft: RuntimeConfig): RuntimeConfig {
   const next: RuntimeConfig = {
     ...draft,
     thinkingPolicy: draft.thinkingPolicy ?? { rules: [] },
-    requestScreening: { ...emptyRuntimeConfig.requestScreening, ...draft.requestScreening },
+    requestScreening: loadedRequestScreening(draft.requestScreening, emptyRuntimeConfig.requestScreening),
     forceHideThinking: Boolean(draft.forceHideThinking),
     reasoningExtractionGuard: { enabled: Boolean(draft.reasoningExtractionGuard?.enabled), mode: draft.reasoningExtractionGuard?.mode === 'extended' ? 'extended' : 'explicit' },
     emptyResponsePolicy: { enabled: draft.emptyResponsePolicy.enabled, scenarios: Object.fromEntries(Object.entries(draft.emptyResponsePolicy.scenarios).map(([key, rule]) => [key, { ...rule, maxRetries: toWhole(rule!.maxRetries, 0, 99) }])) },
@@ -614,7 +615,7 @@ export function RuntimePage() {
         kiroEndpointFallbackOrder: (config.data.kiroEndpointFallbackOrder ?? []).filter((name) => SUPPORTED_OAUTH_ENDPOINT_FALLBACKS.has(name)),
         imageProcessing: normalizeImageProcessing(config.data.imageProcessing ?? defaultImageProcessing()),
         bodyConversion,
-        requestScreening: { ...emptyRuntimeConfig.requestScreening, ...config.data.requestScreening },
+        requestScreening: loadedRequestScreening(config.data.requestScreening, emptyRuntimeConfig.requestScreening),
         emptyResponsePolicy: config.data.emptyResponsePolicy ?? defaultEmptyResponsePolicy(),
         promptInjection: normalizePromptInjection(config.data.promptInjection),
         routeFeatures: normalizeRouteFeatures(config.data.routeFeatures),
