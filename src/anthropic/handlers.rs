@@ -10142,6 +10142,7 @@ impl StreamContextTemplate {
             credential_usage.request.simulation_mode,
         );
         ctx.set_response_tool_policy(&self.response_tool_policy);
+        ctx.set_initial_tool_input_request_start(credential_usage.request.started_at);
         ctx.set_code_execution(self.code_execution.clone());
         ctx.set_synthetic_thinking_signatures(self.synthetic_thinking_signatures);
         ctx.set_stop_sequences(credential_usage.request.stop_sequences.clone());
@@ -13425,6 +13426,14 @@ fn create_sse_stream(
                 return Some((stream::iter(bytes), state));
             }
 
+            if !state.usage_guard.context().request.latency.inference_attempt_budget.policy_stopped() {
+                let tool_events = state.ctx.flush_initial_tool_input_deadline();
+                if !tool_events.is_empty() {
+                    state.usage_guard.context().request.mark_stream_events(&tool_events);
+                    let bytes = sse_bytes_from_events_with_initial(&mut state, tool_events, false);
+                    return Some((stream::iter(bytes), state));
+                }
+            }
             if state.first_output_deadline.is_some() && state.usage_guard.context().request.has_first_output() {
                 state.usage_guard.context().request.latency.inference_attempt_budget.mark_semantic_output();
                 state.first_output_deadline = None;
