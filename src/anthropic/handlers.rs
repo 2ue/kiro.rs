@@ -11209,6 +11209,16 @@ fn precommit_stream_error_response(
     if failure.empty_turn {
         return empty_turn_error_response(config, request_id);
     }
+    if failure.error_type == "invalid_request_error"
+        && let Some(message) = model_driven_websearch::public_failure_message(&failure.detail)
+    {
+        return envelope::error_response_with_id(
+            StatusCode::BAD_REQUEST,
+            "invalid_request_error",
+            envelope::public_message_with_error_id(message, request_id),
+            request_id,
+        );
+    }
     let (status, error_type, message) = match failure.error_type.as_str() {
         "permission_error" if failure.detail == "upstream_refusal_policy_blocked" => (
             StatusCode::FORBIDDEN,
