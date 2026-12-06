@@ -1632,11 +1632,12 @@ fn validate_typed_reasoning_protocol(
     let Some(thinking) = payload.thinking.as_ref() else {
         return Ok(());
     };
-    if !matches!(
+    let supported_type = matches!(
         thinking.thinking_type.as_str(),
         "enabled" | "adaptive" | "disabled"
-    ) && !(allow_native_between_tools && thinking.thinking_type == "between_tools")
-    {
+    ) || (allow_native_between_tools
+        && thinking.thinking_type == "between_tools");
+    if !supported_type {
         return Err(EntryRequestError::invalid(
             "thinking.type must be one of: enabled, adaptive, disabled",
             "invalid_thinking_type",
@@ -1933,19 +1934,15 @@ mod tests {
                     Some(KiroReasoningFieldPath::OutputConfig),
                     Some(KiroReasoningFieldPath::Reasoning),
                 ] {
-                    let capability =
-                        path.clone()
-                            .map_or(KiroReasoningCapabilityState::Unknown, |path| {
-                                KiroReasoningCapabilityState::Supported(
-                                    KiroReasoningFieldCapability {
-                                        path,
-                                        efforts: ["low", "medium", "high", "xhigh", "max"]
-                                            .map(str::to_string)
-                                            .to_vec(),
-                                        default_effort: Some("max".into()),
-                                    },
-                                )
-                            });
+                    let capability = path.map_or(KiroReasoningCapabilityState::Unknown, |path| {
+                        KiroReasoningCapabilityState::Supported(KiroReasoningFieldCapability {
+                            path,
+                            efforts: ["low", "medium", "high", "xhigh", "max"]
+                                .map(str::to_string)
+                                .to_vec(),
+                            default_effort: Some("max".into()),
+                        })
+                    });
                     let prepared = local_body_pipeline::prepare(
                         "/v1/messages",
                         &local,

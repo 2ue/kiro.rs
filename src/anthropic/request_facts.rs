@@ -320,9 +320,9 @@ pub(crate) fn validate_raw_reasoning_protocol_with_probe_and_native_between_tool
                 .get("type")
                 .and_then(serde_json::Value::as_str)
                 .ok_or_else(|| "thinking.type is required and must be a string".to_string())?;
-            if !matches!(thinking_type, "enabled" | "adaptive" | "disabled")
-                && !(allow_native_between_tools && thinking_type == "between_tools")
-            {
+            let supported_type = matches!(thinking_type, "enabled" | "adaptive" | "disabled")
+                || (allow_native_between_tools && thinking_type == "between_tools");
+            if !supported_type {
                 return Err("thinking.type must be one of: enabled, adaptive, disabled".to_string());
             }
             match thinking_type {
