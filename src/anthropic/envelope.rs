@@ -332,6 +332,12 @@ pub(crate) fn insert_optional_warnings_header(headers: &mut HeaderMap, warnings:
     }
 }
 
+/// The already-public local validation message, for pre-dispatch usage diagnostics only.
+#[derive(Debug, Clone)]
+pub(crate) struct LocalValidationErrorSnapshot {
+    pub(crate) message: String,
+}
+
 pub(crate) fn error_response_with_id(
     status: StatusCode,
     error_type: impl Into<String>,
@@ -339,6 +345,11 @@ pub(crate) fn error_response_with_id(
     request_id: &str,
 ) -> Response {
     let body = ErrorResponse::new(error_type, message).with_request_id(request_id);
+    let validation = (status == StatusCode::BAD_REQUEST
+        && body.error.error_type == "invalid_request_error")
+        .then(|| LocalValidationErrorSnapshot {
+            message: body.error.message.chars().take(512).collect(),
+        });
     crate::diagnostics::capture::record("client_response", Some(request_id), || {
         serde_json::json!({
             "kind": "error",
@@ -347,6 +358,9 @@ pub(crate) fn error_response_with_id(
         })
     });
     let mut response = (status, Json(body)).into_response();
+    if let Some(validation) = validation {
+        response.extensions_mut().insert(validation);
+    }
     insert_request_id_headers(response.headers_mut(), request_id);
     insert_should_retry_header(response.headers_mut(), status);
     response

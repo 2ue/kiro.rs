@@ -57,6 +57,8 @@ pub(crate) struct ResponseToolPolicy {
     screenshot_scale: Option<super::image_resize::ScreenshotScale>,
     /// Optional protocol guidance; follows the existing tool-choice injection controls.
     qwen_tool_contract_guidance: bool,
+    /// Validate a tool-only Qwen response before its first executable block is sent.
+    buffer_initial_tool_input: bool,
     /// Written only when this policy inserts its own prefix; user-authored markers do not own it.
     owned_qwen_tool_contract_prefix: Option<String>,
 }
@@ -84,6 +86,14 @@ impl FilteredToolRetryRepair {
 const QWEN_TOOL_CONTRACT_ACK: &str = "I will follow these instructions.";
 
 impl ResponseToolPolicy {
+    pub(crate) fn set_buffer_initial_tool_input(&mut self, enabled: bool) {
+        self.buffer_initial_tool_input = enabled;
+    }
+
+    pub(crate) fn buffers_initial_tool_input(&self) -> bool {
+        self.buffer_initial_tool_input
+    }
+
     pub(crate) fn set_qwen_tool_contract_guidance(&mut self, enabled: bool) {
         self.qwen_tool_contract_guidance = enabled;
     }

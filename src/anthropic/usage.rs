@@ -846,6 +846,7 @@ pub(crate) fn sampled_request_rejection_usage_record_with_metadata_and_context(
         merge_usage_error_metadata(&mut error_metadata, extra_metadata);
     }
     let error_detail = request_rejection_error_detail(&error_metadata);
+    let public_error_message = local_validation_public_error_message(&error_metadata, status);
     let request_context = request_context.unwrap_or_default();
 
     UsageRecord {
@@ -903,19 +904,58 @@ pub(crate) fn sampled_request_rejection_usage_record_with_metadata_and_context(
         usage_projection_applied: None,
         external_pool_billing: None,
         error_type: Some(REQUEST_REJECTION_ERROR_TYPE.to_string()),
-        error_message: Some(REQUEST_REJECTION_ERROR_MESSAGE.to_string()),
+        error_message: Some(
+            public_error_message
+                .clone()
+                .unwrap_or_else(|| REQUEST_REJECTION_ERROR_MESSAGE.to_string()),
+        ),
         error_detail: Some(error_detail),
         error_status_code: Some(status.as_u16()),
         error_source: Some(REQUEST_REJECTION_ERROR_TYPE.to_string()),
         error_id: Some(request_id.to_string()),
         error_metadata: Some(error_metadata),
         raw_upstream_error: None,
-        public_error_status_code: None,
-        public_error_type: None,
-        public_error_message: None,
+        public_error_status_code: public_error_message.as_ref().map(|_| status.as_u16()),
+        public_error_type: public_error_message
+            .as_ref()
+            .map(|_| "invalid_request_error".to_string()),
+        public_error_message,
         payload_breakdown: None,
         payload_guard_report: None,
     }
+}
+
+/// Only explicit entry-validator messages or the response builder's public snapshot qualify.
+/// Never promote arbitrary diagnostic/body text from middleware or conversion metadata.
+fn local_validation_public_error_message(
+    metadata: &Value,
+    status: http::StatusCode,
+) -> Option<String> {
+    if status != http::StatusCode::BAD_REQUEST {
+        return None;
+    }
+    if metadata.get("stage").and_then(Value::as_str) == Some("handler_preflight") {
+        let public = metadata.get("localValidationError")?;
+        if public.get("source").and_then(Value::as_str) != Some("error_response")
+            || public.get("type").and_then(Value::as_str) != Some("invalid_request_error")
+            || public.get("status").and_then(Value::as_u64) != Some(400)
+        {
+            return None;
+        }
+        let message = public.get("message")?.as_str()?.trim();
+        return (!message.is_empty()).then(|| message.chars().take(512).collect());
+    }
+    if metadata.get("stage").and_then(Value::as_str) != Some("request_entry")
+        || metadata.get("entryErrorType").and_then(Value::as_str) != Some("invalid_request_error")
+        || !metadata
+            .get("entryReason")
+            .and_then(Value::as_str)
+            .is_some_and(is_diagnostic_category)
+    {
+        return None;
+    }
+    let message = metadata.get("entryMessage")?.as_str()?.trim();
+    (!message.is_empty()).then(|| message.chars().take(512).collect())
 }
 
 /// Metadata keys whose values are closed diagnostic categories set by kiro-rs itself. Free
@@ -5298,6 +5338,58 @@ mod tests {
             assert!(usage.public_error_message.is_none(), "round {round}");
             assert!(usage.payload_breakdown.is_none(), "round {round}");
             assert!(usage.payload_guard_report.is_none(), "round {round}");
+        }
+    }
+
+    #[test]
+    fn parameter_error_summary_promotes_only_explicit_local_entry_public_errors() {
+        let message = "thinking.budget_tokens must be less than max_tokens";
+        let metadata = json!({
+            "entryReason":"invalid_thinking_budget",
+            "entryErrorType":"invalid_request_error",
+            "entryMessage":message,
+        });
+        for (stage, status, explicit, expected) in [
+            ("request_entry", http::StatusCode::BAD_REQUEST, true, true),
+            (
+                "handler_preflight",
+                http::StatusCode::BAD_REQUEST,
+                true,
+                false,
+            ),
+            (
+                "request_entry",
+                http::StatusCode::PAYLOAD_TOO_LARGE,
+                true,
+                false,
+            ),
+            ("request_entry", http::StatusCode::BAD_REQUEST, false, false),
+        ] {
+            let mut metadata = metadata.clone();
+            if !explicit {
+                metadata.as_object_mut().unwrap().remove("entryErrorType");
+            }
+            let record = sampled_request_rejection_usage_record_with_metadata_and_context(
+                "req_entry_error",
+                "/v1/messages",
+                None,
+                "request_entry_invalid",
+                stage,
+                status,
+                1,
+                Some(metadata),
+                None,
+            );
+            assert_eq!(
+                record.error_message.as_deref(),
+                Some(if expected {
+                    message
+                } else {
+                    REQUEST_REJECTION_ERROR_MESSAGE
+                })
+            );
+            assert_eq!(record.public_error_message.is_some(), expected);
+            assert_eq!(record.error_source.as_deref(), Some("request_rejection"));
         }
     }
 

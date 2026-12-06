@@ -9028,6 +9028,22 @@ fn record_pre_usage_rejection_with_metadata_and_context(
     else {
         return;
     };
+    let mut extra_metadata = extra_metadata;
+    if let Some(validation) = response
+        .extensions()
+        .get::<envelope::LocalValidationErrorSnapshot>()
+    {
+        let metadata = extra_metadata.get_or_insert_with(|| json!({}));
+        if let Some(object) = metadata.as_object_mut() {
+            object.insert(
+                "localValidationError".to_string(),
+                json!({
+                    "source":"error_response", "type":"invalid_request_error",
+                    "status":400, "message":validation.message,
+                }),
+            );
+        }
+    }
     attribution.record_with_metadata_and_context(
         reason,
         "handler_preflight",

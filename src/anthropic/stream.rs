@@ -1834,6 +1834,8 @@ impl SseStateManager {
 }
 
 const DEFAULT_CONTEXT_WINDOW_TOKENS: i32 = 200_000;
+// Beyond this size preserve ordinary streaming rather than retaining a whole large tool call.
+const INITIAL_TOOL_INPUT_BUFFER_LIMIT: usize = 1024 * 1024;
 
 /// 流处理上下文
 pub struct StreamContext {
@@ -1869,6 +1871,10 @@ pub struct StreamContext {
     /// 首个 input 片段或 stop 到达前不下发 content_block_start，这样上游在生成 input 前
     /// 失败时仍可走首输出前重试，也不会把空 input 的 tool_use 当成完整调用交给下游。
     pending_tool_starts: Vec<String>,
+    /// One Qwen tool-only prefix, held before allocating or emitting a downstream block.
+    initial_tool_input: Option<crate::kiro::model::events::ToolUseEvent>,
+    initial_tool_input_released: bool,
+    initial_tool_input_failed: bool,
     /// 从文本泄漏中恢复出的工具调用，延迟到流末尾发出，以便和后续结构化 toolUseEvent 去重。
     pending_leaked_tools: Vec<(String, String, String)>,
     /// 工具名称反向映射（短名称 → 原始名称），用于响应时还原
@@ -2159,6 +2165,9 @@ impl StreamContext {
             tool_input_scanners: HashMap::new(),
             tool_input_names: HashMap::new(),
             pending_tool_starts: Vec::new(),
+            initial_tool_input: None,
+            initial_tool_input_released: false,
+            initial_tool_input_failed: false,
             pending_leaked_tools: Vec::new(),
             tool_name_map,
             tool_schema_key_map,
@@ -2444,6 +2453,13 @@ impl StreamContext {
         if self.invalid_completed_tool_input {
             return Some(UPSTREAM_INVALID_TOOL_INPUT_DETAIL);
         }
+        if self
+            .initial_tool_input
+            .as_ref()
+            .is_some_and(|tool| classify_tool_input_json(&tool.input) == ToolInputJson::Invalid)
+        {
+            return Some(UPSTREAM_INCOMPLETE_TOOL_INPUT_DETAIL);
+        }
         // A message-level COMPLETED signal cannot validate an unfinished tool's
         // arguments. Keep malformed buffers out of the EOF success/flush path,
         // while retaining compatibility for complete JSON without tool stop.
@@ -2472,6 +2488,14 @@ impl StreamContext {
             });
         }
         if self.has_flushable_incomplete_tool_input_buffers() {
+            return None;
+        }
+        if self
+            .initial_tool_input
+            .as_ref()
+            .is_some_and(|tool| !tool.input.trim().is_empty())
+        {
+            // Same EOF compatibility as a complete JSON buffer in an already opened tool.
             return None;
         }
         if self.saw_upstream_completed_tool_use {
@@ -2550,6 +2574,8 @@ impl StreamContext {
         self.tool_input_buffers.clear();
         self.tool_input_scanners.clear();
         self.pending_tool_starts.clear();
+        self.initial_tool_input = None;
+        self.initial_tool_input_failed = false;
         self.pending_code_executions.clear();
         self.thinking_buffer.clear();
         self.invoke_sniff_buffer.clear();
@@ -2760,6 +2786,7 @@ impl StreamContext {
     fn record_upstream_event(&mut self, event: &Event) {
         let event_type = match event {
             Event::AssistantResponse(resp) => {
+                self.record_upstream_message_status(resp.message_status.as_deref());
                 self.saw_upstream_assistant_response = true;
                 self.saw_upstream_assistant_content |= !resp.content.is_empty();
                 self.last_assistant_content_chars = resp.content.chars().count() as u32;
@@ -3009,6 +3036,8 @@ impl StreamContext {
 
     fn process_kiro_event_unfiltered(&mut self, event: &Event) -> Vec<SseEvent> {
         self.record_upstream_event(event);
+        // Policy/refusal signals must survive even when an invalid first tool suppresses
+        // later semantic content. They take precedence over a recoverable JSON failure.
         if let Some(metadata) = event.refusal_metadata() {
             self.upstream_model_access_restricted |= metadata.model_access_restricted();
             if let Some(refusal) = metadata.content_filter_refusal() {
@@ -3016,11 +3045,143 @@ impl StreamContext {
                 self.upstream_content_filter_refusal.get_or_insert(refusal);
             }
         }
-        match event {
-            Event::AssistantResponse(resp) => {
-                self.record_upstream_message_status(resp.message_status.as_deref());
-                self.process_assistant_response(&resp.content)
+        if self.initial_tool_input.is_some()
+            && (self.has_stream_error() || self.upstream_content_filter_refusal.is_some())
+        {
+            self.initial_tool_input = None;
+            self.initial_tool_input_released = true;
+            self.initial_tool_input_failed = true;
+        }
+        let semantic_boundary = match event {
+            Event::AssistantResponse(response) => !response.content.is_empty(),
+            Event::Code(code) => !code.content.is_empty(),
+            Event::ReasoningContent(reasoning) => {
+                !reasoning.text.is_empty()
+                    || reasoning
+                        .signature
+                        .as_deref()
+                        .is_some_and(|s| !s.is_empty())
+                    || reasoning
+                        .redacted_content
+                        .as_deref()
+                        .is_some_and(|s| !s.is_empty())
             }
+            Event::ToolUse(tool) => self
+                .initial_tool_input
+                .as_ref()
+                .is_some_and(|held| held.tool_use_id != tool.tool_use_id || held.name != tool.name),
+            _ => false,
+        };
+        if self.initial_tool_input_failed
+            && (semantic_boundary || matches!(event, Event::ToolUse(_)))
+        {
+            // The first call is already invalid and nothing has been delivered. Keep this
+            // attempt uncommitted for the existing EOF protocol retry; never execute a later
+            // server tool from an attempt that will be discarded.
+            return Vec::new();
+        }
+        let mut events = Vec::new();
+        if semantic_boundary && self.initial_tool_input.is_some() {
+            // Mixed/interleaved output keeps its existing streaming order and retry boundary.
+            events.extend(self.release_initial_tool_input(false));
+        }
+        if let Event::ToolUse(tool) = event
+            && self.hold_initial_tool_input(tool, &mut events)
+        {
+            return events;
+        }
+        events.extend(self.process_recorded_kiro_event(event));
+        events
+    }
+
+    /// Whether this event was consumed by the bounded, tool-only pre-output buffer.
+    fn hold_initial_tool_input(
+        &mut self,
+        tool: &crate::kiro::model::events::ToolUseEvent,
+        events: &mut Vec<SseEvent>,
+    ) -> bool {
+        if self.initial_tool_input.is_none() {
+            if self.initial_tool_input_released
+                || !self.response_tool_policy.buffers_initial_tool_input()
+                || self.has_emitted_content()
+                || self.saw_upstream_assistant_content
+                || self.saw_upstream_reasoning_content
+                || !self.tool_input_buffers.is_empty()
+                || !self.pending_tool_starts.is_empty()
+            {
+                return false;
+            }
+            let resolved = super::tool_name_restore::resolve_response_tool_name(
+                &self.tool_name_map,
+                &self.known_tool_names,
+                &tool.name,
+            );
+            if self
+                .code_execution
+                .as_ref()
+                .is_some_and(|_| super::code_execution::is_code_execution_name(&resolved.original))
+                || self
+                    .response_tool_policy
+                    .structured_output()
+                    .is_some_and(|target| {
+                        target.tool_name == resolved.original
+                            || target.tool_name == resolved.upstream
+                    })
+            {
+                self.initial_tool_input_released = true;
+                return false;
+            }
+            let gate_name = self.tool_name_map.get(&tool.name).unwrap_or(&tool.name);
+            if !self
+                .response_tool_gate
+                .admit(&envelope::public_tool_use_id(&tool.tool_use_id), gate_name)
+            {
+                return true;
+            }
+            self.initial_tool_input = Some(crate::kiro::model::events::ToolUseEvent {
+                name: tool.name.clone(),
+                tool_use_id: tool.tool_use_id.clone(),
+                input: String::new(),
+                stop: false,
+            });
+        }
+        let held = self
+            .initial_tool_input
+            .as_mut()
+            .expect("tool prefix initialized");
+        if tool.input.len() > INITIAL_TOOL_INPUT_BUFFER_LIMIT.saturating_sub(held.input.len()) {
+            events.extend(self.release_initial_tool_input(false));
+            return false;
+        }
+        held.input.push_str(&tool.input);
+        held.stop = tool.stop;
+        if tool.stop {
+            if classify_tool_input_json(&held.input) == ToolInputJson::Invalid {
+                self.invalid_completed_tool_input = true;
+                self.initial_tool_input_failed = true;
+                self.initial_tool_input_released = true;
+                self.initial_tool_input = None;
+            } else {
+                events.extend(self.release_initial_tool_input(false));
+            }
+        }
+        true
+    }
+
+    fn release_initial_tool_input(&mut self, finish_at_eof: bool) -> Vec<SseEvent> {
+        self.initial_tool_input_released = true;
+        let Some(mut tool) = self.initial_tool_input.take() else {
+            return Vec::new();
+        };
+        tool.stop |= finish_at_eof;
+        // Upstream observability was recorded as each fragment arrived. Do not record, filter,
+        // or count the aggregated prefix twice. Admission is idempotent by public tool id.
+        self.process_tool_use(&tool)
+    }
+
+    fn process_recorded_kiro_event(&mut self, event: &Event) -> Vec<SseEvent> {
+        match event {
+            Event::AssistantResponse(resp) => self.process_assistant_response(&resp.content),
             Event::Code(code) => self.process_assistant_response(&code.content),
             Event::ReasoningContent(reasoning) => {
                 let safe_pending = self.tool_transcript_sanitizer.structured_tool_boundary();
@@ -4742,6 +4903,23 @@ impl StreamContext {
         ) -> super::cache::CacheUsage,
     {
         let mut events = Vec::new();
+
+        if self.stream_error.is_none() && self.upstream_content_filter_refusal.is_none() {
+            if self.initial_tool_input_failed {
+                self.record_stream_error("api_error", UPSTREAM_INVALID_TOOL_INPUT_DETAIL);
+            } else if self
+                .initial_tool_input
+                .as_ref()
+                .is_some_and(|tool| classify_tool_input_json(&tool.input) == ToolInputJson::Invalid)
+            {
+                self.record_stream_error("api_error", UPSTREAM_INCOMPLETE_TOOL_INPUT_DETAIL);
+                self.initial_tool_input = None;
+            } else {
+                events.extend(self.release_initial_tool_input(true));
+            }
+        } else {
+            self.initial_tool_input = None;
+        }
 
         // A streamed native reasoning block may still be open; close it before any pending text
         // or tool block starts so content blocks never overlap.
@@ -11126,6 +11304,347 @@ mod tests {
         );
         assert_eq!(final_stop_reason(&events).as_deref(), Some("tool_use"));
         assert_eq!(ctx.response_tool_gate().dropped_count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod initial_tool_guard_tests {
+    use super::*;
+
+    fn context() -> StreamContext {
+        let mut policy = ResponseToolPolicy::default();
+        policy.set_buffer_initial_tool_input(true);
+        let mut ctx = StreamContext::new_with_thinking("public-model", 100, true, HashMap::new());
+        ctx.set_response_tool_policy(&policy);
+        let _ = ctx.generate_initial_events();
+        ctx
+    }
+
+    fn tool(id: &str, name: &str, input: &str, stop: bool) -> Event {
+        Event::ToolUse(crate::kiro::model::events::ToolUseEvent {
+            name: name.into(),
+            tool_use_id: id.into(),
+            input: input.into(),
+            stop,
+        })
+    }
+
+    fn text(content: &str, status: Option<&str>) -> Event {
+        Event::AssistantResponse(
+            serde_json::from_value(json!({
+                "content": content, "messageStatus": status,
+            }))
+            .unwrap(),
+        )
+    }
+
+    fn input(events: &[SseEvent]) -> String {
+        events
+            .iter()
+            .filter_map(|e| e.data["delta"]["partial_json"].as_str())
+            .collect()
+    }
+
+    #[test]
+    fn initial_tool_guard_valid_fragmented_call_is_delivered_once_after_validation() {
+        let mut ctx = context();
+        let fragments = [
+            "{\"path\":\"文档.md\",",
+            "\"content\":\"quoted \\\"value\\\"\"}",
+        ];
+        for fragment in fragments {
+            assert!(
+                ctx.process_kiro_event(&tool("toolu_write", "Write", fragment, false))
+                    .is_empty()
+            );
+            assert!(!ctx.has_emitted_content());
+        }
+        let mut events = ctx.process_kiro_event(&tool("toolu_write", "Write", "", true));
+        assert!(ctx.has_delivered_answer());
+        assert!(ctx.upstream_terminal_failure_detail().is_none());
+        events.extend(ctx.generate_final_events());
+        assert_eq!(input(&events), fragments.concat());
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.event == "content_block_start")
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.event == "content_block_stop")
+                .count(),
+            1
+        );
+        assert!(events.iter().all(|e| e.event != "error"));
+        assert_eq!(ctx.last_upstream_events(), vec!["toolUseEvent"; 3]);
+        assert_eq!(ctx.response_tool_gate().dropped_count(), 0);
+    }
+
+    #[test]
+    fn initial_tool_guard_bad_stop_retains_the_existing_preoutput_protocol_failure() {
+        let mut ctx = context();
+        assert!(
+            ctx.process_kiro_event(&tool(
+                "toolu_write",
+                "Write",
+                "{\"content\":\"cut off",
+                false
+            ))
+            .is_empty()
+        );
+        assert!(
+            ctx.process_kiro_event(&tool("toolu_write", "Write", "{}", true))
+                .is_empty()
+        );
+        assert!(ctx.saw_upstream_tool_use());
+        assert!(!ctx.has_emitted_content());
+        assert!(
+            !ctx.has_stream_error(),
+            "EOF must classify this for the existing IncompleteTool retry"
+        );
+        assert_eq!(
+            ctx.upstream_terminal_failure_detail(),
+            Some(UPSTREAM_INVALID_TOOL_INPUT_DETAIL)
+        );
+        assert!(
+            ctx.process_kiro_event(&text("later answer", Some("COMPLETED")))
+                .is_empty()
+        );
+        assert!(
+            ctx.process_kiro_event(&tool(
+                "toolu_later",
+                "code_execution",
+                "{\"code\":\"side effect\"}",
+                true
+            ))
+            .is_empty()
+        );
+        assert!(ctx.take_pending_code_executions().is_empty());
+        let events = ctx.generate_final_events();
+        assert!(!ctx.has_delivered_answer());
+        assert!(events.iter().any(|e| e.event == "error"));
+        assert!(
+            events
+                .iter()
+                .all(|e| e.event != "content_block_start" && e.event != "message_stop")
+        );
+        assert_eq!(ctx.final_reported_usage.unwrap().output_tokens, 0);
+    }
+
+    #[test]
+    fn initial_tool_guard_eof_distinguishes_complete_cleaned_incomplete_and_empty_input() {
+        for (value, valid) in [
+            ("{\"path\":\"a\"}", true),
+            ("{\"path\":\"a\"}}", true),
+            ("{\"path\":", false),
+            ("", true),
+        ] {
+            let mut ctx = context();
+            assert!(
+                ctx.process_kiro_event(&tool("toolu_eof", "Read", value, false))
+                    .is_empty()
+            );
+            let _ = ctx.process_kiro_event(&text("", Some("COMPLETED")));
+            assert_eq!(
+                ctx.upstream_terminal_failure_detail().is_none(),
+                valid,
+                "{value}"
+            );
+            let events = ctx.generate_final_events();
+            assert_eq!(events.iter().any(|e| e.event == "error"), !valid, "{value}");
+            assert_eq!(ctx.has_delivered_answer(), valid, "{value}");
+            if valid && !value.is_empty() {
+                assert!(serde_json::from_str::<Value>(&input(&events)).is_ok());
+            }
+        }
+        let mut empty = context();
+        let _ = empty.process_kiro_event(&tool("toolu_empty", "List", "", false));
+        assert_eq!(
+            empty.upstream_terminal_failure_detail(),
+            Some("upstream eventstream ended without a trusted completion signal")
+        );
+        let mut complete = context();
+        let _ = complete.process_kiro_event(&tool("toolu_complete", "List", "{}", false));
+        assert!(complete.upstream_terminal_failure_detail().is_none());
+    }
+
+    #[test]
+    fn initial_tool_guard_never_finishes_a_pending_tool_on_error_or_refusal() {
+        for refusal in [false, true] {
+            let mut ctx = context();
+            let _ = ctx.process_kiro_event(&tool(
+                "toolu_pending",
+                "Write",
+                "{\"content\":\"cut off",
+                false,
+            ));
+            if refusal {
+                let _ = ctx.process_kiro_event(&Event::Metadata(serde_json::from_value(json!({
+                    "stopReason":"CONTENT_FILTERED", "stopDetails":{"refusal":{"category":"CYBER"}},
+                })).unwrap()));
+                assert!(ctx.upstream_terminal_failure_detail().is_none());
+            } else {
+                let _ = ctx.process_kiro_event(&Event::Error {
+                    error_code: "upstream".into(),
+                    error_message: "failed".into(),
+                });
+            }
+            assert!(
+                ctx.process_kiro_event(&tool("toolu_pending", "Write", "\"}", true))
+                    .is_empty()
+            );
+            let events = ctx.generate_final_events();
+            assert!(!ctx.has_delivered_answer());
+            assert!(events.iter().all(|e| e.event != "content_block_start"));
+            assert!(ctx.take_pending_code_executions().is_empty());
+        }
+    }
+
+    #[test]
+    fn initial_tool_guard_bad_json_does_not_hide_later_policy_or_metering() {
+        let mut ctx = context();
+        let _ = ctx.process_kiro_event(&tool("toolu_bad", "Write", "{", true));
+        let _ = ctx.process_kiro_event(&Event::Metering(
+            serde_json::from_value(json!({"usage":0.125})).unwrap(),
+        ));
+        let _ = ctx.process_kiro_event(&Event::Metadata(
+            serde_json::from_value(json!({
+                "stopReason":"CONTENT_FILTERED", "stopDetails":{"refusal":{"category":"CYBER"}},
+            }))
+            .unwrap(),
+        ));
+        assert_eq!(ctx.kiro_metering_usage(), Some(0.125));
+        assert!(ctx.upstream_content_filter_refusal().is_some());
+        assert!(
+            ctx.upstream_terminal_failure_detail().is_none(),
+            "refusal prevents a JSON retry"
+        );
+        let events = ctx.generate_final_events();
+        assert!(events.iter().all(|e| e.event != "content_block_start"));
+    }
+
+    #[test]
+    fn initial_tool_guard_mixed_text_and_parallel_calls_preserve_the_old_streaming_order() {
+        for boundary in [
+            text("following text", None),
+            tool("toolu_second", "Read", "{}", true),
+        ] {
+            let mut ctx = context();
+            assert!(
+                ctx.process_kiro_event(&tool("toolu_first", "Write", "{\"content\":", false))
+                    .is_empty()
+            );
+            let events = ctx.process_kiro_event(&boundary);
+            let first = events
+                .iter()
+                .position(|e| e.data["content_block"]["type"] == "tool_use")
+                .unwrap();
+            assert_eq!(events[first].data["content_block"]["name"], "Write");
+            assert_eq!(
+                events[first + 1].data["delta"]["partial_json"],
+                "{\"content\":"
+            );
+            assert!(ctx.has_emitted_content());
+            assert!(ctx.initial_tool_input.is_none());
+        }
+    }
+
+    #[test]
+    fn initial_tool_guard_prior_text_or_reasoning_keeps_legacy_streaming() {
+        for prior in [
+            text("visible preface", None),
+            text(" ", None),
+            Event::ReasoningContent(serde_json::from_value(json!({"text":"thinking"})).unwrap()),
+        ] {
+            let mut ctx = context();
+            let _ = ctx.process_kiro_event(&prior);
+            let events = ctx.process_kiro_event(&tool("toolu_after", "Write", "{", false));
+            assert!(
+                events
+                    .iter()
+                    .any(|e| e.data["content_block"]["type"] == "tool_use")
+            );
+            assert!(ctx.initial_tool_input.is_none());
+        }
+    }
+
+    #[test]
+    fn initial_tool_guard_bound_falls_back_without_dropping_or_repeating_input() {
+        let mut ctx = context();
+        let prefix = format!(
+            "{{\"content\":\"{}",
+            "a".repeat(INITIAL_TOOL_INPUT_BUFFER_LIMIT - 13)
+        );
+        assert!(
+            ctx.process_kiro_event(&tool("toolu_large", "Write", &prefix, false))
+                .is_empty()
+        );
+        let tail = "last bytes\"}";
+        let events = ctx.process_kiro_event(&tool("toolu_large", "Write", tail, true));
+        assert!(ctx.initial_tool_input.is_none());
+        assert_eq!(input(&events), prefix + tail);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.event == "content_block_start")
+                .count(),
+            1
+        );
+        assert!(ctx.upstream_terminal_failure_detail().is_none());
+    }
+
+    #[test]
+    fn initial_tool_guard_keeps_response_tool_admission_and_parallel_limit() {
+        let mut ctx = context();
+        let mut policy = ResponseToolPolicy::default();
+        policy.set_buffer_initial_tool_input(true);
+        policy.block_tool("SendMessage");
+        policy.limit_tool_uses(1);
+        ctx.set_response_tool_policy(&policy);
+        assert!(
+            ctx.process_kiro_event(&tool("toolu_bad", "SendMessage", "{", true))
+                .is_empty()
+        );
+        assert!(!ctx.invalid_completed_tool_input);
+        assert!(
+            ctx.process_kiro_event(&tool("toolu_live", "Write", "{", false))
+                .is_empty()
+        );
+        let mut events = ctx.process_kiro_event(&tool("toolu_live", "Write", "}", true));
+        events.extend(ctx.process_kiro_event(&tool("toolu_more", "Read", "{}", true)));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| e.event == "content_block_start")
+                .count(),
+            1
+        );
+        assert_eq!(ctx.response_tool_gate().dropped_count(), 2);
+        assert!(ctx.has_delivered_answer());
+    }
+
+    #[test]
+    fn initial_tool_guard_default_haiku_and_server_tools_keep_existing_behavior() {
+        let mut ctx =
+            StreamContext::new_with_thinking("claude-haiku-4-5", 1, false, HashMap::new());
+        assert!(
+            ctx.process_kiro_event(&tool("toolu_haiku", "Write", "{", false))
+                .iter()
+                .any(|e| e.event == "content_block_start")
+        );
+        let mut ctx = context();
+        ctx.set_code_execution(Some(crate::model::config::CodeExecutionConfig::default()));
+        let _ = ctx.process_kiro_event(&tool(
+            "toolu_server",
+            "code_execution",
+            "{\"code\":\"pass\"}",
+            true,
+        ));
+        assert!(ctx.initial_tool_input.is_none());
+        assert_eq!(ctx.take_pending_code_executions().len(), 1);
     }
 }
 
