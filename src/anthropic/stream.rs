@@ -2221,6 +2221,13 @@ impl StreamContext {
             started_at + std::time::Duration::from_secs(INITIAL_TOOL_INPUT_HOLD_SECS);
     }
 
+    pub(crate) fn pending_initial_tool_input_deadline(&self) -> Option<tokio::time::Instant> {
+        (self.initial_tool_input.is_some()
+            && !self.has_stream_error()
+            && self.upstream_content_filter_refusal.is_none())
+        .then_some(self.initial_tool_input_deadline)
+    }
+
     /// A slow tool is still streamed normally once its bounded validation window ends.
     /// Called by the SSE loop, including keepalive ticks when no new upstream fragment arrives.
     pub(crate) fn flush_initial_tool_input_deadline(&mut self) -> Vec<SseEvent> {
@@ -3304,12 +3311,17 @@ impl StreamContext {
         self.final_usage
     }
 
-    pub(crate) fn delivered_usage_on_failure(&self) -> super::cache::CacheUsage {
-        self.delivery.partial_usage()
-    }
-
     pub(crate) fn delivered_content(&self) -> super::response_delivery::Delivery {
         self.delivery.clone()
+    }
+
+    /// Generated events from a rejected transport batch never reached the client.
+    /// Restore the accepted batches before terminal SSE usage is calculated.
+    pub(crate) fn restore_committed_delivery(
+        &mut self,
+        delivery: super::response_delivery::Delivery,
+    ) {
+        self.delivery = delivery;
     }
 
     pub(crate) fn has_partial_delivery(&self) -> bool {
