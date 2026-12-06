@@ -1595,6 +1595,8 @@ fn reported_usage_config_for_policy(policy: ReportedUsagePathPolicy) -> Reported
     }
 }
 
+type PayloadGuardRetryBody = (String, Option<String>, KiroRequest);
+
 #[derive(Clone)]
 struct PayloadTooLongRetryRequest {
     request: KiroRequest,
@@ -1807,6 +1809,65 @@ impl PayloadTooLongRetryRequest {
                );
         }
         self.build_retry_body_with_base(usage_context, base)
+    }
+
+    /// Rebuild once, and spend another upstream attempt only if the rejected
+    /// payload actually changes. An unchanged payload retains the original
+    /// provider error and follows its existing routing/error path.
+    fn prepare_changed_retry_after_provider_error(
+        self,
+        usage_context: &mut RequestUsageContext,
+        attempts: &[KiroCredentialAttempt],
+        original_body: &str,
+        original_request: &KiroRequest,
+    ) -> Option<Result<PayloadGuardRetryBody, PayloadGuardError>> {
+        let prior_breakdown = usage_context.payload_breakdown;
+        let prior_report = usage_context.payload_guard_report.clone();
+        let base = payload_too_long_retry_base_for_provider_attempts(attempts);
+        let result = self.build_retry_body_after_provider_error(usage_context, attempts);
+        if let Ok((retry_body, _, _)) = &result {
+            // The provider may already have removed historical reasoning for a
+            // signature retry. Compare against that last sent body, not against
+            // the earlier body that the provider has already replaced.
+            let last_body = match base {
+                PayloadTooLongRetryBase::Original => {
+                    Some(std::borrow::Cow::Borrowed(original_body))
+                }
+                PayloadTooLongRetryBase::ThinkingSignatureRetryWithoutHistoryReasoning => {
+                    build_thinking_signature_retry_body(original_request)
+                        .ok()
+                        .map(std::borrow::Cow::Owned)
+                }
+            };
+            let unchanged = last_body.as_deref().is_some_and(|last_body| {
+                last_body == retry_body
+                    || serde_json::from_str::<serde_json::Value>(last_body)
+                        .ok()
+                        .zip(serde_json::from_str::<serde_json::Value>(retry_body).ok())
+                        .is_some_and(|(last, retry)| last == retry)
+            });
+            if unchanged {
+                usage_context.payload_breakdown = prior_breakdown;
+                usage_context.payload_guard_report = prior_report;
+                usage_context.merge_error_metadata(Some(json!({
+                    "payloadGuardRetry": {
+                        "skipped": true,
+                        "reason": "unchanged_payload",
+                        "comparisonBase": match base {
+                            PayloadTooLongRetryBase::Original => "handler_request_body",
+                            PayloadTooLongRetryBase::ThinkingSignatureRetryWithoutHistoryReasoning => "provider_reasoning_compatibility_body",
+                        },
+                        "additionalUpstreamSends": 0
+                    }
+                })));
+                tracing::warn!(
+                    request_id = %usage_context.request_id,
+                    "skipping payload guard retry because the rebuilt request is unchanged"
+                );
+                return None;
+            }
+        }
+        Some(result)
     }
 
     fn build_retry_body_with_base(
@@ -5656,6 +5717,28 @@ impl CredentialUsageContext {
         context_input_tokens: Option<i32>,
         kiro_metering_usage: Option<f64>,
     ) {
+        self.record_stream_failure_from_context_with_public_error(
+            status,
+            usage,
+            error_detail,
+            metadata_usage,
+            context_input_tokens,
+            kiro_metering_usage,
+            None,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_stream_failure_from_context_with_public_error(
+        &self,
+        status: UsageRecordStatus,
+        usage: Option<super::cache::CacheUsage>,
+        error_detail: Option<(String, String)>,
+        metadata_usage: Option<&crate::kiro::model::events::MetadataTokenUsage>,
+        context_input_tokens: Option<i32>,
+        kiro_metering_usage: Option<f64>,
+        delivered_public_error: Option<UsagePublicError>,
+    ) {
         let usage = usage.unwrap_or(super::cache::CacheUsage {
             total_input_tokens: self.request.input_tokens,
             input_tokens: self.request.input_tokens,
@@ -5771,6 +5854,14 @@ impl CredentialUsageContext {
                     message: risk.message.clone(),
                 })
                 .or(public_error)
+        } else {
+            public_error
+        };
+        // StreamContext has already applied timeout, retryable-type, safe-message
+        // and serving-model projection. Persist exactly that delivered event;
+        // keep the internal upstream error detail above for diagnosis.
+        let public_error = if committed {
+            delivered_public_error.or(public_error)
         } else {
             public_error
         };
@@ -7250,6 +7341,19 @@ fn public_message_with_optional_error_id(
     }
 }
 
+fn public_error_from_stream_events(events: &[SseEvent]) -> Option<UsagePublicError> {
+    events.iter().rev().find_map(|event| {
+        if event.event != "error" || event.data["type"] != "error" {
+            return None;
+        }
+        Some(UsagePublicError {
+            status_code: StatusCode::OK.as_u16(),
+            error_type: event.data["error"]["type"].as_str()?.to_string(),
+            message: event.data["error"]["message"].as_str()?.to_string(),
+        })
+    })
+}
+
 fn usage_public_error(
     status: StatusCode,
     error_type: impl Into<String>,
@@ -8150,8 +8254,14 @@ fn payload_too_long_retry_base_for_provider_attempts(
         return PayloadTooLongRetryBase::Original;
     };
     let signature_retry_started = attempts.iter().any(|attempt| {
-        attempt.action == "thinking_signature_retry_same_credential"
-            || attempt.error_type.as_deref() == Some("thinking_signature_invalid")
+        matches!(
+            attempt.action.as_str(),
+            "thinking_signature_retry_same_credential"
+                | "reasoning_malformed_retry_same_credential"
+        ) || matches!(
+            attempt.error_type.as_deref(),
+            Some("thinking_signature_invalid" | "reasoning_malformed_request")
+        )
     });
     let terminal_is_too_long = terminal
         .error_message
@@ -11382,6 +11492,16 @@ async fn handle_stream_request(
                         retry.config.max_bytes,
                     )
                 });
+                let prepared_payload_retry = too_long_retry
+                    .filter(|_| should_payload_guard_retry)
+                    .and_then(|retry| {
+                        retry.prepare_changed_retry_after_provider_error(
+                            &mut usage_context,
+                            &attempts,
+                            request_body,
+                            &kiro_request,
+                        )
+                    });
                 if let Some(retry) = cache_point_retry.filter(|_| {
                     !should_payload_guard_retry
                         && should_retry_without_cache_point_after_error(&message)
@@ -11488,21 +11608,13 @@ async fn handle_stream_request(
                             );
                         }
                     }
-                } else if let Some(retry) = too_long_retry.filter(|retry| {
-                    should_retry_payload_guard_after_provider_error(
-                        &message,
-                        &attempts,
-                        request_body.len(),
-                        retry.config.max_bytes,
-                    )
-                }) {
+                } else if let Some(retry_result) = prepared_payload_retry {
                     tracing::warn!(
                         request_id,
                         "Kiro stream request rejected as too long; applying configured payload guard and retrying once"
                     );
                     retry_attempt_prefix = attempts.clone();
-                    let (retry_body, retry_warnings_header, retry_kiro_request) = match retry
-                        .build_retry_body_after_provider_error(&mut usage_context, &attempts)
+                    let (retry_body, retry_warnings_header, retry_kiro_request) = match retry_result
                     {
                         Ok(result) => result,
                         Err(err) => {
@@ -13443,14 +13555,17 @@ fn finish_stream_with_recorded_error(
     } else {
         super::response_delivery::zero_usage()
     });
-    usage_guard.context().record_stream_failure_from_context(
-        status,
-        ctx.final_usage(),
-        error_detail,
-        ctx.metadata_usage(),
-        ctx.context_input_tokens,
-        ctx.kiro_metering_usage(),
-    );
+    usage_guard
+        .context()
+        .record_stream_failure_from_context_with_public_error(
+            status,
+            ctx.final_usage(),
+            error_detail,
+            ctx.metadata_usage(),
+            ctx.context_input_tokens,
+            ctx.kiro_metering_usage(),
+            public_error_from_stream_events(&final_events),
+        );
     usage_guard.complete();
     final_events
         .into_iter()
@@ -14923,7 +15038,7 @@ fn create_sse_stream(
                                     Default::default()
                                 });
                             }
-                            let final_events = if had_stream_error_before_finalization {
+                            let mut final_events = if had_stream_error_before_finalization {
                                 state.ctx.generate_final_events()
                             } else {
                                 state.ctx.generate_final_events_with_reported_usage_mapper(
@@ -14993,6 +15108,23 @@ fn create_sse_stream(
                             } else {
                                 state.completion.report_success();
                             }
+                            state
+                                .usage_guard
+                                .context()
+                                .request
+                                .mark_stream_events(&final_events);
+                            // EOF can release the first complete buffered tool/text
+                            // batch. Commit that batch before the durable success
+                            // snapshot, as in the normal per-frame output path.
+                            let successful_bytes = if had_stream_error {
+                                None
+                            } else {
+                                Some(sse_bytes_from_events_with_initial(
+                                    &mut state,
+                                    std::mem::take(&mut final_events),
+                                    true,
+                                ))
+                            };
                             let terminal_reason = if had_stream_error {
                                 if protocol_contamination {
                                     StreamTerminalReason::ProtocolContamination
@@ -15017,24 +15149,20 @@ fn create_sse_stream(
                                 &state.decoder,
                                 state.downstream_committed,
                             );
-                            state
-                                .usage_guard
-                                .context()
-                                .request
-                                .mark_stream_events(&final_events);
                             if had_stream_error {
                                 *state.usage_guard.context().request.billing_override.lock() = Some(if state.downstream_committed {
                                     state.usage_guard.context().request.delivered.lock().partial_usage()
                                 } else {
                                     super::response_delivery::zero_usage()
                                 });
-                                state.usage_guard.context().record_stream_failure_from_context(
+                                state.usage_guard.context().record_stream_failure_from_context_with_public_error(
                                     UsageRecordStatus::StreamError,
                                     state.ctx.final_usage(),
                                     error_detail,
                                     state.ctx.metadata_usage(),
                                     state.ctx.context_input_tokens,
                                     state.ctx.kiro_metering_usage(),
+                                    public_error_from_stream_events(&final_events),
                                 );
                             } else {
                                 state.usage_guard.context().record_success_from_stream(&state.ctx);
@@ -15058,11 +15186,9 @@ fn create_sse_stream(
                                     return Some((stream::iter(bytes), state));
                                 }
                             }
-                            let bytes = sse_bytes_from_events_with_initial(
-                                &mut state,
-                                final_events,
-                                true,
-                            );
+                            let bytes = successful_bytes.unwrap_or_else(|| {
+                                sse_bytes_from_events_with_initial(&mut state, final_events, true)
+                            });
                             Some((stream::iter(bytes), state))
                         }
                     }
@@ -15570,6 +15696,16 @@ async fn handle_non_stream_request(
                         retry.config.max_bytes,
                     )
                 });
+                let prepared_payload_retry = too_long_retry
+                    .filter(|_| should_payload_guard_retry)
+                    .and_then(|retry| {
+                        retry.prepare_changed_retry_after_provider_error(
+                            &mut usage_context,
+                            &attempts,
+                            request_body,
+                            kiro_request,
+                        )
+                    });
                 if let Some(retry) = cache_point_retry.filter(|_| {
                     !should_payload_guard_retry
                         && should_retry_without_cache_point_after_error(&message)
@@ -15673,21 +15809,13 @@ async fn handle_non_stream_request(
                             );
                         }
                     }
-                } else if let Some(retry) = too_long_retry.filter(|retry| {
-                    should_retry_payload_guard_after_provider_error(
-                        &message,
-                        &attempts,
-                        request_body.len(),
-                        retry.config.max_bytes,
-                    )
-                }) {
+                } else if let Some(retry_result) = prepared_payload_retry {
                     tracing::warn!(
                         request_id,
                         "Kiro non-stream request rejected as too long; applying configured payload guard and retrying once"
                     );
                     retry_attempt_prefix = attempts.clone();
-                    let (retry_body, retry_warnings_header, retry_kiro_request) = match retry
-                        .build_retry_body_after_provider_error(&mut usage_context, &attempts)
+                    let (retry_body, retry_warnings_header, retry_kiro_request) = match retry_result
                     {
                         Ok(result) => result,
                         Err(err) => {

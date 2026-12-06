@@ -4470,6 +4470,7 @@ enum HandlerEventStreamFault {
     SignatureInvalidThenJsonLabeledEventStreamSuccess,
     SignatureInvalidThenJsonErrorEnvelope,
     SignatureInvalidThenTooLong,
+    ReasoningMalformedThenTooLong,
     ReadErrorBeforeOutput,
     IdleBeforeOutput,
     BadCrcBeforeOutput,
@@ -4537,6 +4538,7 @@ enum HandlerEventStreamFault {
     InternalStructuredOutputToolUse,
     TwoIdenticalToolsWithoutStatus,
     IncompleteToolWithoutStatus,
+    CompletedTrivialTextBufferedUntilEof,
     TextThenReadError,
     NoContentHeartbeats,
     /// Signed reasoning snapshots arrive first; the answer follows only after a long pause, the
@@ -4831,16 +4833,22 @@ async fn handler_eventstream_fault_upstream(
             HandlerEventStreamFault::SignatureInvalidThenJsonLabeledEventStreamSuccess => {
                 handler_eventstream_json_labeled_bytes_response(handler_eventstream_normal_body())
             }
-            HandlerEventStreamFault::SignatureInvalidThenTooLong if hit == 2 => (
-                StatusCode::BAD_REQUEST,
-                [(header::CONTENT_TYPE, "application/json")],
-                Json(json!({
-                    "message": "Input is too long.",
-                    "reason": "CONTENT_LENGTH_EXCEEDS_THRESHOLD"
-                })),
-            )
-                .into_response(),
-            HandlerEventStreamFault::SignatureInvalidThenTooLong => {
+            HandlerEventStreamFault::SignatureInvalidThenTooLong
+            | HandlerEventStreamFault::ReasoningMalformedThenTooLong
+                if hit == 2 =>
+            {
+                (
+                    StatusCode::BAD_REQUEST,
+                    [(header::CONTENT_TYPE, "application/json")],
+                    Json(json!({
+                        "message": "Input is too long.",
+                        "reason": "CONTENT_LENGTH_EXCEEDS_THRESHOLD"
+                    })),
+                )
+                    .into_response()
+            }
+            HandlerEventStreamFault::SignatureInvalidThenTooLong
+            | HandlerEventStreamFault::ReasoningMalformedThenTooLong => {
                 handler_eventstream_bytes_response(handler_eventstream_normal_body())
             }
             HandlerEventStreamFault::SignatureInvalidThenJsonErrorEnvelope => (
@@ -4887,6 +4895,15 @@ async fn handler_eventstream_fault_upstream(
             [(header::CONTENT_TYPE, "application/json")],
             Json(json!({
                 "reason": "THINKING_SIGNATURE_INVALID"
+            })),
+        )
+            .into_response(),
+        HandlerEventStreamFault::ReasoningMalformedThenTooLong => (
+            StatusCode::BAD_REQUEST,
+            [(header::CONTENT_TYPE, "application/json")],
+            Json(json!({
+                "message": "Improperly formed request.",
+                "reason": "REQUEST_BODY_INVALID"
             })),
         )
             .into_response(),
@@ -5339,6 +5356,16 @@ async fn handler_eventstream_fault_upstream(
                 "assistantResponseEvent",
                 json!({"content":"","messageStatus":"COMPLETED"}),
             ));
+            handler_eventstream_bytes_response(body)
+        }
+        HandlerEventStreamFault::CompletedTrivialTextBufferedUntilEof => {
+            let mut body = eventstream_test_frame(
+                "assistantResponseEvent",
+                json!({"content":".","messageStatus":"COMPLETED"}),
+            );
+            body.extend(eventstream_test_frame("metadataEvent", json!({
+                "tokenUsage": {"uncachedInputTokens": 100, "outputTokens": 1, "totalTokens": 101}
+            })));
             handler_eventstream_bytes_response(body)
         }
         HandlerEventStreamFault::IncompleteToolWithoutStatus => {
@@ -6087,49 +6114,83 @@ fn handler_body_has_history_reasoning_content(value: &serde_json::Value) -> bool
 
 async fn run_handler_thinking_signature_retry_too_long_enters_payload_guard_for_five_rounds() {
     for stream in [false, true] {
-        for round in 1..=5 {
-            let upstream = HandlerEventStreamFaultUpstream::start(
-                HandlerEventStreamFault::SignatureInvalidThenTooLong,
-            )
-            .await;
-            // Legacy server-side trimming mode.
-            let (app, usage_recorder) =
-                handler_eventstream_fault_router_with_config(&upstream.base_url, 1, 1, |config| {
-                    config.payload_too_long_handling =
-                        crate::model::config::PayloadTooLongHandling::TrimRetry;
-                });
-            let (status, request_id, body) =
-                call_handler_thinking_signature_retry(app, stream).await;
+        for fault in [
+            HandlerEventStreamFault::SignatureInvalidThenTooLong,
+            HandlerEventStreamFault::ReasoningMalformedThenTooLong,
+        ] {
+            for round in 1..=5 {
+                let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+                // Legacy server-side trimming mode.
+                let (app, usage_recorder) = handler_eventstream_fault_router_with_config(
+                    &upstream.base_url,
+                    1,
+                    1,
+                    |config| {
+                        config.payload_too_long_handling =
+                            crate::model::config::PayloadTooLongHandling::TrimRetry;
+                    },
+                );
+                let (status, request_id, body) =
+                    call_handler_thinking_signature_retry(app, stream).await;
 
-            assert_eq!(
-                status,
-                StatusCode::OK,
-                "stream={stream} round={round} body={body}"
-            );
-            assert!(
-                body.contains("recovered-ok"),
-                "stream={stream} round={round} body={body}"
-            );
-            assert_eq!(
-                upstream.hits(),
-                3,
-                "stream={stream} round={round}: signature retry too-long should enter common payload guard retry"
-            );
-            let bodies = upstream.bodies_snapshot();
-            assert_eq!(bodies.len(), 3, "stream={stream} round={round}");
-            assert!(
-                handler_body_has_history_reasoning_content(&bodies[0]),
-                "stream={stream} round={round}: first request should reproduce invalid signed thinking"
-            );
-            assert!(
-                !handler_body_has_history_reasoning_content(&bodies[1]),
-                "stream={stream} round={round}: provider signature retry should strip historical reasoning"
-            );
-            assert!(
-                !handler_body_has_history_reasoning_content(&bodies[2]),
-                "stream={stream} round={round}: payload guard retry must use the provider-derived body, not the original signed-thinking body"
-            );
-            assert_fault_usage(&usage_recorder, &request_id, UsageRecordStatus::Success, 3);
+                assert_eq!(
+                    status,
+                    StatusCode::BAD_REQUEST,
+                    "stream={stream} round={round} body={body}"
+                );
+                assert!(
+                    body.contains("prompt is too long"),
+                    "stream={stream} round={round} body={body}"
+                );
+                assert_eq!(
+                    upstream.hits(),
+                    2,
+                    "stream={stream} round={round}: the unchanged stripped body must not be sent for a third attempt"
+                );
+                let bodies = upstream.bodies_snapshot();
+                assert_eq!(bodies.len(), 2, "stream={stream} round={round}");
+                assert!(
+                    handler_body_has_history_reasoning_content(&bodies[0]),
+                    "stream={stream} round={round}: first request should reproduce invalid signed thinking"
+                );
+                assert!(
+                    !handler_body_has_history_reasoning_content(&bodies[1]),
+                    "stream={stream} round={round}: provider signature retry should strip historical reasoning"
+                );
+                let record = usage_record_for_request(&usage_recorder, &request_id);
+                assert_eq!(record.credential_attempts.len(), 2);
+                let (expected_action, expected_error_type) = match fault {
+                    HandlerEventStreamFault::SignatureInvalidThenTooLong => (
+                        "thinking_signature_retry_same_credential",
+                        "thinking_signature_invalid",
+                    ),
+                    HandlerEventStreamFault::ReasoningMalformedThenTooLong => (
+                        "reasoning_malformed_retry_same_credential",
+                        "reasoning_malformed_request",
+                    ),
+                    _ => unreachable!("only explicit compatibility retries"),
+                };
+                assert_eq!(
+                    record.credential_attempts[0].action, expected_action,
+                    "stream={stream} fault={fault:?} round={round}"
+                );
+                assert_eq!(
+                    record.credential_attempts[0].error_type.as_deref(),
+                    Some(expected_error_type)
+                );
+                assert_eq!(
+                    record.credential_attempts[1].error_type.as_deref(),
+                    Some("invalid_request")
+                );
+                assert!(
+                    record.credential_attempts[1]
+                        .error_message
+                        .as_deref()
+                        .unwrap_or_default()
+                        .contains("reason=CONTENT_LENGTH_EXCEEDS_THRESHOLD")
+                );
+                assert_fault_usage(&usage_recorder, &request_id, UsageRecordStatus::Error, 2);
+            }
         }
     }
 }
@@ -6801,8 +6862,13 @@ async fn run_handler_eventstream_postcommit_faults_matrix() {
             let record = usage_record_for_request(&usage_recorder, &request_id);
             assert_eq!(
                 record.public_error_type.as_deref(),
-                Some("api_error"),
+                Some("overloaded_error"),
                 "fault={fault:?} round={round}"
+            );
+            assert_eq!(
+                record.error_type.as_deref(),
+                Some("api_error"),
+                "upstream diagnostic type stays unchanged"
             );
             let error_id = record
                 .error_id
@@ -20680,6 +20746,233 @@ fn forced_too_long_replies_never_carry_token_figures() {
 }
 
 #[test]
+fn too_long_unchanged_retry_guard_rebuild_is_semantically_identical() {
+    let runtime = runtime_config_for_payload_guard(PayloadGuardMode::OnTooLong, true, 460_800);
+    let request: KiroRequest = serde_json::from_value(json!({
+        "conversationState": {
+            "conversationId": "unchanged-too-long-guard",
+            "currentMessage": {
+                "userInputMessage": {
+                    "content": "small valid request",
+                    "modelId": "claude-haiku-4.5",
+                    "userInputMessageContext": {}
+                }
+            }
+        }
+    }))
+    .expect("small valid Kiro request");
+    let (initial_body, initial_report) =
+        guard_kiro_request(&mut request.clone(), runtime.initial_payload_guard_config())
+            .expect("initial repair-only guard");
+    let (retry_body, retry_report) =
+        guard_kiro_request(&mut request.clone(), runtime.payload_guard_config())
+            .expect("retry guard below its configured budget");
+
+    assert_eq!(initial_report.max_weight, 0);
+    assert!(retry_report.max_weight > 0);
+    assert!(!retry_report.still_oversized);
+    assert_eq!(initial_body, retry_body, "no corrective payload change");
+    assert_eq!(
+        serde_json::from_str::<Value>(&initial_body).unwrap(),
+        serde_json::from_str::<Value>(&retry_body).unwrap(),
+        "body equality is established from the full JSON, not only its length"
+    );
+}
+
+fn too_long_unchanged_retry_small_body(marker: &str, stream: bool, forced: bool) -> String {
+    json!({
+        "model": if forced { "claude-sonnet-5-5" } else { "claude-haiku-4-5" },
+        "max_tokens": 32,
+        "stream": stream,
+        "messages": [{"role": "user", "content": marker}]
+    })
+    .to_string()
+}
+
+fn too_long_unchanged_retry_router(base_url: &str, forced: bool) -> (Router, Arc<UsageRecorder>) {
+    handler_eventstream_fault_router_with_config(base_url, 1, 1, |config| {
+        config.payload_guard_mode = PayloadGuardMode::OnTooLong;
+        config.payload_too_long_handling = crate::model::config::PayloadTooLongHandling::TrimRetry;
+        config.payload_guard_enabled = true;
+        config.payload_guard_max_bytes = 460_800;
+        config.payload_guard_kiro_max_weight = 1_300_000;
+        config.forced_model_mapping.enabled = forced;
+        config.forced_model_mapping.default_target = "claude-haiku-4-5".to_string();
+    })
+}
+
+#[test]
+fn too_long_unchanged_retry_preserves_original_error_and_sends_once() {
+    run_handler_fixture_on_large_stack_thread("too-long-unchanged-error", || async {
+        for stream in [false, true] {
+            for forced in [false, true] {
+                let upstream = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::TooLongEveryAttempt,
+                )
+                .await;
+                let (router, recorder) =
+                    too_long_unchanged_retry_router(&upstream.base_url, forced);
+                let (status, headers, request_id, text) = send_forced_too_long(
+                    router,
+                    too_long_unchanged_retry_small_body(
+                        &format!("unchanged-error-{stream}-{forced}"),
+                        stream,
+                        forced,
+                    ),
+                )
+                .await;
+                let bodies = upstream.bodies_snapshot();
+                let redundant_body_equal = bodies.len() == 2 && bodies[0] == bodies[1];
+                assert_eq!(
+                    upstream.hits(),
+                    1,
+                    "stream={stream} forced={forced}: an unchanged deterministic rejection must not be sent again; two recorded bodies equal={redundant_body_equal}"
+                );
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+                let error: Value = serde_json::from_str(&text).expect("original error envelope");
+                assert_eq!(error["error"]["type"], "invalid_request_error");
+                assert!(
+                    error["error"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .starts_with("prompt is too long"),
+                    "{text}"
+                );
+                assert!(headers.get("x-error-id").is_some());
+                let record = usage_record_for_request(&recorder, &request_id);
+                assert_eq!(record.error_status_code, Some(400));
+                assert_eq!(record.public_error_status_code, Some(400));
+                assert_eq!(
+                    record.public_error_type.as_deref(),
+                    Some("invalid_request_error")
+                );
+                assert_eq!(record.credential_attempts.len(), 1);
+                assert_eq!(
+                    record.credential_attempts[0].error_type.as_deref(),
+                    Some("content_length_exceeds_threshold")
+                );
+                assert!(
+                    record
+                        .raw_upstream_error
+                        .as_ref()
+                        .expect("original upstream error metadata retained")
+                        .body
+                        .contains("CONTENT_LENGTH_EXCEEDS_THRESHOLD")
+                );
+                assert_eq!(record.output_tokens, 0);
+                assert_fault_usage(&recorder, &request_id, UsageRecordStatus::Error, 1);
+            }
+        }
+    });
+}
+
+#[test]
+fn too_long_unchanged_retry_still_sends_changed_trim_or_refit() {
+    run_handler_fixture_on_large_stack_thread("too-long-changed-control", || async {
+        for stream in [false, true] {
+            for forced in [false, true] {
+                let upstream = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::TooLongOnFirstHit,
+                )
+                .await;
+                let (router, recorder) = if forced {
+                    forced_too_long_router(&upstream.base_url, ForcedTooLongResponse::PromptTooLong)
+                } else {
+                    handler_eventstream_fault_router_with_config(
+                        &upstream.base_url,
+                        1,
+                        1,
+                        |config| {
+                            config.payload_guard_mode = PayloadGuardMode::OnTooLong;
+                            config.payload_too_long_handling =
+                                crate::model::config::PayloadTooLongHandling::TrimRetry;
+                            config.payload_guard_enabled = true;
+                            config.payload_guard_max_bytes = 64 * 1024;
+                            config.payload_guard_kiro_max_weight = 8_192;
+                        },
+                    )
+                };
+                let marker = format!("changed-trim-control-{stream}-{forced}");
+                let body = if forced {
+                    forced_too_long_body(&marker, stream)
+                } else {
+                    json!({
+                        "model": "claude-haiku-4-5",
+                        "max_tokens": 32,
+                        "stream": stream,
+                        "messages": [
+                            {"role": "user", "content": "old history text ".repeat(20_000)},
+                            {"role": "assistant", "content": "old answer"},
+                            {"role": "user", "content": marker}
+                        ]
+                    })
+                    .to_string()
+                };
+                let (status, _, request_id, text) = send_forced_too_long(router, body).await;
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "stream={stream} forced={forced}: {text}"
+                );
+                assert!(text.contains("recovered-ok"), "{text}");
+                assert_eq!(upstream.hits(), 2, "a corrective retry remains allowed");
+                let bodies = upstream.bodies_snapshot();
+                assert_ne!(bodies[0], bodies[1], "full JSON changed");
+                assert!(
+                    bodies[1].to_string().len() < bodies[0].to_string().len(),
+                    "the retry actually reduced the payload"
+                );
+                assert!(bodies[1].to_string().contains(&marker));
+                assert_fault_usage(&recorder, &request_id, UsageRecordStatus::Success, 2);
+            }
+        }
+    });
+}
+
+#[test]
+fn too_long_unchanged_retry_leaves_haiku_account_usable() {
+    run_handler_fixture_on_large_stack_thread("too-long-haiku-still-usable", || async {
+        for stream in [false, true] {
+            let upstream =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::TooLongOnFirstHit)
+                    .await;
+            let (router, recorder) = too_long_unchanged_retry_router(&upstream.base_url, true);
+            let body = too_long_unchanged_retry_small_body(
+                &format!("haiku-remains-usable-{stream}"),
+                stream,
+                true,
+            );
+            let (status, _, request_id, text) =
+                send_forced_too_long(router.clone(), body.clone()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+            assert_eq!(upstream.hits(), 1);
+            assert_fault_usage(&recorder, &request_id, UsageRecordStatus::Error, 1);
+
+            let (status, _, request_id, text) = send_forced_too_long(router, body).await;
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "same account can answer the next request: {text}"
+            );
+            assert!(text.contains("recovered-ok"), "{text}");
+            assert_eq!(upstream.hits(), 2);
+            let bodies = upstream.bodies_snapshot();
+            for body in bodies {
+                let model =
+                    body["conversationState"]["currentMessage"]["userInputMessage"]["modelId"]
+                        .as_str()
+                        .expect("actual upstream model");
+                assert!(model.contains("haiku"), "routing remains Haiku: {model}");
+            }
+            let record = usage_record_for_request(&recorder, &request_id);
+            assert_eq!(record.credential_id, Some(1));
+            assert!(record.output_tokens > 0);
+            assert_fault_usage(&recorder, &request_id, UsageRecordStatus::Success, 1);
+        }
+    });
+}
+
+#[test]
 fn return_request_model_switch_controls_whether_external_client_model_is_kept() {
     let mut features = crate::model::prompt_injection::RouteFeatureSet::default();
     assert!(features.return_request_model, "全局默认开");
@@ -23857,5 +24150,98 @@ fn native_between_tools_real_router_external_direct_and_screening_keep_native_co
             drop(manager);
             store.drop_test_schema().await.unwrap();
         }
+    });
+}
+
+#[test]
+fn error_followup_eof_buffered_tool_success_records_committed_delivery() {
+    run_handler_fixture_on_large_stack_thread("eof-buffered-tool-commit", || async {
+        for fault in [
+            HandlerEventStreamFault::CompleteToolWithoutStatus,
+            HandlerEventStreamFault::IncompleteToolWithoutStatus,
+        ] {
+            let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+            let (app, recorder) = handler_eventstream_fault_router(&upstream.base_url);
+            let (status, request_id, body) = call_handler_eventstream_fault(app, true).await;
+            assert_eq!(status, StatusCode::OK, "{fault:?}: {body}");
+            assert!(body.contains("event: message_stop"), "{body}");
+            assert!(body.contains(r#""stop_reason":"tool_use""#), "{body}");
+            assert!(!body.contains("event: error"), "{body}");
+            let record = usage_record_for_request(&recorder, &request_id);
+            assert_eq!(record.status, UsageRecordStatus::Success);
+            let value = serde_json::to_value(&record).unwrap();
+            assert_eq!(
+                value["latencyTrace"]["inferenceAttempts"]["downstreamCommitted"], true,
+                "successful EOF flush must be committed before its usage snapshot: {value}"
+            );
+            assert_eq!(upstream.hits(), 1);
+        }
+    });
+}
+
+#[test]
+fn error_followup_recorded_stream_public_error_matches_delivered_sse() {
+    run_handler_fixture_on_large_stack_thread("stream-public-error-exact", || async {
+        for fault in [
+            HandlerEventStreamFault::TextThenReadError,
+            HandlerEventStreamFault::ToolThenReadError,
+        ] {
+            let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+            let (app, recorder) = handler_eventstream_fault_router(&upstream.base_url);
+            let (status, request_id, body) = call_handler_eventstream_fault(app, true).await;
+            assert_eq!(status, StatusCode::OK, "{fault:?}: {body}");
+            let delivered_error = body
+                .split("\n\n")
+                .filter_map(|event| {
+                    event
+                        .lines()
+                        .find_map(|line| line.strip_prefix("data: "))
+                        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+                })
+                .find(|event| event["type"] == "error")
+                .expect("delivered terminal SSE error");
+            let record = usage_record_for_request(&recorder, &request_id);
+            assert_eq!(record.status, UsageRecordStatus::StreamError, "{fault:?}");
+            assert_eq!(record.public_error_status_code, Some(200));
+            assert_eq!(
+                record.public_error_type.as_deref(),
+                delivered_error["error"]["type"].as_str(),
+                "{fault:?}"
+            );
+            assert_eq!(
+                record.public_error_message.as_deref(),
+                delivered_error["error"]["message"].as_str(),
+                "{fault:?}"
+            );
+            assert_eq!(
+                record.error_type.as_deref(),
+                Some("api_error"),
+                "internal upstream diagnostic stays separate"
+            );
+            assert_eq!(upstream.hits(), 1);
+        }
+    });
+}
+
+#[test]
+fn error_followup_eof_buffered_text_success_records_committed_delivery() {
+    run_handler_fixture_on_large_stack_thread("eof-buffered-text-commit", || async {
+        let upstream = HandlerEventStreamFaultUpstream::start(
+            HandlerEventStreamFault::CompletedTrivialTextBufferedUntilEof,
+        )
+        .await;
+        let (app, recorder) = handler_eventstream_fault_router(&upstream.base_url);
+        let (status, request_id, body) = call_handler_eventstream_fault(app, true).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("event: message_stop"), "{body}");
+        assert!(body.contains(r#""text":".""#), "{body}");
+        let record = usage_record_for_request(&recorder, &request_id);
+        assert_eq!(record.status, UsageRecordStatus::Success);
+        assert_eq!(
+            serde_json::to_value(&record).unwrap()["latencyTrace"]["inferenceAttempts"]["downstreamCommitted"],
+            true,
+            "first semantic content and final events are flushed at EOF before the success snapshot"
+        );
+        assert_eq!(upstream.hits(), 1);
     });
 }
