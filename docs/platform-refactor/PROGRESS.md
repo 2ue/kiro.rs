@@ -2,6 +2,8 @@
 
 更新：2026-12-06。实现位于独立 worktree `../2ue_kiro.rs-platform-refactor`，原分支 `feat/platform-refactor@d09f10c7`，基于 `claude-main@4865c657`（1.0.21）。本次完整记录在其派生分支 `docs/platform-refactor-session-record-20261206` 提交，未改生产代码；[背景、决策、全过程与835条可见消息](history/session-01a232af-20261206/README.md)。
 
+记录补充：首次记录提交`8f344383`后，按最新要求追加原始/整理后需求、方案、34项决策取舍、运行与验证策略、39项现象及处置、资料来源/快照；产品状态与原835条源会话范围保持，入口见上方完整记录。
+
 ## 目标与边界
 
 按 R2→R9→G1→G7 完成平台重构、Gemini账号、前后端平台区分及usage整形。Gemini `has_cache_creation=false`，缓存写入恒为0并回input，成本下限只补input/cacheRead；Claude既有行为及48golden保持。

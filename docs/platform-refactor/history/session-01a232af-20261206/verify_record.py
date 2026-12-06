@@ -80,7 +80,11 @@ def main():
     for commit in commits:
         subprocess.run(["git", "merge-base", "--is-ancestor", commit, "HEAD"], cwd=ROOT, check=True)
     assert len(commits) == 20
-    new_docs = [HERE / name for name in ("README.md", "背景决策与实施全过程.md", "当前进度与继续步骤.md", "阶段证据索引.md")]
+    new_docs = [HERE / name for name in (
+        "README.md", "背景决策与实施全过程.md", "当前进度与继续步骤.md", "阶段证据索引.md",
+        "原始需求与整理后需求.md", "方案与模块职责.md", "决策记录与取舍.md",
+        "策略规则与执行边界.md", "现象问题与处置记录.md", "资料来源与使用边界.md",
+    )]
     missing, link_count = [], 0
     for file in new_docs:
         for target in re.findall(r"(?<!!)\[[^\]]+\]\(([^)]+)\)", file.read_text()):
@@ -91,6 +95,20 @@ def main():
             if target != "记录核验.json" and not (file.parent / target).exists():
                 missing.append({"file": file.name, "target": target})
     assert not missing, missing
+    original_requirements = (ROOT / "docs/platform-refactor/00-需求与约束.md").read_text()
+    curated = (HERE / "原始需求与整理后需求.md").read_text()
+    for requirement in re.findall(r"^\| O[1-8] \| (.+) \|$", original_requirements, re.MULTILINE):
+        assert requirement in curated
+    assert len(re.findall(r"^\| R\d+ \|", curated, re.MULTILINE)) == 14
+    assert len(re.findall(r"^\| C\d+ \|", curated, re.MULTILINE)) == 15
+    decisions = re.findall(r"^\| (D\d+) \|", (HERE / "决策记录与取舍.md").read_text(), re.MULTILINE)
+    phenomena = re.findall(r"^\| (P\d+)\b", (HERE / "现象问题与处置记录.md").read_text(), re.MULTILINE)
+    assert decisions == [f"D{number:02}" for number in range(1, 35)]
+    assert phenomena == [f"P{number:02}" for number in range(1, 40)]
+    materials = json.loads((HERE / "资料快照清单.json").read_text())
+    for material in materials["materials"]:
+        raw = (ROOT / material["path"]).read_bytes()
+        assert len(raw) == material["bytes"] and hashlib.sha256(raw).hexdigest() == material["sha256"]
     for file in HERE.iterdir():
         if not file.is_file():
             continue
@@ -112,13 +130,17 @@ def main():
         "predecessorTaskMessages": previous_count, "predecessorSourceHashAndTaskBodiesVerified": True,
         "implementationCommitsVerifiedAsAncestors": len(commits), "authoredDocumentRelativeLinksChecked": link_count,
         "authoredDocumentRelativeLinksMissing": missing,
+        "originalRequirementQuotesVerified": 8, "curatedRequirements": 14, "inheritedConstraints": 15,
+        "decisionRecords": len(decisions), "phenomenonRecords": len(phenomena),
+        "materialSnapshotsVerified": len(materials["materials"]),
         "historicalQuotedLinks": "历史消息原链接保留当时措辞；不作为新增导航或当前权威",
         "secretScan": "通过：无源消息真实key、长sk令牌或本机用户绝对路径",
         "priorVersionedHistoryModified": previous_history, "productCodeChanged": False,
         "productTestsRerun": False, "liveUpstreamRequestsSent": False,
         "checks": ["源文件字节数与SHA256", "筛选口径下源消息集合一一对应", "各正文仅作声明的脱敏替换",
                    "835正文全部出现在11卷中", "20历史提交均是HEAD祖先", "新写导航链接存在",
-                   "旧证据内容未修改", "真实密钥与本机用户路径扫描", "跟踪文件差异仅限本任务文档"],
+                   "旧证据内容未修改", "真实密钥与本机用户路径扫描", "跟踪文件差异仅限本任务文档",
+                   "8条原话/14需求/15约束/34决策/39现象完整", "资料快照大小与SHA256"],
     }
     (HERE / "记录核验.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(report, ensure_ascii=False, indent=2))

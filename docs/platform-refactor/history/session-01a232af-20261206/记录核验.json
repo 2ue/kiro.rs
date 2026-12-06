@@ -15,8 +15,14 @@
   "predecessorTaskMessages": 16,
   "predecessorSourceHashAndTaskBodiesVerified": true,
   "implementationCommitsVerifiedAsAncestors": 20,
-  "authoredDocumentRelativeLinksChecked": 101,
+  "authoredDocumentRelativeLinksChecked": 235,
   "authoredDocumentRelativeLinksMissing": [],
+  "originalRequirementQuotesVerified": 8,
+  "curatedRequirements": 14,
+  "inheritedConstraints": 15,
+  "decisionRecords": 34,
+  "phenomenonRecords": 39,
+  "materialSnapshotsVerified": 61,
   "historicalQuotedLinks": "历史消息原链接保留当时措辞；不作为新增导航或当前权威",
   "secretScan": "通过：无源消息真实key、长sk令牌或本机用户绝对路径",
   "priorVersionedHistoryModified": [],
@@ -32,6 +38,8 @@
     "新写导航链接存在",
     "旧证据内容未修改",
     "真实密钥与本机用户路径扫描",
-    "跟踪文件差异仅限本任务文档"
+    "跟踪文件差异仅限本任务文档",
+    "8条原话/14需求/15约束/34决策/39现象完整",
+    "资料快照大小与SHA256"
   ]
 }

@@ -1,0 +1,630 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-06",
+  "implementationHead": "d09f10c7f3c7fa5284cc3c0f872d23c2a82fe659",
+  "scope": "Selected existing repository sources cited by authored session summaries; source sessions remain in manifest.json",
+  "externalSourcesRevalidatedOnline": false,
+  "materials": [
+    {
+      "path": "docs/platform-refactor/00-需求与约束.md",
+      "bytes": 7648,
+      "sha256": "e37ce6b9faba4d3384b80cfaec01ea0b199d211fa8dcf54c2f63a19656bce17a",
+      "lastChangedCommit": "46bfd70cb9070e5e4077edda30985fefdf3517f7",
+      "citedBy": [
+        "README.md",
+        "原始需求与整理后需求.md",
+        "背景决策与实施全过程.md",
+        "资料来源与使用边界.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/01-现状.md",
+      "bytes": 8471,
+      "sha256": "f792b833898efac817a1d61835e4ff4805f2b62f84ddffeafa506f7caa76138f",
+      "lastChangedCommit": "3946a228eb891d3f7ed9ab791536b4015e8de85f",
+      "citedBy": [
+        "资料来源与使用边界.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/02-总体方案.md",
+      "bytes": 18902,
+      "sha256": "9fe5e55e8267107e929cf815dc8c164950ed6fe6458cec8c3918b9af7dff74d6",
+      "lastChangedCommit": "46bfd70cb9070e5e4077edda30985fefdf3517f7",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "原始需求与整理后需求.md",
+        "方案与模块职责.md",
+        "资料来源与使用边界.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/03-模块设计.md",
+      "bytes": 50019,
+      "sha256": "970d94eb4d23d2960a8e80357a0e6288c466285c6fda706c908804551474563b",
+      "lastChangedCommit": "46bfd70cb9070e5e4077edda30985fefdf3517f7",
+      "citedBy": [
+        "方案与模块职责.md",
+        "资料来源与使用边界.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/04-文件迁移表.md",
+      "bytes": 118809,
+      "sha256": "5256cf846c17eb295d0eafd5106b2c9fd3c26651d89556856628e73cb0072824",
+      "lastChangedCommit": "46bfd70cb9070e5e4077edda30985fefdf3517f7",
+      "citedBy": [
+        "方案与模块职责.md",
+        "资料来源与使用边界.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/05-第一期实施步骤.md",
+      "bytes": 16221,
+      "sha256": "212a9e3f62fc72a2c039f19b2495e343a55d5d2bfa6c15eaf446a700aed50c56",
+      "lastChangedCommit": "46bfd70cb9070e5e4077edda30985fefdf3517f7",
+      "citedBy": [
+        "原始需求与整理后需求.md",
+        "资料来源与使用边界.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/06-优化清单.md",
+      "bytes": 12096,
+      "sha256": "06a36a614680ff655c2f5781f0cae5eb0743b3fa40801f83be803749a82d5b2c",
+      "lastChangedCommit": "686026490561fcf90dce9c6b232ab7ba1ab2bae5",
+      "citedBy": [
+        "原始需求与整理后需求.md",
+        "资料来源与使用边界.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/07-Gemini协议规则.md",
+      "bytes": 17665,
+      "sha256": "1282641acce34c62a720e743697936cca32034a6534617a098efc67897016f6b",
+      "lastChangedCommit": "3e9066dac3fbb873913c328069a0e7664304ff70",
+      "citedBy": [
+        "原始需求与整理后需求.md",
+        "方案与模块职责.md",
+        "策略规则与执行边界.md",
+        "资料来源与使用边界.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/08-平台维度.md",
+      "bytes": 23745,
+      "sha256": "8ced65dabe87409500deb8f7f97ca13672e4389192be06951b0752a791d31acf",
+      "lastChangedCommit": "b2f57c8033c704b3541b4f2a685fb2adda26c413",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "原始需求与整理后需求.md",
+        "方案与模块职责.md",
+        "策略规则与执行边界.md",
+        "资料来源与使用边界.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/09-第二期实施步骤.md",
+      "bytes": 6374,
+      "sha256": "117e59b08e72149c72657c4cc23012cfaad81787d12ea140231ee3c8e9e36b14",
+      "lastChangedCommit": "b2f57c8033c704b3541b4f2a685fb2adda26c413",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "原始需求与整理后需求.md",
+        "资料来源与使用边界.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/10-验收.md",
+      "bytes": 6794,
+      "sha256": "71d619cb6e39661273c5b61d067aa5808c8b9e295ce049842b850cf50a998a2e",
+      "lastChangedCommit": "46bfd70cb9070e5e4077edda30985fefdf3517f7",
+      "citedBy": [
+        "原始需求与整理后需求.md",
+        "策略规则与执行边界.md",
+        "资料来源与使用边界.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/PROGRESS.md",
+      "bytes": 9562,
+      "sha256": "55bf89cb40504f59b52a37580c6aceadf42638cebe73bf6fc0e0429fde41090b",
+      "lastChangedCommit": "8f344383dad250e51adca43b9ece625d84ff469e",
+      "citedBy": [
+        "README.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/R2-接口契约修正建议.md",
+      "bytes": 7015,
+      "sha256": "2f084773c6b23bde2f2adad0e7ca82d4ab8cce8a03acc6178ae59f38b41e0c1d",
+      "lastChangedCommit": "9474a323b54c563ab22300d006801dc41d1a072c",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "现象问题与处置记录.md",
+        "背景决策与实施全过程.md",
+        "资料来源与使用边界.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g1-implementation-checkpoints-20261204.md",
+      "bytes": 4345,
+      "sha256": "0045893684ce27c6e4740109fd9e32cec2d81ddad2eee7ee84186c1d74cd128d",
+      "lastChangedCommit": "b2f57c8033c704b3541b4f2a685fb2adda26c413",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g1-verification-20261204.md",
+      "bytes": 5491,
+      "sha256": "2b35dadf4d03bc3865046ccd5475efd7409d20992466e5cc9e606328eaabbe2f",
+      "lastChangedCommit": "b2f57c8033c704b3541b4f2a685fb2adda26c413",
+      "citedBy": [
+        "现象问题与处置记录.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g2-implementation-checkpoints-20261204.md",
+      "bytes": 4332,
+      "sha256": "23599e850a7f74f29eaceb2b83f02b8f138bdbfdb54954054d9561f7af086578",
+      "lastChangedCommit": "e48455e41f078d7d2c4f5e722a4aa29ab26bb66c",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g2-verification-20261204.md",
+      "bytes": 3672,
+      "sha256": "8d3ac18e2ab10946a78e321af0893c706e813f6452ba4f51d7b088ebbf1bd602",
+      "lastChangedCommit": "e48455e41f078d7d2c4f5e722a4aa29ab26bb66c",
+      "citedBy": [
+        "现象问题与处置记录.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g3-synthetic-fixtures-20261204.md",
+      "bytes": 1152,
+      "sha256": "16dd062d60b9a1bc4896ef63f084f88bde6921c50ba2d9687d2cb5bdf462436d",
+      "lastChangedCommit": "57c159102a134d0d8e273044b3c267894b534c31",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g4-implementation-checkpoints-20261204.md",
+      "bytes": 10495,
+      "sha256": "4567b9e9371e05a393417aa2e0738145a813a8513c64f061cc0d4cebbd63958c",
+      "lastChangedCommit": "b844680770762bbb99ab3e379a626f05994d559f",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g4-verification-20261204.md",
+      "bytes": 3419,
+      "sha256": "e60aff269e3c8e38076c8dd03738f05639dbc3ce3b3812455237fdac3ab08c63",
+      "lastChangedCommit": "b844680770762bbb99ab3e379a626f05994d559f",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "现象问题与处置记录.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g5-evidence-20261205/README.md",
+      "bytes": 742,
+      "sha256": "b4988fd630bb390f6067155cb8586c5c37f549a9d4f53066bc729b462ad29e1f",
+      "lastChangedCommit": "d3fa26028dc9bcf36b388085f7e18df0837ce813",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g5-implementation-checkpoints-20261204.md",
+      "bytes": 5556,
+      "sha256": "4333ee0ad599815ca3cb61624a21a1908759e0f297292240a97ae24b140accf8",
+      "lastChangedCommit": "d3fa26028dc9bcf36b388085f7e18df0837ce813",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g5-verification-20261205.md",
+      "bytes": 4405,
+      "sha256": "3b43e15c497cf5b98c58f83723c0f4372b592b6d053731e2af9f74d645bc4de8",
+      "lastChangedCommit": "d3fa26028dc9bcf36b388085f7e18df0837ce813",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "现象问题与处置记录.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g6-evidence-20261205/README.md",
+      "bytes": 544,
+      "sha256": "1edd59dccde6a4d7947beba4cc35e4c52148e2cc9ab2d4103b060c14dfa08367",
+      "lastChangedCommit": "03e7f716dd5bcb8043990dea42b7229a7bff4d8a",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g6-implementation-checkpoints-20261204.md",
+      "bytes": 746,
+      "sha256": "8cffd7a5bf428edb73fc285ee7efae6a86b7cf407905bb94e86c70923f6bdaef",
+      "lastChangedCommit": "03e7f716dd5bcb8043990dea42b7229a7bff4d8a",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g6-verification-20261205.md",
+      "bytes": 2258,
+      "sha256": "d0c5a83c1e5f3074c25953ebf7db132705cf9c08bc119777b6cf61bb5b82bbb9",
+      "lastChangedCommit": "03e7f716dd5bcb8043990dea42b7229a7bff4d8a",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "现象问题与处置记录.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g7-evidence-20261205/README.md",
+      "bytes": 1511,
+      "sha256": "55a0bd6d434a57696a214b214c022e54b24a1a802f226edd6bab4e4ac9a69197",
+      "lastChangedCommit": "3e9066dac3fbb873913c328069a0e7664304ff70",
+      "citedBy": [
+        "现象问题与处置记录.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g7-evidence-20261205/final/FINAL-REVIEW.md",
+      "bytes": 7741,
+      "sha256": "ed4fe0aecb151ecffad1c7928bb630b9859334e1e8e7e4b4c71297087e6828dc",
+      "lastChangedCommit": "3e9066dac3fbb873913c328069a0e7664304ff70",
+      "citedBy": [
+        "当前进度与继续步骤.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g7-evidence-20261205/final/FINAL-STATE.json",
+      "bytes": 767,
+      "sha256": "acdab22e2cf65a8f672637bb764590f8a027c3b324eadb346cbda1d34c307459",
+      "lastChangedCommit": "3e9066dac3fbb873913c328069a0e7664304ff70",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g7-evidence-20261205/final/sdk/cli.json",
+      "bytes": 6074,
+      "sha256": "252ef99f0949519177497a10a94cc93cd2675dd1de8d342c6694a509411af96a",
+      "lastChangedCommit": "3e9066dac3fbb873913c328069a0e7664304ff70",
+      "citedBy": [
+        "资料来源与使用边界.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g7-evidence-20261205/final/sdk/js.json",
+      "bytes": 8426,
+      "sha256": "2374d84300890a0814083553535d3f54c7f6bd984c0e0a7470cdb33747c93300",
+      "lastChangedCommit": "3e9066dac3fbb873913c328069a0e7664304ff70",
+      "citedBy": [
+        "资料来源与使用边界.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g7-evidence-20261205/final/sdk/matrix.json",
+      "bytes": 960,
+      "sha256": "c0e3891b7c168f67dd3d527c42834ebc20e32c450d075c08b5aa596eb3cce6ac",
+      "lastChangedCommit": "3e9066dac3fbb873913c328069a0e7664304ff70",
+      "citedBy": [
+        "资料来源与使用边界.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g7-evidence-20261205/final/sdk/python.json",
+      "bytes": 8951,
+      "sha256": "17d1a3ca88947d3b8d7890378fd2d9d8651c7f3f6855efe9d74fa2d80ae69164",
+      "lastChangedCommit": "3e9066dac3fbb873913c328069a0e7664304ff70",
+      "citedBy": [
+        "资料来源与使用边界.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g7-evidence-20261205/reviews/runtime-blocking-fix-plan.md",
+      "bytes": 2796,
+      "sha256": "e403e8d88c0385370ec6e4d63da84358ed3eef5965cff903c70d91ee55f3283a",
+      "lastChangedCommit": "3e9066dac3fbb873913c328069a0e7664304ff70",
+      "citedBy": [
+        "决策记录与取舍.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/g7-verification-20261205.md",
+      "bytes": 15017,
+      "sha256": "8ce3167b83dd37cc9b7efc4f2c37c9a733a3189e40f7ccbfa10af475bbcc25e7",
+      "lastChangedCommit": "d09f10c7f3c7fa5284cc3c0f872d23c2a82fe659",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "当前进度与继续步骤.md",
+        "现象问题与处置记录.md",
+        "背景决策与实施全过程.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/progress-through-r2-20261202.md",
+      "bytes": 16478,
+      "sha256": "e8248925e831619127b662c27025f4372ac613578b337b7c467914b1b917950b",
+      "lastChangedCommit": "9474a323b54c563ab22300d006801dc41d1a072c",
+      "citedBy": [
+        "README.md",
+        "决策记录与取舍.md",
+        "现象问题与处置记录.md",
+        "背景决策与实施全过程.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r2-verification-20261202.md",
+      "bytes": 2526,
+      "sha256": "0d7b9a390dae6e352e139471c77c741b6dd975602765e098ae7c90806c25b00f",
+      "lastChangedCommit": "9474a323b54c563ab22300d006801dc41d1a072c",
+      "citedBy": [
+        "现象问题与处置记录.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r3-timing-audit-20261202.md",
+      "bytes": 11197,
+      "sha256": "8ff45974d693d45952aca8772f91c1b25ff774b2e3057b9561bdfa9163258de3",
+      "lastChangedCommit": "686026490561fcf90dce9c6b232ab7ba1ab2bae5",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r3-verification-20261202.md",
+      "bytes": 2718,
+      "sha256": "7354a595b776ab1bbd95ccbc71cd3f16f11b613d9a45e602eb2e2923f4005320",
+      "lastChangedCommit": "686026490561fcf90dce9c6b232ab7ba1ab2bae5",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r4-evidence-20261202/cpu-result.json",
+      "bytes": 1017,
+      "sha256": "a631580edc16cffc606aece9991fb36ad9336eef7f303d9b4422a29f898c7b09",
+      "lastChangedCommit": "19a7770d5b0b556aab963100d70072f86e8a2736",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r4-evidence-20261202/resource-settle.json",
+      "bytes": 7913,
+      "sha256": "1af31caf5477dd836f0083981f7e8825ebd8a85d4634b3e7834fbcb36dcd09e7",
+      "lastChangedCommit": "19a7770d5b0b556aab963100d70072f86e8a2736",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r4-implementation-checkpoints-20261202.md",
+      "bytes": 12346,
+      "sha256": "2863e8796dd03da3edcc5ebc06534d97045ec0cf892cdf185dfd718e9a0520bf",
+      "lastChangedCommit": "19a7770d5b0b556aab963100d70072f86e8a2736",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r4-verification-20261202.md",
+      "bytes": 5089,
+      "sha256": "c511d69e423c49e632c0e3b616902db269a4916257f1ac3c9d5099729a56e48f",
+      "lastChangedCommit": "19a7770d5b0b556aab963100d70072f86e8a2736",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "现象问题与处置记录.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r5-implementation-checkpoints-20261202.md",
+      "bytes": 19046,
+      "sha256": "b4c146b91f4a098991ad99f55870bec494cbff804c7b3274c97a42fda8895dd0",
+      "lastChangedCommit": "c0f1d4373dc3777bf967dbced87fb6dea42be36c",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "现象问题与处置记录.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r5-verification-20261203.md",
+      "bytes": 3486,
+      "sha256": "80bd75a6d70915a9509a8e63d690425b41e3149acbab7e0160445af19d17055d",
+      "lastChangedCommit": "c0f1d4373dc3777bf967dbced87fb6dea42be36c",
+      "citedBy": [
+        "现象问题与处置记录.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r6-evidence-20261203/full-copy-result.json",
+      "bytes": 1285,
+      "sha256": "f961f39f56a56413092d6e0520c6a41485d9867590cde7cc260ca5db8b726551",
+      "lastChangedCommit": "3df1cdca321118d4cba7323f1c534e968d836fb9",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r6-implementation-checkpoints-20261203.md",
+      "bytes": 9002,
+      "sha256": "5fdbddda90ea43dbf3e3f8ba5c8027ec2f16daf03bfdadf22df388b75d44ce3e",
+      "lastChangedCommit": "3df1cdca321118d4cba7323f1c534e968d836fb9",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "现象问题与处置记录.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r6-verification-20261203.md",
+      "bytes": 6951,
+      "sha256": "f94f00e81878aee83dddc0fb3b449c9646e5a4a78c399132788d776ad4c3b405",
+      "lastChangedCommit": "3df1cdca321118d4cba7323f1c534e968d836fb9",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "现象问题与处置记录.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r7-implementation-checkpoints-20261203.md",
+      "bytes": 8984,
+      "sha256": "310f21ae6943b1ecbccd4bb942f15880c4acefcedb87e0526f8272b7b7bea9e3",
+      "lastChangedCommit": "bab232efb76882a3b77995aaf2e3f575fae51722",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r7-verification-20261203.md",
+      "bytes": 12429,
+      "sha256": "02fb7d909db9371e0e5ae09848393ee5dbfc977592032a0642e6013c8a5210bc",
+      "lastChangedCommit": "bab232efb76882a3b77995aaf2e3f575fae51722",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "现象问题与处置记录.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r8-implementation-checkpoints-20261203.md",
+      "bytes": 4577,
+      "sha256": "429e36222f87d4d6ef3eaf9f73fdd5dcbffb48a99040a5c2f1a1ab5c64a60dd5",
+      "lastChangedCommit": "7f7a712da553cc9596a5c0f85e2c4e79b0d8f397",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r8-verification-20261203.md",
+      "bytes": 4784,
+      "sha256": "a1d517aaaeb4116e21a639a578f5422b1600e7424671c4f4e5290dc1dc985f6b",
+      "lastChangedCommit": "7f7a712da553cc9596a5c0f85e2c4e79b0d8f397",
+      "citedBy": [
+        "决策记录与取舍.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r9-evidence-20261203/cli-final/README.md",
+      "bytes": 2116,
+      "sha256": "fd441d907faf4d6d2a0b1171b95cab0b976ffcacf68447c18c8e88b12f9be7ba",
+      "lastChangedCommit": "693be254bcaf02e96c3c4074b774bcbefa586162",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r9-evidence-20261203/load-final/README.md",
+      "bytes": 6937,
+      "sha256": "d6e268231fd08b80b2f19ba20408744f7441d6b139e835941b3d9abe6f9975c8",
+      "lastChangedCommit": "693be254bcaf02e96c3c4074b774bcbefa586162",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r9-implementation-checkpoints-20261203.md",
+      "bytes": 13165,
+      "sha256": "d647eb6c9f7bc1351b94380d6698faba05ab7b41e02aa34f3f1004428576d51a",
+      "lastChangedCommit": "46bfd70cb9070e5e4077edda30985fefdf3517f7",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r9-optimization-trace-20261203.md",
+      "bytes": 3626,
+      "sha256": "6bbfa46677328e43d8d801d9ca1b6f68ad503c8ef881be7d55a950366cba9cc7",
+      "lastChangedCommit": "46bfd70cb9070e5e4077edda30985fefdf3517f7",
+      "citedBy": [
+        "原始需求与整理后需求.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r9-release-readiness-20261203.md",
+      "bytes": 2461,
+      "sha256": "e2f8ba2ed40db8ea519eced08f1862009223e91f4d844e3ea9ca1f767227d21d",
+      "lastChangedCommit": "46bfd70cb9070e5e4077edda30985fefdf3517f7",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/history/r9-verification-20261203.md",
+      "bytes": 11738,
+      "sha256": "99e0b2eb29d44c3761cd7f609c611f7c8a5d653cd065102f283332d7cd7928fd",
+      "lastChangedCommit": "693be254bcaf02e96c3c4074b774bcbefa586162",
+      "citedBy": [
+        "现象问题与处置记录.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/validation/README.md",
+      "bytes": 10685,
+      "sha256": "26080423878c9063fa2b346cd1003c4270fa6b9056fbab9bf52611989734a422",
+      "lastChangedCommit": "3df1cdca321118d4cba7323f1c534e968d836fb9",
+      "citedBy": [
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "docs/platform-refactor/validation/gemini-fixtures/README.md",
+      "bytes": 667,
+      "sha256": "956e11fff5ea7f056104effff45fde1def29b3be931b3babbec2e69797269844",
+      "lastChangedCommit": "57c159102a134d0d8e273044b3c267894b534c31",
+      "citedBy": [
+        "资料来源与使用边界.md",
+        "阶段证据索引.md"
+      ]
+    },
+    {
+      "path": "tests/fixtures/gemini/README.md",
+      "bytes": 609,
+      "sha256": "918a6eb63e45c4242ba41b2b7dd9c0e2a2acd43c1db1ffd0b5bd96fc76a55536",
+      "lastChangedCommit": "57c159102a134d0d8e273044b3c267894b534c31",
+      "citedBy": [
+        "资料来源与使用边界.md",
+        "阶段证据索引.md"
+      ]
+    }
+  ]
+}
