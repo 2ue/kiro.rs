@@ -885,7 +885,7 @@ async fn rejected_remote_candidate_does_not_delay_a_recovered_alternate() {
         let recovered_id = blocked_id + 1;
         let mut connection = isolated_redis_connection().await;
         let _: () = redis::cmd("SET")
-            .arg(store.key(&format!("scheduler:cooldown:{blocked_id}")))
+            .arg(store.key(format!("scheduler:cooldown:{blocked_id}")))
             .arg("{\"until_ms\":\"unknown\"}")
             .arg("EX")
             .arg(10)
@@ -1010,7 +1010,7 @@ async fn differing_fence_expiries_preserve_hard_exclusions_and_select_after_natu
     let mut connection = isolated_redis_connection().await;
     for id in [1, 2] {
         let _: () = redis::cmd("SET")
-            .arg(store.key(&format!("scheduler:cooldown:{id}")))
+            .arg(store.key(format!("scheduler:cooldown:{id}")))
             .arg("{\"until_ms\":\"unknown\"}")
             .arg("EX")
             .arg(10)
@@ -1488,11 +1488,15 @@ async fn clock_v8_short_expired_global_and_model_replies_use_private_poll_floor_
                 .arg(r#"local t=redis.call('TIME');local now=tonumber(t[1])*1000+math.floor(tonumber(t[2])/1000);redis.call('SET',KEYS[1],cjson.encode({until_ms=now+30,reason='content_refusal'}),'PX',30);return {now,30}"#)
                 .arg(1).arg(store.key(&key)).query_async(&mut connection).await.unwrap();
             let prepared = manager.prepare_in_flight_slot(1, 1).unwrap();
-            let error = manager
+            let error = match manager
                 .confirm_prepared_in_flight_slot_with_cooldown_fence(prepared, Some(Some(model)))
                 .await
-                .err()
-                .expect("actual atomic fence rejects before its intentionally delayed reply");
+            {
+                Err(error) => error,
+                Ok(_) => {
+                    panic!("actual atomic fence rejects before its intentionally delayed reply")
+                }
+            };
             let not_before = error.downcast_ref::<CooldownFenceRejected>().unwrap().0;
             assert!(
                 not_before > Instant::now(),

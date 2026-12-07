@@ -5937,6 +5937,7 @@ impl MultiTokenManager {
         }
     }
 
+    #[cfg(test)]
     async fn confirm_prepared_in_flight_slot(
         &self,
         prepared: PreparedInFlightSlot,
@@ -7704,6 +7705,7 @@ impl MultiTokenManager {
         .await
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn acquire_context_for_dispatch_with_version(
         &self,

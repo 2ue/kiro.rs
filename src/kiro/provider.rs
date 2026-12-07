@@ -10874,8 +10874,7 @@ mod tests {
         )
         .await
         .expect("MCP cooldown must not outlive the original remaining dispatch budget")
-        .err()
-        .expect("cooldown exceeds remaining request budget");
+        .expect_err("cooldown exceeds remaining request budget");
         assert_eq!(
             KiroProvider::mcp_failure_kind_from_error(&error),
             Some(McpCallFailureKind::Scheduler)
