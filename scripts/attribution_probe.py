@@ -23,6 +23,7 @@ import re
 import socket
 import sys
 import threading
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -60,7 +61,12 @@ def normalized_url(url):
     if ":" in hostname:
         authority = f"[{hostname}]"
     else:
-        hostname = hostname.encode("idna").decode("ascii")
+        if not hostname.isascii():
+            ascii_hostname = hostname.encode("idna").decode("ascii")
+            restored = ascii_hostname.encode("ascii").decode("idna")
+            if unicodedata.normalize("NFC", restored).lower() != unicodedata.normalize("NFC", hostname).lower():
+                raise ProbeError("Unicode 主机名存在身份改变的 IDNA 映射，请使用明确的 ASCII A-label")
+            hostname = ascii_hostname
         if not re.fullmatch(r"[A-Za-z0-9._-]+", hostname):
             raise ProbeError("请求 URL 主机名无效")
         authority = hostname
