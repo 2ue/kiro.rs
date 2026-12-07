@@ -22123,6 +22123,81 @@ fn thinking_policy_defaults_http_matrix() {
     );
 }
 
+#[test]
+fn thinking_budget_compatibility_with_preserved_defaults_http() {
+    run_handler_fixture_on_large_stack_thread("thinking-budget-preserve-http", || async {
+        for stream in [false, true] {
+            for repair in [false, true] {
+                for (max_tokens, supplied, normalized_max, normalized_budget) in [
+                    (4096, json!(2048), 4096, 2048),
+                    (4096, json!(4096), 4096, 4095),
+                    (2048, json!(4096), 4097, 4096),
+                    (128, json!(20000), 1025, 1024),
+                    (4096, Value::Null, 4096, 3072),
+                    (4096, json!("2048"), 0, 0),
+                ] {
+                    let upstream = HandlerEventStreamFaultUpstream::start(
+                        HandlerEventStreamFault::BinaryEventStreamWithJsonContentType,
+                    )
+                    .await;
+                    let (app, recorder) = handler_eventstream_fault_router_with_config(
+                        &upstream.base_url,
+                        1,
+                        1,
+                        |config| {
+                            config.local_request_compat.repair_thinking_budget = repair;
+                            config.thinking_policy = serde_json::from_value(json!({
+                                "defaults":{"computation":"preserve","display":"preserve","budgetTokens":"preserve"},
+                                "overrides":{"mode":"follow_user","display":"force_show"}
+                            })).unwrap();
+                        },
+                    );
+                    let mut body = json!({
+                        "model":"claude-sonnet-4-20250514", "max_tokens":max_tokens,
+                        "stream":stream, "thinking":{"type":"enabled"},
+                        "messages":[{"role":"user","content":"fixture"}]
+                    });
+                    if !supplied.is_null() {
+                        body["thinking"]["budget_tokens"] = supplied.clone();
+                    }
+                    let response = app
+                        .oneshot(multimodal_handler_request(
+                            "/cc/v1/messages",
+                            body.to_string(),
+                        ))
+                        .await
+                        .unwrap();
+                    let valid_original = max_tokens == 4096 && supplied == json!(2048);
+                    let accepted = valid_original || (repair && normalized_max > 0);
+                    assert_eq!(
+                        response.status(),
+                        if accepted {
+                            StatusCode::OK
+                        } else {
+                            StatusCode::BAD_REQUEST
+                        },
+                        "stream={stream}, repair={repair}, max={max_tokens}, budget={supplied}"
+                    );
+                    let request_id = response_request_id(&response);
+                    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                        .await
+                        .unwrap();
+                    assert_eq!(upstream.hits(), usize::from(accepted));
+                    if accepted {
+                        assert!(String::from_utf8_lossy(&bytes).contains("recovered-ok"));
+                        let record = usage_record_for_request(&recorder, &request_id);
+                        assert_eq!(record.requested_max_tokens, Some(normalized_max));
+                        assert_eq!(
+                            record.error_metadata.as_ref().unwrap()["thinkingPolicy"]["budgetTokens"],
+                            normalized_budget
+                        );
+                    }
+                }
+            }
+        }
+    });
+}
+
 // Exercise the real authenticated entry, native refusal, response finalizer and
 // usage recorder together. All upstream traffic targets the local fixture.
 fn run_handling_fee_e2e_fixture<F, Fut>(name: &'static str, fixture: F)

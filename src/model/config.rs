@@ -407,7 +407,8 @@ pub struct LocalRequestCompatConfig {
     /// `thinking.type: "between_tools"` 改为 `adaptive`。已有行为。
     pub thinking_type_aliases: bool,
     /// thinking 预算与 max_tokens 不匹配时自动修复（预算过小抬到 1024、超出时扩大 max_tokens
-    /// 或收紧预算、adaptive/disabled 去掉 budget）。已有行为。
+    /// 或收紧预算、adaptive/disabled 去掉 budget）。合法预算保持原样；选择保留请求预算
+    /// 不会覆盖此兼容开关，自定义默认预算与强制思考策略仍优先。
     pub repair_thinking_budget: bool,
     /// `messages` 里的 system/developer 角色并入 system 提示词，其他未知角色丢弃。已有行为。
     pub normalize_message_roles: bool,
