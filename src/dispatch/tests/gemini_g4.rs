@@ -7,21 +7,21 @@ const DOWNSTREAM_KEY: &str = "g4-router-client-key";
 const REQUEST_BODY: &[u8] = br#" { "contents" : [{"role":"user","parts":[{"text":"hello"}]}], "generationConfig":{"temperature":0.5} } "#;
 
 #[derive(Clone)]
-struct Reply {
+pub(super) struct Reply {
     status: StatusCode,
     content_type: &'static str,
     chunks: Vec<(Duration, Bytes)>,
 }
 
 impl Reply {
-    fn json(value: serde_json::Value) -> Self {
+    pub(super) fn json(value: serde_json::Value) -> Self {
         Self {
             status: StatusCode::OK,
             content_type: "application/json",
             chunks: vec![(Duration::ZERO, Bytes::from(value.to_string()))],
         }
     }
-    fn sse(parts: Vec<(Duration, serde_json::Value)>) -> Self {
+    pub(super) fn sse(parts: Vec<(Duration, serde_json::Value)>) -> Self {
         Self {
             status: StatusCode::OK,
             content_type: "text/event-stream",
@@ -34,14 +34,14 @@ impl Reply {
 }
 
 #[derive(Clone, Debug)]
-struct Captured {
-    uri: axum::http::Uri,
-    headers: HeaderMap,
-    body: Bytes,
+pub(super) struct Captured {
+    pub(super) uri: axum::http::Uri,
+    pub(super) headers: HeaderMap,
+    pub(super) body: Bytes,
 }
 
-struct MockUpstream {
-    base_url: String,
+pub(super) struct MockUpstream {
+    pub(super) base_url: String,
     requests: Arc<SyncMutex<Vec<Captured>>>,
     dropped_bodies: Arc<std::sync::atomic::AtomicUsize>,
     task: tokio::task::JoinHandle<()>,
@@ -62,7 +62,7 @@ impl Drop for MockUpstream {
 }
 
 impl MockUpstream {
-    async fn start(reply: Reply) -> Self {
+    pub(super) async fn start(reply: Reply) -> Self {
         #[derive(Clone)]
         struct MockState {
             reply: Reply,
@@ -123,7 +123,7 @@ impl MockUpstream {
             task,
         }
     }
-    fn requests(&self) -> Vec<Captured> {
+    pub(super) fn requests(&self) -> Vec<Captured> {
         self.requests.lock().clone()
     }
 }
@@ -194,7 +194,7 @@ fn router(
     })
 }
 
-async fn send(
+pub(super) async fn send(
     app: Router,
     path: &str,
     content_type: &str,
@@ -222,7 +222,7 @@ async fn send(
     (status, headers, body)
 }
 
-fn sse_values(body: &Bytes) -> Vec<serde_json::Value> {
+pub(super) fn sse_values(body: &Bytes) -> Vec<serde_json::Value> {
     std::str::from_utf8(body)
         .unwrap()
         .split("\n\n")
