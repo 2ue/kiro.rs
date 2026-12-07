@@ -54,7 +54,7 @@ function ThinkingInputCompatibility({ value, onChange }: { value: RuntimeConfig;
         {toggle('修正 effort 大小写和空白', '例如 " High " 改为 high，合法档位保持不变。', 'normalizeEffortCase')}
         {toggle('未知 effort 按未指定处理', '空串和不认识的字符串沿用默认值；不会猜测成某个强度。', 'dropUnknownEffort')}
         {toggle('兼容思考类型别名', '沿用原有类型别名处理。跟随请求且有效默认值为保留请求时不改写类型；强制开启或关闭仍优先。', 'thinkingTypeAliases')}
-        {toggle('修复思考预算', '沿用原有预算修复。预算选择保留请求时不修正；自定义默认预算和强制策略按下方配置处理。', 'repairThinkingBudget')}
+        {toggle('修复思考预算', '合法预算保持原样；即使选择保留请求预算，也按此开关修复缺失、过小或与 max_tokens 冲突的预算。关闭后交给原校验，自定义默认预算和强制策略仍优先。', 'repairThinkingBudget')}
       </div>
       <p className="text-xs leading-5 text-muted-foreground">已有 effort 细项组合会显示为自定义，打开或保存此页面不会自动重置。effort 容错只修复非法字符串，数字、null、对象和重复字段继续按原校验及强制策略处理；不会开启已关闭的思考，也不影响合法预算或结构化输出格式。</p>
     </details>

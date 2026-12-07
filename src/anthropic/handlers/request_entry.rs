@@ -576,12 +576,9 @@ async fn handle_messages_endpoint_inner(
         // explicit effort compatibility switches. Those switches only repair invalid
         // spellings/values; canonical effort and omitted effort are never rewritten.
     }
-    if runtime_config
-        .thinking_policy
-        .preserves_budget(&endpoint, &policy_model)
-    {
-        compat.repair_thinking_budget = false;
-    }
+    // Preserving a valid client budget does not opt out of the independent
+    // compatibility switch. The budget normalizer leaves valid controls intact;
+    // custom defaults and forced computation still take priority below.
     match normalize_raw_client_reasoning_aliases_with_switches(&raw_body, &raw_probe, &compat) {
         Ok(Some(rewrite)) => {
             let (effort_action, original_effort) = match &rewrite.effort {

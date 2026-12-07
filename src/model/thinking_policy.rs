@@ -187,12 +187,6 @@ impl ThinkingPolicyConfig {
             && overrides.mode == ThinkingMode::FollowUser
     }
 
-    pub fn preserves_budget(&self, route: &str, model: &str) -> bool {
-        let (defaults, overrides) = self.effective(route, model);
-        defaults.budget_tokens == ThinkingBudgetDefault::Mode(ThinkingBudgetMode::Preserve)
-            && overrides.mode == ThinkingMode::FollowUser
-    }
-
     pub fn hides(&self, route: &str, model: &str, global: bool) -> bool {
         global || self.effective(route, model).1.display == ThinkingVisibility::ForceHide
     }
