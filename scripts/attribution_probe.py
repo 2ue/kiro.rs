@@ -47,7 +47,13 @@ class ProbeError(RuntimeError):
     pass
 
 
+def check_url_text(url):
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in url) or url.startswith(" "):
+        raise ProbeError("请求 URL 包含控制字符或前导空白")
+
+
 def normalized_url(url):
+    check_url_text(url)
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ProbeError("请求 URL 必须包含 HTTP(S) 来源")
@@ -60,6 +66,8 @@ def normalized_url(url):
         raise ProbeError("请求 URL 端口必须在 1..65535")
     hostname = parsed.hostname
     if parsed.netloc.startswith("["):
+        if not re.fullmatch(r"\[[^\[\]]+\](?::[0-9]+)?", parsed.netloc):
+            raise ProbeError("请求 URL 的 IP 字面量来源格式无效")
         # Preserve the literal category; IPvFuture must not become a DNS name.
         authority = f"[{ipaddress.IPv6Address(hostname)}]"
     else:
@@ -93,7 +101,11 @@ def url_origin(url):
 
 
 class ProbeRedirectHandler(urllib.request.HTTPRedirectHandler):
-    http_error_308 = urllib.request.HTTPRedirectHandler.http_error_302
+    def http_error_302(self, req, fp, code, msg, headers):
+        check_url_text(headers.get("location", headers.get("uri", "")))
+        return super().http_error_302(req, fp, code, msg, headers)
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
 
     def redirect_request(self, req, fp, code, msg, hdrs, newurl):
         newurl = normalized_url(newurl)
@@ -106,6 +118,7 @@ class ProbeRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 def api_root(url: str) -> str:
+    normalized_url(url)
     root = url.rstrip("/")
     for suffix in ("/messages", "/chat/completions", "/responses"):
         if root.endswith(suffix):
