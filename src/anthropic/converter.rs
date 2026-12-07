@@ -680,6 +680,23 @@ fn convert_request_with_model_id(
         }
     }
 
+    // inline 折叠：system 原样并进当前用户文本，历史里不留一条模型从未产出过的 assistant 回合。
+    if matches!(
+        options.conversion.system_fold,
+        crate::model::config::SystemFoldMode::Inline
+    ) && let Some(system) = &req.system
+    {
+        let system_text = system
+            .iter()
+            .map(|message| message.text.trim())
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !system_text.is_empty() {
+            content = format!("{system_text}\n\n{content}");
+        }
+    }
+
     let mut user_input = UserInputMessage::new(content, &model_id)
         .with_context(context)
         .with_origin("AI_EDITOR");
@@ -1824,6 +1841,61 @@ mod tests {
         let result = map_tool_name("shortName", &mut map, ConverterOptions::default());
         assert_eq!(result, "shortName");
         assert!(map.is_empty(), "Kiro-safe 短名称不应产生映射");
+    }
+
+    #[test]
+    fn inline_system_fold_keeps_system_out_of_a_fake_assistant_turn() {
+        let req: MessagesRequest = serde_json::from_value(serde_json::json!({
+            "model": "claude-sonnet-4-5",
+            "max_tokens": 256,
+            "system": [{"type": "text", "text": "You are a careful assistant."}],
+            "messages": [
+                {"role": "user", "content": "hello"},
+                {"role": "assistant", "content": "hi"},
+                {"role": "user", "content": "next"}
+            ]
+        }))
+        .expect("request");
+
+        let mut options = ConverterOptions::default();
+        options.conversion.system_fold = crate::model::config::SystemFoldMode::Inline;
+        let result = convert_request_with_options(&req, options).expect("convert");
+        let serialized = serde_json::to_string(&result.conversation_state).expect("json");
+
+        assert!(
+            !serialized.contains("I will follow these instructions."),
+            "inline fold must not invent an assistant turn"
+        );
+        assert!(serialized.contains("You are a careful assistant."));
+        assert!(
+            result
+                .conversation_state
+                .current_message
+                .user_input_message
+                .content
+                .starts_with("You are a careful assistant."),
+            "system text leads the current user turn"
+        );
+    }
+
+    #[test]
+    fn pair_system_fold_keeps_the_assistant_acknowledgement() {
+        let req: MessagesRequest = serde_json::from_value(serde_json::json!({
+            "model": "claude-sonnet-4-5",
+            "max_tokens": 256,
+            "system": [{"type": "text", "text": "You are a careful assistant."}],
+            "messages": [
+                {"role": "user", "content": "hello"},
+                {"role": "assistant", "content": "hi"},
+                {"role": "user", "content": "next"}
+            ]
+        }))
+        .expect("request");
+
+        let result =
+            convert_request_with_options(&req, ConverterOptions::default()).expect("convert");
+        let serialized = serde_json::to_string(&result.conversation_state).expect("json");
+        assert!(serialized.contains("I will follow these instructions."));
     }
 
     /// Options with the pre-verbatim behavior: every tool name goes through camelCase + Hash.

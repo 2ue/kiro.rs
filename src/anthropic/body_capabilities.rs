@@ -125,6 +125,7 @@ pub(crate) struct KiroConverterPlan {
     pub(crate) tool_pairing_repair: BodyStageState,
     pub(crate) history_placeholder_tools: BodyStageState,
     pub(crate) history_image_dedup: BodyStageState,
+    pub(crate) system_fold: crate::model::config::SystemFoldMode,
 }
 
 impl KiroConverterPlan {
@@ -142,6 +143,7 @@ impl KiroConverterPlan {
             tool_pairing_repair: BodyStageState::from(config.tool_pairing_repair),
             history_placeholder_tools: BodyStageState::from(config.history_placeholder_tools),
             history_image_dedup: BodyStageState::from(config.history_image_dedup),
+            system_fold: config.system_fold,
         }
     }
 }

@@ -196,6 +196,20 @@ impl ImageProcessingConfig {
 
 pub const DEFAULT_TOOL_SCHEMA_KEY_VALIDATION_REGEX: &str = "^[a-zA-Z0-9_.-]{1,64}$";
 
+/// Anthropic `system` 折叠进 Kiro 会话的方式。
+///
+/// Kiro 的上游协议没有 `system` 字段（见 `ConversationState`），只能把 Anthropic 的 system
+/// 折进 user 内容。`pair` 保持 Claude Code 兼容行为：system 作为一条 user 消息，再补一条
+/// assistant 确认，历史里因此存在模型从未说过的一句话。`inline` 直接并进第一条用户消息，
+/// 不造任何假回合，输入结构更接近原厂请求，代价是不再有"助手已确认指令"这一层。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SystemFoldMode {
+    #[default]
+    Pair,
+    Inline,
+}
+
 fn default_tool_schema_key_validation_regex() -> String {
     DEFAULT_TOOL_SCHEMA_KEY_VALIDATION_REGEX.to_string()
 }
@@ -269,6 +283,10 @@ pub struct BodyConversionConfig {
     #[serde(default = "default_true")]
     pub synthetic_thinking_signatures: bool,
 
+    /// Anthropic `system` 折叠进 Kiro 会话的方式，见 [`SystemFoldMode`]。
+    #[serde(default)]
+    pub system_fold: SystemFoldMode,
+
     /// 修复或文本化不严格配对的 tool_use/tool_result，减少 Kiro 400。
     #[serde(default = "default_true")]
     pub tool_pairing_repair: bool,
@@ -322,6 +340,7 @@ impl Default for BodyConversionConfig {
             thinking_prompt_controls: None,
             native_reasoning_fields: true,
             synthetic_thinking_signatures: true,
+            system_fold: SystemFoldMode::Pair,
             tool_pairing_repair: true,
             history_placeholder_tools: true,
             history_image_dedup: false,
@@ -5881,6 +5900,13 @@ pub struct Config {
     #[serde(default)]
     pub claude_models_only: bool,
 
+    /// 归因纯净档：一次关掉所有会改写 system、历史结构或 usage 的代理行为。
+    ///
+    /// 用于 CCTest 之类的模型归因自证。只影响"代理自己加的东西"，不动协议必需的转换：
+    /// system 折叠、`msg_` 信封、签名合成仍然生效。默认关闭，日常使用不受影响。
+    #[serde(default)]
+    pub attribution_clean: bool,
+
     /// 按订阅等级统一设置的允许模型（key 为 `free`、`pro`、`power` 等订阅等级）。账号自己
     /// 设置了支持模型时以账号为准；没设置时按所属等级的列表限制；等级没有列表时不限制。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -7587,6 +7613,7 @@ impl Default for Config {
             prompt_injection: PromptInjectionConfig::default(),
             route_features: RouteFeaturesConfig::default(),
             claude_models_only: false,
+            attribution_clean: false,
             subscription_model_lists: BTreeMap::new(),
             prompt_steering: None,
             missing_max_tokens: MissingMaxTokensConfig::default(),
@@ -8069,6 +8096,7 @@ impl Config {
         let mut config: Config = serde_json::from_str(&content)?;
         config.runtime_config_migration_version = CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION;
         config.migrate_legacy_prompt_fields();
+        config.apply_attribution_clean();
         config.apply_env_overrides();
         config
             .validate_redis_fault_domains()
@@ -8084,6 +8112,41 @@ impl Config {
             .map_err(anyhow::Error::msg)?;
         config.config_path = Some(path.to_path_buf());
         Ok(config)
+    }
+
+    /// 应用归因纯净档（见 [`Config::attribution_clean`]）。
+    ///
+    /// 只关代理自己加的东西：注入项、路由触发、模型降级、payload 裁剪与转换改写。
+    /// 协议必需的 system 折叠、信封与签名合成保持不动，否则请求根本发不出去。
+    fn apply_attribution_clean(&mut self) {
+        if !self.attribution_clean {
+            return;
+        }
+        self.payload_guard_enabled = false;
+        self.model_mapping.allow_version_fallback = false;
+        self.model_mapping.allow_cross_family_fallback = false;
+        self.model_mapping.rules.clear();
+        self.prompt_injection.apply_to_count_tokens = false;
+        for setting in self.prompt_injection.defaults.values_mut() {
+            setting.enabled = false;
+            if setting.external_pool.is_some() {
+                setting.external_pool = Some(false);
+            }
+        }
+        self.prompt_injection.path_overrides.clear();
+        self.route_features.defaults.thinking_model_name = false;
+        self.route_features.defaults.thinking_trigger = ThinkingTriggerMode::Off;
+        self.route_features.defaults.channel_leak_guard = false;
+        self.route_features.defaults.channel_leak_guard_stream = false;
+        self.route_features.defaults.model_driven_web_search = false;
+        self.route_features.path_overrides.clear();
+        self.payload_shaping.enabled = false;
+        self.body_conversion.tool_schema_normalization = false;
+        self.body_conversion.tool_name_mapping = false;
+        self.body_conversion.tool_choice_steering = false;
+        self.body_conversion.tool_pairing_repair = false;
+        self.body_conversion.history_placeholder_tools = false;
+        self.body_conversion.system_fold = SystemFoldMode::Inline;
     }
 
     /// Reapply process-owned storage endpoints after loading the persisted runtime config.
@@ -8157,6 +8220,51 @@ fn parse_env_bool(value: &str) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attribution_clean_turns_off_proxy_injections_and_model_downgrade() {
+        let mut config = Config::default();
+        config.attribution_clean = true;
+        config.model_mapping.allow_version_fallback = true;
+        config.route_features.defaults.thinking_trigger = ThinkingTriggerMode::RealRequest;
+        config
+            .prompt_injection
+            .path_overrides
+            .entry("/cc".to_string())
+            .or_default()
+            .entry(InjectionId::TaskQuality)
+            .or_default()
+            .enabled = Some(true);
+        config.payload_guard_enabled = true;
+
+        config.apply_attribution_clean();
+
+        assert!(!config.model_mapping.allow_version_fallback);
+        assert!(!config.model_mapping.allow_cross_family_fallback);
+        assert_eq!(
+            config.route_features.defaults.thinking_trigger,
+            ThinkingTriggerMode::Off
+        );
+        assert!(config.prompt_injection.path_overrides.is_empty());
+        assert!(
+            config
+                .prompt_injection
+                .defaults
+                .values()
+                .all(|setting| !setting.enabled),
+            "every injection item must be disabled"
+        );
+        assert!(!config.payload_guard_enabled);
+    }
+
+    #[test]
+    fn attribution_clean_leaves_config_untouched_when_disabled() {
+        let mut config = Config::default();
+        let before = serde_json::to_value(&config).expect("serialize config");
+        config.apply_attribution_clean();
+        let after = serde_json::to_value(&config).expect("serialize config");
+        assert_eq!(before, after);
+    }
 
     #[test]
     fn request_version_snapshot_is_not_serialized_into_runtime_config() {
