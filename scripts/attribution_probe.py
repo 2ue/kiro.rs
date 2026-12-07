@@ -5,9 +5,12 @@
 结构层（渠道判定）：发一次流式请求，打印 SSE 事件序列、message.id 形状、model 回显、usage
 字段；带 --thinking 时再抓 thinking 块的 signature 并判断是否为 kiro-rs 合成标记。
 
+只依赖标准库，任何装了 Python 3 的机器都能跑。
+
 用法:
     python scripts/attribution_probe.py --url https://host --key sk-xxx --model claude-opus-5-5
     python scripts/attribution_probe.py --url https://host --key sk-xxx --model claude-opus-5-5 --thinking
+    python scripts/attribution_probe.py --url https://host --key sk-xxx --all
 """
 
 import argparse
@@ -16,8 +19,8 @@ import hashlib
 import json
 import re
 import sys
-
-import requests
+import urllib.error
+import urllib.request
 
 if sys.platform == "win32":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -28,7 +31,7 @@ INTEGER_PROMPTS = [
     "Pick five distinct integers between 1 and 50 by instinct. Reply with only the five numbers separated by commas, nothing else.",
 ]
 
-# kiro-rs 的签名有两个分支：v1 明文标记与 v2 哈希标记（见 src/anthropic/signature.rs）。
+# kiro-rs 的签名分支（见 src/anthropic/signature.rs）。
 LEGACY_MARKER = b"kiro-rs-compat-thinking-signature-v1\0"
 KIROGO_PREFIX = b"kirogo-thinking-signature-block-"
 
@@ -53,43 +56,106 @@ def headers(key: str) -> dict:
     }
 
 
+def request(method: str, url: str, hdrs: dict, body: dict = None, timeout: int = 180):
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
+    try:
+        return urllib.request.urlopen(req, timeout=timeout)
+    except urllib.error.HTTPError as exc:
+        return exc
+
+
+def read_json(resp):
+    raw = resp.read().decode("utf-8", "replace")
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError:
+        return None
+
+
+def list_models(root: str, key: str) -> list:
+    resp = request("GET", f"{root}/models", headers(key), timeout=60)
+    payload = read_json(resp)
+    if payload is None:
+        raise SystemExit(f"模型清单读取失败: HTTP {getattr(resp, 'code', '?')}")
+    entries = payload.get("data") if isinstance(payload, dict) else payload
+    names = []
+    for entry in entries or []:
+        name = entry.get("id") if isinstance(entry, dict) else entry
+        if isinstance(name, str) and name:
+            names.append(name)
+    return sorted(names)
+
+
+def ask_text(root: str, key: str, model: str, prompt: str, timeout: int = 180):
+    """Returns (status, text)."""
+    body = {
+        "model": model,
+        "max_tokens": 64,
+        "temperature": 1.0,
+        "messages": [{"role": "user", "content": prompt}],
+    }
+    resp = request("POST", f"{root}/messages", headers(key), body, timeout)
+    status = getattr(resp, "status", getattr(resp, "code", 0))
+    if status != 200:
+        return status, resp.read().decode("utf-8", "replace")[:200]
+    data = read_json(resp)
+    if data is None:
+        return status, "<unparsable body>"
+    text = "".join(
+        block.get("text", "")
+        for block in data.get("content", [])
+        if block.get("type") == "text"
+    ).strip()
+    return status, text
+
+
 def integer_probes(root: str, key: str, model: str) -> None:
     print("=" * 70)
     print("指纹层：三道整数题（与 cctest 指纹采样同构）")
     print("=" * 70)
     seen = []
     for index, prompt in enumerate(INTEGER_PROMPTS, 1):
-        body = {
-            "model": model,
-            "max_tokens": 64,
-            "temperature": 1.0,
-            "messages": [{"role": "user", "content": prompt}],
-        }
-        try:
-            resp = requests.post(
-                f"{root}/messages", headers=headers(key), json=body, timeout=180
-            )
-        except requests.RequestException as exc:
-            print(f"[{index}] 请求失败: {exc}")
+        status, text = ask_text(root, key, model, prompt)
+        if status != 200:
+            print(f"[{index}] HTTP {status}: {text}")
             continue
-        if resp.status_code != 200:
-            print(f"[{index}] HTTP {resp.status_code}: {resp.text[:300]}")
-            continue
-        data = resp.json()
-        text = "".join(
-            block.get("text", "")
-            for block in data.get("content", [])
-            if block.get("type") == "text"
-        ).strip()
         numbers = [int(n) for n in re.findall(r"\d+", text)]
         seen.append(numbers)
-        print(f"[{index}] model={data.get('model')!r} numbers={numbers}")
+        print(f"[{index}] numbers={numbers}")
         print(f"     raw={text!r}")
     if seen and all(seen):
         flat = [n for group in seen for n in group]
         print(f"     汇总: {flat}  均值={sum(flat) / len(flat):.1f}  "
               f"最大值={max(flat)} 重复值={len(flat) - len(set(flat))}")
-    print("     把这三组回答和官方同模型的回答并排看；分布明显不同就是上游被换过。")
+        print("     把这三组回答和官方同模型的回答并排看；分布明显不同就是上游被换过。")
+
+
+def sweep(root: str, key: str) -> None:
+    """跑遍模型清单，每个模型采一组指纹，输出可直接贴给 cctest 的表。"""
+    models = [name for name in list_models(root, key) if "claude" in name.lower()]
+    if not models:
+        print("模型清单为空。")
+        return
+    print(f"共 {len(models)} 个 Claude 模型，各采一组三道题。")
+    print()
+    print("| 模型 | 数字 | 均值 | 分布像官方同模型？ |")
+    print("|---|---|---|---|")
+    for model in models:
+        replies = []
+        flat = []
+        for prompt in INTEGER_PROMPTS:
+            status, text = ask_text(root, key, model, prompt)
+            if status != 200:
+                continue
+            found = [int(n) for n in re.findall(r"\d+", text)]
+            replies.append(found)
+            flat.extend(found)
+        mean = f"{sum(flat) / len(flat):.1f}" if flat else "-"
+        shown = "; ".join(str(group) for group in replies) if replies else "<全部失败>"
+        print(f"| {model} | {shown} | {mean} | |")
+    print()
+    print("最后一列留给官方同模型的回答：拿同一组题问官方 API，分布明显不同才说明被换过。")
 
 
 def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
@@ -105,19 +171,19 @@ def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
     }
     if thinking:
         body["thinking"] = {"type": "enabled", "budget_tokens": 1024}
-    resp = requests.post(
-        f"{root}/messages", headers=headers(key), json=body, stream=True, timeout=180
-    )
-    if resp.status_code != 200:
-        print(f"HTTP {resp.status_code}: {resp.text[:400]}")
+    resp = request("POST", f"{root}/messages", headers(key), body)
+    status = getattr(resp, "status", getattr(resp, "code", 0))
+    if status != 200:
+        print(f"HTTP {status}: {resp.read().decode('utf-8', 'replace')[:400]}")
         return
 
     events = []
     signatures = []
     first_message = None
     usage = None
-    for line in resp.iter_lines(decode_unicode=True):
-        if not line or not line.startswith("data:"):
+    for raw in resp:
+        line = raw.decode("utf-8", "replace").rstrip("\r\n")
+        if not line.startswith("data:"):
             continue
         payload = line[5:].strip()
         if payload == "[DONE]":
@@ -137,8 +203,6 @@ def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
             delta = event.get("delta", {})
             if delta.get("type") == "thinking_delta":
                 signatures.append(delta.get("signature"))
-        if etype == "content_block_stop":
-            pass
         if etype == "message_delta" and usage is None:
             usage = event.get("usage")
 
@@ -161,8 +225,7 @@ def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
             print("  没有收到 thinking_delta.signature。")
         for sig in signatures:
             print(f"  signature={sig!r}")
-            verdict = classify_signature(sig)
-            print(f"  判定: {verdict}")
+            print(f"  判定: {classify_signature(sig)}")
 
 
 def classify_signature(sig) -> str:
@@ -193,9 +256,17 @@ def main() -> None:
     parser.add_argument("--key", required=True, help="API key")
     parser.add_argument("--model", default="claude-opus-5-5", help="被测模型名")
     parser.add_argument("--thinking", action="store_true", help="额外测 thinking 签名结构")
+    parser.add_argument(
+        "--all", action="store_true", help="遍历 /v1/models 里的全部 Claude 模型采指纹"
+    )
     args = parser.parse_args()
 
     root = api_root(args.url)
+    if args.all:
+        print(f"目标: {root}  批量模式")
+        sweep(root, args.key)
+        return
+
     print(f"目标: {root}  模型: {args.model}")
     integer_probes(root, args.key, args.model)
     structure_probe(root, args.key, args.model, args.thinking)
