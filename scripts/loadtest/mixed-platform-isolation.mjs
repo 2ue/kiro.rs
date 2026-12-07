@@ -7,6 +7,26 @@ import { resolveLoadTarget } from './validation-target.mjs';
 import { createB2JsonClient, accountRestoreEvidence } from './lib/b2-management.mjs';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** 一条路由只绑定一个平台：Claude 流量走已有的 /cc，Gemini 流量走本次运行临时建的 Gemini 路由。 */
+export function b2RoutePrefixes(runId) {
+  return { claude: '/cc', gemini: `/dfcache/b2-gemini-${runId}` };
+}
+export function b2RequestPath(platform, prefixes, model) {
+  if (!PLATFORMS.includes(platform)) throw new Error('B2 request requires a known platform');
+  return platform === 'gemini' ? `${prefixes.gemini}/v1beta/models/${model}:generateContent` : `${prefixes.claude}/v1/messages`;
+}
+/** 测试期间的路由表：/cc 改成无缓存的 Claude 路由，另加一条无缓存的 Gemini 路由；其余路由原样保留。 */
+export function b2Routes(originalRoutes, prefixes, runId) {
+  const cc = originalRoutes.find((r) => r.prefix === prefixes.claude);
+  if (!cc) throw new Error('matrix requires existing /cc route');
+  const policy = { enabled: true, cachePolicy: { cacheType: 'no_cache' }, features: {}, promptInjection: {},
+    accountRule: { mode: 'allow_all', rules: [] }, modelRule: { mode: 'allow_all', rules: [] } };
+  const { platform: _platform, platforms: _legacyPlatforms, ...claudeRoute } = cc;
+  return [
+    ...originalRoutes.map((r) => r.id === cc.id ? { ...claudeRoute, ...policy } : r),
+    { id: 0, prefix: prefixes.gemini, name: `B2 ${runId} gemini`, ...policy, platform: 'gemini' },
+  ];
+}
 export function b2RequestHeaders(platform, apiKey, body) {
   if (!PLATFORMS.includes(platform)) throw new Error('B2 request requires a known platform');
   return { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body),
@@ -59,6 +79,7 @@ export async function runMixedPlatformIsolation(args) {
   const base = localUrl(args.baseUrl), mock = localUrl(args.poolMock);
   if (!args.adminKey) throw new Error('B2 requires --admin-key');
   const runId = randomUUID().replaceAll('-', '').slice(0, 16);
+  const prefixes = b2RoutePrefixes(runId);
   const stable = (value) => JSON.stringify(value, (_, node) => node && typeof node === 'object' && !Array.isArray(node)
     ? Object.fromEntries(Object.entries(node).sort(([a], [b]) => a.localeCompare(b))) : node);
   const agent = new http.Agent({ keepAlive: true, maxSockets: 16 });
@@ -100,7 +121,7 @@ export async function runMixedPlatformIsolation(args) {
   function send(platform, phase, index) {
     const marker = `B2_${runId}_${platform}_${phase}_${index}`;
     const model = platform === 'gemini' ? 'b2-gemini-synthetic' : 'sonnet';
-    const path = platform === 'gemini' ? `/cc/v1beta/models/${model}:generateContent` : '/cc/v1/messages';
+    const path = b2RequestPath(platform, prefixes, model);
     const data = JSON.stringify(platform === 'gemini'
       ? { contents: [{ role: 'user', parts: [{ text: marker }] }], generationConfig: { maxOutputTokens: 32 } }
       : { model, max_tokens: 32, stream: false, messages: [{ role: 'user', content: marker }] });
@@ -213,13 +234,8 @@ export async function runMixedPlatformIsolation(args) {
         modelMappingMode: 'passthrough', supportedModels: [], routeMode: 'allow_all', routeRules: [] });
       accounts[platform] = response; temporaryIds.push(response.id);
     }
-    const cc = originalRoutes.find((r) => r.prefix === '/cc');
-    if (!cc) throw new Error('matrix requires existing /cc route');
     managementStep = 'configure_routes';
-    await admin('routes', 'PUT', originalRoutes.map((r) => r.id === cc.id ? { ...r, enabled: true,
-      cachePolicy: { cacheType: 'no_cache' }, features: {}, promptInjection: {},
-      accountRule: { mode: 'allow_all', rules: [] }, modelRule: { mode: 'allow_all', rules: [] },
-      platforms: { claude: { enabled: true }, gemini: { enabled: true } } } : r));
+    await admin('routes', 'PUT', b2Routes(originalRoutes, prefixes, runId));
     managementStep = 'configure_runtime';
     const configured = await admin('config/runtime', 'PUT', { accounts: { ...originalRuntime.accounts, enabled: true, capacityMode: 'wait',
       globalMaxConcurrentRequests: 1, maxQueuedRequests: 2, dispatchMaxWaitSecs: 60,
@@ -231,7 +247,7 @@ export async function runMixedPlatformIsolation(args) {
       const capacity = configured.accounts.platforms?.[platform];
       if (capacity?.globalMaxConcurrentRequests !== 1 || capacity?.maxQueuedRequests !== 2) throw new Error(`${platform}: runtime capacity override not applied`);
     }
-    evidence.config = { perAccountConcurrency: 1, platformGlobalMax: 1, platformQueueMax: 2, mockResponseDelayMs: 150, testedEndpoints: ['/cc/v1/messages', '/cc/v1beta/models/b2-gemini-synthetic:generateContent'] };
+    evidence.config = { perAccountConcurrency: 1, platformGlobalMax: 1, platformQueueMax: 2, mockResponseDelayMs: 150, testedEndpoints: PLATFORMS.map((p) => b2RequestPath(p, prefixes, p === 'gemini' ? 'b2-gemini-synthetic' : 'sonnet')) };
     managementStep = 'configure_mock';
     await control({ holdPlatforms: [], release: true, reset: true, headerDelayMs: 150 });
     setupComplete = true;
