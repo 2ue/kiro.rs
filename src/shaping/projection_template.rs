@@ -325,7 +325,7 @@ pub(crate) struct ProjectionStrategyContext<'a> {
 }
 
 impl ProjectionStrategyContext<'_> {
-    fn cache_profile_input(&self) -> super::tracker::CacheProfileInput {
+    fn cache_profile_input(&self) -> super::tracker::CacheProfileInput<'_> {
         super::tracker::CacheProfileInput {
             total_input_tokens: self.raw_input_tokens,
             min_cacheable_tokens: self.min_cacheable_tokens,
@@ -334,10 +334,7 @@ impl ProjectionStrategyContext<'_> {
             implicit_cache_profile: self.implicit_cache_profile,
         }
     }
-    fn capped(
-        &self,
-        policy: Option<ReportedCacheUsagePolicy>,
-    ) -> Option<ReportedCacheUsagePolicy> {
+    fn capped(&self, policy: Option<ReportedCacheUsagePolicy>) -> Option<ReportedCacheUsagePolicy> {
         policy.map(|policy| policy.with_usage_capabilities(self.capabilities))
     }
 }

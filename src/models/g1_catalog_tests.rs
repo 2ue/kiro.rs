@@ -43,8 +43,16 @@ fn gemini_has_no_claude_seed_or_family_resolution() {
     // 也不会成为调度解析目标。
     let seed = ModelCapabilitiesCatalog::seed_status_for_platform(Platform::Gemini);
     assert!(seed.available);
-    assert!(seed.models.iter().all(|item| item.platform == Platform::Gemini));
-    assert!(seed.models.iter().any(|item| item.model == "gemini-2.5-pro"));
+    assert!(
+        seed.models
+            .iter()
+            .all(|item| item.platform == Platform::Gemini)
+    );
+    assert!(
+        seed.models
+            .iter()
+            .any(|item| item.model == "gemini-2.5-pro")
+    );
     // 只存在于种子、没有任何账号/手工目录登记的模型，ExactOnly 下必须判不支持（种子非调度目标）。
     assert_eq!(
         ModelCapabilitiesCatalog::new()

@@ -96,6 +96,9 @@ fn seed_catalog_lists_official_gemini_text_models_and_locks_platform_and_source(
     assert_eq!(pro.max_input_tokens, Some(1_048_576));
     assert_eq!(pro.max_output_tokens, Some(65_536));
     // 输入类型非空且为大写目录标记
-    assert!(seed.iter().all(|item| !item.supported_input_types.is_empty()));
+    assert!(
+        seed.iter()
+            .all(|item| !item.supported_input_types.is_empty())
+    );
     assert!(pro.supported_input_types.iter().any(|kind| kind == "TEXT"));
 }
