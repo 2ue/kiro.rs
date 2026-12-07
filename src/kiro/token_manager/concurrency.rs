@@ -986,6 +986,11 @@ impl DispatchQueueGuard {
                 .is_some_and(|renew_at| Instant::now() >= renew_at)
     }
 
+    #[cfg(test)]
+    pub(super) fn make_queue_renewal_due_for_test(&mut self) {
+        self.next_redis_renew_at = Some(Instant::now());
+    }
+
     pub(super) fn has_redis_lease(&self) -> bool {
         self.redis_lease_id.is_some()
     }
