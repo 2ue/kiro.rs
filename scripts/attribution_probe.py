@@ -178,7 +178,7 @@ def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
         return
 
     events = []
-    signatures = []
+    signature_parts = {}
     first_message = None
     usage = None
     for raw in resp:
@@ -198,13 +198,24 @@ def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
         events.append(etype)
         if etype == "message_start":
             first_message = event.get("message", {})
-            usage = first_message.get("usage")
+            initial_usage = first_message.get("usage")
+            if isinstance(initial_usage, dict):
+                usage = dict(initial_usage)
         if etype == "content_block_delta":
             delta = event.get("delta", {})
-            if delta.get("type") == "thinking_delta":
-                signatures.append(delta.get("signature"))
-        if etype == "message_delta" and usage is None:
-            usage = event.get("usage")
+            if delta.get("type") == "signature_delta":
+                signature = delta.get("signature")
+                if isinstance(signature, str):
+                    # A signature can span deltas; keep each block independent.
+                    signature_parts.setdefault(event.get("index"), []).append(signature)
+        if etype == "message_delta":
+            final_usage = event.get("usage")
+            if isinstance(final_usage, dict):
+                # Final deltas often contain only output tokens.
+                usage = dict(usage or {})
+                usage.update(final_usage)
+
+    signatures = ["".join(parts) for parts in signature_parts.values()]
 
     print("事件序列:")
     print("  " + " -> ".join(events[:40]) + (" ..." if len(events) > 40 else ""))
@@ -222,7 +233,7 @@ def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
         print()
         print("thinking 签名检查:")
         if not signatures:
-            print("  没有收到 thinking_delta.signature。")
+            print("  没有收到 signature_delta.signature。")
         for sig in signatures:
             print(f"  signature={sig!r}")
             print(f"  判定: {classify_signature(sig)}")
