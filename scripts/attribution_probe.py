@@ -118,7 +118,7 @@ class ProbeRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 def api_root(url: str) -> str:
-    normalized_url(url)
+    check_url_text(url)
     root = url.rstrip("/")
     for suffix in ("/messages", "/chat/completions", "/responses"):
         if root.endswith(suffix):
