@@ -2,6 +2,7 @@ import type {
   AccountRoutePolicy,
   CacheRoutePolicyPatch,
   InjectionItemOverride,
+  PromptCacheStrategyType,
   ReportedUsagePathPolicy,
   RouteFeatureOverride,
 } from "./api";
@@ -110,6 +111,24 @@ export interface RouteConfig {
   modelRule: RouteRule;
   platforms?: RoutePlatforms;
 }
+/** 某个平台可以挂的缓存策略与该平台的缓存能力。 */
+export interface PlatformCacheStrategies {
+  platform: Platform;
+  defaultStrategy: PromptCacheStrategyType | null;
+  strategies: PromptCacheStrategyType[];
+  capabilities: {
+    cacheWrite: boolean;
+    cacheWriteTtlSplit: boolean;
+    explicitCacheMarker: boolean;
+  };
+  /** 路由参数里对这个平台不生效的那些。 */
+  ignoredParameters: string[];
+}
+/** 平台 ↔ 缓存策略的绑定目录（`GET /cache-strategies/catalog`）。 */
+export interface CacheStrategyCatalog {
+  platforms: PlatformCacheStrategies[];
+  strategies: Array<{ type: PromptCacheStrategyType; platforms: Platform[] }>;
+}
 export interface RouteEffective {
   prefix: string;
   cachePolicy: Record<string, unknown>;
@@ -117,7 +136,16 @@ export interface RouteEffective {
   injections: Record<string, unknown>;
   accountRule: RouteRule;
   modelRule: RouteRule;
-  platforms?: Record<Platform, { enabled: boolean; modelRule: RouteRule }>;
+  platforms?: Record<
+    Platform,
+    {
+      enabled: boolean;
+      modelRule: RouteRule;
+      /** 这个平台入口实际挂的缓存策略；入口没开时为 null。 */
+      cacheStrategy?: PromptCacheStrategyType | null;
+      cacheWrite?: boolean;
+    }
+  >;
   sources: Record<string, string>;
 }
 export interface AccountEffective {

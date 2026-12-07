@@ -1,5 +1,6 @@
 import * as React from 'react'
 import { Button,Input,Select,SelectContent,SelectItem,SelectTrigger,SelectValue,Switch,Textarea } from '@/components/ui'
+import { NO_CACHE_WRITE_STRATEGY_DESCRIPTIONS } from '@/features/cache-policies/platform-strategies'
 import { REPORTED_USAGE_FIELD_MODE_OPTIONS } from '@/lib/enum-labels'
 import { defaultCacheHitShaping,defaultPromptCacheCreationControl,inputSamplePolicy,pathPolicy,preserveFieldPolicy,writerSamplePolicy } from '@/lib/runtime-config-defaults'
 import type {
@@ -405,14 +406,24 @@ const CACHE_STRATEGY_OPTIONS: Array<{
 export function StrategyChoice({
   value,
   onChange,
+  allowed,
+  noCacheWrite = false,
 }: {
   value: CacheStrategyType
   onChange: (next: CacheStrategyType) => void
+  /** 路由绑定的平台可以挂的策略；不传表示不按平台筛选。 */
+  allowed?: CacheStrategyType[]
+  /** 绑定的平台没有缓存写（Gemini）：按无缓存写的语义展示策略。 */
+  noCacheWrite?: boolean
 }) {
+  // 当前选中但平台不支持的策略仍然显示出来并标记，让用户看到问题在哪，而不是空选。
+  const options = CACHE_STRATEGY_OPTIONS.filter((option) => !allowed || allowed.includes(option.value) || option.value === value)
   return (
     <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-3" role="radiogroup" aria-label="缓存策略">
-      {CACHE_STRATEGY_OPTIONS.map((option) => {
+      {options.map((option) => {
         const selected = option.value === value
+        const unsupported = allowed !== undefined && !allowed.includes(option.value)
+        const desc = noCacheWrite ? NO_CACHE_WRITE_STRATEGY_DESCRIPTIONS[option.value] : option.desc
         return (
           <Button variant="ghost"
             key={option.value}
@@ -430,8 +441,16 @@ export function StrategyChoice({
                 {selected && <Check className="size-3" aria-hidden="true" />}
               </span>
               <span className="min-w-0">
-                <span className="block text-[13px] font-semibold leading-5 text-foreground">{option.title}</span>
-                <span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">{option.desc}</span>
+                <span className="flex flex-wrap items-center gap-1.5 text-[13px] font-semibold leading-5 text-foreground">
+                  {option.title}
+                  {noCacheWrite && option.value !== 'no_cache' && !unsupported && (
+                    <span className="rounded border border-border px-1 text-[10px] font-normal leading-4 text-muted-foreground">无缓存写</span>
+                  )}
+                  {unsupported && (
+                    <span className="rounded border border-destructive/40 px-1 text-[10px] font-normal leading-4 text-destructive">平台不支持</span>
+                  )}
+                </span>
+                <span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">{desc}</span>
               </span>
             </div>
           </Button>

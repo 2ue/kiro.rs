@@ -1,4 +1,11 @@
 import { PlatformPolicyNotes } from "./platform-policy-notes";
+import {
+  boundWithoutCacheWrite,
+  platformListLabel,
+  strategiesForPlatforms,
+  strategyBindingError,
+} from "./platform-strategies";
+import { Callout } from "@/components/patterns";
 import { pathPolicy } from "@/lib/runtime-config-defaults";
 import { Button } from "@/components/ui";
 import {
@@ -14,6 +21,7 @@ import type {
   CacheRoutePolicyPatch,
   PromptCacheStrategyType,
 } from "@/types/api";
+import type { CacheStrategyCatalog, Platform } from "@/types/routes";
 import { RotateCcw } from "lucide-react";
 
 export const CACHE_STRATEGIES: Array<[PromptCacheStrategyType, string]> = [
@@ -37,17 +45,30 @@ const TEMPLATE_KEY = {
 /**
  * 路由的缓存策略编辑：与 main 的“编辑路径策略”同一套布局——
  * 先选策略（唯一决策区），再按策略只展示它真正用到的参数；未覆盖的参数继承全局模板。
+ * 传入路由绑定的平台时，策略只从这些平台都绑定了的里面选（路由 → 平台 → 策略）。
  */
 export function RouteCacheEditor({
   value,
   templates,
   onChange,
+  platforms,
+  catalog,
 }: {
   value: CacheRoutePolicyPatch;
   templates?: CachePolicyConfig;
   onChange: (next: CacheRoutePolicyPatch) => void;
+  platforms?: Platform[];
+  catalog?: CacheStrategyCatalog;
 }) {
   const type = value.cacheType ?? "current_high_cache";
+  const binding =
+    platforms && catalog
+      ? {
+          allowed: strategiesForPlatforms(catalog, platforms),
+          noCacheWrite: boundWithoutCacheWrite(catalog, platforms),
+          error: strategyBindingError(catalog, platforms, type),
+        }
+      : undefined;
   const inherited = templates?.[TEMPLATE_KEY[type]] ?? {};
   const policy: CacheRoutePolicyPatch = { ...inherited, ...value };
   for (const key of Object.keys(inherited) as Array<keyof CacheRoutePolicyPatch>) {
@@ -60,13 +81,27 @@ export function RouteCacheEditor({
 
   return (
     <div className="space-y-9">
-      <PlatformPolicyNotes />
+      <PlatformPolicyNotes platforms={platforms} catalog={catalog} />
       <EditorSection
         id="route-strategy"
         title="缓存策略"
-        desc="这里是唯一的决策区。切换策略会载入对应模板的默认参数，下面只展示当前策略真正需要的设置。"
+        desc={`这里是唯一的决策区。切换策略会载入对应模板的默认参数，下面只展示当前策略真正需要的设置。${
+          binding && platforms && platforms.length > 0
+            ? `只列出这条路由绑定的平台（${platformListLabel(platforms)}）可以挂的策略。`
+            : ""
+        }`}
       >
-        <StrategyChoice value={type} onChange={(next) => onChange({ cacheType: next })} />
+        {binding?.error && (
+          <Callout tone="error" className="mb-3">
+            {binding.error}请改选下面的策略，或者调整“平台入口”里绑定的平台；否则无法保存。
+          </Callout>
+        )}
+        <StrategyChoice
+          value={type}
+          allowed={binding?.allowed}
+          noCacheWrite={binding?.noCacheWrite}
+          onChange={(next) => onChange({ cacheType: next })}
+        />
       </EditorSection>
 
       <EditorSection

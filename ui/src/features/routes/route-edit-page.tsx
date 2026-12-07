@@ -28,7 +28,9 @@ import { RouteInjectionEditor, SettingGroup, SettingRow } from "@/features/promp
 import { InjectionPreviewPanel } from "@/features/prompt-injection/injection-preview-panel";
 import { injectionPrefixChanges } from "@/features/prompt-injection/injection-rules";
 import { useAccounts } from "@/hooks/use-accounts";
+import { routeBoundPlatforms, strategyBindingError } from "@/features/cache-policies/platform-strategies";
 import {
+  useCacheStrategyCatalog,
   useRouteEffective,
   useRoutes,
   useUpdateRoutes,
@@ -76,7 +78,8 @@ export function RouteEditPage() {
     runtime = useRuntimeConfig(),
     catalog = usePromptInjectionCatalog(),
     accounts = useAccounts(),
-    update = useUpdateRoutes();
+    update = useUpdateRoutes(),
+    strategyCatalog = useCacheStrategyCatalog();
   const [draft, setDraft] = useState<RouteConfig | null>(null),
     [showEffective, setShowEffective] = useState(false);
   const confirm = useConfirm();
@@ -122,6 +125,13 @@ export function RouteEditPage() {
     );
   const set = <K extends keyof RouteConfig>(key: K, value: RouteConfig[K]) =>
     setDraft({ ...draft, [key]: value });
+  // 路由 → 平台 → 策略：策略必须绑定了这条路由绑定的每个平台，否则后端也会拒绝保存。
+  const boundPlatforms = routeBoundPlatforms(draft);
+  const bindingError = strategyBindingError(
+    strategyCatalog,
+    boundPlatforms,
+    draft.cachePolicy.cacheType ?? "current_high_cache",
+  );
   const availableAccounts = (accounts.data?.accounts ?? []).filter(
     (a) =>
       a.enabled &&
@@ -184,8 +194,8 @@ export function RouteEditPage() {
               查看生效配置
             </Button>
             <Button
-              disabled={update.isPending || !dirty}
-              title={dirty ? undefined : "没有未保存的修改"}
+              disabled={update.isPending || !dirty || bindingError !== null}
+              title={bindingError ?? (dirty ? undefined : "没有未保存的修改")}
               onClick={() => void saveRoute()}
             >
               <Save />
@@ -243,7 +253,7 @@ export function RouteEditPage() {
           </div>
         </div>
       </div>
-      <RoutePlatformEditor value={draft} onChange={setDraft} />
+      <RoutePlatformEditor value={draft} onChange={setDraft} catalog={strategyCatalog} />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           {ROUTE_EDIT_TABS.map((value) => (
@@ -255,6 +265,8 @@ export function RouteEditPage() {
         <TabsContent value="cache">
           <RouteCacheEditor
             templates={runtime.data.cachePolicy}
+            platforms={boundPlatforms}
+            catalog={strategyCatalog}
             value={{
               ...draft.cachePolicy,
               ...(draft.reportedUsage && !draft.cachePolicy.reportedUsage

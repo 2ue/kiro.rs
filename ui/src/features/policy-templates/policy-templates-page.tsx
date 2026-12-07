@@ -1,4 +1,5 @@
 import { PlatformPolicyNotes } from "@/features/cache-policies/platform-policy-notes";
+import { PLATFORM_LABELS, strategyPlatforms } from "@/features/cache-policies/platform-strategies";
 import {
   Callout,
   ErrorState,
@@ -41,7 +42,7 @@ import {
   type BulkDefaultMode,
 } from "@/features/prompt-injection/injection-rules";
 import { templateHighlights } from "@/features/routes/route-utils";
-import { useRoutes } from "@/hooks/use-routes";
+import { useCacheStrategyCatalog, useRoutes } from "@/hooks/use-routes";
 import {
   usePromptInjectionCatalog,
   useRuntimeConfig,
@@ -50,6 +51,7 @@ import {
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { extractErrorMessage } from "@/lib/utils";
 import type { CachePolicyConfig, CacheRoutePolicyPatch, PromptCacheStrategyType, PromptInjectionConfig, RuntimeConfig } from "@/types/api";
+import type { Platform } from "@/types/routes";
 import { Edit3, FileText, Gauge, PowerOff, RotateCcw, Save, WandSparkles, X, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -95,7 +97,7 @@ const TONE_CLASS: Record<(typeof TEMPLATE_META)[number]["tone"], string> = {
   secondary: "bg-secondary/10 text-secondary",
 };
 
-function TemplateCard({ type, policy, onEdit }: { type: PromptCacheStrategyType; policy: CacheRoutePolicyPatch; onEdit: () => void }) {
+function TemplateCard({ type, policy, platforms, onEdit }: { type: PromptCacheStrategyType; policy: CacheRoutePolicyPatch; platforms: Platform[]; onEdit: () => void }) {
   const meta = TEMPLATE_META.find((item) => item.type === type) ?? TEMPLATE_META[0];
   return (
     <Card className="flex h-full flex-col border border-border/70 transition hover:-translate-y-0.5 hover:shadow-md">
@@ -107,6 +109,12 @@ function TemplateCard({ type, policy, onEdit }: { type: PromptCacheStrategyType;
           <div className="min-w-0">
             <CardTitle>{meta.title}</CardTitle>
             <CardDescription>{meta.description}</CardDescription>
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground" title="这种策略绑定的平台：只有绑定了这些平台的路由入口可以选它">
+              绑定平台
+              {platforms.map((platform) => (
+                <Badge key={platform} size="xs" className="border bg-transparent text-foreground">{PLATFORM_LABELS[platform]}</Badge>
+              ))}
+            </div>
           </div>
         </div>
         <Button variant="outline" size="xs" onClick={onEdit}>
@@ -130,6 +138,7 @@ export function PolicyTemplatesPage() {
   const catalog = usePromptInjectionCatalog();
   const routes = useRoutes();
   const update = useUpdateRuntimeConfig();
+  const strategyCatalog = useCacheStrategyCatalog();
   const confirm = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
   const [draft, setDraft] = useState<RuntimeConfig | null>(null);
@@ -293,12 +302,12 @@ export function PolicyTemplatesPage() {
 
       <SectionCard
         title="缓存策略模板"
-        description="路由选择某种缓存策略后，先读取这里的模板参数；路由编辑页里可以再做独立覆盖。每张卡单独编辑、单独保存。"
+        description="路由选择某种缓存策略后，先读取这里的模板参数；路由编辑页里可以再做独立覆盖。每张卡单独编辑、单独保存。每种策略标出它绑定的平台，路由只能选它绑定的平台都支持的策略。"
         icon={<WandSparkles />}
       >
         <div className="grid gap-4 xl:grid-cols-2">
           {TEMPLATE_META.map((meta) => (
-            <TemplateCard key={meta.type} type={meta.type} policy={templatePolicy(meta.type)} onEdit={() => setEditing({ type: meta.type, policy: templatePolicy(meta.type) })} />
+            <TemplateCard key={meta.type} type={meta.type} policy={templatePolicy(meta.type)} platforms={strategyPlatforms(strategyCatalog, meta.type)} onEdit={() => setEditing({ type: meta.type, policy: templatePolicy(meta.type) })} />
           ))}
         </div>
       </SectionCard>
