@@ -36,6 +36,10 @@ pub fn create_admin_router(state: AdminState) -> Router {
             get(super::service::management::route_effective),
         )
         .route(
+            "/cache-strategies/catalog",
+            get(super::service::management::cache_strategies),
+        )
+        .route(
             "/accounts/{id}/effective",
             get(super::service::management::account_effective),
         )

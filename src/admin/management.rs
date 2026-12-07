@@ -455,9 +455,44 @@ fn effective_route(config: &Config, prefix: &str) -> Result<Value, AdminServiceE
         "modelRule": route.config.model_rule,
         "platforms": crate::common::contracts::platform::Platform::ALL.into_iter().map(|platform| {
             let effective = route.for_platform(platform);
-            (platform.as_str(), json!({"enabled":effective.enabled,"modelRule":effective.model_rule,"ignoredParameters":ignored_route_parameters(platform)}))
+            (platform.as_str(), json!({"enabled":effective.enabled,"modelRule":effective.model_rule,"ignoredParameters":ignored_route_parameters(platform),
+                "cacheStrategy":route.cache_strategy_for_platform(platform),
+                "cacheWrite":crate::platform::adapter(platform).usage_capabilities().has_cache_creation}))
         }).collect::<BTreeMap<_,_>>(), "sources": sources}),
     )
+}
+
+/// 平台 → 可选缓存策略的目录：新建 / 编辑路由时先定平台，再从该平台绑定的策略里选。
+/// 绑定关系由策略注册表声明（`CacheStrategy::platforms`），这里只是按平台翻转后连同平台的缓存能力一起给出。
+fn cache_strategy_catalog() -> Value {
+    use crate::common::contracts::platform::Platform;
+    let platforms = Platform::ALL
+        .into_iter()
+        .map(|platform| {
+            let capabilities = crate::platform::adapter(platform).usage_capabilities();
+            json!({
+                "platform": platform,
+                "defaultStrategy": crate::config::default_cache_strategy_for_platform(platform),
+                "strategies": crate::config::platform_cache_strategies(platform),
+                "capabilities": {
+                    "cacheWrite": capabilities.has_cache_creation,
+                    "cacheWriteTtlSplit": capabilities.has_cache_write_ttl_split,
+                    "explicitCacheMarker": capabilities.requires_explicit_cache_marker,
+                },
+                "ignoredParameters": ignored_route_parameters(platform),
+            })
+        })
+        .collect::<Vec<_>>();
+    let strategies = crate::config::PromptCacheStrategyType::ALL
+        .into_iter()
+        .map(|strategy| {
+            json!({
+                "type": strategy,
+                "platforms": crate::config::cache_strategy_platforms(strategy),
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({"platforms": platforms, "strategies": strategies})
 }
 
 impl AdminService {
@@ -711,6 +746,9 @@ pub async fn route_effective(
     };
     respond(effective_route(&config, &prefix))
 }
+pub async fn cache_strategies() -> Response {
+    Json(cache_strategy_catalog()).into_response()
+}
 pub async fn account_effective(State(state): State<AdminState>, Path(id): Path<u64>) -> Response {
     respond(state.service.account_effective(id).await)
 }
@@ -956,6 +994,122 @@ mod tests {
         assert_eq!(value["platforms"]["claude"]["enabled"], false);
         assert_eq!(value["platforms"]["gemini"]["enabled"], false);
     }
+    #[test]
+    fn cache_strategy_catalog_lists_platform_bound_strategies_and_capabilities() {
+        let catalog = cache_strategy_catalog();
+        let all = json!([
+            "no_cache",
+            "current_high_cache",
+            "prefix_tool",
+            "stable_segment_cache",
+            "prefix_tool_plus",
+            "bounded_high_cache"
+        ]);
+        let platforms = catalog["platforms"].as_array().unwrap();
+        assert_eq!(
+            platforms
+                .iter()
+                .map(|platform| platform["platform"].as_str().unwrap())
+                .collect::<Vec<_>>(),
+            vec!["claude", "gemini"]
+        );
+        for platform in platforms {
+            assert_eq!(platform["strategies"], all, "{}", platform["platform"]);
+            assert_eq!(platform["defaultStrategy"], "current_high_cache");
+        }
+        let (claude, gemini) = (&platforms[0], &platforms[1]);
+        assert_eq!(
+            claude["capabilities"],
+            json!({"cacheWrite":true,"cacheWriteTtlSplit":true,"explicitCacheMarker":true})
+        );
+        assert_eq!(
+            gemini["capabilities"],
+            json!({"cacheWrite":false,"cacheWriteTtlSplit":false,"explicitCacheMarker":false})
+        );
+        let ignored = |platform: &Value| {
+            platform["ignoredParameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|value| value.as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        // Gemini 没有缓存写：写入专属参数全部列为不生效；Claude 没有不生效的缓存 / usage 参数。
+        for field in [
+            "cachePolicy.creationControl",
+            "reportedUsage.cacheCreation",
+            "cachePolicy.prefixToolPlus.creationFrequency",
+            "cacheTtl.account",
+        ] {
+            assert!(
+                ignored(gemini).iter().any(|value| value == field),
+                "{field}"
+            );
+        }
+        assert!(ignored(claude).iter().all(|value| {
+            !value.starts_with("cachePolicy.")
+                && !value.starts_with("reportedUsage.")
+                && !value.starts_with("cacheTtl.")
+        }));
+        let strategies = catalog["strategies"].as_array().unwrap();
+        assert_eq!(
+            strategies
+                .iter()
+                .map(|strategy| strategy["type"].clone())
+                .collect::<Vec<_>>(),
+            all.as_array().unwrap().clone()
+        );
+        for strategy in strategies {
+            assert_eq!(strategy["platforms"], json!(["claude", "gemini"]));
+        }
+    }
+
+    #[test]
+    fn effective_route_reports_the_strategy_bound_to_each_platform_entry() {
+        let mut config = Config::default();
+        let route = config.routes.route_mut("/cc");
+        route.platforms.gemini.enabled = true;
+        route.cache_policy.cache_type = Some(crate::config::PromptCacheStrategyType::PrefixTool);
+        let value = effective_route(&config, "/cc").unwrap();
+        for platform in ["claude", "gemini"] {
+            assert_eq!(value["platforms"][platform]["cacheStrategy"], "prefix_tool");
+        }
+        assert_eq!(value["platforms"]["claude"]["cacheWrite"], true);
+        assert_eq!(value["platforms"]["gemini"]["cacheWrite"], false);
+        // 入口没开的平台不挂策略。
+        let value = effective_route(&config, "/na").unwrap();
+        assert_eq!(value["platforms"]["claude"]["cacheStrategy"], "no_cache");
+        assert_eq!(value["platforms"]["gemini"]["cacheStrategy"], Value::Null);
+        assert_eq!(value["platforms"]["gemini"]["cacheWrite"], false);
+    }
+
+    #[test]
+    fn admin_routes_accept_every_builtin_platform_strategy_binding() {
+        use crate::common::contracts::platform::Platform;
+        let config = Config::default();
+        for strategy in crate::config::PromptCacheStrategyType::ALL {
+            for (claude, gemini, bound) in [
+                (false, true, vec![Platform::Gemini]),
+                (true, false, vec![Platform::Claude]),
+                (true, true, vec![Platform::Claude, Platform::Gemini]),
+            ] {
+                let mut routes = config.routes.clone();
+                let route = routes.route_mut("/dfcache/bound");
+                route.platforms.claude.enabled = claude;
+                route.platforms.gemini.enabled = gemini;
+                route.cache_policy.cache_type = Some(strategy);
+                let normalized = normalize_routes(routes, &config).unwrap();
+                let saved = normalized
+                    .routes
+                    .iter()
+                    .find(|route| route.prefix == "/dfcache/bound")
+                    .unwrap();
+                assert_eq!(saved.bound_platforms(), bound, "{strategy:?}");
+                assert_eq!(saved.cache_strategy_type(), strategy);
+            }
+        }
+    }
+
     #[test]
     fn admin_proxy_masks_both_global_and_account_credentials() {
         assert_eq!(
