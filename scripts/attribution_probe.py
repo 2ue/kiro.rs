@@ -18,6 +18,7 @@ import base64
 import hashlib
 import http.client
 import io
+import ipaddress
 import json
 import re
 import socket
@@ -58,15 +59,21 @@ def normalized_url(url):
     if port is not None and not 1 <= port <= 65535:
         raise ProbeError("请求 URL 端口必须在 1..65535")
     hostname = parsed.hostname
-    if ":" in hostname:
-        authority = f"[{hostname}]"
+    if parsed.netloc.startswith("["):
+        # Preserve the literal category; IPvFuture must not become a DNS name.
+        authority = f"[{ipaddress.IPv6Address(hostname)}]"
     else:
         if not hostname.isascii():
-            ascii_hostname = hostname.encode("idna").decode("ascii")
-            restored = ascii_hostname.encode("ascii").decode("idna")
-            if unicodedata.normalize("NFC", restored).lower() != unicodedata.normalize("NFC", hostname).lower():
-                raise ProbeError("Unicode 主机名存在身份改变的 IDNA 映射，请使用明确的 ASCII A-label")
-            hostname = ascii_hostname
+            labels = []
+            for label in hostname.split("."):
+                if not label.isascii():
+                    ascii_label = label.encode("idna").decode("ascii")
+                    restored = ascii_label.encode("ascii").decode("idna")
+                    if unicodedata.normalize("NFC", restored).lower() != unicodedata.normalize("NFC", label).lower():
+                        raise ProbeError("Unicode 主机名存在身份改变的 IDNA 映射，请使用明确的 ASCII A-label")
+                    label = ascii_label
+                labels.append(label)
+            hostname = ".".join(labels)
         if not re.fullmatch(r"[A-Za-z0-9._-]+", hostname):
             raise ProbeError("请求 URL 主机名无效")
         authority = hostname
