@@ -1,0 +1,116 @@
+{
+  "attributionClean": true,
+  "_comment": "归因纯净覆盖：只保留把 Anthropic 请求送达 Kiro 必需的处理。docs/attribution-cctest.md 有逐项解释。",
+  "payloadGuardEnabled": false,
+  "requestScreening": {
+    "schemaVersion": 2,
+    "globalPolicy": {
+      "enabled": false,
+      "localPoolEnabled": false,
+      "externalPoolEnabled": false,
+      "riskFallbackEnabled": false
+    }
+  },
+  "promptInjection": {
+    "applyToCountTokens": false,
+    "defaults": {
+      "taskQuality": {
+        "enabled": false,
+        "externalPool": false
+      },
+      "languageConstraint": {
+        "enabled": false,
+        "externalPool": false
+      },
+      "languageTurnReminder": {
+        "enabled": false
+      },
+      "custom": {
+        "enabled": false,
+        "externalPool": false
+      },
+      "identityPrompt": {
+        "enabled": false,
+        "externalPool": false
+      },
+      "identityTurnReminder": {
+        "enabled": false
+      },
+      "chunkedWritePolicy": {
+        "enabled": false
+      },
+      "chunkedWriteToolSuffix": {
+        "enabled": false
+      },
+      "thinkingControls": {
+        "enabled": false
+      },
+      "thinkingOutputPolicy": {
+        "enabled": false
+      },
+      "toolChoicePrefix": {
+        "enabled": false
+      },
+      "toolChoiceTurnReminder": {
+        "enabled": false
+      },
+      "webSearchGuidance": {
+        "enabled": false
+      },
+      "emptyTurnNudge": {
+        "enabled": false
+      },
+      "integerOutputConstraint": {
+        "enabled": false
+      }
+    },
+    "pathOverrides": {}
+  },
+  "routeFeatures": {
+    "defaults": {
+      "thinkingModelName": false,
+      "thinkingTrigger": "off",
+      "channelLeakGuard": false,
+      "channelLeakGuardStream": false,
+      "modelDrivenWebSearch": false
+    },
+    "pathOverrides": {}
+  },
+  "modelMapping": {
+    "enabled": true,
+    "auto_generate_rules": true,
+    "allow_version_fallback": false,
+    "allow_cross_family_fallback": false,
+    "rules": []
+  },
+  "bodyConversion": {
+    "toolSchemaNormalization": false,
+    "toolNameMapping": false,
+    "toolSchemaKeyMapping": "disabled",
+    "toolChoiceSteering": false,
+    "nativeReasoningFields": true,
+    "syntheticThinkingSignatures": true,
+    "toolPairingRepair": false,
+    "historyPlaceholderTools": false,
+    "systemFold": "inline"
+  },
+  "payloadShaping": {
+    "enabled": false,
+    "truncateHistoricalToolResults": false,
+    "discardHistoricalThinking": false,
+    "compressToolDefinitions": false,
+    "fitCurrentPayloadToBudget": false,
+    "truncateCurrentToolResults": false,
+    "truncateCurrentUserContent": false,
+    "truncateCurrentDocuments": false,
+    "truncateCurrentImages": false
+  },
+  "imageProcessing": {
+    "mode": "safe",
+    "safeMaterializeFileSources": false,
+    "safeDownloadRemoteSources": false,
+    "safeNormalizeBase64MediaTypes": false,
+    "resizeEnabled": false
+  },
+  "kiroAgentModeStrategy": "vibe"
+}
