@@ -70,11 +70,9 @@ fn thinking_digest(marker: &[u8], salt: &[u8], thinking: &str) -> [u8; DIGEST_LE
 /// Reason longer reasoning signs into a slightly longer signature, inside the upstream range.
 fn payload_len(thinking: &str) -> usize {
     let spread = SIGNATURE_MAX_BYTES - SIGNATURE_MIN_BYTES + 1;
-    let folded = thinking
-        .bytes()
-        .fold(thinking.len() as u64, |acc, byte| {
-            acc.wrapping_mul(31).wrapping_add(byte as u64)
-        });
+    let folded = thinking.bytes().fold(thinking.len() as u64, |acc, byte| {
+        acc.wrapping_mul(31).wrapping_add(byte as u64)
+    });
     SIGNATURE_MIN_BYTES + (folded as usize % spread)
 }
 
