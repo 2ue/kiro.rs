@@ -1,6 +1,6 @@
 # claude-pool
 
-支持 Claude（Anthropic Messages）与 Gemini（GenerateContent）协议的账号池调度网关。账号通过 `platform + baseUrl + key` 接入，路由决定各平台入口、账号范围、模型限制、usage 整形和可选请求处理策略。请求入口决定平台，调度、容量和排队按平台隔离；下游密钥与额度跨平台共用。
+支持 Claude（Anthropic Messages）与 Gemini（GenerateContent）协议的账号池调度网关。账号通过 `platform + baseUrl + key` 接入，每条路由绑定一个平台，并决定账号范围、模型限制、usage 整形和可选请求处理策略。路由绑定的平台决定入口协议，调度、容量和排队按平台隔离；下游密钥与额度跨平台共用。
 
 平台化与 Gemini 接入的设计及本地验收状态见 [平台重构实施文档](docs/platform-refactor/README.md) 和 [实施进度](docs/platform-refactor/PROGRESS.md)。真实上游录制与客户端验收分别记录，不将合成 mock 结果视为真实上游验收。
 
@@ -9,7 +9,7 @@
 ## 功能特性
 
 - **账号池调度**：优先级、并发 lease、容量排队、失败换号、首输出前重试、冷却、自动禁用与可选质量评分。
-- **双平台入口**：同一路由可分别启用 Claude / Gemini，账号创建后平台固定；Gemini 入口缺省关闭。
+- **双平台**：每条路由绑定一个平台（Claude 或 Gemini，缺省 Claude），入口协议、模型列表和可调度的账号都按这个平台；账号创建后平台固定。
 - **统一路由**：最长前缀匹配；路由和账号双向放行；路由策略与账号传输覆盖分层配置。
 - **六种 usage 策略**：`no_cache`、`current_high_cache`、`prefix_tool`、`stable_segment_cache`、`prefix_tool_plus`、`bounded_high_cache`；记录 raw / shaped / reported 用量与成本。
 - **模型限制与映射**：目录管理、账号模型发现、路由模型规则、账号映射；模型目录只展示 `listed` 且路由可用的条目。
@@ -185,7 +185,7 @@ tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Car
 一个入口前缀与其完整行为配置，例如 `/cc` 或 `/dfcache/team`。
 请求按最长前缀匹配，未知自定义前缀返回 404。
 路由 `accountRule` 和账号 `routeRules` 都放行，账号才进入候选；模型限制同时生效。
-`platforms.claude` 与 `platforms.gemini` 分别配置入口开关和平台模型规则。旧配置保持 Claude 开启、Gemini 关闭；显式平台模型规则覆盖通用模型规则。
+每条路由用 `platform` 绑定一个平台（`claude` 或 `gemini`，省略为 `claude`）：只接该平台的入口协议，`/v1/models` 返回该平台的模型，`modelRule` 按该平台的模型名写，缓存策略从该平台绑定的策略里选。没有 `platform` 的旧配置全部是 Claude 路由；上线迁移见[平台维度第 10 节](docs/platform-refactor/08-平台维度.md#10-单平台路由的上线迁移)。
 
 ### 策略
 

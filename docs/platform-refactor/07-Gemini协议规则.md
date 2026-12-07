@@ -32,9 +32,9 @@ Gemini 适配器的 `ingress_routes()` 声明以下路径（相对路由前缀 `
 | POST | `P/v1/models/{model_action}` | 同上 |
 | GET | `P/v1beta/models` | ListModels |
 | GET | `P/v1beta/models/{model}` | GetModel |
-| GET | `P/v1/models`、`P/v1/models/{model}` | 与 Claude 共用路径，按第 1.2 节判定 |
+| GET | `P/v1/models`、`P/v1/models/{model}` | 与 Claude 共用路径，按路由绑定的平台判定（第 1.2 节） |
 
-路由未启用 Gemini 入口（[08 第 6.3 节](08-平台维度.md#63-路由)）时，以上路径返回 404（第 8.2 节格式）。
+一条路由只绑定一个平台（[08 第 6.3 节](08-平台维度.md#63-路由)）。路由绑定的不是 Gemini、路由停用或前缀不存在时，Gemini 专属路径（前四行）返回 404（第 8.2 节格式）。
 
 ### 1.1 路径解析
 
@@ -46,10 +46,14 @@ Gemini 适配器的 `ingress_routes()` 声明以下路径（相对路由前缀 `
 
 ### 1.2 `GET P/v1/models` 与 `GET P/v1/models/{model}`
 
-1. 请求带请求头 `x-goog-api-key` 或查询参数 `key` → Gemini 处理。
-2. 否则 → Claude 处理（现有行为）。
+这两条路径两个协议都用，归属只看路由绑定的平台：
 
-实现：`gateway::router` 为这两条路径注册一个分派 handler，按上述规则选择适配器。其余路径只属于一个平台：`P/v1beta/models…` 与 `POST P/v1/models/{model_action}` 属于 Gemini；`P/v1/messages…` 属于 Claude。
+1. 请求路径匹配到的路由绑定 Gemini → Gemini 处理（ListModels / GetModel），返回 Gemini 格式、Gemini 平台的模型。Key 用第 2 节的三种方式之一带，`Authorization: Bearer` 也可以。路由停用时按 Gemini 格式返回 404。
+2. 否则（路由绑定 Claude，或者没有匹配到路由）→ Claude 处理（现有行为）。请求带了 `x-goog-api-key` 或查询参数 `key` 也不会改由 Gemini 处理。
+
+不按请求头或查询参数猜协议：同一条路由上这两条路径只有一种应答格式，两个平台有同名模型时返回的也只是路由平台的那一个。
+
+实现：`gateway::protocol_router::dispatch` 先按请求路径匹配路由得到它绑定的平台，传给 `DownstreamProtocol::owns_request(method, uri, route_platform)`；Gemini 的实现对共用路径只在路由平台是 Gemini 时接手。其余路径只属于一个平台：`P/v1beta/models…` 与 `POST P/v1/models/{model_action}` 属于 Gemini；`P/v1/messages…` 属于 Claude。
 
 ### 1.3 不挂载
 
