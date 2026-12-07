@@ -10840,6 +10840,53 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cooldown_v6_mcp_first_dispatch_uses_remaining_request_budget() {
+        let server = FakeBadRequestServer::start().await;
+        let mut config = Config::default();
+        config.kiro_upstream_base_url = Some(server.base_url.clone());
+        config.credential_dispatch_max_wait_secs = 3;
+        config.credential_retry_max_attempts = 1;
+        let manager = Arc::new(
+            MultiTokenManager::new(config, fake_bad_request_credentials(1), None, None, false)
+                .unwrap(),
+        );
+        manager
+            .report_transient_failure_kind(
+                1,
+                None,
+                crate::kiro::token_manager::TransientFailureKind::RateLimit,
+                Some(std::time::Duration::from_millis(350)),
+                "isolated_mcp_cooldown_budget",
+            )
+            .unwrap();
+        let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+        endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
+        let provider =
+            KiroProvider::with_proxy(manager.clone(), None, endpoints, "ide".to_string());
+        let budget = Arc::new(InferenceAttemptBudget::new(4));
+        budget.set_dispatch_deadline_after(std::time::Duration::from_millis(80));
+        let error = tokio::time::timeout(
+            std::time::Duration::from_millis(250),
+            provider.call_mcp(
+                r#"{"testScenario":"mcp_success_header","jsonrpc":"2.0","id":"budget"}"#,
+                budget.clone(),
+            ),
+        )
+        .await
+        .expect("MCP cooldown must not outlive the original remaining dispatch budget")
+        .expect_err("cooldown exceeds remaining request budget");
+        assert_eq!(
+            KiroProvider::mcp_failure_kind_from_error(&error),
+            Some(McpCallFailureKind::Scheduler)
+        );
+        assert_eq!(budget.snapshot().consumed, 0);
+        assert_eq!(budget.auxiliary_snapshot().consumed, 0);
+        assert_eq!(server.state.mcp_hits.load(Ordering::Relaxed), 0);
+        assert_eq!(manager.snapshot().global_in_flight_requests, 0);
+        assert_eq!(manager.snapshot().queued_requests, 0);
+    }
+
+    #[tokio::test]
     async fn mcp_success_header_keeps_real_lease_until_body_validation_for_five_rounds() {
         let server = FakeBadRequestServer::start().await;
         let mut config = Config::default();
@@ -15119,7 +15166,7 @@ impl KiroProvider {
             let acquire_started_at = Instant::now();
             let acquire_result = self
                 .token_manager
-                .acquire_context_for_dispatch_with_version(
+                .acquire_context_for_dispatch_with_version_and_cooldown_budget(
                     None,
                     None,
                     &excluded_ids,
@@ -15132,6 +15179,7 @@ impl KiroProvider {
                     1,
                     Some(auxiliary_attempt_budget.clone()),
                     Some(&request_kiro_version),
+                    inference_attempt_budget.dispatch_deadline(),
                 )
                 .await;
             inference_attempt_budget
@@ -16250,7 +16298,7 @@ impl KiroProvider {
             };
             let acquire_result = self
                 .token_manager
-                .acquire_context_for_dispatch_with_version(
+                .acquire_context_for_dispatch_with_version_and_cooldown_budget(
                     model.as_deref(),
                     conversation_id.as_deref(),
                     &excluded_ids,
@@ -16265,6 +16313,7 @@ impl KiroProvider {
                     capacity_weight_units,
                     Some(auxiliary_attempt_budget.clone()),
                     Some(&request_kiro_version),
+                    inference_attempt_budget.and_then(InferenceAttemptBudget::dispatch_deadline),
                 )
                 .await;
             if let Some(budget) = inference_attempt_budget {

@@ -8381,7 +8381,16 @@ async fn test_transient_failure_cools_down_only_usable_credential() {
     assert!(active.cooled_down);
 
     let started = Instant::now();
-    let err = match manager.acquire_context(None).await {
+    let err = match manager
+        .acquire_context_for_session_with_mode(
+            None,
+            None,
+            &HashSet::new(),
+            AcquireMode::FailFastOnCapacity,
+            1,
+        )
+        .await
+    {
         Ok(mut ctx) => {
             ctx.release_in_flight();
             panic!("唯一可用凭据处于上游冷却时应快速失败")
@@ -8907,7 +8916,16 @@ async fn test_all_transient_cooldown_fails_fast() {
     );
 
     let started = Instant::now();
-    let err = match manager.acquire_context(None).await {
+    let err = match manager
+        .acquire_context_for_session_with_mode(
+            None,
+            None,
+            &HashSet::new(),
+            AcquireMode::FailFastOnCapacity,
+            1,
+        )
+        .await
+    {
         Ok(mut ctx) => {
             ctx.release_in_flight();
             panic!("所有可用凭据都处于上游冷却时应快速失败")
@@ -17972,3 +17990,6 @@ fn global_pool_screening_concurrent_partial_updates_merge_under_runtime_write_tr
         before.request_screening
     );
 }
+
+#[path = "manager_cooldown_wait_tests.rs"]
+mod cooldown_wait_tests;

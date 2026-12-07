@@ -1223,10 +1223,21 @@ impl NoFreeSlotCache {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DispatchWaitReason {
+    CoolingDown,
     TemporarilyUnavailable,
     CapacityFull,
     RpmLimited,
 }
+
+/// Request-local retry hint from the atomic fence; never a new account TTL.
+#[derive(Debug)]
+struct CooldownFenceRejected(Instant);
+impl std::fmt::Display for CooldownFenceRejected {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("新增冷却等待的原子准入发现远端保护仍有效")
+    }
+}
+impl std::error::Error for CooldownFenceRejected {}
 
 /// The last "nothing can be dispatched now" answer of a full scan, reused by other waiters until
 /// capacity may have changed.
@@ -5926,9 +5937,19 @@ impl MultiTokenManager {
         }
     }
 
+    #[cfg(test)]
     async fn confirm_prepared_in_flight_slot(
         &self,
         prepared: PreparedInFlightSlot,
+    ) -> anyhow::Result<Option<InFlightLeaseGuard>> {
+        self.confirm_prepared_in_flight_slot_with_cooldown_fence(prepared, None)
+            .await
+    }
+
+    async fn confirm_prepared_in_flight_slot_with_cooldown_fence(
+        &self,
+        prepared: PreparedInFlightSlot,
+        cooldown_model: Option<Option<&str>>,
     ) -> anyhow::Result<Option<InFlightLeaseGuard>> {
         let (
             mut guard,
@@ -5960,13 +5981,15 @@ impl MultiTokenManager {
         let credential_id = guard.credential_id();
         let lease_id = guard.id();
         let owner_instance_id = self.scheduler_instance_id.clone();
+        let fence_model = cooldown_model.map(|model| model.map(str::to_string));
+        let fence_observed_at = Instant::now();
         let redis_acquire = self
             .await_scheduler_redis_hot_outcome(
                 "占用 Redis 凭据并发槽",
                 || guard.arm_redis_commit_unknown(),
                 async move {
                     redis
-                        .acquire_dispatch_lease_owned_outcome(
+                        .acquire_dispatch_lease_owned_outcome_with_cooldown_fence(
                             credential_id,
                             lease_id,
                             effective_max_concurrent_requests,
@@ -5975,6 +5998,7 @@ impl MultiTokenManager {
                             max_age,
                             InFlightKind::Api.as_str(),
                             Some(&owner_instance_id),
+                            fence_model.as_ref().map(|model| model.as_deref()),
                         )
                         .await
                 },
@@ -5985,6 +6009,23 @@ impl MultiTokenManager {
                 guard.configure_redis_touch_interval(max_age);
                 guard.confirm_redis_acquired();
                 Ok(Some(guard))
+            }
+            SchedulerRedisHotOutcome::Completed(DispatchLeaseOutcome::CoolingDown {
+                global_remaining_ms,
+                model_remaining_ms,
+            }) => {
+                guard.confirm_redis_not_acquired();
+                drop(guard);
+                // A fence is request-local evidence, not an authority for changing
+                // shared cooldown snapshots. Starting at the operation's lower
+                // time bound may cause an early recheck; the atomic fence still
+                // prevents dispatch while Redis protection is active.
+                let recheck_at = fence_observed_at
+                    + StdDuration::from_millis(
+                        global_remaining_ms.max(model_remaining_ms).clamp(1, 1000),
+                    );
+                let recheck_at = recheck_at.max(Instant::now() + StdDuration::from_millis(5));
+                Err(CooldownFenceRejected(recheck_at).into())
             }
             SchedulerRedisHotOutcome::Completed(DispatchLeaseOutcome::CredentialFull) => {
                 guard.confirm_redis_not_acquired();
@@ -6008,7 +6049,7 @@ impl MultiTokenManager {
                 // other instance on this Redis that is the whole truth: dispatch on it. A
                 // commit-unknown lease keeps its tombstone release, so if the Redis write did
                 // land it is removed when the request ends.
-                if self.redis_coordination_is_single_instance() {
+                if cooldown_model.is_none() && self.redis_coordination_is_single_instance() {
                     self.note_local_dispatch_without_redis("占用 Redis 凭据并发槽");
                     return Ok(Some(guard));
                 }
@@ -6022,7 +6063,7 @@ impl MultiTokenManager {
             }
             SchedulerRedisHotOutcome::Skipped => {
                 guard.confirm_redis_not_acquired();
-                if self.redis_coordination_is_single_instance() {
+                if cooldown_model.is_none() && self.redis_coordination_is_single_instance() {
                     self.note_local_dispatch_without_redis("占用 Redis 凭据并发槽");
                     return Ok(Some(guard));
                 }
@@ -6414,6 +6455,14 @@ impl MultiTokenManager {
         let Some(guard) = queue_guard.as_mut() else {
             return Ok(());
         };
+        #[cfg(test)]
+        if self
+            .redis_store
+            .as_ref()
+            .is_some_and(|store| store.scheduler_queue_test_forces_renewal())
+        {
+            guard.make_queue_renewal_due_for_test();
+        }
         if self.redis_store.is_none() || !guard.redis_renewal_is_due() {
             return Ok(());
         }
@@ -7656,6 +7705,7 @@ impl MultiTokenManager {
         .await
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn acquire_context_for_dispatch_with_version(
         &self,
@@ -7668,6 +7718,36 @@ impl MultiTokenManager {
         auxiliary_attempt_budget: Option<Arc<AuxiliaryAttemptBudget>>,
         request_kiro_version: Option<&str>,
     ) -> anyhow::Result<CallContext> {
+        self.acquire_context_for_dispatch_with_version_and_cooldown_budget(
+            model,
+            session_id,
+            excluded_ids,
+            acquire_mode,
+            admission,
+            request_weight_units,
+            auxiliary_attempt_budget,
+            request_kiro_version,
+            None,
+        )
+        .await
+    }
+
+    /// MCP's request deadline bounds only newly introduced cooldown waiting;
+    /// existing non-cooldown capacity admission keeps the old wrapper semantics.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn acquire_context_for_dispatch_with_version_and_cooldown_budget(
+        &self,
+        model: Option<&str>,
+        session_id: Option<&str>,
+        excluded_ids: &HashSet<u64>,
+        acquire_mode: AcquireMode,
+        admission: DispatchAdmission,
+        request_weight_units: u32,
+        auxiliary_attempt_budget: Option<Arc<AuxiliaryAttemptBudget>>,
+        request_kiro_version: Option<&str>,
+        cooldown_dispatch_deadline: Option<Instant>,
+    ) -> anyhow::Result<CallContext> {
+        let cooldown_wait_started_at = Instant::now();
         let request_weight_units = normalize_capacity_weight_units(request_weight_units);
         enum AcquireDecision {
             Selected(u64, KiroCredentials, bool, bool),
@@ -7679,6 +7759,8 @@ impl MultiTokenManager {
                 total: usize,
                 global_credential_max_concurrent_requests: u32,
                 effective_credential_max_concurrent_requests: String,
+                next_wake_at: Option<Instant>,
+                cache_expires_at: Instant,
                 wait_for: Option<StdDuration>,
                 /// Earliest moment a cooldown or RPM window of a candidate ends.
                 next_change: Option<StdDuration>,
@@ -7690,14 +7772,44 @@ impl MultiTokenManager {
         let total = self.total_count();
         let max_attempts = (total * MAX_FAILURES_PER_CREDENTIAL as usize).max(1);
         let mut attempt_count = 0;
-        let dispatch_wait_started_at = Instant::now();
+        let mut dispatch_wait_started_at = Instant::now();
         // One request uses one stable queue deadline. Runtime config updates apply to later
         // requests instead of changing an already-admitted Redis lease lifetime mid-wait.
-        let dispatch_max_wait = self.dispatch_max_wait(acquire_mode);
-        let redis_degraded_max_wait = acquire_mode
+        let mut dispatch_max_wait = self.dispatch_max_wait(acquire_mode);
+        let mut redis_degraded_max_wait = acquire_mode
             .redis_degraded_max_wait_override()
             .or(dispatch_max_wait);
+        // A request-level remaining budget also bounds this new wait, including
+        // RedisDegradedMax (which intentionally keeps ordinary capacity semantics).
+        let cooldown_max_wait = match (
+            dispatch_max_wait,
+            acquire_mode.redis_degraded_max_wait_override(),
+        ) {
+            (Some(global), Some(request)) => Some(global.min(request)),
+            (global, request) => global.or(request),
+        };
+        let cooldown_max_wait = match (
+            cooldown_max_wait,
+            cooldown_dispatch_deadline
+                .map(|deadline| deadline.saturating_duration_since(cooldown_wait_started_at)),
+        ) {
+            (Some(configured), Some(request)) => Some(configured.min(request)),
+            (configured, request) => configured.or(request),
+        };
         let mut queue_guard: Option<DispatchQueueGuard> = None;
+        // Applies only after this request actually takes the new cooldown wait.
+        // Runtime config changes and repeated notifications never reset this deadline.
+        let mut waited_for_cooldown = false;
+        let mut cooldown_candidate_fences: HashMap<u64, Instant> = HashMap::new();
+        let cooldown_wait_timeout = |now| {
+            self.dispatch_wait_exceeded(cooldown_max_wait, cooldown_wait_started_at, now)
+                .map(|(waited, max_wait)| LocalSchedulerError::new(
+                    LocalSchedulerErrorKind::QueueTimeout,
+                    format!("账号调度排队等待超时（上游临时冷却，waited_secs={}, max_wait_secs={}, retry_after_secs=1）",
+                        waited.as_secs(), max_wait.as_secs()),
+                ))
+        };
+
         let mut local_excluded_ids = excluded_ids.clone();
         let mut slot_race_excluded_count = 0usize;
         let mut sticky_bound_release_grace_waited = false;
@@ -7717,7 +7829,7 @@ impl MultiTokenManager {
             None => None,
         };
 
-        loop {
+        'acquire: loop {
             let circuit_retry_after = if risk_circuit_admitted {
                 self.local_pool_risk_circuit_snapshot(Instant::now())
                     .retry_after
@@ -7835,10 +7947,23 @@ impl MultiTokenManager {
             }
 
             let selection_reservation_guard = self.selection_reservation_gate.lock().await;
+            if waited_for_cooldown && let Some(error) = cooldown_wait_timeout(Instant::now()) {
+                return Err(error.into());
+            }
+            // Temporary atomic-fence rejections suppress only their own candidate.
+            // Hard/request exclusions survive fence expiry, and recovered alternatives
+            // remain immediately selectable even under noisy/stale observations.
+            let now = Instant::now();
+            cooldown_candidate_fences.retain(|_, not_before| *not_before > now);
+            let cooldown_fence_wake_at = cooldown_candidate_fences.values().copied().min();
+            let mut selection_excluded_ids = local_excluded_ids.clone();
+            selection_excluded_ids.extend(cooldown_candidate_fences.keys().copied());
+            let share_wait_cache =
+                local_excluded_ids.is_empty() && cooldown_candidate_fences.is_empty();
             let mut session_limited_bound: Option<u64> = None;
             // Read before the scan: a change while scanning makes the recorded answer stale.
             let wait_epoch = self.capacity_signal.capacity_epoch();
-            let cached_wait = if local_excluded_ids.is_empty() {
+            let cached_wait = if share_wait_cache && !waited_for_cooldown {
                 self.dispatch_wait_cache.lock().lookup(
                     wait_epoch,
                     Instant::now(),
@@ -7848,6 +7973,7 @@ impl MultiTokenManager {
             } else {
                 None
             };
+            let cached_observed_at = Instant::now();
             let decision = if let Some(cached) = cached_wait {
                 AcquireDecision::WaitForDispatch {
                     reason: cached.reason,
@@ -7857,16 +7983,18 @@ impl MultiTokenManager {
                         .global_max_concurrent_requests,
                     effective_credential_max_concurrent_requests: cached
                         .effective_max_concurrent_requests,
+                    next_wake_at: cached.wait_until,
+                    cache_expires_at: cached.valid_until,
                     wait_for: cached
                         .wait_until
-                        .map(|at| at.saturating_duration_since(Instant::now())),
+                        .map(|at| at.saturating_duration_since(cached_observed_at)),
                     next_change: None,
                     cached: true,
                 }
             } else {
                 let bound_hit = request_bound_id
                     .and_then(|bound_id| {
-                        self.get_bound_credential(bound_id, model, &local_excluded_ids)
+                        self.get_bound_credential(bound_id, model, &selection_excluded_ids)
                     })
                     .filter(|(bound_id, _)| {
                         // The session already has as many requests on its bound credential as
@@ -7892,7 +8020,7 @@ impl MultiTokenManager {
                         let migrate = self.should_migrate_sticky_to_better_tier(
                             bound_tier,
                             model,
-                            &local_excluded_ids,
+                            &selection_excluded_ids,
                             request_weight_units,
                         );
                         if migrate {
@@ -7911,14 +8039,14 @@ impl MultiTokenManager {
                     AcquireDecision::Selected(hit.0, hit.1, true, false)
                 } else {
                     let fallback_from_sticky = request_bound_id.is_some();
-                    {
+                    'selection: {
                         // 根据负载均衡策略选择；priority 模式也会在同优先级账号之间优先低并发。
                         // A session over its per-credential limit prefers any other credential;
                         // the limit only spreads load, so with nothing else free the bound
                         // credential is still used within its own concurrency limit.
                         let best = session_limited_bound
                             .and_then(|bound_id| {
-                                let mut excluded = local_excluded_ids.clone();
+                                let mut excluded = selection_excluded_ids.clone();
                                 excluded.insert(bound_id);
                                 self.select_next_credential_excluding(
                                     model,
@@ -7930,7 +8058,7 @@ impl MultiTokenManager {
                             .or_else(|| {
                                 self.select_next_credential_excluding(
                                     model,
-                                    &local_excluded_ids,
+                                    &selection_excluded_ids,
                                     request_weight_units,
                                     admission,
                                 )
@@ -7957,6 +8085,12 @@ impl MultiTokenManager {
                                 fallback_from_sticky,
                             )
                         } else {
+                            #[cfg(test)]
+                            if session_id == Some("isolated-clock-fence-scan-delay")
+                                && !cooldown_candidate_fences.is_empty()
+                            {
+                                std::thread::sleep(StdDuration::from_millis(120));
+                            }
                             let entries = self.entries.lock();
                             let proxy_resources = self.proxy_resources.lock();
                             let config = self.runtime_config_snapshot();
@@ -8016,7 +8150,7 @@ impl MultiTokenManager {
                                 entries
                                     .iter()
                                     .filter(|e| {
-                                        !local_excluded_ids.contains(&e.id)
+                                        !selection_excluded_ids.contains(&e.id)
                                             && credential_is_dispatchable(
                                                 &proxy_resources,
                                                 e,
@@ -8037,7 +8171,7 @@ impl MultiTokenManager {
                                     &entries,
                                     &proxy_resources,
                                     model,
-                                    &local_excluded_ids,
+                                    &selection_excluded_ids,
                                     max_concurrent_requests,
                                     &config.subscription_model_lists,
                                 ),
@@ -8045,7 +8179,7 @@ impl MultiTokenManager {
                             let excluded_usable = entries
                                 .iter()
                                 .filter(|e| {
-                                    local_excluded_ids.contains(&e.id)
+                                    selection_excluded_ids.contains(&e.id)
                                         && credential_is_usable_for_model(
                                             e,
                                             model,
@@ -8058,6 +8192,39 @@ impl MultiTokenManager {
                                 })
                                 .count();
                             if usable > 0 && excluded_usable >= usable {
+                                let hard_excluded_usable = entries
+                                    .iter()
+                                    .filter(|e| {
+                                        local_excluded_ids.contains(&e.id)
+                                            && credential_is_usable_for_model(
+                                                e,
+                                                model,
+                                                &config.subscription_model_lists,
+                                            )
+                                            && credential_proxy_is_dispatchable(
+                                                &e.credentials,
+                                                &proxy_resources,
+                                            )
+                                    })
+                                    .count();
+                                if hard_excluded_usable < usable {
+                                    break 'selection AcquireDecision::WaitForDispatch {
+                                        reason: DispatchWaitReason::CoolingDown,
+                                        available,
+                                        total,
+                                        global_credential_max_concurrent_requests:
+                                            max_concurrent_requests,
+                                        effective_credential_max_concurrent_requests:
+                                            effective_concurrency_range,
+                                        next_wake_at: cooldown_fence_wake_at,
+                                        cache_expires_at: now + NO_FREE_SLOT_CACHE_TTL,
+                                        wait_for: cooldown_fence_wake_at
+                                            .map(|until| until.saturating_duration_since(now)),
+                                        next_change: cooldown_fence_wake_at
+                                            .map(|until| until.saturating_duration_since(now)),
+                                        cached: false,
+                                    };
+                                }
                                 if acquire_mode.is_fail_fast() && slot_race_excluded_count > 0 {
                                     local_scheduler_bail!(
                                         LocalSchedulerErrorKind::CapacityUnavailable,
@@ -8101,7 +8268,7 @@ impl MultiTokenManager {
                                     dispatchable,
                                     "调度候选在重检时恢复可用，重新选择凭据"
                                 );
-                                continue;
+                                continue 'acquire;
                             }
                             if usable > 0 && dispatchable == 0 {
                                 let dispatch_candidate_count = entries
@@ -8111,7 +8278,7 @@ impl MultiTokenManager {
                                             &proxy_resources,
                                             e,
                                             model,
-                                            &local_excluded_ids,
+                                            &selection_excluded_ids,
                                             &config.subscription_model_lists,
                                         )
                                     })
@@ -8123,7 +8290,7 @@ impl MultiTokenManager {
                                             &proxy_resources,
                                             e,
                                             model,
-                                            &local_excluded_ids,
+                                            &selection_excluded_ids,
                                             &config.subscription_model_lists,
                                         ) && entry_cooldown_remaining(e, model, now).is_some()
                                     })
@@ -8132,91 +8299,112 @@ impl MultiTokenManager {
                                     &entries,
                                     &proxy_resources,
                                     model,
-                                    &local_excluded_ids,
+                                    &selection_excluded_ids,
                                     now,
                                     global_rpm,
                                     &config.subscription_model_lists,
                                 );
+                                // Entry duration is computed with this same scan now;
+                                // private fences already are absolute and never rebase.
+                                let next_wake_at = wait_for
+                                    .map(|wait| now + wait)
+                                    .into_iter()
+                                    .chain(cooldown_fence_wake_at)
+                                    .min();
+                                let wait_for =
+                                    next_wake_at.map(|until| until.saturating_duration_since(now));
                                 if dispatch_candidate_count > 0
                                     && cooldown_blocked >= dispatch_candidate_count
                                 {
-                                    let retry_after_secs = wait_for
-                                        .map(|duration| duration.as_secs().saturating_add(1))
-                                        .unwrap_or(1)
-                                        .max(1);
-                                    local_scheduler_bail!(
-                                        LocalSchedulerErrorKind::AllCoolingDown,
-                                        "所有可用账号均处于上游临时冷却（可用: {}/{}, 临时可调度: 0, global_credential_max_concurrent_requests={}, effective_credential_max_concurrent_requests={}, retry_after_secs={}）",
-                                        available,
-                                        total,
-                                        max_concurrent_requests,
-                                        effective_concurrency_range,
-                                        retry_after_secs
-                                    );
-                                }
-                                let concurrency_blocked = concurrency_blocked_count(
-                                    &entries,
-                                    &proxy_resources,
-                                    model,
-                                    &local_excluded_ids,
-                                    now,
-                                    max_concurrent_requests,
-                                    global_rpm,
-                                    global_has_capacity,
-                                    request_weight_units,
-                                    &config.subscription_model_lists,
-                                );
-                                let rate_limit_blocked = rate_limit_blocked_count(
-                                    &entries,
-                                    &proxy_resources,
-                                    model,
-                                    &local_excluded_ids,
-                                    now,
-                                    global_rpm,
-                                    &config.subscription_model_lists,
-                                );
-                                if concurrency_blocked > 0
-                                    && concurrency_blocked >= dispatch_candidate_count
-                                {
+                                    // Preserve the protection TTL. Only the existing bounded
+                                    // waiting modes may queue until a candidate naturally
+                                    // recovers; fail-fast routing still returns below.
                                     AcquireDecision::WaitForDispatch {
-                                        reason: DispatchWaitReason::CapacityFull,
+                                        reason: DispatchWaitReason::CoolingDown,
                                         available,
                                         total,
                                         global_credential_max_concurrent_requests:
                                             max_concurrent_requests,
                                         effective_credential_max_concurrent_requests:
                                             effective_concurrency_range,
-                                        wait_for: None,
-                                        next_change: wait_for,
-                                        cached: false,
-                                    }
-                                } else if rate_limit_blocked > 0
-                                    && rate_limit_blocked >= dispatch_candidate_count
-                                {
-                                    AcquireDecision::WaitForDispatch {
-                                        reason: DispatchWaitReason::RpmLimited,
-                                        available,
-                                        total,
-                                        global_credential_max_concurrent_requests:
-                                            max_concurrent_requests,
-                                        effective_credential_max_concurrent_requests:
-                                            effective_concurrency_range,
+                                        next_wake_at,
+                                        cache_expires_at: now + NO_FREE_SLOT_CACHE_TTL,
                                         wait_for,
                                         next_change: wait_for,
                                         cached: false,
                                     }
                                 } else {
-                                    AcquireDecision::WaitForDispatch {
-                                        reason: DispatchWaitReason::TemporarilyUnavailable,
-                                        available,
-                                        total,
-                                        global_credential_max_concurrent_requests:
-                                            max_concurrent_requests,
-                                        effective_credential_max_concurrent_requests:
-                                            effective_concurrency_range,
-                                        wait_for,
-                                        next_change: wait_for,
-                                        cached: false,
+                                    let concurrency_blocked = concurrency_blocked_count(
+                                        &entries,
+                                        &proxy_resources,
+                                        model,
+                                        &selection_excluded_ids,
+                                        now,
+                                        max_concurrent_requests,
+                                        global_rpm,
+                                        global_has_capacity,
+                                        request_weight_units,
+                                        &config.subscription_model_lists,
+                                    );
+                                    let rate_limit_blocked = rate_limit_blocked_count(
+                                        &entries,
+                                        &proxy_resources,
+                                        model,
+                                        &selection_excluded_ids,
+                                        now,
+                                        global_rpm,
+                                        &config.subscription_model_lists,
+                                    );
+                                    if concurrency_blocked > 0
+                                        && concurrency_blocked >= dispatch_candidate_count
+                                    {
+                                        AcquireDecision::WaitForDispatch {
+                                            reason: DispatchWaitReason::CapacityFull,
+                                            available,
+                                            total,
+                                            global_credential_max_concurrent_requests:
+                                                max_concurrent_requests,
+                                            effective_credential_max_concurrent_requests:
+                                                effective_concurrency_range,
+                                            next_wake_at,
+                                            cache_expires_at: now + NO_FREE_SLOT_CACHE_TTL,
+                                            wait_for: cooldown_fence_wake_at
+                                                .map(|until| until.saturating_duration_since(now)),
+                                            next_change: wait_for,
+                                            cached: false,
+                                        }
+                                    } else if rate_limit_blocked > 0
+                                        && rate_limit_blocked >= dispatch_candidate_count
+                                    {
+                                        AcquireDecision::WaitForDispatch {
+                                            reason: DispatchWaitReason::RpmLimited,
+                                            available,
+                                            total,
+                                            global_credential_max_concurrent_requests:
+                                                max_concurrent_requests,
+                                            effective_credential_max_concurrent_requests:
+                                                effective_concurrency_range,
+                                            next_wake_at,
+                                            cache_expires_at: now + NO_FREE_SLOT_CACHE_TTL,
+                                            wait_for,
+                                            next_change: wait_for,
+                                            cached: false,
+                                        }
+                                    } else {
+                                        AcquireDecision::WaitForDispatch {
+                                            reason: DispatchWaitReason::TemporarilyUnavailable,
+                                            available,
+                                            total,
+                                            global_credential_max_concurrent_requests:
+                                                max_concurrent_requests,
+                                            effective_credential_max_concurrent_requests:
+                                                effective_concurrency_range,
+                                            next_wake_at,
+                                            cache_expires_at: now + NO_FREE_SLOT_CACHE_TTL,
+                                            wait_for,
+                                            next_change: wait_for,
+                                            cached: false,
+                                        }
                                     }
                                 }
                             } else {
@@ -8237,20 +8425,33 @@ impl MultiTokenManager {
                 total,
                 global_credential_max_concurrent_requests,
                 effective_credential_max_concurrent_requests,
+                next_wake_at,
+                cache_expires_at,
                 wait_for,
                 next_change,
                 cached: false,
             } = &decision
-                && local_excluded_ids.is_empty()
+                && share_wait_cache
             {
+                #[cfg(test)]
+                if session_id == Some("isolated-clock-cache-publication-delay")
+                    || (session_id == Some("isolated-clock-cache-publication-delay-mixed")
+                        && *reason == DispatchWaitReason::TemporarilyUnavailable)
+                {
+                    std::thread::sleep(StdDuration::from_millis(120));
+                }
                 let now = Instant::now();
                 *self.dispatch_wait_cache.lock() = DispatchWaitCache {
                     entry: Some(CachedDispatchWait {
                         epoch: wait_epoch,
-                        valid_until: now
-                            + next_change.map_or(NO_FREE_SLOT_CACHE_TTL, |next| {
+                        valid_until: if *reason == DispatchWaitReason::CoolingDown {
+                            next_wake_at
+                                .map_or(*cache_expires_at, |until| until.min(*cache_expires_at))
+                        } else {
+                            now + next_change.map_or(NO_FREE_SLOT_CACHE_TTL, |next| {
                                 next.min(NO_FREE_SLOT_CACHE_TTL)
-                            }),
+                            })
+                        },
                         model: model.map(str::to_string),
                         weight_units: request_weight_units,
                         reason: *reason,
@@ -8259,9 +8460,18 @@ impl MultiTokenManager {
                         global_max_concurrent_requests: *global_credential_max_concurrent_requests,
                         effective_max_concurrent_requests:
                             effective_credential_max_concurrent_requests.clone(),
-                        wait_until: wait_for.map(|wait| now + wait),
+                        wait_until: if *reason == DispatchWaitReason::CoolingDown {
+                            *next_wake_at
+                        } else {
+                            wait_for.map(|wait| now + wait)
+                        },
                     }),
                 };
+            }
+            // A scan under contention may itself cross the deadline. Do not prepare
+            // a local or Redis in-flight reservation for an expired cooldown waiter.
+            if waited_for_cooldown && let Some(error) = cooldown_wait_timeout(Instant::now()) {
+                return Err(error.into());
             }
             let prepared_slot = match &decision {
                 AcquireDecision::Selected(id, _, _, _) => {
@@ -8287,9 +8497,40 @@ impl MultiTokenManager {
                     total,
                     global_credential_max_concurrent_requests,
                     effective_credential_max_concurrent_requests,
+                    next_wake_at,
                     wait_for,
                     ..
                 } => {
+                    // Keep the scan's wake target absolute: admitting/renewing a
+                    // Redis queue lease can consume all the original cooldown.
+                    let cooldown_wake_at =
+                        if waited_for_cooldown || reason == DispatchWaitReason::CoolingDown {
+                            next_wake_at
+                        } else {
+                            None
+                        };
+                    // A wait result is shared across acquire modes. Never let a cached
+                    // cooldown make fail-fast external overflow queue, or introduce a
+                    // new unbounded cooldown wait when the configured limit is zero.
+                    if reason == DispatchWaitReason::CoolingDown
+                        && (acquire_mode.is_fail_fast()
+                            || admission == DispatchAdmission::Retry
+                            || cooldown_max_wait.is_none())
+                    {
+                        let retry_after_secs = wait_for
+                            .map(|duration| duration.as_secs().saturating_add(1))
+                            .unwrap_or(1)
+                            .max(1);
+                        local_scheduler_bail!(
+                            LocalSchedulerErrorKind::AllCoolingDown,
+                            "所有可用账号均处于上游临时冷却（可用: {}/{}, 临时可调度: 0, global_credential_max_concurrent_requests={}, effective_credential_max_concurrent_requests={}, retry_after_secs={}）",
+                            available,
+                            total,
+                            global_credential_max_concurrent_requests,
+                            effective_credential_max_concurrent_requests,
+                            retry_after_secs
+                        );
+                    }
                     if acquire_mode.is_fail_fast() {
                         let retry_after_secs = wait_for
                             .map(|duration| duration.as_secs().saturating_add(1))
@@ -8314,6 +8555,12 @@ impl MultiTokenManager {
                                 retry_after_secs
                             );
                         }
+                    }
+                    if reason == DispatchWaitReason::CoolingDown {
+                        waited_for_cooldown = true;
+                        dispatch_wait_started_at = cooldown_wait_started_at;
+                        dispatch_max_wait = cooldown_max_wait;
+                        redis_degraded_max_wait = cooldown_max_wait;
                     }
                     if queue_guard.is_none() {
                         queue_guard = self
@@ -8367,6 +8614,16 @@ impl MultiTokenManager {
                     );
                     self.renew_dispatch_queue_lease_if_needed(&mut queue_guard)
                         .await?;
+                    let now = if waited_for_cooldown {
+                        Instant::now()
+                    } else {
+                        now
+                    };
+                    let wait_for = if waited_for_cooldown {
+                        cooldown_wake_at.map(|until| until.saturating_duration_since(now))
+                    } else {
+                        wait_for
+                    };
                     self.wait_for_dispatch_capacity(
                         wait_for,
                         self.dispatch_wait_remaining(
@@ -8382,9 +8639,21 @@ impl MultiTokenManager {
             };
 
             let in_flight_lease = match prepared_slot {
-                Some(prepared) => match self.confirm_prepared_in_flight_slot(prepared).await {
+                Some(prepared) => match self
+                    .confirm_prepared_in_flight_slot_with_cooldown_fence(
+                        prepared,
+                        waited_for_cooldown.then_some(model),
+                    )
+                    .await
+                {
                     Ok(lease) => lease,
                     Err(err) => {
+                        if waited_for_cooldown
+                            && let Some(rejected) = err.downcast_ref::<CooldownFenceRejected>()
+                        {
+                            cooldown_candidate_fences.insert(id, rejected.0);
+                            continue;
+                        }
                         let scheduler_redis_wait = err
                             .downcast_ref::<SchedulerRedisUnavailableError>()
                             .map(|err| (err.retry_after_secs, err.local_overloaded));
@@ -8504,7 +8773,7 @@ impl MultiTokenManager {
                     }
                     if self.has_alternate_usable_credential_from_current_state(
                         model,
-                        &local_excluded_ids,
+                        &selection_excluded_ids,
                         id,
                     ) {
                         local_excluded_ids.insert(id);
@@ -8531,7 +8800,7 @@ impl MultiTokenManager {
                 }
                 if self.has_alternate_dispatchable_credential_for_slot_race(
                     model,
-                    &local_excluded_ids,
+                    &selection_excluded_ids,
                     id,
                     request_weight_units,
                 ) {
@@ -8567,7 +8836,7 @@ impl MultiTokenManager {
                                 &entries,
                                 &proxy_resources,
                                 model,
-                                &local_excluded_ids,
+                                &selection_excluded_ids,
                                 global_credential_max_concurrent_requests,
                                 &tiers,
                             ),
@@ -8590,14 +8859,25 @@ impl MultiTokenManager {
                 );
                 self.renew_dispatch_queue_lease_if_needed(&mut queue_guard)
                     .await?;
+                let now = if waited_for_cooldown {
+                    Instant::now()
+                } else {
+                    now
+                };
                 self.wait_for_dispatch_capacity(
-                    None,
+                    cooldown_fence_wake_at.map(|until| until.saturating_duration_since(now)),
                     self.dispatch_wait_remaining(dispatch_max_wait, dispatch_wait_started_at, now),
                     &mut capacity_waiter,
                 )
                 .await;
                 continue;
             };
+            // Redis permit confirmation can suspend after the pre-slot check.
+            // Drop rolls back the permit and signals capacity before returning.
+            if waited_for_cooldown && let Some(error) = cooldown_wait_timeout(Instant::now()) {
+                drop(in_flight_lease);
+                return Err(error.into());
+            }
             capacity_waiter.finish_acquired();
             drop(queue_guard.take());
             self.dispatch_progress.record_dispatch(Instant::now());
@@ -8725,7 +9005,7 @@ impl MultiTokenManager {
                             // another one can take the request instead of queueing behind it.
                             if self.has_alternate_dispatchable_credential_for_slot_race(
                                 model,
-                                &local_excluded_ids,
+                                &selection_excluded_ids,
                                 id,
                                 request_weight_units,
                             ) {

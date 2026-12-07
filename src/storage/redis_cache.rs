@@ -569,6 +569,18 @@ pub struct RedisStore {
     scheduler_state_round_trips: Arc<AtomicU64>,
     #[cfg(test)]
     scheduler_state_delay_millis: Arc<AtomicU64>,
+    #[cfg(test)]
+    scheduler_queue_admit_delay_millis: Arc<AtomicU64>,
+    #[cfg(test)]
+    scheduler_queue_renew_delay_millis: Arc<AtomicU64>,
+    #[cfg(test)]
+    scheduler_test_credential_full_outcomes: Arc<AtomicU64>,
+    #[cfg(test)]
+    scheduler_test_rate_limited_outcomes: Arc<AtomicU64>,
+    #[cfg(test)]
+    scheduler_test_fence_reply_delay_millis: Arc<AtomicU64>,
+    #[cfg(test)]
+    scheduler_test_cooldown_fence_outcomes: Arc<AtomicU64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1564,6 +1576,18 @@ impl RedisStore {
             scheduler_state_round_trips: Arc::new(AtomicU64::new(0)),
             #[cfg(test)]
             scheduler_state_delay_millis: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            scheduler_queue_admit_delay_millis: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            scheduler_queue_renew_delay_millis: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            scheduler_test_credential_full_outcomes: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            scheduler_test_rate_limited_outcomes: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            scheduler_test_fence_reply_delay_millis: Arc::new(AtomicU64::new(0)),
+            #[cfg(test)]
+            scheduler_test_cooldown_fence_outcomes: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -4223,13 +4247,18 @@ impl RedisStore {
                 health: wire.health.unwrap_or_default(),
                 rate_limit_available_at_ms: wire.rate_limit_available_at_ms,
             }),
-            "rate_limited" => Ok(SchedulerSelectionReservation::RateLimited {
-                retry_after_ms: wire.retry_after_ms.unwrap_or(1).max(1),
-                rate_limit_available_at_ms: wire
-                    .rate_limit_available_at_ms
-                    .unwrap_or(now + 1)
-                    .max(now + 1),
-            }),
+            "rate_limited" => {
+                #[cfg(test)]
+                self.scheduler_test_rate_limited_outcomes
+                    .fetch_add(1, Ordering::AcqRel);
+                Ok(SchedulerSelectionReservation::RateLimited {
+                    retry_after_ms: wire.retry_after_ms.unwrap_or(1).max(1),
+                    rate_limit_available_at_ms: wire
+                        .rate_limit_available_at_ms
+                        .unwrap_or(now + 1)
+                        .max(now + 1),
+                })
+            }
             other => anyhow::bail!("unexpected scheduler selection reservation status: {other}"),
         }
     }
@@ -4393,7 +4422,9 @@ impl RedisStore {
                 .await?
             {
                 DispatchLeaseOutcome::Acquired(count) => Some(count),
-                DispatchLeaseOutcome::CredentialFull | DispatchLeaseOutcome::Refused => None,
+                DispatchLeaseOutcome::CredentialFull
+                | DispatchLeaseOutcome::Refused
+                | DispatchLeaseOutcome::CoolingDown { .. } => None,
             },
         )
     }
@@ -4413,6 +4444,35 @@ impl RedisStore {
         kind: &str,
         owner_instance_id: Option<&str>,
     ) -> anyhow::Result<DispatchLeaseOutcome> {
+        self.acquire_dispatch_lease_owned_outcome_with_cooldown_fence(
+            credential_id,
+            lease_id,
+            max_concurrent_requests,
+            global_max_concurrent_requests,
+            request_weight_units,
+            max_age,
+            kind,
+            owner_instance_id,
+            None,
+        )
+        .await
+    }
+
+    /// Optional cooldown fence is used only after the new bounded cooldown wait.
+    /// None preserves every existing caller's lease-admission semantics.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn acquire_dispatch_lease_owned_outcome_with_cooldown_fence(
+        &self,
+        credential_id: u64,
+        lease_id: u64,
+        max_concurrent_requests: u32,
+        global_max_concurrent_requests: u32,
+        request_weight_units: u32,
+        max_age: Option<StdDuration>,
+        kind: &str,
+        owner_instance_id: Option<&str>,
+        cooldown_model: Option<Option<&str>>,
+    ) -> anyhow::Result<DispatchLeaseOutcome> {
         let request_weight_units = request_weight_units.clamp(1, 64);
         let max_age_ms = max_age.map(|age| age.as_millis() as i64).unwrap_or(0);
         let ttl_secs = max_age
@@ -4428,6 +4488,33 @@ impl RedisStore {
             local kind = ARGV[5]
             local ttl_secs = tonumber(ARGV[6])
             local request_weight = tonumber(ARGV[7])
+
+            -- Read all protection keys before any cleanup/count/lease side effect.
+            -- Malformed/missing-until data is unknown, never proof of expiry.
+            if ARGV[9] == '1' then
+                local function remaining(key)
+                    local raw = redis.call('GET', key)
+                    if not raw then return 0 end
+                    local ok, state = pcall(cjson.decode, raw)
+                    local until_ms = ok and type(state) == 'table' and type(state.until_ms) == 'number' and state.until_ms or nil
+                    if not until_ms or until_ms ~= until_ms
+                        or until_ms == math.huge or until_ms == -math.huge
+                        or until_ms < 0 or until_ms ~= math.floor(until_ms)
+                    then return 1000 end
+                    -- Preserve huge/unknown protection in Redis; poll it briefly rather
+                    -- than returning an unbounded duration across integer/Instant types.
+                    local remaining_ms = until_ms - now
+                    if remaining_ms > 3600000 then return 1000 end
+                    if remaining_ms > 0 then return math.max(1, remaining_ms) end
+                    return 0
+                end
+                local global_remaining = remaining(KEYS[15])
+                local model_remaining = 0
+                if ARGV[10] == '1' then model_remaining = remaining(KEYS[16]) end
+                if global_remaining > 0 or model_remaining > 0 then
+                    return {0, global_remaining, 2, model_remaining}
+                end
+            end
 
             if redis.call('EXISTS', KEYS[12]) == 1 then
                 return {0, -2}
@@ -4545,7 +4632,7 @@ impl RedisStore {
         ));
         let result: Vec<i64> = redis::cmd("EVAL")
             .arg(script)
-            .arg(14)
+            .arg(16)
             .arg(self.key(&keys.last_seen))
             .arg(self.key(&keys.acquired))
             .arg(self.key(&keys.kind))
@@ -4563,6 +4650,11 @@ impl RedisStore {
                 &lease_id_arg,
             )))
             .arg(&owner_key)
+            .arg(self.key(scheduler_cooldown_key(credential_id)))
+            .arg(self.key(scheduler_model_cooldown_key(
+                credential_id,
+                &scheduler_model_hash(cooldown_model.flatten().unwrap_or("")),
+            )))
             .arg(max_age_ms)
             .arg(max_concurrent_requests)
             .arg(global_max_concurrent_requests)
@@ -4575,13 +4667,39 @@ impl RedisStore {
             } else {
                 String::new()
             })
+            .arg(if cooldown_model.is_some() { "1" } else { "0" })
+            .arg(if cooldown_model.flatten().is_some() {
+                "1"
+            } else {
+                "0"
+            })
             .query_async(&mut manager)
             .await?;
+        #[cfg(test)]
+        if result.get(2).copied() == Some(2) {
+            self.scheduler_test_cooldown_fence_outcomes
+                .fetch_add(1, Ordering::AcqRel);
+            tokio::time::sleep(StdDuration::from_millis(
+                self.scheduler_test_fence_reply_delay_millis
+                    .load(Ordering::Acquire),
+            ))
+            .await;
+        }
         Ok(match result.first().copied().unwrap_or(0) {
             1 => {
                 DispatchLeaseOutcome::Acquired(result.get(1).copied().unwrap_or(1).max(0) as usize)
             }
-            _ if result.get(2).copied() == Some(1) => DispatchLeaseOutcome::CredentialFull,
+            _ if result.get(2).copied() == Some(2) => DispatchLeaseOutcome::CoolingDown {
+                global_remaining_ms: result.get(1).copied().unwrap_or(1000).clamp(0, 3_600_000)
+                    as u64,
+                model_remaining_ms: result.get(3).copied().unwrap_or(0).clamp(0, 3_600_000) as u64,
+            },
+            _ if result.get(2).copied() == Some(1) => {
+                #[cfg(test)]
+                self.scheduler_test_credential_full_outcomes
+                    .fetch_add(1, Ordering::AcqRel);
+                DispatchLeaseOutcome::CredentialFull
+            }
             _ => DispatchLeaseOutcome::Refused,
         })
     }
@@ -5693,6 +5811,45 @@ impl RedisStore {
     }
 
     #[cfg(test)]
+    pub fn set_scheduler_queue_test_delays(&self, admit_ms: u64, renew_ms: u64) {
+        self.scheduler_queue_admit_delay_millis
+            .store(admit_ms, Ordering::Release);
+        self.scheduler_queue_renew_delay_millis
+            .store(renew_ms, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub fn scheduler_test_credential_full_outcomes(&self) -> u64 {
+        self.scheduler_test_credential_full_outcomes
+            .load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub fn scheduler_test_rate_limited_outcomes(&self) -> u64 {
+        self.scheduler_test_rate_limited_outcomes
+            .load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub fn set_scheduler_test_fence_reply_delay(&self, ms: u64) {
+        self.scheduler_test_fence_reply_delay_millis
+            .store(ms, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub fn scheduler_test_cooldown_fence_outcomes(&self) -> u64 {
+        self.scheduler_test_cooldown_fence_outcomes
+            .load(Ordering::Acquire)
+    }
+
+    #[cfg(test)]
+    pub fn scheduler_queue_test_forces_renewal(&self) -> bool {
+        self.scheduler_queue_renew_delay_millis
+            .load(Ordering::Acquire)
+            > 0
+    }
+
+    #[cfg(test)]
     pub async fn set_scheduler_release_wrongtype_for_test(
         &self,
         credential_id: u64,
@@ -6388,6 +6545,12 @@ impl RedisStore {
         max_queued: u32,
         ttl_secs: u64,
     ) -> anyhow::Result<bool> {
+        #[cfg(test)]
+        tokio::time::sleep(StdDuration::from_millis(
+            self.scheduler_queue_admit_delay_millis
+                .load(Ordering::Acquire),
+        ))
+        .await;
         let mut manager = self.scheduler_capacity_manager();
         let admitted: i64 = redis::cmd("EVAL")
             .arg(DISPATCH_QUEUE_ADMIT_SCRIPT)
@@ -6418,6 +6581,12 @@ impl RedisStore {
         lease_id: &str,
         ttl_secs: u64,
     ) -> anyhow::Result<bool> {
+        #[cfg(test)]
+        tokio::time::sleep(StdDuration::from_millis(
+            self.scheduler_queue_renew_delay_millis
+                .load(Ordering::Acquire),
+        ))
+        .await;
         let mut manager = self.scheduler_capacity_manager();
         let renewed: i64 = redis::cmd("EVAL")
             .arg(DISPATCH_QUEUE_RENEW_SCRIPT)
@@ -7754,6 +7923,11 @@ fn scheduler_instance_alive_key(instance_id: &str) -> String {
 pub enum DispatchLeaseOutcome {
     /// Acquired; the credential's weighted in-flight count after acquiring.
     Acquired(usize),
+    /// New cooldown-wait admission was rejected before any lease/count mutation.
+    CoolingDown {
+        global_remaining_ms: u64,
+        model_remaining_ms: u64,
+    },
     /// The credential is at its own concurrency limit.
     CredentialFull,
     /// Refused for another reason: global limit, dispatch block, or a released lease.
