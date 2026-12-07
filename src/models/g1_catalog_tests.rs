@@ -39,7 +39,24 @@ fn same_model_capabilities_and_delete_are_partitioned_by_platform() {
 #[test]
 fn gemini_has_no_claude_seed_or_family_resolution() {
     let catalog = ModelCapabilitiesCatalog::new();
-    assert!(!ModelCapabilitiesCatalog::seed_status_for_platform(Platform::Gemini).available);
+    // W2：Gemini 现在内置官方文本模型种子，但种子只是目录/展示知识——不展开 Claude 家族，
+    // 也不会成为调度解析目标。
+    let seed = ModelCapabilitiesCatalog::seed_status_for_platform(Platform::Gemini);
+    assert!(seed.available);
+    assert!(seed.models.iter().all(|item| item.platform == Platform::Gemini));
+    assert!(seed.models.iter().any(|item| item.model == "gemini-2.5-pro"));
+    // 只存在于种子、没有任何账号/手工目录登记的模型，ExactOnly 下必须判不支持（种子非调度目标）。
+    assert_eq!(
+        ModelCapabilitiesCatalog::new()
+            .resolve_model_with_mapping_for_platform(
+                Platform::Gemini,
+                "gemini-2.5-pro",
+                ModelResolutionMode::ExactOnly,
+                &ModelMappingConfig::default(),
+            )
+            .source,
+        ModelResolutionSource::Unsupported
+    );
     catalog.upsert_manual_model_for_platform(
         Platform::Gemini,
         item(Platform::Gemini, "gemini-2.5-flash", 10),

@@ -68,3 +68,34 @@ fn gemini_global_mapping_does_not_change_normalized_request_or_exact_only_availa
         assert_eq!(compatible.upstream_model, Some("alias".into()));
     }
 }
+
+#[test]
+fn seed_catalog_lists_official_gemini_text_models_and_locks_platform_and_source() {
+    let seed = GeminiModelRules.seed_models();
+    assert!(!seed.is_empty());
+    assert!(seed.iter().all(|item| item.platform == Platform::Gemini));
+    assert!(
+        seed.iter()
+            .all(|item| item.source.as_deref() == Some(SEED_SOURCE))
+    );
+    assert!(seed.iter().all(|item| item.listed));
+    // id 已归一（小写、去 models/ 前缀）且唯一
+    assert!(seed.iter().all(|item| item.model == normalize(&item.model)));
+    let ids: std::collections::BTreeSet<_> = seed.iter().map(|item| item.model.clone()).collect();
+    assert_eq!(ids.len(), seed.len());
+    for required in ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.0-flash"] {
+        assert!(ids.contains(required), "seed 缺少 {required}");
+    }
+    // 不混入 Claude 模型，不含别名/版本展开
+    assert!(seed.iter().all(|item| !item.model.starts_with("claude")));
+    let pro = seed
+        .iter()
+        .find(|item| item.model == "gemini-2.5-pro")
+        .expect("gemini-2.5-pro present");
+    assert_eq!(pro.display_name, "Gemini 2.5 Pro");
+    assert_eq!(pro.max_input_tokens, Some(1_048_576));
+    assert_eq!(pro.max_output_tokens, Some(65_536));
+    // 输入类型非空且为大写目录标记
+    assert!(seed.iter().all(|item| !item.supported_input_types.is_empty()));
+    assert!(pro.supported_input_types.iter().any(|kind| kind == "TEXT"));
+}
