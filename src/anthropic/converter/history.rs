@@ -89,7 +89,17 @@ pub(super) fn build_history(
     };
 
     // 1. 处理系统消息
-    if let Some(ref system) = req.system {
+    //
+    // inline 模式下 system 由调用方并进第一条用户消息，这里不折叠：折叠会往历史里塞一条
+    // assistant 从未产出过的确认语，输入结构因此偏离原厂请求。该模式下代理前缀也不注入，
+    // 因为归因纯净档本来就把它们全关了。
+    let system_folded_inline = matches!(
+        options.conversion.system_fold,
+        crate::model::config::SystemFoldMode::Inline
+    );
+    if system_folded_inline {
+        // 交给 converter 前置。
+    } else if let Some(ref system) = req.system {
         let system_content: String = system
             .iter()
             .map(|s| s.text.clone())
