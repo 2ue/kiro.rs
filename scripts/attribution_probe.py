@@ -17,6 +17,7 @@ import argparse
 import base64
 import hashlib
 import http.client
+import http.cookiejar
 import io
 import ipaddress
 import json
@@ -113,7 +114,8 @@ class ProbeRedirectHandler(urllib.request.HTTPRedirectHandler):
             raise ProbeError("拒绝向不同来源重定向认证请求")
         # Preserve 307/308 across older urllib dispatch/method implementations.
         if req.get_method() in ("GET", "HEAD", "POST") and code in (307, 308):
-            return urllib.request.Request(newurl, data=req.data, headers=dict(req.header_items()), method=req.get_method())
+            new_headers = {k: v for k, v in req.header_items() if k.lower() != "cookie"}
+            return urllib.request.Request(newurl, data=req.data, headers=new_headers, method=req.get_method())
         return super().redirect_request(req, fp, code, msg, hdrs, newurl)
 
 
@@ -155,7 +157,8 @@ def request(method: str, url: str, hdrs: dict, body: dict = None, timeout: int =
     try:
         url = normalized_url(url)
         req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
-        return urllib.request.build_opener(ProbeRedirectHandler()).open(req, timeout=timeout)
+        cookies = urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())
+        return urllib.request.build_opener(ProbeRedirectHandler(), cookies).open(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
         return exc
     except (OSError, http.client.HTTPException, ValueError) as exc:
