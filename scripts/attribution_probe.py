@@ -20,7 +20,9 @@ import http.client
 import io
 import json
 import re
+import socket
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -89,6 +91,12 @@ def request(method: str, url: str, hdrs: dict, body: dict = None, timeout: int =
     data = json.dumps(body).encode("utf-8") if body is not None else None
     try:
         url_origin(url)
+        parsed = urllib.parse.urlsplit(url)
+        url = urllib.parse.urlunsplit((
+            parsed.scheme, parsed.netloc,
+            urllib.parse.quote(parsed.path, safe="/%:@!$&'()*+,;=-._~"),
+            urllib.parse.quote(parsed.query, safe="%/?@!$&'()*+,;=:-._~"), "",
+        ))
         req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
         return urllib.request.build_opener(ProbeRedirectHandler()).open(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
@@ -275,6 +283,8 @@ def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
     stream_errors = []
     terminal = False
     trailing_event_warned = False
+    drain_timer = None
+    drain_expired = threading.Event()
     try:
         with resp:
             for payload in sse_data(resp):
@@ -286,6 +296,20 @@ def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
                 if payload.strip() == "[DONE]":
                     events.append("[DONE]")
                     terminal = True
+                    # A peer can keep a close-delimited response alive forever.
+                    # Bound only post-terminal draining, while leaving all body
+                    # and token budgets unchanged.
+                    if resp.fp is not None:
+                        drain_socket = resp.fp.raw._sock
+                        def expire_drain():
+                            drain_expired.set()
+                            try:
+                                drain_socket.shutdown(socket.SHUT_RDWR)
+                            except OSError:
+                                pass
+                        drain_timer = threading.Timer(2.0, expire_drain)
+                        drain_timer.daemon = True
+                        drain_timer.start()
                     continue
                 try:
                     event = json.loads(payload)
@@ -329,6 +353,11 @@ def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
                         usage.update(final_usage)
     except (OSError, http.client.HTTPException) as exc:
         warnings.append(f"流读取失败: {exc}")
+    finally:
+        if drain_timer is not None:
+            drain_timer.cancel()
+    if drain_expired.is_set():
+        warnings.append("终止后 HTTP 排空超过 2 秒，未确认传输完整性")
 
     signatures = ["".join(parts) for parts in signature_parts.values()]
 
