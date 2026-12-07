@@ -22,6 +22,7 @@ import json
 import re
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 if sys.platform == "win32":
@@ -40,6 +41,19 @@ KIROGO_PREFIX = b"kirogo-thinking-signature-block-"
 
 class ProbeError(RuntimeError):
     pass
+
+
+class ProbeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+        # urllib before Python 3.14 rejects POST 307/308. Keep its body/method.
+        if req.get_method() == "POST" and code in (307, 308):
+            def origin(url):
+                parsed = urllib.parse.urlsplit(url)
+                return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
+            if origin(req.full_url) != origin(newurl):
+                raise ProbeError("拒绝向不同来源重定向认证请求")
+            return urllib.request.Request(newurl, data=req.data, headers=dict(req.header_items()), method="POST")
+        return super().redirect_request(req, fp, code, msg, hdrs, newurl)
 
 
 def api_root(url: str) -> str:
@@ -66,10 +80,10 @@ def request(method: str, url: str, hdrs: dict, body: dict = None, timeout: int =
     data = json.dumps(body).encode("utf-8") if body is not None else None
     req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
     try:
-        return urllib.request.urlopen(req, timeout=timeout)
+        return urllib.request.build_opener(ProbeRedirectHandler()).open(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
         return exc
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         raise ProbeError(f"请求失败: {exc}") from exc
 
 
@@ -129,6 +143,8 @@ def ask_text(root: str, key: str, model: str, prompt: str, timeout: int = 180):
     if any(block.get("type") == "text" and not isinstance(block.get("text"), str)
            for block in data["content"]):
         raise ProbeError("HTTP 200 响应包含无效 text 字段")
+    echoed_model = data.get("model")
+    print(f"[{model}] 回显 model={echoed_model!r} 与请求一致={echoed_model == model}")
     text = "".join(
         block.get("text", "")
         for block in data.get("content", [])
