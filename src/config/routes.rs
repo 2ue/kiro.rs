@@ -12,7 +12,8 @@ use super::prompt_injection::{
 use super::{
     CachePolicyConfig, CacheRoutePolicy, CacheRoutePolicyPatch, Config, PromptCacheStrategyType,
     ReportedUsageConfig, ReportedUsageFieldPolicy, ReportedUsagePathPolicy,
-    ResolvedCacheRoutePolicy, RouteRuleMode, resolve_cache_policy_for_route, route_policy_allows,
+    ResolvedCacheRoutePolicy, RouteRuleMode, platform_cache_strategies,
+    platform_supports_cache_strategy, resolve_cache_policy_for_route, route_policy_allows,
 };
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -178,6 +179,19 @@ impl RouteConfig {
             .unwrap_or(&self.model_rule)
     }
 
+    /// 路由绑定的平台：平台入口开关打开的那些，不看路由总开关（停用的路由重新启用时绑定仍然有效）。
+    pub fn bound_platforms(&self) -> Vec<Platform> {
+        Platform::ALL
+            .into_iter()
+            .filter(|platform| self.platform_config(*platform).enabled)
+            .collect()
+    }
+
+    /// 路由选用的缓存策略类型（没写 `cacheType` 时是默认策略）。
+    pub fn cache_strategy_type(&self) -> PromptCacheStrategyType {
+        self.cache_policy.explicit_cache_type()
+    }
+
     pub fn new(prefix: impl Into<String>) -> Self {
         let prefix = prefix.into();
         Self {
@@ -324,6 +338,48 @@ impl RoutesConfig {
                 return Err(format!("内置路由不可删除: {prefix}"));
             }
         }
+        self.validate_platform_strategies()
+    }
+    /// 路由 → 平台 → 策略：路由绑定的每个平台都必须绑定了路由选用的缓存策略。
+    pub fn validate_platform_strategies(&self) -> Result<(), String> {
+        self.validate_platform_strategies_with(
+            platform_supports_cache_strategy,
+            platform_cache_strategies,
+        )
+    }
+    fn validate_platform_strategies_with(
+        &self,
+        supports: impl Fn(Platform, PromptCacheStrategyType) -> bool,
+        available: impl Fn(Platform) -> Vec<PromptCacheStrategyType>,
+    ) -> Result<(), String> {
+        for route in &self.routes {
+            let strategy = route.cache_strategy_type();
+            for platform in route.bound_platforms() {
+                if supports(platform, strategy) {
+                    continue;
+                }
+                let prefix = normalize_route_prefix(&route.prefix);
+                let choices = available(platform)
+                    .into_iter()
+                    .map(PromptCacheStrategyType::as_str)
+                    .collect::<Vec<_>>();
+                return Err(format!(
+                    "路由 {} 的缓存策略 {} 没有绑定平台 {}；该平台可选的策略：{}",
+                    if prefix.is_empty() {
+                        "/"
+                    } else {
+                        prefix.as_str()
+                    },
+                    strategy.as_str(),
+                    platform.as_str(),
+                    if choices.is_empty() {
+                        "无".to_string()
+                    } else {
+                        choices.join("、")
+                    },
+                ));
+            }
+        }
         Ok(())
     }
     pub fn validate_with_config(&self, config: &Config) -> Result<(), String> {
@@ -463,6 +519,15 @@ impl CompiledRoute {
 
     pub fn effective_model_rule(&self, platform: Platform) -> &RouteRule {
         &self.for_platform(platform).model_rule
+    }
+
+    /// 路由 → 平台 → 策略：这条路由的某个平台入口实际挂的缓存策略；入口没开时为 `None`。
+    pub fn cache_strategy_for_platform(
+        &self,
+        platform: Platform,
+    ) -> Option<PromptCacheStrategyType> {
+        self.enabled_for_platform(platform)
+            .then_some(self.cache_policy.policy.cache_type)
     }
 }
 
@@ -1190,3 +1255,7 @@ mod legacy_fixture_tests {
 #[cfg(test)]
 #[path = "routes_g2_tests.rs"]
 mod g2_tests;
+
+#[cfg(test)]
+#[path = "routes_strategy_binding_tests.rs"]
+mod strategy_binding_tests;

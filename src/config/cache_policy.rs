@@ -1,5 +1,6 @@
 #[allow(unused_imports)]
 use super::*;
+use crate::common::contracts::platform::Platform;
 
 /// 路径级 prompt-cache usage 模式。
 ///
@@ -2045,6 +2046,28 @@ pub enum PromptCacheStrategyType {
 }
 
 impl PromptCacheStrategyType {
+    /// 全部策略类型，按控制台展示顺序排列。
+    pub const ALL: [Self; 6] = [
+        Self::NoCache,
+        Self::CurrentHighCache,
+        Self::PrefixTool,
+        Self::StableSegmentCache,
+        Self::PrefixToolPlus,
+        Self::BoundedHighCache,
+    ];
+
+    /// 配置与接口里的写法（与 serde 的 snake_case 一致）。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NoCache => "no_cache",
+            Self::CurrentHighCache => "current_high_cache",
+            Self::PrefixTool => "prefix_tool",
+            Self::StableSegmentCache => "stable_segment_cache",
+            Self::PrefixToolPlus => "prefix_tool_plus",
+            Self::BoundedHighCache => "bounded_high_cache",
+        }
+    }
+
     /// 走本地模拟缓存（high cache 模拟、前缀追踪）链路的策略。
     pub fn uses_high_cache_simulation(self) -> bool {
         matches!(self, Self::CurrentHighCache | Self::BoundedHighCache)
@@ -2239,7 +2262,10 @@ impl CachePolicyConfig {
 /// 封装在一个实现里；`cache_strategy` 是唯一的注册/查找分发点。新增策略 = 写一个实现 +
 /// 在 `cache_strategy` 注册 + 给 `PromptCacheStrategyType` 增一个值。行为与原枚举 match 逐字节一致。
 /// 平台差异（如 Gemini 无缓存写）正交地由能力位在 shaping 核心对任意策略统一施加，不在此处。
+/// 策略与平台的绑定在 `platforms` 声明：路由的某个平台入口只能挂绑定了该平台的策略。
 pub(crate) trait CacheStrategy: Sync {
+    /// 这个策略绑定的平台。没有缺省值：新增策略时必须显式选择它适用的平台。
+    fn platforms(&self) -> &'static [Platform];
     fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy;
     fn apply_override_fields(
         &self,
@@ -2260,6 +2286,9 @@ fn high_cache_namespace(patch: &CacheRoutePolicyPatch, prefix: &str) -> Option<S
 
 struct NoCacheStrategy;
 impl CacheStrategy for NoCacheStrategy {
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Claude, Platform::Gemini]
+    }
     fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy {
         config.no_cache_policy(base)
     }
@@ -2280,6 +2309,9 @@ impl CacheStrategy for NoCacheStrategy {
 
 struct CurrentHighCacheStrategy;
 impl CacheStrategy for CurrentHighCacheStrategy {
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Claude, Platform::Gemini]
+    }
     fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy {
         let mut policy = config.current_high_cache_template(base);
         policy.cache_type = PromptCacheStrategyType::CurrentHighCache;
@@ -2306,6 +2338,9 @@ impl CacheStrategy for CurrentHighCacheStrategy {
 
 struct BoundedHighCacheStrategy;
 impl CacheStrategy for BoundedHighCacheStrategy {
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Claude, Platform::Gemini]
+    }
     fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy {
         config.bounded_high_cache_template(base)
     }
@@ -2330,6 +2365,9 @@ impl CacheStrategy for BoundedHighCacheStrategy {
 
 struct PrefixToolStrategy;
 impl CacheStrategy for PrefixToolStrategy {
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Claude, Platform::Gemini]
+    }
     fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy {
         let mut policy = config.prefix_tool_template(base);
         policy.cache_type = PromptCacheStrategyType::PrefixTool;
@@ -2352,6 +2390,9 @@ impl CacheStrategy for PrefixToolStrategy {
 
 struct PrefixToolPlusStrategy;
 impl CacheStrategy for PrefixToolPlusStrategy {
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Claude, Platform::Gemini]
+    }
     fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy {
         let mut policy = config.prefix_tool_plus_template(base);
         policy.cache_type = PromptCacheStrategyType::PrefixToolPlus;
@@ -2374,6 +2415,9 @@ impl CacheStrategy for PrefixToolPlusStrategy {
 
 struct StableSegmentCacheStrategy;
 impl CacheStrategy for StableSegmentCacheStrategy {
+    fn platforms(&self) -> &'static [Platform] {
+        &[Platform::Claude, Platform::Gemini]
+    }
     fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy {
         let mut policy = config.stable_segment_template(base);
         policy.cache_type = PromptCacheStrategyType::StableSegmentCache;
@@ -2411,6 +2455,37 @@ pub(crate) fn cache_strategy(strategy_type: PromptCacheStrategyType) -> &'static
         PromptCacheStrategyType::PrefixToolPlus => &PREFIX_TOOL_PLUS_STRATEGY,
         PromptCacheStrategyType::StableSegmentCache => &STABLE_SEGMENT_CACHE_STRATEGY,
     }
+}
+
+/// 策略绑定的平台（策略 → 平台）。
+pub fn cache_strategy_platforms(strategy_type: PromptCacheStrategyType) -> &'static [Platform] {
+    cache_strategy(strategy_type).platforms()
+}
+
+/// 平台是否可以挂这个策略。
+pub fn platform_supports_cache_strategy(
+    platform: Platform,
+    strategy_type: PromptCacheStrategyType,
+) -> bool {
+    cache_strategy_platforms(strategy_type).contains(&platform)
+}
+
+/// 平台下可选的策略（平台 → 策略），按展示顺序。
+pub fn platform_cache_strategies(platform: Platform) -> Vec<PromptCacheStrategyType> {
+    PromptCacheStrategyType::ALL
+        .into_iter()
+        .filter(|strategy_type| platform_supports_cache_strategy(platform, *strategy_type))
+        .collect()
+}
+
+/// 平台的默认策略：路由没写 `cacheType` 时用的 `current_high_cache`；
+/// 平台没有绑定它时取该平台的第一个可选策略。
+pub fn default_cache_strategy_for_platform(platform: Platform) -> Option<PromptCacheStrategyType> {
+    let default = PromptCacheStrategyType::default();
+    if platform_supports_cache_strategy(platform, default) {
+        return Some(default);
+    }
+    platform_cache_strategies(platform).into_iter().next()
 }
 
 #[derive(Debug, Clone, PartialEq)]
