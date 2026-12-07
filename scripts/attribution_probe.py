@@ -16,6 +16,8 @@
 import argparse
 import base64
 import hashlib
+import http.client
+import io
 import json
 import re
 import sys
@@ -34,6 +36,10 @@ INTEGER_PROMPTS = [
 # kiro-rs 的签名分支（见 src/anthropic/signature.rs）。
 LEGACY_MARKER = b"kiro-rs-compat-thinking-signature-v1\0"
 KIROGO_PREFIX = b"kirogo-thinking-signature-block-"
+
+
+class ProbeError(RuntimeError):
+    pass
 
 
 def api_root(url: str) -> str:
@@ -63,10 +69,20 @@ def request(method: str, url: str, hdrs: dict, body: dict = None, timeout: int =
         return urllib.request.urlopen(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
         return exc
+    except OSError as exc:
+        raise ProbeError(f"请求失败: {exc}") from exc
+
+
+def read_text(resp):
+    try:
+        with resp:
+            return resp.read().decode("utf-8", "replace")
+    except (OSError, http.client.HTTPException) as exc:
+        raise ProbeError(f"读取响应失败: {exc}") from exc
 
 
 def read_json(resp):
-    raw = resp.read().decode("utf-8", "replace")
+    raw = read_text(resp)
     try:
         return json.loads(raw)
     except json.JSONDecodeError:
@@ -75,10 +91,16 @@ def read_json(resp):
 
 def list_models(root: str, key: str) -> list:
     resp = request("GET", f"{root}/models", headers(key), timeout=60)
+    status = getattr(resp, "status", getattr(resp, "code", 0))
+    if status != 200:
+        detail = read_text(resp)[:200]
+        raise ProbeError(f"模型清单读取失败: HTTP {status}: {detail}")
     payload = read_json(resp)
     if payload is None:
-        raise SystemExit(f"模型清单读取失败: HTTP {getattr(resp, 'code', '?')}")
+        raise ProbeError("模型清单读取失败: HTTP 200 响应不是 JSON")
     entries = payload.get("data") if isinstance(payload, dict) else payload
+    if not isinstance(entries, list):
+        raise ProbeError("模型清单读取失败: HTTP 200 响应缺少模型数组")
     names = []
     for entry in entries or []:
         name = entry.get("id") if isinstance(entry, dict) else entry
@@ -98,10 +120,15 @@ def ask_text(root: str, key: str, model: str, prompt: str, timeout: int = 180):
     resp = request("POST", f"{root}/messages", headers(key), body, timeout)
     status = getattr(resp, "status", getattr(resp, "code", 0))
     if status != 200:
-        return status, resp.read().decode("utf-8", "replace")[:200]
+        return status, read_text(resp)[:200]
     data = read_json(resp)
-    if data is None:
-        return status, "<unparsable body>"
+    if not isinstance(data, dict) or not isinstance(data.get("content"), list):
+        raise ProbeError("HTTP 200 响应缺少 content 数组")
+    if any(not isinstance(block, dict) for block in data["content"]):
+        raise ProbeError("HTTP 200 响应包含无效 content 块")
+    if any(block.get("type") == "text" and not isinstance(block.get("text"), str)
+           for block in data["content"]):
+        raise ProbeError("HTTP 200 响应包含无效 text 字段")
     text = "".join(
         block.get("text", "")
         for block in data.get("content", [])
@@ -116,7 +143,11 @@ def integer_probes(root: str, key: str, model: str) -> None:
     print("=" * 70)
     seen = []
     for index, prompt in enumerate(INTEGER_PROMPTS, 1):
-        status, text = ask_text(root, key, model, prompt)
+        try:
+            status, text = ask_text(root, key, model, prompt)
+        except ProbeError as exc:
+            print(f"[{index}] {exc}")
+            continue
         if status != 200:
             print(f"[{index}] HTTP {status}: {text}")
             continue
@@ -145,8 +176,13 @@ def sweep(root: str, key: str) -> None:
         replies = []
         flat = []
         for prompt in INTEGER_PROMPTS:
-            status, text = ask_text(root, key, model, prompt)
+            try:
+                status, text = ask_text(root, key, model, prompt)
+            except ProbeError as exc:
+                print(f"[{model}] {exc}")
+                continue
             if status != 200:
+                print(f"[{model}] HTTP {status}: {text}")
                 continue
             found = [int(n) for n in re.findall(r"\d+", text)]
             replies.append(found)
@@ -156,6 +192,23 @@ def sweep(root: str, key: str) -> None:
         print(f"| {model} | {shown} | {mean} | |")
     print()
     print("最后一列留给官方同模型的回答：拿同一组题问官方 API，分布明显不同才说明被换过。")
+
+
+def sse_data(resp):
+    parts = []
+    # SSE permits CR, LF and CRLF, including across response read boundaries.
+    for raw in io.TextIOWrapper(resp, encoding="utf-8", errors="replace", newline=None):
+        line = raw.rstrip("\r\n")
+        if not line:
+            if parts:
+                yield "\n".join(parts)
+                parts = []
+            continue
+        field, _, value = line.partition(":")
+        if field == "data":
+            parts.append(value[1:] if value.startswith(" ") else value)
+    if parts:
+        yield "\n".join(parts)
 
 
 def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
@@ -171,49 +224,75 @@ def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
     }
     if thinking:
         body["thinking"] = {"type": "enabled", "budget_tokens": 1024}
-    resp = request("POST", f"{root}/messages", headers(key), body)
+        body["max_tokens"] = 1056
+    try:
+        resp = request("POST", f"{root}/messages", headers(key), body)
+    except ProbeError as exc:
+        print(exc)
+        return
     status = getattr(resp, "status", getattr(resp, "code", 0))
     if status != 200:
-        print(f"HTTP {status}: {resp.read().decode('utf-8', 'replace')[:400]}")
+        print(f"HTTP {status}: {read_text(resp)[:400]}")
+        return
+    if resp.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "text/event-stream":
+        resp.close()
+        print("HTTP 200 响应不是 SSE（text/event-stream）")
         return
 
     events = []
     signature_parts = {}
     first_message = None
     usage = None
-    for raw in resp:
-        line = raw.decode("utf-8", "replace").rstrip("\r\n")
-        if not line.startswith("data:"):
-            continue
-        payload = line[5:].strip()
-        if payload == "[DONE]":
-            events.append("[DONE]")
-            continue
-        try:
-            event = json.loads(payload)
-        except json.JSONDecodeError:
-            events.append("<unparsable>")
-            continue
-        etype = event.get("type", "?")
-        events.append(etype)
-        if etype == "message_start":
-            first_message = event.get("message", {})
-            initial_usage = first_message.get("usage")
-            if isinstance(initial_usage, dict):
-                usage = dict(initial_usage)
-        if etype == "content_block_delta":
-            delta = event.get("delta", {})
-            if delta.get("type") == "signature_delta":
-                signature = delta.get("signature")
-                if isinstance(signature, str):
-                    # A signature can span deltas; keep each block independent.
-                    signature_parts.setdefault(event.get("index"), []).append(signature)
-        if etype == "message_delta":
-            final_usage = event.get("usage")
-            if isinstance(final_usage, dict):
-                # Final deltas often contain only output tokens.
-                usage = dict(usage or {})
-                usage.update(final_usage)
+    warnings = []
+    stream_errors = []
+    try:
+        with resp:
+            for payload in sse_data(resp):
+                if payload.strip() == "[DONE]":
+                    events.append("[DONE]")
+                    break
+                try:
+                    event = json.loads(payload)
+                except json.JSONDecodeError:
+                    warnings.append("SSE data 不是 JSON")
+                    continue
+                if not isinstance(event, dict):
+                    warnings.append("SSE 事件不是对象")
+                    continue
+                etype = event.get("type", "?")
+                events.append(str(etype))
+                if etype == "error":
+                    stream_errors.append(event.get("error"))
+                if etype == "message_start":
+                    message = event.get("message")
+                    if not isinstance(message, dict):
+                        warnings.append("message_start.message 不是对象")
+                        continue
+                    first_message = message
+                    initial_usage = first_message.get("usage")
+                    if isinstance(initial_usage, dict):
+                        usage = dict(initial_usage)
+                if etype == "content_block_delta":
+                    delta = event.get("delta")
+                    if not isinstance(delta, dict):
+                        warnings.append("content_block_delta.delta 不是对象")
+                        continue
+                    if delta.get("type") == "signature_delta":
+                        signature = delta.get("signature")
+                        index = event.get("index")
+                        if type(index) is not int or index < 0 or not isinstance(signature, str):
+                            warnings.append("signature_delta 缺少有效 index/signature")
+                            continue
+                        # A signature can span deltas; keep each block independent.
+                        signature_parts.setdefault(index, []).append(signature)
+                if etype == "message_delta":
+                    final_usage = event.get("usage")
+                    if isinstance(final_usage, dict):
+                        # Final deltas often contain only output tokens.
+                        usage = dict(usage or {})
+                        usage.update(final_usage)
+    except (OSError, http.client.HTTPException) as exc:
+        warnings.append(f"流读取失败: {exc}")
 
     signatures = ["".join(parts) for parts in signature_parts.values()]
 
@@ -221,13 +300,20 @@ def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
     print("  " + " -> ".join(events[:40]) + (" ..." if len(events) > 40 else ""))
     if first_message:
         message_id = first_message.get("id") or ""
-        print(f"message.id={message_id!r} 前缀正确={message_id.startswith('msg_01')}")
+        prefix_correct = isinstance(message_id, str) and message_id.startswith("msg_01")
+        print(f"message.id={message_id!r} 前缀正确={prefix_correct}")
         print(f"回显 model={first_message.get('model')!r}"
               + ("   （与请求一致）" if first_message.get("model") == model else "   （与请求不一致）"))
-        print(f"usage={json.dumps(usage, ensure_ascii=False) if usage else None}")
-        missing = [k for k in ("input_tokens", "output_tokens") if not usage or k not in usage]
-        if missing:
-            print(f"usage 缺字段: {missing}")
+    print(f"usage={json.dumps(usage, ensure_ascii=False) if usage is not None else None}")
+    missing = [k for k in ("input_tokens", "output_tokens") if not usage or k not in usage]
+    if missing:
+        print(f"usage 缺字段: {missing}")
+    if "message_stop" not in events and "[DONE]" not in events:
+        warnings.append("流未包含 message_stop/[DONE]，不能视为完整响应")
+    for error in stream_errors:
+        print(f"流式错误: {json.dumps(error, ensure_ascii=False)}")
+    for warning in warnings:
+        print(f"格式/读取警告: {warning}")
 
     if thinking:
         print()
@@ -243,7 +329,7 @@ def classify_signature(sig) -> str:
     if not sig:
         return "空签名（原始 Anthropic 不会这样）"
     try:
-        raw = base64.b64decode(sig, validate=False)
+        raw = base64.b64decode(sig, validate=True)
     except (ValueError, TypeError):
         return "不是 base64"
     if raw.startswith(LEGACY_MARKER):
@@ -284,4 +370,8 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ProbeError as exc:
+        print(exc, file=sys.stderr)
+        raise SystemExit(1)
