@@ -45,13 +45,37 @@ class ProbeError(RuntimeError):
     pass
 
 
-def url_origin(url):
+def normalized_url(url):
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ProbeError("请求 URL 必须包含 HTTP(S) 来源")
+    # urllib unquotes the authority after parsing. Reject ambiguous separators
+    # and use the same canonical ASCII authority for checks and actual sending.
+    if "%" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+        raise ProbeError("请求 URL 来源不允许转义分隔符或用户信息")
     port = parsed.port
     if port is not None and not 1 <= port <= 65535:
         raise ProbeError("请求 URL 端口必须在 1..65535")
+    hostname = parsed.hostname
+    if ":" in hostname:
+        authority = f"[{hostname}]"
+    else:
+        hostname = hostname.encode("idna").decode("ascii")
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", hostname):
+            raise ProbeError("请求 URL 主机名无效")
+        authority = hostname
+    if port is not None:
+        authority += f":{port}"
+    return urllib.parse.urlunsplit((
+        parsed.scheme, authority,
+        urllib.parse.quote(parsed.path, safe="/%:@!$&'()*+,;=-._~"),
+        urllib.parse.quote(parsed.query, safe="%/?@!$&'()*+,;=:-._~"), "",
+    ))
+
+
+def url_origin(url):
+    parsed = urllib.parse.urlsplit(normalized_url(url))
+    port = parsed.port
     return parsed.scheme, parsed.hostname, port if port is not None else (443 if parsed.scheme == "https" else 80)
 
 
@@ -59,6 +83,7 @@ class ProbeRedirectHandler(urllib.request.HTTPRedirectHandler):
     http_error_308 = urllib.request.HTTPRedirectHandler.http_error_302
 
     def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+        newurl = normalized_url(newurl)
         if url_origin(req.full_url) != url_origin(newurl):
             raise ProbeError("拒绝向不同来源重定向认证请求")
         # Preserve 307/308 across older urllib dispatch/method implementations.
@@ -90,13 +115,7 @@ def headers(key: str) -> dict:
 def request(method: str, url: str, hdrs: dict, body: dict = None, timeout: int = 180):
     data = json.dumps(body).encode("utf-8") if body is not None else None
     try:
-        url_origin(url)
-        parsed = urllib.parse.urlsplit(url)
-        url = urllib.parse.urlunsplit((
-            parsed.scheme, parsed.netloc,
-            urllib.parse.quote(parsed.path, safe="/%:@!$&'()*+,;=-._~"),
-            urllib.parse.quote(parsed.query, safe="%/?@!$&'()*+,;=:-._~"), "",
-        ))
+        url = normalized_url(url)
         req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
         return urllib.request.build_opener(ProbeRedirectHandler()).open(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
