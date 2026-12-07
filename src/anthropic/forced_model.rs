@@ -652,16 +652,47 @@ pub(crate) fn resolve_forced_target(
         return None;
     }
     let (base, display_requested_thinking) = canonical_base(display_model);
-    let family = display_family(&base)?;
-    let spec = display_spec_for(display_model)?;
-    let exact = display_model.to_ascii_lowercase().replace('.', "-");
+    let display_lowercase = display_model.to_ascii_lowercase();
+    let exact = display_lowercase.replace('.', "-");
     let (without_compat_suffixes, _) = strip_model_compat_suffixes(&exact);
-    let target_model = config
+    let configured_target = config
         .model_overrides
-        .get(&exact)
+        .get(&display_lowercase)
+        .or_else(|| config.model_overrides.get(&exact))
         .or_else(|| config.model_overrides.get(&without_compat_suffixes))
         .or_else(|| config.model_overrides.get(&base))
-        .cloned()
+        .cloned();
+
+    // 非 Claude 外显名（glm-5、deepseek-3.2、kimi-k3、minimax-*、qwen3-coder-next 等）没有自己的
+    // 族和公开规格。只有在 `model_overrides` 里显式写了目标时才收敛：身份、thinking 语义都跟着
+    // 目标 Claude 模型走，响应里的 model 字段仍回显客户端请求的原名。没配映射就保持原样放行。
+    let (family, spec) = match (display_family(&base), display_spec_for(display_model)) {
+        (Some(family), Some(spec)) => (family, spec),
+        _ => {
+            let target_model = configured_target?;
+            let spec = display_spec_for(&target_model)?;
+            let (display_name, display_id) = display_identity_for(&target_model)?;
+            return Some(ForcedTarget {
+                display_model: display_model.to_string(),
+                target_model,
+                routing_note: None,
+                display_requested_thinking,
+                default_thinking_enabled: config.default_thinking_enabled,
+                default_thinking_display: config.default_thinking_display,
+                spec,
+                display_name,
+                display_id,
+                client_input_tokens: 0,
+                knowledge_facts: 0,
+                interleaved_text_as_thinking: config.interleaved_text_as_thinking,
+                target_window_tokens: FORCED_TARGET_DEFAULT_WINDOW_TOKENS,
+                too_long_response: config.context_backoff.too_long_response,
+                fit: None,
+            });
+        }
+    };
+
+    let target_model = configured_target
         .or_else(|| {
             config
                 .rules
@@ -1941,6 +1972,44 @@ mod tests {
         let config = config();
         assert!(resolve_forced_target("deepseek-3.2", &config).is_none());
         assert!(resolve_forced_target("", &config).is_none());
+    }
+
+    /// 开放权重模型名当成外显名时，只有显式配置了目标才收敛；身份和规格跟着目标 Claude 模型走，
+    /// 响应里的 model 字段仍是客户端请求的原名。
+    #[test]
+    fn mapped_open_weights_alias_routes_to_its_claude_target() {
+        const ALIASES: &[&str] = &[
+            "glm-5",
+            "deepseek-3.2",
+            "kimi-k3",
+            "minimax-m2.1",
+            "minimax-m2.5",
+            "qwen3-coder-next",
+        ];
+        let mut config = config();
+        for alias in ALIASES {
+            config
+                .model_overrides
+                .insert((*alias).to_string(), "claude-sonnet-4-5".to_string());
+        }
+        for alias in ALIASES {
+            let forced = resolve_forced_target(alias, &config)
+                .unwrap_or_else(|| panic!("{alias} should resolve to its configured target"));
+            assert_eq!(forced.target_model, "claude-sonnet-4-5", "{alias}");
+            assert_eq!(forced.display_model, *alias, "{alias}");
+            assert_eq!(forced.spec.canonical_id, "claude-sonnet-4-5", "{alias}");
+            assert_eq!(forced.display_name, "Claude Sonnet 4.5", "{alias}");
+        }
+    }
+
+    /// 映射目标本身不是 Claude 时不收敛，避免把别名指向另一个开放权重模型。
+    #[test]
+    fn open_weights_alias_with_non_claude_target_is_not_rewritten() {
+        let mut config = config();
+        config
+            .model_overrides
+            .insert("glm-5".to_string(), "glm-5".to_string());
+        assert!(resolve_forced_target("glm-5", &config).is_none());
     }
 
     /// A request for the target model itself is forced too: without the identity card and the
