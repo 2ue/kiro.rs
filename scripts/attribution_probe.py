@@ -54,12 +54,14 @@ def url_origin(url):
 
 
 class ProbeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    http_error_308 = urllib.request.HTTPRedirectHandler.http_error_302
+
     def redirect_request(self, req, fp, code, msg, hdrs, newurl):
         if url_origin(req.full_url) != url_origin(newurl):
             raise ProbeError("拒绝向不同来源重定向认证请求")
-        # urllib before Python 3.14 rejects POST 307/308. Keep its body/method.
-        if req.get_method() == "POST" and code in (307, 308):
-            return urllib.request.Request(newurl, data=req.data, headers=dict(req.header_items()), method="POST")
+        # Preserve 307/308 across older urllib dispatch/method implementations.
+        if req.get_method() in ("GET", "HEAD", "POST") and code in (307, 308):
+            return urllib.request.Request(newurl, data=req.data, headers=dict(req.header_items()), method=req.get_method())
         return super().redirect_request(req, fp, code, msg, hdrs, newurl)
 
 
@@ -271,11 +273,19 @@ def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
     usage = None
     warnings = []
     stream_errors = []
+    terminal = False
+    trailing_event_warned = False
     try:
         with resp:
             for payload in sse_data(resp):
+                if terminal:
+                    if not trailing_event_warned:
+                        warnings.append("[DONE] 后存在额外 data，已忽略其业务内容")
+                        trailing_event_warned = True
+                    continue
                 if payload.strip() == "[DONE]":
                     events.append("[DONE]")
+                    terminal = True
                     continue
                 try:
                     event = json.loads(payload)
