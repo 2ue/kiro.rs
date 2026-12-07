@@ -65,7 +65,7 @@ def normalized_url(url):
     if port is not None and not 1 <= port <= 65535:
         raise ProbeError("请求 URL 端口必须在 1..65535")
     hostname = parsed.hostname
-    if parsed.netloc.startswith("["):
+    if "[" in parsed.netloc or "]" in parsed.netloc:
         if not re.fullmatch(r"\[[^\[\]]+\](?::[0-9]+)?", parsed.netloc):
             raise ProbeError("请求 URL 的 IP 字面量来源格式无效")
         # Preserve the literal category; IPvFuture must not become a DNS name.
@@ -118,15 +118,27 @@ class ProbeRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 def api_root(url: str) -> str:
-    check_url_text(url)
-    root = url.rstrip("/")
+    try:
+        parsed = urllib.parse.urlsplit(normalized_url(url))
+    except ValueError as exc:
+        raise ProbeError(f"请求 URL 无效: {exc}") from exc
+    root = parsed.path.rstrip("/")
     for suffix in ("/messages", "/chat/completions", "/responses"):
         if root.endswith(suffix):
             root = root[: -len(suffix)]
             break
     if not root.endswith("/v1"):
         root += "/v1"
-    return root
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, root, parsed.query, ""))
+
+
+def api_endpoint(root: str, name: str) -> str:
+    check_url_text(root)
+    try:
+        parsed = urllib.parse.urlsplit(root)
+    except ValueError as exc:
+        raise ProbeError(f"请求 URL 无效: {exc}") from exc
+    return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path + "/" + name, parsed.query, ""))
 
 
 def headers(key: str) -> dict:
@@ -167,7 +179,7 @@ def read_json(resp):
 
 
 def list_models(root: str, key: str) -> list:
-    resp = request("GET", f"{root}/models", headers(key), timeout=60)
+    resp = request("GET", api_endpoint(root, "models"), headers(key), timeout=60)
     status = getattr(resp, "status", getattr(resp, "code", 0))
     if status != 200:
         detail = read_text(resp)[:200]
@@ -194,7 +206,7 @@ def ask_text(root: str, key: str, model: str, prompt: str, timeout: int = 180):
         "temperature": 1.0,
         "messages": [{"role": "user", "content": prompt}],
     }
-    resp = request("POST", f"{root}/messages", headers(key), body, timeout)
+    resp = request("POST", api_endpoint(root, "messages"), headers(key), body, timeout)
     status = getattr(resp, "status", getattr(resp, "code", 0))
     if status != 200:
         return status, read_text(resp)[:200]
@@ -307,7 +319,7 @@ def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
         body["thinking"] = {"type": "enabled", "budget_tokens": 1024}
         body["max_tokens"] = 1056
     try:
-        resp = request("POST", f"{root}/messages", headers(key), body)
+        resp = request("POST", api_endpoint(root, "messages"), headers(key), body)
     except ProbeError as exc:
         print(exc)
         return
