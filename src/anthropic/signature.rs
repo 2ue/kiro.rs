@@ -90,6 +90,7 @@ fn expand_filler(payload: &mut Vec<u8>, target: usize, salt: &[u8]) {
     payload.truncate(target);
 }
 
+#[cfg(test)]
 fn signature_with_marker(marker: &[u8], thinking: &str) -> String {
     let digest = Sha256::digest(thinking.as_bytes());
     let mut payload = Vec::with_capacity(marker.len() + digest.len());
