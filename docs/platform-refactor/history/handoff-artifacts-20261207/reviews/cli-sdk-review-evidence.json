@@ -1,0 +1,108 @@
+{
+  "reviewDate": "2026-12-05",
+  "installedPackage": {
+    "name": "@google/gemini-cli",
+    "version": "0.36.0",
+    "description": "Gemini CLI",
+    "license": "Apache-2.0",
+    "repository": {
+      "type": "git",
+      "url": "git+https://github.com/google-gemini/gemini-cli.git"
+    },
+    "type": "module",
+    "bin": {
+      "gemini": "bundle/gemini.js"
+    },
+    "files": [
+      "bundle/"
+    ],
+    "engines": {
+      "node": ">=20"
+    },
+    "optionalDependencies": {
+      "@lydell/node-pty": "1.1.0",
+      "@lydell/node-pty-darwin-arm64": "1.1.0",
+      "@lydell/node-pty-darwin-x64": "1.1.0",
+      "@lydell/node-pty-linux-x64": "1.1.0",
+      "@lydell/node-pty-win32-arm64": "1.1.0",
+      "@lydell/node-pty-win32-x64": "1.1.0",
+      "keytar": "^7.9.0",
+      "node-pty": "^1.0.0"
+    }
+  },
+  "sourceRoot": "<ORIGINAL_HOME>/.volta/tools/image/packages/@google/gemini-cli/lib/node_modules/@google/gemini-cli",
+  "files": [
+    {
+      "path": "<ORIGINAL_HOME>/.volta/tools/image/packages/@google/gemini-cli/lib/node_modules/@google/gemini-cli/package.json",
+      "sha256": "7821e5bcbcd4dcf1b03069e4b07c31b5a9655af59dc7d5708a8409b63a3ccab3",
+      "bytes": 698
+    },
+    {
+      "path": "<ORIGINAL_HOME>/.volta/tools/image/packages/@google/gemini-cli/lib/node_modules/@google/gemini-cli/bundle/gemini.js",
+      "sha256": "7ba867ba379213ef12635fd98cf106cd5161fc0f538057c0508fcea22992690a",
+      "bytes": 521854
+    },
+    {
+      "path": "<ORIGINAL_HOME>/.volta/tools/image/packages/@google/gemini-cli/lib/node_modules/@google/gemini-cli/bundle/chunk-S2IQOR7T.js",
+      "sha256": "0b6a31bac73cc0258270250d6488bce225ffd717670f26edd57abb02b1dcd8d8",
+      "bytes": 1954051,
+      "bundledSdkVersion": "1.30.0",
+      "hasPostSseErrorCheck": false,
+      "rawChunkErrorCheck": true,
+      "decodedSseResponseConstructedWithoutErrorCheck": true
+    },
+    {
+      "path": "<ORIGINAL_HOME>/.volta/tools/image/packages/@google/gemini-cli/lib/node_modules/@google/gemini-cli/bundle/chunk-MYI75E6G.js",
+      "sha256": "fa259796a5a1e675b3db3c9c86f4e061808751bc426ec6fd031e7e99ca0b063e",
+      "bytes": 1956553,
+      "bundledSdkVersion": "1.30.0",
+      "hasPostSseErrorCheck": false,
+      "rawChunkErrorCheck": true,
+      "decodedSseResponseConstructedWithoutErrorCheck": true
+    },
+    {
+      "path": "<ORIGINAL_HOME>/.volta/tools/image/packages/@google/gemini-cli/lib/node_modules/@google/gemini-cli/bundle/chunk-QVTX2M5J.js",
+      "sha256": "683c74cd4223fbe2c7d16cef282155a733d4bf2749022f2afc4e18fcf6f0dd22",
+      "bytes": 14623792
+    }
+  ],
+  "runtimeInvoked": false,
+  "requestsExecuted": false,
+  "packagesInstalled": false,
+  "gemini-cli": {
+    "source": "https://registry.npmjs.org/@google%2fgemini-cli",
+    "registrySha256": "06b4eec956219f48dd2e8ddde9ad0c4f1eb6d7c2dc79edd7b7fb424dc5a990e4",
+    "latest": "0.72.0",
+    "latestPublished": "2026-12-02T05:47:23.314Z",
+    "installedVersionPublished": "2026-04-01T20:23:40.486Z",
+    "installedVersionGenaiDependency": null,
+    "latestGenaiDependency": null,
+    "latestRepository": {
+      "url": "git+https://github.com/google-gemini/gemini-cli.git",
+      "type": "git"
+    },
+    "latestTarball": "https://registry.npmjs.org/@google/gemini-cli/-/gemini-cli-0.72.0.tgz"
+  },
+  "gemini-cli-core": {
+    "source": "https://registry.npmjs.org/@google%2fgemini-cli-core",
+    "registrySha256": "15a8d6f5561b6e2fdf536adf9cf15c777e1352fbb50c77bdb57af47134262187",
+    "latest": "0.72.0",
+    "latestPublished": "2026-12-02T05:39:30.214Z",
+    "installedVersionPublished": "2026-04-01T20:23:18.284Z",
+    "installedVersionGenaiDependency": "1.30.0",
+    "latestGenaiDependency": "1.30.0",
+    "latestRepository": {
+      "url": "git+https://github.com/google-gemini/gemini-cli.git",
+      "type": "git"
+    },
+    "latestTarball": "https://registry.npmjs.org/@google/gemini-cli-core/-/gemini-cli-core-0.72.0.tgz"
+  },
+  "recommendation": {
+    "serverFormat": "Keep Google error JSON and legal SSE framing",
+    "minimumSourceVerifiedSdk": "@google/genai 2.31.0",
+    "preparedOriginalSdk": "@google/genai 3.7.0",
+    "cliVersionProvenFixed": null,
+    "latestCliMetadataStillPinsOldSdk": true,
+    "cliSourceBuildDirection": "Official CLI source with dependency updated to the source-verified fixed original SDK; requires explicit isolated validation and is not an original published CLI pass"
+  }
+}

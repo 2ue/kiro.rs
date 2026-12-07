@@ -4,6 +4,8 @@
 
 平台化与 Gemini 接入的设计及本地验收状态见 [平台重构实施文档](docs/platform-refactor/README.md) 和 [实施进度](docs/platform-refactor/PROGRESS.md)。真实上游录制与客户端验收分别记录，不将合成 mock 结果视为真实上游验收。
 
+换机器或由新接手者继续该任务，从[继续工作指南](docs/platform-refactor/继续工作指南.md)进入：当前完成范围、剩余任务、环境和命令、验收标准及证据索引均在其中。
+
 ## 功能特性
 
 - **账号池调度**：优先级、并发 lease、容量排队、失败换号、首输出前重试、冷却、自动禁用与可选质量评分。

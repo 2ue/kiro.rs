@@ -1,0 +1,84 @@
+{
+  "sdkPath": "<ORIGINAL_HOME>/.volta/tools/image/packages/@enderfga/claw-orchestrator/lib/node_modules/@enderfga/claw-orchestrator/node_modules/@google/genai/dist/node/index.mjs",
+  "sdkSha256": "bea92457cc922ef683c556000e4f35c39b4bc2f1899c1cbcd29026cc184e5c2e",
+  "version": "2.27.0",
+  "results": {
+    "js-results.json": {
+      "sha256": "6378645fe4583da38429a407f7e17fd0a234598230e32c1546d580296a426fe9",
+      "posterror": [
+        {
+          "version": "v1beta",
+          "status": "FAIL",
+          "error": {
+            "name": "Error",
+            "message": "SILENT_STREAM_ERROR: SDK ended successfully after Google error object"
+          },
+          "exception": null,
+          "chunkCount": 2
+        },
+        {
+          "version": "v1",
+          "status": "FAIL",
+          "error": {
+            "name": "Error",
+            "message": "SILENT_STREAM_ERROR: SDK ended successfully after Google error object"
+          },
+          "exception": null,
+          "chunkCount": 2
+        }
+      ]
+    },
+    "python-results.json": {
+      "sha256": "cf09d98a9b91fcfbed2c417e63034470c43b3f85f891e6171b92cb47a2d38a97",
+      "posterror": [
+        {
+          "version": "v1beta",
+          "status": "PASS",
+          "error": null,
+          "exception": {
+            "name": "ServerError",
+            "message": "503 UNAVAILABLE. {'error': {'code': 503, 'message': 'The model service did not respond in time. Please try again. (error id: req_011AzLrNvNGbtf33EBcdqvLx)', 'status': 'UNAVAILABLE'}}",
+            "code": 503
+          },
+          "chunkCount": 1
+        },
+        {
+          "version": "v1",
+          "status": "PASS",
+          "error": null,
+          "exception": {
+            "name": "ServerError",
+            "message": "503 UNAVAILABLE. {'error': {'code': 503, 'message': 'The model service did not respond in time. Please try again. (error id: req_01kWHVqmCfiRz7un2QWkAmZz)', 'status': 'UNAVAILABLE'}}",
+            "code": 503
+          },
+          "chunkCount": 1
+        }
+      ]
+    },
+    "cli-results.json": {
+      "sha256": "f63cdd1b09cb1fb96eedb4913108a751be15e77bc0eea1a30808cce8b4b961a9",
+      "posterror": [
+        {
+          "version": "v1beta",
+          "status": "FAIL",
+          "error": {
+            "name": "AssertionError",
+            "message": "CLI attempted nonlocal network; see network log"
+          },
+          "exception": null,
+          "chunkCount": 0
+        },
+        {
+          "version": "v1",
+          "status": "FAIL",
+          "error": {
+            "name": "AssertionError",
+            "message": "CLI attempted nonlocal network; see network log"
+          },
+          "exception": null,
+          "chunkCount": 0
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,28 @@
+const path=require('node:path');
+const fs=require('node:fs');
+const os=require('node:os');
+const http=require('node:http');
+const https=require('node:https');
+const net=require('node:net');
+const tls=require('node:tls');
+const dns=require('node:dns');
+const {syncBuiltinESMExports}=require('node:module');
+const log=process.env.G7_NETWORK_LOG;
+const record=(kind,detail)=>{if(log)fs.appendFileSync(log,JSON.stringify({at:new Date().toISOString(),kind,...detail})+'\n',{mode:0o600});};
+const allowed=host=>['127.0.0.1','localhost','::1','[::1]'].includes(host);
+const check=(host,kind,detail={})=>{if(!allowed(host)){record('blocked',{operation:kind,host,...detail});throw new Error(`G7 local-only blocked ${kind}: ${host}`);}record('allowed',{operation:kind,host});};
+const ownedRoot=path.resolve(__dirname,'../runtime')+path.sep;
+if(!process.env.GEMINI_CLI_HOME||!path.resolve(process.env.GEMINI_CLI_HOME).startsWith(ownedRoot))throw new Error('Owned worktree GEMINI_CLI_HOME required');
+if(!process.env.TMPDIR||!path.resolve(process.env.TMPDIR).startsWith(ownedRoot))throw new Error('Owned worktree TMPDIR required');
+os.homedir=()=>process.env.GEMINI_CLI_HOME;
+const originalFetch=globalThis.fetch;
+globalThis.fetch=async(input,init)=>{const url=new URL(typeof input==='string'||input instanceof URL?input:input.url);if(url.protocol==='data:'){record('embedded-data',{operation:'fetch',mime:url.pathname.split(',',1)[0],bytes:Buffer.byteLength(url.href)});return originalFetch(input,init);}check(url.hostname,'fetch',{protocol:url.protocol,path:url.pathname});if(url.protocol!=='http:')throw new Error('Only local HTTP allowed');const response=await originalFetch(input,init);if(!response.body)return response;const reader=response.body.getReader();return new Response(new ReadableStream({async pull(controller){const {done,value}=await reader.read();if(done){record('response-end',{path:url.pathname});controller.close();return;}record('response-bytes',{path:url.pathname,base64:Buffer.from(value).toString('base64')});controller.enqueue(value);},cancel(reason){return reader.cancel(reason)}}),{status:response.status,statusText:response.statusText,headers:response.headers});};
+for(const [module,label]of [[http,'http'],[https,'https']])for(const method of ['request','get']){const original=module[method];module[method]=function(...args){const options=args[0];const hostname=typeof options==='string'||options instanceof URL?new URL(options).hostname:options.hostname||options.host||'localhost';check(hostname,`${label}.${method}`,{path:typeof options==='string'||options instanceof URL?new URL(options).pathname:options.path});if(label==='https')throw new Error('Only local HTTP allowed');return original.apply(this,args);};}
+const connect=net.Socket.prototype.connect;
+net.Socket.prototype.connect=function(...args){const opts=args[0];if(typeof opts==='object'){if(opts.host)check(opts.host,'socket');else if(opts.hostname)check(opts.hostname,'socket');else if(!opts.path)check('localhost','socket');}else if(typeof opts==='number'){check(typeof args[1]==='string'?args[1]:'localhost','socket');}return connect.apply(this,args);};
+const tlsConnect=tls.connect;
+tls.connect=function(...args){const opts=args[0];check(typeof opts==='object'?opts.host||'localhost':typeof args[1]==='string'?args[1]:'localhost','tls');return tlsConnect.apply(this,args);};
+const lookup=dns.lookup;
+dns.lookup=function(host,...args){check(host,'dns');return lookup.call(this,host,...args);};
+syncBuiltinESMExports();
+record('guard-installed',{isolatedHome:process.env.GEMINI_CLI_HOME});

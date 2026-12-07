@@ -1,0 +1,29 @@
+services:
+  postgres:
+    image: postgres:16.9-alpine3.21
+    container_name: platform-refactor-test-pg
+    environment:
+      POSTGRES_DB: claude_pool_test
+      POSTGRES_USER: claude_pool
+      POSTGRES_PASSWORD: ${PLATFORM_HANDOFF_PG_PASSWORD:?set a dedicated local test password}
+    ports:
+      - "127.0.0.1:35432:5432"
+    volumes:
+      - handoff-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U claude_pool -d claude_pool_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  redis:
+    image: redis:7.4.5-alpine3.21
+    container_name: platform-refactor-test-redis
+    ports:
+      - "127.0.0.1:36379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+volumes:
+  handoff-postgres:

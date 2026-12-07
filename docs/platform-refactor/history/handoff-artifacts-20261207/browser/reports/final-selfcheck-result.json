@@ -1,0 +1,15 @@
+{
+  "source": "platform-refactor-g6-final-browser-synthetic-v2",
+  "status": "passed",
+  "mode": "pure in-process fixtures and current source DTO/form helpers; no server, browser, Cargo or external requests",
+  "checks": 6,
+  "checked": [
+    "case selector uses current browser page without mutating product code",
+    "hidden listed=false survives the actual source form payload and mock persistence",
+    "hidden fixture never masks an accidental listed=true save on refetch",
+    "persisted Claude cleanup remains Claude while the page filters Gemini",
+    "history gap is exact structured HTTP409 for Gemini statistics while records and None remain available",
+    "normal Some responses carry current platform coverage metadata"
+  ],
+  "distIndexSha256": "3cf9986dbe85712c2a930bc91b486e627eb5c361b1e53278fc673885646925a6"
+}

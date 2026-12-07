@@ -1,0 +1,345 @@
+{
+  "status": "LOCAL_ACTIONABLE_WORK_COMPLETE_ACCEPTANCE_LIMITS_RETAINED",
+  "candidateSha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87",
+  "priorAuditSha256": "f7dd918041885d865e23ee1db7664373dd90f6d638d68eea305e13ae1cbd367c",
+  "priorAuditChecks": 3629,
+  "incrementalAuditChecks": 64,
+  "finalSourceFiles": 335,
+  "sourceDrift": 0,
+  "quickM": {
+    "counts": {
+      "PASS": 21,
+      "FAIL": 0
+    },
+    "cases": [
+      {
+        "case": "normal",
+        "verdict": "PASS"
+      },
+      {
+        "case": "sudden_burst",
+        "verdict": "PASS"
+      },
+      {
+        "case": "sustained_overload",
+        "verdict": "PASS"
+      },
+      {
+        "case": "burst_with_errors_recovering",
+        "verdict": "PASS"
+      },
+      {
+        "case": "burst_with_short_outage",
+        "verdict": "PASS"
+      },
+      {
+        "case": "burst_with_long_outage",
+        "verdict": "PASS"
+      },
+      {
+        "case": "single_account_failing",
+        "verdict": "PASS"
+      },
+      {
+        "case": "connection_resets",
+        "verdict": "PASS"
+      },
+      {
+        "case": "long_stream_burst",
+        "verdict": "PASS"
+      },
+      {
+        "case": "mid_stream_resets",
+        "verdict": "PASS"
+      },
+      {
+        "case": "client_timeouts",
+        "verdict": "PASS"
+      },
+      {
+        "case": "burst_errors_then_recover",
+        "verdict": "PASS"
+      },
+      {
+        "case": "burst_errors_never_recover",
+        "verdict": "PASS"
+      },
+      {
+        "case": "sudden_burst_sustained",
+        "verdict": "PASS"
+      },
+      {
+        "case": "heterogeneous_accounts",
+        "verdict": "PASS"
+      },
+      {
+        "case": "accounts_suspended_then_restored",
+        "verdict": "PASS"
+      },
+      {
+        "case": "steady_ok",
+        "verdict": "PASS"
+      },
+      {
+        "case": "spike_sub2api",
+        "verdict": "PASS"
+      },
+      {
+        "case": "storm_5xx",
+        "verdict": "PASS"
+      },
+      {
+        "case": "storm_429",
+        "verdict": "PASS"
+      },
+      {
+        "case": "queue_overflow",
+        "verdict": "PASS"
+      }
+    ],
+    "lifecycle": {
+      "mode": "quick",
+      "startedAt": "2026-12-05T10:59:22.786538+00:00",
+      "seconds": 1895.7796140419998,
+      "exitCode": 0,
+      "candidate": "<ORIGINAL_WORKTREE>/target/platform-refactor-validation/g7/runtime-fix-candidate/claude-pool",
+      "sha256": "5804e6ca0c50c8da37243895c7785f055e8351f3fd44e071aeff1aa27e719c87",
+      "cleanup": {
+        "noListener19381": true,
+        "noListener39181": true,
+        "databaseAbsent": true,
+        "redis13Empty": true,
+        "instanceAbsent": true,
+        "candidateUnchanged": true
+      },
+      "cleanupAllPass": true,
+      "output": "<ORIGINAL_WORKTREE>/target/platform-refactor-validation/g7/runtime/quick-runtime_fix_20261205_m-results"
+    }
+  },
+  "claudeMatched": {
+    "report": "runtime/claude-runtime-fix-20261205-kkkk/g7-claude-evidence-6q7_87xo/report.json",
+    "comparison": "runtime/claude-runtime-length-matched-comparison-20261205-kkkk.json",
+    "baselineRole": "Explicit old1.0.19 reference only, not5804 runtime validation",
+    "sixCasesPASS": true,
+    "cleanup6PASS": true,
+    "sameCLIAndMock": true,
+    "allOriginalSemanticFieldsEqual": true,
+    "associations": [
+      {
+        "case": "normal",
+        "requests": 1,
+        "attempts": 1,
+        "upstreamCalls": 1,
+        "complete": true
+      },
+      {
+        "case": "stream",
+        "requests": 1,
+        "attempts": 1,
+        "upstreamCalls": 1,
+        "complete": true
+      },
+      {
+        "case": "tools",
+        "requests": 3,
+        "attempts": 3,
+        "upstreamCalls": 3,
+        "complete": true
+      },
+      {
+        "case": "failover",
+        "requests": 1,
+        "attempts": 2,
+        "upstreamCalls": 2,
+        "complete": true
+      },
+      {
+        "case": "long_stream",
+        "requests": 1,
+        "attempts": 1,
+        "upstreamCalls": 1,
+        "complete": true
+      },
+      {
+        "case": "disconnect",
+        "requests": 2,
+        "attempts": 2,
+        "upstreamCalls": 2,
+        "complete": true
+      }
+    ],
+    "actualFixtureDirChars": 178,
+    "actualToolsTotalInputTokens": [
+      392,
+      487,
+      582
+    ]
+  },
+  "oldKFalseRetained": true,
+  "pendingLocalRuns": [],
+  "unmet": [
+    "B15 Gemini CLI two silent posterror FAIL",
+    "G3 real Gemini accounts/recordings not supplied",
+    "G4 official seed/real fixture directory acceptance not supplied",
+    "Publish/release gates not fulfilled",
+    "Full i aggregate persisted usage drops273338; no zero-loss claim"
+  ],
+  "sources": [
+    {
+      "path": "runtime-candidate-final-review.json",
+      "bytes": 60877,
+      "sha256": "f7dd918041885d865e23ee1db7664373dd90f6d638d68eea305e13ae1cbd367c"
+    },
+    {
+      "path": "runtime-fix-gates/final-source-hashes.json",
+      "bytes": 35903,
+      "sha256": "b66ec0383435871e87640868a7061041705f442b9007db015665301a22e63bcd"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/SUMMARY.md",
+      "bytes": 7469,
+      "sha256": "bae3deb4ee9eff9b07fdaa90ae214d6c7d1865e0eb4d56a048cd273954fed3b7"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/normal.json",
+      "bytes": 6975,
+      "sha256": "e9dd5ec8b17bb4c0fc1c89496b3bd3678b5602935b79083c51cee2f4c0f43466"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/sudden_burst.json",
+      "bytes": 19162,
+      "sha256": "69dde3ba86e6e8304b3620a2b32809dac0b347c1bf78670164be9da33a4d6380"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/sustained_overload.json",
+      "bytes": 21745,
+      "sha256": "461dc04de6ab85c7c02c49ad7aad97880691e1814469c65a92b82112182e0252"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/burst_with_errors_recovering.json",
+      "bytes": 25280,
+      "sha256": "cf35c6fcddbc216b4b919ee4aac98cb637db1cbe8009f372b4b0042b95285266"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/burst_with_short_outage.json",
+      "bytes": 22239,
+      "sha256": "f15aa1e0a8ea807128a2bc64fae343223a58c63ee3c73af0d0b4d2b9ad3a9f43"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/burst_with_long_outage.json",
+      "bytes": 25348,
+      "sha256": "06dfa733497e14fe01b7ef6a88cd0228358ac42be824dda76f06b383694da6a5"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/single_account_failing.json",
+      "bytes": 13464,
+      "sha256": "49dc306950d17a5d627d6b6077810acfc6f937e2760b637ce64eacb70d09dc08"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/connection_resets.json",
+      "bytes": 12700,
+      "sha256": "55cb20b21cac91a1f0e7de27ece0c2c8a61b0d6d2fdddaf7909c93f88b5612eb"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/long_stream_burst.json",
+      "bytes": 16573,
+      "sha256": "d3b28482fa8a60b289dca23f0aaaa2f27a27e958bcfb4668e6c64d83569b38f6"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/mid_stream_resets.json",
+      "bytes": 12548,
+      "sha256": "7e4900f58b802977169a1454e97108d9da411c652215dd7ac903bad2f4310ccc"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/client_timeouts.json",
+      "bytes": 11595,
+      "sha256": "944c62b151de4a96dfe973a9206e07c3382649858b115c94f8745a765ec72e8c"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/burst_errors_then_recover.json",
+      "bytes": 32239,
+      "sha256": "e78447ca1fb1d1c5d58bf750a03d74eb38c1ea7f49d3bcbe9162cd27313210c8"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/burst_errors_never_recover.json",
+      "bytes": 47355,
+      "sha256": "034ddcb1bd7d769a53c9fd19aba9cbbba558389d2706908d80117dee7d83c270"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/sudden_burst_sustained.json",
+      "bytes": 40189,
+      "sha256": "7a79ffdd3411fc5a1b156a469c1cdeba415f47c7e7c39af74c76cb8086cc0b23"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/heterogeneous_accounts.json",
+      "bytes": 69146,
+      "sha256": "e916a6c9f90ba720a4de58b78ed94b3e5f55b9ce4636b40e7a012dbbcf102be3"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/accounts_suspended_then_restored.json",
+      "bytes": 63004,
+      "sha256": "56f71b86fc9bc409346eaccdce7265c522fca49b336ad1ff130a5f73485e1bec"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/steady_ok.json",
+      "bytes": 98986,
+      "sha256": "f5a173ad402bb425aedbd8f22eca8b1a8e8a3f650e160827de6f2f7b7fb2e3d6"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/spike_sub2api.json",
+      "bytes": 212868,
+      "sha256": "b0dba1124a84cea32e3187bc2a3b62bfbeb0ec77027ca24d486987bac9805047"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/storm_5xx.json",
+      "bytes": 128658,
+      "sha256": "7feac96ec07cbcffba5e73cc2ae186faa963899b8080e01f5fee54e3e64ac910"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/storm_429.json",
+      "bytes": 130009,
+      "sha256": "9f346c8325c2a3349c68317f9b36621480953dfbf76deec0c8473966528721e0"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/queue_overflow.json",
+      "bytes": 132137,
+      "sha256": "73bf1698d5be82a5286ad469630cd8bfc72e18f500d041f6d067d22d6ac1350e"
+    },
+    {
+      "path": "runtime/quick-runtime_fix_20261205_m-results/lifecycle.json",
+      "bytes": 738,
+      "sha256": "331dcdf8bc3b48715294663ed3f8231d74e3d0be70e0cf62f82f728e7cf8f741"
+    },
+    {
+      "path": "runtime/claude-runtime-fix-20261205-kkkk/g7-claude-evidence-6q7_87xo/report.json",
+      "bytes": 105681,
+      "sha256": "ad988e14752da6f8055cce1ad8bd7e2ae029668b9d026128588428cb0f82d809"
+    },
+    {
+      "path": "runtime/claude-baseline-final-20261205-b/g7-claude-evidence-frchmmyb/report.json",
+      "bytes": 104977,
+      "sha256": "b421c982e52586cd0ba8500345e6f6ff4c50392eb136642d8363ec0b35a9d9d6"
+    },
+    {
+      "path": "runtime/claude-runtime-length-matched-comparison-20261205-kkkk.json",
+      "bytes": 26330,
+      "sha256": "914ffb1daf4091b2f017a229e71303af97efde9c3fed631981d9a003a220f0c9"
+    },
+    {
+      "path": "runtime/claude-runtime-fix-comparison-20261205-k.json",
+      "bytes": 26347,
+      "sha256": "d243000853876ac2a8ac95328039a8ee0b59c913ce35ac16fbed77c9987f023b"
+    },
+    {
+      "path": "runtime-claude-comparison-review.json",
+      "bytes": 11214,
+      "sha256": "94e83bb67e252e8263091bf97b76ebe769659e1bd198681269dfbf8674d64647"
+    }
+  ],
+  "boundaries": [
+    "Only incremental quick/Claude checks; prior completed audit reused by frozen hash rather than rerunning broad tests.",
+    "Old baseline is required comparison reference, explicitly labeled; no96d8PASS substitutes for5804 acceptance.",
+    "Prior snapshot retains then-pending fields; this increment supersedes only their completion state, not history.",
+    "No CLI/Cargo/service/DB/network or product/docs changes. Raw server/config/credential bodies excluded."
+  ]
+}

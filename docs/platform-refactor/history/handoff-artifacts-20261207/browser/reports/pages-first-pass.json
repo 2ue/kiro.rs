@@ -1,0 +1,150 @@
+[
+  {
+    "page": "overview",
+    "file": "overview-gemini.jpg"
+  },
+  {
+    "page": "account-risk",
+    "file": "account-risk-gemini.jpg",
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Script ran on page and returned:\n```json\n{\"url\":\"http://127.0.0.1:39486/ui/account-risk?platform=gemini&timezone=Asia%2FShanghai&window=last24h&warningThresholdTokens=800000&criticalThresholdTokens=1000000&limit=50\",\"width\":1280,\"scrollWidth\":1271,\"text\":\"C\\nClaude Pool 控制台\\n总览\\n总览\\n资源\\n账号\\n路由\\n分析\\n用量\\n账号风控\\n审计\\n设置\\n运行\\n策略模板\\n配置迁移\\n路由场景\\n模型\\n安全\\n版本\\nvg6-synthetic-mock\\n账号风控\\n检查账号缓存分布与成本风险\\n分析\\n退出\\n刷新\\n查询条件\\n\\n只统计账号 usage，查询是只读聚合，不会修改调度或计费记录。\\n\\n查询\\n平台\\nGemini\\n时间\\n最近24小时\\n预警阈值\\n严重阈值\\n账号 ID\\n路径\\n流式\\n全部\\n模型\\n窗口 最近24小时（合成）\\n12/03 14:35:06 - 12/04 14:35:06\\n成本目标 上游 +10%\\n生成 12/04 14:35:06\\n账号记录\\n6\\n成功 6 / 失败 0\\n上游缓存最大\\n1.2K\\n读 1.2K / 写 0\\n最终缓存最大\\n2.1K\\n读 2.1K / 写 0\\n低于目标成本\\n0\\n差额 $0.000000\\n成本利润\\n+$0.015900\\n上游 $0.063600 / 最终 $0.079500\\n输出为 0\\n0\\n缺计费 0\\n上游 raw 缓存\\n读缓存最大/最小\\n1.2K / 1.2K\\n写缓存最大/最小\\n0 / 0\\n读缓存均值\\n1.2K\\n写缓存均值\\n0\\n预警记录\\n0\\n严重记录\\n0\\n最终 reported 缓存\\n读缓存最大/最小\\n2.1K / 2.1K\\n写缓存最大/最小\\n0 / 0\\n读缓存均值\\n2.1K\\n写缓存均值\\n0\\n预警记录\\n0\\n严重记录\\n0\\n缓存分布\\n\\n同一窗口内按 token 桶统计读缓存和写缓存，raw 是上游返回，reported 是最终返回调用方。\\n\\n区间\\traw 读\\traw 写\\treported 读\\treported 写\\n0–10万\\t\\n6\\n\\t\\n0\\n\\t\\n6\\n\\t\\n0\\n成本风控\\n\\n目标成本按账号全局成本底线配置计算。\\n\\n上游 raw 成本\\n$0.063600\\n最终 reported 成本\\n$0.079500\\n目标成本\\n$0.069960\\n平均成本比例\\n125.0%\\n低于上游成本\\n0\\n低于目标成本\\n0\\n最大亏损\\n$0.000000\\n最大目标差额\\n$0.000000\\n按账号\\n对象\\t记录\\t风险\\t缓存峰值\\t目标差额\\nGemini 合成账号\\t6\\t0/0\\t2.1K\\t$0.000000\\n按路径\\n对象\\t记录\\t风险\\t缓存峰值\\t目标差额\\n/cc\\t6\\t0/0\\t2.1K\\t$0.000000\\n按模型\\n对象\\t记录\\t风险\\t缓存峰值\\t目标差额\\ngemini-g6-synthetic\\t6\\t0/0\\t2.1K\\t$0.000000\\n风险样本\\n\\n按严重程度、成本差额、缓存峰值排序，只返回有限样本，复制请求 ID 或直接去用量明细继续查。\\n\\n时间 / 请求\\t账号\\t路径 / 模型\\traw 输入/输出\\traw 读/写\\treported 输入/输出\\treported 读/写\\t成本\\t风险\\n\\n12/04 09:05:06\\ng6-gemini-2\\n\\t\\n#2 Gemini 合成账号\\nstream\\n\\t\\n/cc/v1beta/models/gemini-g6-synthetic:streamGenerateContent\\ngemini-g6-synthetic\\n\\t1.9K / 260\\t1.2K / 0\\t900 / 300\\t2.1K / 0\\t\\n$0.012625\\n差 $0.000000\\n\\t\\n\\n\\n12/04 10:05:06\\ng6-gemini-4\\n\\t\\n#2 Gemini 合成账号\\nnon-stream\\n\\t\\n/cc/v1beta/models/gemini-g6-synthetic:streamGenerateContent\\ngemini-g6-synthetic\\n\\t2.1K / 260\\t1.2K / 0\\t900 / 300\\t2.1K / 0\\t\\n$0.012875\\n差 $0.000000\\n\\t\\n\\n\\n12/04 11:05:06\\ng6-gemini-6\\n\\t\\n#2 Gemini 合成账号\\nstream\\n\\t\\n/cc/v1beta/models/gemini-g6-synthetic:streamGenerateContent\\ngemini-g6-synthetic\\n\\t2.3K / 260\\t1.2K / 0\\t900 / 300\\t2.1K / 0\\t\\n$0.013125\\n差 $0.000000\\n\\t\\n\\n\\n12/04 12:05:06\\ng6-gemini-8\\n\\t\\n#2 Gemini 合成账号\\nstream\\n\\t\\n/cc/v1beta/models/gemini-g6-synthetic:streamGenerateContent\\ngemini-g6-synthetic\\n\\t2.5K / 260\\t1.2K / 0\\t900 / 300\\t2.1K / 0\\t\\n$0.013375\\n差 $0.000000\\n\\t\\n\\n\\n12/04 13:05:06\\ng6-gemini-10\\n\\t\\n#2 Gemini 合成账号\\nnon-stream\\n\\t\\n/cc/v1beta/models/gemini-g6-synthetic:streamGenerateContent\\ngemini-g6-synthetic\\n\\t2.7K / 260\\t1.2K / 0\\t900 / 300\\t2.1K / 0\\t\\n$0.013625\\n差 $0.000000\\n\\t\\n\\n\\n12/04 14:05:06\\ng6-gemini-12\\n\\t\\n#2 Gemini 合成账号\\nstream\\n\\t\\n/cc/v1beta/models/gemini-g6-synthetic:streamGenerateContent\\ngemini-g6-synthetic\\n\\t2.9K / 260\\t1.2K / 0\\t900 / 300\\t2.1K / 0\\t\\n$0.013875\\n差 $0.000000\\n\\t\\n质量分趋势\\n\\n调度器被动采样的 EWMA 快照，每账号每分钟最多一个点，保留 7 天；质量分只在运行配置开启“质量感知调度”后才会采样。错误率越高、首字越慢，相对同批候选越容易进入观察期。\\n\\n先在查询条件里填写账号 ID\\n质量分按单个账号查看，填写账号 ID 并点“查询”后显示该账号在当前窗口内的曲线。\\n账号异动时间线\\n\\n当前窗口内最近 50 条账号异动：进入冷却、进入观察期、自动禁用、额度耗尽等。\\n\\n按事件类型计数（当前窗口，全部账号）\\n进入冷却\\n1 次\\n· 1 个账号\\n手动启用\\n1 次\\n· 1 个账号\\n时间\\t账号\\t事件\\t原因\\t执行者\\n12/04 12:35:06\\tGemini 合成账号#2\\t手动启用\\t合成启用\\t管理员\\n12/04 11:35:06\\tGemini 合成账号#2\\t进入冷却\\t合成冷却\\t调度器\\nG6 本地合成 mock · 无真实账号/上游\"}\n```\nPage navigated to http://127.0.0.1:39486/ui/account-risk?platform=gemini&timezone=Asia%2FShanghai&window=last24h&warningThresholdTokens=800000&criticalThresholdTokens=1000000&limit=50."
+        }
+      ]
+    }
+  },
+  {
+    "page": "accounts",
+    "file": "accounts-gemini.jpg",
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Script ran on page and returned:\n```json\n{\"url\":\"http://127.0.0.1:39486/ui/accounts?platform=gemini\",\"width\":1280,\"scrollWidth\":1271,\"text\":\"C\\nClaude Pool 控制台\\n总览\\n总览\\n资源\\n账号\\n路由\\n分析\\n用量\\n账号风控\\n审计\\n设置\\n运行\\n策略模板\\n配置迁移\\n路由场景\\n模型\\n安全\\n版本\\nvg6-synthetic-mock\\n账号\\n管理账号池与计费拆分\\n资源\\n退出\\n导入\\n导出\\n添加账号\\n账号\\n1\\n25%\\n启用 1 个\\n可调度\\n1\\n当前能接请求的账号\\n并发\\n1/4\\n排队 0\\n冷却中\\n0\\n冷却结束后自动恢复\\n自动禁用\\n0\\n无\\n按路径整理 usage\\n1 个\\n其余透传上游 usage\\n账号列表\\n\\n单个账号的配置只影响自身；全局调度、冷却、补偿策略在运行配置页统一保存。筛选后 1 / 共 1 个。\\n\\n刷新状态\\n平台\\nGemini\\nClaude：总数 1 / 启用 1 / 可用 1\\nGemini：总数 1 / 启用 1 / 可用 1\\n启用状态\\n全部\\n1\\n启用\\n1\\n停用\\n0\\n调度状况\\n全部\\n1\\n可调度\\n1\\n不可调度\\n0\\n运行状态\\n冷却中\\n0\\n并发已满\\n0\\n观察期\\n0\\n近期失败\\n0\\n自动禁用\\n0\\n快速定位\\n可用模型\\n全部模型\\n标签\\n全部标签\\n代理\\n全部\\n排序\\n默认排序\\n方向\\n降序\\n清除\\n全选当前页\\n25%\\n#2 Gemini 合成账号\\nGemini\\n启用\\n可调度\\nG6 mock\\ngemini\\nhttps://gemini.synthetic.invalid\\n· synthetic…mock · 并发\\n1/4\\n· 优先级\\n10\\n· 成本\\n×1.2\\nUsage：按路径整理 · 流式：事件透传（单账号覆盖） · 缓存 +25% · 成本底线 +10% · 首输出恢复：先提交首包 · 入口：不限制 · Header：默认 · 认证：x-goog-api-key · 模型：原样 · 支持：gemini-g6-synthetic\\n质量错误率 0% · 首字 220ms · 总耗时 1400ms · 样本 30\\n编辑\\n复制\\n测试\\n诊断\\n用量\\n停用\\n1-1 / 共 1 条\\n每页\\n50 条\\n1\\n跳转\\nG6 本地合成 mock · 无真实账号/上游\"}\n```"
+        }
+      ]
+    }
+  },
+  {
+    "page": "usage",
+    "file": "usage-gemini.jpg",
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Script ran on page and returned:\n```json\n{\"url\":\"http://127.0.0.1:39486/ui/usage?platform=gemini&page=1&limit=20\",\"width\":1280,\"scrollWidth\":1271,\"text\":\"C\\nClaude Pool 控制台\\n总览\\n总览\\n资源\\n账号\\n路由\\n分析\\n用量\\n账号风控\\n审计\\n设置\\n运行\\n策略模板\\n配置迁移\\n路由场景\\n模型\\n安全\\n版本\\nvg6-synthetic-mock\\n用量\\n请求趋势、Top 维度与明细记录\\n分析\\n退出\\n自动刷新\\n秒\\n计价\\nsynthetic-g6\\n· 1 模型\\n同步价格\\n清理记录\\n平台\\nGemini\\n总请求\\n6\\n成功 6 · 错误率 0.0% (0)\\n实时 RPM\\n6\\n近 60 秒 · 成功 6 · 错误 0 · TPM 19.8K\\n缓存命中较高\\n6\\n单次缓存读取 ≥ 10,000 token 的请求（阈值在路由页\\\"统计展示\\\"里设）\\nToken 用量\\n19.8K\\n输入 18K / 输出 1.8K\\n缓存读取\\n12.6K\\n命中率 70.0% / 读+写占输入 70.0%\\n估算费用\\n$0.08\\n计价覆盖 100.0%\\n原始计费\\n$0.06\\n按上游原始 usage 估算\\n上游原始成本\\n$0.06\\n展示计费 $0.08 · 原始/整形倍率 0.800\\n可计费\\n$0.08\\n补偿后计费 $0.08 · 毛利 +$0.02 · 兜底 6 次\\n趋势图\\n明细记录\\n\\n每次请求的完整记录，点击行查看详情\\n\\n导出 CSV\\n请求 ID\\n模型\\n起始时间\\n结束时间\\n首字不低于 ms\\n账号\\n全部账号\\n路由\\n全部路由\\n高级\\n最近 1h\\n最近 6h\\n慢首字 >10s\\n错误\\n客户端断开\\n平台\\t时间 / 状态\\t会话 / 请求\\t模型 / 入口\\t账号\\t用量\\t缓存\\t费用\\t耗时\\t链路 / 错误\\t操作\\nGemini\\t\\n12/04 09:05:06\\n成功\\nstream\\n\\t\\n会话 g6-conversation-gemini\\n请求 g6-gemini-2\\n渠道\\n-\\n\\t\\n请求 gemini-g6-synthetic\\n实际 同请求模型\\n/cc/v1beta/models/gemini-g6-synthetic:streamGenerateContent\\n服务返回用量\\n\\t\\n账号 #2 Gemini 合成账号\\n账号成本 $0.01\\n\\t\\n本地估算 3K\\n展示输入 3K\\n展示输出 300\\n\\t\\n读 2.1K\\n写 0\\n41.2% / 41.2%\\n\\t\\n$0.01262500\\n原始 $0.01010000\\ngemini-g6-synthetic\\n\\t\\n1.20s\\n首字 195ms\\n\\t\\t\\n\\nGemini\\t\\n12/04 10:05:06\\n成功\\nnon-stream\\n\\t\\n会话 g6-conversation-gemini\\n请求 g6-gemini-4\\n渠道\\n-\\n\\t\\n请求 gemini-g6-synthetic\\n实际 同请求模型\\n/cc/v1beta/models/gemini-g6-synthetic:streamGenerateContent\\n服务返回用量\\n\\t\\n账号 #2 Gemini 合成账号\\n账号成本 $0.01\\n\\t\\n本地估算 3K\\n展示输入 3K\\n展示输出 300\\n\\t\\n读 2.1K\\n写 0\\n41.2% / 41.2%\\n\\t\\n$0.01287500\\n原始 $0.01030000\\ngemini-g6-synthetic\\n\\t\\n1.40s\\n首字 225ms\\n\\t\\t\\n\\nGemini\\t\\n12/04 11:05:06\\n成功\\nstream\\n\\t\\n会话 g6-conversation-gemini\\n请求 g6-gemini-6\\n渠道\\n-\\n\\t\\n请求 gemini-g6-synthetic\\n实际 同请求模型\\n/cc/v1beta/models/gemini-g6-synthetic:streamGenerateContent\\n服务返回用量\\n\\t\\n账号 #2 Gemini 合成账号\\n账号成本 $0.01\\n\\t\\n本地估算 3K\\n展示输入 3K\\n展示输出 300\\n\\t\\n读 2.1K\\n写 0\\n41.2% / 41.2%\\n\\t\\n$0.01312500\\n原始 $0.01050000\\ngemini-g6-synthetic\\n\\t\\n1.60s\\n首字 255ms\\n\\t\\t\\n\\nGemini\\t\\n12/04 12:05:06\\n成功\\nstream\\n\\t\\n会话 g6-conversation-gemini\\n请求 g6-gemini-8\\n渠道\\n-\\n\\t\\n请求 gemini-g6-synthetic\\n实际 同请求模型\\n/cc/v1beta/models/gemini-g6-synthetic:streamGenerateContent\\n服务返回用量\\n\\t\\n账号 #2 Gemini 合成账号\\n账号成本 $0.01\\n\\t\\n本地估算 3K\\n展示输入 3K\\n展示输出 300\\n\\t\\n读 2.1K\\n写 0\\n41.2% / 41.2%\\n\\t\\n$0.01337500\\n原始 $0.01070000\\ngemini-g6-synthetic\\n\\t\\n1.80s\\n首字 285ms\\n\\t\\t\\n\\nGemini\\t\\n12/04 13:05:06\\n成功\\nnon-stream\\n\\t\\n会话 g6-conversation-gemini\\n请求 g6-gemini-10\\n渠道\\n-\\n\\t\\n请求 gemini-g6-synthetic\\n实际 同请求模型\\n/cc/v1beta/models/gemini-g6-synthetic:streamGenerateContent\\n服务返回用量\\n\\t\\n账号 #2 Gemini 合成账号\\n账号成本 $0.01\\n\\t\\n本地估算 3K\\n展示输入 3K\\n展示输出 300\\n\\t\\n读 2.1K\\n写 0\\n41.2% / 41.2%\\n\\t\\n$0.01362500\\n原始 $0.01090000\\ngemini-g6-synthetic\\n\\t\\n2.00s\\n首字 315ms\\n\\t\\t\\n\\nGemini\\t\\n12/04 14:05:06\\n成功\\nstream\\n\\t\\n会话 g6-conversation-gemini\\n请求 g6-gemini-12\\n渠道\\n-\\n\\t\\n请求 gemini-g6-synthetic\\n实际 同请求模型\\n/cc/v1beta/models/gemini-g6-synthetic:streamGenerateContent\\n服务返回用量\\n\\t\\n账号 #2 Gemini 合成账号\\n账号成本 $0.01\\n\\t\\n本地估算 3K\\n展示输入 3K\\n展示输出 300\\n\\t\\n读 2.1K\\n写 0\\n41.2% / 41.2%\\n\\t\\n$0.01387500\\n原始 $0.01110000\\ngemini-g6-synthetic\\n\\t\\n2.20s\\n首字 345ms\\n\\t\\t\\n用量 · 自动刷新已关闭\\nG6 本地合成 mock · 无真实账号/上游\"}\n```"
+        }
+      ]
+    }
+  },
+  {
+    "page": "audit",
+    "file": "audit-gemini.jpg",
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Script ran on page and returned:\n```json\n{\"url\":\"http://127.0.0.1:39486/ui/audit?platform=gemini&eventsPage=1&eventsRange=24&eventsKind=__all__&eventsSource=__all__\",\"width\":1280,\"scrollWidth\":1271,\"text\":\"C\\nClaude Pool 控制台\\n总览\\n总览\\n资源\\n账号\\n路由\\n分析\\n用量\\n账号风控\\n审计\\n设置\\n运行\\n策略模板\\n配置迁移\\n路由场景\\n模型\\n安全\\n版本\\nvg6-synthetic-mock\\n审计\\n关键操作与变更记录\\n分析\\n退出\\n自动清理：已关闭\\n平台\\nGemini\\n账号异动\\n全部操作\\n最近 24 小时的异动统计，点击可筛选\\n进入冷却\\n1\\n涉及 1 个账号\\n手动启用\\n1\\n涉及 1 个账号\\n最近 24 小时\\n全部变动\\n刷新\\n时间\\t账号\\t变动\\t原因\\t触发\\t详情\\n12/04 12:35:06\\nGemini\\n\\t\\nGemini 合成账号\\nGemini\\n账号 #2\\n\\t手动启用\\t合成启用\\t管理员\\t\\n\\n12/04 11:35:06\\nGemini\\n\\t\\nGemini 合成账号\\nGemini\\n账号 #2\\n\\t进入冷却\\t合成冷却\\t调度器\\t\\n第 1 页\\n每页\\n20 条\\n上一页\\n下一页\\nG6 本地合成 mock · 无真实账号/上游\"}\n```\nPage navigated to http://127.0.0.1:39486/ui/audit?platform=gemini&eventsPage=1&eventsRange=24&eventsKind=__all__&eventsSource=__all__."
+        }
+      ]
+    }
+  },
+  {
+    "page": "runtime",
+    "file": "runtime-gemini.jpg",
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Script ran on page and returned:\n```json\n{\"url\":\"http://127.0.0.1:39486/ui/runtime?platform=gemini\",\"width\":1280,\"scrollWidth\":1271,\"text\":\"C\\nClaude Pool 控制台\\n总览\\n总览\\n资源\\n账号\\n路由\\n分析\\n用量\\n账号风控\\n审计\\n设置\\n运行\\n策略模板\\n配置迁移\\n路由场景\\n模型\\n安全\\n版本\\nvg6-synthetic-mock\\n运行配置\\n调度、限流、冷却、缓存与兼容策略\\n设置\\n退出\\n管理路由\\n保存配置\\n请求准入\\n账号池\\n模型解析\\n代理与 TLS\\n数据保留\\n路由功能默认参数\\n请求准入\\n\\n进入系统的请求先过这里：每实例、每 Key 的速率与并发限制，以及单请求的上游调用硬上限。\\n\\n单请求推理发送硬上限\\n次\\n\\n单个请求累计向上游发起推理调用的硬上限，含重试与换账号；防止重试风暴。\\n\\n首输出前静默保留\\n秒\\n\\n首个内容出现前，最多攒多久再决定是否换账号；0 表示不等待。\\n\\n每实例 · 每 Key 限制\\n\\n速率、并发与排队限制按每个实例、每把下游 Key 分别计；外层限制优先，密钥层只能收紧。\\n\\n每分钟请求数\\n\\n每分钟允许的请求数；0 表示不限。\\n\\n并发上限\\n\\n同时在飞的请求上限。\\n\\n最大排队请求数\\n\\n账号并发占满时最多允许排队的请求数；0 表示不排队。\\n\\n排队等待\\n毫秒\\n\\n排队超过该时长仍拿不到名额则直接返回错误。\\n\\nG6 本地合成 mock · 无真实账号/上游\"}\n```"
+        }
+      ]
+    }
+  },
+  {
+    "page": "routes",
+    "file": "routes-gemini.jpg",
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Script ran on page and returned:\n```json\n{\"url\":\"http://127.0.0.1:39486/ui/routes?platform=gemini\",\"width\":1280,\"scrollWidth\":1271,\"text\":\"C\\nClaude Pool 控制台\\n总览\\n总览\\n资源\\n账号\\n路由\\n分析\\n用量\\n账号风控\\n审计\\n设置\\n运行\\n策略模板\\n配置迁移\\n路由场景\\n模型\\n安全\\n版本\\nvg6-synthetic-mock\\n路由\\n入口前缀、策略、功能与账号和模型规则\\n资源\\n退出\\n导入\\n新增路由\\n路由\\n5\\n内置 4 · 自定义 1\\n已停用\\n0\\n全部入口可用\\n自定义前缀\\n/dfcache\\n自定义路由统一挂在这个前缀下，与内置入口隔离\\n命中判定阈值\\n10,000 Token\\n用量页“缓存命中较高”的统计阈值\\n路由\\n\\n每个入口独立配置缓存策略、提示词注入、路由功能与账号/模型规则。内置路由不能删除；自定义路由通过 /dfcache/{name} 管理。\\n\\n/\\n内置\\nClaude\\nGemini\\n\\n默认路由\\n·\\n前缀追踪 Plus\\n\\nhttp://127.0.0.1:39486\\n更多\\n覆盖率 —\\n输入 1×\\n注入 0\\n功能 0\\n账号 全部\\n/cc\\n内置\\nClaude\\nGemini\\n\\n/cc\\n·\\n前缀追踪 Plus\\n\\nhttp://127.0.0.1:39486/cc\\n更多\\n覆盖率 —\\n输入 1×\\n注入 0\\n功能 0\\n账号 全部\\n/ha\\n内置\\nClaude\\n\\n/ha\\n·\\n无缓存\\n\\nhttp://127.0.0.1:39486/ha\\n更多\\n请求不进入缓存计算\\n注入 0\\n功能 0\\n账号 全部\\n/na\\n内置\\nClaude\\n\\n/na\\n·\\n前缀追踪 Plus\\n\\nhttp://127.0.0.1:39486/na\\n更多\\n覆盖率 —\\n输入 1×\\n注入 0\\n功能 0\\n账号 全部\\n/dfcache/g6\\nClaude\\nGemini\\n\\n/dfcache/g6\\n·\\n前缀追踪 Plus\\n\\nhttp://127.0.0.1:39486/dfcache/g6\\n更多\\n覆盖率 —\\n输入 1×\\n注入 0\\n功能 0\\n账号 全部\\n统计展示\\n\\n只影响用量页的统计口径，不改变请求处理和返回给客户端的 usage。\\n\\n缓存命中判定阈值\\nToken\\n\\n单次请求的缓存读取达到这个 Token 数，用量页把它计入“缓存命中较高”。\\n\\n保存阈值\\nG6 本地合成 mock · 无真实账号/上游\"}\n```"
+        }
+      ]
+    }
+  },
+  {
+    "page": "routes/1",
+    "file": "routes-1-gemini.jpg",
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Script ran on page and returned:\n```json\n{\"url\":\"http://127.0.0.1:39486/ui/routes/1?platform=gemini\",\"width\":1280,\"scrollWidth\":1271,\"text\":\"C\\nClaude Pool 控制台\\n总览\\n总览\\n资源\\n账号\\n路由\\n分析\\n用量\\n账号风控\\n审计\\n设置\\n运行\\n策略模板\\n配置迁移\\n路由场景\\n模型\\n安全\\n版本\\nvg6-synthetic-mock\\n路由\\n入口前缀、策略、功能与账号和模型规则\\n资源\\n退出\\n返回路由\\n查看生效配置\\n保存\\n/\\n内置\\n\\n内置入口不可删除；缓存策略、注入、功能与规则都可以在下面调整。\\n\\nhttp://127.0.0.1:39486\\n名称\\n\\n显示在列表与用量统计里\\n\\n启用\\n\\n入口可用\\n\\n平台入口\\n\\n平台模型规则不设置时继承通用规则；“全部允许”是显式覆盖。总入口停用时所有平台返回 404。\\n\\nClaude\\nhttp://127.0.0.1:39486/v1/messages\\n平台模型规则\\n继承通用模型规则\\nGemini\\nhttp://127.0.0.1:39486/v1beta/models/{model}:generateContent\\n平台模型规则\\n继承通用模型规则\\n缓存与 usage\\n提示词注入\\n路由功能\\n账号规则\\n模型规则\\n平台适用范围\\n\\n输入、输出、缓存读取整形、命中率、output 放大及成本下限适用于 Claude / Gemini；Gemini 成本下限仅补 input、cacheRead。\\n\\n缓存创建字段整形 仅 Claude\\n写入上限与扣减 仅 Claude\\n写入频次与额度 仅 Claude\\nPlus 写入倍数与上下限 仅 Claude\\n命中率整形的最小写入量与比例 仅 Claude\\n下游写入时长与 TTL 拆分 仅 Claude\\n显式缓存标记与 TTL 仅 Claude\\n\\nGemini 不输出缓存写入和 TTL 字段，以上参数保留给同一路由的 Claude 入口。\\n\\n缓存策略\\n\\n这里是唯一的决策区。切换策略会载入对应模板的默认参数，下面只展示当前策略真正需要的设置。\\n\\n无缓存\\n直接使用原始用量，不进入缓存计算。\\n本地模拟缓存\\n本地模拟命中和创建，适合保持现有展示逻辑。\\n前缀追踪\\n按会话和路径追踪稳定前缀，逐步补建缓存。\\n稳定片段缓存\\n从 tools、system 和历史消息提取稳定缓存片段。\\n前缀追踪 Plus\\n分别控制四类 usage、写入频次、非流式和小请求。\\n上下限优先缓存\\n参数同本地模拟缓存；各字段上下限是最终约束，计费只在范围内补。\\n策略参数\\n\\n未覆盖的参数继承全局策略模板；改动过的参数只对这条路由生效。\\n\\n当前完全沿用“前缀追踪 Plus”模板，没有路由级覆盖。\\n恢复继承模板\\n缓存空间\\n\\n决定这条路由是否拥有独立的缓存状态。\\n\\n独立路由缓存空间\\n关闭\\n开启后，这条路由的缓存读取和写入按路由独立统计；关闭后与同一会话、模型的默认缓存空间共享。\\n01 / TRACKING\\n前缀追踪\\n\\n先定义本轮可以纳入缓存的稳定前缀范围，再决定命中后是否继续补建。\\n\\n覆盖范围\\n\\n数值只描述本轮追踪边界，不改变下方 usage 整形。\\n\\n缓存覆盖比例\\n比例\\n本轮最多把多少稳定前缀纳入缓存，范围 0 到 1。\\n覆盖上限\\nToken\\n单次最多纳入多少 Token。0 表示不限制。\\n当前用户前缀上限\\nToken\\n开启当前用户前缀后，最多取文本前段多少 Token。\\n补建开关\\n\\n控制已有缓存命中后的后续行为。\\n\\n允许后续继续创建\\n开启\\n命中旧缓存后出现新的稳定内容时继续补创建。\\n缓存当前用户稳定前缀\\n关闭\\n只取当前用户文本前段，适合有稳定长前缀的请求。\\n02 / FREQUENCY\\n写入频次限制\\n\\n在放大之后、上下限之前执行，额度按放大后的写入计算。小请求关闭缓存或选择不整形时不参与。\\n\\n频次与额度\\n\\n控制什么时候把新增缓存写入展示给客户端。\\n\\n启用缓存创建频次控制\\n关闭\\n控制什么时候显示缓存写入数字，避免每次成功请求都显示写入；只影响对外显示的用量。\\n最小成功请求间隔\\n次\\n两次显示缓存写入之间至少隔多少次成功请求；0 表示不按次数限制。\\n最小时间间隔\\n秒\\n两次显示缓存写入之间至少间隔多久；0 表示不按时间限制。\\n最小累计增量\\nToken\\n累计新增输入达到多少 Token 后，才允许再次显示缓存写入；0 表示不限制。\\n单次展示上限\\nToken\\n一次响应里最多显示多少缓存写入 Token；0 表示不限制。\\n额度窗口长度\\n秒\\n按多长时间统计一次缓存写入展示额度；0 表示关闭窗口额度控制。\\n窗口展示额度\\nToken\\n一个时间窗口内最多显示多少缓存写入 Token；0 表示不限制。\\n空闲后清理状态\\n秒\\n这个路径多久没有新请求后清理临时计数，减少长期占用；0 表示不按空闲时间清理。\\n被拦下的写入\\n\\n被频次规则拦下的写入如何计入本次 usage。\\n\\n输入 input\\n03 / STREAM\\n默认整形（流式请求）\\n\\n执行顺序：放大与浮动 → 写入频次限制 → 读写上下限 → 输入 / 输出上下限 → 计费下限。\\n\\n缓存读取 cache_read\\n前缀命中部分。放大后再执行上下限。\\n放大倍数\\n倍\\n可大于 1；0 表示上报为 0。\\n浮动比例\\n比例\\n结果在 ×(1±比例) 内确定性浮动。\\n下限\\nToken\\n非零时不低于该值；0 不限。\\n上限\\nToken\\n不超过该值；0 不限。\\n上限浮动\\nToken\\n触及上限时随机少报 0~该值。\\n缓存写入 cache_creation\\n新增前缀部分。放大后先经过写入频次控制，再执行上下限。\\n放大倍数\\n倍\\n可大于 1；0 表示上报为 0。\\n浮动比例\\n比例\\n结果在 ×(1±比例) 内确定性浮动。\\n下限\\nToken\\n非零时不低于该值；0 不限。\\n上限\\nToken\\n不超过该值；0 不限。\\n上限浮动\\nToken\\n触及上限时随机少报 0~该值。\\n输入 input\\n未缓存部分。上下限作用于最终 input（含转入部分），计费下限补足的部分不受上限约束。\\n放大倍数\\n倍\\n可大于 1；0 表示上报为 0。\\n浮动比例\\n比例\\n结果在 ×(1±比例) 内确定性浮动。\\n下限\\nToken\\n非零时不低于该值；0 不限。\\n上限\\nToken\\n不超过该值；0 不限。\\n上限浮动\\nToken\\n触及上限时随机少报 0~该值。\\n输出 output\\n上报的输出 Token。\\n放大倍数\\n倍\\n可大于 1；0 表示上报为 0。\\n浮动比例\\n比例\\n结果在 ×(1±比例) 内确定性浮动。\\n下限\\nToken\\n非零时不低于该值；0 不限。\\n上限\\nToken\\n不超过该值；0 不限。\\n上限浮动\\nToken\\n触及上限时随机少报 0~该值。\\n读写超出上限转入 input\\n关闭\\n关闭时被上限裁掉的缓存读取 / 写入直接丢弃；开启后计入 input。\\n计费下限倍数\\n倍\\n整形后的计费不低于真实输入计费的这个倍数，差额补到 input；0 表示关闭，最大 100。\\n04 / NON-STREAM\\n非流式请求整形\\n\\n非流式请求可以沿用流式参数、单独整形，或直接返回拆分前的原值。\\n\\n请求模式\\n\\n先选模式，只有选择单独参数时才展开完整的整形表单。\\n\\n沿用默认整形参数\\n05 / SMALL REQUEST\\n小请求整形\\n\\n真实输入不超过阈值的请求，优先级高于非流式整形。\\n\\n触发条件\\n\\n先开启规则，再设置哪些请求被视为小请求。\\n\\n启用小请求整形\\n关闭\\n小请求阈值\\nToken\\n真实输入 Token 不超过该值视为小请求。\\n小请求不上报缓存\\n关闭\\n缓存读取和写入全部并回 input，也不消耗写入频次额度。\\n下游 usage 写入时长\\n\\n仅设置下游 usage 的缓存写入归入 5 分钟还是 1 小时，展示计费按对应单价计算。发往上游的缓存标记固定为 5 分钟。\\n\\n写入时长\\n账号按本路由策略整形 usage 时生效；透传账号保留上游 usage。此选项不改变账号调度和上游缓存时长。\\n跟随请求，未指定按 5 分钟\\n下游 usage 跟随客户端原始 cache_control.ttl；未指定时展示为 5 分钟。\\n零用量估算\\n\\n上游返回 200 但 usage 里输入或输出为 0 时，按真实请求和回复内容估算，再按本路由整形，最终上下限照常生效。账号按本路由策略整形 usage 时生效；账号透传上游 usage 时不改。\\n\\n输入\\n输入为 0 时估算\\n开启\\n输入、缓存读取、缓存写入合计为 0 时，按本次请求内容估算输入。关闭即保持上游原值。\\n估算仍为 0 时\\n保持估算\\n估算结果为 0 时保持 0，与未开启随机时一致。\\n下限\\nToken\\n上限\\nToken\\n比例\\n%\\n按输出的百分比生成，再收在下限到上限之间。\\n输出\\n输出为 0 时估算\\n开启\\n输出为 0 时，按实际返回的内容估算输出。关闭即保持上游原值。\\n估算仍为 0 时\\n保持估算\\n估算结果为 0 时保持 0，与未开启随机时一致。\\n下限\\nToken\\n上限\\nToken\\n比例\\n%\\n按输入的百分比生成，再收在下限到上限之间。\\nusage 整形\\n\\n这条路由返回给客户端的 usage 按下面的规则整理；不设置则沿用全局 usage 默认。\\n\\nUsage 总开关\\n\\n先决定这条路径是否参与展示用量整理，以及非流式请求按什么规则处理缓存。\\n\\n启用本规则\\n关闭\\n控制最终返回给客户端和后台记录的用量数字；关闭后尽量保留原始数字。\\n非流式缓存\\n按场景\\n非流式请求按本路径缓存策略整理 usage；是否还要先满足官方缓存条件，由下面的\\\"非流式按官方条件严格检查\\\"决定。\\n流式按官方条件严格检查\\n关闭\\n默认关闭：流式请求不看有没有 cache_control，直接按本路径缓存策略整理，只有整条请求短于模型最小缓存长度时不算缓存。开启后，不满足官方条件的流式请求不做缓存模拟，usage 原样透传。官方条件：请求带 cache_control（某个内容块上，或请求顶层的自动缓存），且从开头到最后一个标记的内容达到模型最小缓存长度（opus 4.5~4.7、haiku 4.5 为 4096，haiku 3.5 为 2048，其余 1024 Token）。\\n非流式按官方条件严格检查\\n关闭\\n默认关闭：非流式请求不看有没有 cache_control，直接按本路径缓存策略整理，只有整条请求短于模型最小缓存长度时不算缓存。开启后，不满足官方条件的非流式请求不做缓存模拟，usage 原样透传。官方条件：请求带 cache_control（某个内容块上，或请求顶层的自动缓存），且从开头到最后一个标记的内容达到模型最小缓存长度（opus 4.5~4.7、haiku 4.5 为 4096，haiku 3.5 为 2048，其余 1024 Token）。\\n当前入口会尽量使用原始用量显示。重新开启后才会使用下面的展示规则。\\nG6 本地合成 mock · 无真实账号/上游\"}\n```"
+        }
+      ]
+    }
+  },
+  {
+    "page": "policy-templates",
+    "file": "policy-templates-gemini.jpg",
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Script ran on page and returned:\n```json\n{\"url\":\"http://127.0.0.1:39486/ui/policy-templates?platform=gemini\",\"width\":1280,\"scrollWidth\":1271,\"text\":\"C\\nClaude Pool 控制台\\n总览\\n总览\\n资源\\n账号\\n路由\\n分析\\n用量\\n账号风控\\n审计\\n设置\\n运行\\n策略模板\\n配置迁移\\n路由场景\\n模型\\n安全\\n版本\\nvg6-synthetic-mock\\n策略模板\\n全局缓存模板、usage 默认值与注入文案\\n设置\\n退出\\n加载策略模板...\\nG6 本地合成 mock · 无真实账号/上游\"}\n```"
+        }
+      ]
+    }
+  },
+  {
+    "page": "route-scenarios",
+    "file": "route-scenarios-gemini.jpg",
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Script ran on page and returned:\n```json\n{\"url\":\"http://127.0.0.1:39486/ui/route-scenarios?platform=gemini\",\"width\":1280,\"scrollWidth\":1271,\"text\":\"C\\nClaude Pool 控制台\\n总览\\n总览\\n资源\\n账号\\n路由\\n分析\\n用量\\n账号风控\\n审计\\n设置\\n运行\\n策略模板\\n配置迁移\\n路由场景\\n模型\\n安全\\n版本\\nvg6-synthetic-mock\\n路由场景\\n保存多套路由与账号规则，按需一键切换\\n设置\\n退出\\n导入\\n从当前设置生成\\n新建场景\\nG6 双平台合成场景\\n使用中\\n\\n用于本地页面验证\\n\\n/ · Claude / Gemini\\n/cc · Claude / Gemini\\n/ha · Claude\\n/na · Claude\\n/dfcache/g6 · Claude / Gemini\\n5 条路由 · 2 个账号有单独规则，其余不限制\\n更新于 12/04 14:35:06\\n应用\\nG6 本地合成 mock · 无真实账号/上游\"}\n```"
+        }
+      ]
+    }
+  },
+  {
+    "page": "models",
+    "file": "models-gemini.jpg",
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Script ran on page and returned:\n```json\n{\"url\":\"http://127.0.0.1:39486/ui/models?platform=gemini\",\"width\":1280,\"scrollWidth\":1271,\"text\":\"C\\nClaude Pool 控制台\\n总览\\n总览\\n资源\\n账号\\n路由\\n分析\\n用量\\n账号风控\\n审计\\n设置\\n运行\\n策略模板\\n配置迁移\\n路由场景\\n模型\\n安全\\n版本\\nvg6-synthetic-mock\\n模型\\n模型能力与价格目录,支持发现与手动维护\\n设置\\n退出\\n同步价格\\n从来源同步模型\\n手动添加\\nClaude\\nGemini\\n模型目录\\n\\n来源: synthetic-g6 · 最后同步: 12/04 14:35:06\\n\\n可用\\n共 1 个模型，对外列出 1 个\\n价格目录\\n\\n来源: synthetic-g6 · 最后同步: 12/04 14:35:06\\n\\n可用\\n共 1 个模型有价格\\n模型清单\\n\\n对外 /v1beta/models 只返回“列出”打开的模型。手动模型可编辑或删除；价格只在当前平台内匹配。\\n\\n只看已列出\\n1 / 1\\n#\\t模型 ID\\t显示名称\\t最大输入\\t最大输出\\t缓存\\t输入 $/M\\t输出 $/M\\t缓存读 $/M\\t列出\\t来源\\t\\n1\\t\\ngemini-g6-synthetic\\n\\t\\nGemini G6 Synthetic\\n\\t1.0M\\t66K\\t支持\\t$2.00\\t$8.00\\t$0.20\\t\\n\\t手动添加\\t\\n价格目录\\n\\nhttps://synthetic.invalid/not-fetched\\n\\n1 / 1\\n#\\t模型 ID\\t来源\\t输入 $/M\\t输出 $/M\\t缓存读 $/M\\t分档阈值 / 高档输入·输出·读 $/M\\n1\\t\\ngemini-g6-synthetic\\n\\t手动添加\\t$2.00\\t$8.00\\t$0.20\\t200,000 / $4.00 · $12.00 · $0.00\\nG6 本地合成 mock · 无真实账号/上游\"}\n```"
+        }
+      ]
+    }
+  },
+  {
+    "page": "security",
+    "file": "security-gemini.jpg",
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Script ran on page and returned:\n```json\n{\"url\":\"http://127.0.0.1:39486/ui/security?platform=gemini\",\"width\":1280,\"scrollWidth\":1271,\"text\":\"C\\nClaude Pool 控制台\\n总览\\n总览\\n资源\\n账号\\n路由\\n分析\\n用量\\n账号风控\\n审计\\n设置\\n运行\\n策略模板\\n配置迁移\\n路由场景\\n模型\\n安全\\n版本\\nvg6-synthetic-mock\\n安全\\nAdmin Key 与客户端接入 Key 管理\\n设置\\n退出\\n请求调用 Key\\n\\n给客户端调用模型接口时使用。可以按客户端分配不同 Key，新增或删除后立即生效。\\n\\n新增 Key\\n名称 / 状态\\n请求 Key\\n准入策略\\n操作\\nG6 合成客户端\\n主 Key\\nID g6-key\\nRPM 300\\n并发 32\\n队列 64\\n限额 1 项\\n24h 拒绝 0 次\\n显示\\n复制\\n编辑\\n删除\\n每天 计费金额\\n$3.5 / $25\\n12/05 14:35:06 重置\\n清零\\n后台登录 Key\\n\\n这是登录页输入的密码，也用于管理后台的后续操作。修改后当前浏览器会自动切换新 Key。\\n\\n显示\\n复制\\n修改登录 Key\\n高危操作：保存后旧 Key 立即失效；所有其他已登录会话需重新登录。当前页面会自动写入新 Key。\\n修改登录 Key\\n客户端接入说明\\n\\n如何配置客户端使用本代理\\n\\n将客户端的 API Base URL 设置为本代理地址，API Key 设置为上方任意一个「请求调用 Key」。\\n\\nClaude\\n\\nx-api-key: <请求 Key> 或 Authorization: Bearer <请求 Key>\\n\\nANTHROPIC_API_KEY=<请求 Key>\\nANTHROPIC_BASE_URL=http://127.0.0.1:39486/cc\\ncurl 'http://127.0.0.1:39486/cc/v1/models' -H 'x-api-key: <请求 Key>'\\nGemini\\n\\nx-goog-api-key: <请求 Key>、?key=<请求 Key> 或 Authorization: Bearer <请求 Key>\\n\\ncurl 'http://127.0.0.1:39486/cc/v1beta/models' -H 'x-goog-api-key: <请求 Key>'\\n\\n生成内容使用 /cc/v1beta/models/<真实模型 ID>:generateContent；流式使用 :streamGenerateContent?alt=sse。其他路由前缀以路由页启用的平台入口为准。\\n\\n每个请求 Key 可独立分发给不同客户端，删除后对应客户端立即无法访问。\\n\\nG6 本地合成 mock · 无真实账号/上游\"}\n```"
+        }
+      ]
+    }
+  },
+  {
+    "page": "settings/transfer",
+    "file": "settings-transfer-gemini.jpg",
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "Script ran on page and returned:\n```json\n{\"url\":\"http://127.0.0.1:39486/ui/settings/transfer?platform=gemini\",\"width\":1280,\"scrollWidth\":1271,\"text\":\"C\\nClaude Pool 控制台\\n总览\\n总览\\n资源\\n账号\\n路由\\n分析\\n用量\\n账号风控\\n审计\\n设置\\n运行\\n策略模板\\n配置迁移\\n路由场景\\n模型\\n安全\\n版本\\nvg6-synthetic-mock\\n配置迁移\\n导出配置并预览全量覆盖差异\\n设置\\n退出\\n包含密钥\\n导出配置\\n导入配置\\n\\n选择文件后先预览差异。应用时按自然键全量覆盖；被移除的条目会删除，含 <redacted> 的包只能预览。\\n\\n选择配置文件以预览差异\\nG6 本地合成 mock · 无真实账号/上游\"}\n```"
+        }
+      ]
+    }
+  }
+]

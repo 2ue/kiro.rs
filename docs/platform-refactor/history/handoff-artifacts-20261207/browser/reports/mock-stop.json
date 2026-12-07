@@ -1,0 +1,7 @@
+{
+  "pid": 82893,
+  "port": 39486,
+  "verifiedCommand": "node --input-type=module -",
+  "action": "SIGTERM",
+  "reason": "G6 browser fixture checks complete; all future runners use owned worktree paths"
+}

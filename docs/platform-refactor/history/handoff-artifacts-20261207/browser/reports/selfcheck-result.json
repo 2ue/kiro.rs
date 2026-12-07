@@ -1,0 +1,750 @@
+{
+  "source": "platform-refactor-g6-final-browser-synthetic-v2",
+  "mode": "offline pure construction and source TypeScript required-field validation; no sockets/browser/services",
+  "checks": 121,
+  "checked": [
+    {
+      "path": "/config/export",
+      "dto": "ConfigPackage",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/config/export",
+      "dto": "ConfigPackage",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/config/export",
+      "dto": "ConfigPackage",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/config/runtime",
+      "dto": "RuntimeConfig",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/config/runtime",
+      "dto": "RuntimeConfig",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/config/runtime",
+      "dto": "RuntimeConfig",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/accounts",
+      "dto": "AccountsListResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/accounts",
+      "dto": "AccountsListResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/accounts",
+      "dto": "AccountsListResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/accounts/status",
+      "dto": "AccountsStatusResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/accounts/status",
+      "dto": "AccountsStatusResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/accounts/status",
+      "dto": "AccountsStatusResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/model-capabilities",
+      "dto": "ModelCapabilitiesStatus",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/model-capabilities",
+      "dto": "ModelCapabilitiesStatus",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/model-capabilities",
+      "dto": "ModelCapabilitiesStatus",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/model-pricing",
+      "dto": "ModelPricingStatus",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/model-pricing",
+      "dto": "ModelPricingStatus",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/model-pricing",
+      "dto": "ModelPricingStatus",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-records",
+      "dto": "UsageRecordsResult",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-records",
+      "dto": "UsageRecordsResult",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-records",
+      "dto": "UsageRecordsResult",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-records-paged",
+      "dto": "UsageRecordsPageResult",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-records-paged",
+      "dto": "UsageRecordsPageResult",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-records-paged",
+      "dto": "UsageRecordsPageResult",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-summary",
+      "dto": "UsageSummary",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-summary",
+      "dto": "UsageSummary",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-summary",
+      "dto": "UsageSummary",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-writer-stats",
+      "dto": "UsageRecorderStats",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-writer-stats",
+      "dto": "UsageRecorderStats",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-writer-stats",
+      "dto": "UsageRecorderStats",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/overview",
+      "dto": "UsageOverviewResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/overview",
+      "dto": "UsageOverviewResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/overview",
+      "dto": "UsageOverviewResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/overview/summary",
+      "dto": "UsageOverviewSummaryResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/overview/summary",
+      "dto": "UsageOverviewSummaryResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/overview/summary",
+      "dto": "UsageOverviewSummaryResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/overview/series",
+      "dto": "UsageOverviewSeriesResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/overview/series",
+      "dto": "UsageOverviewSeriesResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/overview/series",
+      "dto": "UsageOverviewSeriesResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/overview/rankings",
+      "dto": "UsageOverviewRankingsResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/overview/rankings",
+      "dto": "UsageOverviewRankingsResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/overview/rankings",
+      "dto": "UsageOverviewRankingsResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard",
+      "dto": "UsageDashboardResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard",
+      "dto": "UsageDashboardResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard",
+      "dto": "UsageDashboardResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/windows",
+      "dto": "UsageDashboardWindowsResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/windows",
+      "dto": "UsageDashboardWindowsResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/windows",
+      "dto": "UsageDashboardWindowsResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/series",
+      "dto": "UsageDashboardSeriesResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/series",
+      "dto": "UsageDashboardSeriesResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/series",
+      "dto": "UsageDashboardSeriesResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/top",
+      "dto": "UsageDashboardTopResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/top",
+      "dto": "UsageDashboardTopResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/top",
+      "dto": "UsageDashboardTopResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/breakdown",
+      "dto": "UsageDashboardBreakdownResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/breakdown",
+      "dto": "UsageDashboardBreakdownResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/breakdown",
+      "dto": "UsageDashboardBreakdownResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/account-billing",
+      "dto": "UsageDashboardAccountBillingResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/account-billing",
+      "dto": "UsageDashboardAccountBillingResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/account-billing",
+      "dto": "UsageDashboardAccountBillingResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/account-risk",
+      "dto": "UsageAccountRiskResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/account-risk",
+      "dto": "UsageAccountRiskResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/account-risk",
+      "dto": "UsageAccountRiskResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/account-latency",
+      "dto": "UsageAccountLatencyResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/account-latency",
+      "dto": "UsageAccountLatencyResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/account-latency",
+      "dto": "UsageAccountLatencyResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/route-latency",
+      "dto": "UsageRouteLatencyResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/route-latency",
+      "dto": "UsageRouteLatencyResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-dashboard/route-latency",
+      "dto": "UsageRouteLatencyResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/audit-logs",
+      "dto": "AdminAuditLogPage",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/audit-logs",
+      "dto": "AdminAuditLogPage",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/audit-logs",
+      "dto": "AdminAuditLogPage",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/audit-logs/account-summary",
+      "dto": "AccountEventSummaryResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/audit-logs/account-summary",
+      "dto": "AccountEventSummaryResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/audit-logs/account-summary",
+      "dto": "AccountEventSummaryResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/route-scenarios",
+      "dto": "RouteScenarioListResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/route-scenarios",
+      "dto": "RouteScenarioListResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/route-scenarios",
+      "dto": "RouteScenarioListResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/route-scenarios/options",
+      "dto": "RouteScenarioOptions",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/route-scenarios/options",
+      "dto": "RouteScenarioOptions",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/route-scenarios/options",
+      "dto": "RouteScenarioOptions",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/route-scenarios/current",
+      "dto": "RouteScenarioContent",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/route-scenarios/current",
+      "dto": "RouteScenarioContent",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/route-scenarios/current",
+      "dto": "RouteScenarioContent",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/route-scenarios/1/preview",
+      "dto": "RouteScenarioPreview",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/route-scenarios/1/preview",
+      "dto": "RouteScenarioPreview",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/route-scenarios/1/preview",
+      "dto": "RouteScenarioPreview",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/security/keys",
+      "dto": "AccessKeysResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/security/keys",
+      "dto": "AccessKeysResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/security/keys",
+      "dto": "AccessKeysResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/security/request-keys/usage-limits",
+      "dto": "RequestKeyUsageLimitsResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/security/request-keys/usage-limits",
+      "dto": "RequestKeyUsageLimitsResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/security/request-keys/usage-limits",
+      "dto": "RequestKeyUsageLimitsResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/usage-records/cleanup/status",
+      "dto": "UsageCleanupStatusResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/usage-records/cleanup/status",
+      "dto": "UsageCleanupStatusResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/usage-records/cleanup/status",
+      "dto": "UsageCleanupStatusResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/accounts/2/quality-history",
+      "dto": "AccountQualityHistoryResponse",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/accounts/2/quality-history",
+      "dto": "AccountQualityHistoryResponse",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/accounts/2/quality-history",
+      "dto": "AccountQualityHistoryResponse",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/accounts/2/effective",
+      "dto": "AccountEffective",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/accounts/2/effective",
+      "dto": "AccountEffective",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/accounts/2/effective",
+      "dto": "AccountEffective",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/routes/effective?id=1",
+      "dto": "RouteEffective",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/routes/effective?id=1",
+      "dto": "RouteEffective",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/routes/effective?id=1",
+      "dto": "RouteEffective",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "path": "/prompt-injection/catalog",
+      "dto": "PromptInjectionCatalog",
+      "platform": "all",
+      "issues": 0
+    },
+    {
+      "path": "/prompt-injection/catalog",
+      "dto": "PromptInjectionCatalog",
+      "platform": "claude",
+      "issues": 0
+    },
+    {
+      "path": "/prompt-injection/catalog",
+      "dto": "PromptInjectionCatalog",
+      "platform": "gemini",
+      "issues": 0
+    },
+    {
+      "method": "POST",
+      "path": "/prompt-injection/preview",
+      "dto": "PromptInjectionPreviewResponse",
+      "issues": 0
+    },
+    {
+      "method": "POST",
+      "path": "/usage-records/cleanup/preview",
+      "dto": "UsageCleanupPreviewResponse",
+      "issues": 0
+    },
+    {
+      "method": "POST",
+      "path": "/usage-records/cleanup/start",
+      "dto": "UsageCleanupStatusResponse",
+      "issues": 0
+    },
+    {
+      "method": "POST",
+      "path": "/usage-records/cleanup/cancel",
+      "dto": "UsageCleanupStatusResponse",
+      "issues": 0
+    },
+    {
+      "method": "POST",
+      "path": "/usage-records/cleanup/resume",
+      "dto": "UsageCleanupStatusResponse",
+      "issues": 0
+    },
+    {
+      "method": "POST",
+      "path": "/config/import?dry_run=true",
+      "dto": "TransferReport",
+      "issues": 0
+    },
+    {
+      "method": "POST",
+      "path": "/model-capabilities/discover?platform=gemini",
+      "dto": "ModelCatalogDiscoverResponse",
+      "issues": 0
+    },
+    {
+      "method": "POST",
+      "path": "/model-capabilities/adopt",
+      "dto": "ModelCatalogAdoptResponse",
+      "issues": 0
+    },
+    {
+      "method": "PATCH",
+      "path": "/model-capabilities/gemini-g6-synthetic/listed?platform=gemini",
+      "dto": "ModelCapabilityItem",
+      "issues": 0
+    },
+    {
+      "method": "POST",
+      "path": "/accounts/2/supported-models/discover",
+      "dto": "SupportedModelsResponse",
+      "issues": 0
+    },
+    {
+      "method": "POST",
+      "path": "/accounts/2/test",
+      "dto": "AccountTestResponse",
+      "issues": 0
+    },
+    {
+      "method": "POST",
+      "path": "/accounts/1/copy",
+      "dto": "Account",
+      "issues": 0
+    },
+    {
+      "method": "POST",
+      "path": "/route-scenarios/1/apply",
+      "dto": "RouteScenarioApplyResponse",
+      "issues": 0
+    }
+  ],
+  "errors": [],
+  "pages": [
+    "overview",
+    "accounts",
+    "usage",
+    "account-risk",
+    "audit",
+    "runtime",
+    "routes",
+    "routes/1",
+    "policy-templates",
+    "route-scenarios",
+    "models",
+    "security",
+    "settings/transfer"
+  ],
+  "upstreamCalls": 0
+}

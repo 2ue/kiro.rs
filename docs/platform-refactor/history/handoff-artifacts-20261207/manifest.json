@@ -1,0 +1,594 @@
+{
+  "schemaVersion": 1,
+  "archivedAt": "2026-12-07",
+  "sourceState": "Historical local files produced during 2026-12-04/05 implementation; no new product gate run",
+  "items": [
+    {
+      "source": "target/platform-refactor-validation/g7/run-owned-sdk.py",
+      "destination": "sdk/run-owned-sdk.py",
+      "role": "historical complete B15 lifecycle",
+      "sourceBytes": 40709,
+      "sourceSha256": "f2cc63e310119f523255b1447a3c844fd30d2de096c6b7be55ea3bcf07fb3a1a",
+      "archiveBytes": 40755,
+      "archiveSha256": "61c4a927a009198dd2c955c8fba812d010a55e1884de39b034520b03de40c8b2",
+      "transform": "utf-8 local path and credential redaction"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/sdk/upstream-mock.mjs",
+      "destination": "sdk/sdk/upstream-mock.mjs",
+      "role": "SDK scenario source and offline checks",
+      "sourceBytes": 9984,
+      "sourceSha256": "412f1f6896bc92b65418604449756785152bb1a5ceb63a521ce6c2ed2f11a5f4",
+      "archiveBytes": 9984,
+      "archiveSha256": "412f1f6896bc92b65418604449756785152bb1a5ceb63a521ce6c2ed2f11a5f4",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/sdk/heartbeat-contract.mjs",
+      "destination": "sdk/sdk/heartbeat-contract.mjs",
+      "role": "SDK scenario source and offline checks",
+      "sourceBytes": 617,
+      "sourceSha256": "2bdd9609aade3cf43c6904d763846ce8287b24ea8db802d46e8ac2e621520e93",
+      "archiveBytes": 617,
+      "archiveSha256": "2bdd9609aade3cf43c6904d763846ce8287b24ea8db802d46e8ac2e621520e93",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/sdk/python-matrix.py",
+      "destination": "sdk/sdk/python-matrix.py",
+      "role": "SDK scenario source and offline checks",
+      "sourceBytes": 10574,
+      "sourceSha256": "b0e89be9dd6550f501c641771bb9a337725f118f3ece01677f6f5e198219e2a9",
+      "archiveBytes": 10574,
+      "archiveSha256": "b0e89be9dd6550f501c641771bb9a337725f118f3ece01677f6f5e198219e2a9",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/sdk/cli-offline-selfcheck.mjs",
+      "destination": "sdk/sdk/cli-offline-selfcheck.mjs",
+      "role": "SDK scenario source and offline checks",
+      "sourceBytes": 4299,
+      "sourceSha256": "27fa38ad237bae0ab5f47640d28232da17f9e69b2737d94d1391c63acccbba20",
+      "archiveBytes": 4299,
+      "archiveSha256": "27fa38ad237bae0ab5f47640d28232da17f9e69b2737d94d1391c63acccbba20",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/sdk/common.mjs",
+      "destination": "sdk/sdk/common.mjs",
+      "role": "SDK scenario source and offline checks",
+      "sourceBytes": 5384,
+      "sourceSha256": "30ab8993db650c0d6b45b1cc6b7297c83ac2c7afb6c738e108c23dbb1c660065",
+      "archiveBytes": 5380,
+      "archiveSha256": "a09b06e8832f1244421a51c01279f96ff9e7f92e7fc014499b2bf869ff28e403",
+      "transform": "utf-8 local path and credential redaction"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/sdk/cli-local-only.cjs",
+      "destination": "sdk/sdk/cli-local-only.cjs",
+      "role": "SDK scenario source and offline checks",
+      "sourceBytes": 3574,
+      "sourceSha256": "eb16608777eb2bc1de615f63a058781d111f28f7e20c35e92f4c4c356718e11a",
+      "archiveBytes": 3574,
+      "archiveSha256": "eb16608777eb2bc1de615f63a058781d111f28f7e20c35e92f4c4c356718e11a",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/sdk/cli-config.mjs",
+      "destination": "sdk/sdk/cli-config.mjs",
+      "role": "SDK scenario source and offline checks",
+      "sourceBytes": 778,
+      "sourceSha256": "87d9165e105d2870946d0a0b20c46da1a96c7f955f18f85337f0f94475a4cac5",
+      "archiveBytes": 778,
+      "archiveSha256": "87d9165e105d2870946d0a0b20c46da1a96c7f955f18f85337f0f94475a4cac5",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/sdk/cli-matrix.mjs",
+      "destination": "sdk/sdk/cli-matrix.mjs",
+      "role": "SDK scenario source and offline checks",
+      "sourceBytes": 7081,
+      "sourceSha256": "b53c0a95c63fb50d4a3818f37b922d2caf9f80845955f56301ebf7bb097dfaf8",
+      "archiveBytes": 7081,
+      "archiveSha256": "b53c0a95c63fb50d4a3818f37b922d2caf9f80845955f56301ebf7bb097dfaf8",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/sdk/js-matrix.mjs",
+      "destination": "sdk/sdk/js-matrix.mjs",
+      "role": "SDK scenario source and offline checks",
+      "sourceBytes": 6107,
+      "sourceSha256": "f820bea6aaf482c48ea9769aa2a9eee7ce4b22085bb888e3a8e94d3d1e92f898",
+      "archiveBytes": 6107,
+      "archiveSha256": "f820bea6aaf482c48ea9769aa2a9eee7ce4b22085bb888e3a8e94d3d1e92f898",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/sdk/selfcheck.mjs",
+      "destination": "sdk/sdk/selfcheck.mjs",
+      "role": "SDK scenario source and offline checks",
+      "sourceBytes": 6093,
+      "sourceSha256": "736bb6cac29ca80806c4b144ebae913cc688ed09ec2331b4b6c8db4ee3300004",
+      "archiveBytes": 6093,
+      "archiveSha256": "736bb6cac29ca80806c4b144ebae913cc688ed09ec2331b4b6c8db4ee3300004",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/sdk/matrix.mjs",
+      "destination": "sdk/sdk/matrix.mjs",
+      "role": "SDK scenario source and offline checks",
+      "sourceBytes": 2572,
+      "sourceSha256": "6841bba91e09f96dccc3f09a871c659cd52b34595997f40895cf448969754949",
+      "archiveBytes": 2572,
+      "archiveSha256": "6841bba91e09f96dccc3f09a871c659cd52b34595997f40895cf448969754949",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/claude/tools/usage_association.py",
+      "destination": "claude/tools/usage_association.py",
+      "role": "B16 full lifecycle and six-case oracle",
+      "sourceBytes": 6686,
+      "sourceSha256": "de636dc494ec3d5689c0c052a2774f1821c2ef1d908c196afa938c229fae4ef8",
+      "archiveBytes": 6686,
+      "archiveSha256": "de636dc494ec3d5689c0c052a2774f1821c2ef1d908c196afa938c229fae4ef8",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/claude/tools/selfcheck.py",
+      "destination": "claude/tools/selfcheck.py",
+      "role": "B16 full lifecycle and six-case oracle",
+      "sourceBytes": 12000,
+      "sourceSha256": "b7e9797ec69c2758d32bffcd3f87dea528f747d665c172b56d3f93ca74bf54f5",
+      "archiveBytes": 12000,
+      "archiveSha256": "b7e9797ec69c2758d32bffcd3f87dea528f747d665c172b56d3f93ca74bf54f5",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/claude/tools/cli-controlled-upstream.mjs",
+      "destination": "claude/tools/cli-controlled-upstream.mjs",
+      "role": "B16 full lifecycle and six-case oracle",
+      "sourceBytes": 7890,
+      "sourceSha256": "506d3370b9e65518a9a7dba71f6331e77205247e16ce15300637cb7fc2255744",
+      "archiveBytes": 7890,
+      "archiveSha256": "506d3370b9e65518a9a7dba71f6331e77205247e16ce15300637cb7fc2255744",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/claude/tools/run_cli_matrix.py",
+      "destination": "claude/tools/run_cli_matrix.py",
+      "role": "B16 full lifecycle and six-case oracle",
+      "sourceBytes": 16583,
+      "sourceSha256": "b6b02036c73f30f436c1c6ec8a0c51ad77c3ed542054272064de7b6c7a85c66b",
+      "archiveBytes": 16583,
+      "archiveSha256": "b6b02036c73f30f436c1c6ec8a0c51ad77c3ed542054272064de7b6c7a85c66b",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/claude/tools/compare_reports.py",
+      "destination": "claude/tools/compare_reports.py",
+      "role": "B16 full lifecycle and six-case oracle",
+      "sourceBytes": 6059,
+      "sourceSha256": "1268ba5544d8ab9a3873404a4dc0927455cd987f0a385cef16d5144443e228fd",
+      "archiveBytes": 6059,
+      "archiveSha256": "1268ba5544d8ab9a3873404a4dc0927455cd987f0a385cef16d5144443e228fd",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/claude/tools/run_owned_instance.py",
+      "destination": "claude/tools/run_owned_instance.py",
+      "role": "B16 full lifecycle and six-case oracle",
+      "sourceBytes": 37245,
+      "sourceSha256": "e1cc43b8de52578d87350bde7ce0e4178ea2d65c7bfacd60aa403372004bf84e",
+      "archiveBytes": 37204,
+      "archiveSha256": "d9447429619b2ee7cda1119c6e722ea53fe384e187fec887ad9cd0d62ad723da",
+      "transform": "utf-8 local path and credential redaction"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-final-browser/responses.mjs",
+      "destination": "browser/tools/responses.mjs",
+      "role": "synthetic browser fixture and scenario source",
+      "sourceBytes": 38636,
+      "sourceSha256": "51404c474ebef164ada932af6854f66f7eb646b909bb06130a8ec73b8852582a",
+      "archiveBytes": 38636,
+      "archiveSha256": "51404c474ebef164ada932af6854f66f7eb646b909bb06130a8ec73b8852582a",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-final-browser/final-selfcheck.mjs",
+      "destination": "browser/tools/final-selfcheck.mjs",
+      "role": "synthetic browser fixture and scenario source",
+      "sourceBytes": 5539,
+      "sourceSha256": "2447ffcaf9ec9f7a7e29522189b88260ddc67db8366e6fa8c12dacab90c1f710",
+      "archiveBytes": 5539,
+      "archiveSha256": "2447ffcaf9ec9f7a7e29522189b88260ddc67db8366e6fa8c12dacab90c1f710",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-final-browser/source-defaults.mjs",
+      "destination": "browser/tools/source-defaults.mjs",
+      "role": "synthetic browser fixture and scenario source",
+      "sourceBytes": 950,
+      "sourceSha256": "3548c191ec5e5b7153f13c1429f6e78403af0233d4e52e99afa23de95a16e383",
+      "archiveBytes": 906,
+      "archiveSha256": "cb24731023cd85a1aba83d6328b3344b04c9151c2a165a61c9025a646b0784c9",
+      "transform": "utf-8 local path and credential redaction"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-final-browser/fixtures.mjs",
+      "destination": "browser/tools/fixtures.mjs",
+      "role": "synthetic browser fixture and scenario source",
+      "sourceBytes": 10724,
+      "sourceSha256": "f2682e360e941556ff70d8796cb8319612e2727a68b974876aa2c74b0b823800",
+      "archiveBytes": 10724,
+      "archiveSha256": "f2682e360e941556ff70d8796cb8319612e2727a68b974876aa2c74b0b823800",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-final-browser/server.mjs",
+      "destination": "browser/tools/server.mjs",
+      "role": "synthetic browser fixture and scenario source",
+      "sourceBytes": 8067,
+      "sourceSha256": "bdd9553bb44df762116d0da8c6cf75c7034bbedcc8577c7370bc2eb8450fa351",
+      "archiveBytes": 8067,
+      "archiveSha256": "bdd9553bb44df762116d0da8c6cf75c7034bbedcc8577c7370bc2eb8450fa351",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-final-browser/selfcheck.mjs",
+      "destination": "browser/tools/selfcheck.mjs",
+      "role": "synthetic browser fixture and scenario source",
+      "sourceBytes": 10751,
+      "sourceSha256": "7a2f704662932bde5019730345b5238ee8523ed76648896701ec2d122d183dbe",
+      "archiveBytes": 10751,
+      "archiveSha256": "7a2f704662932bde5019730345b5238ee8523ed76648896701ec2d122d183dbe",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-final-browser/run-browser-final.cjs",
+      "destination": "browser/tools/run-browser-final.cjs",
+      "role": "synthetic browser fixture and scenario source",
+      "sourceBytes": 3884,
+      "sourceSha256": "abc1b4e93bc1199e5a08ed8c2d4abed688f4f8e50358164991c28ca573b2e568",
+      "archiveBytes": 3838,
+      "archiveSha256": "524853ec1ef321f740a6cf33b94eb286bb2afba7b11429124de034d8f704abf7",
+      "transform": "utf-8 local path and credential redaction"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-final-browser/dto-schema.mjs",
+      "destination": "browser/tools/dto-schema.mjs",
+      "role": "synthetic browser fixture and scenario source",
+      "sourceBytes": 3740,
+      "sourceSha256": "071c4e2846d3d1e9bae5bcd3d09972cd572423de359e3f6f909fc66be84cb8a6",
+      "archiveBytes": 3740,
+      "archiveSha256": "071c4e2846d3d1e9bae5bcd3d09972cd572423de359e3f6f909fc66be84cb8a6",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/accounts-gemini.jpg",
+      "destination": "browser/screenshots/accounts-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 52803,
+      "sourceSha256": "596026882547f1f2948bca42d9e75d39351898d7bb9cacf7fb5a666028e97980",
+      "archiveBytes": 52803,
+      "archiveSha256": "596026882547f1f2948bca42d9e75d39351898d7bb9cacf7fb5a666028e97980",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/routes-gemini.jpg",
+      "destination": "browser/screenshots/routes-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 54600,
+      "sourceSha256": "2cb4e3cba8f03f0d9433d2b960b135904626fd418aa024475a765c0e821cf1e2",
+      "archiveBytes": 54600,
+      "archiveSha256": "2cb4e3cba8f03f0d9433d2b960b135904626fd418aa024475a765c0e821cf1e2",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/route-scenarios-gemini.jpg",
+      "destination": "browser/screenshots/route-scenarios-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 23974,
+      "sourceSha256": "750d76ce2388dad547765256c81e4d6d6295dc0ea13608e20a7df64a403954bf",
+      "archiveBytes": 23974,
+      "archiveSha256": "750d76ce2388dad547765256c81e4d6d6295dc0ea13608e20a7df64a403954bf",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/policy-templates-gemini.jpg",
+      "destination": "browser/screenshots/policy-templates-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 98510,
+      "sourceSha256": "d13a8208b2c76f9c281cb85a6e384d7ecc3fd11e49051139460b66979af95473",
+      "archiveBytes": 98510,
+      "archiveSha256": "d13a8208b2c76f9c281cb85a6e384d7ecc3fd11e49051139460b66979af95473",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/models-gemini.jpg",
+      "destination": "browser/screenshots/models-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 42671,
+      "sourceSha256": "b54f87d29da53d8f827e7a8c7d1ae44f00870d5ecfd0c7253a73958ad210fd42",
+      "archiveBytes": 42671,
+      "archiveSha256": "b54f87d29da53d8f827e7a8c7d1ae44f00870d5ecfd0c7253a73958ad210fd42",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/runtime-gemini.jpg",
+      "destination": "browser/screenshots/runtime-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 209171,
+      "sourceSha256": "df7db5fbf695c0b933bf4bc42ed187ead56d829b7db144822de12afe20be2445",
+      "archiveBytes": 209171,
+      "archiveSha256": "df7db5fbf695c0b933bf4bc42ed187ead56d829b7db144822de12afe20be2445",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/security-gemini.jpg",
+      "destination": "browser/screenshots/security-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 60015,
+      "sourceSha256": "9de43d6c71e756c041e23fdbbd2bc32c5aa223677603b72abe9967a35fca234a",
+      "archiveBytes": 60015,
+      "archiveSha256": "9de43d6c71e756c041e23fdbbd2bc32c5aa223677603b72abe9967a35fca234a",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/settings-transfer-gemini.jpg",
+      "destination": "browser/screenshots/settings-transfer-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 32529,
+      "sourceSha256": "b1334502caa03914bdd66fbf52f90799f0590ed085a22f90af94bb783511e3e2",
+      "archiveBytes": 32529,
+      "archiveSha256": "b1334502caa03914bdd66fbf52f90799f0590ed085a22f90af94bb783511e3e2",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/overview-final-gemini.jpg",
+      "destination": "browser/screenshots/overview-final-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 59091,
+      "sourceSha256": "f4026014d864e94f16d98730a885fac2fd5ef00cffd214a79fbbb4c1fc55f095",
+      "archiveBytes": 59091,
+      "archiveSha256": "f4026014d864e94f16d98730a885fac2fd5ef00cffd214a79fbbb4c1fc55f095",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/usage-gemini-final.jpg",
+      "destination": "browser/screenshots/usage-gemini-final.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 85973,
+      "sourceSha256": "99e5bb851c7c8ad4312780760176a6ded53b1ce64820c2d19faa07105c3104b1",
+      "archiveBytes": 85973,
+      "archiveSha256": "99e5bb851c7c8ad4312780760176a6ded53b1ce64820c2d19faa07105c3104b1",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/account-risk-gemini.jpg",
+      "destination": "browser/screenshots/account-risk-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 132772,
+      "sourceSha256": "6121aa79dfc8b4b762d1c536a216e7acd7495ed11b7db4c7712d593b1bf9cf43",
+      "archiveBytes": 132772,
+      "archiveSha256": "6121aa79dfc8b4b762d1c536a216e7acd7495ed11b7db4c7712d593b1bf9cf43",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/audit-gemini.jpg",
+      "destination": "browser/screenshots/audit-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 31755,
+      "sourceSha256": "7f473c411219a60be5560dc0a9288e0aa6730f318f061604f57ca4850dd664ec",
+      "archiveBytes": 31755,
+      "archiveSha256": "7f473c411219a60be5560dc0a9288e0aa6730f318f061604f57ca4850dd664ec",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/account-picker-final-gemini.jpg",
+      "destination": "browser/screenshots/account-picker-final-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 45557,
+      "sourceSha256": "4c2c706aa0f9e6d6e71df40bb7fa9ae2d6e9b501a9971900190ae77e2d0f480d",
+      "archiveBytes": 45557,
+      "archiveSha256": "4c2c706aa0f9e6d6e71df40bb7fa9ae2d6e9b501a9971900190ae77e2d0f480d",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/account-quick-picker-final-gemini.jpg",
+      "destination": "browser/screenshots/account-quick-picker-final-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 37424,
+      "sourceSha256": "77b4a938bd665c3e9319d0c5af79505ae869cbbca3ad35b60487bd3577de90dd",
+      "archiveBytes": 37424,
+      "archiveSha256": "77b4a938bd665c3e9319d0c5af79505ae869cbbca3ad35b60487bd3577de90dd",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/account-batch-picker-final-gemini.jpg",
+      "destination": "browser/screenshots/account-batch-picker-final-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 50057,
+      "sourceSha256": "ebb249332ecda5049bd72312efbda7b2490fb8f7c4bf469c5083e3ca83c81204",
+      "archiveBytes": 50057,
+      "archiveSha256": "ebb249332ecda5049bd72312efbda7b2490fb8f7c4bf469c5083e3ca83c81204",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/account-import-picker-final-gemini.jpg",
+      "destination": "browser/screenshots/account-import-picker-final-gemini.jpg",
+      "role": "historical synthetic browser screenshot",
+      "sourceBytes": 57694,
+      "sourceSha256": "52820228181bb2b3e19f901129581f94b3b61fcfa0dab8bf8ff780361f662114",
+      "archiveBytes": 57694,
+      "archiveSha256": "52820228181bb2b3e19f901129581f94b3b61fcfa0dab8bf8ff780361f662114",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/screenshot-manifest.json",
+      "destination": "browser/reports/screenshot-manifest.json",
+      "role": "historical synthetic browser observation",
+      "sourceBytes": 2202,
+      "sourceSha256": "8da24245ad5a9b7e9039412ffa4424270ad4d845663cdd5ce0bea5b9165660db",
+      "archiveBytes": 2202,
+      "archiveSha256": "8da24245ad5a9b7e9039412ffa4424270ad4d845663cdd5ce0bea5b9165660db",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/final-picker-evidence.json",
+      "destination": "browser/reports/final-picker-evidence.json",
+      "role": "historical synthetic browser observation",
+      "sourceBytes": 5127,
+      "sourceSha256": "17ebff730e39e72c5670eebfdb24cba8c77b02e8968c04af74606bca8924a6aa",
+      "archiveBytes": 5127,
+      "archiveSha256": "17ebff730e39e72c5670eebfdb24cba8c77b02e8968c04af74606bca8924a6aa",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/final-browser-actions.json",
+      "destination": "browser/reports/final-browser-actions.json",
+      "role": "historical synthetic browser observation",
+      "sourceBytes": 1578,
+      "sourceSha256": "bb11fb701f7860c035afe8f4e50d99b75d3a1de0bd5cd883eb85f2e3f6dc2e44",
+      "archiveBytes": 1578,
+      "archiveSha256": "bb11fb701f7860c035afe8f4e50d99b75d3a1de0bd5cd883eb85f2e3f6dc2e44",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/pages-first-pass.json",
+      "destination": "browser/reports/pages-first-pass.json",
+      "role": "historical synthetic browser observation",
+      "sourceBytes": 36727,
+      "sourceSha256": "d5bc76d04d30cd4175b853bc55dc96f3aba164e7091b084740f9ed7fef820b55",
+      "archiveBytes": 36727,
+      "archiveSha256": "d5bc76d04d30cd4175b853bc55dc96f3aba164e7091b084740f9ed7fef820b55",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-evidence/mock-stop.json",
+      "destination": "browser/reports/mock-stop.json",
+      "role": "historical synthetic browser observation",
+      "sourceBytes": 205,
+      "sourceSha256": "e4cb694fcb771f0f60c1b4787e78514837daa87afe174db7c226febe52a49b8f",
+      "archiveBytes": 205,
+      "archiveSha256": "e4cb694fcb771f0f60c1b4787e78514837daa87afe174db7c226febe52a49b8f",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-final-browser/final-selfcheck-result.json",
+      "destination": "browser/reports/final-selfcheck-result.json",
+      "role": "historical browser fixture selfcheck",
+      "sourceBytes": 830,
+      "sourceSha256": "0457ae081c03d9cf4c4da0dafa97b6bc5409e14ad0b0224cfb78e4b82b9e6292",
+      "archiveBytes": 830,
+      "archiveSha256": "0457ae081c03d9cf4c4da0dafa97b6bc5409e14ad0b0224cfb78e4b82b9e6292",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g6-final-browser/selfcheck-result.json",
+      "destination": "browser/reports/selfcheck-result.json",
+      "role": "historical browser fixture selfcheck",
+      "sourceBytes": 17276,
+      "sourceSha256": "5f22916d756b53e171368e506fbd6ab0139ab587043ba7a54f491b82bf79cb86",
+      "archiveBytes": 17276,
+      "archiveSha256": "5f22916d756b53e171368e506fbd6ab0139ab587043ba7a54f491b82bf79cb86",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/runtime-candidate-final-increment-review.json",
+      "destination": "reviews/runtime-candidate-final-increment-review.json",
+      "role": "historical compatibility and final boundary review",
+      "sourceBytes": 11294,
+      "sourceSha256": "374d1e13e6bbcb45484ece18f7f0dfdd1ef43ca66390eaded9e82b5844e8b498",
+      "archiveBytes": 11206,
+      "archiveSha256": "ce980ffd0240fc9f645651712486b88837c80a17a2bd6be7c50ae3a16f7c1760",
+      "transform": "utf-8 local path and credential redaction"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/cli-sdk-review-evidence.json",
+      "destination": "reviews/cli-sdk-review-evidence.json",
+      "role": "historical compatibility and final boundary review",
+      "sourceBytes": 4393,
+      "sourceSha256": "9365ea2dcc965ee385d7e4c42e6cfd19dd0bc635fae3fea99ef443700950cf15",
+      "archiveBytes": 4381,
+      "archiveSha256": "506229655e375af778b6e5bf09ae7cfd0063d835ba120da3bbfbd18a7039748b",
+      "transform": "utf-8 local path and credential redaction"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/cli-sdk-review-manifest.json",
+      "destination": "reviews/cli-sdk-review-manifest.json",
+      "role": "historical compatibility and final boundary review",
+      "sourceBytes": 313,
+      "sourceSha256": "e658c1f8f0dcb68197c2f45dc9f43c5f72ca09a6b332dda4af85943cebd05d12",
+      "archiveBytes": 313,
+      "archiveSha256": "e658c1f8f0dcb68197c2f45dc9f43c5f72ca09a6b332dda4af85943cebd05d12",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/js-error-compat-evidence.json",
+      "destination": "reviews/js-error-compat-evidence.json",
+      "role": "historical compatibility and final boundary review",
+      "sourceBytes": 2755,
+      "sourceSha256": "292d860baa2ba522e23f03ef3d6b1409efe22c30a56b291de6cc2406686071c9",
+      "archiveBytes": 2753,
+      "archiveSha256": "ffe645f918f980a29629656400981e7b2f3fdca7f5055fa2613c829fe147db7f",
+      "transform": "utf-8 local path and credential redaction"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/gemini-cli-registry.json",
+      "destination": "reviews/gemini-cli-registry.json",
+      "role": "historical compatibility and final boundary review",
+      "sourceBytes": 2348097,
+      "sourceSha256": "06b4eec956219f48dd2e8ddde9ad0c4f1eb6d7c2dc79edd7b7fb424dc5a990e4",
+      "archiveBytes": 2348097,
+      "archiveSha256": "06b4eec956219f48dd2e8ddde9ad0c4f1eb6d7c2dc79edd7b7fb424dc5a990e4",
+      "transform": "byte-exact"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/gemini-final-targeted.log",
+      "destination": "logs/gemini-final-targeted.log.gz",
+      "role": "historical targeted log or offline result",
+      "sourceBytes": 38391,
+      "sourceSha256": "6ca04926cabf452381ff183f5058e6981fa8741477f3cb313a26cdf0c56ff829",
+      "archiveBytes": 9327,
+      "archiveSha256": "11d8b0fc88e03fae0cfb9fec97b5403a87c0fe0b6f227a9484938a0c252fabd6",
+      "transform": "byte-exact; gzip mtime=0"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/ui-final-tests.log",
+      "destination": "logs/ui-final-tests.log.gz",
+      "role": "historical targeted log or offline result",
+      "sourceBytes": 19427,
+      "sourceSha256": "66749f5380e425e4565c72e6f1eb4ff03c967fc076cea58998f670f9d75bf4ec",
+      "archiveBytes": 9229,
+      "archiveSha256": "a22818974c7f1cf6139e333800a0d2d4c9f3b26a9fef7b93157b84d8976eecd7",
+      "transform": "byte-exact; gzip mtime=0"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/loadtest-final-tests.log",
+      "destination": "logs/loadtest-final-tests.log.gz",
+      "role": "historical targeted log or offline result",
+      "sourceBytes": 1668,
+      "sourceSha256": "cb02e5a2dfa27fff88146bef2df4ce813bf7e11866686c67297506adea23b4f9",
+      "archiveBytes": 906,
+      "archiveSha256": "17f4656f0db390a43906be7bdd55c210dfd74a74e5c77d2f5351a691bdd7e27a",
+      "transform": "byte-exact; gzip mtime=0"
+    },
+    {
+      "source": "target/platform-refactor-validation/g7/sdk/lifecycle-selfcheck.json",
+      "destination": "reports/sdk-lifecycle-selfcheck.json",
+      "role": "historical targeted log or offline result",
+      "sourceBytes": 105,
+      "sourceSha256": "ddf4bfd1eabfdb2b2bfe3b3d7c832976c43c4b76400cf6f610cced1b2c9a0a37",
+      "archiveBytes": 105,
+      "archiveSha256": "ddf4bfd1eabfdb2b2bfe3b3d7c832976c43c4b76400cf6f610cced1b2c9a0a37",
+      "transform": "byte-exact"
+    }
+  ],
+  "excluded": [
+    "candidate/native binaries and compiled caches",
+    "node_modules and venv",
+    "real account/key/config/database or raw capture",
+    "duplicate previous G7 full/defaults/quick evidence already versioned"
+  ],
+  "interpretation": "source-local historical descriptions may say NOT_RUN; actual final outcomes remain in original G5/G6/G7 verification; archived path placeholders are not executable locations"
+}

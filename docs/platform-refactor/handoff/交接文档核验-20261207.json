@@ -1,0 +1,44 @@
+{
+  "status": "PASS",
+  "date": "2026-12-07",
+  "sourceBaseCommit": "5035c3284afd5f0ce858aa5b70d833bddb8e05cf",
+  "mode": "same-host relocated Git clone with arbitrary directory name, empty HOME and no original session files; shared Git objects only",
+  "scope": "documentation, repository completeness and offline tooling recovery; no cross-OS or product runtime acceptance",
+  "checks": [
+    "relocated checkout with arbitrary name and empty HOME passed without source sessions",
+    "SDK restore in relocated checkout preserved lifecycle AST",
+    "restored SDK lifecycle pure selfcheck31 passed without fixed directory name",
+    "restored CLI netguard15 passed with no old target directory",
+    "tampered archived lifecycle rejected by hash",
+    "missing archived message rejected",
+    "new source drift listed separately from historical evidence success",
+    "restored files passed again"
+  ],
+  "sdkOfflineChecks": 31,
+  "cliGuardOfflineChecks": 15,
+  "historicalMessages": 835,
+  "historicalMaterials": 61,
+  "g7EvidenceItems": 140,
+  "byteExactGzipItems": 90,
+  "sourceSnapshotFiles": 335,
+  "additionalLocalArtifacts": 58,
+  "newNavigationLinks": 157,
+  "syntaxChecks": {
+    "python": 9,
+    "node": 19,
+    "bashBlocks": 9
+  },
+  "tools": {
+    "node": "v24.21.0",
+    "python": "Python 3.9.6"
+  },
+  "composeConfigValidated": true,
+  "sourceSessionsRead": false,
+  "dockerServicesStarted": false,
+  "productBuildOrTestsRun": false,
+  "realUpstreamRequestsSent": false,
+  "cleanup": "owned relocation clone removed after checks",
+  "firstRelocationFailure": "Archived CLI offline selfcheck read the old cwd-relative g7/sdk path; preparation now resolves the selfcheck module directory with assertions unchanged; final relocation passed",
+  "stagedSourceSecretScan": "PASS: original session real API keys absent from all staged text and gzip; no local user absolute paths",
+  "archivedArtifactBytes": 3791295
+}

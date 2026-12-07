@@ -1,0 +1,155 @@
+{
+  "source": "local synthetic mock, real built UI in isolated Chrome page 20",
+  "viewport": {
+    "width": 1280,
+    "height": 900,
+    "deviceScaleFactor": 1
+  },
+  "nodeTests": 215,
+  "build": "PASS tsc + Vite; built 28.43s",
+  "pickerInteractions": {
+    "edit": {
+      "platform": "gemini",
+      "choices": [
+        "gemini-g6-synthetic"
+      ],
+      "placeholder": "gemini-2.5-pro",
+      "savedValuePreserved": true
+    },
+    "quick": {
+      "platform": "gemini",
+      "choices": [
+        "gemini-g6-synthetic"
+      ]
+    },
+    "batch": {
+      "platform": "gemini",
+      "choices": [
+        "gemini-g6-synthetic"
+      ]
+    },
+    "import": {
+      "initialPlatform": "claude",
+      "initialChoices": [
+        "claude-sonnet-4-5"
+      ],
+      "selectedPlatform": "gemini",
+      "choices": [
+        "gemini-g6-synthetic"
+      ],
+      "auth": "x_goog_api_key"
+    }
+  },
+  "horizontalDocumentWidth": 1271,
+  "files": {
+    "overview-gemini.jpg": {
+      "bytes": 52247,
+      "sha256": "c61451c4acbfa00a55ac3e07c54406649bba885e87fec3d3fb3d268b0519229d"
+    },
+    "account-import-picker-final-gemini.jpg": {
+      "bytes": 57694,
+      "sha256": "52820228181bb2b3e19f901129581f94b3b61fcfa0dab8bf8ff780361f662114"
+    },
+    "account-picker-final-gemini.jpg": {
+      "bytes": 45557,
+      "sha256": "4c2c706aa0f9e6d6e71df40bb7fa9ae2d6e9b501a9971900190ae77e2d0f480d"
+    },
+    "models-gemini.jpg": {
+      "bytes": 42671,
+      "sha256": "b54f87d29da53d8f827e7a8c7d1ae44f00870d5ecfd0c7253a73958ad210fd42"
+    },
+    "accounts-gemini.jpg": {
+      "bytes": 52803,
+      "sha256": "596026882547f1f2948bca42d9e75d39351898d7bb9cacf7fb5a666028e97980"
+    },
+    "policy-templates-gemini.jpg": {
+      "bytes": 98510,
+      "sha256": "d13a8208b2c76f9c281cb85a6e384d7ecc3fd11e49051139460b66979af95473"
+    },
+    "account-risk-gemini.jpg": {
+      "bytes": 132772,
+      "sha256": "6121aa79dfc8b4b762d1c536a216e7acd7495ed11b7db4c7712d593b1bf9cf43"
+    },
+    "routes-gemini.jpg": {
+      "bytes": 54600,
+      "sha256": "2cb4e3cba8f03f0d9433d2b960b135904626fd418aa024475a765c0e821cf1e2"
+    },
+    "routes-1-thumb.jpg": {
+      "bytes": 65051,
+      "sha256": "b7a36871a12e111ed30c4f401f39ad884461f91521b3e7a772ad1be6e0563a8d"
+    },
+    "usage-raw-detail.jpg": {
+      "bytes": 55929,
+      "sha256": "6cd38b17bf9d4130eba8d0f90565a2e2619d6022e7045c2ede79d0adc5e8fc51"
+    },
+    "settings-transfer-gemini.jpg": {
+      "bytes": 32529,
+      "sha256": "b1334502caa03914bdd66fbf52f90799f0590ed085a22f90af94bb783511e3e2"
+    },
+    "account-batch-picker-final-gemini.jpg": {
+      "bytes": 50057,
+      "sha256": "ebb249332ecda5049bd72312efbda7b2490fb8f7c4bf469c5083e3ca83c81204"
+    },
+    "route-scenarios-gemini.jpg": {
+      "bytes": 23974,
+      "sha256": "750d76ce2388dad547765256c81e4d6d6295dc0ea13608e20a7df64a403954bf"
+    },
+    "usage-gemini-final.jpg": {
+      "bytes": 85973,
+      "sha256": "99e5bb851c7c8ad4312780760176a6ded53b1ce64820c2d19faa07105c3104b1"
+    },
+    "overview-final-gemini.jpg": {
+      "bytes": 59091,
+      "sha256": "f4026014d864e94f16d98730a885fac2fd5ef00cffd214a79fbbb4c1fc55f095"
+    },
+    "account-risk-thumb.jpg": {
+      "bytes": 145283,
+      "sha256": "6e7fdd3de8c12c706755b5de26d327df3f83bf5fdf5cbf677b6a21d190d95c11"
+    },
+    "transfer-v1-preview-final.jpg": {
+      "bytes": 34550,
+      "sha256": "6391951b521f0f9d077664fcf515907bc2fe7d4768f4cc4283532169d4d3b61b"
+    },
+    "routes-1-gemini.jpg": {
+      "bytes": 254492,
+      "sha256": "4e8144b4930dbe130c50103fba84ce7733e56eb176d07a520e9f3ce4eb610a74"
+    },
+    "usage-gemini.jpg": {
+      "bytes": 85973,
+      "sha256": "99e5bb851c7c8ad4312780760176a6ded53b1ce64820c2d19faa07105c3104b1"
+    },
+    "runtime-gemini.jpg": {
+      "bytes": 209171,
+      "sha256": "df7db5fbf695c0b933bf4bc42ed187ead56d829b7db144822de12afe20be2445"
+    },
+    "audit-gemini.jpg": {
+      "bytes": 31755,
+      "sha256": "7f473c411219a60be5560dc0a9288e0aa6730f318f061604f57ca4850dd664ec"
+    },
+    "account-quick-picker-final-gemini.jpg": {
+      "bytes": 37424,
+      "sha256": "77b4a938bd665c3e9319d0c5af79505ae869cbbca3ad35b60487bd3577de90dd"
+    },
+    "runtime-thumb.jpg": {
+      "bytes": 101397,
+      "sha256": "63eb97e29639118c4329c929dea5a6bfe84d5791d4200a4e427cb897c915f0bd"
+    },
+    "transfer-v1-preview.jpg": {
+      "bytes": 34907,
+      "sha256": "dd03d43b1bbca58b4aaf65b6036528fee6a4b8c6b899cd7f51c029182a7ffc68"
+    },
+    "security-gemini.jpg": {
+      "bytes": 60015,
+      "sha256": "9de43d6c71e756c041e23fdbbd2bc32c5aa223677603b72abe9967a35fca234a"
+    }
+  },
+  "limits": [
+    "UI mock contract does not prove Rust backend implementation",
+    "No real upstream account invoked"
+  ],
+  "finalLiveMockObservations": {
+    "overviewGemini": "6 successful synthetic records; input 18000, output 1800, cacheRead 12600, cacheCreation 0; pricing coverage 100%; width 1271",
+    "usageGemini": "all six rows show cache write 0 and correct Gemini route/model; width 1271",
+    "transferV1": "all six missing-platform bundle entries reported Claude; Gemini counts 0; only preview, no import applied"
+  }
+}

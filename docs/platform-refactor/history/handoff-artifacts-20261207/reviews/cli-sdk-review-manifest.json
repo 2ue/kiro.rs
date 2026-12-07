@@ -1,0 +1,8 @@
+{
+  "status": "frozen",
+  "report": "target/platform-refactor-validation/g7/cli-sdk-review.md",
+  "reportSha256": "a3120bcafbed81f5925f88a4295a204fc358aa0cf5926e61db293c5f5eef627b",
+  "evidenceSha256": "9365ea2dcc965ee385d7e4c42e6cfd19dd0bc635fae3fea99ef443700950cf15",
+  "links": "PASS",
+  "noClientRun": true
+}

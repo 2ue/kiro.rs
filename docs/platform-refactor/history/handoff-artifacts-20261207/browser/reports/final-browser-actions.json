@@ -1,0 +1,46 @@
+{
+  "source": "real built UI against loopback synthetic mock",
+  "writes": [
+    {
+      "at": "2026-12-04T17:48:53.761Z",
+      "mockSource": "platform-refactor-g6-final-browser-synthetic-v2",
+      "method": "POST",
+      "url": "/api/admin/model-capabilities/manual",
+      "status": 200,
+      "platform": null,
+      "case": "hidden-model",
+      "body": {
+        "platform": "gemini",
+        "model": "gemini-g6-synthetic",
+        "listed": false,
+        "pricing": {
+          "inputCostPerMillion": 2,
+          "outputCostPerMillion": 8,
+          "cacheCreationInputCostPerMillion": 0,
+          "cacheCreation1hInputCostPerMillion": 0,
+          "cacheReadInputCostPerMillion": 0.2,
+          "tierThresholdTokens": 200000,
+          "inputCostPerMillionAboveThreshold": 4,
+          "outputCostPerMillionAboveThreshold": 12,
+          "cacheReadInputCostPerMillionAboveThreshold": 0
+        }
+      },
+      "routeSource": "responses.mjs"
+    },
+    {
+      "at": "2026-12-04T18:02:34.872Z",
+      "mockSource": "platform-refactor-g6-final-browser-synthetic-v2",
+      "method": "POST",
+      "url": "/api/admin/usage-records/cleanup/resume",
+      "status": 200,
+      "platform": null,
+      "case": "cleanup-claude",
+      "body": {
+        "jobId": "g6-final-persisted-claude"
+      },
+      "routeSource": "responses.mjs"
+    }
+  ],
+  "layoutIssue": "kind picker inherited Button fixed height/nowrap; patched h-auto flex-col whitespace-normal; final browser recheck pending tool recovery",
+  "historyGap": "navigation connector timed out; no final claim"
+}
