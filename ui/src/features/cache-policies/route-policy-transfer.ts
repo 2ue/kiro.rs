@@ -2,8 +2,8 @@
 import type {
   CacheRoutePolicyPatch,
   Platform,
-  RoutePlatformConfig,
-  RoutePlatforms,
+  LegacyRoutePlatformConfig,
+  LegacyRoutePlatforms,
   CacheTtlMode,
   InjectionId,
   InjectionItemOverride,
@@ -39,7 +39,8 @@ export interface RoutePolicy {
   features: RouteFeatureOverride
   accountRule: RouteRule
   modelRule: RouteRule
-  platforms?: RoutePlatforms
+  /** 路由绑定的平台；省略就是 Claude。 */
+  platform?: Platform
 }
 
 export interface RoutePolicyFile extends RoutePolicy {
@@ -145,8 +146,11 @@ const FILE_KEYS = [
   'features',
   'accountRule',
   'modelRule',
+  'platform',
+  // 旧文件里的按平台入口：读入时转成单平台，不再导出。
   'platforms',
 ]
+const PLATFORMS: Platform[] = ['claude', 'gemini']
 /** 路由自身的字段：不随策略导入，出现时忽略并列出。 */
 const ROUTE_IDENTITY_KEYS = ['id', 'prefix', 'enabled']
 const MAIN_FILE_KEYS = [
@@ -199,7 +203,8 @@ export function buildRoutePolicyFile(route: RouteConfig, now: Date = new Date())
     features: clone(route.features ?? {}),
     accountRule: clone(route.accountRule ?? { mode: 'allow_all', rules: [] }),
     modelRule: clone(route.modelRule ?? { mode: 'allow_all', rules: [] }),
-    ...(route.platforms === undefined ? {} : { platforms: clone(route.platforms) }),
+    // Claude 路由不写 platform：文件与单平台时期导出的一样，旧版本控制台也能导入。
+    ...(route.platform === 'gemini' ? { platform: 'gemini' as const } : {}),
   }
 }
 
@@ -363,14 +368,15 @@ function parseRule(input: unknown, label: 'accountRule' | 'modelRule'): RouteRul
   return { mode, rules }
 }
 
-function parsePlatforms(input: unknown): RoutePlatforms | undefined | string {
+/** 旧文件里的按平台入口；结构校验与以前一致，读入后由 `convertLegacyPlatforms` 转成单平台。 */
+function parseLegacyPlatforms(input: unknown): LegacyRoutePlatforms | undefined | string {
   if (input === undefined) return undefined
   if (!isPlainObject(input)) return 'platforms 必须是对象'
-  const result: RoutePlatforms = {}
+  const result: LegacyRoutePlatforms = {}
   for (const [platform, value] of Object.entries(input)) {
     if (platform !== 'claude' && platform !== 'gemini') return `platforms 中有不认识的平台：${platform}`
     if (!isPlainObject(value)) return `platforms.${platform} 必须是对象`
-    const parsed: RoutePlatformConfig = {}
+    const parsed: LegacyRoutePlatformConfig = {}
     for (const [key, setting] of Object.entries(value)) {
       if (key === 'enabled') {
         if (typeof setting !== 'boolean') return `platforms.${platform}.enabled 必须是 true 或 false`
@@ -399,12 +405,29 @@ function parsePlatforms(input: unknown): RoutePlatforms | undefined | string {
   return result
 }
 
-export function resolveRoutePlatform(policy: Pick<RoutePolicy, 'platforms' | 'modelRule'>, platform: Platform): { enabled: boolean; modelRule: RouteRule } {
-  const settings = policy.platforms?.[platform]
-  return {
-    enabled: settings?.enabled ?? platform === 'claude',
-    modelRule: clone(settings?.modelRule ?? policy.modelRule),
+/**
+ * 旧文件的按平台入口 → 单平台，规则与后端读旧配置一致：只开了一个平台就绑定那个平台，
+ * 该平台有自己的模型规则时用它替换通用规则。一份策略文件只生成一条路由，所以两个平台都开时
+ * 按 Claude 导入并提示；两个都没开也按 Claude 导入并提示。
+ */
+function convertLegacyPlatforms(
+  platforms: LegacyRoutePlatforms,
+  modelRule: RouteRule,
+  highlights: string[],
+): { platform: Platform; modelRule: RouteRule } {
+  const claude = platforms.claude?.enabled ?? true
+  const gemini = platforms.gemini?.enabled ?? false
+  const platform: Platform = gemini && !claude ? 'gemini' : 'claude'
+  if (claude && gemini) {
+    highlights.push(
+      `文件里同时开了 Claude 和 Gemini 入口；现在一条路由只绑定一个平台，这里按 Claude 导入。需要 Gemini 入口时，用这份文件再建一条路由并把平台选成 Gemini${
+        platforms.gemini?.modelRule ? '（文件里 Gemini 的平台模型规则不会带过去，需要重新填写）' : ''
+      }`,
+    )
+  } else if (!claude && !gemini) {
+    highlights.push('文件里两个平台入口都是关闭的；这里按 Claude 导入，新建的路由默认启用')
   }
+  return { platform, modelRule: clone(platforms[platform]?.modelRule ?? modelRule) }
 }
 
 function parseOptionalString(value: unknown, label: string): string | null | { error: string } {
@@ -415,6 +438,7 @@ function parseOptionalString(value: unknown, label: string): string | null | { e
 
 function parseClaudePoolFile(data: Record<string, unknown>): RoutePolicyImport {
   const ignored: string[] = []
+  const highlights: string[] = []
   for (const key of Object.keys(data)) {
     if (ROUTE_IDENTITY_KEYS.includes(key)) {
       ignored.push(`${key}（路由本身不随策略导入，前缀需要重新填写）`)
@@ -444,10 +468,24 @@ function parseClaudePoolFile(data: Record<string, unknown>): RoutePolicyImport {
   if (typeof features === 'string') return { ok: false, error: features }
   const accountRule = parseRule(data.accountRule, 'accountRule')
   if (typeof accountRule === 'string') return { ok: false, error: accountRule }
-  const modelRule = parseRule(data.modelRule, 'modelRule')
-  if (typeof modelRule === 'string') return { ok: false, error: modelRule }
-  const platforms = parsePlatforms(data.platforms)
-  if (typeof platforms === 'string') return { ok: false, error: platforms }
+  const parsedModelRule = parseRule(data.modelRule, 'modelRule')
+  if (typeof parsedModelRule === 'string') return { ok: false, error: parsedModelRule }
+  if (data.platform !== undefined && !PLATFORMS.includes(data.platform as Platform)) {
+    return { ok: false, error: `platform 取值无效：${describe(data.platform)}，可选 ${PLATFORMS.join('、')}` }
+  }
+  const legacy = parseLegacyPlatforms(data.platforms)
+  if (typeof legacy === 'string') return { ok: false, error: legacy }
+  let platform: Platform = 'claude'
+  let modelRule = parsedModelRule
+  if (data.platform !== undefined) {
+    // 新文件直接写平台；同时带着旧的按平台入口时以 platform 为准。
+    platform = data.platform as Platform
+    if (legacy !== undefined) ignored.push('platforms（旧的按平台入口；文件已经写明 platform）')
+  } else if (legacy !== undefined) {
+    const converted = convertLegacyPlatforms(legacy, parsedModelRule, highlights)
+    platform = converted.platform
+    modelRule = converted.modelRule
+  }
 
   return {
     ok: true,
@@ -456,9 +494,9 @@ function parseClaudePoolFile(data: Record<string, unknown>): RoutePolicyImport {
     sourceRoute,
     name,
     policy: { cachePolicy, reportedUsage, promptInjection, features, accountRule, modelRule,
-      ...(platforms === undefined ? {} : { platforms }) },
+      ...(platform === 'gemini' ? { platform } : {}) },
     ignored,
-    highlights: [],
+    highlights,
   }
 }
 
@@ -605,7 +643,7 @@ export function routeFromImportedPolicy(policy: RoutePolicy): RouteConfig {
     promptInjection: clone(policy.promptInjection),
     accountRule: clone(policy.accountRule),
     modelRule: clone(policy.modelRule),
-    ...(policy.platforms === undefined ? {} : { platforms: clone(policy.platforms) }),
+    ...(policy.platform === 'gemini' ? { platform: 'gemini' as const } : {}),
   }
 }
 

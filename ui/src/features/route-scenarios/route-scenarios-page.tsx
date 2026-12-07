@@ -1,4 +1,4 @@
-import { enabledRoutePlatforms } from "@/features/routes/route-platforms";
+import { routePlatform } from "@/features/routes/route-platforms";
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Download, Eraser, Pencil, Play, Plus, RotateCcw, Route, Save, Trash2, Upload, X } from "lucide-react";
@@ -365,7 +365,7 @@ function RoutesSnapshot({ routes }: { routes: RouteScenarioContent["routes"] }) 
       {list.map((route) => (
         <div key={route.id || route.prefix} className="flex flex-wrap items-center gap-2 px-3 py-2">
           <span className="font-mono">{displayRoutePrefix(route.prefix)}</span>
-          {enabledRoutePlatforms(route).map(platform=><Badge key={platform} size="xs" className="border bg-transparent text-foreground">{platform==='gemini'?'Gemini':'Claude'}</Badge>)}
+          <Badge size="xs" className="border bg-transparent text-foreground">{routePlatform(route)==='gemini'?'Gemini':'Claude'}</Badge>
           {isBuiltinRoute(route.prefix) && <Badge size="xs" tone="secondary">内置</Badge>}
           {!route.enabled && <Badge size="xs" tone="warning">停用</Badge>}
           <span className="text-muted-foreground">{route.name || "未命名"}</span>
@@ -827,7 +827,7 @@ export function RouteScenariosPage() {
                   <div className="flex flex-wrap gap-1.5">
                     {sortRoutes(scenario.content.routes).map((route) => (
                       <Badge key={route.id || route.prefix} size="xs" tone={route.enabled ? "neutral" : "warning"} className="font-mono">
-                        {displayRoutePrefix(route.prefix)}{route.enabled ? ` · ${enabledRoutePlatforms(route).map(platform=>platform==='gemini'?'Gemini':'Claude').join(' / ') || '无平台入口'}` : "（停用）"}
+                        {displayRoutePrefix(route.prefix)}{` · ${routePlatform(route)==='gemini'?'Gemini':'Claude'}`}{route.enabled ? "" : "（停用）"}
                       </Badge>
                     ))}
                   </div>

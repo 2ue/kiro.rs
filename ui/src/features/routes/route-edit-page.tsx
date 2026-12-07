@@ -1,6 +1,8 @@
 import { withNavigationPlatform } from "@/lib/platform-navigation";
 import { RoutePlatformEditor } from "./route-platform-editor";
+import { routePlatform, sameRouteConfig } from "./route-platforms";
 import {
+  Callout,
   ErrorState,
   LoadingState,
   PageContainer,
@@ -28,7 +30,7 @@ import { RouteInjectionEditor, SettingGroup, SettingRow } from "@/features/promp
 import { InjectionPreviewPanel } from "@/features/prompt-injection/injection-preview-panel";
 import { injectionPrefixChanges } from "@/features/prompt-injection/injection-rules";
 import { useAccounts } from "@/hooks/use-accounts";
-import { routeBoundPlatforms, strategyBindingError } from "@/features/cache-policies/platform-strategies";
+import { PLATFORM_LABELS, platformIgnoredParameters, strategyBindingError } from "@/features/cache-policies/platform-strategies";
 import {
   useCacheStrategyCatalog,
   useRouteEffective,
@@ -93,7 +95,7 @@ export function RouteEditPage() {
     if (route) setDraft(structuredClone(route));
   }, [routes.data, routeId]);
   const saved = routes.data?.find((r) => r.id === routeId);
-  const dirty = draft !== null && saved !== undefined && JSON.stringify(draft) !== JSON.stringify(saved);
+  const dirty = draft !== null && saved !== undefined && !sameRouteConfig(draft, saved);
   useUnsavedChangesGuard(dirty && !update.isPending);
   const prefix = draft?.prefix ?? "";
   if (routes.isLoading || runtime.isLoading || catalog.isLoading)
@@ -125,14 +127,25 @@ export function RouteEditPage() {
     );
   const set = <K extends keyof RouteConfig>(key: K, value: RouteConfig[K]) =>
     setDraft({ ...draft, [key]: value });
-  // 路由 → 平台 → 策略：策略必须绑定了这条路由绑定的每个平台，否则后端也会拒绝保存。
-  const boundPlatforms = routeBoundPlatforms(draft);
+  // 路由 → 平台 → 策略：一条路由只绑定一个平台，策略必须绑定了这个平台，否则后端也会拒绝保存。
+  const platform = routePlatform(draft);
+  const platformLabel = PLATFORM_LABELS[platform];
+  const savedPlatform = saved ? routePlatform(saved) : undefined;
   const bindingError = strategyBindingError(
     strategyCatalog,
-    boundPlatforms,
+    platform,
     draft.cachePolicy.cacheType ?? "current_high_cache",
   );
-  const availableAccounts = (accounts.data?.accounts ?? []).filter(
+  // 路由参数里对绑定平台不生效的那些（后端目录给出）：注入整体、以及具体的路由功能。
+  const ignoredParameters = platformIgnoredParameters(strategyCatalog, platform);
+  const injectionIgnored = ignoredParameters.includes("injections");
+  const ignoredFeatures = ignoredParameters
+    .filter((field) => field.startsWith("features."))
+    .map((field) => field.slice("features.".length));
+  // 只有绑定平台的账号会承接这条路由。
+  const platformAccounts = (accounts.data?.accounts ?? []).filter((a) => a.platform === platform);
+  const selectedAccountCount = platformAccounts.filter((a) => draft.accountRule.rules.includes(String(a.id))).length;
+  const availableAccounts = platformAccounts.filter(
     (a) =>
       a.enabled &&
       !a.autoDisabled &&
@@ -164,7 +177,18 @@ export function RouteEditPage() {
       confirmText: "保存",
     });
   };
+  /** 改绑平台会让原协议的客户端立刻收到 404，先确认。 */
+  const confirmPlatformChange = async (): Promise<boolean> => {
+    if (savedPlatform === undefined || savedPlatform === platform) return true;
+    return confirm({
+      title: "改绑平台",
+      message: `${displayRoutePrefix(prefix)} 从 ${PLATFORM_LABELS[savedPlatform]} 改绑到 ${platformLabel}。保存后这条路由只接 ${platformLabel} 协议的请求，原来按 ${PLATFORM_LABELS[savedPlatform]} 协议接入的客户端会收到 404；模型列表、模型规则和可调度的账号也随之换成 ${platformLabel} 的。`,
+      confirmText: "保存",
+      tone: "danger",
+    });
+  };
   const saveRoute = async () => {
+    if (!(await confirmPlatformChange())) return;
     if (!(await confirmInjectionChange())) return;
     try {
       await update.mutateAsync((routes.data ?? []).map((r) => (r.id === routeId ? draft : r)));
@@ -253,7 +277,7 @@ export function RouteEditPage() {
           </div>
         </div>
       </div>
-      <RoutePlatformEditor value={draft} onChange={setDraft} catalog={strategyCatalog} />
+      <RoutePlatformEditor value={draft} savedPlatform={savedPlatform} onChange={setDraft} catalog={strategyCatalog} />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           {ROUTE_EDIT_TABS.map((value) => (
@@ -265,7 +289,7 @@ export function RouteEditPage() {
         <TabsContent value="cache">
           <RouteCacheEditor
             templates={runtime.data.cachePolicy}
-            platforms={boundPlatforms}
+            platform={platform}
             catalog={strategyCatalog}
             value={{
               ...draft.cachePolicy,
@@ -277,7 +301,11 @@ export function RouteEditPage() {
           />
         </TabsContent>
         <TabsContent value="injection">
-          <p className="mb-3 text-xs text-muted-foreground">仅 Claude：提示词注入本次不处理 Gemini 请求。</p>
+          {injectionIgnored && (
+            <Callout tone="warning" className="mb-3">
+              这条路由绑定 {platformLabel}：提示词注入不处理 {platformLabel} 请求，下面的开关可以保存，但对这条路由不生效。
+            </Callout>
+          )}
           <RouteInjectionEditor
             catalog={catalog.data?.items ?? []}
             config={runtime.data}
@@ -300,6 +328,12 @@ export function RouteEditPage() {
           </SettingGroup>
         </TabsContent>
         <TabsContent value="features">
+          {ignoredFeatures.length > 0 && (
+            <Callout tone="warning" className="mb-3">
+              这条路由绑定 {platformLabel}，以下路由功能对它不生效（可以保存，请求不会经过它们）：
+              <span className="font-mono">{ignoredFeatures.join("、")}</span>。
+            </Callout>
+          )}
           <RouteFeaturesEditor
             value={draft.features}
             defaults={runtime.data.routeFeatures.defaults}
@@ -307,7 +341,7 @@ export function RouteEditPage() {
           />
         </TabsContent>
         <TabsContent value="accounts">
-          <SettingGroup title="账号规则" desc="决定哪些账号可以承接这条路由。账号自身也有“接受的路由”规则，两边都放行才会被调度到。">
+          <SettingGroup title="账号规则" desc={`决定哪些账号可以承接这条路由。这条路由绑定 ${platformLabel}，只有 ${platformLabel} 账号会被调度；账号自身也有“接受的路由”规则，两边都放行才会被调度到。`}>
             <SettingRow
               title="规则模式"
               control={
@@ -324,17 +358,17 @@ export function RouteEditPage() {
             {draft.accountRule.mode !== "allow_all" && (
               <div className="py-3">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span>{draft.accountRule.mode === "allow_list" ? "勾选允许承接这条路由的账号" : "勾选禁止承接这条路由的账号"}，已选 {draft.accountRule.rules.length} 个</span>
+                  <span>{draft.accountRule.mode === "allow_list" ? "勾选允许承接这条路由的账号" : "勾选禁止承接这条路由的账号"}，已选 {selectedAccountCount} 个</span>
                   <div className="flex gap-1">
-                    <Button size="xs" variant="ghost" onClick={() => set("accountRule", { ...draft.accountRule, rules: (accounts.data?.accounts ?? []).map((a) => String(a.id)) })}>全选</Button>
+                    <Button size="xs" variant="ghost" onClick={() => set("accountRule", { ...draft.accountRule, rules: platformAccounts.map((a) => String(a.id)) })}>全选</Button>
                     <Button size="xs" variant="ghost" disabled={draft.accountRule.rules.length === 0} onClick={() => set("accountRule", { ...draft.accountRule, rules: [] })}>清空</Button>
                   </div>
                 </div>
-                {(accounts.data?.accounts ?? []).length === 0 ? (
-                  <p className="py-6 text-center text-sm text-muted-foreground">还没有账号，先到账号页添加。</p>
+                {platformAccounts.length === 0 ? (
+                  <p className="py-6 text-center text-sm text-muted-foreground">还没有 {platformLabel} 账号，先到账号页添加。</p>
                 ) : (
                   <div className="max-h-[28rem] divide-y overflow-y-auto rounded-md border">
-                    {(accounts.data?.accounts ?? []).map((a) => {
+                    {platformAccounts.map((a) => {
                       const checked = draft.accountRule.rules.includes(String(a.id));
                       const acceptsRoute = accountAllowsRoute(a, prefix);
                       return (
@@ -358,7 +392,7 @@ export function RouteEditPage() {
           </SettingGroup>
         </TabsContent>
         <TabsContent value="models">
-          <SettingGroup title="模型规则" desc="决定这条路由允许请求哪些模型。模型还要被某个可用账号接受才会真正可调度。">
+          <SettingGroup title="模型规则" desc={`决定这条路由允许请求哪些模型，按 ${platformLabel} 的模型名写；返回给客户端的模型列表也按它过滤。模型还要被某个可用的 ${platformLabel} 账号接受才会真正可调度。`}>
             <SettingRow
               title="规则模式"
               control={
@@ -376,7 +410,7 @@ export function RouteEditPage() {
               <div className="grid gap-5 py-3 md:grid-cols-2">
                 <div className="space-y-1.5">
                   <label className="text-sm font-medium" htmlFor="route-model-rules">模型规则</label>
-                  <p className="text-xs text-muted-foreground">每行一条，支持尾部 *，例如 claude-sonnet-4-5 或 claude-opus-*。</p>
+                  <p className="text-xs text-muted-foreground">每行一条，支持尾部 *，例如 {platform === "gemini" ? "gemini-2.5-pro 或 gemini-*" : "claude-sonnet-4-5 或 claude-opus-*"}。</p>
                   <Textarea
                     id="route-model-rules"
                     rows={12}
@@ -386,7 +420,7 @@ export function RouteEditPage() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <div className="text-sm font-medium">当前可用账号支持的模型</div>
+                  <div className="text-sm font-medium">当前可用的 {platformLabel} 账号支持的模型</div>
                   <p className="text-xs text-muted-foreground">点一下加入规则。支持模型为空的账号不限模型。</p>
                   {models.length === 0 ? (
                     <p className="py-6 text-center text-xs text-muted-foreground">可用账号没有声明支持的模型。</p>
@@ -425,8 +459,10 @@ export function RouteEditPage() {
             injections: effective.data.injections,
             accountRule: effective.data.accountRule,
             modelRule: effective.data.modelRule,
-            platforms: effective.data.platforms,
-            ignoredParameters: 'ignoredParameters' in effective.data ? effective.data.ignoredParameters : undefined,
+            platform: effective.data.platform,
+            cacheStrategy: effective.data.cacheStrategy,
+            cacheWrite: effective.data.cacheWrite,
+            ignoredParameters: effective.data.ignoredParameters,
           }
         }
         sources={effective.data?.sources}

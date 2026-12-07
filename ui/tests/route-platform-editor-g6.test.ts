@@ -1,38 +1,69 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {enabledRoutePlatforms,routePlatformEndpoint,updateRoutePlatform,platformRuleForEditing} from '../src/features/routes/route-platforms.ts'
-import {buildRoutePolicyFile,parseRoutePolicyImport,resolveRoutePlatform,routeFromImportedPolicy} from '../src/features/cache-policies/route-policy-transfer.ts'
+import {ROUTE_PLATFORMS,routeModelsEndpoint,routePlatform,routePlatformEndpoint,sameRouteConfig,setRoutePlatform} from '../src/features/routes/route-platforms.ts'
+import {buildRoutePolicyFile,parseRoutePolicyImport,routeFromImportedPolicy} from '../src/features/cache-policies/route-policy-transfer.ts'
 import type {RouteConfig} from '../src/types/routes.ts'
 
 const route=():RouteConfig=>({id:3,prefix:'/cc',name:'sample',enabled:true,cachePolicy:{},features:{},promptInjection:{},accountRule:{mode:'allow_all',rules:[]},modelRule:{mode:'deny_list',rules:['blocked']}})
 
-test('入口默认仅Claude，总路由关闭优先',()=>{
-  assert.deepEqual(enabledRoutePlatforms(route()),['claude'])
-  assert.deepEqual(enabledRoutePlatforms({...route(),enabled:false,platforms:{gemini:{enabled:true}}}),[])
+test('一条路由只有一个平台：没写就是 Claude，与路由总开关无关',()=>{
+  assert.deepEqual(ROUTE_PLATFORMS.map(item=>item.value),['claude','gemini'])
+  assert.equal(routePlatform(route()),'claude')
+  assert.equal(routePlatform({...route(),platform:'claude'}),'claude')
+  assert.equal(routePlatform({...route(),platform:'gemini'}),'gemini')
+  assert.equal(routePlatform({...route(),enabled:false,platform:'gemini'}),'gemini')
+  // 不认识的值按 Claude 处理，不会凭空变成另一个平台。
+  assert.equal(routePlatform({platform:'openai' as never}),'claude')
 })
-test('平台入口地址保根与自定义前缀',()=>{
+test('改绑平台：Claude 不写 platform 字段（与后端输出同形），其余字段原样保留，不改动输入',()=>{
+  const source=route()
+  const snapshot=structuredClone(source)
+  const gemini=setRoutePlatform(source,'gemini')
+  assert.equal(gemini.platform,'gemini')
+  assert.deepEqual({...gemini,platform:undefined},{...source,platform:undefined})
+  assert.deepEqual(source,snapshot)
+  const back=setRoutePlatform(gemini,'claude')
+  assert.equal(Object.hasOwn(back,'platform'),false)
+  assert.deepEqual(back,source)
+  assert.equal(Object.hasOwn(setRoutePlatform({...route(),platform:'claude'},'claude'),'platform'),false)
+  assert.equal(JSON.stringify(setRoutePlatform(route(),'claude')),JSON.stringify(route()))
+})
+test('接口地址按路由平台给出，根路由与自定义前缀都正确',()=>{
   assert.equal(routePlatformEndpoint('','claude','https://p.invalid/'),'https://p.invalid/v1/messages')
   assert.equal(routePlatformEndpoint('/cc','gemini','https://p.invalid/'),'https://p.invalid/cc/v1beta/models/{model}:generateContent')
   assert.equal(routePlatformEndpoint('/dfcache/team','gemini','https://p.invalid'),'https://p.invalid/dfcache/team/v1beta/models/{model}:generateContent')
+  assert.equal(routeModelsEndpoint('','claude','https://p.invalid/'),'https://p.invalid/v1/models')
+  assert.equal(routeModelsEndpoint('/dfcache/team','claude','https://p.invalid'),'https://p.invalid/dfcache/team/v1/models')
+  assert.equal(routeModelsEndpoint('/dfcache/team','gemini','https://p.invalid'),'https://p.invalid/dfcache/team/v1beta/models')
 })
-test('null继承与显式allow_all分别保存，平台不互相覆盖',()=>{
-  let edited=updateRoutePlatform(route(),'gemini',{enabled:true,modelRule:{mode:'allow_all',rules:[]}})
-  edited=updateRoutePlatform(edited,'claude',{enabled:false})
-  assert.deepEqual(enabledRoutePlatforms(edited),['gemini'])
-  assert.deepEqual(resolveRoutePlatform(edited,'gemini').modelRule,{mode:'allow_all',rules:[]})
-  edited=updateRoutePlatform(edited,'gemini',{modelRule:null})
-  assert.equal(platformRuleForEditing(edited,'gemini'),null)
-  assert.deepEqual(resolveRoutePlatform(edited,'gemini').modelRule,{mode:'deny_list',rules:['blocked']})
-  assert.equal(edited.platforms?.claude?.enabled,false)
+test('未保存改动的判断不看字段顺序，platform 省略与 claude 等价',()=>{
+  const saved=route()
+  assert.equal(sameRouteConfig(saved,structuredClone(saved)),true)
+  assert.equal(sameRouteConfig(saved,{...saved,platform:'claude'}),true)
+  // 改成 Gemini 再改回来：没有改动。
+  assert.equal(sameRouteConfig(saved,setRoutePlatform(setRoutePlatform(saved,'gemini'),'claude')),true)
+  assert.equal(sameRouteConfig(saved,setRoutePlatform(saved,'gemini')),false)
+  // 后端输出的 Gemini 路由 platform 在中间，改绑得到的在末尾：顺序不同仍然相同。
+  const fromBackend:RouteConfig={id:3,platform:'gemini',prefix:'/cc',name:'sample',enabled:true,cachePolicy:{},features:{},promptInjection:{},accountRule:{mode:'allow_all',rules:[]},modelRule:{mode:'deny_list',rules:['blocked']}}
+  assert.notEqual(JSON.stringify(fromBackend),JSON.stringify(setRoutePlatform(saved,'gemini')))
+  assert.equal(sameRouteConfig(fromBackend,setRoutePlatform(saved,'gemini')),true)
+  assert.equal(sameRouteConfig(saved,{...saved,name:'renamed'}),false)
+  assert.equal(sameRouteConfig(saved,{...saved,modelRule:{mode:'deny_list',rules:['blocked','other']}}),false)
+  // 数组顺序是配置的一部分，不能忽略。
+  const ordered={...saved,modelRule:{mode:'deny_list' as const,rules:['a','b']}}
+  assert.equal(sameRouteConfig(ordered,{...saved,modelRule:{mode:'deny_list',rules:['b','a']}}),false)
 })
-test('编辑导出导入复制及场景快照保留双平台且不共享引用',()=>{
-  const edited=updateRoutePlatform(route(),'gemini',{enabled:true,modelRule:{mode:'allow_list',rules:['models/gemini-2.5-pro']}})
+test('编辑、导出、导入、复制及场景快照保留路由的平台且不共享引用',()=>{
+  const edited:RouteConfig={...setRoutePlatform(route(),'gemini'),modelRule:{mode:'allow_list',rules:['gemini-2.5-pro']}}
   const parsed=parseRoutePolicyImport(JSON.stringify(buildRoutePolicyFile(edited)))
   if(!parsed.ok)assert.fail(parsed.error)
   const copied=routeFromImportedPolicy(parsed.policy)
   const scenario=structuredClone({routes:[copied],externalAccounts:[]})
-  assert.deepEqual(copied.platforms,edited.platforms)
-  assert.deepEqual(scenario.routes[0].platforms,edited.platforms)
-  scenario.routes[0].platforms!.gemini!.modelRule!.rules.push('private-change')
-  assert.deepEqual(edited.platforms?.gemini?.modelRule?.rules,['models/gemini-2.5-pro'])
+  assert.equal(routePlatform(copied),'gemini')
+  assert.equal(routePlatform(scenario.routes[0]),'gemini')
+  assert.deepEqual(copied.modelRule,edited.modelRule)
+  scenario.routes[0].modelRule.rules.push('private-change')
+  copied.modelRule.rules.push('copied-change')
+  assert.deepEqual(edited.modelRule.rules,['gemini-2.5-pro'])
+  assert.deepEqual(parsed.policy.modelRule.rules,['gemini-2.5-pro'])
 })

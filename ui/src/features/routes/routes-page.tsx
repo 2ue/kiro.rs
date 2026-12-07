@@ -1,13 +1,11 @@
 import { navigationPlatform, withNavigationPlatform } from "@/lib/platform-navigation";
-import { enabledRoutePlatforms, ROUTE_PLATFORMS, routePlatformEndpoint } from "./route-platforms";
+import { ROUTE_PLATFORMS, routeModelsEndpoint, routePlatform, routePlatformEndpoint, setRoutePlatform } from "./route-platforms";
 import {
-  bindRouteToPlatform,
-  boundWithoutCacheWrite,
   CACHE_STRATEGY_LABELS,
-  defaultStrategyForPlatforms,
-  platformListLabel,
-  routeBoundPlatforms,
-  strategiesForPlatforms,
+  defaultStrategyForPlatform,
+  PLATFORM_LABELS,
+  platformWithoutCacheWrite,
+  strategiesForPlatform,
   strategyBindingError,
 } from "@/features/cache-policies/platform-strategies";
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
@@ -130,7 +128,7 @@ function RouteCard({
   route: RouteConfig;
   runtime?: RuntimeConfig;
   accountCount: number | "全部";
-  /** 路由绑定的平台都没有缓存写（只绑 Gemini）。 */
+  /** 路由绑定的平台没有缓存写（Gemini）。 */
   noCacheWrite: boolean;
   busy: boolean;
   onToggle: (enabled: boolean) => void;
@@ -142,6 +140,7 @@ function RouteCard({
   const builtIn = isBuiltinRoute(route.prefix);
   const prefix = displayRoutePrefix(route.prefix);
   const baseUrl = routeBaseUrl(route.prefix);
+  const platform = routePlatform(route);
   const injections = enabledInjectionCount(route, runtime);
   const features = enabledFeatureCount(route, runtime);
   return (
@@ -151,7 +150,7 @@ function RouteCard({
           <div className="flex flex-wrap items-center gap-2">
             <CardTitle className="font-mono text-sm">{prefix}</CardTitle>
             {builtIn && <Badge size="xs" tone="secondary">内置</Badge>}
-            {enabledRoutePlatforms(route).map(platform=><Badge key={platform} size="xs" className="border bg-transparent text-foreground">{platform==='claude'?'Claude':'Gemini'}</Badge>)}
+            <Badge size="xs" className="border bg-transparent text-foreground" title={`这条路由绑定 ${PLATFORM_LABELS[platform]}：只接 ${PLATFORM_LABELS[platform]} 协议的请求`}>{PLATFORM_LABELS[platform]}</Badge>
             {!route.enabled && <Badge size="xs" tone="warning">已停用</Badge>}
           </div>
           <CardDescription className="mt-1 flex flex-wrap items-center gap-x-2">
@@ -159,7 +158,7 @@ function RouteCard({
             <span className="text-muted-foreground/50">·</span>
             <span>{strategyLabel(route.cachePolicy.cacheType)}</span>
             {noCacheWrite && (route.cachePolicy.cacheType ?? "current_high_cache") !== "no_cache" && (
-              <Badge size="xs" tone="neutral" title="这条路由只绑定 Gemini：缓存写入恒为 0，计入 input">无缓存写</Badge>
+              <Badge size="xs" tone="neutral" title={`这条路由绑定 ${PLATFORM_LABELS[platform]}：缓存写入恒为 0，计入 input`}>无缓存写</Badge>
             )}
           </CardDescription>
         </div>
@@ -188,8 +187,11 @@ function RouteCard({
               <DropdownMenuLabel>复制接入信息</DropdownMenuLabel>
               <DropdownMenuSeparator />
               <DropdownMenuItem onSelect={() => void copyText("路由地址", baseUrl)}>Base URL</DropdownMenuItem>
-              {ROUTE_PLATFORMS.map(platform=><DropdownMenuItem key={platform.value} onSelect={()=>void copyText(`${platform.label} 接口地址`,routePlatformEndpoint(route.prefix,platform.value))}>{platform.label} 接口地址</DropdownMenuItem>)}
-              <DropdownMenuItem onSelect={() => void copyText("Claude Code 环境变量", routeClaudeCodeEnv(route.prefix))}>Claude Code 环境变量</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void copyText(`${PLATFORM_LABELS[platform]} 接口地址`, routePlatformEndpoint(route.prefix, platform))}>{PLATFORM_LABELS[platform]} 接口地址</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void copyText("模型列表地址", routeModelsEndpoint(route.prefix, platform))}>模型列表地址</DropdownMenuItem>
+              {platform === "claude" && (
+                <DropdownMenuItem onSelect={() => void copyText("Claude Code 环境变量", routeClaudeCodeEnv(route.prefix))}>Claude Code 环境变量</DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -210,8 +212,8 @@ interface CreatorState {
   name: string;
   routeName: string;
   origin: { kind: "copy" | "import"; route: string | null } | null;
-  /** 路由绑定的平台；"source" 是沿用来源路由的平台入口（来源不是恰好绑定一个平台时才有）。 */
-  platform: Platform | "source";
+  /** 路由绑定的平台，一条路由只有一个。 */
+  platform: Platform;
   /** 从所选平台绑定的策略里选的缓存策略。 */
   strategy: PromptCacheStrategyType;
 }
@@ -264,7 +266,8 @@ export function RoutesPage() {
     count === "全部" ? "当前所有账号都可承接这个入口。" : count > 0 ? `当前有 ${count} 个账号可承接这个入口。` : "";
   const accountCountFor = (route: RouteConfig): number | "全部" => {
     if (route.accountRule.mode === "allow_all") return "全部";
-    const list = accounts.data?.accounts ?? [];
+    // 只有路由绑定平台的账号会承接这条路由。
+    const list = (accounts.data?.accounts ?? []).filter((a) => a.platform === routePlatform(route));
     return list.filter((a) =>
       route.accountRule.mode === "allow_list"
         ? route.accountRule.rules.includes("*") || route.accountRule.rules.includes(String(a.id))
@@ -283,22 +286,16 @@ export function RoutesPage() {
     accountRule: { mode: "allow_all", rules: [] },
     modelRule: { mode: "allow_all", rules: [] },
   });
-  /** 新建流程按 路由 → 平台 → 策略 走：先定平台，策略只从该平台绑定的里面选。 */
-  const creatorPlatformsOf = (platform: CreatorState["platform"], source: RouteConfig | null): Platform[] =>
-    platform === "source" ? (source ? routeBoundPlatforms(source) : []) : [platform];
-  const strategyFor = (platforms: Platform[], wanted: PromptCacheStrategyType | null): PromptCacheStrategyType =>
-    wanted && strategiesForPlatforms(strategyCatalog, platforms).includes(wanted)
+  /** 新建流程按 路由 → 平台 → 策略 走：先定平台（只能一个），策略只从该平台绑定的里面选。 */
+  const strategyFor = (platform: Platform, wanted: PromptCacheStrategyType | null): PromptCacheStrategyType =>
+    wanted && strategiesForPlatform(strategyCatalog, platform).includes(wanted)
       ? wanted
-      : defaultStrategyForPlatforms(strategyCatalog, platforms) ?? wanted ?? "current_high_cache";
+      : defaultStrategyForPlatform(strategyCatalog, platform) ?? wanted ?? "current_high_cache";
   const creatorBinding = (source: RouteConfig | null): Pick<CreatorState, "platform" | "strategy"> => {
-    const sourcePlatforms = source ? routeBoundPlatforms(source) : [];
-    const platform: CreatorState["platform"] = source
-      ? sourcePlatforms.length === 1
-        ? sourcePlatforms[0]
-        : "source"
-      : navigationPlatform(search) ?? "claude";
+    // 复制 / 导入沿用来源的平台；空白新建跟着当前正在看的平台。
+    const platform = source ? routePlatform(source) : navigationPlatform(search) ?? "claude";
     const wanted = source ? source.cachePolicy.cacheType ?? "current_high_cache" : null;
-    return { platform, strategy: strategyFor(creatorPlatformsOf(platform, source), wanted) };
+    return { platform, strategy: strategyFor(platform, wanted) };
   };
   const openCreator = (source: RouteConfig | null) =>
     setCreator({
@@ -339,20 +336,27 @@ export function RoutesPage() {
   };
   const normalizedNewPrefix = creator ? normalizeCustomRoutePrefix(creator.name) : null;
   const duplicate = normalizedNewPrefix != null && routes.some((r) => normalizeRoutePrefix(r.prefix) === normalizedNewPrefix);
-  const creatorPlatforms = creator ? creatorPlatformsOf(creator.platform, creator.source) : [];
-  const creatorStrategies = strategiesForPlatforms(strategyCatalog, creatorPlatforms);
-  const creatorBindingError = creator ? strategyBindingError(strategyCatalog, creatorPlatforms, creator.strategy) : null;
-  const creatorNoCacheWrite = boundWithoutCacheWrite(strategyCatalog, creatorPlatforms);
-  const sourceBoundPlatforms = creator?.source ? routeBoundPlatforms(creator.source) : [];
-  const choosePlatform = (platform: CreatorState["platform"]) => {
+  const creatorPlatform: Platform = creator?.platform ?? "claude";
+  const creatorStrategies = strategiesForPlatform(strategyCatalog, creatorPlatform);
+  const creatorBindingError = creator ? strategyBindingError(strategyCatalog, creatorPlatform, creator.strategy) : null;
+  const creatorNoCacheWrite = platformWithoutCacheWrite(strategyCatalog, creatorPlatform);
+  /** 复制 / 导入时改选了另一个平台：来源的模型规则和账号规则是按原平台写的，不带过来。 */
+  const creatorSourcePlatform = creator?.source ? routePlatform(creator.source) : null;
+  const creatorPlatformChanged = creatorSourcePlatform !== null && creatorSourcePlatform !== creatorPlatform;
+  const choosePlatform = (platform: Platform) => {
     if (!creator) return;
     // 换平台后原策略仍然可选就保留，否则落到新平台的默认策略。
-    setCreator({ ...creator, platform, strategy: strategyFor(creatorPlatformsOf(platform, creator.source), creator.strategy) });
+    setCreator({ ...creator, platform, strategy: strategyFor(platform, creator.strategy) });
   };
   const create = async () => {
     if (!creator || !normalizedNewPrefix || duplicate || creatorBindingError) return;
     const base = creator.source ? structuredClone(creator.source) : emptyRoute();
-    const bound = creator.platform === "source" ? base : bindRouteToPlatform(base, creator.platform);
+    const bound = setRoutePlatform(
+      creatorPlatformChanged
+        ? { ...base, accountRule: { mode: "allow_all" as const, rules: [] }, modelRule: { mode: "allow_all" as const, rules: [] } }
+        : base,
+      creator.platform,
+    );
     // 策略没换就保留来源的策略参数；换了策略（或空白新建）按新策略的模板起步。
     const sourceStrategy = creator.source ? creator.source.cachePolicy.cacheType ?? "current_high_cache" : null;
     const cachePolicy = sourceStrategy === creator.strategy ? bound.cachePolicy : { cacheType: creator.strategy };
@@ -407,7 +411,7 @@ export function RoutesPage() {
                 route={route}
                 runtime={runtime.data}
                 accountCount={accountCountFor(route)}
-                noCacheWrite={boundWithoutCacheWrite(strategyCatalog, routeBoundPlatforms(route))}
+                noCacheWrite={platformWithoutCacheWrite(strategyCatalog, routePlatform(route))}
                 busy={update.isPending}
                 onToggle={async (enabled) => {
                   // 停用会让该入口立刻返回 404，先确认；启用没有破坏性，直接保存。
@@ -531,7 +535,7 @@ export function RoutesPage() {
                   : creator.name.trim() && !normalizedNewPrefix
                     ? "名字只允许小写字母、数字、点、下划线或短横线，不超过 64 个字符"
                     : normalizedNewPrefix
-                      ? `完整前缀 ${normalizedNewPrefix}，请求地址 ${creatorPlatforms.length ? creatorPlatforms.map((platform) => routePlatformEndpoint(normalizedNewPrefix, platform, "")).join(" 、 ") : `${normalizedNewPrefix}/v1/messages`}`
+                      ? `完整前缀 ${normalizedNewPrefix}，请求地址 ${routePlatformEndpoint(normalizedNewPrefix, creatorPlatform, "")}`
                       : "固定前缀用于避开内置路由，只能填后缀名，例如 team-a"
               }
               error={duplicate ? "前缀重复" : undefined}
@@ -558,15 +562,16 @@ export function RoutesPage() {
               label="平台"
               htmlFor="route-create-platform"
               required
-              description="路由绑定的平台决定入口协议和可选的缓存策略；创建后可以在编辑页的“平台入口”里调整。"
+              description={
+                creatorPlatformChanged
+                  ? `平台与来源（${PLATFORM_LABELS[creatorSourcePlatform ?? creatorPlatform]}）不同：来源的模型规则和账号规则是按原平台写的，不会带过来，新路由先按“全部允许”创建。`
+                  : "一条路由只绑定一个平台：它决定入口协议、返回的模型列表和可选的缓存策略；创建后可以在编辑页改绑。"
+              }
             >
-              <Select value={creator.platform} onValueChange={(value) => choosePlatform(value as CreatorState["platform"])}>
+              <Select value={creator.platform} onValueChange={(value) => choosePlatform(value as Platform)}>
                 <SelectTrigger id="route-create-platform"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {ROUTE_PLATFORMS.map((platform) => <SelectItem key={platform.value} value={platform.value}>{platform.label}</SelectItem>)}
-                  {creator.source && sourceBoundPlatforms.length !== 1 && (
-                    <SelectItem value="source">沿用来源的平台入口（{platformListLabel(sourceBoundPlatforms) || "没有打开平台入口"}）</SelectItem>
-                  )}
                 </SelectContent>
               </Select>
             </Field>
@@ -577,7 +582,7 @@ export function RoutesPage() {
               description={
                 creatorBindingError ??
                 (creatorNoCacheWrite
-                  ? `${platformListLabel(creatorPlatforms)} 没有缓存写入：写入恒为 0 并计入 input。这里只列出该平台绑定的策略。`
+                  ? `${PLATFORM_LABELS[creatorPlatform]} 没有缓存写入：写入恒为 0 并计入 input。这里只列出该平台绑定的策略。`
                   : "只列出所选平台绑定的策略；参数先沿用策略模板，创建后在编辑页调整。")
               }
               error={creatorBindingError ? "策略与平台不匹配" : undefined}

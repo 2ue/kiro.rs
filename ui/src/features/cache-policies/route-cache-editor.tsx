@@ -1,8 +1,8 @@
 import { PlatformPolicyNotes } from "./platform-policy-notes";
 import {
-  boundWithoutCacheWrite,
-  platformListLabel,
-  strategiesForPlatforms,
+  PLATFORM_LABELS,
+  platformWithoutCacheWrite,
+  strategiesForPlatform,
   strategyBindingError,
 } from "./platform-strategies";
 import { Callout } from "@/components/patterns";
@@ -45,28 +45,28 @@ const TEMPLATE_KEY = {
 /**
  * 路由的缓存策略编辑：与 main 的“编辑路径策略”同一套布局——
  * 先选策略（唯一决策区），再按策略只展示它真正用到的参数；未覆盖的参数继承全局模板。
- * 传入路由绑定的平台时，策略只从这些平台都绑定了的里面选（路由 → 平台 → 策略）。
+ * 传入路由绑定的平台时，策略只从这个平台绑定了的里面选（路由 → 平台 → 策略）。
  */
 export function RouteCacheEditor({
   value,
   templates,
   onChange,
-  platforms,
+  platform,
   catalog,
 }: {
   value: CacheRoutePolicyPatch;
   templates?: CachePolicyConfig;
   onChange: (next: CacheRoutePolicyPatch) => void;
-  platforms?: Platform[];
+  platform?: Platform;
   catalog?: CacheStrategyCatalog;
 }) {
   const type = value.cacheType ?? "current_high_cache";
   const binding =
-    platforms && catalog
+    platform && catalog
       ? {
-          allowed: strategiesForPlatforms(catalog, platforms),
-          noCacheWrite: boundWithoutCacheWrite(catalog, platforms),
-          error: strategyBindingError(catalog, platforms, type),
+          allowed: strategiesForPlatform(catalog, platform),
+          noCacheWrite: platformWithoutCacheWrite(catalog, platform),
+          error: strategyBindingError(catalog, platform, type),
         }
       : undefined;
   const inherited = templates?.[TEMPLATE_KEY[type]] ?? {};
@@ -81,19 +81,19 @@ export function RouteCacheEditor({
 
   return (
     <div className="space-y-9">
-      <PlatformPolicyNotes platforms={platforms} catalog={catalog} />
+      <PlatformPolicyNotes platform={platform} catalog={catalog} />
       <EditorSection
         id="route-strategy"
         title="缓存策略"
         desc={`这里是唯一的决策区。切换策略会载入对应模板的默认参数，下面只展示当前策略真正需要的设置。${
-          binding && platforms && platforms.length > 0
-            ? `只列出这条路由绑定的平台（${platformListLabel(platforms)}）可以挂的策略。`
+          binding && platform
+            ? `只列出这条路由绑定的平台（${PLATFORM_LABELS[platform]}）可以挂的策略。`
             : ""
         }`}
       >
         {binding?.error && (
           <Callout tone="error" className="mb-3">
-            {binding.error}请改选下面的策略，或者调整“平台入口”里绑定的平台；否则无法保存。
+            {binding.error}请改选下面的策略，或者改绑上面的平台；否则无法保存。
           </Callout>
         )}
         <StrategyChoice

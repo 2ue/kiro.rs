@@ -1,5 +1,5 @@
 import type { Platform } from "@/types/routes"
-import { resolveRoutePlatform } from "@/features/cache-policies/route-policy-transfer"
+import { routePlatform } from "@/features/routes/route-platforms"
 import { analysisPlatform, platformQuery, platformSearch, analysisError } from '@/features/shared/analysis-platform'
 import { PlatformFilter, PlatformBadge } from '@/features/shared/platform-filter'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
@@ -299,7 +299,7 @@ function RouteTargetSelect({
 }) {
   const routes = useQuery({ queryKey: ['routes'], queryFn: getRoutes, staleTime: 30_000 })
   const options = useMemo(
-    () => sortRoutes((routes.data ?? []).filter((route) => !platform || resolveRoutePlatform(route, platform).enabled)).map((route) => {
+    () => sortRoutes((routes.data ?? []).filter((route) => !platform || routePlatform(route) === platform)).map((route) => {
       const key = displayRoutePrefix(route.prefix)
       const name = route.name.trim()
       return { key, label: name && name !== key ? `${name} · ${key}` : key, enabled: route.enabled }

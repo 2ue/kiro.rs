@@ -4,18 +4,16 @@ import {
   CACHE_STRATEGY_LABELS,
   FALLBACK_CACHE_STRATEGY_CATALOG as builtin,
   NO_CACHE_WRITE_STRATEGY_DESCRIPTIONS,
-  bindRouteToPlatform,
-  boundWithoutCacheWrite,
-  defaultStrategyForPlatforms,
-  platformsWithoutCacheWrite,
+  defaultStrategyForPlatform,
+  platformIgnoredParameters,
+  platformSupportsStrategy,
+  platformWithoutCacheWrite,
   routeBindingSummary,
-  routeBoundPlatforms,
-  strategiesForPlatforms,
+  strategiesForPlatform,
   strategyBindingError,
   strategyPlatforms,
-  unsupportedPlatforms,
 } from '../src/features/cache-policies/platform-strategies.ts'
-import type { CacheStrategyCatalog, RouteConfig } from '../src/types/routes.ts'
+import type { CacheStrategyCatalog } from '../src/types/routes.ts'
 
 const ALL = ['no_cache', 'current_high_cache', 'prefix_tool', 'stable_segment_cache', 'prefix_tool_plus', 'bounded_high_cache'] as const
 
@@ -23,21 +21,18 @@ const ALL = ['no_cache', 'current_high_cache', 'prefix_tool', 'stable_segment_ca
 const restricted: CacheStrategyCatalog = {
   platforms: [
     { ...builtin.platforms[0] },
-    { ...builtin.platforms[1], strategies: ['no_cache', 'prefix_tool'], defaultStrategy: 'prefix_tool' },
+    {
+      ...builtin.platforms[1],
+      strategies: ['no_cache', 'prefix_tool'],
+      defaultStrategy: 'prefix_tool',
+      ignoredParameters: ['features.historySanitize', 'injections', 'cachePolicy.creationControl'],
+    },
   ],
   strategies: builtin.strategies.map((entry) => ({
     type: entry.type,
     platforms: entry.type === 'no_cache' || entry.type === 'prefix_tool' ? ['claude', 'gemini'] : ['claude'],
   })),
 }
-
-const route = (platforms?: RouteConfig['platforms']): RouteConfig => ({
-  id: 1, prefix: '/dfcache/x', name: 'x', enabled: true,
-  cachePolicy: {}, features: {}, promptInjection: {},
-  accountRule: { mode: 'allow_all', rules: [] },
-  modelRule: { mode: 'allow_all', rules: [] },
-  ...(platforms === undefined ? {} : { platforms }),
-})
 
 test('内置兜底目录：两个平台按展示顺序绑定六种策略，只有 Gemini 没有缓存写', () => {
   assert.deepEqual(builtin.platforms.map((entry) => entry.platform), ['claude', 'gemini'])
@@ -46,90 +41,83 @@ test('内置兜底目录：两个平台按展示顺序绑定六种策略，只�
     assert.equal(entry.defaultStrategy, 'current_high_cache')
   }
   assert.deepEqual(builtin.strategies.map((entry) => entry.type), ALL)
-  for (const type of ALL) assert.deepEqual(strategyPlatforms(builtin, type), ['claude', 'gemini'])
   assert.equal(builtin.platforms[0].capabilities.cacheWrite, true)
   assert.deepEqual(builtin.platforms[1].capabilities, { cacheWrite: false, cacheWriteTtlSplit: false, explicitCacheMarker: false })
-  assert.deepEqual(platformsWithoutCacheWrite(builtin, ['claude', 'gemini']), ['gemini'])
+  assert.equal(platformWithoutCacheWrite(builtin, 'claude'), false)
+  assert.equal(platformWithoutCacheWrite(builtin, 'gemini'), true)
 })
 
-test('路由绑定的平台只看平台入口开关，缺省 Claude 开 Gemini 关，不看路由总开关', () => {
-  assert.deepEqual(routeBoundPlatforms(route()), ['claude'])
-  assert.deepEqual(routeBoundPlatforms(route({ gemini: { enabled: true } })), ['claude', 'gemini'])
-  assert.deepEqual(routeBoundPlatforms(route({ claude: { enabled: false }, gemini: { enabled: true } })), ['gemini'])
-  assert.deepEqual(routeBoundPlatforms(route({ claude: { enabled: false } })), [])
-  assert.deepEqual(routeBoundPlatforms({ ...route({ claude: { enabled: false }, gemini: { enabled: true } }), enabled: false }), ['gemini'])
+test('策略可以绑定多个平台：策略 → 平台按目录给出', () => {
+  for (const type of ALL) assert.deepEqual(strategyPlatforms(builtin, type), ['claude', 'gemini'])
+  assert.deepEqual(strategyPlatforms(restricted, 'prefix_tool'), ['claude', 'gemini'])
+  assert.deepEqual(strategyPlatforms(restricted, 'bounded_high_cache'), ['claude'])
 })
 
-test('策略按平台筛选：取绑定平台的交集并保持目录顺序，没绑平台时不设限', () => {
-  assert.deepEqual(strategiesForPlatforms(restricted, ['claude']), ALL)
-  assert.deepEqual(strategiesForPlatforms(restricted, ['gemini']), ['no_cache', 'prefix_tool'])
-  assert.deepEqual(strategiesForPlatforms(restricted, ['claude', 'gemini']), ['no_cache', 'prefix_tool'])
-  assert.deepEqual(strategiesForPlatforms(restricted, []), ALL)
-  for (const platforms of [['claude'], ['gemini'], ['claude', 'gemini']] as const) {
-    assert.deepEqual(strategiesForPlatforms(builtin, [...platforms]), ALL)
+test('路由只有一个平台：可选策略就是这个平台绑定的那些，保持目录顺序', () => {
+  assert.deepEqual(strategiesForPlatform(restricted, 'claude'), ALL)
+  assert.deepEqual(strategiesForPlatform(restricted, 'gemini'), ['no_cache', 'prefix_tool'])
+  for (const platform of ['claude', 'gemini'] as const) {
+    assert.deepEqual(strategiesForPlatform(builtin, platform), ALL)
   }
+  assert.equal(platformSupportsStrategy(restricted, 'gemini', 'prefix_tool'), true)
+  assert.equal(platformSupportsStrategy(restricted, 'gemini', 'bounded_high_cache'), false)
+  assert.equal(platformSupportsStrategy(restricted, 'claude', 'bounded_high_cache'), true)
   // 目录里没有的平台按不支持处理，不会默认放行。
   const claudeOnly: CacheStrategyCatalog = { ...builtin, platforms: [builtin.platforms[0]] }
-  assert.deepEqual(strategiesForPlatforms(claudeOnly, ['gemini']), [])
+  assert.deepEqual(strategiesForPlatform(claudeOnly, 'gemini'), [])
+  assert.equal(platformSupportsStrategy(claudeOnly, 'gemini', 'no_cache'), false)
 })
 
-test('策略没有绑定路由的某个平台时给出平台与可选策略，合法时不报错', () => {
-  assert.deepEqual(unsupportedPlatforms(restricted, ['claude', 'gemini'], 'bounded_high_cache'), ['gemini'])
-  assert.deepEqual(unsupportedPlatforms(restricted, ['claude', 'gemini'], 'prefix_tool'), [])
-  assert.equal(strategyBindingError(restricted, ['gemini'], 'prefix_tool'), null)
-  assert.equal(strategyBindingError(restricted, ['claude'], 'bounded_high_cache'), null)
-  assert.equal(strategyBindingError(restricted, [], 'bounded_high_cache'), null)
-  const message = strategyBindingError(restricted, ['claude', 'gemini'], 'bounded_high_cache')
+test('策略没有绑定路由的平台时给出平台与可选策略，合法时不报错', () => {
+  assert.equal(strategyBindingError(restricted, 'gemini', 'prefix_tool'), null)
+  assert.equal(strategyBindingError(restricted, 'claude', 'bounded_high_cache'), null)
+  const message = strategyBindingError(restricted, 'gemini', 'bounded_high_cache')
   assert.ok(message)
   assert.match(message, /上下限优先缓存/)
   assert.match(message, /没有绑定平台 Gemini/)
   assert.match(message, /可选：无缓存、前缀追踪/)
   assert.doesNotMatch(message, /平台 Claude/)
   for (const type of ALL) {
-    for (const platforms of [['claude'], ['gemini'], ['claude', 'gemini'], []] as const) {
-      assert.equal(strategyBindingError(builtin, [...platforms], type), null, `${type} ${platforms}`)
+    for (const platform of ['claude', 'gemini'] as const) {
+      assert.equal(strategyBindingError(builtin, platform, type), null, `${type} ${platform}`)
     }
   }
-})
-
-test('平台定下来后的默认策略落在该平台可选的策略里', () => {
-  assert.equal(defaultStrategyForPlatforms(builtin, ['claude']), 'current_high_cache')
-  assert.equal(defaultStrategyForPlatforms(builtin, ['gemini']), 'current_high_cache')
-  assert.equal(defaultStrategyForPlatforms(restricted, ['gemini']), 'prefix_tool')
-  // Claude 的默认策略 Gemini 没有绑定，落到两边都能选的那个。
-  assert.equal(defaultStrategyForPlatforms(restricted, ['claude', 'gemini']), 'prefix_tool')
-  assert.equal(defaultStrategyForPlatforms(restricted, []), 'current_high_cache')
   const empty: CacheStrategyCatalog = {
     ...builtin,
     platforms: [builtin.platforms[0], { ...builtin.platforms[1], strategies: [], defaultStrategy: null }],
   }
-  assert.equal(defaultStrategyForPlatforms(empty, ['gemini']), null)
+  assert.match(strategyBindingError(empty, 'gemini', 'no_cache') ?? '', /Gemini 没有可选的策略/)
 })
 
-test('绑定到单个平台：只开该平台入口，保留平台模型规则，不改动输入', () => {
-  const source = route({ claude: { enabled: true }, gemini: { enabled: false, modelRule: { mode: 'allow_list', rules: ['gemini-2.5-pro'] } } })
-  const snapshot = structuredClone(source)
-  const gemini = bindRouteToPlatform(source, 'gemini')
-  assert.deepEqual(routeBoundPlatforms(gemini), ['gemini'])
-  assert.deepEqual(gemini.platforms, {
-    claude: { enabled: false },
-    gemini: { enabled: true, modelRule: { mode: 'allow_list', rules: ['gemini-2.5-pro'] } },
-  })
-  assert.deepEqual(source, snapshot)
-  assert.deepEqual(routeBoundPlatforms(bindRouteToPlatform(route(), 'gemini')), ['gemini'])
-  assert.deepEqual(routeBoundPlatforms(bindRouteToPlatform(gemini, 'claude')), ['claude'])
+test('平台定下来后的默认策略落在该平台可选的策略里', () => {
+  assert.equal(defaultStrategyForPlatform(builtin, 'claude'), 'current_high_cache')
+  assert.equal(defaultStrategyForPlatform(builtin, 'gemini'), 'current_high_cache')
+  assert.equal(defaultStrategyForPlatform(restricted, 'gemini'), 'prefix_tool')
+  assert.equal(defaultStrategyForPlatform(restricted, 'claude'), 'current_high_cache')
+  // 平台声明的默认策略不在它绑定的策略里时，落到第一个可选的。
+  const mismatched: CacheStrategyCatalog = {
+    ...restricted,
+    platforms: [restricted.platforms[0], { ...restricted.platforms[1], defaultStrategy: 'bounded_high_cache' }],
+  }
+  assert.equal(defaultStrategyForPlatform(mismatched, 'gemini'), 'no_cache')
+  const empty: CacheStrategyCatalog = {
+    ...builtin,
+    platforms: [builtin.platforms[0], { ...builtin.platforms[1], strategies: [], defaultStrategy: null }],
+  }
+  assert.equal(defaultStrategyForPlatform(empty, 'gemini'), null)
 })
 
-test('无缓存写只在绑定的平台全都没有缓存写时成立，摘要按 平台 → 策略 给出', () => {
-  assert.equal(boundWithoutCacheWrite(builtin, ['gemini']), true)
-  assert.equal(boundWithoutCacheWrite(builtin, ['claude']), false)
-  assert.equal(boundWithoutCacheWrite(builtin, ['claude', 'gemini']), false)
-  assert.equal(boundWithoutCacheWrite(builtin, []), false)
-  assert.equal(routeBindingSummary(builtin, ['gemini'], 'prefix_tool'), 'Gemini → 前缀追踪（无缓存写）')
-  assert.equal(routeBindingSummary(builtin, ['gemini'], 'no_cache'), 'Gemini → 无缓存')
-  assert.equal(routeBindingSummary(builtin, ['claude'], 'prefix_tool'), 'Claude → 前缀追踪')
-  assert.equal(routeBindingSummary(builtin, ['claude', 'gemini'], 'current_high_cache'), 'Claude、Gemini → 本地模拟缓存')
-  assert.equal(routeBindingSummary(builtin, [], 'current_high_cache'), '没有打开平台入口')
+test('摘要按 平台 → 策略 给出，没有缓存写的平台带标注', () => {
+  assert.equal(routeBindingSummary(builtin, 'gemini', 'prefix_tool'), 'Gemini → 前缀追踪（无缓存写）')
+  assert.equal(routeBindingSummary(builtin, 'gemini', 'no_cache'), 'Gemini → 无缓存')
+  assert.equal(routeBindingSummary(builtin, 'claude', 'prefix_tool'), 'Claude → 前缀追踪')
+  assert.equal(routeBindingSummary(builtin, 'claude', 'current_high_cache'), 'Claude → 本地模拟缓存')
+})
+
+test('对平台不生效的路由参数取自后端目录，目录里没有的平台返回空', () => {
+  assert.deepEqual(platformIgnoredParameters(restricted, 'gemini'), ['features.historySanitize', 'injections', 'cachePolicy.creationControl'])
+  assert.deepEqual(platformIgnoredParameters(restricted, 'claude'), [])
+  assert.deepEqual(platformIgnoredParameters({ ...builtin, platforms: [builtin.platforms[0]] }, 'gemini'), [])
 })
 
 test('每种策略都有名称和无缓存写语义的说明，说明里不再承诺写入', () => {

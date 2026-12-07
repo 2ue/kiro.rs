@@ -1,9 +1,9 @@
 import type { PromptCacheStrategyType } from '../../types/runtime.ts'
-import type { CacheStrategyCatalog, Platform, PlatformCacheStrategies, RouteConfig } from '../../types/routes.ts'
+import type { CacheStrategyCatalog, Platform, PlatformCacheStrategies } from '../../types/routes.ts'
 
 /**
- * 路由 → 平台 → 缓存策略：策略声明它绑定的平台，路由先定平台，再从该平台绑定的策略里选。
- * 绑定关系以后端 `/cache-strategies/catalog` 为准，这里只做筛选与文案。
+ * 路由 → 平台 → 缓存策略：策略声明它绑定的平台（可以多个），一条路由只绑定一个平台，
+ * 策略从该平台绑定的那些里选。绑定关系以后端 `/cache-strategies/catalog` 为准，这里只做筛选与文案。
  */
 
 export const PLATFORM_LABELS: Record<Platform, string> = { claude: 'Claude', gemini: 'Gemini' }
@@ -61,77 +61,56 @@ export function platformStrategies(catalog: CacheStrategyCatalog, platform: Plat
   return catalog.platforms.find((entry) => entry.platform === platform)
 }
 
-/** 路由绑定的平台：入口开关打开的平台，不看路由总开关（与后端校验同一口径）。 */
-export function routeBoundPlatforms(route: Pick<RouteConfig, 'platforms'>): Platform[] {
-  return (Object.keys(PLATFORM_LABELS) as Platform[]).filter(
-    (platform) => route.platforms?.[platform]?.enabled ?? platform === 'claude',
-  )
+/** 这个平台绑定的策略，按目录顺序。 */
+export function strategiesForPlatform(catalog: CacheStrategyCatalog, platform: Platform): PromptCacheStrategyType[] {
+  const bound = platformStrategies(catalog, platform)?.strategies ?? []
+  return catalog.strategies.map((entry) => entry.type).filter((type) => bound.includes(type))
 }
 
-/** 绑定到单个平台时的平台入口开关；保留已有的平台模型规则。 */
-export function bindRouteToPlatform<T extends Pick<RouteConfig, 'platforms'>>(route: T, platform: Platform): T {
-  const platforms = { ...route.platforms }
-  for (const key of Object.keys(PLATFORM_LABELS) as Platform[]) {
-    platforms[key] = { ...platforms[key], enabled: key === platform }
-  }
-  return { ...route, platforms }
-}
-
-/** 这些平台都绑定了的策略，按目录顺序；没有绑定任何平台时不设限。 */
-export function strategiesForPlatforms(catalog: CacheStrategyCatalog, platforms: Platform[]): PromptCacheStrategyType[] {
-  return catalog.strategies
-    .map((entry) => entry.type)
-    .filter((type) => platforms.every((platform) => platformStrategies(catalog, platform)?.strategies.includes(type) ?? false))
-}
-
-/** 策略绑定的平台（策略 → 平台）。 */
+/** 策略绑定的平台（策略 → 平台，可以多个）。 */
 export function strategyPlatforms(catalog: CacheStrategyCatalog, type: PromptCacheStrategyType): Platform[] {
   return catalog.strategies.find((entry) => entry.type === type)?.platforms ?? []
 }
 
-/** 路由绑定的平台里，没有绑定这个策略的那些。 */
-export function unsupportedPlatforms(catalog: CacheStrategyCatalog, platforms: Platform[], type: PromptCacheStrategyType): Platform[] {
-  return platforms.filter((platform) => !(platformStrategies(catalog, platform)?.strategies.includes(type) ?? false))
+/** 策略有没有绑定这个平台。 */
+export function platformSupportsStrategy(catalog: CacheStrategyCatalog, platform: Platform, type: PromptCacheStrategyType): boolean {
+  return platformStrategies(catalog, platform)?.strategies.includes(type) ?? false
 }
 
-/** 平台定下来以后的默认策略：优先各平台自己的默认，其次第一个可选策略。 */
-export function defaultStrategyForPlatforms(catalog: CacheStrategyCatalog, platforms: Platform[]): PromptCacheStrategyType | null {
-  const allowed = strategiesForPlatforms(catalog, platforms)
-  for (const platform of platforms) {
-    const preferred = platformStrategies(catalog, platform)?.defaultStrategy
-    if (preferred && allowed.includes(preferred)) return preferred
-  }
+/** 平台定下来以后的默认策略：优先平台自己的默认，其次本地模拟缓存，再次第一个可选策略。 */
+export function defaultStrategyForPlatform(catalog: CacheStrategyCatalog, platform: Platform): PromptCacheStrategyType | null {
+  const allowed = strategiesForPlatform(catalog, platform)
+  const preferred = platformStrategies(catalog, platform)?.defaultStrategy
+  if (preferred && allowed.includes(preferred)) return preferred
   if (allowed.includes('current_high_cache')) return 'current_high_cache'
   return allowed[0] ?? null
 }
 
-/** 绑定的平台里没有缓存写的那些（目前是 Gemini）。 */
-export function platformsWithoutCacheWrite(catalog: CacheStrategyCatalog, platforms: Platform[]): Platform[] {
-  return platforms.filter((platform) => platformStrategies(catalog, platform)?.capabilities.cacheWrite === false)
+/** 平台没有缓存写（目前是 Gemini）：策略按“无缓存写”语义展示。 */
+export function platformWithoutCacheWrite(catalog: CacheStrategyCatalog, platform: Platform): boolean {
+  return platformStrategies(catalog, platform)?.capabilities.cacheWrite === false
 }
 
-/** 绑定的平台全都没有缓存写：策略按“无缓存写”语义展示。 */
-export function boundWithoutCacheWrite(catalog: CacheStrategyCatalog, platforms: Platform[]): boolean {
-  return platforms.length > 0 && platformsWithoutCacheWrite(catalog, platforms).length === platforms.length
+/** 路由参数里对这个平台不生效的那些（后端目录给出）。 */
+export function platformIgnoredParameters(catalog: CacheStrategyCatalog, platform: Platform): string[] {
+  return platformStrategies(catalog, platform)?.ignoredParameters ?? []
 }
 
 export function platformListLabel(platforms: Platform[]): string {
   return platforms.map((platform) => PLATFORM_LABELS[platform]).join('、')
 }
 
-/** 策略没有绑定路由的某个平台时的提示；绑定合法返回 null。 */
-export function strategyBindingError(catalog: CacheStrategyCatalog, platforms: Platform[], type: PromptCacheStrategyType): string | null {
-  const missing = unsupportedPlatforms(catalog, platforms, type)
-  if (missing.length === 0) return null
-  const choices = strategiesForPlatforms(catalog, platforms).map((entry) => CACHE_STRATEGY_LABELS[entry])
-  return `缓存策略“${CACHE_STRATEGY_LABELS[type]}”没有绑定平台 ${platformListLabel(missing)}；${
-    choices.length ? `这条路由可选：${choices.join('、')}` : '这条路由绑定的平台没有共同可选的策略'
+/** 策略没有绑定路由的平台时的提示；绑定合法返回 null。 */
+export function strategyBindingError(catalog: CacheStrategyCatalog, platform: Platform, type: PromptCacheStrategyType): string | null {
+  if (platformSupportsStrategy(catalog, platform, type)) return null
+  const choices = strategiesForPlatform(catalog, platform).map((entry) => CACHE_STRATEGY_LABELS[entry])
+  return `缓存策略“${CACHE_STRATEGY_LABELS[type]}”没有绑定平台 ${PLATFORM_LABELS[platform]}；${
+    choices.length ? `这条路由可选：${choices.join('、')}` : `${PLATFORM_LABELS[platform]} 没有可选的策略`
   }。`
 }
 
 /** 路由卡片 / 编辑页上的一句话：平台 → 策略。 */
-export function routeBindingSummary(catalog: CacheStrategyCatalog, platforms: Platform[], type: PromptCacheStrategyType): string {
-  if (platforms.length === 0) return '没有打开平台入口'
-  const suffix = boundWithoutCacheWrite(catalog, platforms) && type !== 'no_cache' ? '（无缓存写）' : ''
-  return `${platformListLabel(platforms)} → ${CACHE_STRATEGY_LABELS[type]}${suffix}`
+export function routeBindingSummary(catalog: CacheStrategyCatalog, platform: Platform, type: PromptCacheStrategyType): string {
+  const suffix = platformWithoutCacheWrite(catalog, platform) && type !== 'no_cache' ? '（无缓存写）' : ''
+  return `${PLATFORM_LABELS[platform]} → ${CACHE_STRATEGY_LABELS[type]}${suffix}`
 }

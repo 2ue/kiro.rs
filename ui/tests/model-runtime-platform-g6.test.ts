@@ -5,7 +5,7 @@ import { buildManualPayload, emptyManualForm, formFromModel } from '../src/featu
 import { buildCapacityOverrides, capacityDraft } from '../src/features/runtime/runtime-platforms.ts'
 import { runtimeTabParams } from '../src/features/runtime/runtime-tabs.ts'
 import { configContainsRedacted, configPlatformCounts, parseConfigPackage } from '../src/api/config-package.ts'
-import { clientAccessExamples } from '../src/features/security/client-access.ts'
+import { accessRoutePrefix, clientAccessExamples } from '../src/features/security/client-access.ts'
 
 test('模型读缺省全部，写请求显式固定平台且模型路径正确编码', () => {
   assert.equal(modelPlatformParams(), undefined)
@@ -91,11 +91,38 @@ test('迁移按包内容分平台计数，v1 缺省 Claude，v2 缺省拒绝，�
 })
 
 test('接入说明使用真实代理路由和本地 origin，两平台认证保独立', () => {
+  // 路由列表还没读到：Claude 用内置的 /cc，Gemini 没有内置路由，给占位前缀。
   const value = clientAccessExamples('http://127.0.0.1:9023/')
   assert.equal(value.claude.env, 'ANTHROPIC_API_KEY=<请求 Key>\nANTHROPIC_BASE_URL=http://127.0.0.1:9023/cc')
   assert.match(value.claude.curl, /\/cc\/v1\/models/)
-  assert.match(value.gemini.curl, /\/cc\/v1beta\/models/)
+  assert.equal(value.gemini.curl, "curl 'http://127.0.0.1:9023/<Gemini 路由前缀>/v1beta/models' -H 'x-goog-api-key: <请求 Key>'")
   assert.match(value.gemini.auth, /x-goog-api-key/)
   assert.match(value.gemini.auth, /\?key=/)
   assert.match(value.claude.auth, /Authorization: Bearer/)
+})
+
+test('接入说明按平台指向绑定了该平台的路由，不会把 Gemini 客户端指到 Claude 路由', () => {
+  const routes = [
+    { prefix: '', enabled: true },
+    { prefix: '/cc', enabled: true },
+    { prefix: '/dfcache/zz-gemini', enabled: true, platform: 'gemini' as const },
+    { prefix: '/dfcache/aa-gemini', enabled: true, platform: 'gemini' as const },
+    { prefix: '/dfcache/off-gemini', enabled: false, platform: 'gemini' as const },
+  ]
+  assert.equal(accessRoutePrefix(routes, 'claude'), '/cc')
+  // 只在已启用的 Gemini 路由里选，按路由页的顺序取第一条。
+  assert.equal(accessRoutePrefix(routes, 'gemini'), '/dfcache/aa-gemini')
+  assert.equal(accessRoutePrefix(routes.slice(0, 2), 'gemini'), null)
+  // /cc 改绑 Gemini 后：Gemini 示例用 /cc，Claude 示例退到根路由（前缀为空串）。
+  const rebound = [{ prefix: '', enabled: true }, { prefix: '/cc', enabled: true, platform: 'gemini' as const }]
+  assert.equal(accessRoutePrefix(rebound, 'gemini'), '/cc')
+  assert.equal(accessRoutePrefix(rebound, 'claude'), '')
+  assert.equal(accessRoutePrefix([{ prefix: '/cc', enabled: false }], 'claude'), null)
+
+  const value = clientAccessExamples('http://127.0.0.1:9023/', { claude: '', gemini: '/dfcache/aa-gemini' })
+  assert.equal(value.claude.env, 'ANTHROPIC_API_KEY=<请求 Key>\nANTHROPIC_BASE_URL=http://127.0.0.1:9023')
+  assert.equal(value.claude.curl, "curl 'http://127.0.0.1:9023/v1/models' -H 'x-api-key: <请求 Key>'")
+  assert.equal(value.gemini.curl, "curl 'http://127.0.0.1:9023/dfcache/aa-gemini/v1beta/models' -H 'x-goog-api-key: <请求 Key>'")
+  assert.equal(value.gemini.generate, 'http://127.0.0.1:9023/dfcache/aa-gemini/v1beta/models/<真实模型 ID>:generateContent')
+  assert.match(clientAccessExamples('http://h', { claude: null, gemini: null }).claude.env, /<Claude 路由前缀>/)
 })

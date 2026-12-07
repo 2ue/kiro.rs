@@ -2,7 +2,7 @@ import { withNavigationPlatform } from '@/lib/platform-navigation'
 import type { Platform } from "@/types/routes"
 import { analysisPlatform, platformQuery, platformSearch, analysisError, bucketSetsMatch } from '@/features/shared/analysis-platform'
 import { PlatformFilter, PlatformBadge } from '@/features/shared/platform-filter'
-import { resolveRoutePlatform } from '@/features/cache-policies/route-policy-transfer'
+import { routePlatform } from '@/features/routes/route-platforms'
 import { useMemo, useState, type ComponentProps } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -1390,7 +1390,7 @@ export function OverviewPage() {
             ) : (
               <RoutesSection
                 platform={selectedPlatform}
-                routes={(routeConfigs.data ?? []).filter((route) => !selectedPlatform || resolveRoutePlatform(route, selectedPlatform).enabled)}
+                routes={(routeConfigs.data ?? []).filter((route) => !selectedPlatform || routePlatform(route) === selectedPlatform)}
                 routesLoaded={routeConfigs.isSuccess}
                 usage={overviewData?.routes ?? []}
                 latency={latencyRangeOk ? routeLatency.data?.routes ?? [] : []}

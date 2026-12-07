@@ -90,12 +90,15 @@ export interface RouteRule {
   rules: string[];
 }
 export type Platform = "claude" | "gemini";
-export interface RoutePlatformConfig {
+/**
+ * 旧形态的按平台入口（一条路由可以同时开多个平台）。只在导入旧的路由策略文件时出现，
+ * 读入后转成单平台；路由本身不再有这个字段。
+ */
+export interface LegacyRoutePlatformConfig {
   enabled?: boolean;
-  /** null 与省略均继承路由 modelRule；空对象规则表示显式替换为全部允许。 */
   modelRule?: RouteRule | null;
 }
-export type RoutePlatforms = Partial<Record<Platform, RoutePlatformConfig>>;
+export type LegacyRoutePlatforms = Partial<Record<Platform, LegacyRoutePlatformConfig>>;
 
 export interface RouteConfig {
   /** 稳定标识；新建时为 0，由后端分配。 */
@@ -108,8 +111,10 @@ export interface RouteConfig {
   features: RouteFeatureOverride;
   promptInjection: Partial<Record<string, InjectionItemOverride>>;
   accountRule: RouteRule;
+  /** 模型规则，按路由绑定平台的模型名写。 */
   modelRule: RouteRule;
-  platforms?: RoutePlatforms;
+  /** 路由绑定的平台，一条路由只有一个；省略就是 Claude（后端对 Claude 路由不输出这个字段）。 */
+  platform?: Platform;
 }
 /** 某个平台可以挂的缓存策略与该平台的缓存能力。 */
 export interface PlatformCacheStrategies {
@@ -136,16 +141,14 @@ export interface RouteEffective {
   injections: Record<string, unknown>;
   accountRule: RouteRule;
   modelRule: RouteRule;
-  platforms?: Record<
-    Platform,
-    {
-      enabled: boolean;
-      modelRule: RouteRule;
-      /** 这个平台入口实际挂的缓存策略；入口没开时为 null。 */
-      cacheStrategy?: PromptCacheStrategyType | null;
-      cacheWrite?: boolean;
-    }
-  >;
+  /** 路由绑定的平台。 */
+  platform?: Platform;
+  /** 这条路由实际挂的缓存策略；路由停用时为 null。 */
+  cacheStrategy?: PromptCacheStrategyType | null;
+  /** 绑定的平台有没有缓存写。 */
+  cacheWrite?: boolean;
+  /** 路由参数里对绑定平台不生效的那些。 */
+  ignoredParameters?: string[];
   sources: Record<string, string>;
 }
 export interface AccountEffective {
