@@ -104,6 +104,7 @@ pub(crate) fn is_synthetic_thinking_signature(signature: &str) -> bool {
     decode_synthetic(signature).is_some() || is_kirogo_synthetic(signature)
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn synthetic_thinking_signature_matches(thinking: &str, signature: &str) -> bool {
     let Some(decoded) = STANDARD.decode(signature).ok() else {
         return false;
