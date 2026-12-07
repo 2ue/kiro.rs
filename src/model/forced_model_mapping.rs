@@ -355,11 +355,12 @@ pub struct ForcedModelMappingConfig {
     /// `enabled`、`rules`、`modelOverrides` 和 `defaultTarget`。
     #[serde(default)]
     pub display_as_requested: bool,
-    /// 非 Claude 外显名（`glm-5`、`deepseek-3.2` 等）也收敛到 [`Self::default_target`]。
+    /// 非 Claude 外显名（`glm-5`、`deepseek-3.2` 等）也按收敛配置处理。
     ///
-    /// 默认关闭：这类名字原样放行，避免把真正的开放权重模型请求悄悄换成 Claude。打开后
-    /// 没写 `model_overrides` 的非 Claude 名一律按默认目标处理。
-    #[serde(default)]
+    /// 默认开启：只要强制收敛生效，任何外显模型都落到规则或默认目标上，不会因为名字不是
+    /// Claude 就直通上游。响应里的 model 字段仍然回显调用方传来的名字。关掉后这类名字原样
+    /// 放行。
+    #[serde(default = "default_true")]
     pub converge_unknown_models: bool,
     #[serde(default)]
     pub image_routing: ForcedImageRoutingConfig,
@@ -387,7 +388,7 @@ impl Default for ForcedModelMappingConfig {
             path_overrides: BTreeMap::new(),
             model_overrides: BTreeMap::new(),
             display_as_requested: false,
-            converge_unknown_models: false,
+            converge_unknown_models: true,
             image_routing: ForcedImageRoutingConfig::default(),
             context_backoff: ForcedContextBackoffConfig::default(),
             interleaved_text_as_thinking: true,

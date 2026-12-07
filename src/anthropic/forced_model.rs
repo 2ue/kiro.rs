@@ -1981,10 +1981,21 @@ mod tests {
     }
 
     #[test]
-    fn non_claude_models_are_not_rewritten() {
+    fn non_claude_models_converge_to_the_default_target() {
         let config = config();
-        assert!(resolve_forced_target("deepseek-3.2", &config).is_none());
+        let forced = resolve_forced_target("deepseek-3.2", &config)
+            .expect("open-weights display names converge too");
+        assert_eq!(forced.target_model, config.default_target);
+        assert_eq!(forced.display_model, "deepseek-3.2");
         assert!(resolve_forced_target("", &config).is_none());
+    }
+
+    /// 关掉 convergeUnknownModels 后，非 Claude 名恢复原样放行。
+    #[test]
+    fn non_claude_models_pass_through_when_convergence_is_disabled() {
+        let mut config = config();
+        config.converge_unknown_models = false;
+        assert!(resolve_forced_target("deepseek-3.2", &config).is_none());
     }
 
     /// 开放权重模型名当成外显名时，只有显式配置了目标才收敛；身份和规格跟着目标 Claude 模型走，
@@ -3077,15 +3088,14 @@ mod tests {
         assert!(bash.to_string().contains("\"command\""), "{bash}");
     }
 
-    /// T3.5: the entry rewrite leaves non-Claude requests untouched, gives already-target requests
-    /// the identity card, and fixes the requested model's semantics before switching the model.
+    /// T3.5: 入口改写覆盖所有外显模型；非 Claude 名收敛到默认目标，响应仍回显请求名。
     #[test]
-    fn entry_rewrite_only_touches_claude_models() {
+    fn entry_rewrite_covers_non_claude_models() {
         assert!(!ForcedModelMappingConfig::default().applies_to("/v1/messages"));
         let mut payload = request("deepseek-3.2", serde_json::json!({}));
-        let before = serde_json::to_value(&payload).unwrap();
-        assert!(apply_forced_mapping(&mut payload, &config()).is_none());
-        assert_eq!(serde_json::to_value(&payload).unwrap(), before);
+        let forced = forced_for(&mut payload);
+        assert_eq!(payload.model, "claude-sonnet-4-5");
+        assert_eq!(forced.display_model, "deepseek-3.2");
         for (model, target) in [
             ("claude-sonnet-4-5", "claude-sonnet-4-5"),
             ("claude-haiku-4-5-20251001", "claude-haiku-4-5"),
