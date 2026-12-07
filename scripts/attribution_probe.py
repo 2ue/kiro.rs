@@ -78,12 +78,12 @@ def headers(key: str) -> dict:
 
 def request(method: str, url: str, hdrs: dict, body: dict = None, timeout: int = 180):
     data = json.dumps(body).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
     try:
+        req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
         return urllib.request.build_opener(ProbeRedirectHandler()).open(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
         return exc
-    except (OSError, http.client.HTTPException) as exc:
+    except (OSError, http.client.HTTPException, ValueError) as exc:
         raise ProbeError(f"请求失败: {exc}") from exc
 
 
