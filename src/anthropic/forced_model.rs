@@ -651,6 +651,10 @@ pub(crate) fn resolve_forced_target(
     if display_model.is_empty() {
         return None;
     }
+    // 外显即实际：整体让路，请求什么模型就发什么模型。
+    if config.display_as_requested {
+        return None;
+    }
     let (base, display_requested_thinking) = canonical_base(display_model);
     let display_lowercase = display_model.to_ascii_lowercase();
     let exact = display_lowercase.replace('.', "-");
@@ -669,7 +673,16 @@ pub(crate) fn resolve_forced_target(
     let (family, spec) = match (display_family(&base), display_spec_for(display_model)) {
         (Some(family), Some(spec)) => (family, spec),
         _ => {
-            let target_model = configured_target?;
+            let target_model = match configured_target {
+                Some(target) => target,
+                None if config.converge_unknown_models => {
+                    if config.default_target.trim().is_empty() {
+                        return None;
+                    }
+                    config.default_target.clone()
+                }
+                None => return None,
+            };
             let spec = display_spec_for(&target_model)?;
             let (display_name, display_id) = display_identity_for(&target_model)?;
             return Some(ForcedTarget {
@@ -2000,6 +2013,45 @@ mod tests {
             assert_eq!(forced.spec.canonical_id, "claude-sonnet-4-5", "{alias}");
             assert_eq!(forced.display_name, "Claude Sonnet 4.5", "{alias}");
         }
+    }
+
+    /// 外显即实际：开关打开后不收敛任何模型，模型列表也按真实目录展示。
+    #[test]
+    fn display_as_requested_bypasses_every_rewrite() {
+        let mut config = config();
+        config.display_as_requested = true;
+        config.default_target = "claude-haiku-4-5".to_string();
+        config
+            .model_overrides
+            .insert("glm-5".to_string(), "claude-sonnet-4-5".to_string());
+        config.rules.push(ForcedModelRule {
+            families: vec!["opus".to_string()],
+            target: "claude-haiku-4-5".to_string(),
+        });
+
+        assert!(resolve_forced_target("claude-opus-5-5", &config).is_none());
+        assert!(resolve_forced_target("glm-5", &config).is_none());
+        assert!(resolve_forced_target("claude-haiku-4-5", &config).is_none());
+        assert!(!config.any_route_enabled());
+        assert!(!config.applies_to("/v1/messages"));
+    }
+
+    /// 打开 convergeUnknownModels 后，没配映射的非 Claude 名按默认目标收敛；精确覆盖仍然优先。
+    #[test]
+    fn converge_unknown_models_sends_unmapped_aliases_to_the_default_target() {
+        let mut config = config();
+        config.default_target = "claude-haiku-4-5".to_string();
+        config.converge_unknown_models = true;
+
+        let forced = resolve_forced_target("glm-5", &config).expect("should converge");
+        assert_eq!(forced.target_model, "claude-haiku-4-5");
+        assert_eq!(forced.display_model, "glm-5");
+
+        config
+            .model_overrides
+            .insert("glm-5".to_string(), "claude-sonnet-4-5".to_string());
+        let forced = resolve_forced_target("glm-5", &config).expect("configured target wins");
+        assert_eq!(forced.target_model, "claude-sonnet-4-5");
     }
 
     /// 映射目标本身不是 Claude 时不收敛，避免把别名指向另一个开放权重模型。

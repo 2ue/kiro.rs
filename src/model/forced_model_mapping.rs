@@ -348,6 +348,19 @@ pub struct ForcedModelMappingConfig {
     /// 单个外显模型的精确覆盖，优先于模型族规则和默认目标。
     #[serde(default)]
     pub model_overrides: BTreeMap<String, String>,
+    /// 调用方请求什么模型就真的跑什么模型，一律不改写。
+    ///
+    /// 打开后强制收敛整体让路：不收敛模型、不注入身份卡、不改 thinking 语义，`/v1/models`
+    /// 按上游真实目录展示。用于按外显模型做归因验证，或希望完全透传的部署。优先级高于
+    /// `enabled`、`rules`、`modelOverrides` 和 `defaultTarget`。
+    #[serde(default)]
+    pub display_as_requested: bool,
+    /// 非 Claude 外显名（`glm-5`、`deepseek-3.2` 等）也收敛到 [`Self::default_target`]。
+    ///
+    /// 默认关闭：这类名字原样放行，避免把真正的开放权重模型请求悄悄换成 Claude。打开后
+    /// 没写 `model_overrides` 的非 Claude 名一律按默认目标处理。
+    #[serde(default)]
+    pub converge_unknown_models: bool,
     #[serde(default)]
     pub image_routing: ForcedImageRoutingConfig,
     #[serde(default)]
@@ -373,6 +386,8 @@ impl Default for ForcedModelMappingConfig {
             listed_models: default_listed_models(),
             path_overrides: BTreeMap::new(),
             model_overrides: BTreeMap::new(),
+            display_as_requested: false,
+            converge_unknown_models: false,
             image_routing: ForcedImageRoutingConfig::default(),
             context_backoff: ForcedContextBackoffConfig::default(),
             interleaved_text_as_thinking: true,
@@ -468,6 +483,9 @@ impl ForcedModelMappingConfig {
 
     /// 强制收敛是否作用于 `endpoint`：最长匹配的路由覆盖优先，否则取全局开关。
     pub fn applies_to(&self, endpoint: &str) -> bool {
+        if self.display_as_requested {
+            return false;
+        }
         self.path_overrides
             .iter()
             .filter(|(prefix, _)| reported_usage_path_matches(prefix, endpoint))
@@ -479,6 +497,9 @@ impl ForcedModelMappingConfig {
 
     /// 是否有任何路由开启了强制收敛（用于模型列表等无路由上下文的口径）。
     pub fn any_route_enabled(&self) -> bool {
+        if self.display_as_requested {
+            return false;
+        }
         self.enabled
             || self
                 .path_overrides
