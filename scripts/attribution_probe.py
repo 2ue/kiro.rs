@@ -43,12 +43,19 @@ class ProbeError(RuntimeError):
     pass
 
 
+def url_origin(url):
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        raise ProbeError("请求 URL 必须包含 HTTP(S) 来源")
+    port = parsed.port
+    if port is not None and not 1 <= port <= 65535:
+        raise ProbeError("请求 URL 端口必须在 1..65535")
+    return parsed.scheme, parsed.hostname, port if port is not None else (443 if parsed.scheme == "https" else 80)
+
+
 class ProbeRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, hdrs, newurl):
-        def origin(url):
-            parsed = urllib.parse.urlsplit(url)
-            return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
-        if origin(req.full_url) != origin(newurl):
+        if url_origin(req.full_url) != url_origin(newurl):
             raise ProbeError("拒绝向不同来源重定向认证请求")
         # urllib before Python 3.14 rejects POST 307/308. Keep its body/method.
         if req.get_method() == "POST" and code in (307, 308):
@@ -79,6 +86,7 @@ def headers(key: str) -> dict:
 def request(method: str, url: str, hdrs: dict, body: dict = None, timeout: int = 180):
     data = json.dumps(body).encode("utf-8") if body is not None else None
     try:
+        url_origin(url)
         req = urllib.request.Request(url, data=data, headers=hdrs, method=method)
         return urllib.request.build_opener(ProbeRedirectHandler()).open(req, timeout=timeout)
     except urllib.error.HTTPError as exc:
@@ -223,6 +231,8 @@ def sse_data(resp):
         field, _, value = line.partition(":")
         if field == "data":
             parts.append(value[1:] if value.startswith(" ") else value)
+    if resp.length not in (None, 0):
+        raise http.client.IncompleteRead(b"", resp.length)
     if parts:
         yield "\n".join(parts)
 
@@ -266,7 +276,7 @@ def structure_probe(root: str, key: str, model: str, thinking: bool) -> None:
             for payload in sse_data(resp):
                 if payload.strip() == "[DONE]":
                     events.append("[DONE]")
-                    break
+                    continue
                 try:
                     event = json.loads(payload)
                 except json.JSONDecodeError:
