@@ -859,16 +859,71 @@ pub(super) mod http {
 mod g2_tests {
     use super::*;
 
+    /// 库里旧形态的场景（路由带按平台入口）读出时转成单平台路由，再保存就是新形态。
     #[test]
-    fn g2_scenario_roundtrip_and_preview_coverage_use_platform_switches_and_accounts() {
+    fn stored_scenario_with_legacy_platform_entries_reads_as_single_platform_routes() {
+        let mut stored = serde_json::to_value(RouteScenarioContent::default()).unwrap();
+        for route in stored["routes"].as_array_mut().unwrap() {
+            if route["prefix"] == "/cc" {
+                route["platforms"] = serde_json::json!({"claude": {"enabled": true},
+                    "gemini": {"enabled": true,
+                        "modelRule": {"mode": "allow_list", "rules": ["gemini-x"]}}});
+            }
+            if route["prefix"] == "/na" {
+                route["platforms"] = serde_json::json!({"claude": {"enabled": false},
+                    "gemini": {"enabled": true}});
+            }
+        }
+        let content: RouteScenarioContent = serde_json::from_value(stored.clone()).unwrap();
+        let route = |prefix: &str| {
+            content
+                .routes
+                .routes
+                .iter()
+                .find(|route| route.prefix == prefix)
+                .unwrap_or_else(|| panic!("场景里没有路由 {prefix}"))
+        };
+        assert_eq!(route("/cc").platform, Platform::Claude);
+        assert_eq!(route("/na").platform, Platform::Gemini);
+        assert_eq!(route("/dfcache/cc-gemini").platform, Platform::Gemini);
+        assert_eq!(
+            route("/dfcache/cc-gemini").model_rule.rules,
+            vec!["gemini-x"]
+        );
+        // 同一份旧内容每次读出的结果相同。
+        let again: RouteScenarioContent = serde_json::from_value(stored).unwrap();
+        assert_eq!(again, content);
+        let saved = serde_json::to_value(&content).unwrap();
+        assert!(
+            saved["routes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|route| route.get("platforms").is_none())
+        );
+        let reread: RouteScenarioContent = serde_json::from_value(saved).unwrap();
+        assert_eq!(reread, content);
+    }
+
+    #[test]
+    fn g2_scenario_roundtrip_and_preview_coverage_use_the_route_platform_and_accounts() {
         let mut content = RouteScenarioContent::default();
         let route = content.routes.route_mut("/cc");
-        route.platforms.gemini.enabled = true;
-        route.platforms.gemini.model_rule = Some(crate::config::routes::RouteRule {
+        route.platform = Platform::Gemini;
+        route.model_rule = crate::config::routes::RouteRule {
             mode: RouteRuleMode::AllowList,
             rules: vec!["foo".into()],
-        });
+        };
         let encoded = serde_json::to_value(&content).unwrap();
+        assert_eq!(
+            encoded["routes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|route| route["platform"] == "gemini")
+                .count(),
+            1
+        );
         let decoded: RouteScenarioContent = serde_json::from_value(encoded).unwrap();
         assert_eq!(decoded, content);
         let state = RouteState {
@@ -903,8 +958,10 @@ mod g2_tests {
             "/v1/messages",
         );
         assert!(legacy_coverage[&Platform::Claude].is_empty());
-        assert!(available_coverage[&Platform::Claude].contains(&"/cc".to_string()));
-        assert!(available_coverage[&Platform::Gemini].contains(&"/cc".to_string()));
+        // 一条路由只属于一个平台：Gemini 路由不会算进 Claude 的未覆盖列表，反之亦然。
+        assert!(!available_coverage[&Platform::Claude].contains(&"/cc".to_string()));
+        assert!(available_coverage[&Platform::Claude].contains(&"/ha".to_string()));
+        assert_eq!(available_coverage[&Platform::Gemini], vec!["/cc"]);
         let claude_only = BTreeMap::from([(1, Platform::Claude)]);
         let uncovered =
             uncovered_routes_by_platform(&content.routes, &items, &claude_only, "/v1/messages");

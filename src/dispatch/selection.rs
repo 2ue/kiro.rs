@@ -632,11 +632,7 @@ pub(super) fn route_account_allowed(
         && route.account_rule.allows_account(id)
         && models.is_none_or(|models| {
             models.iter().any(|model| {
-                route_model_rule_allows_for_platform(
-                    platform,
-                    route.effective_model_rule(platform),
-                    model,
-                )
+                route_model_rule_allows_for_platform(platform, &route.model_rule, model)
             })
         })
 }

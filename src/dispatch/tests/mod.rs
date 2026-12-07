@@ -1052,3 +1052,4 @@ mod gemini_shaping_g4;
 mod gemini_g4;
 
 mod platform_strategy_binding;
+mod single_platform_routes;

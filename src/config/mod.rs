@@ -479,6 +479,8 @@ impl Config {
     /// Apply one-way runtime config migrations that keep old PgSQL configs aligned
     /// with current built-in route semantics.
     pub fn apply_runtime_config_migrations(&mut self) -> bool {
+        // 迁移可能拆出新路由（旧的双平台路由），回写前先补齐 id，落库后不再变化。
+        self.routes = self.routes.clone().assign_route_ids();
         let changed =
             self.runtime_config_migration_version != CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION;
         self.runtime_config_migration_version = CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION;

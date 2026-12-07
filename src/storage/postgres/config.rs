@@ -15,8 +15,11 @@ impl PostgresStore {
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(0) as u32;
         let migrated = crate::config::routes::migrate_path_overrides_to_routes(&mut value);
+        // 旧形态的按平台入口（routes[].platforms）在反序列化时转成单平台路由；
+        // 这里记下来，让启动流程把转换结果回写一次，拆出的路由从此有稳定的 id。
+        let legacy_platforms = crate::config::routes::has_legacy_route_platforms(&value);
         let mut config: Config = serde_json::from_value(value)?;
-        if migrated {
+        if migrated || legacy_platforms {
             config.runtime_config_migration_version = previous_migration.min(1);
         }
         config.set_config_path_for_runtime(None);
@@ -719,3 +722,7 @@ fn validate_configuration_catalog_rows(
 #[cfg(test)]
 #[path = "config_g1_tests.rs"]
 mod g1_tests;
+
+#[cfg(test)]
+#[path = "config_route_platform_tests.rs"]
+mod route_platform_tests;

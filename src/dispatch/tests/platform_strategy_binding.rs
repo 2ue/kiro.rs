@@ -12,15 +12,15 @@ use axum::Router;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-const DOWNSTREAM_KEY: &str = "binding-client-key";
-const UPSTREAM_KEY: &str = "binding-upstream-key";
-const MODEL: &str = "gemini-4-hydrogen";
-const CLAUDE_MODEL: &str = "claude-sonnet-4-5";
+pub(super) const DOWNSTREAM_KEY: &str = "binding-client-key";
+pub(super) const UPSTREAM_KEY: &str = "binding-upstream-key";
+pub(super) const MODEL: &str = "gemini-4-hydrogen";
+pub(super) const CLAUDE_MODEL: &str = "claude-sonnet-4-5";
 
 /// 录制 A（非流式）的请求体。
-const RECORDED_NONSTREAM_REQUEST: &str = r#"{"contents":[{"role":"user","parts":[{"text":"用中文回复一句话：你是谁"}]}],"generationConfig":{"maxOutputTokens":256}}"#;
+pub(super) const RECORDED_NONSTREAM_REQUEST: &str = r#"{"contents":[{"role":"user","parts":[{"text":"用中文回复一句话：你是谁"}]}],"generationConfig":{"maxOutputTokens":256}}"#;
 /// 录制 A 的上游响应。
-const RECORDED_NONSTREAM_RESPONSE: &str = r#"{"candidates":[{"content":{"parts":[{"text":"我是 Gemini 4 Hydrogen，一个由 Google 构建的大型语言模型。"}],"role":"model"},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":58,"candidatesTokenCount":15,"totalTokenCount":281,"thoughtsTokenCount":208}}"#;
+pub(super) const RECORDED_NONSTREAM_RESPONSE: &str = r#"{"candidates":[{"content":{"parts":[{"text":"我是 Gemini 4 Hydrogen，一个由 Google 构建的大型语言模型。"}],"role":"model"},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":58,"candidatesTokenCount":15,"totalTokenCount":281,"thoughtsTokenCount":208}}"#;
 /// 真实运行时网关为录制 A 记下的本地输入估算（usage 记录的 requestInputTokens）。
 const RECORDED_NONSTREAM_LOCAL_INPUT: i32 = 18;
 
@@ -46,8 +46,7 @@ fn claude_prefix(strategy: PromptCacheStrategyType) -> String {
 /// 一条路由只绑一个平台、一个策略。
 fn bound_route(prefix: &str, platform: Platform, strategy: PromptCacheStrategyType) -> RouteConfig {
     let mut route = RouteConfig::new(prefix);
-    route.platforms.claude.enabled = platform == Platform::Claude;
-    route.platforms.gemini.enabled = platform == Platform::Gemini;
+    route.platform = platform;
     route.cache_policy.cache_type = Some(strategy);
     route
 }
@@ -65,6 +64,18 @@ fn bound_routes() -> Vec<RouteConfig> {
 }
 
 fn binding_router(manager: DispatchManager, recorder: Arc<UsageRecorder>) -> Router {
+    let mut config = gateway_test_config();
+    config.routes.routes.extend(bound_routes());
+    router_with_config(
+        manager,
+        recorder,
+        config,
+        Arc::new(crate::models::catalog::ModelCapabilitiesCatalog::new()),
+    )
+}
+
+/// 网关级测试共用的运行配置：账号调度打开，等待与重试限制在几秒内。
+pub(super) fn gateway_test_config() -> Config {
     let mut config = Config::default();
     config.accounts.enabled = true;
     config.accounts.dispatch_max_wait_secs = 3;
@@ -74,7 +85,16 @@ fn binding_router(manager: DispatchManager, recorder: Arc<UsageRecorder>) -> Rou
     config.accounts.stream_first_output_timeout_secs = 2;
     config.accounts.stream_idle_timeout_secs = 2;
     config.route_features.defaults.return_request_model = true;
-    config.routes.routes.extend(bound_routes());
+    config
+}
+
+/// 用给定配置起真实 Router；路由先补 id 并过一遍保存时的校验。
+pub(super) fn router_with_config(
+    manager: DispatchManager,
+    recorder: Arc<UsageRecorder>,
+    mut config: Config,
+    model_capabilities: Arc<crate::models::catalog::ModelCapabilitiesCatalog>,
+) -> Router {
     config.routes = config.routes.clone().assign_route_ids();
     // 与管理端保存、启动加载同一条校验：路由 → 平台 → 策略的绑定必须合法。
     config
@@ -95,7 +115,7 @@ fn binding_router(manager: DispatchManager, recorder: Arc<UsageRecorder>) -> Rou
             crate::shaping::creation_control::PromptCacheCreationController::default(),
         ),
         pricing_catalog: Arc::new(crate::billing::catalog::PricingCatalog::new()),
-        model_capabilities: Arc::new(crate::models::catalog::ModelCapabilitiesCatalog::new()),
+        model_capabilities,
         account_manager: Some(Arc::new(manager)),
     })
 }
@@ -106,6 +126,21 @@ async fn create_bound_pool(
     server: &MockUpstream,
     platform: Platform,
 ) -> Account {
+    let models: &[&str] = match platform {
+        Platform::Gemini => &[MODEL],
+        Platform::Claude => &[],
+    };
+    create_platform_pool(postgres, name, server, platform, models).await
+}
+
+/// 建一个指向 mock 上游的账号；`models` 非空时账号只接受这些模型。
+pub(super) async fn create_platform_pool(
+    postgres: &PostgresStore,
+    name: &str,
+    server: &MockUpstream,
+    platform: Platform,
+    models: &[&str],
+) -> Account {
     let mut request = create_pool_request(name, 1, true);
     request.platform = platform;
     request.base_url = server.base_url.clone();
@@ -115,9 +150,9 @@ async fn create_bound_pool(
         Platform::Claude => AccountAuthType::Bearer,
     };
     request.max_concurrent_requests = 4;
-    if platform == Platform::Gemini {
+    if !models.is_empty() {
         request.model_filter_mode = crate::common::contracts::models::ModelFilterMode::Allowlist;
-        request.supported_models = vec![MODEL.into()];
+        request.supported_models = models.iter().map(|model| model.to_string()).collect();
     }
     // 路由挂的策略只对按路由策略投影的账号生效。
     request.usage_projection_mode = UsageProjectionMode::CurrentPathPolicy;
@@ -132,7 +167,11 @@ fn gemini_path(strategy: PromptCacheStrategyType, action: &str, query: &str) -> 
     )
 }
 
-async fn send_claude(app: Router, path: &str, body: &Value) -> (StatusCode, HeaderMap, Bytes) {
+pub(super) async fn send_claude(
+    app: Router,
+    path: &str,
+    body: &Value,
+) -> (StatusCode, HeaderMap, Bytes) {
     let request = axum::http::Request::builder()
         .method("POST")
         .uri(path)

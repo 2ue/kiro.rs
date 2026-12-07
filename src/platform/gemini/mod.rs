@@ -30,9 +30,9 @@ impl super::ingress::DownstreamProtocol for GeminiIngress {
         &self,
         method: &axum::http::Method,
         uri: &axum::http::Uri,
-        headers: &axum::http::HeaderMap,
+        route_platform: Option<super::Platform>,
     ) -> bool {
-        ingress::owns_request(method, uri, headers)
+        ingress::owns_request(method, uri, route_platform == Some(super::Platform::Gemini))
     }
     fn resolve_endpoint(
         &self,

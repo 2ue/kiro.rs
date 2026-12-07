@@ -48,11 +48,17 @@ async fn dispatch(State(routers): State<ProtocolRouters>, request: Request) -> R
         .get::<OriginalUri>()
         .map(|value| &value.0)
         .unwrap_or_else(|| request.uri());
+    let config = routers.state.runtime.snapshot();
+    // 路由 → 平台：请求路径匹配到的路由绑定哪个平台，共用路径（模型列表 / 模型详情）就归哪个协议。
+    let route_platform = config
+        .compiled_routes
+        .as_ref()
+        .and_then(|routes| routes.match_endpoint(uri.path()))
+        .map(|route| route.platform());
     let ingress = crate::platform::downstream_protocol(Platform::Gemini).unwrap();
-    if !ingress.owns_request(request.method(), uri, request.headers()) {
+    if !ingress.owns_request(request.method(), uri, route_platform) {
         return routers.claude.oneshot(request).await.unwrap();
     }
-    let config = routers.state.runtime.snapshot();
     if !config
         .compiled_routes
         .as_ref()
@@ -213,7 +219,8 @@ mod tests {
     };
     use std::sync::Arc;
 
-    fn state(enabled: bool) -> AppState {
+    /// `gemini = true`：所有路由绑定 Gemini；否则保持默认（Claude）。
+    fn state(gemini: bool) -> AppState {
         let state = AppState::new(
             Arc::new(crate::common::auth::RequestApiKeyStore::new(["g2-key"])),
             Arc::new(crate::usage::UsageRecorder::new(10)),
@@ -222,7 +229,11 @@ mod tests {
         );
         state.runtime.install_local(|config| {
             for route in &mut config.routes.routes {
-                route.platforms.gemini.enabled = enabled;
+                route.platform = if gemini {
+                    Platform::Gemini
+                } else {
+                    Platform::Claude
+                };
             }
         });
         state
@@ -272,18 +283,28 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shared_models_select_protocol_before_auth_and_never_fall_back_on_empty_key() {
-        let (code, body) = send(
-            state(false),
-            "/v1/models",
-            Some(("authorization", "Bearer g2-key")),
-        )
-        .await;
-        assert_eq!(code, StatusCode::OK);
-        assert_eq!(body["claude"], true);
-        let (code, body) = send(state(true), "/v1/models?key=g2-key", None).await;
-        assert_eq!(code, StatusCode::OK);
-        assert_eq!(body["models"], serde_json::json!([]));
+    async fn shared_models_follow_the_route_platform_and_never_fall_back_on_empty_key() {
+        // Claude 路由：不管凭证怎么带，模型列表都由 Claude 协议应答。
+        for (path, header) in [
+            ("/v1/models", Some(("authorization", "Bearer g2-key"))),
+            ("/v1/models?key=g2-key", None),
+            ("/v1/models", Some(("x-goog-api-key", "g2-key"))),
+        ] {
+            let (code, body) = send(state(false), path, header).await;
+            assert_eq!(code, StatusCode::OK, "{path}");
+            assert_eq!(body["claude"], true, "{path}");
+        }
+        // Gemini 路由：同一个路径返回 Gemini 的模型列表，三种带 Key 方式都认。
+        for (path, header) in [
+            ("/v1/models", Some(("authorization", "Bearer g2-key"))),
+            ("/v1/models?key=g2-key", None),
+            ("/v1/models", Some(("x-goog-api-key", "g2-key"))),
+        ] {
+            let (code, body) = send(state(true), path, header).await;
+            assert_eq!(code, StatusCode::OK, "{path}");
+            assert_eq!(body["models"], serde_json::json!([]), "{path}");
+            assert!(body.get("claude").is_none(), "{path}");
+        }
         let (code, body) = send(
             state(true),
             "/v1/models?key=g2-key",
@@ -292,7 +313,48 @@ mod tests {
         .await;
         assert_eq!(code, StatusCode::UNAUTHORIZED);
         assert_eq!(body["error"]["status"], "UNAUTHENTICATED");
-        let (code, body) = send(state(false), "/v1/models?key=g2-key", None).await;
+        let (code, body) = send(state(true), "/v1/models", None).await;
+        assert_eq!(code, StatusCode::UNAUTHORIZED);
+        assert_eq!(body["error"]["status"], "UNAUTHENTICATED");
+    }
+
+    #[tokio::test]
+    async fn shared_models_are_decided_per_route_when_platforms_are_mixed() {
+        // 根路由是 Claude，/cc 是 Gemini：两条路由用同一把 Key、同一种带法，结果跟着路由走。
+        let mixed = state(false);
+        mixed.runtime.install_local(|config| {
+            config.routes.route_mut("/cc").platform = Platform::Gemini;
+        });
+        for header in [
+            Some(("authorization", "Bearer g2-key")),
+            Some(("x-goog-api-key", "g2-key")),
+        ] {
+            let (code, body) = send(mixed.clone(), "/v1/models", header).await;
+            assert_eq!(code, StatusCode::OK);
+            assert_eq!(body["claude"], true);
+            let (code, body) = send(mixed.clone(), "/cc/v1/models", header).await;
+            assert_eq!(code, StatusCode::OK);
+            assert_eq!(body["models"], serde_json::json!([]));
+        }
+        // 模型详情同理：Gemini 路由上用 Gemini 协议的错误体应答。
+        let (code, body) = send(
+            mixed.clone(),
+            "/cc/v1/models/not-a-listed-model",
+            Some(("authorization", "Bearer g2-key")),
+        )
+        .await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+        assert_eq!(body["error"]["status"], "NOT_FOUND");
+        // Gemini 路由停用后，共用路径仍按 Gemini 协议返回 404，不会落到 Claude。
+        mixed.runtime.install_local(|config| {
+            config.routes.route_mut("/cc").enabled = false;
+        });
+        let (code, body) = send(
+            mixed,
+            "/cc/v1/models",
+            Some(("authorization", "Bearer g2-key")),
+        )
+        .await;
         assert_eq!(code, StatusCode::NOT_FOUND);
         assert_eq!(body["error"]["status"], "NOT_FOUND");
     }
@@ -321,12 +383,7 @@ mod tests {
         .await;
         assert_eq!(status, StatusCode::NOT_FOUND);
         enabled.runtime.install_local(|config| {
-            config
-                .routes
-                .route_mut("/dfcache/team")
-                .platforms
-                .gemini
-                .enabled = true;
+            config.routes.route_mut("/dfcache/team").platform = Platform::Gemini;
         });
         let (status, _) = send(enabled, "/dfcache/team/v1beta/models?key=g2-key", None).await;
         assert_eq!(status, StatusCode::OK);

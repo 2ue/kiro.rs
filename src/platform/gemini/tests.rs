@@ -145,17 +145,58 @@ fn path_errors_are_fixed_and_single_decode() {
 }
 
 #[test]
-fn shared_model_claims_look_only_at_marker_presence() {
-    let ingress = GeminiIngress;
-    let mut marked = HeaderMap::new();
-    marked.insert("x-goog-api-key", HeaderValue::from_static(""));
-    assert!(ingress.claims_shared_models(&marked, &uri("/v1/models")));
-    assert!(ingress.claims_shared_models(&HeaderMap::new(), &uri("/v1/models?key=")));
-    assert!(!ingress.claims_shared_models(&HeaderMap::new(), &uri("/v1/models?Key=value")));
-    assert!(!ingress.claims_shared_models(
-        &headers(&[("authorization", "Bearer k")]),
-        &uri("/v1/models")
-    ));
+fn shared_model_paths_belong_to_the_route_platform_not_to_credentials() {
+    // 模型列表 / 模型详情两个协议共用路径：只有路由绑定 Gemini 时才归 Gemini，
+    // 查询串里带不带 key 不影响归属。
+    for path in [
+        "/v1/models",
+        "/v1/models?key=",
+        "/v1/models?key=value",
+        "/v1/models/foo",
+        "/cc/v1/models",
+        "/dfcache/team/v1/models/foo",
+    ] {
+        assert!(
+            ingress::owns_request(&Method::GET, &uri(path), true),
+            "{path}"
+        );
+        assert!(
+            !ingress::owns_request(&Method::GET, &uri(path), false),
+            "{path}"
+        );
+    }
+    // 协议专属路径不看路由平台，始终按 Gemini 协议应答（包括入口未开时的 404）。
+    for (method, path) in [
+        (Method::GET, "/v1beta/models"),
+        (Method::GET, "/ha/v1beta/models/foo"),
+        (Method::POST, "/v1/models/foo:generateContent"),
+        (Method::POST, "/dfcache/team/v1beta/models/foo:countTokens"),
+    ] {
+        for route_is_gemini in [true, false] {
+            assert!(
+                ingress::owns_request(&method, &uri(path), route_is_gemini),
+                "{method} {path}"
+            );
+        }
+    }
+    // Claude 协议路径、不认识的前缀：即使路由是 Gemini 也不接。
+    for (method, path) in [
+        (Method::POST, "/v1/messages"),
+        (Method::POST, "/cc/v1/messages/count_tokens"),
+        (Method::GET, "/unknown/v1/models"),
+    ] {
+        assert!(
+            !ingress::owns_request(&method, &uri(path), true),
+            "{method} {path}"
+        );
+    }
+    // DownstreamProtocol 入口：只有路由平台恰好是 Gemini 才算。
+    use crate::platform::{Platform, ingress::DownstreamProtocol};
+    let protocol = GeminiIngress;
+    assert!(protocol.owns_request(&Method::GET, &uri("/v1/models"), Some(Platform::Gemini)));
+    for other in [Some(Platform::Claude), None] {
+        assert!(!protocol.owns_request(&Method::GET, &uri("/v1/models?key=value"), other));
+    }
 }
 
 #[test]
@@ -330,7 +371,6 @@ fn invalid_and_empty_first_auth_value_never_fall_through() {
         "authorization",
         HeaderValue::from_static("Bearer lower-key"),
     );
-    assert!(ingress::claims_shared_models(&invalid, &uri("/v1/models")));
     assert_eq!(
         ingress::extract_downstream_key(&invalid, &uri("/v1/models?key=query")).as_deref(),
         Some("")
@@ -349,7 +389,6 @@ fn invalid_and_empty_first_auth_value_never_fall_through() {
         "%6Bey=%FF&key=lower",
     ] {
         let uri = uri(&format!("/v1/models?{query}"));
-        assert!(ingress::claims_shared_models(&HeaderMap::new(), &uri));
         assert_eq!(
             ingress::extract_downstream_key(&HeaderMap::new(), &uri).as_deref(),
             Some("")

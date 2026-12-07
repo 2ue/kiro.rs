@@ -75,48 +75,27 @@ pub(super) fn normalize_routes(
         {
             return Err(invalid("模型通配符只允许出现在末尾"));
         }
-        for platform in crate::common::contracts::platform::Platform::ALL {
-            let rule = match platform {
-                crate::common::contracts::platform::Platform::Claude => {
-                    &mut route.platforms.claude.model_rule
-                }
-                crate::common::contracts::platform::Platform::Gemini => {
-                    &mut route.platforms.gemini.model_rule
-                }
-            };
-            let Some(rule) = rule else { continue };
-            if rule.rules.iter().any(|value| {
-                value
-                    .trim()
-                    .strip_suffix('*')
-                    .unwrap_or(value.trim())
-                    .contains('*')
-            }) {
-                return Err(invalid("模型通配符只允许出现在末尾"));
-            }
+        // 模型规则按路由绑定的平台规范化：Claude 保持原写法，其它平台归一成该平台的模型名。
+        let platform = route.platform;
+        if platform != crate::common::contracts::platform::Platform::Claude {
+            let rule = &mut route.model_rule;
             rule.rules = rule
                 .rules
                 .iter()
                 .map(|value| {
-                    if platform == crate::common::contracts::platform::Platform::Claude {
-                        value.trim().to_string()
-                    } else {
-                        crate::models::catalog::normalize_model_id_for_platform(platform, value)
-                    }
+                    crate::models::catalog::normalize_model_id_for_platform(platform, value)
                 })
                 .filter(|value| !value.is_empty())
                 .collect::<BTreeSet<_>>()
                 .into_iter()
                 .collect();
-            if platform == crate::common::contracts::platform::Platform::Gemini
-                && rule.rules.iter().any(|value| {
-                    value
-                        .chars()
-                        .any(|ch| ch.is_whitespace() || ch.is_control())
-                        || value.contains('/')
-                })
-            {
-                return Err(invalid("平台模型规则必须使用有效模型名称"));
+            if rule.rules.iter().any(|value| {
+                value
+                    .chars()
+                    .any(|ch| ch.is_whitespace() || ch.is_control())
+                    || value.contains('/')
+            }) {
+                return Err(invalid("模型规则必须使用有效模型名称"));
             }
         }
     }
@@ -453,12 +432,13 @@ fn effective_route(config: &Config, prefix: &str) -> Result<Value, AdminServiceE
         json!({"prefix": prefix, "cachePolicy": cache, "features": features,
         "injections": {"items":injection_items,"texts":injection_texts}, "accountRule": route.config.account_rule,
         "modelRule": route.config.model_rule,
-        "platforms": crate::common::contracts::platform::Platform::ALL.into_iter().map(|platform| {
-            let effective = route.for_platform(platform);
-            (platform.as_str(), json!({"enabled":effective.enabled,"modelRule":effective.model_rule,"ignoredParameters":ignored_route_parameters(platform),
-                "cacheStrategy":route.cache_strategy_for_platform(platform),
-                "cacheWrite":crate::platform::adapter(platform).usage_capabilities().has_cache_creation}))
-        }).collect::<BTreeMap<_,_>>(), "sources": sources}),
+        // 路由 → 平台 → 策略：路由绑定的平台、该平台入口实际挂的策略（路由停用时为 null）、
+        // 平台有没有缓存写，以及对这个平台不生效的路由参数。
+        "platform": route.platform(),
+        "cacheStrategy": route.cache_strategy_for_platform(route.platform()),
+        "cacheWrite": crate::platform::adapter(route.platform()).usage_capabilities().has_cache_creation,
+        "ignoredParameters": ignored_route_parameters(route.platform()),
+        "sources": sources}),
     )
 }
 
@@ -933,66 +913,87 @@ mod tests {
     }
 
     #[test]
-    fn g2_platform_model_rules_normalize_independently_and_keep_inheritance() {
+    fn g2_model_rules_normalize_by_the_route_platform() {
         let config = Config::default();
         let mut routes = config.routes.clone();
-        let route = routes.route_mut("/cc");
-        route.model_rule.rules = vec![" Shared ".into()];
-        route.platforms.gemini.model_rule = Some(crate::config::routes::RouteRule {
+        // Claude 路由保持原写法，只去空白；Gemini 路由归一成 Gemini 的模型名并去重。
+        routes.route_mut("/cc").model_rule.rules = vec![" Shared ".into()];
+        let gemini = routes.route_mut("/dfcache/gem");
+        gemini.platform = crate::platform::Platform::Gemini;
+        gemini.model_rule = crate::config::routes::RouteRule {
             mode: crate::config::RouteRuleMode::AllowList,
             rules: vec![" models/Foo* ".into(), "foo*".into()],
-        });
+        };
         let routes = normalize_routes(routes, &config).unwrap();
-        let route = routes.match_endpoint("/cc/v1/models").unwrap();
-        assert_eq!(route.model_rule.rules, vec!["Shared"]);
-        assert_eq!(
-            route.platforms.gemini.model_rule.as_ref().unwrap().rules,
-            vec!["foo*"]
-        );
-        assert!(route.platforms.claude.model_rule.is_none());
-        assert_eq!(
-            route.effective_model_rule(crate::platform::Platform::Claude),
-            &route.model_rule
-        );
+        let claude = routes.match_endpoint("/cc/v1/models").unwrap();
+        assert_eq!(claude.platform, crate::platform::Platform::Claude);
+        assert_eq!(claude.model_rule.rules, vec!["Shared"]);
+        let gemini = routes.match_endpoint("/dfcache/gem/v1/models").unwrap();
+        assert_eq!(gemini.platform, crate::platform::Platform::Gemini);
+        assert_eq!(gemini.model_rule.rules, vec!["foo*"]);
     }
 
     #[test]
-    fn g2_platform_model_rules_reject_invalid_wildcards_and_resource_paths() {
+    fn g2_gemini_route_model_rules_reject_invalid_wildcards_and_resource_paths() {
         let config = Config::default();
         for value in ["foo*bar", "foo**", "tunedModels/foo", "bad model"] {
             let mut routes = config.routes.clone();
-            routes.route_mut("/cc").platforms.gemini.model_rule =
-                Some(crate::config::routes::RouteRule {
-                    mode: crate::config::RouteRuleMode::AllowList,
-                    rules: vec![value.into()],
-                });
+            let route = routes.route_mut("/dfcache/gem");
+            route.platform = crate::platform::Platform::Gemini;
+            route.model_rule = crate::config::routes::RouteRule {
+                mode: crate::config::RouteRuleMode::AllowList,
+                rules: vec![value.into()],
+            };
             assert!(normalize_routes(routes, &config).is_err(), "{value}");
         }
     }
 
     #[test]
-    fn g2_effective_route_exposes_platform_switches_and_whole_rule_override() {
+    fn admin_routes_accept_the_legacy_platform_switches_and_save_single_platform_routes() {
+        // 旧客户端 / 旧配置还会发来 platforms：读入时转换，保存的是单平台路由。
+        let config = Config::default();
+        let mut value = serde_json::to_value(&config.routes).unwrap();
+        value.as_array_mut().unwrap().push(json!({
+            "prefix": "/dfcache/both", "name": "both",
+            "cachePolicy": {"cacheType": "prefix_tool"},
+            "platforms": {"claude": {"enabled": true}, "gemini": {"enabled": true,
+                "modelRule": {"mode": "allow_list", "rules": ["models/Gemini-X"]}}}
+        }));
+        let routes: RoutesConfig = serde_json::from_value(value).unwrap();
+        let saved = normalize_routes(routes, &config).unwrap();
+        let find = |prefix: &str| saved.routes.iter().find(|route| route.prefix == prefix);
+        let claude = find("/dfcache/both").unwrap();
+        let gemini = find("/dfcache/both-gemini").unwrap();
+        assert_eq!(claude.platform, crate::platform::Platform::Claude);
+        assert_eq!(gemini.platform, crate::platform::Platform::Gemini);
+        assert_eq!(gemini.name, "both (Gemini)");
+        assert_eq!(gemini.model_rule.rules, vec!["gemini-x"]);
+        assert!(gemini.id > 0 && gemini.id != claude.id);
+        let serialized = serde_json::to_value(&saved).unwrap();
+        assert!(
+            serialized
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|route| route.get("platforms").is_none())
+        );
+    }
+
+    #[test]
+    fn g2_effective_route_exposes_the_route_platform_and_its_model_rule() {
         let mut config = Config::default();
         let route = config.routes.route_mut("/cc");
-        route.platforms.gemini.enabled = true;
-        route.platforms.gemini.model_rule = Some(crate::config::routes::RouteRule {
+        route.platform = crate::platform::Platform::Gemini;
+        route.model_rule = crate::config::routes::RouteRule {
             mode: crate::config::RouteRuleMode::AllowList,
             rules: vec!["foo".into()],
-        });
+        };
         let value = effective_route(&config, "/cc").unwrap();
-        assert_eq!(
-            value["platforms"]["claude"]["modelRule"],
-            value["modelRule"]
-        );
-        assert_eq!(value["platforms"]["gemini"]["enabled"], true);
-        assert_eq!(
-            value["platforms"]["gemini"]["modelRule"]["rules"],
-            json!(["foo"])
-        );
-        config.routes.route_mut("/cc").enabled = false;
-        let value = effective_route(&config, "/cc").unwrap();
-        assert_eq!(value["platforms"]["claude"]["enabled"], false);
-        assert_eq!(value["platforms"]["gemini"]["enabled"], false);
+        assert_eq!(value["platform"], "gemini");
+        assert_eq!(value["modelRule"]["rules"], json!(["foo"]));
+        assert!(value.get("platforms").is_none());
+        let value = effective_route(&config, "/ha").unwrap();
+        assert_eq!(value["platform"], "claude");
     }
     #[test]
     fn cache_strategy_catalog_lists_platform_bound_strategies_and_capabilities() {
@@ -1065,22 +1066,35 @@ mod tests {
     }
 
     #[test]
-    fn effective_route_reports_the_strategy_bound_to_each_platform_entry() {
+    fn effective_route_reports_the_strategy_bound_to_the_route_platform() {
         let mut config = Config::default();
         let route = config.routes.route_mut("/cc");
-        route.platforms.gemini.enabled = true;
+        route.platform = crate::platform::Platform::Gemini;
         route.cache_policy.cache_type = Some(crate::config::PromptCacheStrategyType::PrefixTool);
         let value = effective_route(&config, "/cc").unwrap();
-        for platform in ["claude", "gemini"] {
-            assert_eq!(value["platforms"][platform]["cacheStrategy"], "prefix_tool");
-        }
-        assert_eq!(value["platforms"]["claude"]["cacheWrite"], true);
-        assert_eq!(value["platforms"]["gemini"]["cacheWrite"], false);
-        // 入口没开的平台不挂策略。
+        assert_eq!(value["platform"], "gemini");
+        assert_eq!(value["cacheStrategy"], "prefix_tool");
+        assert_eq!(value["cacheWrite"], false);
+        let ignored = value["ignoredParameters"].as_array().unwrap();
+        assert!(ignored.contains(&json!("cachePolicy.creationControl")));
+        assert!(ignored.contains(&json!("features.historySanitize")));
+        // Claude 路由：有缓存写，没有不生效的缓存参数。
         let value = effective_route(&config, "/na").unwrap();
-        assert_eq!(value["platforms"]["claude"]["cacheStrategy"], "no_cache");
-        assert_eq!(value["platforms"]["gemini"]["cacheStrategy"], Value::Null);
-        assert_eq!(value["platforms"]["gemini"]["cacheWrite"], false);
+        assert_eq!(value["platform"], "claude");
+        assert_eq!(value["cacheStrategy"], "no_cache");
+        assert_eq!(value["cacheWrite"], true);
+        assert!(
+            value["ignoredParameters"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|field| !field.as_str().unwrap().starts_with("cachePolicy."))
+        );
+        // 路由停用时入口不挂策略。
+        config.routes.route_mut("/cc").enabled = false;
+        let value = effective_route(&config, "/cc").unwrap();
+        assert_eq!(value["platform"], "gemini");
+        assert_eq!(value["cacheStrategy"], Value::Null);
     }
 
     #[test]
@@ -1088,15 +1102,10 @@ mod tests {
         use crate::common::contracts::platform::Platform;
         let config = Config::default();
         for strategy in crate::config::PromptCacheStrategyType::ALL {
-            for (claude, gemini, bound) in [
-                (false, true, vec![Platform::Gemini]),
-                (true, false, vec![Platform::Claude]),
-                (true, true, vec![Platform::Claude, Platform::Gemini]),
-            ] {
+            for platform in Platform::ALL {
                 let mut routes = config.routes.clone();
                 let route = routes.route_mut("/dfcache/bound");
-                route.platforms.claude.enabled = claude;
-                route.platforms.gemini.enabled = gemini;
+                route.platform = platform;
                 route.cache_policy.cache_type = Some(strategy);
                 let normalized = normalize_routes(routes, &config).unwrap();
                 let saved = normalized
@@ -1104,7 +1113,7 @@ mod tests {
                     .iter()
                     .find(|route| route.prefix == "/dfcache/bound")
                     .unwrap();
-                assert_eq!(saved.bound_platforms(), bound, "{strategy:?}");
+                assert_eq!(saved.platform, platform, "{strategy:?}");
                 assert_eq!(saved.cache_strategy_type(), strategy);
             }
         }

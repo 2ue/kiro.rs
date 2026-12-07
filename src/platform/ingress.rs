@@ -9,7 +9,14 @@ use crate::common::contracts::facts::RequestFacts;
 pub(crate) use crate::common::contracts::ingress::{IngressAction, IngressProbe, IngressRoute};
 
 pub(crate) trait DownstreamProtocol: Send + Sync {
-    fn owns_request(&self, method: &Method, uri: &Uri, headers: &HeaderMap) -> bool;
+    /// 这个协议是否接手请求：路径形态是本协议独有的，或者是多个协议共用的路径且路由绑定的就是
+    /// 本平台。`route_platform` 是请求路径匹配到的路由所绑定的平台；不看请求头。
+    fn owns_request(
+        &self,
+        method: &Method,
+        uri: &Uri,
+        route_platform: Option<super::Platform>,
+    ) -> bool;
     fn resolve_endpoint(
         &self,
         method: &Method,

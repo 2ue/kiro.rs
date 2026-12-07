@@ -49,10 +49,12 @@ fn model(platform: &str) -> Value {
 fn g2_package_scenarios_share_route_model_rule_validation_and_store_normalized_values() {
     let (mut package, config) = package();
     let mut routes = config.routes.clone();
-    routes.route_mut("/cc").platforms.gemini.model_rule = Some(crate::config::routes::RouteRule {
+    let route = routes.route_mut("/cc");
+    route.platform = crate::platform::Platform::Gemini;
+    route.model_rule = crate::config::routes::RouteRule {
         mode: crate::config::RouteRuleMode::AllowList,
         rules: vec![" models/Foo* ".into(), "foo*".into()],
-    });
+    };
     package.route_scenarios =
         vec![json!({"name":"G2 scenario","content":{"routes":routes,"externalAccounts":[]}})];
     normalize_package(&mut package).unwrap();
@@ -62,11 +64,7 @@ fn g2_package_scenarios_share_route_model_rule_validation_and_store_normalized_v
         routes
             .match_endpoint("/cc/v1/models")
             .unwrap()
-            .platforms
-            .gemini
             .model_rule
-            .as_ref()
-            .unwrap()
             .rules,
         vec!["foo*"]
     );
@@ -80,13 +78,92 @@ fn g2_package_scenarios_share_route_model_rule_validation_and_store_normalized_v
             .iter_mut()
             .find(|route| route["prefix"] == "/cc")
             .unwrap();
-        route["platforms"]["gemini"]["modelRule"]["rules"] = json!([invalid_rule]);
+        route["modelRule"]["rules"] = json!([invalid_rule]);
         assert!(normalize_package(&mut changed).is_err(), "{invalid_rule}");
         assert!(
             validate_package(&changed, &config).is_err(),
             "{invalid_rule}"
         );
     }
+}
+
+/// 旧配置包里的路由还带着按平台入口（`platforms`）：导入时转成单平台路由，运行配置和场景都一样。
+#[test]
+fn package_with_legacy_route_platform_entries_imports_as_single_platform_routes() {
+    use crate::platform::Platform;
+    let (mut package, config) = package();
+    let mut legacy_routes = serde_json::to_value(&config.routes).unwrap();
+    for route in legacy_routes.as_array_mut().unwrap() {
+        if route["prefix"] == "/cc" {
+            route["platforms"] = json!({"claude": {"enabled": true},
+                "gemini": {"enabled": true,
+                    "modelRule": {"mode": "allow_list", "rules": ["models/Gemini-X"]}}});
+        }
+        if route["prefix"] == "/ha" {
+            route["platforms"] = json!({"claude": {"enabled": false}, "gemini": {"enabled": true}});
+        }
+    }
+    package.runtime_config["routes"] = legacy_routes.clone();
+    package.route_scenarios = vec![json!({"name": "legacy scenario",
+        "content": {"routes": legacy_routes, "externalAccounts": []}})];
+
+    let imported = validate_package(&package, &config).unwrap();
+    let route = |prefix: &str| {
+        imported
+            .routes
+            .routes
+            .iter()
+            .find(|route| route.prefix == prefix)
+            .unwrap_or_else(|| panic!("导入结果里没有路由 {prefix}"))
+    };
+    assert_eq!(route("").platform, Platform::Claude);
+    assert_eq!(route("/cc").platform, Platform::Claude);
+    assert_eq!(route("/ha").platform, Platform::Gemini);
+    let split = route("/dfcache/cc-gemini");
+    assert_eq!(split.platform, Platform::Gemini);
+    assert_eq!(split.model_rule.rules, vec!["gemini-x"]);
+    assert!(split.id > 0 && split.id != route("/cc").id);
+    assert_eq!(
+        split.cache_policy.cache_type,
+        route("/cc").cache_policy.cache_type
+    );
+    let serialized = serde_json::to_value(&imported.routes).unwrap();
+    assert!(
+        serialized
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|route| route.get("platforms").is_none())
+    );
+
+    // 场景里的路由同样转换，并以新形态写回包里。
+    normalize_package(&mut package).unwrap();
+    let scenario_routes = package.route_scenarios[0]["content"]["routes"]
+        .as_array()
+        .unwrap();
+    assert!(
+        scenario_routes
+            .iter()
+            .all(|route| route.get("platforms").is_none())
+    );
+    let scenario_route = |prefix: &str| {
+        scenario_routes
+            .iter()
+            .find(|route| route["prefix"] == prefix)
+            .unwrap_or_else(|| panic!("场景里没有路由 {prefix}"))
+    };
+    assert!(scenario_route("/cc").get("platform").is_none());
+    assert_eq!(scenario_route("/ha")["platform"], "gemini");
+    assert_eq!(scenario_route("/dfcache/cc-gemini")["platform"], "gemini");
+    assert_eq!(
+        scenario_route("/dfcache/cc-gemini")["modelRule"]["rules"],
+        json!(["gemini-x"])
+    );
+    // 转换后的包再导一次结果不变。
+    validate_package(&package, &config).unwrap();
+    let before = package.route_scenarios.clone();
+    normalize_package(&mut package).unwrap();
+    assert_eq!(package.route_scenarios, before);
 }
 
 #[test]

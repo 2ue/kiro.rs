@@ -32,7 +32,7 @@ fn precheck_facts_isolate_platform_and_model_without_treating_capacity_as_absenc
     route.ctx.facts.platform = Platform::Gemini;
     route.ctx.endpoint = "/cc/v1beta/models/gemini-test:generateContent".to_string();
     let mut config = AccountsConfig::default();
-    config.routes.route_mut("/cc").platforms.gemini.enabled = true;
+    config.routes.route_mut("/cc").platform = Platform::Gemini;
     let mut claude = crate::dispatch::tests::test_pool("https://example.com", false);
     claude.platform = Platform::Claude;
     claude.supported_models = vec!["gemini-test".into()];

@@ -86,10 +86,6 @@ impl GeminiIngress {
         resolve_endpoint(method, uri)
     }
 
-    pub(crate) fn claims_shared_models(&self, headers: &HeaderMap, uri: &Uri) -> bool {
-        claims_shared_models(headers, uri)
-    }
-
     pub(crate) fn extract_downstream_key(&self, headers: &HeaderMap, uri: &Uri) -> Option<String> {
         extract_downstream_key(headers, uri)
     }
@@ -181,11 +177,9 @@ fn decode_model(raw: &str) -> Result<String, IngressError> {
     Ok(model.to_string())
 }
 
-pub(crate) fn claims_shared_models(headers: &HeaderMap, uri: &Uri) -> bool {
-    headers.contains_key("x-goog-api-key") || query_value(uri, "key").is_some()
-}
-
-pub(crate) fn owns_request(method: &Method, uri: &Uri, headers: &HeaderMap) -> bool {
+/// `/v1beta/...` 与 `POST /v1/models/{model}:action` 只有 Gemini 协议使用；
+/// `GET /v1/models` 与 `GET /v1/models/{model}` 两个协议都用，由路由绑定的平台决定归属。
+pub(crate) fn owns_request(method: &Method, uri: &Uri, route_is_gemini: bool) -> bool {
     let Some((_, relative)) = split_route_prefix(uri.path()) else {
         return false;
     };
@@ -193,7 +187,7 @@ pub(crate) fn owns_request(method: &Method, uri: &Uri, headers: &HeaderMap) -> b
         || (method == Method::POST && relative.starts_with("/v1/models/"))
         || (method == Method::GET
             && (relative == "/v1/models" || relative.starts_with("/v1/models/"))
-            && claims_shared_models(headers, uri))
+            && route_is_gemini)
 }
 
 pub(crate) fn extract_downstream_key(headers: &HeaderMap, uri: &Uri) -> Option<String> {

@@ -935,7 +935,7 @@ fn filter_models_for_route(
                 && route.enabled_for_platform(platform)
                 && crate::models::support::route_model_rule_allows_for_platform(
                     platform,
-                    route.effective_model_rule(platform),
+                    &route.model_rule,
                     &model.id,
                 )
                 && {

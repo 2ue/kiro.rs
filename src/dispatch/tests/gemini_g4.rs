@@ -172,7 +172,7 @@ fn router(
     config.accounts.stream_idle_timeout_secs = 2;
     config.route_features.defaults.return_request_model = true;
     for route in &mut config.routes.routes {
-        route.platforms.gemini.enabled = true;
+        route.platform = Platform::Gemini;
         route.reported_usage = Some(ReportedUsagePathPolicy::disabled());
     }
     crate::gateway::router::create_router(crate::gateway::router::AnthropicRouterDependencies {
@@ -770,7 +770,7 @@ async fn gemini_router_invalid_json_is400_without_dispatching_or_requiring_accou
     let recorder = Arc::new(UsageRecorder::new(16));
     let mut config = Config::default();
     for route in &mut config.routes.routes {
-        route.platforms.gemini.enabled = true;
+        route.platform = Platform::Gemini;
     }
     let app = crate::gateway::router::create_router(
         crate::gateway::router::AnthropicRouterDependencies {
@@ -882,7 +882,7 @@ async fn gemini_router_non_json_content_type_rejects415_before_any_account_looku
     let recorder = Arc::new(UsageRecorder::new(8));
     let mut config = Config::default();
     for route in &mut config.routes.routes {
-        route.platforms.gemini.enabled = true;
+        route.platform = Platform::Gemini;
     }
     let app = crate::gateway::router::create_router(
         crate::gateway::router::AnthropicRouterDependencies {

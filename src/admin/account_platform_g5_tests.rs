@@ -377,7 +377,9 @@ async fn scenario_http_options_preview_and_effective_route_report_platform_appli
         )
         .unwrap();
     let mut routes = service.get_routes();
-    routes.route_mut("/cc").platforms.gemini.enabled = true;
+    routes.route_mut("/cc").platform = Platform::Gemini;
+    // 生效路由读的是当前配置：先把 /cc 改成 Gemini 路由，再用同一份路由建场景。
+    let routes = service.update_routes(routes).unwrap();
     let scenario = service
         .create_route_scenario(SaveRouteScenarioRequest {
             name: "g5-platform-scenario".into(),
@@ -455,9 +457,8 @@ async fn scenario_http_options_preview_and_effective_route_report_platform_appli
     let (status, effective) =
         request(&app, "GET", "/routes/effective?prefix=/cc", Value::Null).await;
     assert_eq!(status, StatusCode::OK);
-    let ignored = effective["platforms"]["gemini"]["ignoredParameters"]
-        .as_array()
-        .unwrap();
+    assert_eq!(effective["platform"], "gemini");
+    let ignored = effective["ignoredParameters"].as_array().unwrap();
     assert!(ignored.contains(&json!("features.historySanitize")));
     assert!(ignored.contains(&json!("cachePolicy.creationControl")));
     assert!(ignored.contains(&json!("cacheTtl.account")));

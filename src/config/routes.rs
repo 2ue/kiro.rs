@@ -41,17 +41,15 @@ impl RouteRule {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+/// 旧形态（已废弃，只读不写）：一条路由按平台各有一个入口开关与模型规则。现在一条路由只绑定
+/// 一个平台（`RouteConfig::platform`）；读到旧形态时由 `migrate_legacy_route_platforms` 转换。
+#[derive(Deserialize, Clone, Debug, PartialEq, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RoutePlatformConfig {
+struct LegacyRoutePlatform {
     #[serde(default)]
-    pub enabled: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_platform_model_rule"
-    )]
-    pub model_rule: Option<RouteRule>,
+    enabled: bool,
+    #[serde(default, deserialize_with = "deserialize_platform_model_rule")]
+    model_rule: Option<RouteRule>,
 }
 
 fn deserialize_platform_model_rule<'de, D>(deserializer: D) -> Result<Option<RouteRule>, D::Error>
@@ -74,42 +72,20 @@ where
     })
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct RoutePlatformsConfig {
+struct LegacyRoutePlatforms {
     #[serde(
         default = "default_claude_route_platform",
         deserialize_with = "deserialize_claude_route_platform"
     )]
-    pub claude: RoutePlatformConfig,
+    claude: LegacyRoutePlatform,
     #[serde(default)]
-    pub gemini: RoutePlatformConfig,
+    gemini: LegacyRoutePlatform,
 }
 
-impl Default for RoutePlatformsConfig {
-    fn default() -> Self {
-        Self {
-            claude: default_claude_route_platform(),
-            gemini: RoutePlatformConfig::default(),
-        }
-    }
-}
-
-impl RoutePlatformsConfig {
-    pub fn for_platform(&self, platform: Platform) -> &RoutePlatformConfig {
-        match platform {
-            Platform::Claude => &self.claude,
-            Platform::Gemini => &self.gemini,
-        }
-    }
-
-    fn is_default(&self) -> bool {
-        self == &Self::default()
-    }
-}
-
-fn default_claude_route_platform() -> RoutePlatformConfig {
-    RoutePlatformConfig {
+fn default_claude_route_platform() -> LegacyRoutePlatform {
+    LegacyRoutePlatform {
         enabled: true,
         model_rule: None,
     }
@@ -117,7 +93,7 @@ fn default_claude_route_platform() -> RoutePlatformConfig {
 
 fn deserialize_claude_route_platform<'de, D>(
     deserializer: D,
-) -> Result<RoutePlatformConfig, D::Error>
+) -> Result<LegacyRoutePlatform, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -130,10 +106,131 @@ where
         model_rule: Option<RouteRule>,
     }
     let input = Input::deserialize(deserializer)?;
-    Ok(RoutePlatformConfig {
+    Ok(LegacyRoutePlatform {
         enabled: input.enabled,
         model_rule: input.model_rule,
     })
+}
+
+fn is_default_platform(platform: &Platform) -> bool {
+    *platform == Platform::default()
+}
+
+fn display_route_prefix(prefix: &str) -> &str {
+    if prefix.is_empty() { "/" } else { prefix }
+}
+
+/// 旧的双平台路由拆出的 Gemini 路由前缀：`/dfcache/{原名}-gemini`，根路由是 `/dfcache/gemini`；
+/// 与已有前缀重名时加序号。
+fn gemini_sibling_prefix(prefix: &str, taken: &BTreeSet<String>) -> String {
+    let name = prefix
+        .strip_prefix(CUSTOM_ROUTE_PREFIX)
+        .unwrap_or(prefix)
+        .trim_matches('/');
+    let base = if name.is_empty() {
+        "gemini".to_string()
+    } else {
+        // 自定义路由名最长 64 个字符，给 `-gemini` 与序号留出位置。
+        format!("{}-gemini", name.chars().take(52).collect::<String>())
+    };
+    let mut candidate = format!("{CUSTOM_ROUTE_PREFIX}{base}");
+    let mut index = 2;
+    while taken.contains(&candidate) {
+        candidate = format!("{CUSTOM_ROUTE_PREFIX}{base}-{index}");
+        index += 1;
+    }
+    candidate
+}
+
+/// 配置 JSON 的 `routes` 里是否还有旧形态的 `platforms`（读入时会被转换，需要回写一次）。
+pub fn has_legacy_route_platforms(config: &Value) -> bool {
+    config
+        .get("routes")
+        .and_then(Value::as_array)
+        .is_some_and(|routes| routes.iter().any(|route| route.get("platforms").is_some()))
+}
+
+/// 旧形态迁移：路由上的 `platforms.{claude,gemini}.{enabled,modelRule}` 改成单平台路由。
+///
+/// - 没有 `platforms`：不动。引入 Gemini 之前的配置都是这样，读入后就是 Claude 路由。
+/// - 只开 Claude（旧缺省）：Claude 路由；平台模型规则非空时替换路由的模型规则。
+/// - 只开 Gemini：`platform = gemini`，模型规则同上。
+/// - 两个都开：原前缀留给 Claude，Gemini 入口拆成一条新路由（`gemini_sibling_prefix`），
+///   缓存策略、usage 整形、账号规则等照抄。
+/// - 两个都没开：按 Claude 路由保留并停用（原来所有入口都是 404）。
+///
+/// 已经带 `platform` 的路由以 `platform` 为准。转换是幂等的；返回是否有改动。
+pub fn migrate_legacy_route_platforms(routes: &mut Vec<Value>) -> Result<bool, String> {
+    let mut taken = routes
+        .iter()
+        .filter_map(|route| route.get("prefix").and_then(Value::as_str))
+        .map(normalize_route_prefix)
+        .collect::<BTreeSet<_>>();
+    let mut split = Vec::new();
+    let mut changed = false;
+    for route in routes.iter_mut() {
+        let Some(fields) = route.as_object_mut() else {
+            continue;
+        };
+        let Some(legacy) = fields.remove("platforms") else {
+            continue;
+        };
+        changed = true;
+        if fields.get("platform").is_some_and(|value| !value.is_null()) {
+            continue;
+        }
+        let prefix =
+            normalize_route_prefix(fields.get("prefix").and_then(Value::as_str).unwrap_or(""));
+        let legacy: LegacyRoutePlatforms = serde_json::from_value(legacy).map_err(|error| {
+            format!(
+                "路由 {} 的 platforms 无效: {error}",
+                display_route_prefix(&prefix)
+            )
+        })?;
+        let claude_rule = legacy.claude.model_rule.as_ref().map(|rule| json!(rule));
+        let gemini_rule = legacy.gemini.model_rule.as_ref().map(|rule| json!(rule));
+        match (legacy.claude.enabled, legacy.gemini.enabled) {
+            (true, false) => {
+                if let Some(rule) = claude_rule {
+                    fields.insert("modelRule".into(), rule);
+                }
+            }
+            (false, true) => {
+                fields.insert("platform".into(), json!(Platform::Gemini));
+                if let Some(rule) = gemini_rule {
+                    fields.insert("modelRule".into(), rule);
+                }
+            }
+            (false, false) => {
+                fields.insert("enabled".into(), json!(false));
+            }
+            (true, true) => {
+                let mut gemini = fields.clone();
+                let sibling = gemini_sibling_prefix(&prefix, &taken);
+                taken.insert(sibling.clone());
+                let name = gemini
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(display_route_prefix(&prefix))
+                    .to_string();
+                gemini.insert("id".into(), json!(0));
+                gemini.insert("prefix".into(), json!(sibling));
+                gemini.insert("name".into(), json!(format!("{name} (Gemini)")));
+                gemini.insert("platform".into(), json!(Platform::Gemini));
+                if let Some(rule) = gemini_rule {
+                    gemini.insert("modelRule".into(), rule);
+                }
+                if let Some(rule) = claude_rule {
+                    fields.insert("modelRule".into(), rule);
+                }
+                split.push(Value::Object(gemini));
+            }
+        }
+    }
+    routes.extend(split);
+    Ok(changed)
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -148,8 +245,10 @@ pub struct RouteConfig {
     pub name: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
-    #[serde(default, skip_serializing_if = "RoutePlatformsConfig::is_default")]
-    pub platforms: RoutePlatformsConfig,
+    /// 路由绑定的平台：一条路由只服务一个平台，入口协议、模型列表与模型规则、可选的缓存策略、
+    /// 调度的账号都由它决定。缺省 Claude：引入 Gemini 之前的配置没有这个字段，Claude 路由也不写出它。
+    #[serde(default, skip_serializing_if = "is_default_platform")]
+    pub platform: Platform,
     #[serde(default)]
     pub cache_policy: CacheRoutePolicyPatch,
     #[serde(default)]
@@ -164,27 +263,9 @@ pub struct RouteConfig {
     pub model_rule: RouteRule,
 }
 impl RouteConfig {
-    pub fn platform_config(&self, platform: Platform) -> &RoutePlatformConfig {
-        self.platforms.for_platform(platform)
-    }
-
+    /// 这条路由是否服务某个平台的请求：路由启用，且绑定的就是这个平台。
     pub fn enabled_for_platform(&self, platform: Platform) -> bool {
-        self.enabled && self.platform_config(platform).enabled
-    }
-
-    pub fn effective_model_rule(&self, platform: Platform) -> &RouteRule {
-        self.platform_config(platform)
-            .model_rule
-            .as_ref()
-            .unwrap_or(&self.model_rule)
-    }
-
-    /// 路由绑定的平台：平台入口开关打开的那些，不看路由总开关（停用的路由重新启用时绑定仍然有效）。
-    pub fn bound_platforms(&self) -> Vec<Platform> {
-        Platform::ALL
-            .into_iter()
-            .filter(|platform| self.platform_config(*platform).enabled)
-            .collect()
+        self.enabled && self.platform == platform
     }
 
     /// 路由选用的缓存策略类型（没写 `cacheType` 时是默认策略）。
@@ -199,7 +280,7 @@ impl RouteConfig {
             name: prefix.clone(),
             prefix,
             enabled: true,
-            platforms: Default::default(),
+            platform: Platform::default(),
             cache_policy: Default::default(),
             reported_usage: None,
             features: Default::default(),
@@ -211,10 +292,27 @@ impl RouteConfig {
 }
 
 /// JSON 直接使用 routes 数组，Rust 保留配置容器。
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(transparent)]
 pub struct RoutesConfig {
     pub routes: Vec<RouteConfig>,
+}
+/// 读入时先把旧形态的 `platforms` 转成单平台路由。已存的运行配置、配置文件、配置包、路由场景、
+/// 管理端保存都经过这里，所以旧形态在任何入口都会被转换，不会被静默忽略。
+impl<'de> Deserialize<'de> for RoutesConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let mut routes = Vec::<Value>::deserialize(deserializer)?;
+        migrate_legacy_route_platforms(&mut routes).map_err(serde::de::Error::custom)?;
+        let routes = routes
+            .into_iter()
+            .map(serde_json::from_value::<RouteConfig>)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(serde::de::Error::custom)?;
+        Ok(Self { routes })
+    }
 }
 impl Default for RoutesConfig {
     fn default() -> Self {
@@ -354,31 +452,26 @@ impl RoutesConfig {
     ) -> Result<(), String> {
         for route in &self.routes {
             let strategy = route.cache_strategy_type();
-            for platform in route.bound_platforms() {
-                if supports(platform, strategy) {
-                    continue;
-                }
-                let prefix = normalize_route_prefix(&route.prefix);
-                let choices = available(platform)
-                    .into_iter()
-                    .map(PromptCacheStrategyType::as_str)
-                    .collect::<Vec<_>>();
-                return Err(format!(
-                    "路由 {} 的缓存策略 {} 没有绑定平台 {}；该平台可选的策略：{}",
-                    if prefix.is_empty() {
-                        "/"
-                    } else {
-                        prefix.as_str()
-                    },
-                    strategy.as_str(),
-                    platform.as_str(),
-                    if choices.is_empty() {
-                        "无".to_string()
-                    } else {
-                        choices.join("、")
-                    },
-                ));
+            let platform = route.platform;
+            if supports(platform, strategy) {
+                continue;
             }
+            let prefix = normalize_route_prefix(&route.prefix);
+            let choices = available(platform)
+                .into_iter()
+                .map(PromptCacheStrategyType::as_str)
+                .collect::<Vec<_>>();
+            return Err(format!(
+                "路由 {} 的缓存策略 {} 没有绑定平台 {}；该平台可选的策略：{}",
+                display_route_prefix(&prefix),
+                strategy.as_str(),
+                platform.as_str(),
+                if choices.is_empty() {
+                    "无".to_string()
+                } else {
+                    choices.join("、")
+                },
+            ));
         }
         Ok(())
     }
@@ -434,13 +527,8 @@ impl RoutesConfig {
                     &route.prefix,
                     &route.prompt_injection,
                 );
-                let platforms = CompiledRoutePlatforms {
-                    claude: CompiledRoutePlatform::from_route(&route, Platform::Claude),
-                    gemini: CompiledRoutePlatform::from_route(&route, Platform::Gemini),
-                };
                 CompiledRoute {
                     config: route,
-                    platforms,
                     cache_policy,
                     features,
                     injections,
@@ -470,55 +558,21 @@ impl RoutesConfig {
             .max_by_key(|route| normalize_route_prefix(&route.prefix).len())
     }
 }
-#[derive(Clone, Debug, PartialEq)]
-pub struct CompiledRoutePlatform {
-    pub enabled: bool,
-    pub model_rule: RouteRule,
-}
-
-impl CompiledRoutePlatform {
-    fn from_route(route: &RouteConfig, platform: Platform) -> Self {
-        Self {
-            enabled: route.enabled_for_platform(platform),
-            model_rule: route.effective_model_rule(platform).clone(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct CompiledRoutePlatforms {
-    pub claude: CompiledRoutePlatform,
-    pub gemini: CompiledRoutePlatform,
-}
-
-impl CompiledRoutePlatforms {
-    pub fn for_platform(&self, platform: Platform) -> &CompiledRoutePlatform {
-        match platform {
-            Platform::Claude => &self.claude,
-            Platform::Gemini => &self.gemini,
-        }
-    }
-}
-
 #[derive(Clone, Debug)]
 pub struct CompiledRoute {
     pub config: RouteConfig,
-    pub platforms: CompiledRoutePlatforms,
     pub cache_policy: ResolvedCacheRoutePolicy,
     pub features: RouteFeatureSet,
     pub injections: ResolvedInjections,
 }
 impl CompiledRoute {
-    pub fn for_platform(&self, platform: Platform) -> &CompiledRoutePlatform {
-        self.platforms.for_platform(platform)
+    /// 路由绑定的平台。
+    pub fn platform(&self) -> Platform {
+        self.config.platform
     }
 
     pub fn enabled_for_platform(&self, platform: Platform) -> bool {
-        self.for_platform(platform).enabled
-    }
-
-    pub fn effective_model_rule(&self, platform: Platform) -> &RouteRule {
-        &self.for_platform(platform).model_rule
+        self.config.enabled_for_platform(platform)
     }
 
     /// 路由 → 平台 → 策略：这条路由的某个平台入口实际挂的缓存策略；入口没开时为 `None`。
@@ -556,7 +610,7 @@ impl CompiledRoutes {
             || relative.starts_with("/v1/")
             || (platform == Platform::Gemini
                 && (relative == "/v1beta" || relative.starts_with("/v1beta/")));
-        supported_version && route.for_platform(platform).enabled
+        supported_version && route.enabled_for_platform(platform)
     }
 }
 
