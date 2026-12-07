@@ -1874,18 +1874,7 @@ impl CacheRoutePolicyPatch {
     }
 
     pub(crate) fn apply_fields_for_strategy(&self, policy: CacheRoutePolicy) -> CacheRoutePolicy {
-        match policy.cache_type {
-            PromptCacheStrategyType::NoCache => self.apply_no_cache_fields_to(policy),
-            PromptCacheStrategyType::CurrentHighCache
-            | PromptCacheStrategyType::BoundedHighCache => self.apply_fields_to(policy),
-            PromptCacheStrategyType::PrefixTool => self.apply_prefix_tool_fields_to(policy),
-            PromptCacheStrategyType::PrefixToolPlus => {
-                self.apply_prefix_tool_plus_fields_to(policy)
-            }
-            PromptCacheStrategyType::StableSegmentCache => {
-                self.apply_stable_segment_fields_to(policy)
-            }
-        }
+        cache_strategy(policy.cache_type).apply_override_fields(self, policy)
     }
 
     pub(crate) fn apply_no_cache_fields_to(
@@ -2242,30 +2231,185 @@ impl CachePolicyConfig {
         strategy_type: PromptCacheStrategyType,
         base: CacheRoutePolicy,
     ) -> CacheRoutePolicy {
-        match strategy_type {
-            PromptCacheStrategyType::NoCache => self.no_cache_policy(base),
-            PromptCacheStrategyType::CurrentHighCache => {
-                let mut policy = self.current_high_cache_template(base);
-                policy.cache_type = PromptCacheStrategyType::CurrentHighCache;
-                policy.normalized()
-            }
-            PromptCacheStrategyType::PrefixTool => {
-                let mut policy = self.prefix_tool_template(base);
-                policy.cache_type = PromptCacheStrategyType::PrefixTool;
-                policy.normalized()
-            }
-            PromptCacheStrategyType::StableSegmentCache => {
-                let mut policy = self.stable_segment_template(base);
-                policy.cache_type = PromptCacheStrategyType::StableSegmentCache;
-                policy.normalized()
-            }
-            PromptCacheStrategyType::PrefixToolPlus => {
-                let mut policy = self.prefix_tool_plus_template(base);
-                policy.cache_type = PromptCacheStrategyType::PrefixToolPlus;
-                policy.normalized()
-            }
-            PromptCacheStrategyType::BoundedHighCache => self.bounded_high_cache_template(base),
+        cache_strategy(strategy_type).template(self, base)
+    }
+}
+
+/// 可插拔缓存策略：每种策略把自己的模板构建、路由字段应用、namespace 归属与模拟模式
+/// 封装在一个实现里；`cache_strategy` 是唯一的注册/查找分发点。新增策略 = 写一个实现 +
+/// 在 `cache_strategy` 注册 + 给 `PromptCacheStrategyType` 增一个值。行为与原枚举 match 逐字节一致。
+/// 平台差异（如 Gemini 无缓存写）正交地由能力位在 shaping 核心对任意策略统一施加，不在此处。
+pub(crate) trait CacheStrategy: Sync {
+    fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy;
+    fn apply_override_fields(
+        &self,
+        patch: &CacheRoutePolicyPatch,
+        policy: CacheRoutePolicy,
+    ) -> CacheRoutePolicy;
+    fn namespace(&self, patch: &CacheRoutePolicyPatch, prefix: &str) -> Option<String>;
+    fn simulation_mode(&self, simulation_enabled: bool) -> PromptCacheSimulationMode;
+}
+
+/// current / bounded 高缓存类共用的 namespace 规则：显式开关优先，否则看是否影响缓存状态。
+fn high_cache_namespace(patch: &CacheRoutePolicyPatch, prefix: &str) -> Option<String> {
+    patch
+        .route_namespace
+        .unwrap_or_else(|| patch.affects_cache_state())
+        .then(|| prefix.to_string())
+}
+
+struct NoCacheStrategy;
+impl CacheStrategy for NoCacheStrategy {
+    fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy {
+        config.no_cache_policy(base)
+    }
+    fn apply_override_fields(
+        &self,
+        patch: &CacheRoutePolicyPatch,
+        policy: CacheRoutePolicy,
+    ) -> CacheRoutePolicy {
+        patch.apply_no_cache_fields_to(policy)
+    }
+    fn namespace(&self, _patch: &CacheRoutePolicyPatch, _prefix: &str) -> Option<String> {
+        None
+    }
+    fn simulation_mode(&self, _simulation_enabled: bool) -> PromptCacheSimulationMode {
+        PromptCacheSimulationMode::Disabled
+    }
+}
+
+struct CurrentHighCacheStrategy;
+impl CacheStrategy for CurrentHighCacheStrategy {
+    fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy {
+        let mut policy = config.current_high_cache_template(base);
+        policy.cache_type = PromptCacheStrategyType::CurrentHighCache;
+        policy.normalized()
+    }
+    fn apply_override_fields(
+        &self,
+        patch: &CacheRoutePolicyPatch,
+        policy: CacheRoutePolicy,
+    ) -> CacheRoutePolicy {
+        patch.apply_fields_to(policy)
+    }
+    fn namespace(&self, patch: &CacheRoutePolicyPatch, prefix: &str) -> Option<String> {
+        high_cache_namespace(patch, prefix)
+    }
+    fn simulation_mode(&self, simulation_enabled: bool) -> PromptCacheSimulationMode {
+        if simulation_enabled {
+            PromptCacheSimulationMode::HighCache
+        } else {
+            PromptCacheSimulationMode::Disabled
         }
+    }
+}
+
+struct BoundedHighCacheStrategy;
+impl CacheStrategy for BoundedHighCacheStrategy {
+    fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy {
+        config.bounded_high_cache_template(base)
+    }
+    fn apply_override_fields(
+        &self,
+        patch: &CacheRoutePolicyPatch,
+        policy: CacheRoutePolicy,
+    ) -> CacheRoutePolicy {
+        patch.apply_fields_to(policy)
+    }
+    fn namespace(&self, patch: &CacheRoutePolicyPatch, prefix: &str) -> Option<String> {
+        high_cache_namespace(patch, prefix)
+    }
+    fn simulation_mode(&self, simulation_enabled: bool) -> PromptCacheSimulationMode {
+        if simulation_enabled {
+            PromptCacheSimulationMode::HighCache
+        } else {
+            PromptCacheSimulationMode::Disabled
+        }
+    }
+}
+
+struct PrefixToolStrategy;
+impl CacheStrategy for PrefixToolStrategy {
+    fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy {
+        let mut policy = config.prefix_tool_template(base);
+        policy.cache_type = PromptCacheStrategyType::PrefixTool;
+        policy.normalized()
+    }
+    fn apply_override_fields(
+        &self,
+        patch: &CacheRoutePolicyPatch,
+        policy: CacheRoutePolicy,
+    ) -> CacheRoutePolicy {
+        patch.apply_prefix_tool_fields_to(policy)
+    }
+    fn namespace(&self, _patch: &CacheRoutePolicyPatch, prefix: &str) -> Option<String> {
+        Some(prefix.to_string())
+    }
+    fn simulation_mode(&self, _simulation_enabled: bool) -> PromptCacheSimulationMode {
+        PromptCacheSimulationMode::Disabled
+    }
+}
+
+struct PrefixToolPlusStrategy;
+impl CacheStrategy for PrefixToolPlusStrategy {
+    fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy {
+        let mut policy = config.prefix_tool_plus_template(base);
+        policy.cache_type = PromptCacheStrategyType::PrefixToolPlus;
+        policy.normalized()
+    }
+    fn apply_override_fields(
+        &self,
+        patch: &CacheRoutePolicyPatch,
+        policy: CacheRoutePolicy,
+    ) -> CacheRoutePolicy {
+        patch.apply_prefix_tool_plus_fields_to(policy)
+    }
+    fn namespace(&self, _patch: &CacheRoutePolicyPatch, prefix: &str) -> Option<String> {
+        Some(prefix.to_string())
+    }
+    fn simulation_mode(&self, _simulation_enabled: bool) -> PromptCacheSimulationMode {
+        PromptCacheSimulationMode::Disabled
+    }
+}
+
+struct StableSegmentCacheStrategy;
+impl CacheStrategy for StableSegmentCacheStrategy {
+    fn template(&self, config: &CachePolicyConfig, base: CacheRoutePolicy) -> CacheRoutePolicy {
+        let mut policy = config.stable_segment_template(base);
+        policy.cache_type = PromptCacheStrategyType::StableSegmentCache;
+        policy.normalized()
+    }
+    fn apply_override_fields(
+        &self,
+        patch: &CacheRoutePolicyPatch,
+        policy: CacheRoutePolicy,
+    ) -> CacheRoutePolicy {
+        patch.apply_stable_segment_fields_to(policy)
+    }
+    fn namespace(&self, patch: &CacheRoutePolicyPatch, prefix: &str) -> Option<String> {
+        high_cache_namespace(patch, prefix)
+    }
+    fn simulation_mode(&self, _simulation_enabled: bool) -> PromptCacheSimulationMode {
+        PromptCacheSimulationMode::Disabled
+    }
+}
+
+static NO_CACHE_STRATEGY: NoCacheStrategy = NoCacheStrategy;
+static CURRENT_HIGH_CACHE_STRATEGY: CurrentHighCacheStrategy = CurrentHighCacheStrategy;
+static BOUNDED_HIGH_CACHE_STRATEGY: BoundedHighCacheStrategy = BoundedHighCacheStrategy;
+static PREFIX_TOOL_STRATEGY: PrefixToolStrategy = PrefixToolStrategy;
+static PREFIX_TOOL_PLUS_STRATEGY: PrefixToolPlusStrategy = PrefixToolPlusStrategy;
+static STABLE_SEGMENT_CACHE_STRATEGY: StableSegmentCacheStrategy = StableSegmentCacheStrategy;
+
+/// 缓存策略注册表：枚举 key → 策略实现。唯一的分发点。
+pub(crate) fn cache_strategy(strategy_type: PromptCacheStrategyType) -> &'static dyn CacheStrategy {
+    match strategy_type {
+        PromptCacheStrategyType::NoCache => &NO_CACHE_STRATEGY,
+        PromptCacheStrategyType::CurrentHighCache => &CURRENT_HIGH_CACHE_STRATEGY,
+        PromptCacheStrategyType::BoundedHighCache => &BOUNDED_HIGH_CACHE_STRATEGY,
+        PromptCacheStrategyType::PrefixTool => &PREFIX_TOOL_STRATEGY,
+        PromptCacheStrategyType::PrefixToolPlus => &PREFIX_TOOL_PLUS_STRATEGY,
+        PromptCacheStrategyType::StableSegmentCache => &STABLE_SEGMENT_CACHE_STRATEGY,
     }
 }
 
@@ -2348,22 +2492,7 @@ pub fn resolve_cache_policy_for_route(
         }
     }
     let policy = override_policy.apply_fields_for_strategy(policy);
-    let namespace = match cache_type {
-        PromptCacheStrategyType::NoCache => None,
-        PromptCacheStrategyType::PrefixTool | PromptCacheStrategyType::PrefixToolPlus => {
-            Some(prefix.clone())
-        }
-        PromptCacheStrategyType::StableSegmentCache => override_policy
-            .route_namespace
-            .unwrap_or_else(|| override_policy.affects_cache_state())
-            .then(|| prefix.clone()),
-        PromptCacheStrategyType::CurrentHighCache | PromptCacheStrategyType::BoundedHighCache => {
-            override_policy
-                .route_namespace
-                .unwrap_or_else(|| override_policy.affects_cache_state())
-                .then(|| prefix.clone())
-        }
-    };
+    let namespace = cache_strategy(cache_type).namespace(override_policy, prefix);
 
     ResolvedCacheRoutePolicy {
         policy: policy.normalized(),

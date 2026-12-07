@@ -37,15 +37,8 @@ impl ResolvedShapingPolicy {
             route.namespace = None;
         }
         let policy = route.policy;
-        let prompt_cache_simulation_mode = match policy.cache_type {
-            PromptCacheStrategyType::CurrentHighCache
-            | PromptCacheStrategyType::BoundedHighCache
-                if policy.simulation.enabled =>
-            {
-                PromptCacheSimulationMode::HighCache
-            }
-            _ => PromptCacheSimulationMode::Disabled,
-        };
+        let prompt_cache_simulation_mode =
+            cache_strategy(policy.cache_type).simulation_mode(policy.simulation.enabled);
         Self {
             zero_usage_repair: policy.zero_usage_repair,
             reported_usage: ReportedUsageConfig {
