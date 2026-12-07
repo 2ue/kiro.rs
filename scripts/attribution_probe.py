@@ -45,13 +45,13 @@ class ProbeError(RuntimeError):
 
 class ProbeRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, hdrs, newurl):
+        def origin(url):
+            parsed = urllib.parse.urlsplit(url)
+            return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
+        if origin(req.full_url) != origin(newurl):
+            raise ProbeError("拒绝向不同来源重定向认证请求")
         # urllib before Python 3.14 rejects POST 307/308. Keep its body/method.
         if req.get_method() == "POST" and code in (307, 308):
-            def origin(url):
-                parsed = urllib.parse.urlsplit(url)
-                return parsed.scheme, parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80)
-            if origin(req.full_url) != origin(newurl):
-                raise ProbeError("拒绝向不同来源重定向认证请求")
             return urllib.request.Request(newurl, data=req.data, headers=dict(req.header_items()), method="POST")
         return super().redirect_request(req, fp, code, msg, hdrs, newurl)
 
