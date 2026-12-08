@@ -49,8 +49,7 @@ fn model(platform: &str) -> Value {
 fn g2_package_scenarios_share_route_model_rule_validation_and_store_normalized_values() {
     let (mut package, config) = package();
     let mut routes = config.routes.clone();
-    let route = routes.route_mut("/cc");
-    route.platform = crate::platform::Platform::Gemini;
+    let route = routes.route_mut("/gemini/cc");
     route.model_rule = crate::config::routes::RouteRule {
         mode: crate::config::RouteRuleMode::AllowList,
         rules: vec![" models/Foo* ".into(), "foo*".into()],
@@ -62,7 +61,7 @@ fn g2_package_scenarios_share_route_model_rule_validation_and_store_normalized_v
         serde_json::from_value(package.route_scenarios[0]["content"]["routes"].clone()).unwrap();
     assert_eq!(
         routes
-            .match_endpoint("/cc/v1/models")
+            .match_endpoint("/gemini/cc/v1/models")
             .unwrap()
             .model_rule
             .rules,
@@ -76,7 +75,7 @@ fn g2_package_scenarios_share_route_model_rule_validation_and_store_normalized_v
             .unwrap();
         let route = routes
             .iter_mut()
-            .find(|route| route["prefix"] == "/cc")
+            .find(|route| route["prefix"] == "/gemini/cc")
             .unwrap();
         route["modelRule"]["rules"] = json!([invalid_rule]);
         assert!(normalize_package(&mut changed).is_err(), "{invalid_rule}");
@@ -87,7 +86,8 @@ fn g2_package_scenarios_share_route_model_rule_validation_and_store_normalized_v
     }
 }
 
-/// 旧配置包里的路由还带着按平台入口（`platforms`）：导入时转成单平台路由，运行配置和场景都一样。
+/// 旧配置包里的路由还带着按平台入口（`platforms`）：导入时 Gemini 入口拆到 `/gemini` 命名空间下，
+/// 运行配置和场景都一样。
 #[test]
 fn package_with_legacy_route_platform_entries_imports_as_single_platform_routes() {
     use crate::platform::Platform;
@@ -118,8 +118,12 @@ fn package_with_legacy_route_platform_entries_imports_as_single_platform_routes(
     };
     assert_eq!(route("").platform, Platform::Claude);
     assert_eq!(route("/cc").platform, Platform::Claude);
-    assert_eq!(route("/ha").platform, Platform::Gemini);
-    let split = route("/dfcache/cc-gemini");
+    // 内置路由只开了 Gemini：原前缀留为停用的 Claude 路由，Gemini 入口在 /gemini/ha。
+    assert_eq!(route("/ha").platform, Platform::Claude);
+    assert!(!route("/ha").enabled);
+    assert_eq!(route("/gemini/ha").platform, Platform::Gemini);
+    assert!(route("/gemini/ha").enabled);
+    let split = route("/gemini/cc");
     assert_eq!(split.platform, Platform::Gemini);
     assert_eq!(split.model_rule.rules, vec!["gemini-x"]);
     assert!(split.id > 0 && split.id != route("/cc").id);
@@ -153,10 +157,12 @@ fn package_with_legacy_route_platform_entries_imports_as_single_platform_routes(
             .unwrap_or_else(|| panic!("场景里没有路由 {prefix}"))
     };
     assert!(scenario_route("/cc").get("platform").is_none());
-    assert_eq!(scenario_route("/ha")["platform"], "gemini");
-    assert_eq!(scenario_route("/dfcache/cc-gemini")["platform"], "gemini");
+    assert!(scenario_route("/ha").get("platform").is_none());
+    assert_eq!(scenario_route("/ha")["enabled"], false);
+    assert_eq!(scenario_route("/gemini/ha")["platform"], "gemini");
+    assert_eq!(scenario_route("/gemini/cc")["platform"], "gemini");
     assert_eq!(
-        scenario_route("/dfcache/cc-gemini")["modelRule"]["rules"],
+        scenario_route("/gemini/cc")["modelRule"]["rules"],
         json!(["gemini-x"])
     );
     // 转换后的包再导一次结果不变。

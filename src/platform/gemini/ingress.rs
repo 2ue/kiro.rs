@@ -145,7 +145,26 @@ pub(crate) fn resolve_endpoint(
     Ok(endpoint)
 }
 
+/// Gemini 路由的前缀命名空间：`/gemini`（默认路由）或 `/gemini/{name}`。
+/// 与 `config::routes::platform_route_namespace(Platform::Gemini)` 一致，有测试锁定。
+pub(crate) const ROUTE_NAMESPACE: &str = "/gemini";
+
+/// 把路径拆成（路由前缀，接口路径）。Gemini 路由只在自己的命名空间里；其余前缀形态是 Claude 路由，
+/// 仍然识别是为了让发错地址的 Gemini 协议请求按 Gemini 的格式得到 404。
 fn split_route_prefix(path: &str) -> Option<(&str, &str)> {
+    if let Some(rest) = path.strip_prefix(ROUTE_NAMESPACE)
+        && rest.starts_with('/')
+    {
+        if rest.starts_with("/v1/") || rest.starts_with("/v1beta/") {
+            return Some((ROUTE_NAMESPACE, rest));
+        }
+        let (name, tail) = rest[1..].split_once('/')?;
+        if name.is_empty() || matches!(name, "." | "..") {
+            return None;
+        }
+        let prefix_len = ROUTE_NAMESPACE.len() + 1 + name.len();
+        return Some((&path[..prefix_len], &path[prefix_len..])).filter(|_| !tail.is_empty());
+    }
     if path.starts_with("/v1/") || path.starts_with("/v1beta/") {
         return Some(("", path));
     }

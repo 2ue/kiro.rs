@@ -559,7 +559,26 @@ pub(super) async fn router(
     diagnostics::capture::init_global(capture_dir);
 
     // 构建 Anthropic API 路由
-    let anthropic_app = crate::gateway::router::create_router(
+    let legacy_route_paths = std::env::var(crate::gateway::public_paths::LEGACY_ROUTE_PATHS_ENV)
+        .ok()
+        .and_then(|value| crate::config::parse_env_bool(&value))
+        .unwrap_or(false);
+    if legacy_route_paths {
+        tracing::warn!(
+            "{} 已开启：没有平台前缀的旧地址仍然可用，仅用于升级过渡",
+            crate::gateway::public_paths::LEGACY_ROUTE_PATHS_ENV
+        );
+    }
+    for route in &runtime.config().routes.routes {
+        if crate::config::routes::route_name_shadowed_in_public_address(&route.prefix) {
+            tracing::warn!(
+                "路由 {} 的名字与地址 {} 冲突，没有对外地址，请给它改名",
+                route.prefix,
+                crate::config::routes::public_route_prefix(&route.prefix)
+            );
+        }
+    }
+    let anthropic_app = crate::gateway::router::create_public_router(
         crate::gateway::router::AnthropicRouterDependencies {
             runtime: runtime.clone(),
             request_api_keys: request_api_key_store.clone(),
@@ -572,6 +591,7 @@ pub(super) async fn router(
             model_capabilities: model_capabilities.clone(),
             account_manager: Some(account_manager.clone()),
         },
+        legacy_route_paths,
     );
 
     // 构建 Admin API 路由（如果配置了非空的 admin_api_key）

@@ -34,8 +34,7 @@ fn gemini_authoritative_and_lightweight_snapshot_matching_agree_on_raw_model_lis
 #[test]
 fn route_selection_follows_the_route_platform_and_its_model_rule() {
     let mut config = AccountsConfig::default();
-    let gemini_route = config.routes.route_mut("/cc");
-    gemini_route.platform = Platform::Gemini;
+    let gemini_route = config.routes.route_mut("/gemini/cc");
     gemini_route.model_rule = crate::config::routes::RouteRule {
         mode: RouteRuleMode::AllowList,
         rules: vec!["models/Foo".into()],
@@ -46,7 +45,7 @@ fn route_selection_follows_the_route_platform_and_its_model_rule() {
     };
     let foo = vec!["foo".to_string()];
     let claude = vec!["claude-only".to_string()];
-    let gemini_call = "/cc/v1beta/models/foo:generateContent";
+    let gemini_call = "/gemini/cc/v1beta/models/foo:generateContent";
     assert!(route_account_allowed(
         Platform::Gemini,
         &config,
@@ -60,7 +59,7 @@ fn route_selection_follows_the_route_platform_and_its_model_rule() {
             Platform::Claude,
             &config,
             1,
-            Some("/cc/v1/messages"),
+            Some("/gemini/cc/v1/messages"),
             Some(models)
         ));
     }
@@ -86,16 +85,15 @@ fn route_selection_follows_the_route_platform_and_its_model_rule() {
         Some("/ha/v1beta/models/foo:generateContent"),
         Some(&foo)
     ));
-    config.routes.route_mut("/cc").platform = Platform::Claude;
+    // 同名的 Claude 路由 /cc 与 Gemini 路由 /gemini/cc 互不相干。
     assert!(!route_account_allowed(
         Platform::Gemini,
         &config,
         1,
-        Some(gemini_call),
+        Some("/cc/v1beta/models/foo:generateContent"),
         Some(&foo)
     ));
-    config.routes.route_mut("/cc").platform = Platform::Gemini;
-    config.routes.route_mut("/cc").enabled = false;
+    config.routes.route_mut("/gemini/cc").enabled = false;
     assert!(!route_account_allowed(
         Platform::Gemini,
         &config,
@@ -127,8 +125,7 @@ fn model(id: &str) -> crate::common::contracts::models::CatalogModel {
 
 #[test]
 fn model_directory_filtering_uses_platform_pools_and_exact_gemini_models() {
-    let mut route = crate::config::routes::RouteConfig::new("/cc");
-    route.platform = Platform::Gemini;
+    let mut route = crate::config::routes::RouteConfig::new("/gemini/cc");
     route.model_rule = crate::config::routes::RouteRule {
         mode: RouteRuleMode::AllowList,
         rules: vec!["foo".into()],
@@ -144,7 +141,7 @@ fn model_directory_filtering_uses_platform_pools_and_exact_gemini_models() {
     let filtered = crate::dispatch::filter_models_for_route(
         Platform::Gemini,
         &route,
-        "/cc/v1beta/models",
+        "/gemini/cc/v1beta/models",
         vec![model("foo"), model("foo-thinking"), model("bar")],
         &eligibility,
     );
@@ -159,7 +156,7 @@ fn model_directory_filtering_uses_platform_pools_and_exact_gemini_models() {
         crate::dispatch::filter_models_for_route(
             Platform::Gemini,
             &route,
-            "/cc/v1beta/models",
+            "/gemini/cc/v1beta/models",
             vec![model("foo")],
             &eligibility[..1]
         )
@@ -170,7 +167,7 @@ fn model_directory_filtering_uses_platform_pools_and_exact_gemini_models() {
         crate::dispatch::filter_models_for_route(
             Platform::Claude,
             &route,
-            "/cc/v1/models",
+            "/gemini/cc/v1/models",
             vec![model("foo")],
             &eligibility
         )
@@ -181,7 +178,7 @@ fn model_directory_filtering_uses_platform_pools_and_exact_gemini_models() {
         crate::dispatch::filter_models_for_route(
             Platform::Gemini,
             &route,
-            "/cc/v1beta/models",
+            "/gemini/cc/v1beta/models",
             vec![model("foo")],
             &eligibility
         )

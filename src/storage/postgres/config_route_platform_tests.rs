@@ -1,5 +1,5 @@
-//! 运行配置里的路由平台迁移：库里存的是旧形态时，启动流程读入、转换、回写一次；
-//! 单平台 Claude 时期的配置（没有任何平台字段）读入后不改写。
+//! 运行配置里的路由平台迁移：库里存的是旧形态时，启动流程读入、转换（Gemini 入口进 `/gemini` 命名空间）、
+//! 回写一次；单平台 Claude 时期的配置（没有任何平台字段）读入后不改写。
 use super::*;
 use serde_json::{Value, json};
 
@@ -118,13 +118,18 @@ async fn legacy_platform_entries_are_converted_once_and_persisted_with_stable_id
             .find(|route| route["prefix"] == "/cc")
             .unwrap();
         let cc_id = cc["id"].as_u64().unwrap();
-        // /cc 两个平台都开，Gemini 有自己的模型规则；另有一条只开 Gemini 的自定义路由。
+        // /cc 两个平台都开，Gemini 有自己的模型规则；另有一条只开 Gemini 的自定义路由，
+        // 和一条把 platform 写在 Claude 形态前缀上的路由（命名空间之前的单平台写法）。
         cc["platforms"] = json!({"claude": {"enabled": true},
             "gemini": {"enabled": true, "modelRule": {"mode": "allow_list", "rules": ["gemini-x"]}}});
         routes.push(json!({
             "id": 40, "prefix": "/dfcache/gonly", "name": "gonly",
             "cachePolicy": {"cacheType": "no_cache"},
             "platforms": {"claude": {"enabled": false}, "gemini": {"enabled": true}}
+        }));
+        routes.push(json!({
+            "id": 41, "prefix": "/dfcache/mid", "name": "mid", "platform": "gemini",
+            "cachePolicy": {"cacheType": "no_cache"}
         }));
         write_raw(&store, &value).await;
         let (_, version) = read_raw(&store).await;
@@ -146,11 +151,20 @@ async fn legacy_platform_entries_are_converted_once_and_persisted_with_stable_id
         };
         assert_eq!(find(&loaded, "/cc").platform, Platform::Claude);
         assert_eq!(find(&loaded, "/cc").id, cc_id);
-        let split = find(&loaded, "/dfcache/cc-gemini");
+        let split = find(&loaded, "/gemini/cc");
         assert_eq!(split.platform, Platform::Gemini);
         assert_eq!(split.model_rule.rules, vec!["gemini-x"]);
-        assert_eq!(find(&loaded, "/dfcache/gonly").platform, Platform::Gemini);
-        assert_eq!(find(&loaded, "/dfcache/gonly").id, 40);
+        // 自定义的 Gemini 路由整条挪进命名空间，id 不变。
+        for (prefix, id) in [("/gemini/gonly", 40), ("/gemini/mid", 41)] {
+            assert_eq!(find(&loaded, prefix).platform, Platform::Gemini);
+            assert_eq!(find(&loaded, prefix).id, id);
+        }
+        for moved in ["/dfcache/gonly", "/dfcache/mid"] {
+            assert!(
+                loaded.routes.routes.iter().all(|route| route.prefix != moved),
+                "{moved}"
+            );
+        }
 
         store
             .bootstrap_runtime_config_from_file(&Config::default())
@@ -166,11 +180,14 @@ async fn legacy_platform_entries_are_converted_once_and_persisted_with_stable_id
         }
         assert!(raw_route(&raw, "/cc").get("platform").is_none());
         assert_eq!(raw_route(&raw, "/cc")["id"], cc_id);
-        assert_eq!(raw_route(&raw, "/dfcache/gonly")["platform"], "gemini");
-        assert_eq!(raw_route(&raw, "/dfcache/gonly")["id"], 40);
-        let split = raw_route(&raw, "/dfcache/cc-gemini");
+        for (prefix, id) in [("/gemini/gonly", 40), ("/gemini/mid", 41)] {
+            assert_eq!(raw_route(&raw, prefix)["platform"], "gemini");
+            assert_eq!(raw_route(&raw, prefix)["id"], id);
+        }
+        let split = raw_route(&raw, "/gemini/cc");
         assert_eq!(split["platform"], "gemini");
-        assert_eq!(split["name"], "/cc (Gemini)");
+        // /cc 的名称只是照抄了前缀，拆出的路由就用新前缀做名称。
+        assert_eq!(split["name"], "/gemini/cc");
         assert_eq!(split["modelRule"]["rules"], json!(["gemini-x"]));
         let split_id = split["id"].as_u64().unwrap();
         let mut ids = raw["routes"]
@@ -196,7 +213,7 @@ async fn legacy_platform_entries_are_converted_once_and_persisted_with_stable_id
             reloaded.runtime_config_migration_version,
             crate::config::CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION
         );
-        assert_eq!(find(&reloaded, "/dfcache/cc-gemini").id, split_id);
+        assert_eq!(find(&reloaded, "/gemini/cc").id, split_id);
         Ok(())
     }
     .await;

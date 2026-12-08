@@ -171,10 +171,9 @@ fn router(
     config.accounts.stream_first_output_timeout_secs = 2;
     config.accounts.stream_idle_timeout_secs = 2;
     config.route_features.defaults.return_request_model = true;
-    for route in &mut config.routes.routes {
-        route.platform = Platform::Gemini;
-        route.reported_usage = Some(ReportedUsagePathPolicy::disabled());
-    }
+    // Gemini 路由在 /gemini 命名空间下，这里的请求都走 /gemini/cc。
+    config.routes.route_mut("/gemini/cc").reported_usage =
+        Some(ReportedUsagePathPolicy::disabled());
     crate::gateway::router::create_router(crate::gateway::router::AnthropicRouterDependencies {
         runtime: crate::config::runtime::RuntimeConfigStore::new(config, None),
         request_api_keys: Arc::new(crate::common::auth::RequestApiKeyStore::new([
@@ -266,7 +265,7 @@ async fn gemini_router_three_account_auth_modes_keep_body_bytes_url_version_and_
         );
         let version = if index == 1 { "v1" } else { "v1beta" };
         let path = format!(
-            "/cc/{version}/models/Gemini-Test:generateContent?key={DOWNSTREAM_KEY}&trace=kept"
+            "/gemini/cc/{version}/models/Gemini-Test:generateContent?key={DOWNSTREAM_KEY}&trace=kept"
         );
         let (status, headers, body) = send(app, &path, "application/json", REQUEST_BODY).await;
         assert_eq!(status, StatusCode::OK);
@@ -312,7 +311,7 @@ async fn gemini_router_three_account_auth_modes_keep_body_bytes_url_version_and_
         assert_eq!(usage.model, "gemini-test");
         assert_eq!(
             usage.endpoint,
-            format!("/cc/{version}/models/{{model}}:generateContent")
+            format!("/gemini/cc/{version}/models/{{model}}:generateContent")
         );
         assert_eq!(usage.cache_creation_input_tokens, 0);
         postgres.soft_delete_account(pool.id).await.unwrap();
@@ -366,7 +365,7 @@ async fn gemini_router_nonstream_uses_platform_price_and_never_selects_claude_sa
     let recorder = Arc::new(UsageRecorder::new(16));
     let (status, headers, body) = send(
         router(manager, recorder.clone(), pricing),
-        &format!("/cc/v1beta/models/gemini-test:generateContent?key={DOWNSTREAM_KEY}"),
+        &format!("/gemini/cc/v1beta/models/gemini-test:generateContent?key={DOWNSTREAM_KEY}"),
         "application/json",
         REQUEST_BODY,
     )
@@ -422,7 +421,7 @@ async fn gemini_router_stream_sse_and_array_use_real_encoder_with_terminal_usage
         manager.invalidate_static_pool_snapshot();
         let recorder = Arc::new(UsageRecorder::new(16));
         let path = format!(
-            "/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
+            "/gemini/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
         );
         let (status, headers, body) = send(
             router(
@@ -524,7 +523,7 @@ async fn gemini_router_suppresses_upstream_comments_without_changing_text_usage_
             manager.invalidate_static_pool_snapshot();
             let recorder = Arc::new(UsageRecorder::new(16));
             let path = format!(
-                "/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
+                "/gemini/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
             );
             let (status, headers, body) = send_stream_with_body_deadline(
                 router(
@@ -604,7 +603,7 @@ async fn gemini_router_incomplete_eof_fragments_cannot_swallow_the_fixed_public_
             manager.invalidate_static_pool_snapshot();
             let recorder = Arc::new(UsageRecorder::new(16));
             let path = format!(
-                "/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
+                "/gemini/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
             );
             let (status, headers, body) = send_stream_with_body_deadline(
                 router(
@@ -688,7 +687,9 @@ async fn gemini_router_preoutput_error_or_eof_fails_over_without_leaking_prefix(
                 recorder,
                 Arc::new(crate::billing::catalog::PricingCatalog::new()),
             ),
-            &format!("/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}"),
+            &format!(
+                "/gemini/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}"
+            ),
             "application/json",
             REQUEST_BODY,
         )
@@ -741,7 +742,7 @@ async fn gemini_router_postoutput_error_is_fixed_google_and_closes_array_once() 
             recorder.clone(),
             Arc::new(crate::billing::catalog::PricingCatalog::new()),
         ),
-        &format!("/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}"),
+        &format!("/gemini/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}"),
         "application/json",
         REQUEST_BODY,
     )
@@ -769,9 +770,7 @@ async fn gemini_router_postoutput_error_is_fixed_google_and_closes_array_once() 
 async fn gemini_router_invalid_json_is400_without_dispatching_or_requiring_accounts() {
     let recorder = Arc::new(UsageRecorder::new(16));
     let mut config = Config::default();
-    for route in &mut config.routes.routes {
-        route.platform = Platform::Gemini;
-    }
+    config.routes.route_mut("/gemini/cc");
     let app = crate::gateway::router::create_router(
         crate::gateway::router::AnthropicRouterDependencies {
             runtime: crate::config::runtime::RuntimeConfigStore::new(config, None),
@@ -796,7 +795,7 @@ async fn gemini_router_invalid_json_is400_without_dispatching_or_requiring_accou
     for body in [b"{invalid".as_slice(), b"[]".as_slice()] {
         let (status, headers, body) = send(
             app.clone(),
-            &format!("/cc/v1beta/models/gemini-test:generateContent?key={DOWNSTREAM_KEY}"),
+            &format!("/gemini/cc/v1beta/models/gemini-test:generateContent?key={DOWNSTREAM_KEY}"),
             "application/json",
             body,
         )
@@ -848,7 +847,7 @@ async fn gemini_router_account_model_mapping_rewrites_only_top_model_span_and_up
             recorder.clone(),
             Arc::new(crate::billing::catalog::PricingCatalog::new()),
         ),
-        &format!("/cc/v1beta/models/gemini-test:generateContent?key={DOWNSTREAM_KEY}"),
+        &format!("/gemini/cc/v1beta/models/gemini-test:generateContent?key={DOWNSTREAM_KEY}"),
         "application/json",
         raw,
     )
@@ -881,9 +880,7 @@ async fn gemini_router_account_model_mapping_rewrites_only_top_model_span_and_up
 async fn gemini_router_non_json_content_type_rejects415_before_any_account_lookup() {
     let recorder = Arc::new(UsageRecorder::new(8));
     let mut config = Config::default();
-    for route in &mut config.routes.routes {
-        route.platform = Platform::Gemini;
-    }
+    config.routes.route_mut("/gemini/cc");
     let app = crate::gateway::router::create_router(
         crate::gateway::router::AnthropicRouterDependencies {
             runtime: crate::config::runtime::RuntimeConfigStore::new(config, None),
@@ -907,7 +904,7 @@ async fn gemini_router_non_json_content_type_rejects415_before_any_account_looku
     );
     let (status, headers, body) = send(
         app,
-        &format!("/cc/v1beta/models/gemini-test:generateContent?key={DOWNSTREAM_KEY}"),
+        &format!("/gemini/cc/v1beta/models/gemini-test:generateContent?key={DOWNSTREAM_KEY}"),
         "text/plain",
         REQUEST_BODY,
     )
@@ -1035,7 +1032,7 @@ async fn gemini_router_error_ends_sse_and_array_before_same_chunk_later_chunk_or
             manager.invalidate_static_pool_snapshot();
             let recorder = Arc::new(UsageRecorder::new(16));
             let path = format!(
-                "/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
+                "/gemini/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
             );
             let (status, headers, body) = send_stream_with_body_deadline(
                 router(
@@ -1108,7 +1105,7 @@ async fn gemini_router_eof_without_terminal_is_stream_error_for_both_framings_ev
             manager.invalidate_static_pool_snapshot();
             let recorder = Arc::new(UsageRecorder::new(16));
             let path = format!(
-                "/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
+                "/gemini/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
             );
             let (status, headers, body) = send_stream_with_body_deadline(
                 router(
@@ -1167,7 +1164,7 @@ async fn gemini_router_terminal_without_usage_is_success_and_later_usage_still_c
             manager.invalidate_static_pool_snapshot();
             let recorder = Arc::new(UsageRecorder::new(16));
             let path = format!(
-                "/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
+                "/gemini/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
             );
             let (status, headers, body) = send_stream_with_body_deadline(
                 router(

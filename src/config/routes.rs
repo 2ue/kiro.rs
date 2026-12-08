@@ -120,46 +120,178 @@ fn display_route_prefix(prefix: &str) -> &str {
     if prefix.is_empty() { "/" } else { prefix }
 }
 
-/// 旧的双平台路由拆出的 Gemini 路由前缀：`/dfcache/{原名}-gemini`，根路由是 `/dfcache/gemini`；
-/// 与已有前缀重名时加序号。
-fn gemini_sibling_prefix(prefix: &str, taken: &BTreeSet<String>) -> String {
+/// 平台的路由命名空间：路由的平台由前缀决定。Gemini 路由的前缀固定是 `/gemini` 或 `/gemini/{name}`。
+/// Claude 没有内部命名空间，沿用 `""`、`/cc`、`/ha`、`/na`、`/dfcache/{name}`；对外地址里的
+/// `/claude` 前缀由网关入口统一换算（`gateway::public_paths`）。
+pub fn platform_route_namespace(platform: Platform) -> Option<String> {
+    (platform != Platform::default()).then(|| format!("/{}", platform.as_str()))
+}
+
+/// 路由前缀（或请求路径）所属的平台：落在某个平台命名空间里的归那个平台，其余都是 Claude。
+pub fn platform_for_route_prefix(prefix: &str) -> Platform {
+    let prefix = normalize_route_prefix(prefix);
+    Platform::ALL
+        .into_iter()
+        .find(|platform| {
+            platform_route_namespace(*platform).is_some_and(|namespace| {
+                prefix == namespace
+                    || prefix
+                        .strip_prefix(namespace.as_str())
+                        .is_some_and(|rest| rest.starts_with('/'))
+            })
+        })
+        .unwrap_or_default()
+}
+
+/// 平台命名空间下不能用作路由名的段：它们是接口路径的第一段（`/gemini/v1beta/...` 是默认路由的接口）。
+pub const RESERVED_ROUTE_NAMES: [&str; 2] = ["v1", "v1beta"];
+
+/// Claude 默认路由下接口路径的第一段：对外地址 `/claude/v1/…`、`/claude/api/…` 是默认路由的接口，不是名为
+/// `v1`、`api` 的路由。`v1beta` 也算在内，这样发到 Claude 默认路由的 Gemini 协议请求能按 Gemini 的格式得到 404。
+pub const CLAUDE_ROOT_PATH_SEGMENTS: [&str; 3] = ["v1", "v1beta", "api"];
+
+fn default_platform_namespace() -> String {
+    format!("/{}", Platform::default().as_str())
+}
+
+/// 路由的对外前缀：对外地址一律以平台开头，`/{平台}[/{路由名}]`。
+///
+/// 路由键（配置里的 `prefix`）与对外前缀一一对应：`""` ↔ `/claude`，`/cc` ↔ `/claude/cc`，
+/// `/dfcache/{name}` ↔ `/claude/{name}`；Gemini 路由的键本来就在 `/gemini` 下，内外一致。
+pub fn public_route_prefix(prefix: &str) -> String {
+    let prefix = normalize_route_prefix(prefix);
+    if platform_for_route_prefix(&prefix) != Platform::default() {
+        return prefix;
+    }
+    let namespace = default_platform_namespace();
+    match prefix.strip_prefix(CUSTOM_ROUTE_PREFIX) {
+        Some(name) => format!("{namespace}/{name}"),
+        None => format!("{namespace}{prefix}"),
+    }
+}
+
+/// 对外路径 → 内部路径（路由键 + 接口路径）；没有平台前缀时返回 `None`。
+///
+/// - `/claude/v1/…`、`/claude/api/…` → `/v1/…`、`/api/…`（默认路由）
+/// - `/claude/cc/…`、`/claude/ha/…`、`/claude/na/…` → `/cc/…`、`/ha/…`、`/na/…`
+/// - `/claude/{name}/…` → `/dfcache/{name}/…`
+/// - `/gemini/…` → 不变
+pub fn internal_route_path(path: &str) -> Option<String> {
+    if platform_for_route_prefix(path) != Platform::default() {
+        return Some(path.to_string());
+    }
+    let namespace = default_platform_namespace();
+    let rest = path.strip_prefix(namespace.as_str())?;
+    if !rest.is_empty() && !rest.starts_with('/') {
+        return None;
+    }
+    let segment = rest.trim_start_matches('/').split('/').next().unwrap_or("");
+    if segment.is_empty()
+        || CLAUDE_ROOT_PATH_SEGMENTS.contains(&segment)
+        || builtin_route_name(segment)
+    {
+        return Some(if rest.is_empty() {
+            "/".to_string()
+        } else {
+            rest.to_string()
+        });
+    }
+    Some(format!(
+        "{}{rest}",
+        CUSTOM_ROUTE_PREFIX.trim_end_matches('/')
+    ))
+}
+
+fn builtin_route_name(name: &str) -> bool {
+    BUILTIN_ROUTE_PREFIXES
+        .iter()
+        .any(|prefix| !prefix.is_empty() && prefix.trim_start_matches('/') == name)
+}
+
+/// Claude 自定义路由的名字是否被对外地址占用：`/claude/cc/…` 指内置路由 `/cc`，`/claude/v1/…` 是默认路由的接口，
+/// 所以名为 `cc`、`v1` 等的自定义路由（`/dfcache/cc`）没有对外地址。
+pub fn route_name_shadowed_in_public_address(prefix: &str) -> bool {
+    normalize_route_prefix(prefix)
+        .strip_prefix(CUSTOM_ROUTE_PREFIX)
+        .is_some_and(|name| CLAUDE_ROOT_PATH_SEGMENTS.contains(&name) || builtin_route_name(name))
+}
+
+/// 命名空间下的路由名：1–64 个小写字母、数字、`.`、`_`、`-`。
+fn valid_route_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && !matches!(name, "." | "..")
+        && name.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-')
+        })
+}
+
+/// 旧形态里的路由挪进平台命名空间后的前缀：根路由 → `/gemini`，`/cc` → `/gemini/cc`，
+/// `/dfcache/team` → `/gemini/team`；与已有前缀重名、或者名字是保留名时加序号。
+fn namespaced_route_prefix(platform: Platform, prefix: &str, taken: &BTreeSet<String>) -> String {
+    let namespace = platform_route_namespace(platform).unwrap_or_default();
     let name = prefix
         .strip_prefix(CUSTOM_ROUTE_PREFIX)
         .unwrap_or(prefix)
         .trim_matches('/');
-    let base = if name.is_empty() {
-        "gemini".to_string()
+    let candidate = if name.is_empty() {
+        namespace.clone()
     } else {
-        // 自定义路由名最长 64 个字符，给 `-gemini` 与序号留出位置。
-        format!("{}-gemini", name.chars().take(52).collect::<String>())
+        format!("{namespace}/{name}")
     };
-    let mut candidate = format!("{CUSTOM_ROUTE_PREFIX}{base}");
+    if !RESERVED_ROUTE_NAMES.contains(&name) && !taken.contains(&candidate) {
+        return candidate;
+    }
+    // 路由名最长 64 个字符，给序号留出位置。
+    let base = if name.is_empty() {
+        "default".to_string()
+    } else {
+        name.chars().take(56).collect()
+    };
     let mut index = 2;
-    while taken.contains(&candidate) {
-        candidate = format!("{CUSTOM_ROUTE_PREFIX}{base}-{index}");
+    loop {
+        let candidate = format!("{namespace}/{base}-{index}");
+        if !taken.contains(&candidate) {
+            return candidate;
+        }
         index += 1;
     }
-    candidate
 }
 
-/// 配置 JSON 的 `routes` 里是否还有旧形态的 `platforms`（读入时会被转换，需要回写一次）。
+/// 配置 JSON 的 `routes` 里是否还有旧形态（读入时会被转换，需要回写一次）：按平台的入口开关
+/// `platforms`，或者 `platform` 与前缀所属的平台不一致。
 pub fn has_legacy_route_platforms(config: &Value) -> bool {
     config
         .get("routes")
         .and_then(Value::as_array)
-        .is_some_and(|routes| routes.iter().any(|route| route.get("platforms").is_some()))
+        .is_some_and(|routes| {
+            routes.iter().any(|route| {
+                route.get("platforms").is_some()
+                    || route
+                        .get("platform")
+                        .and_then(Value::as_str)
+                        .is_some_and(|platform| {
+                            let prefix = route.get("prefix").and_then(Value::as_str).unwrap_or("");
+                            platform != platform_for_route_prefix(prefix).as_str()
+                        })
+            })
+        })
 }
 
-/// 旧形态迁移：路由上的 `platforms.{claude,gemini}.{enabled,modelRule}` 改成单平台路由。
+/// 旧形态迁移：平台由路由前缀决定（Gemini 路由在 `/gemini` 命名空间下），读入时把旧写法转成这个形态。
 ///
-/// - 没有 `platforms`：不动。引入 Gemini 之前的配置都是这样，读入后就是 Claude 路由。
-/// - 只开 Claude（旧缺省）：Claude 路由；平台模型规则非空时替换路由的模型规则。
-/// - 只开 Gemini：`platform = gemini`，模型规则同上。
-/// - 两个都开：原前缀留给 Claude，Gemini 入口拆成一条新路由（`gemini_sibling_prefix`），
-///   缓存策略、usage 整形、账号规则等照抄。
-/// - 两个都没开：按 Claude 路由保留并停用（原来所有入口都是 404）。
+/// - 没有 `platforms` 也没有 `platform`：不动。引入 Gemini 之前的配置都是这样，读入后就是 Claude 路由。
+/// - `platform`（单平台字段）：与前缀所属的平台一致就不动；写着 Gemini、前缀却是 Claude 形态的，
+///   按“只开 Gemini”处理。同时带着 `platforms` 时以 `platform` 为准。
+/// - `platforms`（按平台的入口开关）：
+///   - 只开 Claude（旧缺省）：Claude 路由；平台模型规则非空时替换路由的模型规则。
+///   - 只开 Gemini：自定义路由整条挪进 Gemini 命名空间（`namespaced_route_prefix`，id 不变）；
+///     内置路由不能删，原前缀留为停用的 Claude 路由，另在命名空间下建一条 Gemini 路由。
+///   - 两个都开：原前缀留给 Claude，Gemini 入口拆成命名空间下的一条新路由，缓存策略、usage 整形、
+///     账号规则等照抄。
+///   - 两个都没开：按 Claude 路由保留并停用（原来所有入口都是 404）。
 ///
-/// 已经带 `platform` 的路由以 `platform` 为准。转换是幂等的；返回是否有改动。
+/// 转换是幂等的；返回是否有改动。
 pub fn migrate_legacy_route_platforms(routes: &mut Vec<Value>) -> Result<bool, String> {
     let mut taken = routes
         .iter()
@@ -172,15 +304,41 @@ pub fn migrate_legacy_route_platforms(routes: &mut Vec<Value>) -> Result<bool, S
         let Some(fields) = route.as_object_mut() else {
             continue;
         };
-        let Some(legacy) = fields.remove("platforms") else {
-            continue;
-        };
-        changed = true;
-        if fields.get("platform").is_some_and(|value| !value.is_null()) {
-            continue;
-        }
         let prefix =
             normalize_route_prefix(fields.get("prefix").and_then(Value::as_str).unwrap_or(""));
+        let legacy = fields.remove("platforms");
+        changed |= legacy.is_some();
+        let declared = match fields.get("platform") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(serde_json::from_value::<Platform>(value.clone()).map_err(
+                |error| {
+                    format!(
+                        "路由 {} 的 platform 无效: {error}",
+                        display_route_prefix(&prefix)
+                    )
+                },
+            )?),
+        };
+        let by_prefix = platform_for_route_prefix(&prefix);
+        let legacy = match declared {
+            Some(platform) if platform == by_prefix => continue,
+            Some(platform) if platform_route_namespace(platform).is_none() => {
+                return Err(format!(
+                    "路由 {} 的前缀属于平台 {}，platform 不能是 {}",
+                    display_route_prefix(&prefix),
+                    by_prefix.as_str(),
+                    platform.as_str()
+                ));
+            }
+            // 写着另一个平台、前缀却是 Claude 形态：等同于只开了那个平台的入口。
+            Some(_) => json!({"claude": {"enabled": false}, "gemini": {"enabled": true}}),
+            None => match legacy {
+                // 命名空间下的路由平台已经确定，不看旧开关。
+                Some(legacy) if by_prefix == Platform::default() => legacy,
+                _ => continue,
+            },
+        };
+        changed = true;
         let legacy: LegacyRoutePlatforms = serde_json::from_value(legacy).map_err(|error| {
             format!(
                 "路由 {} 的 platforms 无效: {error}",
@@ -195,29 +353,42 @@ pub fn migrate_legacy_route_platforms(routes: &mut Vec<Value>) -> Result<bool, S
                     fields.insert("modelRule".into(), rule);
                 }
             }
-            (false, true) => {
+            (false, true) if !is_builtin_route_prefix(&prefix) => {
+                let moved = namespaced_route_prefix(Platform::Gemini, &prefix, &taken);
+                taken.insert(moved.clone());
+                fields.insert("prefix".into(), json!(moved));
                 fields.insert("platform".into(), json!(Platform::Gemini));
                 if let Some(rule) = gemini_rule {
                     fields.insert("modelRule".into(), rule);
                 }
             }
             (false, false) => {
+                fields.remove("platform");
                 fields.insert("enabled".into(), json!(false));
             }
-            (true, true) => {
+            (claude_enabled, _) => {
                 let mut gemini = fields.clone();
-                let sibling = gemini_sibling_prefix(&prefix, &taken);
+                let sibling = namespaced_route_prefix(Platform::Gemini, &prefix, &taken);
                 taken.insert(sibling.clone());
+                fields.remove("platform");
+                if !claude_enabled {
+                    // 内置路由只开了 Gemini：原前缀不能删，留为停用的 Claude 路由。
+                    fields.insert("enabled".into(), json!(false));
+                }
+                // 原路由有自己的名称就带上平台标记；没有名称、或者名称只是照抄了原前缀，就用新前缀。
                 let name = gemini
                     .get("name")
                     .and_then(Value::as_str)
                     .map(str::trim)
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or(display_route_prefix(&prefix))
-                    .to_string();
+                    .filter(|name| {
+                        !name.is_empty()
+                            && *name != prefix
+                            && *name != display_route_prefix(&prefix)
+                    })
+                    .map_or_else(|| sibling.clone(), |name| format!("{name} (Gemini)"));
                 gemini.insert("id".into(), json!(0));
                 gemini.insert("prefix".into(), json!(sibling));
-                gemini.insert("name".into(), json!(format!("{name} (Gemini)")));
+                gemini.insert("name".into(), json!(name));
                 gemini.insert("platform".into(), json!(Platform::Gemini));
                 if let Some(rule) = gemini_rule {
                     gemini.insert("modelRule".into(), rule);
@@ -245,8 +416,10 @@ pub struct RouteConfig {
     pub name: String,
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// 路由绑定的平台：一条路由只服务一个平台，入口协议、模型列表与模型规则、可选的缓存策略、
-    /// 调度的账号都由它决定。缺省 Claude：引入 Gemini 之前的配置没有这个字段，Claude 路由也不写出它。
+    /// 路由的平台：一条路由只服务一个平台，入口协议、模型列表与模型规则、可选的缓存策略、调度的账号
+    /// 都由它决定。平台由前缀决定（`platform_for_route_prefix`），读入配置时按前缀设置，校验时要求两者
+    /// 一致；这个字段只是把结果带在路由上。Claude 路由不写出它，没有 Gemini 路由的配置与引入 Gemini
+    /// 之前逐字段相同。
     #[serde(default, skip_serializing_if = "is_default_platform")]
     pub platform: Platform,
     #[serde(default)]
@@ -278,9 +451,9 @@ impl RouteConfig {
         Self {
             id: 0,
             name: prefix.clone(),
+            platform: platform_for_route_prefix(&prefix),
             prefix,
             enabled: true,
-            platform: Platform::default(),
             cache_policy: Default::default(),
             reported_usage: None,
             features: Default::default(),
@@ -297,8 +470,9 @@ impl RouteConfig {
 pub struct RoutesConfig {
     pub routes: Vec<RouteConfig>,
 }
-/// 读入时先把旧形态的 `platforms` 转成单平台路由。已存的运行配置、配置文件、配置包、路由场景、
-/// 管理端保存都经过这里，所以旧形态在任何入口都会被转换，不会被静默忽略。
+/// 读入时先把旧形态（`platforms` 入口开关、与前缀不一致的 `platform`）转成“平台由前缀决定”的路由，
+/// 再按前缀设置每条路由的平台。已存的运行配置、配置文件、配置包、路由场景、管理端保存都经过这里，
+/// 所以旧形态在任何入口都会被转换，不会被静默忽略。
 impl<'de> Deserialize<'de> for RoutesConfig {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -306,11 +480,14 @@ impl<'de> Deserialize<'de> for RoutesConfig {
     {
         let mut routes = Vec::<Value>::deserialize(deserializer)?;
         migrate_legacy_route_platforms(&mut routes).map_err(serde::de::Error::custom)?;
-        let routes = routes
+        let mut routes = routes
             .into_iter()
             .map(serde_json::from_value::<RouteConfig>)
             .collect::<Result<Vec<_>, _>>()
             .map_err(serde::de::Error::custom)?;
+        for route in &mut routes {
+            route.platform = platform_for_route_prefix(&route.prefix);
+        }
         Ok(Self { routes })
     }
 }
@@ -345,12 +522,33 @@ pub fn is_builtin_route_prefix(prefix: &str) -> bool {
     BUILTIN_ROUTE_PREFIXES.contains(&prefix)
 }
 
-/// 自定义路由前缀合法性：`/dfcache/{name}`，name 为 1–64 个小写字母、数字、`.`、`_`、`-`。
-/// 返回归一化后的前缀；内置前缀原样返回。
+/// 路由前缀合法性。返回归一化后的前缀；内置前缀原样返回。
+/// - Claude 自定义路由：`/dfcache/{name}`，name 为 1–64 个小写字母、数字、`.`、`_`、`-`。
+/// - 平台命名空间（Gemini）：`/gemini`（默认路由）或 `/gemini/{name}`，name 规则同上，且不能是接口路径的
+///   第一段（`RESERVED_ROUTE_NAMES`）。
 pub fn validate_route_prefix(prefix: &str) -> Result<String, String> {
     let normalized = normalize_route_prefix(prefix);
     if is_builtin_route_prefix(&normalized) {
         return Ok(normalized);
+    }
+    let platform = platform_for_route_prefix(&normalized);
+    if let Some(namespace) = platform_route_namespace(platform) {
+        // 与自定义路由一样，名字统一成小写。
+        let name = normalized[namespace.len()..]
+            .trim_start_matches('/')
+            .to_ascii_lowercase();
+        let name = name.as_str();
+        if name.is_empty() {
+            return Ok(namespace);
+        }
+        if valid_route_name(name) && !RESERVED_ROUTE_NAMES.contains(&name) {
+            return Ok(format!("{namespace}/{name}"));
+        }
+        return Err(format!(
+            "{} 路由的前缀必须是 {namespace} 或 {namespace}/{{name}}，name 只允许小写字母、数字、点、下划线或短横线（1–64 个字符），且不能是 {}：{prefix}",
+            platform.as_str(),
+            RESERVED_ROUTE_NAMES.join("、")
+        ));
     }
     super::normalize_defined_cache_route(&normalized).ok_or_else(|| {
         format!(
@@ -421,6 +619,23 @@ impl RoutesConfig {
             }
             if route.id != 0 && !seen_ids.insert(route.id) {
                 return Err(format!("重复路由 id: {}", route.id));
+            }
+            // 平台由前缀决定：Gemini 路由只能在 /gemini 下，其余前缀都是 Claude 路由。
+            let expected = platform_for_route_prefix(&prefix);
+            if route.platform != expected {
+                return Err(match platform_route_namespace(route.platform) {
+                    Some(namespace) => format!(
+                        "路由 {} 的平台是 {}，前缀必须是 {namespace} 或 {namespace}/{{name}}",
+                        display_route_prefix(&prefix),
+                        route.platform.as_str()
+                    ),
+                    None => format!(
+                        "路由 {} 的前缀属于平台 {}，平台不能是 {}",
+                        display_route_prefix(&prefix),
+                        expected.as_str(),
+                        route.platform.as_str()
+                    ),
+                });
             }
             if route
                 .account_rule

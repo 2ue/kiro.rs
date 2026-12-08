@@ -36,17 +36,17 @@ const RECORDED_STREAM_EVENTS: [&str; 3] = [
 const RECORDED_STREAM_LOCAL_INPUT: i32 = 4;
 
 fn gemini_prefix(strategy: PromptCacheStrategyType) -> String {
-    format!("/dfcache/gem-{}", strategy.as_str().replace('_', "-"))
+    format!("/gemini/gem-{}", strategy.as_str().replace('_', "-"))
 }
 
 fn claude_prefix(strategy: PromptCacheStrategyType) -> String {
     format!("/dfcache/cla-{}", strategy.as_str().replace('_', "-"))
 }
 
-/// 一条路由只绑一个平台、一个策略。
+/// 一条路由只属于一个平台（由前缀决定）、挂一个策略。
 fn bound_route(prefix: &str, platform: Platform, strategy: PromptCacheStrategyType) -> RouteConfig {
     let mut route = RouteConfig::new(prefix);
-    route.platform = platform;
+    assert_eq!(route.platform, platform, "{prefix}");
     route.cache_policy.cache_type = Some(strategy);
     route
 }
@@ -88,20 +88,49 @@ pub(super) fn gateway_test_config() -> Config {
     config
 }
 
-/// 用给定配置起真实 Router；路由先补 id 并过一遍保存时的校验。
+/// 用给定配置起真实 Router（内部路径）；路由先补 id 并过一遍保存时的校验。
 pub(super) fn router_with_config(
+    manager: DispatchManager,
+    recorder: Arc<UsageRecorder>,
+    config: Config,
+    model_capabilities: Arc<crate::models::catalog::ModelCapabilitiesCatalog>,
+) -> Router {
+    crate::gateway::router::create_router(router_dependencies(
+        manager,
+        recorder,
+        config,
+        model_capabilities,
+    ))
+}
+
+/// 与线上相同的入口：对外地址（平台前缀必填）先换算成内部路径再进 Router。
+/// `legacy_unprefixed` 是升级过渡开关。
+pub(super) fn public_router_with_config(
+    manager: DispatchManager,
+    recorder: Arc<UsageRecorder>,
+    config: Config,
+    model_capabilities: Arc<crate::models::catalog::ModelCapabilitiesCatalog>,
+    legacy_unprefixed: bool,
+) -> Router {
+    crate::gateway::router::create_public_router(
+        router_dependencies(manager, recorder, config, model_capabilities),
+        legacy_unprefixed,
+    )
+}
+
+fn router_dependencies(
     manager: DispatchManager,
     recorder: Arc<UsageRecorder>,
     mut config: Config,
     model_capabilities: Arc<crate::models::catalog::ModelCapabilitiesCatalog>,
-) -> Router {
+) -> crate::gateway::router::AnthropicRouterDependencies {
     config.routes = config.routes.clone().assign_route_ids();
     // 与管理端保存、启动加载同一条校验：路由 → 平台 → 策略的绑定必须合法。
     config
         .routes
         .validate_with_config(&config)
         .expect("platform bound routes must validate");
-    crate::gateway::router::create_router(crate::gateway::router::AnthropicRouterDependencies {
+    crate::gateway::router::AnthropicRouterDependencies {
         runtime: crate::config::runtime::RuntimeConfigStore::new(config, None),
         request_api_keys: Arc::new(crate::common::auth::RequestApiKeyStore::new([
             DOWNSTREAM_KEY,
@@ -117,7 +146,7 @@ pub(super) fn router_with_config(
         pricing_catalog: Arc::new(crate::billing::catalog::PricingCatalog::new()),
         model_capabilities,
         account_manager: Some(Arc::new(manager)),
-    })
+    }
 }
 
 async fn create_bound_pool(

@@ -170,6 +170,31 @@ pub(super) fn reject_removing_routes_referenced_by_keys(
     )))
 }
 
+/// 对外地址 `/claude/{名字}` 里，内置路由名与接口路径的第一段（`cc`、`v1`、`api` 等）指的不是自定义路由，
+/// 所以新建或改名的 Claude 自定义路由不能叫这些名字。保存前就有的同名路由不拦（否则旧配置没法再保存），
+/// 它们没有对外地址，只能在过渡开关下用旧地址访问。
+pub(super) fn reject_new_route_names_shadowed_in_public_addresses(
+    before: &RoutesConfig,
+    after: &RoutesConfig,
+) -> Result<(), AdminServiceError> {
+    use crate::config::routes::{public_route_prefix, route_name_shadowed_in_public_address};
+    let existing: BTreeSet<String> = before
+        .routes
+        .iter()
+        .map(|route| normalize_route_prefix(&route.prefix))
+        .collect();
+    for route in &after.routes {
+        let prefix = normalize_route_prefix(&route.prefix);
+        if route_name_shadowed_in_public_address(&prefix) && !existing.contains(&prefix) {
+            return Err(AdminServiceError::InvalidRequest(format!(
+                "路由名与已有地址 {} 冲突，请换一个名字",
+                public_route_prefix(&prefix)
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn cache_value(resolved: &crate::config::ResolvedCacheRoutePolicy) -> Value {
     let p = &resolved.policy;
     json!({"namespace": resolved.namespace, "policy": {
@@ -429,7 +454,9 @@ fn effective_route(config: &Config, prefix: &str) -> Result<Value, AdminServiceE
         }
     }
     Ok(
-        json!({"prefix": prefix, "cachePolicy": cache, "features": features,
+        // publicPrefix：对外地址的前缀（平台开头），客户端的 base URL 用它；prefix 是内部的路由键。
+        json!({"prefix": prefix, "publicPrefix": crate::config::routes::public_route_prefix(&prefix),
+        "cachePolicy": cache, "features": features,
         "injections": {"items":injection_items,"texts":injection_texts}, "accountRule": route.config.account_rule,
         "modelRule": route.config.model_rule,
         // 路由 → 平台 → 策略：路由绑定的平台、该平台入口实际挂的策略（路由停用时为 null）、
@@ -489,6 +516,7 @@ impl AdminService {
     fn update_routes_inner(&self, routes: RoutesConfig) -> Result<RoutesConfig, AdminServiceError> {
         let config = self.runtime.config();
         let routes = normalize_routes(routes, &config)?;
+        reject_new_route_names_shadowed_in_public_addresses(&config.routes, &routes)?;
         reject_removing_routes_referenced_by_keys(
             &config.routes,
             &routes,
@@ -918,8 +946,7 @@ mod tests {
         let mut routes = config.routes.clone();
         // Claude 路由保持原写法，只去空白；Gemini 路由归一成 Gemini 的模型名并去重。
         routes.route_mut("/cc").model_rule.rules = vec![" Shared ".into()];
-        let gemini = routes.route_mut("/dfcache/gem");
-        gemini.platform = crate::platform::Platform::Gemini;
+        let gemini = routes.route_mut("/gemini/gem");
         gemini.model_rule = crate::config::routes::RouteRule {
             mode: crate::config::RouteRuleMode::AllowList,
             rules: vec![" models/Foo* ".into(), "foo*".into()],
@@ -928,7 +955,7 @@ mod tests {
         let claude = routes.match_endpoint("/cc/v1/models").unwrap();
         assert_eq!(claude.platform, crate::platform::Platform::Claude);
         assert_eq!(claude.model_rule.rules, vec!["Shared"]);
-        let gemini = routes.match_endpoint("/dfcache/gem/v1/models").unwrap();
+        let gemini = routes.match_endpoint("/gemini/gem/v1/models").unwrap();
         assert_eq!(gemini.platform, crate::platform::Platform::Gemini);
         assert_eq!(gemini.model_rule.rules, vec!["foo*"]);
     }
@@ -938,8 +965,7 @@ mod tests {
         let config = Config::default();
         for value in ["foo*bar", "foo**", "tunedModels/foo", "bad model"] {
             let mut routes = config.routes.clone();
-            let route = routes.route_mut("/dfcache/gem");
-            route.platform = crate::platform::Platform::Gemini;
+            let route = routes.route_mut("/gemini/gem");
             route.model_rule = crate::config::routes::RouteRule {
                 mode: crate::config::RouteRuleMode::AllowList,
                 rules: vec![value.into()],
@@ -949,8 +975,116 @@ mod tests {
     }
 
     #[test]
+    fn admin_routes_take_the_platform_from_the_prefix_and_reject_a_mismatch() {
+        let config = Config::default();
+        // 管理端发来的路由不用写 platform：/gemini 下的就是 Gemini 路由。
+        let mut value = serde_json::to_value(&config.routes).unwrap();
+        let list = value.as_array_mut().unwrap();
+        list.push(json!({"prefix": "/gemini", "name": "default"}));
+        list.push(json!({"prefix": "/gemini/team", "name": "team"}));
+        list.push(json!({"prefix": "/dfcache/team", "name": "team"}));
+        let routes: RoutesConfig = serde_json::from_value(value).unwrap();
+        let saved = normalize_routes(routes, &config).unwrap();
+        let platform = |prefix: &str| {
+            saved
+                .routes
+                .iter()
+                .find(|route| route.prefix == prefix)
+                .unwrap()
+                .platform
+        };
+        assert_eq!(platform("/gemini"), crate::platform::Platform::Gemini);
+        assert_eq!(platform("/gemini/team"), crate::platform::Platform::Gemini);
+        assert_eq!(platform("/dfcache/team"), crate::platform::Platform::Claude);
+        // 命名空间下声明成别的平台：读入就拒绝。
+        let mut value = serde_json::to_value(&config.routes).unwrap();
+        value
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"prefix": "/gemini/team", "platform": "claude"}));
+        assert!(serde_json::from_value::<RoutesConfig>(value).is_err());
+        // 代码里拼出来的不一致路由过不了保存校验。
+        for (prefix, wrong) in [
+            ("/cc", crate::platform::Platform::Gemini),
+            ("/dfcache/team", crate::platform::Platform::Gemini),
+            ("/gemini/team", crate::platform::Platform::Claude),
+        ] {
+            let mut routes = config.routes.clone();
+            routes.route_mut(prefix).platform = wrong;
+            assert!(normalize_routes(routes, &config).is_err(), "{prefix}");
+        }
+        // 保留名与非法名字。
+        for prefix in [
+            "/gemini/v1",
+            "/gemini/v1beta",
+            "/gemini/a/b",
+            "/claude/team",
+        ] {
+            let mut routes = config.routes.clone();
+            routes.route_mut(prefix);
+            assert!(normalize_routes(routes, &config).is_err(), "{prefix}");
+        }
+    }
+
+    #[test]
+    fn new_claude_routes_cannot_take_a_name_used_by_builtin_addresses() {
+        let config = Config::default();
+        for prefix in [
+            "/dfcache/cc",
+            "/dfcache/ha",
+            "/dfcache/na",
+            "/dfcache/v1",
+            "/dfcache/api",
+        ] {
+            let mut routes = config.routes.clone();
+            routes.route_mut(prefix);
+            let routes = normalize_routes(routes, &config).unwrap();
+            let error =
+                reject_new_route_names_shadowed_in_public_addresses(&config.routes, &routes)
+                    .unwrap_err();
+            assert!(
+                matches!(&error, AdminServiceError::InvalidRequest(message) if message.contains("/claude/")),
+                "{prefix}: {error:?}"
+            );
+            // 保存前就有的同名路由不拦，旧配置还能继续保存。
+            reject_new_route_names_shadowed_in_public_addresses(&routes, &routes).unwrap();
+        }
+        // 同名的 Gemini 路由与其它名字不受影响。
+        let mut routes = config.routes.clone();
+        for prefix in [
+            "/gemini/cc",
+            "/gemini/api",
+            "/dfcache/team",
+            "/dfcache/claude",
+        ] {
+            routes.route_mut(prefix);
+        }
+        let routes = normalize_routes(routes, &config).unwrap();
+        reject_new_route_names_shadowed_in_public_addresses(&config.routes, &routes).unwrap();
+    }
+
+    #[test]
+    fn effective_route_reports_the_public_prefix() {
+        let mut config = Config::default();
+        config.routes.route_mut("/dfcache/team");
+        config.routes.route_mut("/gemini");
+        config.routes.route_mut("/gemini/team");
+        for (prefix, public) in [
+            ("", "/claude"),
+            ("/cc", "/claude/cc"),
+            ("/dfcache/team", "/claude/team"),
+            ("/gemini", "/gemini"),
+            ("/gemini/team", "/gemini/team"),
+        ] {
+            let value = effective_route(&config, prefix).unwrap();
+            assert_eq!(value["prefix"], prefix);
+            assert_eq!(value["publicPrefix"], public, "{prefix}");
+        }
+    }
+
+    #[test]
     fn admin_routes_accept_the_legacy_platform_switches_and_save_single_platform_routes() {
-        // 旧客户端 / 旧配置还会发来 platforms：读入时转换，保存的是单平台路由。
+        // 旧客户端 / 旧配置还会发来 platforms：读入时转换，Gemini 入口拆到 /gemini 命名空间下。
         let config = Config::default();
         let mut value = serde_json::to_value(&config.routes).unwrap();
         value.as_array_mut().unwrap().push(json!({
@@ -963,7 +1097,7 @@ mod tests {
         let saved = normalize_routes(routes, &config).unwrap();
         let find = |prefix: &str| saved.routes.iter().find(|route| route.prefix == prefix);
         let claude = find("/dfcache/both").unwrap();
-        let gemini = find("/dfcache/both-gemini").unwrap();
+        let gemini = find("/gemini/both").unwrap();
         assert_eq!(claude.platform, crate::platform::Platform::Claude);
         assert_eq!(gemini.platform, crate::platform::Platform::Gemini);
         assert_eq!(gemini.name, "both (Gemini)");
@@ -982,13 +1116,12 @@ mod tests {
     #[test]
     fn g2_effective_route_exposes_the_route_platform_and_its_model_rule() {
         let mut config = Config::default();
-        let route = config.routes.route_mut("/cc");
-        route.platform = crate::platform::Platform::Gemini;
+        let route = config.routes.route_mut("/gemini/cc");
         route.model_rule = crate::config::routes::RouteRule {
             mode: crate::config::RouteRuleMode::AllowList,
             rules: vec!["foo".into()],
         };
-        let value = effective_route(&config, "/cc").unwrap();
+        let value = effective_route(&config, "/gemini/cc").unwrap();
         assert_eq!(value["platform"], "gemini");
         assert_eq!(value["modelRule"]["rules"], json!(["foo"]));
         assert!(value.get("platforms").is_none());
@@ -1068,10 +1201,9 @@ mod tests {
     #[test]
     fn effective_route_reports_the_strategy_bound_to_the_route_platform() {
         let mut config = Config::default();
-        let route = config.routes.route_mut("/cc");
-        route.platform = crate::platform::Platform::Gemini;
+        let route = config.routes.route_mut("/gemini/cc");
         route.cache_policy.cache_type = Some(crate::config::PromptCacheStrategyType::PrefixTool);
-        let value = effective_route(&config, "/cc").unwrap();
+        let value = effective_route(&config, "/gemini/cc").unwrap();
         assert_eq!(value["platform"], "gemini");
         assert_eq!(value["cacheStrategy"], "prefix_tool");
         assert_eq!(value["cacheWrite"], false);
@@ -1091,8 +1223,8 @@ mod tests {
                 .all(|field| !field.as_str().unwrap().starts_with("cachePolicy."))
         );
         // 路由停用时入口不挂策略。
-        config.routes.route_mut("/cc").enabled = false;
-        let value = effective_route(&config, "/cc").unwrap();
+        config.routes.route_mut("/gemini/cc").enabled = false;
+        let value = effective_route(&config, "/gemini/cc").unwrap();
         assert_eq!(value["platform"], "gemini");
         assert_eq!(value["cacheStrategy"], Value::Null);
     }
@@ -1103,15 +1235,18 @@ mod tests {
         let config = Config::default();
         for strategy in crate::config::PromptCacheStrategyType::ALL {
             for platform in Platform::ALL {
+                let prefix = match crate::config::routes::platform_route_namespace(platform) {
+                    Some(namespace) => format!("{namespace}/bound"),
+                    None => "/dfcache/bound".to_string(),
+                };
                 let mut routes = config.routes.clone();
-                let route = routes.route_mut("/dfcache/bound");
-                route.platform = platform;
+                let route = routes.route_mut(&prefix);
                 route.cache_policy.cache_type = Some(strategy);
                 let normalized = normalize_routes(routes, &config).unwrap();
                 let saved = normalized
                     .routes
                     .iter()
-                    .find(|route| route.prefix == "/dfcache/bound")
+                    .find(|route| route.prefix == prefix)
                     .unwrap();
                 assert_eq!(saved.platform, platform, "{strategy:?}");
                 assert_eq!(saved.cache_strategy_type(), strategy);

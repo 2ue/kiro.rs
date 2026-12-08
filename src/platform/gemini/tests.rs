@@ -26,7 +26,16 @@ fn routes_keep_post_model_action_dynamic_and_cover_all_prefix_shapes() {
             .filter(|route| route.method == Method::POST)
             .all(|route| route.action.is_none())
     );
-    for prefix in ["", "/cc", "/ha", "/na", "/dfcache/r1"] {
+    // Gemini 路由在 /gemini 命名空间下；其余形态是 Claude 路由的前缀，识别它们是为了按 Gemini 的格式返回 404。
+    for prefix in [
+        "/gemini",
+        "/gemini/r1",
+        "",
+        "/cc",
+        "/ha",
+        "/na",
+        "/dfcache/r1",
+    ] {
         let path = format!("{prefix}/v1beta/models/gemini-2.5-flash:generateContent");
         let endpoint = ingress
             .resolve_endpoint(&Method::POST, &uri(&path))
@@ -37,6 +46,118 @@ fn routes_keep_post_model_action_dynamic_and_cover_all_prefix_shapes() {
         assert_eq!(
             endpoint.requested_model.as_deref(),
             Some("gemini-2.5-flash")
+        );
+    }
+}
+
+#[test]
+fn gemini_routes_live_in_the_gemini_namespace() {
+    use crate::platform::Platform;
+    assert_eq!(
+        crate::config::routes::platform_route_namespace(Platform::Gemini).as_deref(),
+        Some(ingress::ROUTE_NAMESPACE)
+    );
+    let ingress = GeminiIngress;
+    for (path, prefix, version) in [
+        (
+            "/gemini/v1beta/models/gemini-2.5-flash:generateContent",
+            "/gemini",
+            ingress::GeminiVersion::V1Beta,
+        ),
+        (
+            "/gemini/v1/models/gemini-2.5-flash:generateContent",
+            "/gemini",
+            ingress::GeminiVersion::V1,
+        ),
+        (
+            "/gemini/cc/v1beta/models/gemini-2.5-flash:generateContent",
+            "/gemini/cc",
+            ingress::GeminiVersion::V1Beta,
+        ),
+        (
+            "/gemini/team-a.b_c/v1/models/gemini-2.5-flash:generateContent",
+            "/gemini/team-a.b_c",
+            ingress::GeminiVersion::V1,
+        ),
+    ] {
+        let endpoint = ingress.resolve_endpoint(&Method::POST, &uri(path)).unwrap();
+        assert_eq!(endpoint.route_prefix, prefix, "{path}");
+        assert_eq!(endpoint.version, version, "{path}");
+        assert_eq!(endpoint.action, IngressAction::Generate);
+        assert_eq!(
+            endpoint.requested_model.as_deref(),
+            Some("gemini-2.5-flash")
+        );
+        assert_eq!(
+            endpoint.endpoint_label,
+            format!(
+                "{prefix}/{}/models/{{model}}:generateContent",
+                version.as_str()
+            )
+        );
+    }
+    let list = ingress
+        .resolve_endpoint(&Method::GET, &uri("/gemini/v1beta/models?pageSize=10"))
+        .unwrap();
+    assert_eq!(list.route_prefix, "/gemini");
+    assert_eq!(list.action, IngressAction::ListModels);
+    let model = ingress
+        .resolve_endpoint(
+            &Method::GET,
+            &uri("/gemini/team/v1/models/gemini-2.5-flash"),
+        )
+        .unwrap();
+    assert_eq!(model.route_prefix, "/gemini/team");
+    assert_eq!(model.action, IngressAction::GetModel);
+    // 只有命名空间或路由名、没有接口路径，或者命名空间不是完整的一段：都不是 Gemini 的接口。
+    for path in [
+        "/gemini",
+        "/gemini/",
+        "/gemini/v1",
+        "/gemini/v1beta",
+        "/gemini/team",
+        "/gemini/team/",
+        "/gemini//v1beta/models",
+        "/gemini/../v1beta/models",
+        "/gemini/team/x/v1beta/models",
+        "/geminix/v1beta/models",
+    ] {
+        assert_eq!(
+            ingress
+                .resolve_endpoint(&Method::GET, &uri(path))
+                .unwrap_err()
+                .status,
+            StatusCode::NOT_FOUND,
+            "{path}"
+        );
+    }
+    // 命名空间下：协议专属路径始终归 Gemini，共用路径看路由平台（分发器对命名空间下的地址固定传 Gemini），
+    // Claude 协议路径不接。
+    for (method, path) in [
+        (Method::GET, "/gemini/v1beta/models"),
+        (Method::GET, "/gemini/cc/v1beta/models/foo"),
+        (Method::POST, "/gemini/v1/models/foo:generateContent"),
+        (Method::POST, "/gemini/team/v1beta/models/foo:countTokens"),
+    ] {
+        for route_is_gemini in [true, false] {
+            assert!(
+                ingress::owns_request(&method, &uri(path), route_is_gemini),
+                "{method} {path}"
+            );
+        }
+    }
+    for path in ["/gemini/v1/models", "/gemini/team/v1/models/foo"] {
+        assert!(ingress::owns_request(&Method::GET, &uri(path), true));
+        assert!(!ingress::owns_request(&Method::GET, &uri(path), false));
+    }
+    for (method, path) in [
+        (Method::POST, "/gemini/v1/messages"),
+        (Method::POST, "/gemini/cc/v1/messages/count_tokens"),
+        (Method::GET, "/gemini/cc/api/hello"),
+    ] {
+        assert!(
+            !ingress::owns_request(&method, &uri(path), true),
+            "{method} {path}"
         );
     }
 }

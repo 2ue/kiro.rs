@@ -1,4 +1,4 @@
-//! 路由 → 平台 → 缓存策略：策略声明它绑定的平台（可以多个），路由绑定一个平台，
+//! 路由 → 平台 → 缓存策略：策略声明它绑定的平台（可以多个），路由属于一个平台（由前缀决定），
 //! 路由只能挂绑定了它那个平台的策略。
 use super::*;
 use crate::config::{
@@ -9,13 +9,17 @@ use PromptCacheStrategyType::{
     BoundedHighCache, CurrentHighCache, NoCache, PrefixTool, PrefixToolPlus, StableSegmentCache,
 };
 
-fn route(
-    prefix: &str,
-    platform: Platform,
-    strategy: Option<PromptCacheStrategyType>,
-) -> RouteConfig {
-    let mut route = RouteConfig::new(prefix);
-    route.platform = platform;
+/// 某个平台下名为 `name` 的路由前缀：Claude 是 `/dfcache/{name}`，Gemini 是 `/gemini/{name}`。
+fn prefix(name: &str, platform: Platform) -> String {
+    match platform_route_namespace(platform) {
+        Some(namespace) => format!("{namespace}/{name}"),
+        None => format!("{CUSTOM_ROUTE_PREFIX}{name}"),
+    }
+}
+
+fn route(name: &str, platform: Platform, strategy: Option<PromptCacheStrategyType>) -> RouteConfig {
+    let mut route = RouteConfig::new(prefix(name, platform));
+    assert_eq!(route.platform, platform);
     route.cache_policy.cache_type = strategy;
     route
 }
@@ -123,11 +127,15 @@ fn builtin_binding_table_is_six_strategies_on_claude_and_gemini() {
 #[test]
 fn route_strategy_defaults_to_current_high_cache() {
     assert_eq!(
-        route("/dfcache/a", Platform::Claude, None).cache_strategy_type(),
+        route("a", Platform::Claude, None).cache_strategy_type(),
         CurrentHighCache
     );
     assert_eq!(
-        route("/dfcache/a", Platform::Gemini, Some(PrefixToolPlus)).cache_strategy_type(),
+        route("a", Platform::Gemini, None).cache_strategy_type(),
+        CurrentHighCache
+    );
+    assert_eq!(
+        route("a", Platform::Gemini, Some(PrefixToolPlus)).cache_strategy_type(),
         PrefixToolPlus
     );
 }
@@ -136,13 +144,13 @@ fn route_strategy_defaults_to_current_high_cache() {
 fn strategy_not_bound_to_the_route_platform_is_rejected_with_route_platform_and_choices() {
     for strategy in PromptCacheStrategyType::ALL {
         // Claude 路由：受限表里 Claude 绑定了全部策略。
-        check_restricted(route("/dfcache/c", Platform::Claude, Some(strategy))).unwrap();
+        check_restricted(route("c", Platform::Claude, Some(strategy))).unwrap();
         // Gemini 路由：只能选绑定了 Gemini 的那两种。
         let allowed = matches!(strategy, NoCache | PrefixTool);
-        let result = check_restricted(route("/dfcache/g", Platform::Gemini, Some(strategy)));
+        let result = check_restricted(route("g", Platform::Gemini, Some(strategy)));
         assert_eq!(result.is_ok(), allowed, "{strategy:?}");
         if let Err(message) = result {
-            assert!(message.contains("/dfcache/g"), "{message}");
+            assert!(message.contains("/gemini/g"), "{message}");
             assert!(message.contains(strategy.as_str()), "{message}");
             assert!(message.contains("gemini"), "{message}");
             assert!(message.contains("no_cache、prefix_tool"), "{message}");
@@ -154,36 +162,24 @@ fn strategy_not_bound_to_the_route_platform_is_rejected_with_route_platform_and_
 #[test]
 fn binding_check_covers_default_strategy_stopped_routes_and_root_prefix() {
     // 没写 cacheType 时按默认策略 current_high_cache 校验。
-    let message = check_restricted(route("/dfcache/default", Platform::Gemini, None)).unwrap_err();
+    let message = check_restricted(route("default", Platform::Gemini, None)).unwrap_err();
     assert!(message.contains("current_high_cache"), "{message}");
     // 停用的路由也要校验：重新启用时绑定必须仍然有效。
-    let mut stopped = route("/dfcache/stopped", Platform::Gemini, Some(BoundedHighCache));
+    let mut stopped = route("stopped", Platform::Gemini, Some(BoundedHighCache));
     stopped.enabled = false;
     assert!(check_restricted(stopped).is_err());
     // 同一个策略换到绑定了它的平台就合法。
-    check_restricted(route(
-        "/dfcache/claude",
-        Platform::Claude,
-        Some(BoundedHighCache),
-    ))
-    .unwrap();
-    // 根路由的前缀是空串，报错里显示为 /。
-    let mut routes = RoutesConfig::default();
-    let root = routes.route_mut("");
-    root.platform = Platform::Gemini;
-    root.cache_policy.cache_type = Some(StableSegmentCache);
-    let message = routes
-        .validate_platform_strategies_with(restricted_supports, restricted_available)
-        .unwrap_err();
-    assert!(message.starts_with("路由 / 的缓存策略"), "{message}");
-    // 平台没有任何可选策略时报“无”。
-    let mut routes = RoutesConfig::default();
-    routes
-        .routes
-        .push(route("/dfcache/empty", Platform::Gemini, Some(NoCache)));
-    let message = routes
+    check_restricted(route("claude", Platform::Claude, Some(BoundedHighCache))).unwrap();
+    // Gemini 的默认路由 /gemini 同样要校验。
+    let mut default_route = RouteConfig::new("/gemini");
+    default_route.cache_policy.cache_type = Some(StableSegmentCache);
+    let message = check_restricted(default_route).unwrap_err();
+    assert!(message.starts_with("路由 /gemini 的缓存策略"), "{message}");
+    // 平台没有任何可选策略时报“无”；根路由的前缀是空串，报错里显示为 /。
+    let message = RoutesConfig::default()
         .validate_platform_strategies_with(|_, _| false, |_| Vec::new())
         .unwrap_err();
+    assert!(message.starts_with("路由 / 的缓存策略"), "{message}");
     assert!(message.ends_with("该平台可选的策略：无"), "{message}");
 }
 
@@ -193,29 +189,29 @@ fn builtin_table_accepts_every_strategy_on_every_platform() {
     for strategy in PromptCacheStrategyType::ALL {
         for platform in Platform::ALL {
             let mut routes = RoutesConfig::default();
-            routes
-                .routes
-                .push(route("/dfcache/bind", platform, Some(strategy)));
+            routes.routes.push(route("bind", platform, Some(strategy)));
             let routes = routes.assign_route_ids();
             routes.validate().unwrap();
             routes.validate_with_config(&config).unwrap();
         }
+        // Gemini 的默认路由也能选每一种策略。
+        let mut routes = RoutesConfig::default();
+        routes.route_mut("/gemini").cache_policy.cache_type = Some(strategy);
+        routes
+            .assign_route_ids()
+            .validate_with_config(&config)
+            .unwrap();
     }
-    // 内置路由也可以改绑 Gemini。
-    let mut routes = RoutesConfig::default();
-    for route in &mut routes.routes {
-        route.platform = Platform::Gemini;
-    }
-    routes.validate_with_config(&config).unwrap();
 }
 
 #[test]
 fn validate_runs_the_binding_check_on_the_save_and_load_path() {
-    // validate() → validate_platform_strategies()：新形态与旧形态（读入时转换）都经过绑定校验。
+    // validate() → validate_platform_strategies()：新形态与两种旧形态（读入时转换）都经过绑定校验。
     let routes: RoutesConfig = serde_json::from_value(json!([
-        {"prefix": "/dfcache/gem", "platform": "gemini", "cachePolicy": {"cacheType": "prefix_tool"}},
+        {"prefix": "/gemini/gem", "cachePolicy": {"cacheType": "prefix_tool"}},
         {"prefix": "/dfcache/old", "cachePolicy": {"cacheType": "stable_segment_cache"},
          "platforms": {"claude": {"enabled": false}, "gemini": {"enabled": true}}},
+        {"prefix": "/dfcache/mid", "platform": "gemini", "cachePolicy": {"cacheType": "no_cache"}},
         {"prefix": "/dfcache/cla", "cachePolicy": {"cacheType": "bounded_high_cache"}}
     ]))
     .unwrap();
@@ -230,13 +226,15 @@ fn validate_runs_the_binding_check_on_the_save_and_load_path() {
             .find(|route| route.prefix == prefix)
             .unwrap()
     };
-    assert_eq!(find("/dfcache/gem").platform, Platform::Gemini);
-    assert_eq!(find("/dfcache/gem").cache_strategy_type(), PrefixTool);
-    assert_eq!(find("/dfcache/old").platform, Platform::Gemini);
+    assert_eq!(find("/gemini/gem").platform, Platform::Gemini);
+    assert_eq!(find("/gemini/gem").cache_strategy_type(), PrefixTool);
+    assert_eq!(find("/gemini/old").platform, Platform::Gemini);
     assert_eq!(
-        find("/dfcache/old").cache_strategy_type(),
+        find("/gemini/old").cache_strategy_type(),
         StableSegmentCache
     );
+    assert_eq!(find("/gemini/mid").platform, Platform::Gemini);
+    assert_eq!(find("/gemini/mid").cache_strategy_type(), NoCache);
     assert_eq!(find("/dfcache/cla").platform, Platform::Claude);
 }
 
@@ -245,8 +243,8 @@ fn compiled_route_exposes_the_strategy_of_its_platform_entry() {
     let mut routes = RoutesConfig::default();
     routes
         .routes
-        .push(route("/dfcache/gem", Platform::Gemini, Some(PrefixTool)));
-    let mut stopped = route("/dfcache/stopped", Platform::Gemini, Some(BoundedHighCache));
+        .push(route("gem", Platform::Gemini, Some(PrefixTool)));
+    let mut stopped = route("stopped", Platform::Gemini, Some(BoundedHighCache));
     stopped.enabled = false;
     routes.routes.push(stopped);
     let compiled = routes.compile();
@@ -257,14 +255,14 @@ fn compiled_route_exposes_the_strategy_of_its_platform_entry() {
             .find(|route| route.config.prefix == prefix)
             .unwrap()
     };
-    let gem = find("/dfcache/gem");
+    let gem = find("/gemini/gem");
     assert_eq!(gem.platform(), Platform::Gemini);
     assert_eq!(
         gem.cache_strategy_for_platform(Platform::Gemini),
         Some(PrefixTool)
     );
     assert_eq!(gem.cache_strategy_for_platform(Platform::Claude), None);
-    let stopped = find("/dfcache/stopped");
+    let stopped = find("/gemini/stopped");
     for platform in Platform::ALL {
         assert_eq!(stopped.cache_strategy_for_platform(platform), None);
     }

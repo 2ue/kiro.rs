@@ -1,7 +1,8 @@
 //! 单平台路由的网关级验证：真实 Router、PostgreSQL、Redis 与本地 mock 上游，全程不访问真实上游。
 //!
-//! 一条路由只绑定一个平台：两个协议共用的模型列表 / 模型详情路径、同名模型的调度都跟着路由的平台走；
-//! 旧配置里同时开了两个平台入口的路由拆成两条之后，两边都还能用。
+//! 一条路由只属于一个平台（Gemini 路由在 `/gemini` 命名空间下）：两个协议共用的模型列表 / 模型详情路径、
+//! 同名模型的调度都跟着路由的平台走；旧配置里同时开了两个平台入口的路由拆成两条之后，两边都还能用。
+//! 这里的路径是内部路径；对外地址（平台前缀必填）见 `public_route_addresses`。
 use super::gemini_g4::{MockUpstream, Reply, send};
 use super::platform_strategy_binding::{
     DOWNSTREAM_KEY, MODEL, RECORDED_NONSTREAM_REQUEST, RECORDED_NONSTREAM_RESPONSE, UPSTREAM_KEY,
@@ -20,9 +21,9 @@ const SHARED_MODEL: &str = "shared-model";
 const CLAUDE_ONLY_MODEL: &str = "claude-only-model";
 const GEMINI_ONLY_MODEL: &str = "gemini-only-model";
 const CLAUDE_ROUTE: &str = "/dfcache/sp-claude";
-const GEMINI_ROUTE: &str = "/dfcache/sp-gemini";
+const GEMINI_ROUTE: &str = "/gemini/sp";
 
-fn claude_reply(model: &str) -> Value {
+pub(super) fn claude_reply(model: &str) -> Value {
     json!({
         "id": "msg_single_platform", "type": "message", "role": "assistant", "model": model,
         "content": [{"type": "text", "text": "ok"}],
@@ -32,14 +33,14 @@ fn claude_reply(model: &str) -> Value {
     })
 }
 
-fn claude_request(model: &str) -> Value {
+pub(super) fn claude_request(model: &str) -> Value {
     json!({
         "model": model, "max_tokens": 32,
         "messages": [{"role": "user", "content": "hello"}]
     })
 }
 
-fn gemini_call(prefix: &str, model: &str) -> String {
+pub(super) fn gemini_call(prefix: &str, model: &str) -> String {
     format!("{prefix}/v1beta/models/{model}:generateContent?key={DOWNSTREAM_KEY}")
 }
 
@@ -74,12 +75,12 @@ fn shared_catalog() -> Arc<ModelCapabilitiesCatalog> {
 
 fn platform_route(prefix: &str, platform: Platform) -> RouteConfig {
     let mut route = RouteConfig::new(prefix);
-    route.platform = platform;
+    assert_eq!(route.platform, platform, "{prefix}");
     route.cache_policy.cache_type = Some(PromptCacheStrategyType::NoCache);
     route
 }
 
-async fn get(app: Router, path: &str, headers: &[(&str, &str)]) -> (StatusCode, Value) {
+pub(super) async fn get(app: Router, path: &str, headers: &[(&str, &str)]) -> (StatusCode, Value) {
     let mut request = axum::http::Request::builder().method("GET").uri(path);
     for (name, value) in headers {
         request = request.header(*name, *value);
@@ -105,7 +106,7 @@ async fn get(app: Router, path: &str, headers: &[(&str, &str)]) -> (StatusCode, 
 }
 
 /// Claude 协议的模型列表：`data[].id`。
-fn claude_model_ids(body: &Value) -> Vec<String> {
+pub(super) fn claude_model_ids(body: &Value) -> Vec<String> {
     assert!(
         body.get("models").is_none(),
         "不是 Claude 协议的列表：{body}"
@@ -119,7 +120,7 @@ fn claude_model_ids(body: &Value) -> Vec<String> {
 }
 
 /// Gemini 协议的模型列表：`models[].name`，形如 `models/{id}`。
-fn gemini_model_names(body: &Value) -> Vec<String> {
+pub(super) fn gemini_model_names(body: &Value) -> Vec<String> {
     assert!(body.get("data").is_none(), "不是 Gemini 协议的列表：{body}");
     body["models"]
         .as_array()
@@ -129,12 +130,12 @@ fn gemini_model_names(body: &Value) -> Vec<String> {
         .collect()
 }
 
-fn assert_claude_error(body: &Value, label: &str) {
+pub(super) fn assert_claude_error(body: &Value, label: &str) {
     assert_eq!(body["type"], "error", "{label}: {body}");
     assert!(body["error"]["type"].is_string(), "{label}: {body}");
 }
 
-fn assert_gemini_error(body: &Value, status: &str, label: &str) {
+pub(super) fn assert_gemini_error(body: &Value, status: &str, label: &str) {
     assert_eq!(body["error"]["status"], status, "{label}: {body}");
     assert!(body.get("type").is_none(), "{label}: {body}");
 }
@@ -147,7 +148,7 @@ struct SharedModelGateway {
     postgres: Arc<PostgresStore>,
 }
 
-/// 两条路由各绑一个平台；两个平台各有一个账号，都声明支持同名模型。
+/// 两条路由各属一个平台；两个平台各有一个账号，都声明支持同名模型。
 async fn shared_model_gateway() -> Option<SharedModelGateway> {
     let (manager, postgres) = test_account_manager().await?;
     let claude_upstream = MockUpstream::start(Reply::json(claude_reply(SHARED_MODEL))).await;
@@ -410,7 +411,7 @@ async fn a_model_name_shared_by_both_platforms_dispatches_to_the_route_platform_
 }
 
 /// 上线迁移：旧配置（含单平台 Claude 时期没有任何平台字段的路由、以及开过平台入口的路由）
-/// 读入后按单平台路由提供服务。
+/// 读入后按单平台路由提供服务，Gemini 入口都在 `/gemini` 命名空间下。
 #[tokio::test]
 async fn legacy_route_configs_keep_serving_after_the_single_platform_migration() {
     let Some((manager, postgres)) = test_account_manager().await else {
@@ -472,9 +473,11 @@ async fn legacy_route_configs_keep_serving_after_the_single_platform_migration()
     for prefix in ["", "/cc", "/ha", "/na", "/dfcache/old", "/dfcache/both"] {
         assert_eq!(platform_of(prefix), Some(Platform::Claude), "{prefix}");
     }
-    for prefix in ["/dfcache/both-gemini", "/dfcache/gonly"] {
+    for prefix in ["/gemini/both", "/gemini/gonly"] {
         assert_eq!(platform_of(prefix), Some(Platform::Gemini), "{prefix}");
     }
+    // 只开 Gemini 的自定义路由整条挪进命名空间，原前缀不再存在。
+    assert_eq!(platform_of("/dfcache/gonly"), None);
 
     let recorder = Arc::new(UsageRecorder::new(32));
     let mut config = gateway_test_config();
@@ -508,8 +511,8 @@ async fn legacy_route_configs_keep_serving_after_the_single_platform_migration()
     }
     assert_eq!(claude_upstream.requests().len(), claude_paths.len());
 
-    // Gemini 协议：拆出来的新前缀和原来只开 Gemini 的路由可用。
-    let gemini_prefixes = ["/dfcache/both-gemini", "/dfcache/gonly"];
+    // Gemini 协议：拆出来的新前缀和原来只开 Gemini 的路由（现在在命名空间下）可用。
+    let gemini_prefixes = ["/gemini/both", "/gemini/gonly"];
     for prefix in gemini_prefixes {
         let (status, headers, body) = send(
             app.clone(),
@@ -537,7 +540,7 @@ async fn legacy_route_configs_keep_serving_after_the_single_platform_migration()
     // 没有规则的 Gemini 路由上同一个模型可以调。
     let (status, _, _) = send(
         app.clone(),
-        &gemini_call("/dfcache/both-gemini", "gemini-other"),
+        &gemini_call("/gemini/both", "gemini-other"),
         "application/json",
         RECORDED_NONSTREAM_REQUEST.as_bytes(),
     )
@@ -546,7 +549,7 @@ async fn legacy_route_configs_keep_serving_after_the_single_platform_migration()
     assert_eq!(gemini_upstream.requests().len(), gemini_prefixes.len());
     let (status, _, body) = send(
         app.clone(),
-        &gemini_call("/dfcache/gonly", "gemini-other"),
+        &gemini_call("/gemini/gonly", "gemini-other"),
         "application/json",
         RECORDED_NONSTREAM_REQUEST.as_bytes(),
     )
@@ -554,8 +557,8 @@ async fn legacy_route_configs_keep_serving_after_the_single_platform_migration()
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     assert_eq!(gemini_upstream.requests().len(), gemini_prefixes.len() + 1);
 
-    // 原前缀不再接 Gemini 协议；拆出来的前缀和只开 Gemini 的路由不接 Claude 协议。
-    for prefix in ["", "/cc", "/dfcache/old", "/dfcache/both"] {
+    // 原前缀不再接 Gemini 协议（包括挪走的 /dfcache/gonly）；Gemini 命名空间下的路由不接 Claude 协议。
+    for prefix in ["", "/cc", "/dfcache/old", "/dfcache/both", "/dfcache/gonly"] {
         let (status, _, body) = send(
             app.clone(),
             &gemini_call(prefix, MODEL),

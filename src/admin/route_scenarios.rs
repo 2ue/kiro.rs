@@ -859,7 +859,7 @@ pub(super) mod http {
 mod g2_tests {
     use super::*;
 
-    /// 库里旧形态的场景（路由带按平台入口）读出时转成单平台路由，再保存就是新形态。
+    /// 库里旧形态的场景（路由带按平台入口）读出时 Gemini 入口拆到 `/gemini` 命名空间下，再保存就是新形态。
     #[test]
     fn stored_scenario_with_legacy_platform_entries_reads_as_single_platform_routes() {
         let mut stored = serde_json::to_value(RouteScenarioContent::default()).unwrap();
@@ -884,12 +884,13 @@ mod g2_tests {
                 .unwrap_or_else(|| panic!("场景里没有路由 {prefix}"))
         };
         assert_eq!(route("/cc").platform, Platform::Claude);
-        assert_eq!(route("/na").platform, Platform::Gemini);
-        assert_eq!(route("/dfcache/cc-gemini").platform, Platform::Gemini);
-        assert_eq!(
-            route("/dfcache/cc-gemini").model_rule.rules,
-            vec!["gemini-x"]
-        );
+        assert_eq!(route("/gemini/cc").platform, Platform::Gemini);
+        assert_eq!(route("/gemini/cc").model_rule.rules, vec!["gemini-x"]);
+        // 内置路由只开了 Gemini：原前缀留为停用的 Claude 路由。
+        assert_eq!(route("/na").platform, Platform::Claude);
+        assert!(!route("/na").enabled);
+        assert_eq!(route("/gemini/na").platform, Platform::Gemini);
+        assert!(route("/gemini/na").enabled);
         // 同一份旧内容每次读出的结果相同。
         let again: RouteScenarioContent = serde_json::from_value(stored).unwrap();
         assert_eq!(again, content);
@@ -908,8 +909,7 @@ mod g2_tests {
     #[test]
     fn g2_scenario_roundtrip_and_preview_coverage_use_the_route_platform_and_accounts() {
         let mut content = RouteScenarioContent::default();
-        let route = content.routes.route_mut("/cc");
-        route.platform = Platform::Gemini;
+        let route = content.routes.route_mut("/gemini/cc");
         route.model_rule = crate::config::routes::RouteRule {
             mode: RouteRuleMode::AllowList,
             rules: vec!["foo".into()],
@@ -959,15 +959,15 @@ mod g2_tests {
         );
         assert!(legacy_coverage[&Platform::Claude].is_empty());
         // 一条路由只属于一个平台：Gemini 路由不会算进 Claude 的未覆盖列表，反之亦然。
-        assert!(!available_coverage[&Platform::Claude].contains(&"/cc".to_string()));
+        assert!(!available_coverage[&Platform::Claude].contains(&"/gemini/cc".to_string()));
         assert!(available_coverage[&Platform::Claude].contains(&"/ha".to_string()));
-        assert_eq!(available_coverage[&Platform::Gemini], vec!["/cc"]);
+        assert_eq!(available_coverage[&Platform::Gemini], vec!["/gemini/cc"]);
         let claude_only = BTreeMap::from([(1, Platform::Claude)]);
         let uncovered =
             uncovered_routes_by_platform(&content.routes, &items, &claude_only, "/v1/messages");
         assert!(uncovered[&Platform::Claude].is_empty());
-        assert_eq!(uncovered[&Platform::Gemini], vec!["/cc"]);
-        content.routes.route_mut("/cc").enabled = false;
+        assert_eq!(uncovered[&Platform::Gemini], vec!["/gemini/cc"]);
+        content.routes.route_mut("/gemini/cc").enabled = false;
         let uncovered =
             uncovered_routes_by_platform(&content.routes, &items, &claude_only, "/v1/messages");
         assert!(uncovered[&Platform::Gemini].is_empty());

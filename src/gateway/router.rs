@@ -64,6 +64,8 @@ pub struct AnthropicRouterDependencies {
 /// - `x-api-key` header
 /// - `Authorization: Bearer <token>` header
 ///
+///
+/// 这里的路径都是内部路径（路由键 + 接口路径）。对外地址由 `create_public_router` 换算。
 pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
     let AnthropicRouterDependencies {
         runtime,
@@ -168,6 +170,20 @@ pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
         .layer(cors_layer())
         .layer(DefaultBodyLimit::max(MAX_MESSAGES_BODY_SIZE))
         .layer(middleware::from_fn(capture_http_ingress))
+}
+
+/// 对外的网关路由：在 `create_router` 外面套一层对外地址换算（`public_paths`），地址必须以平台开头：
+/// `/claude[/{name}]/v1/…`、`/gemini[/{name}]/v1beta/…`。换算在最外层，里面的请求体限额、鉴权、路由匹配、
+/// 用量记录看到的都是内部路径。`legacy_unprefixed` 是升级过渡开关：打开后没有平台前缀的旧地址仍然可用。
+pub fn create_public_router(
+    dependencies: AnthropicRouterDependencies,
+    legacy_unprefixed: bool,
+) -> Router {
+    create_router(dependencies).layer(middleware::from_fn(
+        move |request: axum::extract::Request, next: middleware::Next| {
+            super::public_paths::public_path_middleware(legacy_unprefixed, request, next)
+        },
+    ))
 }
 
 fn register_endpoint(
