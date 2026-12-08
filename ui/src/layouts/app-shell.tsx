@@ -7,14 +7,17 @@ import { Dialog, DialogContent } from '@/components/ui'
 /**
  * 应用外壳:左侧域导航(自适应宽度:域条 + 可选二级条) + 右侧主区域。
  * 移动端侧栏走 Dialog 抽屉。
+ *
+ * 外壳占满一屏、自己不滚动：侧栏和顶栏固定，只有内容区滚动，滚动条也只在内容区。
+ * 弹窗打开时会锁住页面滚动；页面本身没有滚动条，就不会因为滚动条消失而整页横向抖一下。
  */
 export function AppShell({ onLogout }: { onLogout: () => void }) {
   const [mobileOpen, setMobileOpen] = React.useState(false)
 
   return (
-    <div className="flex min-h-screen bg-background">
+    <div className="flex h-dvh overflow-hidden bg-background">
       {/* 桌面侧栏 */}
-      <aside className="sticky top-0 hidden h-screen shrink-0 lg:block">
+      <aside className="hidden h-full shrink-0 lg:block">
         <Sidebar />
       </aside>
 
@@ -32,9 +35,9 @@ export function AppShell({ onLogout }: { onLogout: () => void }) {
       </Dialog>
 
       {/* 主区域 */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <Topbar onLogout={onLogout} onOpenMobileMenu={() => setMobileOpen(true)} />
-        <main className="scrollbar-thin min-w-0 flex-1 px-4 py-4 lg:px-5 lg:py-5">
+        <main className="scrollbar-thin min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 [scrollbar-gutter:stable] lg:px-5 lg:py-5">
           <Outlet />
         </main>
       </div>

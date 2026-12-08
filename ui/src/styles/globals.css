@@ -784,8 +784,8 @@
     border-color: hsl(var(--border));
   }
 
+  /* 页面本身不滚动（滚动条在内容区，见 layouts/app-shell.tsx），所以这里不预留滚动条位置。 */
   html {
-    scrollbar-gutter: stable;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
