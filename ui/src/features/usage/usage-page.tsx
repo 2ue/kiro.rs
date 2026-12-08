@@ -1274,14 +1274,14 @@ export function UsagePage() {
           value={formatUsdFixed2(data?.totalOriginalCostUsd ?? 0)}
           desc="按上游原始 usage 估算"
           icon={<Clock3 />}
-          tone="warning"
+          tone="default"
         />
         <StatCard
           title="上游原始成本"
           value={formatUsdFixed2(billing?.rawCostUsd ?? 0)}
           desc={`展示计费 ${formatUsdFixed2(billing?.shapedCostUsd ?? 0)} · 原始/整形倍率 ${billing && billing.rawCostUsd > 0 && (billing.shapedCostUsd ?? 0) > 0 ? (billing.rawCostUsd / (billing.shapedCostUsd ?? 1)).toFixed(3) : '-'}`}
           icon={<DollarSign />}
-          tone="warning"
+          tone="default"
         />
         <StatCard
           title="可计费"

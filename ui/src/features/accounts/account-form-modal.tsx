@@ -482,9 +482,9 @@ export function AccountFormModal({
           <div className="space-y-3 border-t px-4 pb-4 pt-4">
             <p className="text-xs text-muted-foreground">
               全局值在运行配置 → 账号池的
-              <Link to={withNavigationPlatform(RUNTIME_LINKS.timeouts, `platform=${draft.platform}`)} target="_blank" rel="noreferrer" className="mx-1 text-primary underline-offset-4 hover:underline">超时与流式</Link>
+              <Link to={withNavigationPlatform(RUNTIME_LINKS.timeouts, `platform=${draft.platform}`)} target="_blank" rel="noreferrer" className="mx-1 text-link underline-offset-4 hover:underline">超时与流式</Link>
               和
-              <Link to={withNavigationPlatform(RUNTIME_LINKS.uplift, `platform=${draft.platform}`)} target="_blank" rel="noreferrer" className="mx-1 text-primary underline-offset-4 hover:underline">用量补偿</Link>
+              <Link to={withNavigationPlatform(RUNTIME_LINKS.uplift, `platform=${draft.platform}`)} target="_blank" rel="noreferrer" className="mx-1 text-link underline-offset-4 hover:underline">用量补偿</Link>
               分组统一保存（新标签页打开，不影响这里未保存的修改）。
             </p>
             <FieldGrid min="15rem">

@@ -46,7 +46,7 @@ export function InjectionRouteMatrix({
               <TableHead scope="row" className="sticky left-0 h-auto bg-card py-2 font-normal">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <Link
-                    className="font-mono font-medium text-primary underline-offset-2 hover:underline"
+                    className="font-mono font-medium text-link underline-offset-2 hover:underline"
                     to={withNavigationPlatform(routeEditorPath(row.id, 'injection'), search)}
                     title={`编辑 ${row.prefix} 的提示词注入`}
                   >

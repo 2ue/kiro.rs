@@ -5,77 +5,89 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* ============================================================================
-   Claude Pool Console 设计系统 v3 — Tailwind v4
-   冷灰中性底 + 深青强调 · 亮/暗双主题
-   颜色只承担三类含义：强调（深青）、状态（绿 / 琥珀 / 红 / 蓝）、平台（Claude 赤陶 / Gemini 蓝）。
+   Claude Pool Console 设计系统 v4 — Tailwind v4
+   三套配色，各有亮 / 暗两版，由 <html data-palette> 切换（见 app/theme.tsx）：
+     墨金（默认）  暖白底、墨色主操作、香槟金点缀、炭黑侧栏
+     藏蓝 navy     冷白底、宝蓝主操作、深蓝侧栏
+     石墨 graphite 纯中性灰、黑白主操作
+   用色克制：大面积只有中性色；颜色只表示品牌点缀、状态（绿 / 橙 / 红 / 蓝）和平台（Claude 赤陶 / Gemini 蓝）。
+   语义色、平台色、图表色三套共用，只在亮 / 暗之间变化。
    ============================================================================ */
 
 @layer base {
   :root {
     /* 表面层级:page < subtle < card < elevated */
-    --background: 200 20% 97%;
-    --surface-subtle: 200 16% 94.5%;
+    --background: 40 30% 96%;
+    --surface-subtle: 40 24% 93%;
     --card: 0 0% 100%;
-    --card-foreground: 200 28% 13%;
+    --card-foreground: 36 11% 10%;
     --elevated: 0 0% 100%;
     --popover: 0 0% 100%;
-    --popover-foreground: 200 28% 13%;
-    --foreground: 200 28% 13%;
+    --popover-foreground: 36 11% 10%;
+    --foreground: 36 11% 10%;
 
-    /* 强调色:深青 */
-    --primary: 174 78% 26%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 200 24% 20%;
-    --secondary-foreground: 0 0% 100%;
-    --muted: 200 16% 94.5%;
-    --muted-foreground: 200 10% 42%;
-    --accent: 174 78% 26%;
-    --accent-foreground: 0 0% 100%;
+    /* 主操作色与次要色 */
+    --primary: 36 9% 12%;
+    --primary-foreground: 42 40% 97%;
+    --secondary: 35 10% 28%;
+    --secondary-foreground: 42 40% 97%;
+    --muted: 40 24% 93%;
+    --muted-foreground: 37 7% 40%;
+    --accent: 36 9% 12%;
+    --accent-foreground: 42 40% 97%;
 
-    /* 语义色 */
-    --destructive: 0 72% 50%;
+    /* 品牌点缀色：brand 用于标记、圆点、描边；brand-ink 与 link 是能当文字用的深浅 */
+    --brand: 40 55% 46%;
+    --brand-foreground: 36 30% 10%;
+    --brand-ink: 36 68% 30%;
+    --link: 36 68% 30%;
+
+    /* 描边与控件 */
+    --border: 39 22% 88%;
+    --border-strong: 39 17% 78%;
+    --input: 40 18% 81%;
+    --ring: 40 62% 42%;
+
+    /* 阴影：卡片靠一圈细边加很浅的投影分层 */
+    --shadow-tint: 35 35% 12%;
+    --edge: 35 25% 20% / 0.09;
+
+    /* 侧边栏(亮主题下也是深底) */
+    --sidebar: 40 7% 8.5%;
+    --sidebar-foreground: 40 16% 82%;
+    --sidebar-muted: 39 7% 54%;
+    --sidebar-accent: 41 57% 61%;
+    --sidebar-active: 43 10% 14%;
+    --sidebar-border: 43 9% 15%;
+
+    /* 图表网格线 */
+    --chart-grid: 39 22% 88%;
+
+    /* 语义色（三套配色共用） */
+    --destructive: 4 76% 40%;
     --destructive-foreground: 0 0% 100%;
-    --success: 142 64% 31%;
+    --success: 150 59% 30%;
     --success-foreground: 0 0% 100%;
-    --warning: 33 92% 42%;
+    --warning: 26 90% 37%;
     --warning-foreground: 0 0% 100%;
-    --info: 212 85% 46%;
+    --info: 215 38% 40%;
     --info-foreground: 0 0% 100%;
 
     /* 平台色：实色用于图形标记、描边、浅底和图表；ink 是浅底上的文字色 */
-    --platform-claude: 16 65% 55%;
-    --platform-claude-ink: 16 70% 38%;
-    --platform-gemini: 217 89% 58%;
-    --platform-gemini-ink: 219 80% 42%;
+    --platform-claude: 16 62% 52%;
+    --platform-claude-ink: 16 66% 36%;
+    --platform-gemini: 217 82% 56%;
+    --platform-gemini-ink: 219 72% 40%;
 
-    /* 描边与控件 */
-    --border: 200 16% 89%;
-    --border-strong: 200 12% 79%;
-    --input: 200 12% 81%;
-    --ring: 174 78% 30%;
-
-    /* 阴影：卡片靠一圈细边加很浅的投影分层 */
-    --shadow-tint: 200 40% 14%;
-    --edge: 200 30% 20% / 0.08;
-
-    /* 侧边栏(亮主题下也是深底,营造结构感) */
-    --sidebar: 195 30% 10%;
-    --sidebar-foreground: 190 16% 80%;
-    --sidebar-muted: 195 10% 58%;
-    --sidebar-accent: 172 66% 50%;
-    --sidebar-active: 195 24% 17%;
-    --sidebar-border: 195 22% 17%;
-
-    /* 图表调色板(8 色,亮主题)：相邻两色的色相拉开，先用前面的 */
-    --chart-1: 174 72% 36%;
-    --chart-2: 38 92% 50%;
-    --chart-3: 214 82% 56%;
-    --chart-4: 346 74% 58%;
-    --chart-5: 92 52% 42%;
-    --chart-6: 20 84% 54%;
-    --chart-7: 197 80% 46%;
-    --chart-8: 215 16% 52%;
-    --chart-grid: 200 16% 89%;
+    /* 图表调色板(8 色)：相邻两色的色相拉开，先用前面的 */
+    --chart-1: 216 52% 42%;
+    --chart-2: 40 62% 48%;
+    --chart-3: 160 42% 36%;
+    --chart-4: 12 62% 52%;
+    --chart-5: 195 48% 40%;
+    --chart-6: 340 45% 48%;
+    --chart-7: 85 32% 40%;
+    --chart-8: 30 6% 50%;
 
     --radius: 0.5rem;
     --sidebar-w: 15rem;
@@ -84,87 +96,263 @@
   }
 
   .dark {
-    --background: 200 24% 8%;
-    --surface-subtle: 200 20% 11%;
-    --card: 200 20% 12%;
-    --card-foreground: 195 20% 90%;
-    --elevated: 200 18% 15%;
-    --popover: 200 20% 13%;
-    --popover-foreground: 195 20% 90%;
-    --foreground: 195 20% 90%;
+    --background: 40 10% 5.5%;
+    --surface-subtle: 45 9% 8%;
+    --card: 45 8% 9.5%;
+    --card-foreground: 41 28% 89%;
+    --elevated: 40 9% 12.5%;
+    --popover: 42 9% 11%;
+    --popover-foreground: 41 28% 89%;
+    --foreground: 41 28% 89%;
 
-    --primary: 172 62% 48%;
-    --primary-foreground: 195 40% 8%;
-    --secondary: 195 16% 88%;
-    --secondary-foreground: 200 28% 12%;
-    --muted: 200 16% 17%;
-    --muted-foreground: 198 10% 62%;
-    --accent: 172 62% 48%;
-    --accent-foreground: 195 40% 8%;
+    --primary: 41 57% 61%;
+    --primary-foreground: 40 55% 8%;
+    --secondary: 40 14% 84%;
+    --secondary-foreground: 36 11% 10%;
+    --muted: 42 8% 14%;
+    --muted-foreground: 41 9% 61%;
+    --accent: 41 57% 61%;
+    --accent-foreground: 40 55% 8%;
 
-    --destructive: 0 72% 60%;
-    --destructive-foreground: 0 0% 100%;
-    --success: 142 58% 50%;
-    --success-foreground: 195 40% 8%;
-    --warning: 35 92% 58%;
-    --warning-foreground: 195 40% 8%;
-    --info: 212 88% 66%;
-    --info-foreground: 195 40% 8%;
+    --brand: 41 57% 61%;
+    --brand-foreground: 40 55% 8%;
+    --brand-ink: 41 62% 68%;
+    --link: 41 62% 68%;
 
-    --platform-claude: 17 78% 62%;
-    --platform-claude-ink: 18 88% 72%;
-    --platform-gemini: 217 92% 66%;
-    --platform-gemini-ink: 216 96% 76%;
+    --border: 43 8% 17%;
+    --border-strong: 40 8% 27%;
+    --input: 40 8% 23%;
+    --ring: 41 57% 61%;
 
-    --border: 200 14% 21%;
-    --border-strong: 200 12% 31%;
-    --input: 200 12% 27%;
-    --ring: 172 62% 48%;
+    --shadow-tint: 40 60% 2%;
+    --edge: 40 30% 96% / 0.08;
 
-    --shadow-tint: 200 60% 3%;
-    --edge: 0 0% 100% / 0.07;
+    --sidebar: 40 10% 4.5%;
+    --sidebar-foreground: 40 16% 80%;
+    --sidebar-muted: 39 7% 52%;
+    --sidebar-accent: 41 57% 61%;
+    --sidebar-active: 43 9% 12%;
+    --sidebar-border: 43 8% 13%;
 
-    --sidebar: 200 26% 9.5%;
-    --sidebar-foreground: 190 16% 78%;
-    --sidebar-muted: 195 10% 54%;
-    --sidebar-accent: 172 66% 54%;
-    --sidebar-active: 200 20% 16%;
-    --sidebar-border: 200 20% 16%;
+    --chart-grid: 43 8% 17%;
 
-    --chart-1: 172 62% 52%;
-    --chart-2: 38 92% 60%;
-    --chart-3: 214 88% 68%;
-    --chart-4: 346 80% 68%;
-    --chart-5: 92 52% 58%;
-    --chart-6: 20 86% 64%;
-    --chart-7: 197 82% 60%;
-    --chart-8: 215 18% 66%;
-    --chart-grid: 200 14% 21%;
+    --destructive: 5 82% 65%;
+    --destructive-foreground: 0 0% 7%;
+    --success: 151 50% 53%;
+    --success-foreground: 0 0% 7%;
+    --warning: 24 88% 58%;
+    --warning-foreground: 0 0% 7%;
+    --info: 215 60% 70%;
+    --info-foreground: 0 0% 7%;
+
+    --platform-claude: 17 76% 63%;
+    --platform-claude-ink: 18 86% 72%;
+    --platform-gemini: 217 90% 67%;
+    --platform-gemini-ink: 216 94% 76%;
+
+    --chart-1: 216 70% 68%;
+    --chart-2: 41 65% 62%;
+    --chart-3: 160 45% 55%;
+    --chart-4: 13 72% 64%;
+    --chart-5: 195 52% 58%;
+    --chart-6: 340 55% 66%;
+    --chart-7: 85 36% 58%;
+    --chart-8: 30 8% 64%;
+  }
+
+  /* 藏蓝 */
+  :root[data-palette='navy'] {
+    --background: 220 24% 97%;
+    --surface-subtle: 220 20% 94%;
+    --card: 0 0% 100%;
+    --card-foreground: 222 40% 12%;
+    --elevated: 0 0% 100%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 222 40% 12%;
+    --foreground: 222 40% 12%;
+
+    --primary: 221 72% 45%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 222 32% 24%;
+    --secondary-foreground: 0 0% 100%;
+    --muted: 220 20% 94%;
+    --muted-foreground: 220 12% 42%;
+    --accent: 221 72% 45%;
+    --accent-foreground: 0 0% 100%;
+
+    --brand: 216 85% 56%;
+    --brand-foreground: 0 0% 100%;
+    --brand-ink: 221 72% 42%;
+    --link: 221 72% 42%;
+
+    --border: 220 18% 89%;
+    --border-strong: 220 14% 79%;
+    --input: 220 14% 81%;
+    --ring: 221 80% 55%;
+
+    --shadow-tint: 222 45% 14%;
+    --edge: 222 35% 22% / 0.08;
+
+    --sidebar: 222 45% 10%;
+    --sidebar-foreground: 218 25% 82%;
+    --sidebar-muted: 219 16% 56%;
+    --sidebar-accent: 214 90% 68%;
+    --sidebar-active: 222 36% 17%;
+    --sidebar-border: 222 32% 17%;
+
+    --chart-grid: 220 18% 89%;
+  }
+
+  :root[data-palette='navy'].dark {
+    --background: 222 40% 7%;
+    --surface-subtle: 222 34% 9.5%;
+    --card: 222 30% 11%;
+    --card-foreground: 216 30% 91%;
+    --elevated: 222 26% 14.5%;
+    --popover: 222 28% 12.5%;
+    --popover-foreground: 216 30% 91%;
+    --foreground: 216 30% 91%;
+
+    --primary: 214 88% 66%;
+    --primary-foreground: 222 50% 9%;
+    --secondary: 216 24% 86%;
+    --secondary-foreground: 222 40% 12%;
+    --muted: 222 24% 16%;
+    --muted-foreground: 218 14% 63%;
+    --accent: 214 88% 66%;
+    --accent-foreground: 222 50% 9%;
+
+    --brand: 214 88% 66%;
+    --brand-foreground: 222 50% 9%;
+    --brand-ink: 214 92% 74%;
+    --link: 214 92% 74%;
+
+    --border: 222 22% 19%;
+    --border-strong: 221 18% 29%;
+    --input: 221 18% 25%;
+    --ring: 214 88% 66%;
+
+    --shadow-tint: 222 60% 3%;
+    --edge: 216 60% 96% / 0.08;
+
+    --sidebar: 222 44% 6%;
+    --sidebar-foreground: 218 25% 80%;
+    --sidebar-muted: 219 16% 54%;
+    --sidebar-accent: 214 90% 70%;
+    --sidebar-active: 222 32% 14%;
+    --sidebar-border: 222 28% 14%;
+
+    --chart-grid: 222 22% 19%;
+  }
+
+  /* 石墨 */
+  :root[data-palette='graphite'] {
+    --background: 240 5% 96.5%;
+    --surface-subtle: 240 5% 93.5%;
+    --card: 0 0% 100%;
+    --card-foreground: 240 8% 9%;
+    --elevated: 0 0% 100%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 8% 9%;
+    --foreground: 240 8% 9%;
+
+    --primary: 240 6% 11%;
+    --primary-foreground: 0 0% 99%;
+    --secondary: 240 4% 30%;
+    --secondary-foreground: 0 0% 99%;
+    --muted: 240 5% 93.5%;
+    --muted-foreground: 240 4% 41%;
+    --accent: 240 6% 11%;
+    --accent-foreground: 0 0% 99%;
+
+    --brand: 240 5% 24%;
+    --brand-foreground: 0 0% 99%;
+    --brand-ink: 240 6% 14%;
+    --link: 214 72% 42%;
+
+    --border: 240 6% 89%;
+    --border-strong: 240 5% 79%;
+    --input: 240 5% 81%;
+    --ring: 240 5% 40%;
+
+    --shadow-tint: 240 20% 10%;
+    --edge: 240 10% 15% / 0.09;
+
+    --sidebar: 240 6% 7%;
+    --sidebar-foreground: 240 5% 82%;
+    --sidebar-muted: 240 4% 54%;
+    --sidebar-accent: 0 0% 98%;
+    --sidebar-active: 240 5% 14%;
+    --sidebar-border: 240 5% 14%;
+
+    --chart-grid: 240 6% 89%;
+  }
+
+  :root[data-palette='graphite'].dark {
+    --background: 240 7% 5%;
+    --surface-subtle: 240 6% 7.5%;
+    --card: 240 5% 9%;
+    --card-foreground: 0 0% 93%;
+    --elevated: 240 5% 12%;
+    --popover: 240 5% 10.5%;
+    --popover-foreground: 0 0% 93%;
+    --foreground: 0 0% 93%;
+
+    --primary: 0 0% 96%;
+    --primary-foreground: 240 8% 8%;
+    --secondary: 240 5% 84%;
+    --secondary-foreground: 240 8% 9%;
+    --muted: 240 4% 14.5%;
+    --muted-foreground: 240 4% 62%;
+    --accent: 0 0% 96%;
+    --accent-foreground: 240 8% 8%;
+
+    --brand: 0 0% 88%;
+    --brand-foreground: 240 8% 8%;
+    --brand-ink: 0 0% 96%;
+    --link: 214 90% 72%;
+
+    --border: 240 4% 17%;
+    --border-strong: 240 4% 27%;
+    --input: 240 4% 23%;
+    --ring: 240 4% 62%;
+
+    --shadow-tint: 240 30% 2%;
+    --edge: 0 0% 100% / 0.08;
+
+    --sidebar: 240 8% 3.5%;
+    --sidebar-foreground: 240 5% 80%;
+    --sidebar-muted: 240 4% 52%;
+    --sidebar-accent: 0 0% 98%;
+    --sidebar-active: 240 5% 11%;
+    --sidebar-border: 240 5% 12%;
+
+    --chart-grid: 240 4% 17%;
   }
 }
 
-/* 总览分时趋势专用分类色。
- * 语义：1 蓝=主体/正常，2 琥珀=需关注，3 青=恢复，4 玫红=失败，5 墨蓝=其他。
- * 前四位在 OKLCH 里取相近的亮度与饱和度，视觉权重一致；第 5 位与蓝同色系，
- * 靠明度拉开（亮色取深、暗色取浅），正常视觉和红、绿、蓝三类色盲模拟下都不会与前四位混淆。
- * 亮色琥珀、青对白底不足 3:1，图例同时显示数值，并可切换为数据表。 */
+/* 总览分时趋势专用分类色（三套配色共用）。
+ * 语义：1 蓝=主体/正常，2 金=需关注，3 青绿=成功/恢复，4 砖红=失败，5 墨蓝=其他。
+ * 第 5 位与蓝同色系，靠明度拉开（亮色取深、暗色取浅）。任意两色在正常视觉和红、绿、蓝三类色盲模拟下的
+ * OKLab 色差都不低于 0.10，其中“成功 / 失败”这一对在绿色盲下为 0.12。
+ * 亮色的金、青绿对白底不足 3:1，图例同时显示数值，并可切换为数据表。 */
 :root {
-  --trend-1: #487cde;
-  --trend-2: #e49e38;
-  --trend-3: #20a89b;
-  --trend-4: #e05864;
-  --trend-5: #2f4a8a;
-  --trend-other: #a1a1aa;
-  --trend-line: #64748b;
+  --trend-1: #3f68b8;
+  --trend-2: #d3a23a;
+  --trend-3: #31a593;
+  --trend-4: #bf4540;
+  --trend-5: #2b3a5c;
+  --trend-other: #a8a29a;
+  --trend-line: #6b665e;
 }
 .dark {
-  --trend-1: #5889e6;
-  --trend-2: #dc7705;
-  --trend-3: #12a195;
-  --trend-4: #dc5c66;
-  --trend-5: #8fd3fa;
-  --trend-other: #71717a;
-  --trend-line: #94a3b8;
+  --trend-1: #6790dc;
+  --trend-2: #d9a441;
+  --trend-3: #4cc4ae;
+  --trend-4: #dc5f59;
+  --trend-5: #b9cff2;
+  --trend-other: #6f6a62;
+  --trend-line: #a39d90;
 }
 
 @theme inline {
@@ -199,6 +387,11 @@
   --color-border-strong: hsl(var(--border-strong));
   --color-input: hsl(var(--input));
   --color-ring: hsl(var(--ring));
+
+  --color-brand: hsl(var(--brand));
+  --color-brand-foreground: hsl(var(--brand-foreground));
+  --color-brand-ink: hsl(var(--brand-ink));
+  --color-link: hsl(var(--link));
 
   --color-platform-claude: hsl(var(--platform-claude));
   --color-platform-claude-ink: hsl(var(--platform-claude-ink));

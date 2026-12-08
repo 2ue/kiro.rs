@@ -428,7 +428,7 @@ function AccountEventsView({ onSelect, platform }: { onSelect: (record: AdminAud
                       <TableCell className="max-w-64">
                         <button
                           type="button"
-                          className="block max-w-full truncate text-left text-xs font-medium hover:text-primary hover:underline"
+                          className="block max-w-full truncate text-left text-xs font-medium hover:text-link hover:underline"
                           title={`只看这个账号：${event.accountLabel}`}
                           onClick={(e) => { e.stopPropagation(); update({ account: `#${event.accountId}`, source: event.source }) }}
                         >

@@ -217,34 +217,37 @@ function UsageTierBadge({ tier, inFlight }: { tier: UsageTier; inFlight?: number
 
 function TokenSummaryCard({ metrics, className }: { metrics: UsageOverviewMetrics; className?: string }) {
   const total = totalTokenUsage(metrics)
+  // 圆点颜色与分时趋势里 Token 视图的四个系列一致。
   const items = [
-    { label: '输入', value: metrics.inputTokens, className: 'text-emerald-600 dark:text-emerald-400' },
-    { label: '输出', value: metrics.outputTokens, className: 'text-blue-800 dark:text-sky-300' },
-    { label: '缓存读', value: metrics.cacheReadInputTokens, className: 'text-sky-600 dark:text-sky-400' },
-    { label: '缓存写', value: metrics.cacheCreationInputTokens, className: 'text-amber-600 dark:text-amber-400' },
+    { label: '输入', value: metrics.inputTokens, color: 'var(--trend-3)' },
+    { label: '输出', value: metrics.outputTokens, color: 'var(--trend-5)' },
+    { label: '缓存读', value: metrics.cacheReadInputTokens, color: 'var(--trend-1)' },
+    { label: '缓存写', value: metrics.cacheCreationInputTokens, color: 'var(--trend-2)' },
   ]
   return (
     <div className={cn(
-      'relative flex min-h-[6.5rem] flex-col justify-between overflow-hidden rounded-xl bg-card p-4 shadow-sm transition hover:shadow-md',
+      'flex min-h-[6.5rem] flex-col justify-between rounded-xl bg-card px-4 py-3.5 shadow-sm transition-shadow hover:shadow-md',
       className,
     )}>
-      <span className="absolute left-0 top-4 h-8 w-1 rounded-r-full bg-amber-500" />
-      <div className="flex items-start justify-between gap-2 pl-2.5">
+      <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <div className="text-[0.72rem] font-semibold text-muted-foreground">Token</div>
-          <div className="mt-1 break-words text-2xl font-semibold tracking-tight tabular-nums text-amber-600 dark:text-amber-400" title={formatNumber(total)}>
+          <div className="text-[0.72rem] font-medium text-muted-foreground">Token</div>
+          <div className="mt-1.5 break-words text-[1.6rem] font-semibold leading-8 tracking-tight tabular-nums text-foreground" title={formatNumber(total)}>
             {formatCompact(total)}
           </div>
         </div>
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-amber-600 dark:text-amber-400 [&_svg]:size-4">
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4">
           <Layers3 />
         </div>
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 pl-2.5 text-[0.72rem] leading-4 sm:grid-cols-4">
+      <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-[0.72rem] leading-4 sm:grid-cols-4">
         {items.map((item) => (
           <div key={item.label} className="min-w-0">
-            <div className="text-muted-foreground">{item.label}</div>
-            <div className={cn('truncate font-semibold tabular-nums', item.className)} title={formatNumber(item.value)}>
+            <div className="flex items-center gap-1.5 text-muted-foreground">
+              <span className="size-1.5 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
+              {item.label}
+            </div>
+            <div className="mt-0.5 truncate text-[0.8rem] font-semibold tabular-nums text-foreground" title={formatNumber(item.value)}>
               {formatCompact(item.value)}
             </div>
           </div>
@@ -415,14 +418,14 @@ function OverallSummarySection({
           value={formatUsdFixed2(billing.rawCostUsd)}
           desc="按上游原始 usage 计价"
           icon={<DollarSign />}
-          tone="warning"
+          tone="default"
         />
         <SummaryStatCard
           title="账号成本"
           value={formatUsdFixed2(accountCostUsd)}
           desc="上游原始成本 × 各账号成本倍率"
           icon={<Wallet />}
-          tone="warning"
+          tone="default"
         />
         <SummaryStatCard
           title="差额"
@@ -539,7 +542,7 @@ function AccountsSection({
           value={formatUsdFixed2(billing.rawCostUsd)}
           desc={`账号成本 ${formatUsdFixed2(totalAccountCostUsd)}（× 各账号倍率）`}
           icon={<DollarSign />}
-          tone="warning"
+          tone="default"
         />
         <StatCard
           title="展示计费"

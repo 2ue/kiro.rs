@@ -403,7 +403,7 @@ export function RoutesPage() {
         <StatCard title="路由" value={routes.length} desc={`内置 ${builtinCount} · 自定义 ${customCount}`} icon={<RouteIcon />} tone="primary" />
         <StatCard title="已停用" value={disabledCount} desc={disabledCount ? "停用的入口返回 404" : "全部入口可用"} icon={<RouteIcon />} tone={disabledCount ? "warning" : "success"} />
         <StatCard title="地址格式" value="/{平台}/{路由名}" desc="地址以平台开头：/claude、/gemini；平台的默认路由不带路由名" icon={<Link2 />} tone="info" />
-        <StatCard title="命中判定阈值" value={runtime.data ? `${formatNumber(savedThreshold)} Token` : "—"} desc="用量页“缓存命中较高”的统计阈值" icon={<Info />} tone="warning" />
+        <StatCard title="命中判定阈值" value={runtime.data ? `${formatNumber(savedThreshold)} Token` : "—"} desc="用量页“缓存命中较高”的统计阈值" icon={<Info />} tone="default" />
       </StatGrid>
 
       <SectionCard

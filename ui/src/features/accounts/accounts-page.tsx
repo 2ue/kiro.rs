@@ -116,7 +116,7 @@ type EditorState = {
   copiedFrom: { id: number; name: string } | null;
 };
 
-const RUNTIME_LINK_CLASS = "mx-0.5 text-primary underline-offset-4 hover:underline";
+const RUNTIME_LINK_CLASS = "mx-0.5 text-link underline-offset-4 hover:underline";
 
 /** 分段选择（与 main 账号页的“启用状态 / 账号状况”一致）：每项带数量。 */
 function Segmented<T extends string>({ label, value, items, onChange }: {

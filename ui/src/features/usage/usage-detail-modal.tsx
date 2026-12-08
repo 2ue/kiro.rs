@@ -371,7 +371,7 @@ export function UsageDetailModal({
               {accountId != null ? (
                 <Link
                   to={scopedLink('/accounts', record.platform, { q: `#${accountId}` })}
-                  className="break-all text-sm text-primary underline-offset-2 hover:underline"
+                  className="break-all text-sm text-link underline-offset-2 hover:underline"
                   title="到账号页查看这个账号"
                   onClick={onClose}
                 >

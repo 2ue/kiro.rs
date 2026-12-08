@@ -104,7 +104,7 @@ export function RouteInjectionEditor({
     <div className="space-y-4">
       <p className="text-xs leading-5 text-muted-foreground">
         每一项单独设置，“跟随默认”使用全局默认。注入的文本在
-        <Link className="mx-1 text-primary underline-offset-2 hover:underline" to={withNavigationPlatform("/policy-templates?tab=injection", search)}>策略模板</Link>
+        <Link className="mx-1 text-link underline-offset-2 hover:underline" to={withNavigationPlatform("/policy-templates?tab=injection", search)}>策略模板</Link>
         页面编辑，各路由的开关总览见那里的“路由矩阵”。
       </p>
       <SettingGroup title="提示词注入" desc="决定发往上游的 system 里附加哪些提示词；开关按路由生效，文本全局共用。">

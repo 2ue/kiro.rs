@@ -190,7 +190,7 @@ export function DateTimeRangePicker({
           <div className="flex items-baseline gap-2">
             <span className="text-sm font-semibold tabular-nums">{view.year} 年 {view.month + 1} 月</span>
             {!isCurrentMonth && (
-              <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => setView(monthOf(today))}>
+              <button type="button" className="text-xs font-medium text-link hover:underline" onClick={() => setView(monthOf(today))}>
                 回到本月
               </button>
             )}
@@ -232,7 +232,7 @@ export function DateTimeRangePicker({
                 >
                   {cell.day}
                   {cell.key === today && (
-                    <span className={cn('absolute bottom-1 size-1 rounded-full', solid ? 'bg-primary-foreground' : 'bg-primary')} />
+                    <span className={cn('absolute bottom-1 size-1 rounded-full', solid ? 'bg-primary-foreground' : 'bg-brand')} />
                   )}
                 </button>
               )
