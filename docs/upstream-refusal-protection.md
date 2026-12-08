@@ -40,23 +40,20 @@
 
 `deliveryBilling` 是计量诊断。成功记录携带它时，管理页显示“计量与计费详情”，不会仅据此显示“错误元数据”。
 
-## 独立处理费
+## 独立上游拒绝附加用量
 
-`handlingFee.enabled` 和 `handlingFee.amountUsd` 独立于会话保护总开关，默认关闭、金额 `0`。金额是最终固定美元费用，最多 8 位小数，上限 1000 美元；不是模型生成 token 的计数。金额不叠加用户或分组的 token 售价倍率。
+`handlingFee.enabled` 与会话保护总开关分离，默认关闭。它把明确允许收费的终态上游内容拒绝，投影为请求计量里的**附加输出 token**；它不修改真实上游 usage，也不代表 K1 已经直接从用户余额扣了一笔固定美元费用。最终计费仍按服务现有 usage 计费路径处理。
 
-同一份 `upstreamErrorMarkers` 同时供会话保护和费用收据使用。只有上游错误命中且金额为正时生成收据。本地规则拦截、会话已封禁、普通成功响应不生成上游处理费。真实 usage、错误响应、账号选择和重试策略不因计费开关改变。
+收费资格不再复用 `upstreamErrorMarkers`。该字段只用于可信上游错误的风控/会话保护匹配；收费由独立的 `chargeableReasons` 白名单决定，缺省仅含 `CONTENT_FILTERED` 和 `CYBER`。模型权限不足（包括 `model_access_restricted`）、selected-model 会话无法继续、认证失败、限流、超时、网络故障、5xx、本地拦截、未知原因及可信内部探针均不收费。内部探针 Key 必须显式标记，默认关闭；不要把普通用户 Key 标为探针。
 
-收据保存在已有风控事件中，包含原始请求证据、上游错误、规则版本、命中标识、金额和 `settlement=receiving_gateway_required`。`handlingFeeAssessment` 是收据试算记录，不能当作已经扣款。
+USD 折算模式和直接 token 模式都会先得到目标附加量，再按 `maxAddedOutputTokens` 封顶。缺省上限为 100,000，服务硬上限也为 100,000；旧配置缺字段时保留原 enabled 状态并使用有限默认值。这里限制的是**附加量**，真实上游输出不会被裁短；总 billable output 可以是原始输出加上封顶后的附加量。超大的美元配置或直接 token 配置不能绕过 cap。附加用量为零时不增加输出 token。
 
-启用且金额为正时，推理响应头附带 `x-policy-fee-lookup: v1`。接入网关在该次响应完成后，用同一个上游鉴权 Key 查询：
+每次上游尝试独立判定资格。拒绝后切换账号、fallback、重试或救援会清除当前收费候选；历史 marker 只留在审计信息中，不能使后续成功结果追收费用。只有最终对外结果仍是允许收费的可信内容拒绝，才会产生一次收费决定。账号模型权限错误和技术错误即使碰巧匹配风控 marker，也不会进入收费白名单。
 
-```text
-GET /v1/request-billing/{request_id}
-GET /cc/v1/request-billing/{request_id}
-```
+最终附加量在终态响应处理时选定并固化为同一份不可变决定。Messages JSON、Messages SSE、Chat Completions、Responses、本地账号、外部池、重试/救援后的 usage recorder 都读取这份决定；不会由各协议再次按配置各算一次。SSE 在 `message_stop` 或协议对应的干净终态确认前暂存终态 usage，不把附加量提前写入流式 usage 预览；传输中断或本地处理失败会丢弃尚未确认的收费候选。最终响应 usage、内部 usage 记录和费用审计应对应相同的 billable output token 数。
 
-`/na`、`/ha` 同样支持。查询是只读操作，按鉴权 Key 隔离；找不到对应收据时返回 404。返回版本 1、USD、scale 8、整数 `amountUnits`，避免浮点精度变化。推理错误正文不附加金额。
+结构化技术错误的 `type` 和 `code` 分别检查，任一字段表明认证、限流、超时或服务故障时，都不能被另一字段里的内容风险标记覆盖。后续可信权限或技术故障即使不匹配自定义风控关键词，也会清除之前的收费候选；普通 usage 更新不会被误当作新故障。
 
-接入网关必须明确启用收据结算并设置单次金额上限，按自己的原始业务请求合并内部重试和多个账号产生的收据，利用独立的固定幂等键入账一次。账单应把费用标为 `policy_fee` / `upstream_handling_fee`，真实输出 token 为 0 时仍保留 0。该费用不得伪装成上游 token 成本，不应占用上游账号的 token 成本配额。
+本地和外池工具调用及后续事件会按原顺序暂存，干净终态确认后再释放；最终拒答、技术错误或传输中断会移除未提交的工具调用。JSON 最终可信拒答同样移除工具块，保留真实文本和 usage 基数。正常工具完成保留原有顺序与内容。
 
-常规 sub2api 不会自动消费此收据协议，需要配套接入适配。多层中继每一层的结算边界必须明确，不能假设通过普通错误体就已向最终用户扣款。未提供结算金额、未开启接入方开关或未升级接入链路时，保留默认关闭状态。
+接入网关应按既有 usage 计费语义处理附加 output token；需要核对某次判断时，以 usage 记录的 `handlingFeeAssessment` / `upstreamTokenSurcharge` 为内部审计数据，不要把风控 marker 或中间尝试记录直接当作最终扣费依据。

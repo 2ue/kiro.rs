@@ -6057,37 +6057,61 @@ impl CredentialUsageContext {
                 standard_usage_for_status(status, usage)
             }
         });
+        let downstream_stop_reason = self.request.downstream_stop_reason.lock().clone();
         if !defer_to_source
             && let Some(fee) = self.request.latency.inference_attempt_budget.handling_fee()
         {
-            if status != UsageRecordStatus::Success && fee.terminal_public_refusal().is_some() {
+            // `empty_success` is an internal bookkeeping conversion for a valid
+            // zero-output refusal before the delivery finalizer materializes its
+            // public refusal body. It remains a successful refusal decision; an
+            // actual upstream/stream Error never sets this flag.
+            let terminal_content_refusal = (status == UsageRecordStatus::Success || empty_success)
+                && fee.chargeable()
+                && fee.terminal_public_refusal().is_some()
+                && downstream_stop_reason.as_deref() == Some("refusal");
+            let finalized_content_refusal = fee.finalized_charge().is_some();
+            if terminal_content_refusal {
                 // A trusted upstream risk refusal can consume real input and
-                // cache tokens even when no answer is delivered. Keep that
-                // usage as the billing base; the configured fee is additive.
+                // cache tokens even when no answer is delivered. A successful
+                // final refusal also settles against the original upstream
+                // snapshot, so its wire usage and recorder use the same base.
                 if let Some(raw_usage) = raw_usage {
                     standard_usage = raw_usage;
                 } else if let Some(upstream_usage) = fee.observed_upstream_usage() {
                     standard_usage = upstream_usage;
                 }
             }
+            if status == UsageRecordStatus::Success && fee.chargeable() && !terminal_content_refusal
+            {
+                // An earlier trusted risk signal cannot carry a fee into an
+                // ordinary successful completion.
+                fee.clear_current_charge_eligibility();
+            }
             if fee.matched() {
                 fee.set_observed_upstream_usage(standard_usage);
             }
-            match fee.charge(
-                &self.request.pricing_catalog,
-                &self.request.model,
-                standard_usage.output_tokens,
-            ) {
-                Ok(Some(charge)) => {
-                    standard_usage.output_tokens = charge.billable_output_tokens;
-                    self.request.merge_error_metadata(Some(
-                        json!({"upstreamTokenSurcharge":charge.audit_json()}),
-                    ));
-                }
-                Err(error) => self.request.merge_error_metadata(Some(
-                    json!({"upstreamTokenSurcharge":{"applied":false,"reason":error.to_string()}}),
-                )),
-                Ok(None) => {}
+            if terminal_content_refusal
+                && super::handling_fee::chargeable_http_status(
+                    self.credential_attempts
+                        .iter()
+                        .rev()
+                        .find_map(|attempt| attempt.status),
+                )
+                && let Ok(Some(charge)) = fee.charge(
+                    &self.request.pricing_catalog,
+                    &self.request.model,
+                    standard_usage.output_tokens,
+                )
+            {
+                standard_usage.output_tokens = charge.billable_output_tokens;
+                self.request.merge_error_metadata(Some(
+                    json!({"upstreamTokenSurcharge":charge.audit_json()}),
+                ));
+            }
+            if (terminal_content_refusal || finalized_content_refusal)
+                && let Some(charge) = fee.finalized_charge()
+            {
+                standard_usage.output_tokens = charge.billable_output_tokens;
             }
         }
         let pricing = self.request.pricing_catalog.estimate(
@@ -13997,7 +14021,7 @@ fn create_sse_stream(
                                                 let suppressed_before = state
                                                     .ctx
                                                     .suppressed_tool_context_leak_blocks();
-                                                if let Some(metadata) = state.usage_guard.context().request.latency.inference_attempt_budget.refusal_metadata(&event)
+                                                let policy_interrupted = if let Some(metadata) = state.usage_guard.context().request.latency.inference_attempt_budget.refusal_metadata(&event)
                                                 {
                                                     state.completion.report_refusal_with_content_policy(
                                                         &state.usage_guard.context().request.request_id,
@@ -14008,33 +14032,22 @@ fn create_sse_stream(
                                                     state.usage_guard.context().request.record_upstream_screening_incident(
                                                         state.completion.credential_id(),state.usage_guard.context().credential_label.clone(),&metadata).await;
                                                     state.usage_guard.context().request.merge_error_metadata(Some(json!({ "upstreamRefusal": metadata })));
-                                                    if state.usage_guard.context().request.latency.inference_attempt_budget.policy_interrupted() {
-                                                        // Do not process later content/tool frames from this chunk,
-                                                        // or wait for EOF before enforcing the configured hold.
-                                                        break;
-                                                    }
+                                                    state.usage_guard.context().request.latency.inference_attempt_budget.policy_interrupted()
+                                                } else {
+                                                    false
+                                                };
+                                                if policy_interrupted {
+                                                    // Record the authoritative refusal in StreamContext
+                                                    // before stopping this chunk. Besides selecting the
+                                                    // refusal terminal, this discards any earlier tool
+                                                    // blocks buffered until the attempt outcome is known.
+                                                    let _ = state.ctx.process_kiro_event(&event);
+                                                    // Do not process later content/tool frames from this
+                                                    // chunk, or wait for EOF before enforcing the hold.
+                                                    break;
                                                 }
-                                                let mut sse_events =
+                                                let sse_events =
                                                     state.ctx.process_kiro_event(&event);
-                                                // Code execution runs on the blocking pool, never
-                                                // on this async worker.
-                                                for pending in
-                                                    state.ctx.take_pending_code_executions()
-                                                {
-                                                    if let Some(policy)=state.usage_guard.context().request.latency.inference_attempt_budget.pool_screening() {policy.mark_replay_unsafe();}
-                                                    let input = pending.input.clone();
-                                                    let result =
-                                                        super::code_execution::execute_blocking(
-                                                            pending.input,
-                                                            pending.config,
-                                                        )
-                                                        .await;
-                                                    sse_events.extend(
-                                                        state
-                                                            .ctx
-                                                            .complete_code_execution(input, result),
-                                                    );
-                                                }
                                                 if state.ctx.suppressed_tool_context_leak_blocks()
                                                     > suppressed_before
                                                 {
@@ -14431,6 +14444,35 @@ fn create_sse_stream(
                                     state.ctx.record_stream_error("api_error", if scenario == EmptyResponseScenario::ModelAccessRestricted { "model_access_restricted" } else { "content_refusal" });
                                 }
                             }
+                            let mut deferred_code_execution_events = Vec::new();
+                            if !state.ctx.has_stream_error()
+                                && state.ctx.upstream_content_filter_refusal().is_none()
+                            {
+                                // A same-attempt refusal may arrive after a complete server tool
+                                // event. Defer its side effect until the attempt reaches a clean
+                                // terminal state.
+                                for pending in state.ctx.take_pending_code_executions() {
+                                    if let Some(policy) = state
+                                        .usage_guard
+                                        .context()
+                                        .request
+                                        .latency
+                                        .inference_attempt_budget
+                                        .pool_screening()
+                                    {
+                                        policy.mark_replay_unsafe();
+                                    }
+                                    let input = pending.input.clone();
+                                    let result = super::code_execution::execute_blocking(
+                                        pending.input,
+                                        pending.config,
+                                    )
+                                    .await;
+                                    deferred_code_execution_events.extend(
+                                        state.ctx.complete_code_execution(input, result),
+                                    );
+                                }
+                            }
                             let had_stream_error_before_finalization = state.ctx.has_stream_error();
                             if had_stream_error_before_finalization {
                                 state.ctx.restore_committed_delivery(if state.downstream_committed {
@@ -14457,6 +14499,16 @@ fn create_sse_stream(
                                     },
                                 )
                             };
+                            if !deferred_code_execution_events.is_empty() {
+                                let insertion = final_events
+                                    .iter()
+                                    .position(|event| event.event == "message_delta")
+                                    .unwrap_or(final_events.len());
+                                final_events.splice(
+                                    insertion..insertion,
+                                    deferred_code_execution_events,
+                                );
+                            }
                             if state.ctx.stream_error_detail().is_some_and(|(_, detail)| detail == FILTERED_TOOL_OUTPUT_DETAIL) {
                                 if !state.downstream_committed {
                                     match retry_stream_before_downstream_commit(
@@ -16808,6 +16860,10 @@ async fn handle_non_stream_request(
         if content_filter_refusal.is_some() {
             // A refusal can cut a tool call off mid-input. Never complete or report those calls.
             tool_json_buffers.clear();
+            tool_json_names.clear();
+            tool_uses.clear();
+            has_tool_use = false;
+            saw_completed_tool_use = false;
         }
         if !tool_json_buffers.is_empty() {
             for (tool_use_id, buffer) in std::mem::take(&mut tool_json_buffers) {

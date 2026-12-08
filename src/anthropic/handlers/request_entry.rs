@@ -56,11 +56,21 @@ async fn handle_messages_endpoint_scoped(
         .map(|provider| request_runtime_config(&state, provider))
         .unwrap_or_else(|| Arc::new(RequestRuntimeConfig::from_app_state(&state)));
     let policy = &runtime.request_screening.session_protection;
+    let trusted_internal_probe = request_api_key_id.as_deref().is_some_and(|request_key_id| {
+        runtime.provider_config.as_ref().is_some_and(|config| {
+            config.request_api_key_policies().iter().any(|key| {
+                key.trusted_internal_probe
+                    && crate::common::auth::request_api_key_id(&key.api_key) == request_key_id
+            })
+        })
+    });
     let fee = policy.handling_fee.configured_positive().then(|| {
-        Arc::new(super::super::handling_fee::HandlingFeeState::new(
+        let mut fee = super::super::handling_fee::HandlingFeeState::new(
             policy.handling_fee.clone(),
             policy.upstream_error_markers.clone(),
-        ))
+        );
+        fee.set_trusted_internal_probe(trusted_internal_probe);
+        Arc::new(fee)
     });
     let probe = fee.as_ref().map(|_| probe_raw_messages_body(&raw_body));
     let model = probe

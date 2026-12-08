@@ -2080,12 +2080,12 @@ fn external_stream_read_error_sse(request_id: &str) -> Bytes {
     Bytes::from(format!("event: error\ndata: {payload}\n\n"))
 }
 
-fn observe_external_policy_fee(budget: &InferenceAttemptBudget, value: &serde_json::Value) -> bool {
+fn observe_external_policy_fee(budget: &InferenceAttemptBudget, value: &serde_json::Value) {
     // Fee observation and content policy are independent. Only trusted error
     // envelopes arrive here; assistant text is never a risk-marker source.
-    let charged = budget
-        .handling_fee()
-        .is_some_and(|fee| fee.observe_upstream_error_json(value));
+    if let Some(fee) = budget.handling_fee() {
+        fee.observe_upstream_error_json(value);
+    }
     let event = crate::kiro::model::events::Event::Exception {
         exception_type: "external_error".into(),
         message: value.to_string(),
@@ -2101,9 +2101,8 @@ fn observe_external_policy_fee(budget: &InferenceAttemptBudget, value: &serde_js
         budget.refusal_metadata(&event)
     };
     if let Some(metadata) = metadata {
-        budget.observe_classified_external_refusal(&metadata, charged);
+        budget.observe_classified_external_refusal(&metadata);
     }
-    charged
 }
 
 pub enum ExternalPoolForwardOutcome {
@@ -11224,11 +11223,34 @@ impl ExternalPoolManager {
         };
         let usage = billing.as_ref().map(|billing| billing.reported_usage);
         let mut raw_usage = billing.as_ref().map(|billing| billing.raw_usage);
+        let final_content_refusal = downstream_stop_reason.as_deref() == Some("refusal");
+        // A recorded upstream marker is only a candidate. A stream that later
+        // fails with a transport/protocol error is a technical failure, so it
+        // must not turn that earlier candidate into a billable refusal. The
+        // structured content-filter refusal remains eligible because the
+        // upstream error adapter validated its exact error envelope.
+        let final_http_refusal = status == UsageRecordStatus::Error
+            && error_type.as_deref() == Some(ExternalAuthoritativeRefusal::ROUTE_ERROR)
+            && error_diagnostics
+                .status_code
+                .is_some_and(|status| matches!(status, 200 | 400 | 403))
+            && error_diagnostics.metadata.as_ref().is_some_and(|metadata| {
+                metadata
+                    .pointer("/upstreamRequestRefusal/type")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("content_filtered")
+                    && metadata.get("streamTransportError") != Some(&serde_json::Value::Bool(true))
+                    && metadata.get("terminalAlreadyForwarded")
+                        != Some(&serde_json::Value::Bool(true))
+            });
         let current_refusal_usage = route
             .inference_attempt_budget
             .handling_fee()
             .filter(|fee| {
-                status != UsageRecordStatus::Success && fee.terminal_public_refusal().is_some()
+                fee.terminal_public_refusal().is_some()
+                    && (fee.finalized_charge().is_some()
+                        || (status == UsageRecordStatus::Success && final_content_refusal)
+                        || final_http_refusal)
             })
             .and_then(|fee| {
                 raw_usage
@@ -11303,30 +11325,45 @@ impl ExternalPoolManager {
             .find_map(|attempt| attempt.outbound_model.clone());
         let latency_trace = external_usage_latency_trace(route);
         let mut error_metadata = error_diagnostics.metadata;
+        let mut handling_fee_cost_applied = false;
         if let Some(fee) = route.inference_attempt_budget.handling_fee() {
             if fee.matched() {
                 fee.set_observed_upstream_usage(external_usage_cache_snapshot(standard_usage));
             }
-            match fee.charge(
-                &route.pricing_catalog,
-                &route.requested_model(),
-                output_tokens,
-            ) {
-                Ok(Some(charge)) => {
-                    output_tokens = charge.billable_output_tokens;
-                    if let Some(price) = charge.output_cost_per_token {
-                        estimated_cost_usd += f64::from(charge.added_output_tokens) * price;
-                        pricing_available = true;
-                        pricing_model = Some(charge.pricing_model.clone());
-                    }
-                    error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
-                        charge.audit_json();
+            if fee.chargeable()
+                && ((status == UsageRecordStatus::Success && final_content_refusal)
+                    || final_http_refusal)
+                && (crate::anthropic::handling_fee::chargeable_http_status(
+                    error_diagnostics.status_code,
+                ) || final_http_refusal)
+                && let Ok(Some(charge)) = fee.charge(
+                    &route.pricing_catalog,
+                    &route.requested_model(),
+                    output_tokens,
+                )
+            {
+                output_tokens = charge.billable_output_tokens;
+                if let Some(price) = charge.output_cost_per_token {
+                    estimated_cost_usd += f64::from(charge.added_output_tokens) * price;
+                    pricing_available = true;
+                    pricing_model = Some(charge.pricing_model.clone());
+                    handling_fee_cost_applied = true;
                 }
-                Err(error) => {
-                    error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
-                        json!({"applied":false,"reason":error.to_string()});
+                error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
+                    charge.audit_json();
+            }
+            if let Some(charge) = fee.finalized_charge() {
+                // The public response adapter may have finalized before this
+                // recorder runs. Consume its exact output decision and include
+                // the additive cost once even when this code did not finalize it.
+                output_tokens = charge.billable_output_tokens;
+                if !handling_fee_cost_applied && let Some(price) = charge.output_cost_per_token {
+                    estimated_cost_usd += f64::from(charge.added_output_tokens) * price;
+                    pricing_available = true;
+                    pricing_model = Some(charge.pricing_model.clone());
                 }
-                Ok(None) => {}
+                error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
+                    charge.audit_json();
             }
         }
         let defer_intermediate = status != UsageRecordStatus::Success

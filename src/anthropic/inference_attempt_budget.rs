@@ -468,7 +468,7 @@ impl InferenceAttemptBudget {
         status: u16,
         error_type: Option<&str>,
         message: Option<&str>,
-        pricing: &super::pricing::PricingCatalog,
+        _pricing: &super::pricing::PricingCatalog,
     ) {
         let mut pending = self.deferred_usage.lock();
         let Some(pending) = pending.as_mut() else {
@@ -559,8 +559,7 @@ impl InferenceAttemptBudget {
             .get_or_insert_with(Default::default)
             .inference_attempts = Some(self.snapshot());
         if let Some(fee) = self.handling_fee() {
-            fee.begin_new_attempt();
-            if let Ok(Some(charge)) = fee.charge(pricing, &record.model, base_output) {
+            if let Some(charge) = fee.finalized_charge() {
                 record.output_tokens = charge.billable_output_tokens;
                 record.estimated_cost_usd += charge
                     .output_cost_per_token
@@ -687,10 +686,10 @@ impl InferenceAttemptBudget {
         side: super::pool_screening::PoolSide,
         metadata: &crate::kiro::model::events::MetadataEvent,
     ) -> bool {
-        let fee_matched = self
-            .handling_fee()
-            .is_some_and(|fee| fee.observe_trusted(metadata));
-        self.apply_upstream_refusal(side, metadata, fee_matched)
+        if let Some(fee) = self.handling_fee() {
+            fee.observe_trusted(metadata);
+        }
+        self.apply_upstream_refusal(side, metadata)
     }
 
     /// External fee provenance is the original JSON error envelope. Derived
@@ -698,34 +697,15 @@ impl InferenceAttemptBudget {
     pub(crate) fn observe_classified_external_refusal(
         &self,
         metadata: &crate::kiro::model::events::MetadataEvent,
-        original_fee_matched: bool,
     ) -> bool {
-        self.apply_upstream_refusal(
-            super::pool_screening::PoolSide::External,
-            metadata,
-            original_fee_matched,
-        )
+        self.apply_upstream_refusal(super::pool_screening::PoolSide::External, metadata)
     }
 
     fn apply_upstream_refusal(
         &self,
         side: super::pool_screening::PoolSide,
         metadata: &crate::kiro::model::events::MetadataEvent,
-        fee_matched: bool,
     ) -> bool {
-        // Persisted Legacy keeps its billable-refusal contract. Explicit global
-        // scopes separate independent fee observation from content blocking.
-        if fee_matched && self.pool_screening().is_none() {
-            let risk = super::risk_error::RiskError::from_metadata(metadata)
-                .with_policy_stop(true)
-                .with_non_retryable_request(
-                    self.protection()
-                        .is_some_and(|p| p.config.non_retryable_upstream_refusal),
-                );
-            self.set_risk_error(risk);
-            self.stop_for_policy();
-            return true;
-        }
         let Some(config) = self.content_policy(side) else {
             return false;
         };

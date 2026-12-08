@@ -1437,6 +1437,59 @@ fn credential_status_filters_keep_quota_and_account_errors_separate() {
 }
 
 #[test]
+fn structured_disable_reason_filter_and_facets_are_exact_and_searchable() {
+    let mut no_claude = credential_item(1, true, None, 0, 0.0, None);
+    no_claude.disabled_reason = Some("NoClaudeModels".into());
+    let mut restricted = credential_item(2, true, None, 0, 0.0, None);
+    restricted.disabled_reason = Some("ModelAccessRestricted".into());
+    let mut manual = credential_item(3, true, None, 0, 0.0, None);
+    manual.disabled_reason = Some("Manual".into());
+    let mut auth_streak = credential_item(4, false, None, 0, 0.0, None);
+    auth_streak.last_error_kind = Some("auth".into());
+    auth_streak.transient_failure_streak = 3;
+    let credentials = vec![no_claude, restricted, manual, auth_streak];
+
+    let query = CredentialListQuery {
+        disabled_reason: Some("NoClaudeModels".into()),
+        ..Default::default()
+    };
+    let matching = credentials
+        .iter()
+        .filter(|credential| credential_matches_query(credential, &query))
+        .map(|credential| credential.id)
+        .collect::<Vec<_>>();
+    assert_eq!(matching, vec![1]);
+
+    let facets = credential_filter_facets(&credentials, &CredentialListQuery::default());
+    assert_eq!(
+        facets.disabled_reason_counts.get("NoClaudeModels"),
+        Some(&1)
+    );
+    assert_eq!(
+        facets.disabled_reason_counts.get("ModelAccessRestricted"),
+        Some(&1)
+    );
+    assert_eq!(facets.disabled_reason_counts.get("Manual"), Some(&1));
+    assert_eq!(facets.account_error, 3);
+    assert!(credential_search_text(&credentials[0]).contains("无可用 claude 模型"));
+    assert!(credential_matches_query(
+        &credentials[0],
+        &CredentialListQuery {
+            q: Some("无可用 Claude 模型".into()),
+            ..Default::default()
+        },
+    ));
+
+    // 429/network/free-text messages do not create account error reason facets.
+    let mut rate_limited = credential_item(5, false, None, 0, 0.0, None);
+    rate_limited.last_error_kind = Some("rate_limit".into());
+    rate_limited.last_error_reason = Some("token_refresh_rate_limited".into());
+    let facets = credential_filter_facets(&[rate_limited], &CredentialListQuery::default());
+    assert!(facets.disabled_reason_counts.is_empty());
+    assert_eq!(facets.account_error, 0);
+}
+
+#[test]
 fn credential_quota_recovery_updates_health_facets_but_keeps_disabled_state() {
     let mut credential = credential_item(1, true, None, 0, 0.0, Some(100.0));
     credential.disabled_reason = Some("QuotaExceeded".into());
@@ -2002,6 +2055,7 @@ fn access_key_response_keeps_legacy_primary_field_and_lists_managed_policies() {
             max_concurrent_requests: 5,
             ..RequestAdmissionConfig::default()
         }),
+        trusted_internal_probe: false,
     }];
     let response = access_keys_response(
         &keys,
@@ -2043,6 +2097,7 @@ fn request_key_policy_validation_preserves_legacy_keys_and_fails_closed() {
             max_concurrent_requests: 5,
             ..RequestAdmissionConfig::default()
         }),
+        trusted_internal_probe: false,
     };
     assert!(validate_request_api_key_policies(&keys, std::slice::from_ref(&policy)).is_ok());
 

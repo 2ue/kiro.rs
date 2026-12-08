@@ -42,6 +42,7 @@ export interface CredentialFacetsResponse {
   accountError: number
   unknown: number
   healthById: Record<number, CredentialHealthStatus>
+  disabledReasonCounts: Record<string, number>
   updatedAt: string
 }
 
@@ -103,6 +104,7 @@ export interface CredentialsPageQuery {
   rpm?: number
   concurrency?: number
   status?: string
+  disabledReason?: string
   enabled?: boolean
   runtimeStatus?: string
   authMethod?: string
@@ -2819,6 +2821,7 @@ export interface RequestApiKeyItem {
   primary: boolean
   name: string
   enabled: boolean
+  trustedInternalProbe: boolean
   requestAdmission?: RequestAdmissionConfig
   usageLimits: KeyUsageLimit[]
 }
@@ -2852,6 +2855,7 @@ export interface CreateRequestApiKeyRequest {
   enabled?: boolean
   requestAdmission?: RequestAdmissionConfig
   usageLimits?: KeyUsageLimit[]
+  trustedInternalProbe?: boolean
 }
 
 export interface UpdateRequestApiKeyRequest {
@@ -2860,6 +2864,7 @@ export interface UpdateRequestApiKeyRequest {
   enabled?: boolean
   requestAdmission?: RequestAdmissionConfig
   usageLimits?: KeyUsageLimit[]
+  trustedInternalProbe?: boolean
 }
 
 export interface UpdateAdminApiKeyRequest {
@@ -3589,8 +3594,16 @@ export interface SessionProtectionConfig {
   nonRetryableLocalInterception?: boolean
   upstreamErrorMarkers: string[]
   blockMatchedErrorSession: boolean
-  handlingFee: { enabled: boolean; amountUsd: string; mode?: 'usd' | 'output_tokens'; outputTokens?: number }
+  handlingFee: {
+    enabled: boolean
+    amountUsd: string
+    mode?: 'usd' | 'output_tokens'
+    outputTokens?: number
+    maxAddedOutputTokens?: number
+    chargeableReasons?: UpstreamHandlingFeeReason[]
+  }
 }
+export type UpstreamHandlingFeeReason = 'content_filtered' | 'cyber'
 export interface GlobalScreeningPolicy {
   enabled: boolean
   localPoolEnabled: boolean

@@ -355,6 +355,15 @@ pub enum UpstreamHandlingFeeMode {
     OutputTokens,
 }
 
+/// Explicit upstream refusal classes that may receive an additive usage charge.
+/// This is intentionally separate from the broader session-protection markers.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "snake_case")]
+pub enum UpstreamHandlingFeeReason {
+    ContentFiltered,
+    Cyber,
+}
+
 impl UpstreamHandlingFeeMode {
     fn is_usd(&self) -> bool {
         *self == Self::Usd
@@ -363,6 +372,29 @@ impl UpstreamHandlingFeeMode {
 
 fn is_zero_output_tokens(value: &u64) -> bool {
     *value == 0
+}
+
+pub const MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS: u64 = 100_000;
+
+fn default_handling_fee_added_output_tokens() -> u64 {
+    MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS
+}
+
+fn is_default_handling_fee_added_output_tokens(value: &u64) -> bool {
+    *value == MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS
+}
+
+fn default_chargeable_reasons() -> Vec<UpstreamHandlingFeeReason> {
+    vec![
+        UpstreamHandlingFeeReason::ContentFiltered,
+        UpstreamHandlingFeeReason::Cyber,
+    ]
+}
+
+fn is_default_fee_reasons(value: &[UpstreamHandlingFeeReason]) -> bool {
+    value.len() == 2
+        && value[0] == UpstreamHandlingFeeReason::ContentFiltered
+        && value[1] == UpstreamHandlingFeeReason::Cyber
 }
 
 fn is_false(value: &bool) -> bool {
@@ -378,6 +410,20 @@ pub struct UpstreamHandlingFeeConfig {
     pub mode: UpstreamHandlingFeeMode,
     #[serde(skip_serializing_if = "is_zero_output_tokens")]
     pub output_tokens: u64,
+    /// Maximum additional billable output tokens for one request. This cap is
+    /// applied after either USD conversion or direct-token configuration.
+    #[serde(
+        default = "default_handling_fee_added_output_tokens",
+        skip_serializing_if = "is_default_handling_fee_added_output_tokens"
+    )]
+    pub max_added_output_tokens: u64,
+    /// Exact trusted content-refusal reasons allowed to receive a fee. Empty
+    /// means no fee reason is enabled; risk/session markers are not a fee list.
+    #[serde(
+        default = "default_chargeable_reasons",
+        skip_serializing_if = "is_default_fee_reasons"
+    )]
+    pub chargeable_reasons: Vec<UpstreamHandlingFeeReason>,
 }
 
 impl Default for UpstreamHandlingFeeConfig {
@@ -387,6 +433,8 @@ impl Default for UpstreamHandlingFeeConfig {
             amount_usd: "0".into(),
             mode: UpstreamHandlingFeeMode::Usd,
             output_tokens: 0,
+            max_added_output_tokens: default_handling_fee_added_output_tokens(),
+            chargeable_reasons: default_chargeable_reasons(),
         }
     }
 }
@@ -428,12 +476,19 @@ impl UpstreamHandlingFeeConfig {
         if self.output_tokens > i32::MAX as u64 {
             return Err("附加输出Token数不可超过2147483647；最终输出溢出时不执行附加".into());
         }
+        if self.max_added_output_tokens > MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS {
+            return Err(format!(
+                "单次附加输出 Token 上限不可超过{}",
+                MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS
+            ));
+        }
         Ok(())
     }
 
     /// This does not inspect request text or choose a model price.
     pub fn configured_positive(&self) -> bool {
         self.enabled
+            && self.max_added_output_tokens > 0
             && match self.mode {
                 UpstreamHandlingFeeMode::Usd => self.amount_units().is_ok_and(|amount| amount > 0),
                 UpstreamHandlingFeeMode::OutputTokens => self.output_tokens > 0,

@@ -5135,6 +5135,14 @@ pub struct RequestApiKeyPolicy {
     /// Usage caps (billed amount, credits, tokens) per period; empty means unlimited.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub usage_limits: Vec<crate::anthropic::request_key_limits::KeyUsageLimit>,
+    /// Explicitly trusted internal probe identities are exempt from content
+    /// refusal usage surcharges. Never infer this from request contents.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub trusted_internal_probe: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl RequestApiKeyPolicy {
@@ -9218,6 +9226,7 @@ mod tests {
                 max_concurrent_requests: 4,
                 ..RequestAdmissionConfig::default()
             }),
+            trusted_internal_probe: false,
         }]);
         file.admin_api_key = Some("sk-admin-file".to_string());
 
@@ -9245,6 +9254,7 @@ mod tests {
             name: "stale-file-entry".to_string(),
             enabled: true,
             request_admission: Some(RequestAdmissionConfig::default()),
+            trusted_internal_probe: false,
         }]);
 
         assert!(!database.fill_missing_access_keys_from(&file));

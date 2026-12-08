@@ -1330,6 +1330,22 @@ fn external_sse_error(message: &str) -> String {
     )
 }
 
+fn external_sse_content_filtered_error() -> String {
+    external_sse_event(
+        "error",
+        serde_json::json!({
+            "type":"error",
+            "error":{
+                "type":"content_filtered",
+                "code":"session_cannot_continue",
+                "message":"The upstream refused this content-filtered request.",
+                "stopReason":"CONTENT_FILTERED",
+                "stopDetails":{"refusal":{"category":"CYBER"}}
+            }
+        }),
+    )
+}
+
 fn external_sse_text_start() -> String {
     external_sse_event(
         "content_block_start",
@@ -11751,7 +11767,11 @@ fn external_risk_usage_projection_retains_input_cache_and_raw_output_for_additiv
         vec!["model_access_restricted".into()],
     );
     let metadata = serde_json::from_value(
-        serde_json::json!({"upstreamError":{"eventType":"error","code":"model_access_restricted","message":"restricted"}}),
+        serde_json::json!({
+            "stopReason":"CONTENT_FILTERED",
+            "stopDetails":{"refusal":{"category":"CYBER"}},
+            "tokenUsage":{"uncachedInputTokens":1000,"outputTokens":900,"cacheReadInputTokens":250,"cacheWriteInputTokens":500}
+        }),
     )
     .unwrap();
     assert!(fee.observe_trusted(&metadata));
@@ -24134,7 +24154,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
         ExternalStreamFakeStep::chunk(external_sse_message_start("msg_fee_external", 111)),
         ExternalStreamFakeStep::chunk(external_sse_text_start()),
         ExternalStreamFakeStep::chunk(external_sse_text_delta("abcd")),
-        ExternalStreamFakeStep::chunk(external_sse_error("model_access_restricted")),
+        ExternalStreamFakeStep::chunk(external_sse_content_filtered_error()),
     ])
     .await;
     let unused = ExternalStreamFakeServer::start(external_stream_success_steps(
@@ -24155,7 +24175,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
             output_tokens: 1234,
             ..Default::default()
         },
-        vec!["model_access_restricted".into()],
+        vec!["session_cannot_continue".into()],
     ));
     route.inference_attempt_budget.set_handling_fee(fee.clone());
     let pricing = route.pricing_catalog.clone();
@@ -24190,7 +24210,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
         "previously delivered content remains: {body}"
     );
     assert!(
-        body.contains("model_access_restricted") && body.contains("refused"),
+        body.contains("session_cannot_continue") && body.contains("refused"),
         "actual risk survives generic masking: {body}"
     );
     assert!(!body.contains("event: error"));
@@ -24207,7 +24227,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
         .unwrap();
     assert_eq!(
         output, 1235,
-        "abcd estimates one real output token plus one surcharge"
+        "one delivered token plus capped additive usage"
     );
     assert_eq!(failing.snapshot(), 1);
     assert_eq!(unused.snapshot(), 0);
@@ -24233,16 +24253,16 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
     );
     assert!(expected_cost.available);
     assert!((record.estimated_cost_usd - expected_cost.cost_usd).abs() < 1e-12);
-    let audit = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
-    assert_eq!(audit["rawOutputTokens"], 1);
-    assert_eq!(audit["addedOutputTokens"], 1234);
-    assert_eq!(audit["billableOutputTokens"], 1235);
+    assert_eq!(
+        record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"]["billableOutputTokens"],
+        1235
+    );
     assert_eq!(fee.audit().unwrap()["billableOutputTokens"], 1235);
     let raw = record
         .raw_upstream_error
         .as_ref()
         .expect("raw upstream error survives terminal delivery and usage recording");
-    assert!(raw.body.contains("model_access_restricted"));
+    assert!(raw.body.contains("content_filtered"));
     assert_eq!(raw.source, "external_pool_stream");
     assert!(
         record
@@ -24299,11 +24319,11 @@ async fn run_external_authoritative_fee_raw_base_regression(
         "message_delta",
         json!({"type":"message_delta","delta":{"stop_reason":null},"usage":reported(raw_output)}),
     );
-    let error = external_sse_error(if risk_error {
-        "model_access_restricted"
+    let error = if risk_error {
+        external_sse_content_filtered_error()
     } else {
-        "ordinary fixture transport error"
-    });
+        external_sse_error("ordinary fixture transport error")
+    };
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
     let steps = match segmentation {
         "same_chunk" => vec![ExternalStreamFakeStep::chunk(format!(
@@ -24338,7 +24358,7 @@ async fn run_external_authoritative_fee_raw_base_regression(
             output_tokens: 1234,
             ..Default::default()
         },
-        vec!["model_access_restricted".into()],
+        vec!["session_cannot_continue".into()],
     ));
     route.inference_attempt_budget.set_handling_fee(fee.clone());
     let pricing = route.pricing_catalog.clone();
@@ -24396,6 +24416,8 @@ async fn run_external_authoritative_fee_raw_base_regression(
     assert_eq!(raw.cache_creation_input_tokens, 500);
     assert_eq!(raw.cache_creation_5m_input_tokens, 400);
     assert_eq!(raw.cache_creation_1h_input_tokens, 100);
+    // This fixture is an explicit content-filter refusal; it is eligible only
+    // when this request's fee switch is enabled.
     let charged_risk = fee_enabled && risk_error;
     let base_output = raw_output.max(1);
     let expected = if charged_risk {
@@ -24711,18 +24733,15 @@ async fn handling_fee_external_authoritative_raw_base_selector_explicit_zero_ttl
             Some(expected_published),
             "publishing again must not accumulate output or revert TTLs: {source:?}"
         );
-        let charge = fee
-            .charge(
+        assert!(
+            fee.charge(
                 &guard.route.pricing_catalog,
                 "claude-sonnet-4-6",
                 expected_published.output_tokens,
             )
             .unwrap()
-            .unwrap();
-        assert_eq!(charge.raw_output_tokens, expected_published.output_tokens);
-        assert_eq!(
-            charge.billable_output_tokens,
-            expected_published.output_tokens + 1234
+            .is_none(),
+            "model_access_restricted is never a billable reason"
         );
     }
     drop(manager);
@@ -24770,7 +24789,10 @@ async fn handling_fee_external_authoritative_raw_base_attempt_cleanup() {
         } else {
             fee.begin_new_attempt();
         }
-        assert!(fee.matched(), "request-level historical risk remains known");
+        assert!(
+            !fee.matched(),
+            "a replacement attempt starts without fee eligibility"
+        );
         assert!(fee.terminal_public_refusal().is_none());
         assert!(fee.observed_upstream_usage().is_none());
 
@@ -25191,20 +25213,9 @@ async fn external_pool_transport_read_error_after_terminal_preserves_error_fee_a
             assert_eq!(raw.source, "external_pool_stream");
         }
         if prior_error && fee_enabled {
-            assert_eq!(
-                metadata["upstreamTokenSurcharge"]["addedOutputTokens"],
-                1234
-            );
-            assert_eq!(fee.audit().unwrap()["addedOutputTokens"], 1234);
-            assert_eq!(
-                fee.audit().unwrap()["reasonCode"],
-                "model_access_restricted"
-            );
-            assert_eq!(budget.risk_error().unwrap().code, "model_access_restricted");
-            assert_eq!(
-                fee.public_refusal().unwrap().code,
-                "model_access_restricted"
-            );
+            assert!(metadata.get("upstreamTokenSurcharge").is_none());
+            assert!(fee.finalized_charge().is_none());
+            assert!(fee.audit().is_none_or(|audit| audit["applied"] != true));
             assert_eq!(
                 *downstream_events_named(&events, "error")[0],
                 json!({
@@ -25911,10 +25922,13 @@ async fn authoritative_session_refusal_fee_uses_only_original_enabled_positive_m
         .await;
         let (body, raw_error) = read_response_body_text_allow_error(response).await;
         assert_eq!(raw_error, None);
-        let matched = enabled && tokens > 0 && marker == "session_cannot_continue";
+        let matched = enabled && tokens > 0;
         let record = wait_for_usage_record(&recorder, "req_authoritative_fee").await;
         assert_eq!(upstream.snapshot(), 1);
-        assert_eq!(budget.policy_stopped(), matched);
+        assert!(
+            !budget.policy_stopped(),
+            "fee configuration cannot stop routing"
+        );
         assert_eq!(fee.matched(), matched);
         if matched {
             assert!(!body.contains("event: error"));

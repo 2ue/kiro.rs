@@ -4071,6 +4071,9 @@ enum HandlerEventStreamFault {
     /// Every attempt: an empty assistantResponseEvent with messageStatus=COMPLETED plus usage.
     CompletedWithoutContentEveryAttempt,
     ZeroOutputRefusal,
+    ContentRefusalThenError,
+    ContentRefusalThenException,
+    ContentRefusalThenInvalidState,
     SelectedModelRefusalThenPending,
     ModelAccessRestrictedThenPending,
     ModelAccessRestrictedCodeThenPending,
@@ -4795,9 +4798,21 @@ async fn handler_eventstream_fault_upstream(
         }
         HandlerEventStreamFault::ToolThenRefusalSameChunk
         | HandlerEventStreamFault::CommittedTextThenToolRefusal => {
-            let mut rejected = eventstream_test_frame("toolUseEvent", json!({
-                "name":"Bash", "toolUseId":"toolu_discarded", "input":"{\"command\":\"printf discarded\"}", "stop":true,
-            }));
+            let (tool_name, tool_input) = if matches!(
+                state.fault,
+                HandlerEventStreamFault::CommittedTextThenToolRefusal
+            ) {
+                (
+                    "bash_code_execution",
+                    "{\"command\":\"printf side-effect\"}",
+                )
+            } else {
+                ("Bash", "{\"command\":\"printf discarded\"}")
+            };
+            let mut rejected = eventstream_test_frame(
+                "toolUseEvent",
+                json!({"name":tool_name,"toolUseId":"toolu_discarded","input":tool_input,"stop":true}),
+            );
             rejected.extend(eventstream_test_frame("metadataEvent", json!({
                 "stopReason":"CONTENT_FILTERED", "stopDetails":{"refusal":{"category":"CYBER"}},
                 "tokenUsage":{"uncachedInputTokens":100,"outputTokens":10},
@@ -4815,6 +4830,38 @@ async fn handler_eventstream_fault_upstream(
             } else {
                 handler_eventstream_bytes_response(rejected)
             }
+        }
+        HandlerEventStreamFault::ContentRefusalThenError
+        | HandlerEventStreamFault::ContentRefusalThenException
+        | HandlerEventStreamFault::ContentRefusalThenInvalidState => {
+            let mut body = eventstream_test_frame(
+                "metadataEvent",
+                json!({
+                    "stopReason":"CONTENT_FILTERED",
+                    "stopDetails":{"refusal":{"category":"CYBER","explanation":"fixture content refusal"}},
+                    "tokenUsage":{"uncachedInputTokens":100,"outputTokens":10}
+                }),
+            );
+            body.extend(match state.fault {
+                HandlerEventStreamFault::ContentRefusalThenError => eventstream_test_control_frame(
+                    "error",
+                    ":error-code",
+                    "InternalServerError",
+                    json!({"message":"fixture processing error after refusal"}),
+                ),
+                HandlerEventStreamFault::ContentRefusalThenException => eventstream_test_control_frame(
+                    "exception",
+                    ":exception-type",
+                    "InternalServerException",
+                    json!({"message":"fixture exception after refusal"}),
+                ),
+                HandlerEventStreamFault::ContentRefusalThenInvalidState => eventstream_test_frame(
+                    "invalidStateEvent",
+                    json!({"reason":"InvalidState","message":"fixture invalid state after refusal"}),
+                ),
+                _ => unreachable!("matched refusal-then-fault variants"),
+            });
+            handler_eventstream_bytes_response(body)
         }
         HandlerEventStreamFault::ZeroOutputRefusal
         | HandlerEventStreamFault::PartialOutputRefusal => {
@@ -5525,6 +5572,55 @@ fn handler_thinking_signature_retry_request(stream: bool) -> Request<Body> {
 
 async fn call_handler_eventstream_fault(app: Router, stream: bool) -> (StatusCode, String, String) {
     call_handler_eventstream_fault_on_path(app, "/cc/v1/messages", stream).await
+}
+
+async fn call_handler_eventstream_code_execution_refusal(
+    app: Router,
+    stream: bool,
+) -> (StatusCode, String, String) {
+    let request = multimodal_handler_request(
+        "/cc/v1/messages",
+        json!({
+            "model":"claude-sonnet-4-20250514",
+            "max_tokens":2048,
+            "stream":stream,
+            "messages":[{"role":"user","content":"exercise the EventStream fixture"}],
+            "tools":[{
+                "type":"bash_code_execution_20250825",
+                "name":"bash_code_execution",
+                "description":"run one command",
+                "input_schema":{
+                    "type":"object",
+                    "properties":{"command":{"type":"string"}},
+                    "required":["command"]
+                }
+            }]
+        })
+        .to_string(),
+    );
+    let response = tokio::time::timeout(Duration::from_secs(5), app.oneshot(request))
+        .await
+        .expect("code execution refusal request timed out")
+        .expect("code execution refusal response");
+    let status = response.status();
+    let request_id = response
+        .headers()
+        .get("request-id")
+        .and_then(|value| value.to_str().ok())
+        .expect("request id")
+        .to_string();
+    let bytes = tokio::time::timeout(
+        Duration::from_secs(5),
+        axum::body::to_bytes(response.into_body(), 1024 * 1024),
+    )
+    .await
+    .expect("code execution refusal body timed out")
+    .expect("read code execution refusal body");
+    (
+        status,
+        request_id,
+        String::from_utf8(bytes.to_vec()).expect("code execution refusal UTF-8"),
+    )
 }
 
 async fn call_handler_eventstream_fault_on_path(
@@ -6469,15 +6565,11 @@ async fn run_handler_eventstream_postcommit_faults_matrix() {
     let cases = [
         (
             HandlerEventStreamFault::TextThenReadError,
-            "postcommit-visible",
+            Some("postcommit-visible"),
         ),
         (
             HandlerEventStreamFault::ThinkingThenReadError,
-            "thinking_delta",
-        ),
-        (
-            HandlerEventStreamFault::ToolThenReadError,
-            r#""type":"tool_use""#,
+            Some("thinking_delta"),
         ),
     ];
 
@@ -6488,13 +6580,29 @@ async fn run_handler_eventstream_postcommit_faults_matrix() {
             let (status, request_id, body) = call_handler_eventstream_fault(app, true).await;
 
             assert_eq!(status, StatusCode::OK, "fault={fault:?} round={round}");
+            if let Some(expected_visible) = expected_visible {
+                assert!(
+                    body.contains(expected_visible),
+                    "fault={fault:?} round={round} body={body}"
+                );
+            } else {
+                assert!(
+                    !body.contains(r#""type":"tool_use""#),
+                    "failed attempts must not expose an executable tool call: fault={fault:?} round={round} body={body}"
+                );
+            }
             assert!(
-                body.contains(expected_visible),
+                body.contains(r#""type":"error""#),
                 "fault={fault:?} round={round} body={body}"
             );
-            assert!(body.contains(r#""type":"error""#));
-            assert!(body.contains(r#""type":"overloaded_error""#));
-            assert!(!body.contains("event: message_stop"));
+            assert!(
+                body.contains(r#""type":"overloaded_error""#),
+                "fault={fault:?} round={round} body={body}"
+            );
+            assert!(
+                !body.contains("event: message_stop"),
+                "fault={fault:?} round={round} body={body}"
+            );
             assert!(!body.contains("upstream stream read error"));
             assert_eq!(upstream.hits(), 1, "fault={fault:?} round={round}");
             assert_fault_usage(
@@ -6525,6 +6633,40 @@ async fn run_handler_eventstream_postcommit_faults_matrix() {
             );
         }
     }
+}
+
+#[test]
+fn complete_tool_followed_by_read_error_is_retried_before_tool_delivery() {
+    run_handler_fixture_on_large_stack_thread("tool-read-error-precommit-retry", || async {
+        for round in 1..=5 {
+            let upstream =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::ToolThenReadError)
+                    .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                &upstream.base_url,
+                2,
+                1,
+                |_| {},
+                None,
+            );
+            let (status, request_id, body) = call_handler_eventstream_fault(app, true).await;
+            assert_eq!(status, StatusCode::OK, "round={round} body={body}");
+            assert!(body.contains("recovered-ok"), "round={round} body={body}");
+            assert!(!body.contains(r#""type":"tool_use""#), "{body}");
+            assert!(!body.contains("toolu_"), "{body}");
+            assert!(!body.contains("event: error"), "{body}");
+            assert_eq!(upstream.hits(), 2, "round={round}");
+            let record = usage_record_for_request(&recorder, &request_id);
+            assert_eq!(record.status, UsageRecordStatus::Success, "{record:?}");
+            assert_eq!(record.credential_attempts.len(), 2, "{record:?}");
+            assert!(
+                manager
+                    .export_credentials()
+                    .iter()
+                    .all(|credential| !credential.disabled)
+            );
+        }
+    });
 }
 
 fn first_output_router(
@@ -7769,9 +7911,10 @@ async fn run_completed_tool_input_is_cleaned_or_fails_without_cooldown() {
         assert_eq!(status, StatusCode::OK, "round={round} body={body}");
         assert_eq!(
             body.matches("event: error").count(),
-            1,
-            "round={round} body={body}"
+            0,
+            "the malformed tool attempt is retried before any tool/error reaches the client: {body}"
         );
+        assert!(body.contains("recovered-ok"), "round={round} body={body}");
         assert!(
             !body.contains(r#""stop_reason":"tool_use""#),
             "round={round}: a broken tool call is never reported as a finished tool_use: {body}"
@@ -7780,8 +7923,7 @@ async fn run_completed_tool_input_is_cleaned_or_fails_without_cooldown() {
             cooled_down_credentials(&token_manager).is_empty(),
             "round={round}: broken tool input is not an account failure"
         );
-        // The tool block was already streamed, so the turn ends with an error instead of a retry.
-        assert_eq!(upstream.hits(), 1, "round={round}");
+        assert_eq!(upstream.hits(), 2, "round={round}");
 
         for stream in [true, false] {
             let upstream = HandlerEventStreamFaultUpstream::start(
@@ -21223,20 +21365,37 @@ fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence()
             for fault in [
                 HandlerEventStreamFault::ZeroOutputRefusal,
                 HandlerEventStreamFault::PartialOutputRefusal,
-                HandlerEventStreamFault::ModelAccessRestrictedThenPending,
+                HandlerEventStreamFault::CommittedTextThenToolRefusal,
             ] {
                 let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+                let enables_code_execution =
+                    matches!(fault, HandlerEventStreamFault::CommittedTextThenToolRefusal);
+                let configure = |config: &mut Config| {
+                    handling_fee_e2e_config(config);
+                    if enables_code_execution {
+                        config.body_conversion.code_execution.enabled = true;
+                    }
+                };
                 let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
                     &upstream.base_url,
                     3,
                     3,
-                    handling_fee_e2e_config,
+                    configure,
                     None,
                     Some(store.clone()),
                 );
-                let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
+                let (status, request_id, body) = if enables_code_execution {
+                    call_handler_eventstream_code_execution_refusal(app, stream).await
+                } else {
+                    call_handler_eventstream_fault(app, stream).await
+                };
                 assert_eq!(status, StatusCode::OK, "{fault:?} stream={stream}: {body}");
-                assert!(body.contains("refused"), "{body}");
+                assert!(
+                    body.contains("\"stop_reason\":\"refusal\"")
+                        || body.contains("refused")
+                        || body.contains("content_filter"),
+                    "{body}"
+                );
                 assert!(!body.contains("event: error"), "{body}");
                 assert!(
                     !body.contains("must-not-appear-after-policy-block"),
@@ -21256,7 +21415,10 @@ fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence()
                     .raw_usage
                     .as_ref()
                     .expect("raw upstream or request-estimated usage is retained");
-                assert_eq!(record.compat_input_tokens, raw.input_tokens);
+                assert_eq!(
+                    record.compat_input_tokens, raw.input_tokens,
+                    "fault={fault:?} stream={stream} body={body} record={record:?}"
+                );
                 assert_eq!(
                     record.billable_input_tokens,
                     raw.input_tokens + raw.cache_creation_input_tokens
@@ -21308,6 +21470,21 @@ fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence()
                         "observed upstream output remains the base for the additive fee"
                     );
                 }
+                if matches!(fault, HandlerEventStreamFault::CommittedTextThenToolRefusal)
+                    && body.contains("abcd")
+                {
+                    assert_eq!(record.compat_input_tokens, 100);
+                    assert_eq!(record.cache_read_input_tokens, 0);
+                    assert_eq!(record.cache_creation_input_tokens, 0);
+                    assert_eq!(output, 1244, "4 delivered chars add to 10 raw + 1234 fee");
+                    assert!(!body.contains("toolu_discarded"), "{body}");
+                    assert!(!body.contains("\"type\":\"server_tool_use\""), "{body}");
+                    assert!(!body.contains("bash_code_execution_tool_result"), "{body}");
+                    assert!(
+                        !body.contains("side-effect"),
+                        "deferred server code tool must not run: {body}"
+                    );
+                }
                 if stream {
                     assert_eq!(body.matches("event: message_start").count(), 1, "{body}");
                     assert_eq!(body.matches("event: message_stop").count(), 1, "{body}");
@@ -21341,6 +21518,7 @@ fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence()
                 if !matches!(
                     fault,
                     HandlerEventStreamFault::ModelAccessRestrictedThenPending
+                        | HandlerEventStreamFault::CommittedTextThenToolRefusal
                 ) {
                     assert_eq!(
                         detail["data"]["upstreamRefusal"]["tokenUsage"]["outputTokens"], 900,
@@ -21348,6 +21526,62 @@ fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence()
                     );
                 }
                 drop(manager);
+            }
+        }
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn handling_fee_e2e_does_not_charge_a_refusal_candidate_after_later_upstream_fault() {
+    run_handling_fee_e2e_fixture("handling-fee-refusal-then-fault-e2e", || async {
+        let url = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL")
+            .expect("isolated Postgres is required for the billing regression");
+        let mut config = Config::default();
+        config.postgres.url = Some(url);
+        config.postgres.max_connections = 4;
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+
+        for stream in [false, true] {
+            for fault in [
+                HandlerEventStreamFault::ContentRefusalThenError,
+                HandlerEventStreamFault::ContentRefusalThenException,
+                HandlerEventStreamFault::ContentRefusalThenInvalidState,
+            ] {
+                let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+                let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+                    &upstream.base_url,
+                    1,
+                    0,
+                    handling_fee_e2e_config,
+                    None,
+                    Some(store.clone()),
+                );
+                let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
+                assert!(
+                    !status.is_success(),
+                    "fault={fault:?} stream={stream} unexpectedly succeeded: {body}"
+                );
+                assert!(!body.contains("1234"), "fee leaked in failure: {body}");
+                let record = usage_record_for_request(&recorder, &request_id);
+                assert_ne!(record.status, UsageRecordStatus::Success, "{record:?}");
+                assert_eq!(record.output_tokens, 0, "{record:?}");
+                assert_eq!(
+                    record.raw_usage.as_ref().map(|usage| usage.output_tokens),
+                    Some(10),
+                    "raw upstream usage remains diagnostic evidence: {record:?}"
+                );
+                assert_ne!(
+                    record
+                        .error_metadata
+                        .as_ref()
+                        .and_then(|metadata| metadata.get("upstreamTokenSurcharge"))
+                        .and_then(|audit| audit.get("applied"))
+                        .and_then(Value::as_bool),
+                    Some(true),
+                    "technical terminal result must not settle an additive fee: {record:?}"
+                );
+                assert_eq!(upstream.hits(), 1);
             }
         }
         store.drop_test_schema().await.unwrap();
@@ -21385,7 +21619,10 @@ fn handling_fee_e2e_openai_adapters_preserve_billable_usage_and_clear_refusal() 
                 };
                 let (status, headers, body) = call_chat_completions(app, path, request).await;
                 assert_eq!(status, StatusCode::OK, "{path} stream={stream}: {body}");
-                assert!(body.contains("refused"), "{path} stream={stream}: {body}");
+                assert!(
+                    body.contains("refused") || body.contains("content_filter"),
+                    "{path} stream={stream}: {body}"
+                );
                 assert!(!body.contains("addedOutputTokens"));
                 assert!(!body.contains("event: error"));
                 let request_id = headers["request-id"].to_str().unwrap();
@@ -21400,7 +21637,7 @@ fn handling_fee_e2e_openai_adapters_preserve_billable_usage_and_clear_refusal() 
                 assert!(manager.export_credentials().iter().all(|c| !c.disabled));
                 if stream && path.ends_with("responses") {
                     assert_eq!(
-                        body.matches("event: response.completed").count(),
+                        body.matches("event: response.incomplete").count(),
                         1,
                         "{body}"
                     );
@@ -22323,7 +22560,12 @@ fn handling_fee_e2e_usd_uses_manual_output_price_ceil_and_matches_settlement() {
             );
             let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
             assert_eq!(status, StatusCode::OK, "stream={stream}: {body}");
-            assert!(body.contains("refused"));
+            assert!(
+                body.contains("refused")
+                    || body.contains("content_filter")
+                    || body.contains("\"stop_reason\":\"refusal\""),
+                "{body}"
+            );
             assert_eq!(
                 handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
                 2901
@@ -22400,7 +22642,7 @@ fn screening_permission_content_filtered_respects_independent_option_in_real_rou
                 let session = uuid::Uuid::new_v4().to_string();
                 let (status, request_id, body) =
                     call_handler_eventstream_fault_on_session(app.clone(), stream, &session).await;
-                let stopped = hold || disable || charge;
+                let stopped = hold || disable;
                 assert_eq!(
                     upstream.hits(),
                     if stopped { 1 } else { 2 },
@@ -22408,21 +22650,14 @@ fn screening_permission_content_filtered_respects_independent_option_in_real_rou
                 );
                 assert_eq!(
                     status,
-                    if charge || !stopped {
-                        StatusCode::OK
-                    } else {
+                    if stopped {
                         StatusCode::FORBIDDEN
+                    } else {
+                        StatusCode::OK
                     }
                 );
                 let record = usage_record_for_request(&recorder, &request_id);
-                if charge {
-                    assert!(body.contains("Your access to this model is restricted."));
-                    assert_eq!(
-                        handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
-                        1234
-                    );
-                    assert_eq!(record.output_tokens, 1234);
-                } else if stopped {
+                if stopped {
                     let value: Value = serde_json::from_str(&body).unwrap();
                     assert_eq!(value["error"]["code"], "model_access_restricted");
                     assert_eq!(value["error"]["source"], "upstream");
@@ -22430,6 +22665,13 @@ fn screening_permission_content_filtered_respects_independent_option_in_real_rou
                 } else {
                     assert!(body.contains("recovered-ok"));
                     assert_eq!(record.status, UsageRecordStatus::Success);
+                    assert!(
+                        record
+                            .error_metadata
+                            .as_ref()
+                            .and_then(|metadata| metadata.get("upstreamTokenSurcharge"))
+                            .is_none()
+                    );
                 }
                 let credentials = manager.export_credentials();
                 assert_eq!(
@@ -22576,9 +22818,7 @@ fn non_retryable_upstream_refusal_router_default_and_opt_in_preserve_fee_indepen
                     let (status, request_id, body) =
                         call_handler_eventstream_fault_on_session(app.clone(), stream, &session)
                             .await;
-                    let expected = if charge {
-                        StatusCode::OK
-                    } else if enabled {
+                    let expected = if enabled {
                         StatusCode::BAD_REQUEST
                     } else {
                         StatusCode::FORBIDDEN
@@ -22601,31 +22841,21 @@ fn non_retryable_upstream_refusal_router_default_and_opt_in_preserve_fee_indepen
                     );
                     assert!(!body.contains("must-not-appear-after-policy-block"));
                     let record = usage_record_for_request(&recorder, &request_id);
-                    if charge {
-                        assert!(body.contains("refused"));
-                        assert_eq!(
-                            handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
-                            1234
-                        );
-                        assert_eq!(record.output_tokens, 1234);
-                        assert!(!body.contains("event: error"));
-                    } else {
-                        let value: Value = serde_json::from_str(&body).unwrap();
-                        assert_eq!(value["error"]["type"], "permission_error");
-                        assert_eq!(value["error"]["code"], "upstream_cyber");
-                        assert_eq!(value["error"]["source"], "upstream");
-                        assert_eq!(value["error"]["status"].as_u64(), enabled.then_some(400));
-                        assert_eq!(
-                            value["error"]["tags"]
-                                .as_array()
-                                .unwrap()
-                                .iter()
-                                .any(|tag| tag == "policy:non_retryable_request"),
-                            enabled
-                        );
-                        assert!(value.get("usage").is_none());
-                        assert_eq!(record.output_tokens, 0);
-                    }
+                    let value: Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(value["error"]["type"], "permission_error");
+                    assert_eq!(value["error"]["code"], "upstream_cyber");
+                    assert_eq!(value["error"]["source"], "upstream");
+                    assert_eq!(value["error"]["status"].as_u64(), enabled.then_some(400));
+                    assert_eq!(
+                        value["error"]["tags"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|tag| tag == "policy:non_retryable_request"),
+                        enabled
+                    );
+                    assert!(value.get("usage").is_none());
+                    assert_eq!(record.output_tokens, 0);
                     // Same scoped session, repeated calls: no upstream sends,
                     // including when the initial rejection was delivered with fees.
                     for _ in 0..3 {
@@ -23038,7 +23268,7 @@ fn error_followup_recorded_stream_public_error_matches_delivered_sse() {
     run_handler_fixture_on_large_stack_thread("stream-public-error-exact", || async {
         for fault in [
             HandlerEventStreamFault::TextThenReadError,
-            HandlerEventStreamFault::ToolThenReadError,
+            HandlerEventStreamFault::ThinkingThenReadError,
         ] {
             let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
             let (app, recorder) = handler_eventstream_fault_router(&upstream.base_url);
@@ -24762,10 +24992,15 @@ fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
                         "{label}: {body}"
                     );
                     let record = usage_record_for_request(&recorder, &id);
-                    let fee = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
-                    assert_eq!(fee["addedOutputTokens"], 1234, "{label}: {fee}");
-                    assert_eq!(fee["billableOutputTokens"], record.output_tokens, "{label}");
-                    assert_eq!(fee["oncePerRequest"], true);
+                    assert!(
+                        record
+                            .error_metadata
+                            .as_ref()
+                            .unwrap()
+                            .get("upstreamTokenSurcharge")
+                            .is_none(),
+                        "a refusal from an attempt that handed off cannot charge the fallback outcome: {label}: {record:?}"
+                    );
                     assert!(
                         !record.error_metadata.as_ref().unwrap()["poolScreening"]["sourceEvidence"]
                             .as_array()
@@ -24793,13 +25028,13 @@ fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
                             i64::from(record.output_tokens),
                             "{label}: {body}"
                         );
-                        assert!(record.output_tokens >= 1234);
+                        assert!(record.output_tokens >= 0);
                         assert!(
                             !body.contains("Request refused by the upstream"),
                             "{label}: {body}"
                         );
                         if let Some(raw) = record.raw_usage {
-                            assert_eq!(i64::from(raw.output_tokens) + 1234, wire_output, "{label}");
+                            assert_eq!(i64::from(raw.output_tokens), wire_output, "{label}");
                         }
                     } else if target == "stream_error" {
                         assert_eq!(status, StatusCode::OK, "{label}");
@@ -25212,9 +25447,19 @@ fn global_pool_screening_explicit_off_fee_observation_keeps_normal_success_and_u
             assert_eq!(record.status, UsageRecordStatus::Success);
             let output = handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream);
             assert_eq!(output, i64::from(record.output_tokens));
-            let fee = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
-            assert_eq!(fee["addedOutputTokens"], 1234);
-            assert_eq!(fee["billableOutputTokens"].as_i64(), Some(output));
+            assert!(
+                record
+                    .error_metadata
+                    .as_ref()
+                    .unwrap()
+                    .get("upstreamTokenSurcharge")
+                    .is_none(),
+                "a non-billable risk marker or model-access failure must not add a fee: {record:?}"
+            );
+            assert_eq!(
+                output,
+                i64::from(record.raw_usage.as_ref().unwrap().output_tokens)
+            );
         }
     });
 }
@@ -25267,10 +25512,15 @@ fn global_pool_screening_explicit_off_fee_source_does_not_replace_later_technica
                 assert!(!body.contains("Request refused by the upstream"), "{body}");
                 let record = usage_record_for_request(&recorder, &id);
                 assert_ne!(record.status, UsageRecordStatus::Success);
-                assert_eq!(
-                    record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"]["addedOutputTokens"],
-                    1234
+                assert!(
+                    record
+                        .error_metadata
+                        .as_ref()
+                        .unwrap()
+                        .get("upstreamTokenSurcharge")
+                        .is_none()
                 );
+                assert_eq!(record.output_tokens, 0);
                 assert!(
                     manager
                         .export_credentials()
@@ -25374,24 +25624,18 @@ fn global_pool_screening_explicit_off_technical_rescue_fee_uses_final_target_raw
                 let record = usage_record_for_request(&recorder, &id);
                 let raw = record.raw_usage.as_ref().unwrap().output_tokens;
                 assert!(raw > 0);
-                let added = if fee_enabled { 1234 } else { 0 };
-                assert_eq!(record.output_tokens, raw + added);
+                let added = 0;
+                assert_eq!(record.output_tokens, raw);
                 assert_eq!(
                     handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
                     i64::from(raw + added)
                 );
-                if fee_enabled {
-                    let fee = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
-                    assert_eq!(fee["rawOutputTokens"], raw);
-                    assert_eq!(fee["addedOutputTokens"], 1234);
-                } else {
-                    assert!(
-                        record
-                            .error_metadata
-                            .as_ref()
-                            .is_none_or(|m| m.get("upstreamTokenSurcharge").is_none())
-                    );
-                }
+                assert!(
+                    record
+                        .error_metadata
+                        .as_ref()
+                        .is_none_or(|m| m.get("upstreamTokenSurcharge").is_none())
+                );
                 assert!(
                     record
                         .external_attempts
@@ -25548,9 +25792,14 @@ fn global_pool_screening_explicit_off_fee_retry_zero_send_keeps_technical_termin
                     1
                 );
                 assert_eq!(
-                    record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"]["addedOutputTokens"],
-                    1234
+                    record
+                        .error_metadata
+                        .as_ref()
+                        .unwrap()
+                        .get("upstreamTokenSurcharge"),
+                    None
                 );
+                assert_eq!(record.output_tokens, 0);
             }
         }
     });
@@ -25661,7 +25910,13 @@ fn global_pool_screening_explicit_off_fee_rescue_zero_send_queue_and_cancel_sett
                 if cancel {
                     assert_eq!(record.status, UsageRecordStatus::ClientDropped);
                 }
-                assert_eq!(record.output_tokens, 1234);
+                assert_eq!(record.output_tokens, 0);
+                assert!(
+                    record
+                        .error_metadata
+                        .as_ref()
+                        .is_none_or(|metadata| metadata.get("upstreamTokenSurcharge").is_none())
+                );
                 assert_eq!(
                     record
                         .latency_trace
@@ -25855,18 +26110,9 @@ fn run_external429_local_queue_full_source_owner_regression(stream: bool) {
                 assert_eq!(record.billable_input_tokens, 0);
                 assert_eq!(record.cache_read_input_tokens, 0);
                 assert_eq!(record.cache_creation_input_tokens, 0);
-                assert_eq!(record.output_tokens, if fee_enabled { 1234 } else { 0 });
-                if fee_enabled {
-                    assert_eq!(metadata["upstreamTokenSurcharge"]["rawOutputTokens"], 0);
-                    assert_eq!(
-                        metadata["upstreamTokenSurcharge"]["addedOutputTokens"],
-                        1234
-                    );
-                    assert_eq!(metadata["upstreamTokenSurcharge"]["oncePerRequest"], true);
-                } else {
-                    assert!(metadata.get("upstreamTokenSurcharge").is_none());
-                    assert_eq!(record.estimated_cost_usd, 0.0);
-                }
+                assert_eq!(record.output_tokens, 0);
+                assert!(metadata.get("upstreamTokenSurcharge").is_none());
+                assert_eq!(record.estimated_cost_usd, 0.0);
                 assert_global_fee_key_delta(&limiter, &key, record).await;
                 // A late guard drop must neither replace this row nor bill twice.
                 assert_eq!(recorder.query(UsageRecordQuery::default()).records.len(), 1);
@@ -25995,7 +26241,7 @@ fn global_pool_screening_external_risk_target_header_cancel_has_one_exact_owner(
                         record.external_pool_name.as_deref(),
                         Some(pool.name.as_str())
                     );
-                    assert_eq!(record.output_tokens, if fee_enabled { 1234 } else { 0 });
+                    assert_eq!(record.output_tokens, 0);
                     let attempts = record
                         .latency_trace
                         .as_ref()
@@ -26168,7 +26414,7 @@ fn global_pool_screening_raw_technical_rescue_pre_usage_errors_keep_one_terminal
                         record.public_error_message.as_deref(),
                         public["error"]["message"].as_str()
                     );
-                    assert_eq!(record.output_tokens, if fee_enabled { 1234 } else { 0 });
+                    assert_eq!(record.output_tokens, 0);
                     assert!(
                         record
                             .external_attempts
