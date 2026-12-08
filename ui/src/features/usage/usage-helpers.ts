@@ -154,15 +154,20 @@ export function terminalReasonLabel(reason?: string): string {
   return reason ? labels[reason] ?? reason : '-'
 }
 
-/** 模型解析来源的中文说明，键与后端 `ModelResolutionSource` 的取值一一对应；未知值原样返回。 */
+/**
+ * 模型解析来源的中文说明；未知值原样返回。
+ * 现在只会记录 `mapping`（命中全局映射）和 `unsupported`（不在模型清单里）；其余是旧记录里的取值。
+ */
 export function modelResolutionSourceLabel(source?: string): string {
   const labels: Record<string, string> = {
+    mapping: '全局映射',
+    listed: '清单内',
     exact_upstream: '精确匹配',
     manual: '手动模型',
     alias: '别名',
     family_normalized: '同家族归一',
     pass_through: '直接透传',
-    unsupported: '不支持的模型',
+    unsupported: '不在模型清单里',
   }
   return source ? labels[source] ?? source : '-'
 }

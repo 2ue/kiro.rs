@@ -342,21 +342,20 @@ export function appendModelMappingPresets(currentText: string, presets: AccountM
 }
 
 export function modelMappingDescription(mode: Account['modelMappingMode'] | undefined): string {
-  const processedFallback = '未命中后使用内部处理模型。'
-  if (mode === 'passthrough') return '直接使用客户端请求里的模型，不应用映射规则和兜底转换。'
-  if (mode === 'passthrough_mapping') return '先用客户端请求模型匹配规则；未命中时仍使用原请求模型。'
-  if (mode === 'direct_mapping') return `用客户端请求模型匹配规则；${processedFallback}`
-  return `先使用本系统解析后的模型匹配规则；${processedFallback}`
+  if (mode === 'passthrough') return '请求里的模型名原样发给上游：不用本账号的映射规则，也不看全局映射。'
+  if (mode === 'passthrough_mapping') return '用请求里的模型名匹配本账号的规则；没命中就原样发请求里的名字。不看全局映射。'
+  if (mode === 'direct_mapping') return '用请求里的模型名匹配本账号的规则；没命中就用全局映射后的名字。'
+  return '先过全局映射，再用映射后的名字匹配本账号的规则；没命中就用全局映射后的名字。'
 }
 
 export function accountModelMappingSummary(account: Account): string {
   if (account.modelMappingMode === 'passthrough') return '原样'
   const count = account.modelMappingRules?.length || 0
   const mode = account.modelMappingMode === 'passthrough_mapping'
-    ? '原样+映射'
+    ? '原样+账号规则'
     : account.modelMappingMode === 'direct_mapping'
-      ? '映射+内部'
-      : '内部+映射'
+      ? '账号规则+全局'
+      : '全局+账号规则'
   const fallback = account.modelMappingRequireMatch ? '必须命中' : '允许未命中'
   return `${mode}${count ? ` ${count}条` : ''} · ${fallback}`
 }

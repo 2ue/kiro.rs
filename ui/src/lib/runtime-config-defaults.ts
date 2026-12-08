@@ -375,25 +375,22 @@ export function defaultAccountsConfig(): import('@/types/api').AccountsConfig {
   }
 }
 
-export function defaultModelMappingConfig() {
+export function defaultModelMappingConfig(): ModelMappingConfig {
   return {
     enabled: true,
-    autoGenerateRules: true,
-    allowVersionFallback: true,
-    allowCrossFamilyFallback: false,
     rules: [],
   }
 }
 
+/** 来源名转小写用于匹配；目标名只去空格、保留大小写，映射后原样往下传。旧配置里的自动规则开关不再保留。 */
 export function normalizeModelMapping(config?: Partial<ModelMappingConfig> | null): ModelMappingConfig {
   return {
-    ...defaultModelMappingConfig(),
-    ...(config ?? {}),
+    enabled: config?.enabled ?? true,
     rules: (config?.rules ?? [])
       .map((rule) => ({
         enabled: rule.enabled !== false,
         source: rule.source.trim().toLowerCase(),
-        target: rule.target.trim().toLowerCase(),
+        target: rule.target.trim(),
         kind: rule.kind || 'alias',
         note: rule.note?.trim() || null,
       }))
@@ -433,7 +430,6 @@ export const emptyRuntimeConfig: RuntimeConfig = {
   accounts: defaultAccountsConfig(),
   highCacheThreshold: 10000,
   compatProfile: 'claude-code',
-  modelResolutionMode: 'compatible',
   modelMapping: defaultModelMappingConfig(),
   auditLogRetentionEnabled: false,
   auditLogRetentionDays: 15,

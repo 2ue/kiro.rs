@@ -1,5 +1,9 @@
 import type {
+  ModelCatalogAccountSyncResponse,
+  ModelCatalogAddItem,
   ModelCatalogAdoptResponse,
+  ModelCatalogBuiltinResponse,
+  ModelCatalogChangeResponse,
   ModelCatalogDiscoverResponse,
   ManualModelResponse,
   ModelCapabilitiesStatus,
@@ -54,5 +58,44 @@ export async function discoverModelCatalog(platform: Platform = "claude"): Promi
 
 export async function adoptModelCatalog(models: string[], listed = true, platform: Platform = "claude"): Promise<ModelCatalogAdoptResponse> {
   const { data } = await api.post<ModelCatalogAdoptResponse>("/model-capabilities/adopt", modelAdoptPayload(models, listed, platform));
+  return data;
+}
+
+/** 各平台的内置模型表。 */
+export async function getBuiltinModels(): Promise<ModelCatalogBuiltinResponse> {
+  const { data } = await api.get<ModelCatalogBuiltinResponse>("/model-capabilities/builtin");
+  return data;
+}
+
+/** 清单换成内置模型表；不在内置表里的条目移除。 */
+export async function restoreBuiltinModels(platform: Platform): Promise<ModelCatalogChangeResponse> {
+  const { data } = await api.post<ModelCatalogChangeResponse>("/model-capabilities/restore-builtin", undefined, { params: { platform } });
+  return data;
+}
+
+/** 清空清单；之后该平台不限制模型。 */
+export async function clearModelCatalog(platform: Platform): Promise<ModelCatalogChangeResponse> {
+  const { data } = await api.post<ModelCatalogChangeResponse>("/model-capabilities/clear", undefined, { params: { platform } });
+  return data;
+}
+
+/** 批量加入清单；已在清单里的跳过。 */
+export async function addCatalogModels(platform: Platform, models: ModelCatalogAddItem[], listed = true): Promise<ModelCatalogChangeResponse> {
+  const { data } = await api.post<ModelCatalogChangeResponse>("/model-capabilities/batch-add", { platform, models, listed });
+  return data;
+}
+
+/** 从清单里删除模型，不区分来源。 */
+export async function removeCatalogModels(platform: Platform, models: string[]): Promise<ModelCatalogChangeResponse> {
+  const { data } = await api.post<ModelCatalogChangeResponse>("/model-capabilities/remove", { platform, models });
+  return data;
+}
+
+/** 同步号池上游模型：不带 apply 只探测并返回预览；apply 为 true 时把 models 写进清单。 */
+export async function syncCatalogWithAccounts(
+  platform: Platform,
+  options: { apply?: boolean; models?: string[] } = {},
+): Promise<ModelCatalogAccountSyncResponse> {
+  const { data } = await api.post<ModelCatalogAccountSyncResponse>("/model-capabilities/sync-accounts", { platform, ...options });
   return data;
 }

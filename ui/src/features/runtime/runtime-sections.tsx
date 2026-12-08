@@ -20,6 +20,8 @@ ZeroUsageRepairPolicyPatch,
 ZeroUsageSidePolicyPatch,
 } from '@/types/api'
 import { ZERO_USAGE_FALLBACK_OPTIONS, resolveZeroUsageSide, zeroUsageSideError } from './zero-usage-repair'
+import { globalMappingSourcesOutsideEveryCatalog } from '@/features/models/model-catalog'
+import type { Platform } from '@/types/routes'
 import { Check,Trash2 } from 'lucide-react'
 import { useEffect,useMemo,useState,type ReactNode } from 'react'
 
@@ -2829,68 +2831,18 @@ export function PathPolicyEditor({
   )
 }
 
-// ─── 模型映射(modelMapping) ──────────────────────────────────────────────────
-
-function versionEquivalentSource(model: string): string | null {
-  const match = model.match(/^claude-(opus|sonnet|haiku)-(\d+)([.-])(\d{1,3})(-\d{6,})?(-thinking)?$/)
-  if (!match) return null
-  const [, family, major, separator, minor, thinking = ''] = match
-  return separator === '.'
-    ? `claude-${family}-${major}-${minor}${thinking}`
-    : `claude-${family}-${major}.${minor}${thinking}`
-}
-function modelVersionNumbers(model: string): number[] {
-  return (model.match(/\d+/g) || []).map((part) => Number(part))
-}
-function compareModelId(a: string, b: string): number {
-  const av = modelVersionNumbers(a)
-  const bv = modelVersionNumbers(b)
-  const len = Math.max(av.length, bv.length)
-  for (let i = 0; i < len; i += 1) {
-    const delta = (av[i] || 0) - (bv[i] || 0)
-    if (delta !== 0) return delta
-  }
-  if (a.endsWith('-thinking') !== b.endsWith('-thinking')) return a.endsWith('-thinking') ? -1 : 1
-  return a.localeCompare(b)
-}
-function addModelRule(rules: ModelMappingRule[], rule: ModelMappingRule) {
-  const source = rule.source.trim().toLowerCase()
-  const target = rule.target.trim().toLowerCase()
-  if (!source || !target || source === target) return
-  if (rules.some((it) => it.source === source && it.target === target && it.kind === rule.kind)) return
-  rules.push({ ...rule, source, target, enabled: rule.enabled !== false })
-}
-export function generateDefaultModelMappingRules(status?: ModelCapabilitiesStatus): ModelMappingRule[] {
-  const models = (status?.models || []).map((it) => it.model.trim().toLowerCase()).filter(Boolean)
-  const rules: ModelMappingRule[] = []
-  for (const model of models) {
-    const source = versionEquivalentSource(model)
-    if (source) addModelRule(rules, { enabled: true, source, target: model, kind: 'version_equivalent', note: '由当前可用模型列表生成的版本名兼容规则' })
-  }
-  const pickFamily = (family: 'opus' | 'sonnet' | 'haiku') => {
-    const sorted = models.filter((m) => m === family || m.startsWith(`claude-${family}`)).sort(compareModelId)
-    return sorted[sorted.length - 1]
-  }
-  const opus = pickFamily('opus'), sonnet = pickFamily('sonnet'), haiku = pickFamily('haiku')
-  for (const source of ['opus', 'opusplan', 'best', 'default', 'auto']) {
-    if (opus) addModelRule(rules, { enabled: true, source, target: opus, kind: 'alias', note: '由当前可用 Opus 模型生成的默认别名' })
-  }
-  if (sonnet) addModelRule(rules, { enabled: true, source: 'sonnet', target: sonnet, kind: 'alias', note: '由当前可用 Sonnet 模型生成的默认别名' })
-  if (haiku) addModelRule(rules, { enabled: true, source: 'haiku', target: haiku, kind: 'alias', note: '由当前可用 Haiku 模型生成的默认别名' })
-  return rules
-}
+// ─── 全局模型映射(modelMapping) ──────────────────────────────────────────────
 
 export function ModelMappingSection({
   mapping, capabilities, onChange,
 }: {
   mapping: ModelMappingConfig
+  /** 各平台的模型清单（需要带 byPlatform），用来提示来源名不在清单里的规则。 */
   capabilities?: ModelCapabilitiesStatus
   onChange: (next: ModelMappingConfig) => void
 }) {
   const [text, setText] = useState(() => JSON.stringify(mapping.rules, null, 2))
   const [error, setError] = useState<string | null>(null)
-
-  const defaultRules = useMemo(() => generateDefaultModelMappingRules(capabilities), [capabilities])
 
   useEffect(() => {
     setText(JSON.stringify(mapping.rules, null, 2))
@@ -2931,89 +2883,62 @@ export function ModelMappingSection({
       setError(e instanceof Error ? e.message : '规则 JSON 解析失败')
     }
   }
-  const fillDefault = () => {
-    const merged = [...mapping.rules]
-    for (const rule of defaultRules) addModelRule(merged, rule)
-    setText(JSON.stringify(merged, null, 2))
-    setError(null)
-    onChange({ ...mapping, enabled: true, autoGenerateRules: true, rules: merged })
-  }
+
+  // 清单按请求里的原名放行：来源名不在任何平台的清单里，请求在映射之前就被拒绝，规则用不上。
+  const blockedSources = useMemo(() => {
+    const byPlatform = capabilities?.byPlatform
+    if (!byPlatform || !mapping.enabled) return []
+    return globalMappingSourcesOutsideEveryCatalog(
+      mapping.rules,
+      (Object.keys(byPlatform) as Platform[]).map((platform) => ({ platform, models: byPlatform[platform]?.models ?? [] })),
+    )
+  }, [capabilities, mapping.enabled, mapping.rules])
 
   return (
     <div className="space-y-4">
-      <TwoCol>
-        <TogField
-          label="启用模型映射"
-          desc="客户端传来的模型名如果不是上游能识别的名字，就按下面规则改成真实模型名。"
-          checked={mapping.enabled}
-          onChange={(v) => onChange({ ...mapping, enabled: v })}
-        />
-        <TogField
-          label="自动生成规则"
-          desc="根据当前可用模型，自动补充常见别名和版本写法。"
-          checked={mapping.autoGenerateRules}
-          onChange={(v) => onChange({ ...mapping, autoGenerateRules: v })}
-        />
-      </TwoCol>
-      <TwoCol>
-        <TogField
-          label="允许同族跨版本解析"
-          desc="同一模型族的旧版本不可用时，解析到当前列表中最近的可用版本。默认开启。"
-          checked={mapping.allowVersionFallback}
-          onChange={(v) => onChange({ ...mapping, allowVersionFallback: v })}
-          disabled={!mapping.enabled || !mapping.autoGenerateRules}
-        />
-        <TogField
-          label="允许跨族兜底解析"
-          desc="当前模型族完全没有可用模型时，才允许切换到其他模型族。默认关闭。"
-          checked={mapping.allowCrossFamilyFallback}
-          onChange={(v) => onChange({ ...mapping, allowCrossFamilyFallback: v })}
-          disabled={!mapping.enabled || !mapping.autoGenerateRules}
-        />
-      </TwoCol>
+      <TogField
+        label="启用全局映射"
+        desc="关闭后下面的规则都不生效，请求里的模型名原样交给账号。"
+        checked={mapping.enabled}
+        onChange={(v) => onChange({ ...mapping, enabled: v })}
+      />
+      <div className="space-y-1 rounded-lg border bg-muted/20 p-3 text-xs leading-5 text-muted-foreground">
+        <p>顺序：请求先过模型页的清单（按请求里的原名比），再过这里的规则，最后是账号自己的映射规则。</p>
+        <p>账号的映射模式决定它用不用这里的结果：“先全局映射，再账号规则”和“账号规则优先，其次全局映射”会用；“直接使用请求模型”和“请求模型优先映射”不看全局映射，仍按请求里的原名发给上游。</p>
+      </div>
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-sm font-semibold">映射规则</span>
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <span>当前 {mapping.rules.length} 条 · 可生成 {defaultRules.length} 条</span>
+            <span>当前 {mapping.rules.length} 条</span>
             <Button size="sm" variant="outline" onClick={appendRule}>添加规则</Button>
-            <Button size="sm" variant="outline" onClick={fillDefault}>填充默认规则</Button>
           </div>
         </div>
         <div className="text-xs leading-5 text-muted-foreground">
-          source 是客户端传来的模型名，target 是实际发送给上游的模型名。
+          来源是请求里的模型名，要和它一模一样才算命中（只忽略大小写和首尾空格）；目标是换成的模型名，按这里写的原样往下传。
         </div>
         <div className="overflow-hidden rounded-lg border bg-card">
-          <div className="hidden grid-cols-[72px_1fr_1fr_150px_1fr_48px] gap-2 border-b bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground lg:grid">
+          <div className="hidden grid-cols-[72px_1fr_1fr_1fr_48px] gap-2 border-b bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground lg:grid">
             <div>启用</div>
-            <div>Source</div>
-            <div>Target</div>
-            <div>类型</div>
+            <div>来源（请求里的名字）</div>
+            <div>目标（换成的名字）</div>
             <div>备注</div>
             <div />
           </div>
           <div className="divide-y">
             {mapping.rules.length === 0 ? (
-              <div className="px-3 py-6 text-center text-sm text-muted-foreground">暂无显式规则，可添加或填充默认规则。</div>
+              <div className="px-3 py-6 text-center text-sm text-muted-foreground">还没有规则：所有模型名都按请求里的原名处理。</div>
             ) : mapping.rules.map((rule, index) => (
-              <div key={index} className="grid gap-2 px-3 py-3 lg:grid-cols-[72px_1fr_1fr_150px_1fr_48px] lg:items-center">
+              <div key={index} className="grid gap-2 px-3 py-3 lg:grid-cols-[72px_1fr_1fr_1fr_48px] lg:items-center">
                 <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground lg:block">
                   <span className="lg:hidden">启用</span>
                   <Switch checked={rule.enabled !== false} onCheckedChange={(enabled) => updateRule(index, { enabled })} />
                 </label>
-                <Input className="font-mono text-xs" value={rule.source} placeholder="sonnet"
+                <Input className="font-mono text-xs" value={rule.source} placeholder="claude-opus-5" aria-label="来源模型名"
                   onChange={(e) => updateRule(index, { source: e.target.value })} />
-                <Input className="font-mono text-xs" value={rule.target} placeholder="claude-sonnet-4.5"
+                <Input className="font-mono text-xs" value={rule.target} placeholder="claude-opus-5-5" aria-label="目标模型名"
                   onChange={(e) => updateRule(index, { target: e.target.value })} />
-                <Select value={rule.kind || 'alias'} onValueChange={(kind) => updateRule(index, { kind: kind as ModelMappingRule['kind'] })}>
-                  <SelectTrigger size="sm"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="alias">别名</SelectItem>
-                    <SelectItem value="version_equivalent">版本等价</SelectItem>
-                    <SelectItem value="fallback">兜底</SelectItem>
-                  </SelectContent>
-                </Select>
-                <Input value={rule.note ?? ''} placeholder="备注" onChange={(e) => updateRule(index, { note: e.target.value })} />
+                <Input value={rule.note ?? ''} placeholder="备注" aria-label="备注" onChange={(e) => updateRule(index, { note: e.target.value })} />
                 <Button variant="ghost" size="icon-sm" className="text-destructive hover:text-destructive"
                   onClick={() => removeRule(index)} title="删除规则">
                   <Trash2 className="size-4" />
@@ -3022,14 +2947,21 @@ export function ModelMappingSection({
             ))}
           </div>
         </div>
+        {blockedSources.length > 0 && (
+          <div className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-xs leading-5 text-warning">
+            这些来源名不在任何平台的模型清单里，请求在映射之前就会被清单拒绝：
+            <span className="font-mono">{blockedSources.join('、')}</span>
+            。到模型页用“快捷添加”把它们加进清单，规则才用得上。
+          </div>
+        )}
       </div>
       <div className="space-y-2">
         <span className="text-sm font-semibold">批量编辑 JSON</span>
-        <Textarea value={text} rows={12} className="font-mono text-xs"
+        <Textarea value={text} rows={10} className="font-mono text-xs"
           onChange={(e) => commitText(e.target.value)} />
         {error && <div className="text-xs text-destructive">规则解析错误: {error}</div>}
         <div className="text-xs leading-5 text-muted-foreground">
-          每条规则包含：source（客户端传来的名称）、target（实际发送的模型）、kind（规则类型）、enabled（是否启用）、note（备注）。
+          每条规则包含：source（请求里的模型名）、target（换成的模型名）、enabled（是否启用）、note（备注）。
         </div>
       </div>
     </div>

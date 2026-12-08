@@ -15,6 +15,8 @@ import {
 } from "@/components/ui";
 import { RouteSelector } from "@/features/route-scenarios/route-selector";
 import { SupportedModelTagsEditor } from "@/features/shared/supported-model-tags";
+import { intersectWithBuiltin, mappingSourcesOutsideCatalog, mappingTargetsOutsideAllowlist } from "@/features/models/model-catalog";
+import { useBuiltinModels, useModelCapabilities } from "@/hooks/use-models";
 import { useRuntimeConfig } from "@/hooks/use-runtime-config";
 import {
   PLATFORM_OPTIONS,
@@ -31,7 +33,7 @@ import {
 } from "@/lib/enum-labels";
 import type { Account } from "@/types/api";
 import { useQuery } from "@tanstack/react-query";
-import { Eraser, ListPlus, Plus, Save, Upload } from "lucide-react";
+import { Eraser, ListFilter, ListPlus, Plus, Save, Upload } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
@@ -142,6 +144,72 @@ export function AccountFormModal({
   const set = <K extends keyof AccountFormDraft>(key: K, value: AccountFormDraft[K]) =>
     onDraftChange((p) => ({ ...p, [key]: value }));
   const mappingPresets = useMemo(() => modelMappingPresetsForMode(draft.modelMappingMode, draft.platform), [draft.modelMappingMode, draft.platform]);
+  const builtin = useBuiltinModels();
+  const platformCatalog = useModelCapabilities(draft.platform);
+  const builtinModels = builtin.data?.byPlatform?.[draft.platform] ?? [];
+  // 映射规则和名单 / 清单对不上的地方：只提示，不拦保存。
+  const mappingRules = useMemo(
+    () => (draft.modelMappingMode === "passthrough" ? [] : parseModelMappingRules(draft.modelMappingRulesText)),
+    [draft.modelMappingMode, draft.modelMappingRulesText],
+  );
+  const targetsOutsideAllowlist = useMemo(
+    () => mappingTargetsOutsideAllowlist(mappingRules, draft.supportedModelsText.split("\n").filter(Boolean), draft.modelFilterMode, draft.platform),
+    [mappingRules, draft.supportedModelsText, draft.modelFilterMode, draft.platform],
+  );
+  const sourcesOutsideCatalog = useMemo(
+    () => mappingSourcesOutsideCatalog(mappingRules, platformCatalog.data?.models ?? [], draft.platform),
+    [mappingRules, platformCatalog.data?.models, draft.platform],
+  );
+
+  /** 从上游取模型列表填进名单；`onlyBuiltin` 为 true 时只留下内置模型表里有的名字。 */
+  const discoverSupportedModels = async (onlyBuiltin: boolean) => {
+    const connectionKey = () =>
+      JSON.stringify([draftRef.current.platform, draftRef.current.baseUrl, draftRef.current.apiKey, draftRef.current.authType]);
+    const generation = ++discoveryGeneration.current;
+    const connection = connectionKey();
+    setDiscovering(true);
+    try {
+      const upstream = await onDiscoverSupportedModels!();
+      if (generation !== discoveryGeneration.current) return;
+      if (connection !== connectionKey()) {
+        toast.info("连接信息已变更，请重新获取模型");
+        return;
+      }
+      const found = onlyBuiltin ? intersectWithBuiltin(upstream, builtinModels, draftRef.current.platform) : upstream;
+      // 上游报出的全部模型都留在下拉里备选，不管这次填进名单的是哪些。
+      setDiscoveredModels(upstream);
+      if (onlyBuiltin && found.length === 0) {
+        toast.info(`上游返回的 ${upstream.length} 个模型都不在内置模型表里，名单没有改动`);
+        return;
+      }
+      if (draftRef.current.modelFilterMode !== "allowlist") {
+        toast.success(`已获取 ${upstream.length} 个模型，可在下拉里选择；黑名单不会自动填入`);
+        return;
+      }
+      const current = draftRef.current.supportedModelsText.split("\n").filter(Boolean);
+      const removed = current.filter((m) => !found.includes(m));
+      // 表单里已经填了列表且这次的结果会去掉其中一些：先确认再覆盖，避免手填的资格被悄悄抹掉。
+      if (removed.length > 0) {
+        const ok = await confirm({
+          title: onlyBuiltin ? "用上游与内置表的交集覆盖当前列表？" : "用上游结果覆盖当前列表？",
+          message: `${onlyBuiltin ? `上游返回 ${upstream.length} 个模型，其中 ${found.length} 个在内置模型表里` : `上游返回 ${found.length} 个模型`}，会移除当前列表里的 ${removed.length} 个：${removed.join("、")}。保存后该账号不再承接这些模型。`,
+          confirmText: "覆盖",
+          tone: "danger",
+        });
+        if (!ok || generation !== discoveryGeneration.current) return;
+      }
+      set("supportedModelsText", found.join("\n"));
+      toast.success(
+        onlyBuiltin
+          ? `上游 ${upstream.length} 个模型里有 ${found.length} 个在内置模型表里，已填入，保存后生效`
+          : `已获取 ${found.length} 个模型，保存后生效`,
+      );
+    } catch {
+      // 发现失败的提示由调用方给出，这里只负责不改表单。
+    } finally {
+      if (generation === discoveryGeneration.current) setDiscovering(false);
+    }
+  };
   useEffect(() => {
     discoveryGeneration.current += 1;
     setDiscovering(false);
@@ -369,48 +437,30 @@ export function AccountFormModal({
 
         <Group
           title="调度资格"
-          description="只决定该账号是否允许承接某些模型；空列表表示不限制。不改变请求体里的 model，也不影响模型映射规则。"
+          description="账号能接哪些模型：拿“发给上游的模型名”（经过下面的映射之后）和这份名单精确比对，带日期、-thinking 这些写法都是不同的名字；空列表表示不限制。"
           actions={
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={saving || discovering || !onDiscoverSupportedModels}
-              onClick={async () => {
-                const generation = ++discoveryGeneration.current;
-                const connection = JSON.stringify([draftRef.current.platform, draftRef.current.baseUrl, draftRef.current.apiKey, draftRef.current.authType]);
-                setDiscovering(true);
-                try {
-                  const found = await onDiscoverSupportedModels!();
-                  if (generation !== discoveryGeneration.current) return;
-                  if (connection !== JSON.stringify([draftRef.current.platform, draftRef.current.baseUrl, draftRef.current.apiKey, draftRef.current.authType])) {
-                    toast.info("连接信息已变更，请重新获取模型");
-                    return;
-                  }
-                  const current = draftRef.current.supportedModelsText.split("\n").filter(Boolean);
-                  const removed = current.filter((m) => !found.includes(m));
-                  // 表单里已经填了列表且发现结果会去掉其中一些：先确认再覆盖，避免手填的资格被悄悄抹掉。
-                  if (draftRef.current.modelFilterMode === "allowlist" && removed.length > 0) {
-                    const ok = await confirm({
-                      title: "用上游结果覆盖当前列表？",
-                      message: `上游返回 ${found.length} 个模型，会移除当前列表里的 ${removed.length} 个：${removed.join("、")}。保存后该账号不再承接这些模型。`,
-                      confirmText: "覆盖",
-                      tone: "danger",
-                    });
-                    if (!ok || generation !== discoveryGeneration.current) return;
-                  }
-                  setDiscoveredModels(found);
-                  if (draftRef.current.modelFilterMode === "allowlist") set("supportedModelsText", found.join("\n"));
-                  toast.success(`已获取 ${found.length} 个模型，保存后生效`);
-                } catch {
-                  // 发现失败的提示由调用方给出，这里只负责不改表单。
-                } finally {
-                  if (generation === discoveryGeneration.current) setDiscovering(false);
-                }
-              }}
-            >
-              <Plus />
-              从上游获取
-            </Button>
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={saving || discovering || !onDiscoverSupportedModels}
+                title="把上游报出的模型全部填进名单"
+                onClick={() => void discoverSupportedModels(false)}
+              >
+                <Plus />
+                从上游获取
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={saving || discovering || !onDiscoverSupportedModels || builtinModels.length === 0}
+                title="只填入上游报出、并且在内置模型表里的模型；上游自己起的名字不填"
+                onClick={() => void discoverSupportedModels(true)}
+              >
+                <ListFilter />
+                上游 ∩ 内置
+              </Button>
+            </div>
           }
         >
           <SupportedModelTagsEditor
@@ -427,7 +477,7 @@ export function AccountFormModal({
         <Group title="模型处理" description="控制当前账号发出请求时的模型名称处理方式。">
           <FieldGrid min="16rem">
             {choice("modelMappingMode", "映射模式", MODEL_MAPPING_MODE_OPTIONS)}
-            {toggle("modelMappingRequireMatch", "必须命中映射", "未命中任何规则时直接拒绝，而不是用原模型名")}
+            {toggle("modelMappingRequireMatch", "必须命中映射", "没有命中任何规则的模型，这个账号不接")}
           </FieldGrid>
           {draft.modelMappingMode !== "passthrough" && (
             <>
@@ -452,6 +502,20 @@ export function AccountFormModal({
                   />
                 </div>
               </Field>
+              {targetsOutsideAllowlist.length > 0 && (
+                <Callout tone="warning">
+                  这些规则的目标不在“调度资格”的白名单里：
+                  <span className="font-mono">{targetsOutsideAllowlist.map((rule) => `${rule.source} → ${rule.target}`).join("、")}</span>
+                  。账号能不能接，看的是发给上游的名字在不在名单里；这些规则映射后的请求，这个账号接不了。把目标名加进名单，或把名单清空。
+                </Callout>
+              )}
+              {sourcesOutsideCatalog.length > 0 && (
+                <Callout tone="warning">
+                  这些来源名不在{draft.platform === "gemini" ? " Gemini " : " Claude "}的模型清单里，请求到不了账号就会被清单拒绝：
+                  <span className="font-mono">{sourcesOutsideCatalog.join("、")}</span>
+                  。到模型页用“快捷添加”把它们加进清单，规则才用得上。
+                </Callout>
+              )}
               <ModelMappingPresetTags presets={mappingPresets} disabled={saving} onSelect={addMappingPreset} />
               <Field label="快捷导入" htmlFor="account-modelMappingQuickImport" description="粘贴多行 source -> target（也认 =>、→、=），点击解析导入后追加到上方规则，已存在的源模型跳过。">
                 <div className="space-y-2">

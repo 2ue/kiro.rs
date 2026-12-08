@@ -49,7 +49,7 @@ export function RuntimePage() {
   const query = useRuntimeConfig(),
     update = useUpdateRuntimeConfig(),
     confirm = useConfirm(),
-    models = useModelCapabilities("claude"),
+    models = useModelCapabilities("all"),
     [draft, setDraft] = useState<RuntimeConfig | null>(null),
     [platformCapacity, setPlatformCapacity] = useState(() => capacityDraft({})),
     // 后端只回传代理密码的掩码，草稿里的 proxyPassword 原样不动、也不提交；
@@ -240,17 +240,13 @@ export function RuntimePage() {
           ))}
         </TabsContent>
         <TabsContent value="models" className="space-y-4">
-          <SectionCard title="模型解析" description="Claude 客户端请求的模型名怎么匹配到目录里的模型。Gemini 采用精确模型 ID，不使用这里的模糊解析与全局映射。">
-            <ConfigFields
-              value={{ modelResolutionMode: draft.modelResolutionMode }}
-              onChange={(next) => set("modelResolutionMode", next.modelResolutionMode as RuntimeConfig["modelResolutionMode"])}
+          <SectionCard title="全局模型映射" description="只有这里写明的规则会改写模型名，两个平台通用。没有任何自动转换：短别名、带日期与不带日期、-thinking、[1m] 都是不同的名字，按请求里的原名处理。">
+            <ModelMappingSection
+              mapping={draft.modelMapping}
+              capabilities={models.data}
+              onChange={(v) => set("modelMapping", v)}
             />
           </SectionCard>
-          <ModelMappingSection
-            mapping={draft.modelMapping}
-            capabilities={models.data}
-            onChange={(v) => set("modelMapping", v)}
-          />
         </TabsContent>
         <TabsContent value="proxy">
           <SectionCard title="出站代理与 TLS" description="账号默认走这里的代理；单个账号可在编辑弹窗里单独指定。">

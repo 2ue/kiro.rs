@@ -382,7 +382,7 @@ export function RouteEditPage() {
           </SettingGroup>
         </TabsContent>
         <TabsContent value="models">
-          <SettingGroup title="模型规则" desc={`决定这条路由允许请求哪些模型，按 ${platformLabel} 的模型名写；返回给客户端的模型列表也按它过滤。模型还要被某个可用的 ${platformLabel} 账号接受才会真正可调度。`}>
+          <SettingGroup title="模型规则" desc={`决定这条路由允许请求哪些模型，按请求里的 ${platformLabel} 模型名比对（全局映射之前的原名）；返回给客户端的模型列表也按它过滤。模型还要在 ${platformLabel} 的模型清单里、并且被某个可用账号接受才会真正可调度。`}>
             <SettingRow
               title="规则模式"
               control={
@@ -400,7 +400,7 @@ export function RouteEditPage() {
               <div className="grid gap-5 py-3 md:grid-cols-2">
                 <div className="space-y-1.5">
                   <label className="text-sm font-medium" htmlFor="route-model-rules">模型规则</label>
-                  <p className="text-xs text-muted-foreground">每行一条，支持尾部 *，例如 {platform === "gemini" ? "gemini-4-carbon 或 gemini-4-*" : "claude-sonnet-5-5 或 claude-opus-*"}。</p>
+                  <p className="text-xs text-muted-foreground">每行一条，名字要一模一样才算命中（带日期、-thinking 等写法都是不同的名字）；尾部写 * 按前缀匹配，例如 {platform === "gemini" ? "gemini-4-carbon 或 gemini-4-*" : "claude-sonnet-5-5 或 claude-opus-*"}。</p>
                   <Textarea
                     id="route-model-rules"
                     rows={12}

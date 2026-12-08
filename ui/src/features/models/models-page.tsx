@@ -35,9 +35,8 @@ Tabs,
 TabsList,
 TabsTrigger,
 } from '@/components/ui'
-import { useAdoptModelCatalog, useDiscoverModelCatalog, useSetModelListed } from '@/hooks/use-models'
+import { useAdoptModelCatalog, useDiscoverModelCatalog, useRemoveCatalogModels, useSetModelListed } from '@/hooks/use-models'
 import {
-useDeleteManualModel,
 useModelCapabilities,
 useModelPricing,
 useSyncModelPricing,
@@ -61,6 +60,7 @@ import type { Platform } from '@/types/routes'
 import { buildManualPayload, formFromModel, normalizeModelKey, type ManualModelForm } from './model-form'
 import { MODEL_PLATFORMS, capabilityStatusFor, modelTabCounts, modelTabFromParam, pricingStatusFor, tabModels, tabPlatforms, tabPrices, type ModelTab } from './model-tabs'
 import { PlatformBadge, PlatformMark } from '@/features/shared/platform-filter'
+import { AdmissionBadge, CatalogMaintenance } from './catalog-maintenance'
 
 // ─── 工具 ──────────────────────────────────────────────────────────────────────
 
@@ -192,23 +192,30 @@ function PlatformActionButton({
   )
 }
 
-/** 目录状态的一行：可用性、数量；“全部”页签里每个平台一行，前面带平台标识，来源和同步时间跟在后面。 */
+/**
+ * 目录状态的一行：状态徽标、数量；“全部”页签里每个平台一行，前面带平台标识，来源和同步时间跟在后面。
+ * `badge` 不传时显示“可用 / 不可用”；`children` 是这一行下面的操作按钮。
+ */
 function CatalogStatusLine({
   platform,
   showPlatform,
   status,
   summary,
+  badge,
+  children,
 }: {
   platform: Platform
   showPlatform: boolean
   status?: { available: boolean; source: string; lastSyncedAt?: string; lastError?: string }
   summary: string
+  badge?: ReactNode
+  children?: ReactNode
 }) {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {showPlatform && <PlatformBadge platform={platform} />}
-        <Badge tone={status?.available ? 'success' : 'error'}>{status?.available ? '可用' : '不可用'}</Badge>
+        {badge ?? <Badge tone={status?.available ? 'success' : 'error'}>{status?.available ? '可用' : '不可用'}</Badge>}
         <span className="text-sm text-muted-foreground">{summary}</span>
         {showPlatform && (
           <span className="text-xs text-muted-foreground/80">
@@ -219,6 +226,7 @@ function CatalogStatusLine({
       {status?.lastError && (
         <div className="whitespace-pre-wrap break-words rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">{status.lastError}</div>
       )}
+      {children}
     </div>
   )
 }
@@ -230,7 +238,7 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
   const pricing = useModelPricing(60000, 'all')
   const syncClaudePrice = useSyncModelPricing('claude')
   const syncGeminiPrice = useSyncModelPricing('gemini')
-  const deleteModel = useDeleteManualModel()
+  const removeModels = useRemoveCatalogModels()
   const discover = useDiscoverModelCatalog()
   const confirm = useConfirm()
 
@@ -262,15 +270,19 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
   const syncingPrice = syncClaudePrice.isPending || syncGeminiPrice.isPending
 
   const handleDelete = async (item: ModelCapabilityItem) => {
+    const platformName = PLATFORM_NAME[item.platform]
+    const remaining = tabModels(capabilities.data, item.platform).length - 1
     const ok = await confirm({
-      title: '删除模型',
-      message: `确定删除「${item.model}」？此操作无法撤销。`,
+      title: '从清单里删除模型',
+      message: remaining > 0
+        ? `删除「${item.model}」后，${platformName} 不再放行这个名字，请求它会得到“模型不可用”。${isManual(item) ? '手动填的价格一并删除。' : '内置模型以后可以用“快捷添加”或“恢复内置”加回来。'}`
+        : `「${item.model}」是 ${platformName} 清单里最后一个模型。删除后清单为空，${platformName} 不再限制模型。`,
       confirmText: '删除',
       tone: 'danger',
     })
     if (!ok) return
-    deleteModel.mutate({ model: item.model, platform: item.platform }, {
-      onSuccess: () => toast.success(`已删除模型 ${item.model}`),
+    removeModels.mutate({ models: [item.model], platform: item.platform }, {
+      onSuccess: () => toast.success(`已从清单删除 ${item.model}`),
       onError: (e) => toast.error(`删除失败: ${extractErrorMessage(e)}`),
     })
   }
@@ -294,7 +306,6 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
       onError: (e) => toast.error(`同步失败: ${extractErrorMessage(e)}`),
     })
 
-  const singleCapability = showPlatform ? undefined : capabilityStatusFor(capabilities.data, tab)
   const singlePricing = showPlatform ? undefined : pricingStatusFor(pricing.data, tab)
   const sourceLine = (status?: { source: string; lastSyncedAt?: string }) =>
     `来源: ${sourceLabel(status?.source)} · 最后同步: ${status?.lastSyncedAt ? formatDate(status.lastSyncedAt) : '—'}`
@@ -334,8 +345,13 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <SectionCard title="模型目录" description={showPlatform ? '每个平台各有一份目录，互不影响。' : sourceLine(singleCapability)}>
-          <div className="space-y-2.5">
+        <SectionCard
+          title="清单与放行"
+          description={showPlatform
+            ? '每个平台各有一份清单，互不影响。清单同时是放行名单：有内容时只放行清单里的名字，为空时不限制模型。'
+            : '清单同时是放行名单：有内容时只放行清单里的名字（按请求里的原名精确比对），为空时不限制模型。'}
+        >
+          <div className="space-y-3">
             {platforms.map((platform) => {
               const items = tabModels(capabilities.data, platform)
               return (
@@ -344,8 +360,13 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
                   platform={platform}
                   showPlatform={showPlatform}
                   status={capabilityStatusFor(capabilities.data, platform)}
-                  summary={`共 ${formatNumber(items.length)} 个模型，对外列出 ${formatNumber(items.filter((m) => m.listed).length)} 个`}
-                />
+                  badge={<AdmissionBadge models={items} />}
+                  summary={items.length === 0
+                    ? '清单为空'
+                    : `共 ${formatNumber(items.length)} 个模型，对外列出 ${formatNumber(items.filter((m) => m.listed).length)} 个`}
+                >
+                  <CatalogMaintenance platform={platform} models={items} />
+                </CatalogStatusLine>
               )
             })}
           </div>
@@ -368,8 +389,8 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
       <SectionCard
         title="模型清单"
         description={showPlatform
-          ? '两个平台的模型合在一起看。对外的模型列表仍按路由所在的平台分别返回，只包含“列出”打开的模型；手动模型可编辑或删除。'
-          : `对外 ${MODELS_ENDPOINT[tab]} 只返回“列出”打开的模型。手动模型可编辑或删除；价格只在当前平台内匹配。`}
+          ? '两个平台的模型合在一起看。对外的模型列表按路由所在的平台分别返回：“列出”打开、并且有账号能接的模型。任何条目都可以删除，手动添加的还可以编辑。'
+          : `对外 ${MODELS_ENDPOINT[tab]} 返回“列出”打开、并且有账号能接的模型；关掉“列出”的模型仍然放行。任何条目都可以删除，手动添加的还可以编辑；价格只在当前平台内匹配。`}
         noPadding
       >
         <div className="border-b px-4 py-3">
@@ -390,8 +411,8 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
           <ErrorState message={extractErrorMessage(capabilities.error)} />
         ) : models.length === 0 ? (
           <EmptyState
-            title="暂无模型"
-            description="从来源同步，或手动添加"
+            title="清单为空：不限制模型"
+            description="任何模型名都会放行，由账号自己的名单和映射决定能不能接。要限制放行范围，用上面的“恢复内置”“快捷添加”“同步号池上游”，或从来源同步、手动添加。"
             action={<PlatformActionButton tab={tab} size="sm" onRun={startDiscover}><CloudDownload />从来源同步模型</PlatformActionButton>}
           />
         ) : visible.length === 0 ? (
@@ -447,12 +468,12 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
                       </TableCell>
                       <TableCell><Badge size="xs" tone={sourceTone(manual ? 'manual' : item.source)}>{sourceLabel(manual ? 'manual' : item.source)}</Badge></TableCell>
                       <TableCell>
-                        {manual && (
-                          <div className="flex items-center gap-1">
+                        <div className="flex items-center justify-end gap-1">
+                          {manual && (
                             <Button variant="ghost" size="icon-xs" title="编辑" aria-label={`编辑 ${item.model}`} onClick={() => setEditTarget(item)}><Pencil /></Button>
-                            <Button variant="ghost" size="icon-xs" className="text-destructive hover:text-destructive" title="删除" aria-label={`删除 ${item.model}`} onClick={() => handleDelete(item)}><Trash2 /></Button>
-                          </div>
-                        )}
+                          )}
+                          <Button variant="ghost" size="icon-xs" className="text-destructive hover:text-destructive" title="从清单删除" aria-label={`删除 ${item.model}`} disabled={removeModels.isPending} onClick={() => void handleDelete(item)}><Trash2 /></Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   )

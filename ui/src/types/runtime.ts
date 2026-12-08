@@ -1,8 +1,6 @@
 import type { AccountsConfig } from "./api";
 export type CompatProfile = "claude-code" | "anthropic-strict" | "debug";
 
-export type ModelResolutionMode = "compatible" | "alias_only" | "exact_only";
-
 export type ThinkingTriggerMode = "real_request" | "always" | "off";
 
 export type ModelMappingRuleKind = "version_equivalent" | "alias" | "fallback";
@@ -29,11 +27,9 @@ export interface ModelMappingRule {
   note?: string | null;
 }
 
+/** 全局模型映射：只有显式规则，按来源名精确匹配。 */
 export interface ModelMappingConfig {
   enabled: boolean;
-  autoGenerateRules: boolean;
-  allowVersionFallback: boolean;
-  allowCrossFamilyFallback: boolean;
   rules: ModelMappingRule[];
 }
 
@@ -569,7 +565,6 @@ export interface RuntimeConfig {
   accounts: AccountsConfig;
   highCacheThreshold: number;
   compatProfile: CompatProfile;
-  modelResolutionMode: ModelResolutionMode;
   modelMapping: ModelMappingConfig;
   auditLogRetentionEnabled: boolean;
   auditLogRetentionDays: number;

@@ -104,10 +104,10 @@ export const RULE_MODE_OPTIONS: EnumOption[] = [
 ]
 
 export const MODEL_MAPPING_MODE_OPTIONS: EnumOption[] = [
-  { value: 'passthrough', label: '直接使用请求模型', description: '直接使用客户端请求里的模型，不应用映射规则和兜底转换。' },
-  { value: 'passthrough_mapping', label: '请求模型优先映射', description: '先用客户端请求模型匹配规则；未命中时仍使用原请求模型。' },
-  { value: 'direct_mapping', label: '映射后内部处理', description: '用客户端请求模型匹配规则；未命中后使用内部处理模型。' },
-  { value: 'processed_mapping', label: '内部处理后映射', description: '先使用本系统解析后的模型匹配规则；未命中后使用内部处理模型。' },
+  { value: 'passthrough', label: '直接使用请求模型', description: '请求里的模型名原样发给上游：不用本账号的映射规则，也不看全局映射。' },
+  { value: 'passthrough_mapping', label: '请求模型优先映射', description: '用请求里的模型名匹配本账号的规则；没命中就原样发请求里的名字。不看全局映射。' },
+  { value: 'direct_mapping', label: '账号规则优先，其次全局映射', description: '用请求里的模型名匹配本账号的规则；没命中就用全局映射后的名字（全局也没命中即原名）。' },
+  { value: 'processed_mapping', label: '先全局映射，再账号规则', description: '先过全局映射，再用映射后的名字匹配本账号的规则；没命中就用全局映射后的名字。' },
 ]
 
 export const MODEL_MAPPING_RULE_KIND_OPTIONS: EnumOption[] = [
@@ -127,12 +127,6 @@ export const MODEL_UNAVAILABLE_COOLDOWN_MODE_OPTIONS: EnumOption[] = [
   { value: 'model', label: '仅当前模型' },
   { value: 'pool', label: '整个账号' },
   { value: 'disabled', label: '不写冷却' },
-]
-
-export const MODEL_RESOLUTION_MODE_OPTIONS: EnumOption[] = [
-  { value: 'compatible', label: '默认兼容解析' },
-  { value: 'alias_only', label: '仅精确与显式别名' },
-  { value: 'exact_only', label: '仅完整模型名' },
 ]
 
 export const COMPAT_PROFILE_OPTIONS: EnumOption[] = [
@@ -199,7 +193,6 @@ export const ENUM_OPTIONS_BY_FIELD: Record<string, EnumOption[]> = {
   capacityMode: CAPACITY_MODE_OPTIONS,
   streamResponseMode: ACCOUNT_STREAM_RESPONSE_OPTIONS.filter((option) => option.value !== 'inherit'),
   modelUnavailableCooldownMode: MODEL_UNAVAILABLE_COOLDOWN_MODE_OPTIONS,
-  modelResolutionMode: MODEL_RESOLUTION_MODE_OPTIONS,
   compatProfile: COMPAT_PROFILE_OPTIONS,
   tlsBackend: TLS_BACKEND_OPTIONS,
   policy: MISSING_MAX_TOKENS_POLICY_OPTIONS,
