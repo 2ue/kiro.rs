@@ -8,6 +8,7 @@ import {
   LoadingState,
   PageContainer,
   PageHeader,
+  ToolbarSearch,
   useConfirm,
 } from "@/components/patterns";
 import {
@@ -31,6 +32,7 @@ import { RouteInjectionEditor, SettingGroup, SettingRow } from "@/features/promp
 import { InjectionPreviewPanel } from "@/features/prompt-injection/injection-preview-panel";
 import { injectionPrefixChanges } from "@/features/prompt-injection/injection-rules";
 import { useAccounts } from "@/hooks/use-accounts";
+import { SEARCH_THRESHOLD, matchesQuery } from "@/lib/select-search";
 import { PLATFORM_LABELS, platformIgnoredParameters, strategyBindingError } from "@/features/cache-policies/platform-strategies";
 import {
   useCacheStrategyCatalog,
@@ -84,7 +86,8 @@ export function RouteEditPage() {
     update = useUpdateRoutes(),
     strategyCatalog = useCacheStrategyCatalog();
   const [draft, setDraft] = useState<RouteConfig | null>(null),
-    [showEffective, setShowEffective] = useState(false);
+    [showEffective, setShowEffective] = useState(false),
+    [accountSearch, setAccountSearch] = useState("");
   const confirm = useConfirm();
   // 页签跟随 ?tab=（例如注入矩阵链接到 ?tab=injection）；切换页签只替换地址，不进历史。
   const [searchParams, setSearchParams] = useSearchParams();
@@ -145,6 +148,7 @@ export function RouteEditPage() {
   // 只有绑定平台的账号会承接这条路由。
   const platformAccounts = (accounts.data?.accounts ?? []).filter((a) => a.platform === platform);
   const selectedAccountCount = platformAccounts.filter((a) => draft.accountRule.rules.includes(String(a.id))).length;
+  const visibleAccounts = platformAccounts.filter((a) => matchesQuery(`#${a.id} ${a.name} ${(a.tags ?? []).join(" ")}`, accountSearch));
   const availableAccounts = platformAccounts.filter(
     (a) =>
       a.enabled &&
@@ -349,8 +353,19 @@ export function RouteEditPage() {
               <div className="py-3">
                 <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>{draft.accountRule.mode === "allow_list" ? "勾选允许承接这条路由的账号" : "勾选禁止承接这条路由的账号"}，已选 {selectedAccountCount} 个</span>
-                  <div className="flex gap-1">
-                    <Button size="xs" variant="ghost" onClick={() => set("accountRule", { ...draft.accountRule, rules: platformAccounts.map((a) => String(a.id)) })}>全选</Button>
+                  <div className="flex items-center gap-1">
+                    {platformAccounts.length >= SEARCH_THRESHOLD && (
+                      <ToolbarSearch className="w-56 flex-none" value={accountSearch} onChange={setAccountSearch} placeholder="搜索名称、ID 或标签" />
+                    )}
+                    {/* 搜索时“全选”只加上筛出来的这些，已经勾上的不动。 */}
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      disabled={visibleAccounts.length === 0}
+                      onClick={() => set("accountRule", { ...draft.accountRule, rules: [...new Set([...(accountSearch.trim() ? draft.accountRule.rules : []), ...visibleAccounts.map((a) => String(a.id))])] })}
+                    >
+                      {accountSearch.trim() ? `全选筛出的 ${visibleAccounts.length} 个` : "全选"}
+                    </Button>
                     <Button size="xs" variant="ghost" disabled={draft.accountRule.rules.length === 0} onClick={() => set("accountRule", { ...draft.accountRule, rules: [] })}>清空</Button>
                   </div>
                 </div>
@@ -358,7 +373,8 @@ export function RouteEditPage() {
                   <p className="py-6 text-center text-sm text-muted-foreground">还没有 {platformLabel} 账号，先到账号页添加。</p>
                 ) : (
                   <div className="max-h-[28rem] divide-y overflow-y-auto rounded-md border">
-                    {platformAccounts.map((a) => {
+                    {visibleAccounts.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">没有匹配的账号</p>}
+                    {visibleAccounts.map((a) => {
                       const checked = draft.accountRule.rules.includes(String(a.id));
                       const acceptsRoute = accountAllowsRoute(a, prefix);
                       return (

@@ -11,6 +11,7 @@ LoadingState,
 PageContainer,
 PageHeader,
 SectionCard,
+ToolbarSearch,
 useConfirm,
 } from '@/components/patterns'
 import {
@@ -38,6 +39,7 @@ import { useRoutes } from '@/hooks/use-routes'
 import { formatDate, formatNumber } from '@/lib/format'
 import { storage } from '@/lib/storage'
 import { extractErrorMessage } from '@/lib/utils'
+import { SEARCH_THRESHOLD, matchesQuery } from '@/lib/select-search'
 import type {
 AccessKeysResponse,
 KeyLimitMetric,
@@ -164,6 +166,7 @@ function RequestApiKeyDialog({
 }) {
   const routes = useRoutes()
   const [allowedRoutes, setAllowedRoutes] = useState<string[]>((item?.allowedRoutes ?? []).map(prefix => prefix || '/'))
+  const [routeSearch, setRouteSearch] = useState('')
   const isEdit = Boolean(item)
   const admission = item?.requestAdmission ?? defaultAdmission
   const [apiKey, setApiKey] = useState(initialApiKey ?? item?.apiKey ?? '')
@@ -305,7 +308,7 @@ function RequestApiKeyDialog({
               用量在请求结束后计入，并发请求可能让用量略超上限；计数服务不可用时，设置了限额的 Key 会被拒绝。
             </p>
           </div>
-          <section className="space-y-3"><h3 className="text-sm font-medium">允许的路由（未选表示全部）</h3><div className="grid gap-3 sm:grid-cols-2">{routes.data?.map(route => <label key={route.prefix} className="flex items-center gap-2 text-sm"><Checkbox checked={allowedRoutes.includes(route.prefix || '/')} onCheckedChange={checked => setAllowedRoutes(prev => checked ? [...prev, route.prefix || '/'] : prev.filter(prefix => prefix !== (route.prefix || '/')))}/><span className="font-mono">{displayRoutePrefix(route.prefix)}</span> {routeCustomName(route)}<PlatformBadge size="xs" platform={routePlatform(route)} /></label>)}</div></section>
+          <section className="space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">允许的路由（未选表示全部）</h3>{(routes.data?.length ?? 0) >= SEARCH_THRESHOLD && <ToolbarSearch className="w-56 flex-none" value={routeSearch} onChange={setRouteSearch} placeholder="搜索路由" />}</div><div className="grid gap-3 sm:grid-cols-2">{(routes.data ?? []).filter(route => matchesQuery(`${displayRoutePrefix(route.prefix)} ${routeCustomName(route) ?? ''}`, routeSearch)).map(route => <label key={route.prefix} className="flex items-center gap-2 text-sm"><Checkbox checked={allowedRoutes.includes(route.prefix || '/')} onCheckedChange={checked => setAllowedRoutes(prev => checked ? [...prev, route.prefix || '/'] : prev.filter(prefix => prefix !== (route.prefix || '/')))}/><span className="font-mono">{displayRoutePrefix(route.prefix)}</span> {routeCustomName(route)}<PlatformBadge size="xs" platform={routePlatform(route)} /></label>)}</div></section>
         </DialogBody>
         <DialogFooter>
           <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>取消</Button>

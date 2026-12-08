@@ -55,6 +55,7 @@ import { buildManualPayload, formFromModel, normalizeModelKey, type ManualModelF
 import { MODEL_PLATFORMS, capabilityStatusFor, modelTabCounts, modelTabFromParam, pricingStatusFor, tabModels, tabPlatforms, tabPrices, type ModelTab } from './model-tabs'
 import { PlatformBadge, PlatformMark } from '@/features/shared/platform-filter'
 import { AdmissionBadge, CatalogMaintenance } from './catalog-maintenance'
+import { SEARCH_THRESHOLD, matchesQuery } from '@/lib/select-search'
 
 // ─── 工具 ──────────────────────────────────────────────────────────────────────
 
@@ -530,6 +531,10 @@ function DiscoverDialog({ platform, data, onClose }: { platform: Platform; data:
   const fresh = candidates.filter((c) => !c.inCatalog)
   const [selected, setSelected] = useState<Set<string>>(() => new Set(fresh.map((c) => c.model)))
   const [listed, setListed] = useState(true)
+  const [query, setQuery] = useState('')
+  const matches = (c: ModelCatalogCandidate) => matchesQuery(`${c.model} ${c.displayName ?? ''}`, query)
+  const visibleFresh = fresh.filter(matches)
+  const visibleExisting = candidates.filter((c) => c.inCatalog && matches(c))
   const toggle = (model: string, on: boolean) =>
     setSelected((prev) => {
       const next = new Set(prev)
@@ -587,22 +592,34 @@ function DiscoverDialog({ platform, data, onClose }: { platform: Platform; data:
         <EmptyState title={`来源里没有可用的 ${platform === 'gemini' ? 'Gemini' : 'Claude'} 模型`} />
       ) : (
         <div className="space-y-4">
+          {candidates.length >= SEARCH_THRESHOLD && (
+            <div className="flex">
+              <ToolbarSearch value={query} onChange={setQuery} placeholder="搜索模型 ID 或显示名" />
+            </div>
+          )}
           {fresh.length > 0 && (
             <div>
               <div className="mb-2 flex items-center justify-between text-xs text-muted-foreground">
-                <span>可加入（{fresh.length}）</span>
+                <span>可加入（{query.trim() ? `${visibleFresh.length} / ${fresh.length}` : fresh.length}）</span>
                 <span className="flex gap-2">
-                  <Button size="xs" variant="ghost" onClick={() => setSelected(new Set(fresh.map((c) => c.model)))}>全选</Button>
+                  {/* 搜索时“全选”只加上筛出来的这些，已经勾上的不动。 */}
+                  <Button size="xs" variant="ghost" disabled={visibleFresh.length === 0} onClick={() => setSelected(new Set([...(query.trim() ? selected : []), ...visibleFresh.map((c) => c.model)]))}>
+                    {query.trim() ? `全选筛出的 ${visibleFresh.length} 个` : '全选'}
+                  </Button>
                   <Button size="xs" variant="ghost" onClick={() => setSelected(new Set())}>清空</Button>
                 </span>
               </div>
-              <div className="divide-y rounded-md border">{fresh.map(row)}</div>
+              {visibleFresh.length === 0 ? (
+                <p className="rounded-md border py-4 text-center text-xs text-muted-foreground">没有匹配的模型</p>
+              ) : (
+                <div className="divide-y rounded-md border">{visibleFresh.map(row)}</div>
+              )}
             </div>
           )}
-          {candidates.some((c) => c.inCatalog) && (
+          {visibleExisting.length > 0 && (
             <div>
-              <div className="mb-2 text-xs text-muted-foreground">已在目录（{candidates.filter((c) => c.inCatalog).length}）</div>
-              <div className="divide-y rounded-md border">{candidates.filter((c) => c.inCatalog).map(row)}</div>
+              <div className="mb-2 text-xs text-muted-foreground">已在目录（{visibleExisting.length}）</div>
+              <div className="divide-y rounded-md border">{visibleExisting.map(row)}</div>
             </div>
           )}
           <p className="text-xs text-muted-foreground">来源地址：<span className="break-all font-mono">{data.sourceUrl}</span></p>
