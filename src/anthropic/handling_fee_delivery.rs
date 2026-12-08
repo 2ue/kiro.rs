@@ -77,14 +77,47 @@ fn is_current_billable_refusal_projection(value: &Value, fee: &HandlingFeeState)
         .and_then(Value::as_str)
         .or_else(|| error.get("type").and_then(Value::as_str));
     // Only our explicit public refusal projection can retain already validated
-    // evidence. A technical type cannot borrow the same risk code to qualify.
+    // evidence. ExternalAuthoritativeRefusal emits this exact invalid-request
+    // shape after observing the original content_filtered error. Ordinary
+    // validation/auth/transport errors cannot borrow its code to qualify.
+    let projected_type = error.get("type").and_then(Value::as_str);
+    let external_content_projection = projected_type == Some("invalid_request_error")
+        && error.get("status").and_then(Value::as_u64) == Some(400)
+        && code == Some("session_cannot_continue")
+        && error
+            .get("tags")
+            .and_then(Value::as_array)
+            .is_some_and(|tags| {
+                [
+                    "upstream_error",
+                    "upstream:content_filtered",
+                    "upstream:session_cannot_continue",
+                ]
+                .into_iter()
+                .all(|tag| tags.iter().any(|value| value.as_str() == Some(tag)))
+            });
     fee.chargeable()
-        && error.get("type").and_then(Value::as_str) == Some("permission_error")
+        && (projected_type == Some("permission_error") || external_content_projection)
         && source.is_some_and(|source| source.eq_ignore_ascii_case("upstream"))
         && code.is_some_and(|code| {
             fee.terminal_public_refusal()
                 .is_some_and(|risk| risk.code.eq_ignore_ascii_case(code))
         })
+}
+
+fn has_current_external_content_refusal(fee: &HandlingFeeState) -> bool {
+    // HTTP400 is only our public projection; the external recorder has already
+    // checked the original upstream status before freezing this decision.
+    fee.finalized_charge().is_some()
+        && fee.chargeable()
+        && fee
+            .terminal_public_refusal()
+            .is_some_and(|risk| risk.code == "session_cannot_continue")
+}
+
+fn is_current_external400_refusal_projection(value: &Value, fee: &HandlingFeeState) -> bool {
+    value.pointer("/error/type").and_then(Value::as_str) == Some("invalid_request_error")
+        && is_current_billable_refusal_projection(value, fee)
 }
 
 fn observe_chargeable_error_envelope(value: &Value, fee: &HandlingFeeState) -> bool {
@@ -103,7 +136,11 @@ fn observe_chargeable_error_envelope(value: &Value, fee: &HandlingFeeState) -> b
     accepted
 }
 
-fn observe_chargeable_sse_error_body(body: &[u8], fee: &HandlingFeeState) -> bool {
+fn observe_chargeable_sse_error_body(
+    body: &[u8],
+    fee: &HandlingFeeState,
+    require_external400_projection: bool,
+) -> bool {
     let mut buffer = body.to_vec();
     let mut saw_error = false;
     let mut accepted = false;
@@ -111,11 +148,21 @@ fn observe_chargeable_sse_error_body(body: &[u8], fee: &HandlingFeeState) -> boo
         let event = buffer.drain(..end + delimiter).collect::<Vec<_>>();
         let name_is_error = external_sse_event_is_error(&event);
         let Some(value) = event_value(&event) else {
+            if name_is_error {
+                saw_error = true;
+                accepted = false;
+                fee.clear_current_charge_eligibility();
+            }
             continue;
         };
         if name_is_error || value.get("type").and_then(Value::as_str) == Some("error") {
             saw_error = true;
-            accepted = observe_chargeable_error_envelope(&value, fee);
+            accepted = (!require_external400_projection
+                || is_current_external400_refusal_projection(&value, fee))
+                && observe_chargeable_error_envelope(&value, fee);
+            if !accepted {
+                fee.clear_current_charge_eligibility();
+            }
         }
     }
     if !buffer.is_empty()
@@ -123,7 +170,12 @@ fn observe_chargeable_sse_error_body(body: &[u8], fee: &HandlingFeeState) -> boo
         && value.get("type").and_then(Value::as_str) == Some("error")
     {
         saw_error = true;
-        accepted = observe_chargeable_error_envelope(&value, fee);
+        accepted = (!require_external400_projection
+            || is_current_external400_refusal_projection(&value, fee))
+            && observe_chargeable_error_envelope(&value, fee);
+        if !accepted {
+            fee.clear_current_charge_eligibility();
+        }
     }
     saw_error && accepted
 }
@@ -337,8 +389,14 @@ pub(crate) async fn deliver(
         }
         return Response::from_parts(parts, Body::from(bytes));
     }
+    // The external adapter maps its exact content-filter refusal to HTTP400.
+    // Admit that current candidate only for body validation below; ordinary400
+    // and every technical status keep the normal non-chargeable contract.
+    let verify_external400 =
+        response.status() == StatusCode::BAD_REQUEST && has_current_external_content_refusal(&fee);
     if !response.status().is_success()
         && !super::handling_fee::chargeable_http_status(Some(response.status().as_u16()))
+        && !verify_external400
     {
         fee.clear_current_charge_eligibility();
         return response;
@@ -366,6 +424,10 @@ pub(crate) async fn deliver(
         fee.clear_current_charge_eligibility();
         return Response::from_parts(parts, Body::from(bytes));
     };
+    if verify_external400 && !is_current_external400_refusal_projection(parsed, &fee) {
+        fee.clear_current_charge_eligibility();
+        return Response::from_parts(parts, Body::from(bytes));
+    }
     if !observe_chargeable_error_envelope(parsed, &fee) {
         return Response::from_parts(parts, Body::from(bytes));
     }
@@ -384,11 +446,15 @@ pub(crate) async fn deliver(
         .observed_upstream_usage()
         .map(|usage| usage.output_tokens)
         .unwrap_or_default();
-    let charge = fee.finalized_charge().or_else(|| {
-        fee.charge(&pricing, &model, raw_output_tokens)
-            .ok()
-            .flatten()
-    });
+    let charge = if verify_external400 {
+        fee.finalized_charge()
+    } else {
+        fee.finalized_charge().or_else(|| {
+            fee.charge(&pricing, &model, raw_output_tokens)
+                .ok()
+                .flatten()
+        })
+    };
     if let (Some(text), Some(charge)) = (text, charge) {
         let id = parts
             .headers
@@ -442,7 +508,11 @@ async fn billable_http_sse_refusal(
     model: &str,
     requested_stream: bool,
 ) -> Response {
-    if !super::handling_fee::chargeable_http_status(Some(response.status().as_u16())) {
+    let verify_external400 =
+        response.status() == StatusCode::BAD_REQUEST && has_current_external_content_refusal(fee);
+    if !super::handling_fee::chargeable_http_status(Some(response.status().as_u16()))
+        && !verify_external400
+    {
         fee.clear_current_charge_eligibility();
         return response;
     }
@@ -462,7 +532,8 @@ async fn billable_http_sse_refusal(
             );
         }
     };
-    if !observe_chargeable_sse_error_body(&bytes, fee) {
+    if !observe_chargeable_sse_error_body(&bytes, fee, verify_external400) {
+        fee.clear_current_charge_eligibility();
         return Response::from_parts(parts, Body::from(bytes));
     }
     let Some(risk) = fee.terminal_public_refusal() else {
@@ -472,10 +543,13 @@ async fn billable_http_sse_refusal(
         .observed_upstream_usage()
         .map(|usage| usage.output_tokens)
         .unwrap_or_default();
-    let Some(charge) = fee
-        .finalized_charge()
-        .or_else(|| fee.charge(pricing, model, raw_output_tokens).ok().flatten())
-    else {
+    let charge = if verify_external400 {
+        fee.finalized_charge()
+    } else {
+        fee.finalized_charge()
+            .or_else(|| fee.charge(pricing, model, raw_output_tokens).ok().flatten())
+    };
+    let Some(charge) = charge else {
         return Response::from_parts(parts, Body::from(bytes));
     };
     let text = format!(
@@ -2278,6 +2352,314 @@ mod tests {
                 assert_eq!(returned, original);
                 assert!(state.finalized_charge().is_none());
             }
+        }
+    }
+    fn authoritative_external_projection_fixture() -> Value {
+        json!({"type":"error","error":{
+            "type":"invalid_request_error","status":400,"code":"session_cannot_continue",
+            "source":"upstream","message":"The upstream rejected this conversation due to content filtering.",
+            "tags":["upstream_error","upstream:content_filtered","upstream:session_cannot_continue"]
+        }})
+    }
+
+    fn observed_authoritative_external_fee() -> Arc<HandlingFeeState> {
+        let state = fee(false);
+        assert!(state.observe_upstream_error_json(&json!({"type":"error","error":{
+            "type":"content_filtered","code":"session_cannot_continue","message":"CONTENT_FILTERED"
+        }})));
+        observed_refusal_usage(&state);
+        state
+    }
+
+    #[tokio::test]
+    async fn exact_external_content_refusal_projection_retains_current_trusted_fee_and_real_usage()
+    {
+        for sse in [false, true] {
+            let state = observed_authoritative_external_fee();
+            if !sse {
+                state
+                    .charge(&PricingCatalog::default(), "claude-sonnet-4-6", 900)
+                    .unwrap()
+                    .unwrap();
+            }
+            let projected = authoritative_external_projection_fixture();
+            assert!(is_current_billable_refusal_projection(&projected, &state));
+            let body = if sse {
+                SseEvent::new("error", projected).to_sse_string()
+            } else {
+                projected.to_string()
+            };
+            let source = Response::builder()
+                .status(if sse {
+                    StatusCode::OK
+                } else {
+                    StatusCode::BAD_REQUEST
+                })
+                .header(
+                    header::CONTENT_TYPE,
+                    if sse {
+                        "text/event-stream"
+                    } else {
+                        "application/json"
+                    },
+                )
+                .body(Body::from(body))
+                .unwrap();
+            let response = deliver(
+                source,
+                state.clone(),
+                Arc::new(PricingCatalog::default()),
+                "claude-sonnet-4-6".into(),
+                sse,
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let wire = String::from_utf8(bytes.to_vec()).unwrap();
+            assert!(
+                wire.contains("session_cannot_continue") && wire.contains("refused"),
+                "{wire}"
+            );
+            assert!(!wire.contains("event: error"), "{wire}");
+            let settled = if sse {
+                wire.split("\n\n")
+                    .filter_map(|frame| event_value(frame.as_bytes()))
+                    .filter(|event| event["type"] == "message_delta")
+                    .last()
+                    .unwrap()["usage"]
+                    .clone()
+            } else {
+                serde_json::from_str::<Value>(&wire).unwrap()["usage"].clone()
+            };
+            assert_eq!(settled["input_tokens"], 1000);
+            assert_eq!(settled["cache_read_input_tokens"], 250);
+            assert_eq!(settled["cache_creation_input_tokens"], 500);
+            assert_eq!(settled["output_tokens"], 2134);
+            assert_eq!(
+                state.finalized_charge().unwrap().billable_output_tokens,
+                2134
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn external_invalid_request_projection_needs_exact_shape_and_current_trusted_evidence() {
+        for scenario in [
+            "no_evidence",
+            "different_current_code",
+            "wrong_code",
+            "missing_status",
+            "wrong_status",
+            "local_source",
+            "missing_tags",
+            "authentication_type",
+            "api_type",
+            "ordinary_validation",
+        ] {
+            for sse in [false, true] {
+                let state = if scenario == "no_evidence" {
+                    fee(false)
+                } else if scenario == "different_current_code" {
+                    fee(true)
+                } else {
+                    observed_authoritative_external_fee()
+                };
+                let mut projected = authoritative_external_projection_fixture();
+                match scenario {
+                    "wrong_code" => projected["error"]["code"] = json!("model_access_restricted"),
+                    "missing_status" => {
+                        projected["error"].as_object_mut().unwrap().remove("status");
+                    }
+                    "wrong_status" => projected["error"]["status"] = json!(429),
+                    "local_source" => projected["error"]["source"] = json!("local"),
+                    "missing_tags" => projected["error"]["tags"] = json!(["upstream_error"]),
+                    "authentication_type" => {
+                        projected["error"]["type"] = json!("authentication_error")
+                    }
+                    "api_type" => projected["error"]["type"] = json!("api_error"),
+                    "ordinary_validation" => {
+                        projected["error"]["code"] = json!("invalid_request_error");
+                        projected["error"]["message"] = json!("ordinary invalid request");
+                    }
+                    _ => {}
+                }
+                assert!(
+                    !is_current_billable_refusal_projection(&projected, &state),
+                    "{scenario}"
+                );
+                let body = if sse {
+                    SseEvent::new("error", projected).to_sse_string()
+                } else {
+                    projected.to_string()
+                };
+                let status = if sse {
+                    StatusCode::OK
+                } else {
+                    StatusCode::FORBIDDEN
+                };
+                let source = Response::builder()
+                    .status(status)
+                    .header(
+                        header::CONTENT_TYPE,
+                        if sse {
+                            "text/event-stream"
+                        } else {
+                            "application/json"
+                        },
+                    )
+                    .body(Body::from(body.clone()))
+                    .unwrap();
+                let response = deliver(
+                    source,
+                    state.clone(),
+                    Arc::new(PricingCatalog::default()),
+                    "claude-sonnet-4-6".into(),
+                    sse,
+                )
+                .await;
+                assert_eq!(response.status(), status, "{scenario}");
+                let returned = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                assert_eq!(returned.as_ref(), body.as_bytes(), "{scenario}");
+                assert!(state.finalized_charge().is_none(), "{scenario}");
+                assert!(!state.chargeable(), "{scenario}");
+            }
+        }
+    }
+    #[tokio::test]
+    async fn non2xx_sse400_content_projection_requires_current_evidence_and_exact_body() {
+        for requested_stream in [false, true] {
+            for scenario in [
+                "verified",
+                "no_evidence",
+                "candidate_not_final",
+                "permission",
+                "technical",
+                "unknown",
+                "malformed",
+                "raw_content",
+                "later_technical",
+            ] {
+                let state = if scenario == "no_evidence" {
+                    fee(false)
+                } else {
+                    observed_authoritative_external_fee()
+                };
+                if scenario != "no_evidence" && scenario != "candidate_not_final" {
+                    state
+                        .charge(&PricingCatalog::default(), "claude-sonnet-4-6", 900)
+                        .unwrap()
+                        .unwrap();
+                }
+                let mut value = authoritative_external_projection_fixture();
+                match scenario {
+                    "permission" => value["error"]["type"] = json!("permission_error"),
+                    "technical" => value["error"]["type"] = json!("api_error"),
+                    "unknown" => value["error"]["code"] = json!("unknown_error"),
+                    "raw_content" => {
+                        value = json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue","message":"CONTENT_FILTERED"}})
+                    }
+                    _ => {}
+                }
+                let mut wire = if scenario == "malformed" {
+                    "event: error\ndata: {broken}\n\n".into()
+                } else {
+                    SseEvent::new("error", value).to_sse_string()
+                };
+                if scenario == "later_technical" {
+                    wire.push_str(&SseEvent::new("error",json!({"type":"error","error":{"type":"api_error","message":"technical terminal"}})).to_sse_string());
+                }
+                let response = Response::builder()
+                    .status(StatusCode::BAD_REQUEST)
+                    .header(header::CONTENT_TYPE, "text/event-stream")
+                    .body(Body::from(wire.clone()))
+                    .unwrap();
+                let response = deliver(
+                    response,
+                    state.clone(),
+                    Arc::new(PricingCatalog::default()),
+                    "claude-sonnet-4-6".into(),
+                    requested_stream,
+                )
+                .await;
+                if scenario == "verified" {
+                    assert_eq!(response.status(), StatusCode::OK);
+                    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                        .await
+                        .unwrap();
+                    let body = String::from_utf8(bytes.to_vec()).unwrap();
+                    assert!(body.contains("refused") && body.contains("2134"), "{body}");
+                    assert_eq!(
+                        state.finalized_charge().unwrap().billable_output_tokens,
+                        2134
+                    );
+                } else {
+                    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{scenario}");
+                    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                        .await
+                        .unwrap();
+                    assert_eq!(bytes.as_ref(), wire.as_bytes(), "{scenario}");
+                    assert!(state.finalized_charge().is_none(), "{scenario}");
+                    assert!(!state.chargeable(), "{scenario}");
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn json400_never_charges_unverified_permission_technical_or_raw_content_bodies() {
+        for scenario in [
+            "permission",
+            "technical",
+            "unknown",
+            "raw_content",
+            "no_tags",
+            "candidate_not_final",
+        ] {
+            let state = observed_authoritative_external_fee();
+            if scenario != "candidate_not_final" {
+                state
+                    .charge(&PricingCatalog::default(), "claude-sonnet-4-6", 900)
+                    .unwrap()
+                    .unwrap();
+            }
+            let mut value = authoritative_external_projection_fixture();
+            match scenario {
+                "permission" => value["error"]["type"] = json!("permission_error"),
+                "technical" => value["error"]["type"] = json!("api_error"),
+                "unknown" => value["error"]["code"] = json!("unknown_error"),
+                "no_tags" => {
+                    value["error"].as_object_mut().unwrap().remove("tags");
+                }
+                "raw_content" => {
+                    value = json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue","message":"CONTENT_FILTERED"}})
+                }
+                _ => {}
+            }
+            let body = value.to_string();
+            let response = Response::builder()
+                .status(StatusCode::BAD_REQUEST)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body.clone()))
+                .unwrap();
+            let response = deliver(
+                response,
+                state.clone(),
+                Arc::new(PricingCatalog::default()),
+                "claude-sonnet-4-6".into(),
+                false,
+            )
+            .await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{scenario}");
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(bytes.as_ref(), body.as_bytes(), "{scenario}");
+            assert!(state.finalized_charge().is_none(), "{scenario}");
+            assert!(!state.chargeable(), "{scenario}");
         }
     }
 }

@@ -25785,6 +25785,239 @@ async fn authoritative_session_refusal_http_error_and_success_json_keep_original
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_precommit_json400_projects_the_same_final_fee_for_json_and_sse() {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::anthropic::usage::UsageRecorder;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+    use crate::storage::postgres::PostgresUsageStore;
+    for upstream_status in [StatusCode::BAD_REQUEST, StatusCode::OK] {
+        for requested_stream in [false, true] {
+            let Some((manager, postgres)) = test_external_pool_manager().await else {
+                return;
+            };
+            let upstream = ExternalMessagesFakeServer::start(
+                upstream_status,
+                authoritative_session_refusal_fixture(),
+            )
+            .await;
+            create_messages_pool(&postgres, "fee-precommit-json400", 1, &upstream.base_url).await;
+            let request_id = format!(
+                "req_fee_precommit_json400_{}_{}",
+                upstream_status.as_u16(),
+                requested_stream
+            );
+            let (mut route, _) = external_stream_route(&request_id, "err_fee_precommit_json400");
+            payload_mut(&mut route).stream = requested_stream;
+            refresh_test_route_derived_state(&mut route);
+            let recorder = Arc::new(UsageRecorder::with_postgres(
+                16,
+                Arc::new(PostgresUsageStore::new(postgres.clone())),
+            ));
+            route.recorder = recorder.clone();
+            let fee = Arc::new(HandlingFeeState::new(
+                UpstreamHandlingFeeConfig {
+                    enabled: true,
+                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                    output_tokens: 1234,
+                    ..Default::default()
+                },
+                vec!["session_cannot_continue".into()],
+            ));
+            route.inference_attempt_budget.set_handling_fee(fee.clone());
+            let pricing = route.pricing_catalog.clone();
+            let error = match manager
+                .forward_with_failover_result(external_stream_config_for_test(), route)
+                .await
+            {
+                ExternalPoolForwardOutcome::FinalError(error) => error,
+                ExternalPoolForwardOutcome::Control(control) => {
+                    panic!("unexpected screening control: {control:?}")
+                }
+                ExternalPoolForwardOutcome::Response(_) => {
+                    panic!("actual authoritative precommit JSON must be a final error")
+                }
+            };
+            assert!(error.is_authoritative_request_refusal());
+            let before = wait_for_usage_record(&recorder, &request_id).await;
+            assert_eq!(
+                before.output_tokens, 1234,
+                "the internal terminal already selected the content refusal fee"
+            );
+            let response = error.into_response(&request_id);
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let response = crate::anthropic::handling_fee_delivery::deliver(
+                response,
+                fee.clone(),
+                pricing.clone(),
+                "claude-sonnet-4-6".into(),
+                requested_stream,
+            )
+            .await;
+            assert_eq!(
+                response.status(),
+                StatusCode::OK,
+                "the same verified final decision must be exposed as a billable refusal"
+            );
+            let (body, read_error) = read_response_body_text_allow_error(response).await;
+            assert_eq!(read_error, None);
+            assert!(
+                body.contains("session_cannot_continue") && body.contains("refused"),
+                "{body}"
+            );
+            assert!(
+                !body.contains("PRIVATE_ACCOUNT_291") && !body.contains("/private/upstream/path"),
+                "{body}"
+            );
+            let public = if requested_stream {
+                let events = parse_downstream_sse(&body);
+                assert_eq!(downstream_events_named(&events, "message_stop").len(), 1);
+                assert!(downstream_events_named(&events, "error").is_empty());
+                downstream_events_named(&events, "message_delta")
+                    .last()
+                    .unwrap()["usage"]
+                    .clone()
+            } else {
+                serde_json::from_str::<serde_json::Value>(&body).unwrap()["usage"].clone()
+            };
+            assert_eq!(public["output_tokens"], 1234);
+            assert_eq!(public["input_tokens"], 0);
+            assert_eq!(public["cache_read_input_tokens"], 0);
+            assert_eq!(public["cache_creation_input_tokens"], 0);
+            let after = wait_for_usage_record(&recorder, &request_id).await;
+            assert_eq!(after.output_tokens, before.output_tokens);
+            assert_eq!(after.estimated_cost_usd, before.estimated_cost_usd);
+            let expected = pricing.estimate(
+                "claude-sonnet-4-6",
+                crate::anthropic::cache::CacheUsage {
+                    output_tokens: 1234,
+                    ..crate::anthropic::response_delivery::zero_usage()
+                },
+            );
+            assert!((after.estimated_cost_usd - expected.cost_usd).abs() < 1e-12);
+            assert_eq!(fee.finalized_charge().unwrap().billable_output_tokens, 1234);
+            let persisted = timeout(Duration::from_secs(5), async {
+                loop {
+                    let row: Option<serde_json::Value> = sqlx::query_scalar(
+                        "SELECT data FROM usage_records WHERE id=$1 AND deleted_at IS NULL",
+                    )
+                    .bind(&request_id)
+                    .fetch_optional(postgres.pool())
+                    .await
+                    .unwrap();
+                    if let Some(row) = row {
+                        break row;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(persisted["outputTokens"], public["output_tokens"]);
+            assert_eq!(
+                persisted["errorMetadata"]["upstreamTokenSurcharge"]["billableOutputTokens"],
+                1234
+            );
+            assert_eq!(upstream.snapshot(), 1);
+            drop(recorder);
+            drop(manager);
+            postgres.drop_test_schema().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_precommit_technical400_and_permission_errors_stay_unbilled() {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+    for (upstream_status, technical) in [
+        (StatusCode::BAD_REQUEST, "invalid_request_error"),
+        (StatusCode::BAD_REQUEST, "permission_error"),
+        (StatusCode::BAD_REQUEST, "unknown_error"),
+        (StatusCode::UNAUTHORIZED, "content_filtered"),
+        (StatusCode::TOO_MANY_REQUESTS, "content_filtered"),
+        (StatusCode::INTERNAL_SERVER_ERROR, "content_filtered"),
+    ] {
+        for requested_stream in [false, true] {
+            let Some((manager, postgres)) = test_external_pool_manager().await else {
+                return;
+            };
+            let code = if technical == "permission_error" {
+                "model_access_restricted"
+            } else if technical == "content_filtered" {
+                "session_cannot_continue"
+            } else {
+                technical
+            };
+            let upstream=ExternalMessagesFakeServer::start(upstream_status,json!({"type":"error","error":{"type":technical,"code":code,"message":"ordinary request failure"}})).await;
+            create_messages_pool(
+                &postgres,
+                "fee-precommit-technical400",
+                1,
+                &upstream.base_url,
+            )
+            .await;
+            let request_id = format!(
+                "req_fee_precommit_technical400_{}_{technical}_{requested_stream}",
+                upstream_status.as_u16()
+            );
+            let (mut route, recorder) =
+                external_stream_route(&request_id, "err_fee_precommit_technical400");
+            payload_mut(&mut route).stream = requested_stream;
+            refresh_test_route_derived_state(&mut route);
+            let fee = Arc::new(HandlingFeeState::new(
+                UpstreamHandlingFeeConfig {
+                    enabled: true,
+                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                    output_tokens: 1234,
+                    ..Default::default()
+                },
+                vec!["ordinary".into()],
+            ));
+            route.inference_attempt_budget.set_handling_fee(fee.clone());
+            let pricing = route.pricing_catalog.clone();
+            let response = match manager
+                .forward_with_failover_result(external_stream_config_for_test(), route)
+                .await
+            {
+                ExternalPoolForwardOutcome::FinalError(error) => error.into_response(&request_id),
+                ExternalPoolForwardOutcome::Response(response) => response,
+                ExternalPoolForwardOutcome::Control(control) => {
+                    panic!("unexpected content action: {control:?}")
+                }
+            };
+            let status = response.status();
+            assert!(!status.is_success());
+            let response = crate::anthropic::handling_fee_delivery::deliver(
+                response,
+                fee.clone(),
+                pricing,
+                "claude-sonnet-4-6".into(),
+                requested_stream,
+            )
+            .await;
+            assert_eq!(response.status(), status);
+            let (body, error) = read_response_body_text_allow_error(response).await;
+            assert_eq!(error, None);
+            assert!(!body.contains("Request refused by the upstream"), "{body}");
+            assert!(fee.finalized_charge().is_none());
+            let record = wait_for_usage_record(&recorder, &request_id).await;
+            assert_eq!(record.output_tokens, 0);
+            assert_eq!(record.estimated_cost_usd, 0.0);
+            assert!(
+                record
+                    .error_metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata.get("upstreamTokenSurcharge"))
+                    .is_none()
+            );
+            assert_eq!(upstream.snapshot(), 1);
+            drop(manager);
+            postgres.drop_test_schema().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn authoritative_session_refusal_survives_late_transport_failure_or_client_terminal_drop() {
     for drop_at_terminal in [false, true] {
         let Some((manager, postgres)) = test_external_pool_manager().await else {
