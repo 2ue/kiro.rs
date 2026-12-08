@@ -86,7 +86,7 @@ export type AccountModelMappingPreset = {
   label: string
   source: string
   target: string
-  tone: 'blue' | 'cyan' | 'emerald' | 'purple' | 'amber' | 'rose'
+  tone: 'blue' | 'cyan' | 'emerald' | 'amber' | 'rose' | 'slate'
 }
 
 export const DIRECT_MODEL_MAPPING_PRESETS: AccountModelMappingPreset[] = [
@@ -97,17 +97,17 @@ export const DIRECT_MODEL_MAPPING_PRESETS: AccountModelMappingPreset[] = [
   { label: 'Sonnet 4.6 原样', source: 'claude-sonnet-4-6', target: 'claude-sonnet-4-6', tone: 'cyan' },
   { label: 'Sonnet 4.7 原样', source: 'claude-sonnet-4-7', target: 'claude-sonnet-4-7', tone: 'cyan' },
   { label: 'Sonnet 4.8 原样', source: 'claude-sonnet-4-8', target: 'claude-sonnet-4-8', tone: 'cyan' },
-  { label: 'Opus 4.5 完整ID→4.5', source: 'claude-opus-4-5-20251101', target: 'claude-opus-4-5', tone: 'purple' },
-  { label: 'Opus 4.5 原样', source: 'claude-opus-4-5', target: 'claude-opus-4-5', tone: 'purple' },
-  { label: 'Opus 4.6 原样', source: 'claude-opus-4-6', target: 'claude-opus-4-6', tone: 'purple' },
-  { label: 'Opus 4.7 原样', source: 'claude-opus-4-7', target: 'claude-opus-4-7', tone: 'purple' },
-  { label: 'Opus 4.8 原样', source: 'claude-opus-4-8', target: 'claude-opus-4-8', tone: 'purple' },
+  { label: 'Opus 4.5 完整ID→4.5', source: 'claude-opus-4-5-20251101', target: 'claude-opus-4-5', tone: 'amber' },
+  { label: 'Opus 4.5 原样', source: 'claude-opus-4-5', target: 'claude-opus-4-5', tone: 'amber' },
+  { label: 'Opus 4.6 原样', source: 'claude-opus-4-6', target: 'claude-opus-4-6', tone: 'amber' },
+  { label: 'Opus 4.7 原样', source: 'claude-opus-4-7', target: 'claude-opus-4-7', tone: 'amber' },
+  { label: 'Opus 4.8 原样', source: 'claude-opus-4-8', target: 'claude-opus-4-8', tone: 'amber' },
   { label: 'Haiku 4.5 完整ID→4.5', source: 'claude-haiku-4-5-20251001', target: 'claude-haiku-4-5', tone: 'emerald' },
   { label: 'Haiku 4.5 原样', source: 'claude-haiku-4-5', target: 'claude-haiku-4-5', tone: 'emerald' },
   { label: 'Sonnet 5 原样', source: 'claude-sonnet-5', target: 'claude-sonnet-5', tone: 'cyan' },
   { label: 'Sonnet 5.5 原样', source: 'claude-sonnet-5-5', target: 'claude-sonnet-5-5', tone: 'cyan' },
-  { label: 'Opus 5 原样', source: 'claude-opus-5', target: 'claude-opus-5', tone: 'purple' },
-  { label: 'Opus 5.5 原样', source: 'claude-opus-5-5', target: 'claude-opus-5-5', tone: 'purple' },
+  { label: 'Opus 5 原样', source: 'claude-opus-5', target: 'claude-opus-5', tone: 'amber' },
+  { label: 'Opus 5.5 原样', source: 'claude-opus-5-5', target: 'claude-opus-5-5', tone: 'amber' },
   { label: 'Haiku 5.5 原样', source: 'claude-haiku-5-5', target: 'claude-haiku-5-5', tone: 'emerald' },
   { label: 'Fable 5 原样', source: 'claude-fable-5', target: 'claude-fable-5', tone: 'rose' },
   { label: 'Fable 5.1 原样', source: 'claude-fable-5-1', target: 'claude-fable-5-1', tone: 'rose' },
@@ -115,7 +115,7 @@ export const DIRECT_MODEL_MAPPING_PRESETS: AccountModelMappingPreset[] = [
   { label: 'Mythos 5 原样', source: 'claude-mythos-5', target: 'claude-mythos-5', tone: 'rose' },
   { label: 'Mythos 5.1 原样', source: 'claude-mythos-5-1', target: 'claude-mythos-5-1', tone: 'rose' },
   { label: 'Mythos 5.2 原样', source: 'claude-mythos-5-2', target: 'claude-mythos-5-2', tone: 'rose' },
-  { label: '3.5 Sonnet 完整ID', source: 'claude-3-5-sonnet-20241022', target: 'claude-3-5-sonnet', tone: 'amber' },
+  { label: '3.5 Sonnet 完整ID', source: 'claude-3-5-sonnet-20241022', target: 'claude-3-5-sonnet', tone: 'slate' },
   { label: '3.5 Haiku 完整ID', source: 'claude-3-5-haiku-20241022', target: 'claude-3-5-haiku', tone: 'emerald' },
 ]
 
@@ -125,15 +125,15 @@ export const PROCESSED_MODEL_MAPPING_PRESETS: AccountModelMappingPreset[] = [
   { label: 'Sonnet 4.6 原样', source: 'claude-sonnet-4-6', target: 'claude-sonnet-4-6', tone: 'cyan' },
   { label: 'Sonnet 4.7 原样', source: 'claude-sonnet-4-7', target: 'claude-sonnet-4-7', tone: 'cyan' },
   { label: 'Sonnet 4.8 原样', source: 'claude-sonnet-4-8', target: 'claude-sonnet-4-8', tone: 'cyan' },
-  { label: 'Opus 4.5 原样', source: 'claude-opus-4-5', target: 'claude-opus-4-5', tone: 'purple' },
-  { label: 'Opus 4.6 原样', source: 'claude-opus-4-6', target: 'claude-opus-4-6', tone: 'purple' },
-  { label: 'Opus 4.7 原样', source: 'claude-opus-4-7', target: 'claude-opus-4-7', tone: 'purple' },
-  { label: 'Opus 4.8 原样', source: 'claude-opus-4-8', target: 'claude-opus-4-8', tone: 'purple' },
+  { label: 'Opus 4.5 原样', source: 'claude-opus-4-5', target: 'claude-opus-4-5', tone: 'amber' },
+  { label: 'Opus 4.6 原样', source: 'claude-opus-4-6', target: 'claude-opus-4-6', tone: 'amber' },
+  { label: 'Opus 4.7 原样', source: 'claude-opus-4-7', target: 'claude-opus-4-7', tone: 'amber' },
+  { label: 'Opus 4.8 原样', source: 'claude-opus-4-8', target: 'claude-opus-4-8', tone: 'amber' },
   { label: 'Haiku 4.5 原样', source: 'claude-haiku-4-5', target: 'claude-haiku-4-5', tone: 'emerald' },
   { label: 'Sonnet 5 原样', source: 'claude-sonnet-5', target: 'claude-sonnet-5', tone: 'cyan' },
   { label: 'Sonnet 5.5 原样', source: 'claude-sonnet-5-5', target: 'claude-sonnet-5-5', tone: 'cyan' },
-  { label: 'Opus 5 原样', source: 'claude-opus-5', target: 'claude-opus-5', tone: 'purple' },
-  { label: 'Opus 5.5 原样', source: 'claude-opus-5-5', target: 'claude-opus-5-5', tone: 'purple' },
+  { label: 'Opus 5 原样', source: 'claude-opus-5', target: 'claude-opus-5', tone: 'amber' },
+  { label: 'Opus 5.5 原样', source: 'claude-opus-5-5', target: 'claude-opus-5-5', tone: 'amber' },
   { label: 'Haiku 5.5 原样', source: 'claude-haiku-5-5', target: 'claude-haiku-5-5', tone: 'emerald' },
   { label: 'Fable 5 原样', source: 'claude-fable-5', target: 'claude-fable-5', tone: 'rose' },
   { label: 'Fable 5.1 原样', source: 'claude-fable-5-1', target: 'claude-fable-5-1', tone: 'rose' },
@@ -488,7 +488,7 @@ export function modelMappingPresetClass(tone: AccountModelMappingPreset['tone'])
   switch (tone) {
     case 'cyan': return 'bg-cyan-100 text-cyan-700 hover:bg-cyan-200 dark:bg-cyan-900/30 dark:text-cyan-300 dark:hover:bg-cyan-900/50'
     case 'emerald': return 'bg-emerald-100 text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:hover:bg-emerald-900/50'
-    case 'purple': return 'bg-purple-100 text-purple-700 hover:bg-purple-200 dark:bg-purple-900/30 dark:text-purple-300 dark:hover:bg-purple-900/50'
+    case 'slate': return 'bg-slate-200 text-slate-700 hover:bg-slate-300 dark:bg-slate-700/40 dark:text-slate-300 dark:hover:bg-slate-700/60'
     case 'amber': return 'bg-amber-100 text-amber-700 hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:hover:bg-amber-900/50'
     case 'rose': return 'bg-rose-100 text-rose-700 hover:bg-rose-200 dark:bg-rose-900/30 dark:text-rose-300 dark:hover:bg-rose-900/50'
     case 'blue':
