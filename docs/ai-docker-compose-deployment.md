@@ -56,9 +56,9 @@ CLAUDE_POOL_IMAGE=claude-pool CLAUDE_POOL_VERSION=1.0.0 \
 ```bash
 curl --fail-with-body http://127.0.0.1:8990/healthz
 curl --fail-with-body http://127.0.0.1:8990/readyz
-curl --fail-with-body http://127.0.0.1:8990/v1/models \
+curl --fail-with-body http://127.0.0.1:8990/claude/v1/models \
   -H 'x-api-key: sk-downstream-change-me'
-curl --fail-with-body http://127.0.0.1:8990/v1/messages \
+curl --fail-with-body http://127.0.0.1:8990/claude/v1/messages \
   -H 'content-type: application/json' \
   -H 'anthropic-version: 2023-06-01' \
   -H 'x-api-key: sk-downstream-change-me' \

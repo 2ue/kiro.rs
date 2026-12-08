@@ -56,7 +56,7 @@ Cloudflare 等 CDN 的空闲、首字节和总时长限制应分别核查。保�
 使用已接入账号支持的模型，记录完整 SSE：
 
 ```bash
-curl -N --fail-with-body http://127.0.0.1:8990/cc/v1/messages \
+curl -N --fail-with-body http://127.0.0.1:8990/claude/cc/v1/messages \
   -H 'content-type: application/json' \
   -H 'x-api-key: sk-downstream-change-me' \
   -d '{"model":"claude-sonnet-4-5","max_tokens":1024,"stream":true,"messages":[{"role":"user","content":"解释异步任务取消的处理方式"}]}' \

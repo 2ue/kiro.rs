@@ -1,6 +1,6 @@
 # claude-pool
 
-支持 Claude（Anthropic Messages）与 Gemini（GenerateContent）协议的账号池调度网关。账号通过 `platform + baseUrl + key` 接入，每条路由绑定一个平台，并决定账号范围、模型限制、usage 整形和可选请求处理策略。路由绑定的平台决定入口协议，调度、容量和排队按平台隔离；下游密钥与额度跨平台共用。
+支持 Claude（Anthropic Messages）与 Gemini（GenerateContent）协议的账号池调度网关。账号通过 `platform + baseUrl + key` 接入，每条路由属于一个平台，并决定账号范围、模型限制、usage 整形和可选请求处理策略。请求地址一律以平台开头：`/claude[/{路由名}]/v1/...`、`/gemini[/{路由名}]/v1beta/...`；平台决定入口协议，调度、容量和排队按平台隔离；下游密钥与额度跨平台共用。
 
 平台化与 Gemini 接入的设计及本地验收状态见 [平台重构实施文档](docs/platform-refactor/README.md) 和 [实施进度](docs/platform-refactor/PROGRESS.md)。真实上游录制与客户端验收分别记录，不将合成 mock 结果视为真实上游验收。
 
@@ -103,14 +103,14 @@ Gemini 账号设置 `platform: "gemini"`，支持 `x_goog_api_key`、`query_key`
 }
 ```
 
-在路由编辑页开启 Gemini 入口后，使用该路由下的 `/v1beta/models/{model}:generateContent` 或 `:streamGenerateContent`；也支持 `/v1`。`baseUrl` 可包含版本与兼容中转前缀，拼接规则见 [Gemini 上游 URL](docs/platform-refactor/07-Gemini协议规则.md#3-上游-url)。本期支持 API key 上游，不支持 Vertex AI / OAuth。
+在路由页新建一条 Gemini 路由（平台选 Gemini；路由名留空就是默认路由 `/gemini`）后，使用 `/gemini[/{路由名}]/v1beta/models/{model}:generateContent` 或 `:streamGenerateContent`；也支持 `/v1`。`baseUrl` 可包含版本与兼容中转前缀，拼接规则见 [Gemini 上游 URL](docs/platform-refactor/07-Gemini协议规则.md#3-上游-url)。本期支持 API key 上游，不支持 Vertex AI / OAuth。
 
 ### 验证
 
 ```bash
 curl --fail-with-body http://127.0.0.1:8990/healthz
 curl --fail-with-body http://127.0.0.1:8990/readyz
-curl --fail-with-body http://127.0.0.1:8990/v1/messages \
+curl --fail-with-body http://127.0.0.1:8990/claude/v1/messages \
   -H 'content-type: application/json' \
   -H 'anthropic-version: 2023-06-01' \
   -H 'x-api-key: sk-downstream-change-me' \
@@ -121,7 +121,7 @@ curl --fail-with-body http://127.0.0.1:8990/v1/messages \
   }'
 ```
 
-模型名应与接入账号实际支持的模型一致。Claude Code 的 `ANTHROPIC_BASE_URL` 可设置为 `http://127.0.0.1:8990/cc`，鉴权使用下游密钥。
+模型名应与接入账号实际支持的模型一致。Claude Code 的 `ANTHROPIC_BASE_URL` 可设置为 `http://127.0.0.1:8990/claude/cc`，鉴权使用下游密钥。地址必须带平台前缀，不带的返回 404（从旧版本升级见[升级注意](docs/platform-refactor/08-平台维度.md#10-平台前缀与上线迁移)）。
 
 ### Docker
 
@@ -182,10 +182,21 @@ tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Car
 
 ### 路由
 
-一个入口前缀与其完整行为配置，例如 `/cc` 或 `/dfcache/team`。
-请求按最长前缀匹配，未知自定义前缀返回 404。
+一个入口与其完整行为配置。每条路由属于一个平台，地址是 `/{平台}[/{路由名}]`，例如 `/claude`、`/claude/cc`、`/claude/team`、`/gemini`、`/gemini/team`；不带路由名的是该平台的默认路由。平台前缀必填，没有平台前缀或路由没配的地址返回 404。
 路由 `accountRule` 和账号 `routeRules` 都放行，账号才进入候选；模型限制同时生效。
-每条路由用 `platform` 绑定一个平台（`claude` 或 `gemini`，省略为 `claude`）：只接该平台的入口协议，`/v1/models` 返回该平台的模型，`modelRule` 按该平台的模型名写，缓存策略从该平台绑定的策略里选。没有 `platform` 的旧配置全部是 Claude 路由；上线迁移见[平台维度第 10 节](docs/platform-refactor/08-平台维度.md#10-单平台路由的上线迁移)。
+平台决定这条路由的一切协议行为：只接该平台的入口协议，`/v1/models` 返回该平台的模型，`modelRule` 按该平台的模型名写，缓存策略从该平台绑定的策略里选。路由创建后不能换平台。
+
+配置里的 `prefix` 是路由键，与地址一一对应；密钥的 `allowedRoutes`、账号的 `routeRules`、用量统计都用路由键：
+
+| 地址 | 路由键 `prefix` | 说明 |
+|---|---|---|
+| `/claude` | `""` | Claude 默认路由，内置 |
+| `/claude/cc`、`/claude/ha`、`/claude/na` | `/cc`、`/ha`、`/na` | 内置 |
+| `/claude/{name}` | `/dfcache/{name}` | Claude 自定义路由 |
+| `/gemini` | `/gemini` | Gemini 默认路由，需要自己建 |
+| `/gemini/{name}` | `/gemini/{name}` | Gemini 自定义路由 |
+
+Claude 路由的键沿用引入 Gemini 之前的写法，所以已有的配置、密钥和历史用量不需要迁移；变的只是客户端访问的地址。上线迁移见[平台维度第 10 节](docs/platform-refactor/08-平台维度.md#10-平台前缀与上线迁移)。
 
 ### 策略
 
@@ -282,13 +293,14 @@ Gemini 当前支持 `returnRequestModel`，回写 `modelVersion`；其余 Claude
 | `CLAUDE_POOL_NEW_UI_*` | 对应 UI 变量的优先读取形式 |
 | `CLAUDE_POOL_CAPTURE_DIR` | 诊断采集目录，默认 `logs/llm-capture` |
 | `CLAUDE_POOL_HTTP_DRAIN_SECS` | 优雅退出时 HTTP 排空等待，默认 `45s` |
+| `CLAUDE_POOL_LEGACY_ROUTE_PATHS` | 升级过渡开关，默认关闭。设为 `1` 时没有平台前缀的旧地址（`/v1/...`、`/cc/...`、`/dfcache/{name}/...`）仍然可用；客户端换完地址后去掉 |
 | `CLAUDE_POOL_IMAGE`、`CLAUDE_POOL_VERSION` | Compose 镜像仓库与 tag，默认 `ghcr.io/2ue/claude-pool:latest` |
 | `CLAUDE_POOL_POSTGRES_DB`、`CLAUDE_POOL_POSTGRES_USER`、`CLAUDE_POOL_POSTGRES_PASSWORD` | Compose 数据库名、用户、密码 |
 | `CLAUDE_POOL_POSTGRES_PORT`、`CLAUDE_POOL_REDIS_PORT` | 本地依赖宿主端口，默认 `25432`、`26379` |
 
 ### 路由定义示例
 
-在控制台编辑路由，或把下面对象加入 `routes` 数组；四条内置路由继续保留：
+在控制台新建路由（选平台、填路由名），或把下面对象加入 `routes` 数组；四条内置路由继续保留。`prefix` 写路由键：
 
 ```json
 {
@@ -302,34 +314,34 @@ Gemini 当前支持 `returnRequestModel`，回写 `modelVersion`；其余 Claude
 }
 ```
 
-请求地址为 `/dfcache/team/v1/messages`。`accountRule.rules` 写实际账号 ID；`allow_list` 的空列表拒绝全部，`deny_list` 的空列表允许全部。模型限制与账号筛选策略取交集；`modelFilterMode=allowlist` 时只允许 `supportedModels` 内模型，`denylist` 时只禁止列表内模型；空列表不限。模型解析、映射与目录管理见 [06](docs/claude-pool-refactor/06-模型目录映射与限制.md)。
+请求地址为 `/claude/team/v1/messages`。Gemini 路由把 `prefix` 写成 `/gemini/team`（或 `/gemini`），请求地址为 `/gemini/team/v1beta/models/{model}:generateContent`；平台由 `prefix` 决定，不用另写 `platform`。`accountRule.rules` 写实际账号 ID；`allow_list` 的空列表拒绝全部，`deny_list` 的空列表允许全部。模型限制与账号筛选策略取交集；`modelFilterMode=allowlist` 时只允许 `supportedModels` 内模型，`denylist` 时只禁止列表内模型；空列表不限。模型解析、映射与目录管理见 [06](docs/claude-pool-refactor/06-模型目录映射与限制.md)。
 
 ## API 端点
 
-`{prefix}` 表示空字符串、`/cc`、`/ha`、`/na` 或已配置的路由前缀。Claude 接口支持 `x-api-key` 或 `Authorization: Bearer`；Gemini 接口支持 `x-goog-api-key`、`?key=` 或 `Authorization: Bearer` 下游鉴权。Gemini 入口须在对应路由启用。
+`{claude}` 表示一条 Claude 路由的地址：`/claude`、`/claude/cc`、`/claude/ha`、`/claude/na` 或 `/claude/{路由名}`；`{gemini}` 表示一条 Gemini 路由的地址：`/gemini` 或 `/gemini/{路由名}`。Claude 接口支持 `x-api-key` 或 `Authorization: Bearer`；Gemini 接口支持 `x-goog-api-key`、`?key=` 或 `Authorization: Bearer` 下游鉴权。
 
 | 方法 | 路径 | 作用 |
 |---|---|---|
-| POST | `{prefix}/v1/messages` | Anthropic Messages；支持 SSE、thinking、工具调用和服务端工具透传 |
-| POST | `{prefix}/v1/messages/count_tokens` | 本地 token 估算，按该路由的注入项与图片处理配置计算；不占账号额度 |
-| GET | `{prefix}/v1/models` | 返回目录与该路由可用账号模型的交集 |
-| GET | `{prefix}/v1/models/{model_id}` | 单个模型详情 |
-| POST | `{prefix}/{v1beta\|v1}/models/{model}:generateContent` | Gemini 非流式生成 |
-| POST | `{prefix}/{v1beta\|v1}/models/{model}:streamGenerateContent` | Gemini 流式生成；`alt=sse` 返回 SSE，省略时返回 JSON 数组 |
-| POST | `{prefix}/{v1beta\|v1}/models/{model}:countTokens` | Gemini 本地 token 估算 |
-| GET | `{prefix}/v1beta/models`、`{prefix}/v1beta/models/{model}` | Gemini 模型目录与单模型详情；`/v1/models*` 的平台分派见协议规则 |
-| GET / HEAD | `/api/hello`、`/cc/api/hello`、`/ha/api/hello`、`/na/api/hello`、`/dfcache/{name}/api/hello` | 无需鉴权的 Claude Code 预连接探测 |
+| POST | `{claude}/v1/messages` | Anthropic Messages；支持 SSE、thinking、工具调用和服务端工具透传 |
+| POST | `{claude}/v1/messages/count_tokens` | 本地 token 估算，按该路由的注入项与图片处理配置计算；不占账号额度 |
+| GET | `{claude}/v1/models` | 返回目录与该路由可用账号模型的交集 |
+| GET | `{claude}/v1/models/{model_id}` | 单个模型详情 |
+| POST | `{gemini}/{v1beta\|v1}/models/{model}:generateContent` | Gemini 非流式生成 |
+| POST | `{gemini}/{v1beta\|v1}/models/{model}:streamGenerateContent` | Gemini 流式生成；`alt=sse` 返回 SSE，省略时返回 JSON 数组 |
+| POST | `{gemini}/{v1beta\|v1}/models/{model}:countTokens` | Gemini 本地 token 估算 |
+| GET | `{gemini}/{v1beta\|v1}/models`、`{gemini}/{v1beta\|v1}/models/{model}` | Gemini 模型目录与单模型详情 |
+| GET / HEAD | `{claude}/api/hello` | 无需鉴权的 Claude Code 预连接探测 |
 | GET | `/healthz` | 进程存活检查 |
 | GET | `/readyz` | PostgreSQL、Redis、事件订阅与调度就绪检查 |
 
-`count_tokens` 的完整路径在 `/messages` 下。自定义路由必须先定义，未知前缀返回 404。
+`count_tokens` 的完整路径在 `/messages` 下。自定义路由必须先定义；没有平台前缀、路由没配或协议与平台不符的地址返回 404，错误体按请求所用协议的格式。
 
-| 内置前缀 | 默认 `cacheType` | 默认 reportedUsage |
-|---|---|---|
-| `""`，即 `/v1` | `current_high_cache` | 继承默认字段策略 |
-| `/cc` | `current_high_cache` | input `sample-max=96`；creation `sample-target=3000`，倍率 `1.2` |
-| `/ha` | `current_high_cache` | input `sample-max=96` |
-| `/na` | `no_cache` | 继承默认字段策略 |
+| 内置路由的地址 | 路由键 | 默认 `cacheType` | 默认 reportedUsage |
+|---|---|---|---|
+| `/claude` | `""` | `current_high_cache` | 继承默认字段策略 |
+| `/claude/cc` | `/cc` | `current_high_cache` | input `sample-max=96`；creation `sample-target=3000`，倍率 `1.2` |
+| `/claude/ha` | `/ha` | `current_high_cache` | input `sample-max=96` |
+| `/claude/na` | `/na` | `no_cache` | 继承默认字段策略 |
 
 这些差异来自路由定义，修改路由策略即可改变。Claude 流保活由适配器生成 SSE `event: ping` 帧，详见[流式保活与代理超时](docs/streaming-keepalive.md)。
 

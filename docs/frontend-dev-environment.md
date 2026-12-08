@@ -43,7 +43,7 @@ pnpm --dir ui dev
 VITE_API_PROXY_TARGET=http://127.0.0.1:8990 pnpm --dir ui dev
 ```
 
-后端 API 路由 `/cc/v1` 与前端 `/ui` 分别使用；Claude Code 入口 `/cc` 不是控制台页面。
+后端 API 路由 `/claude/cc/v1` 与前端 `/ui` 分别使用；Claude Code 入口 `/claude/cc` 不是控制台页面。
 
 ## 使用 release 后端配合 Vite
 
