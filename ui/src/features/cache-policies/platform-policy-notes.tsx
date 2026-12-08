@@ -21,7 +21,7 @@ function ClaudeOnlyList({suffix}:{suffix:string}) {
  * 不传（全局模板页，模板会被两个平台的路由共用）时给出两个平台的通用说明。
  */
 export function PlatformPolicyNotes({platform,catalog}:{platform?:Platform;catalog?:CacheStrategyCatalog}) {
-  const shell='space-y-2 rounded-lg border p-3 text-xs text-muted-foreground'
+  const shell='space-y-2 text-xs text-muted-foreground'
   const badge=<div className="flex flex-wrap items-center gap-1.5"><Badge className="rounded-md border border-border bg-transparent text-foreground">平台适用范围</Badge>{platform ? <PlatformBadge platform={platform}/> : <><PlatformBadge platform="claude"/><PlatformBadge platform="gemini"/></>}</div>
   if (platform && catalog) {
     if (platformWithoutCacheWrite(catalog,platform)) {

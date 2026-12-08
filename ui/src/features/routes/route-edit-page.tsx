@@ -236,7 +236,7 @@ export function RouteEditPage() {
                 </p>
               </div>
             </div>
-            <div className="flex max-w-xl items-center gap-1 rounded-md border border-border/70 bg-muted/40 py-1 pl-2.5 pr-1 text-xs">
+            <div className="flex max-w-xl items-center gap-1 text-xs">
               <Link2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate font-mono" title={routeBaseUrl(prefix)}>{routeBaseUrl(prefix)}</span>
               <Button

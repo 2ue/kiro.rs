@@ -126,7 +126,7 @@ export function ConfigTransferPage() {
           }}
         />
         {summary && (
-          <div className="space-y-2 rounded-lg border p-3 text-sm">
+          <div className="space-y-2 border-t pt-3 text-sm">
             <div className="font-medium">配置包 v{bundle?.formatVersion} · 平台条目</div>
             {(["claude", "gemini"] as const).map((platform) => (
               <p key={platform}>{platform === "claude" ? "Claude" : "Gemini"}：账号 {summary.counts[platform].accounts}，模型价格 {summary.counts[platform].modelPricing}，手动模型 {summary.counts[platform].manualModels}</p>

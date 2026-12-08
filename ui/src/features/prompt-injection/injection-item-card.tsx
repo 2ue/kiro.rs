@@ -37,7 +37,7 @@ export function InjectionItemCard({
   }
 
   return (
-    <article className="rounded-xl border bg-card p-4" aria-labelledby={`${switchId}-title`}>
+    <article className="border-t pt-4 first:border-t-0 first:pt-0" aria-labelledby={`${switchId}-title`}>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -60,14 +60,14 @@ export function InjectionItemCard({
       </header>
 
       <dl className="mt-3 grid gap-2 text-xs leading-5 md:grid-cols-2">
-        <div className={offWarning ? 'rounded-md border border-destructive/30 bg-destructive/5 p-2 text-destructive' : 'rounded-md bg-muted/40 p-2'}>
+        <div className={offWarning ? 'border-l-2 border-destructive/60 pl-3 text-destructive' : 'min-w-0'}>
           <dt className="flex items-center gap-1 font-medium">
             {offWarning && <AlertTriangle className="size-3.5" aria-hidden />}
             关闭后的影响
           </dt>
           <dd className={offWarning ? '' : 'text-muted-foreground'}>{entry.impactWhenOff}</dd>
         </div>
-        <div className="rounded-md bg-muted/40 p-2">
+        <div className="min-w-0">
           <dt className="font-medium">建议</dt>
           <dd className="text-muted-foreground">{entry.recommendationNote}</dd>
         </div>
@@ -124,7 +124,7 @@ export function InjectionItemCard({
           {entry.readOnlyVariants.map((variant) => (
             <div key={variant.label}>
               <div className="text-[0.7rem] font-medium text-muted-foreground">{variant.label}</div>
-              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all rounded-md bg-muted/50 p-2 font-mono text-[0.7rem]">
+              <pre className="mt-1 overflow-x-auto whitespace-pre-wrap break-all border-l-2 border-border py-0.5 pl-3 font-mono text-[0.7rem]">
                 {variant.defaultText}
               </pre>
             </div>

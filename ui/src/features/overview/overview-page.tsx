@@ -236,7 +236,7 @@ function TokenSummaryCard({ metrics, className }: { metrics: UsageOverviewMetric
             {formatCompact(total)}
           </div>
         </div>
-        <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground [&_svg]:size-4">
+        <div className="flex shrink-0 items-start pt-0.5 text-muted-foreground/70 [&_svg]:size-4">
           <Layers3 />
         </div>
       </div>
@@ -274,12 +274,7 @@ function PlatformPartsLine({ items }: { items: Array<{ platform: Platform; text:
   )
 }
 
-const PLATFORM_PANEL_CLASS: Record<Platform, string> = {
-  claude: 'border-platform-claude/25 bg-platform-claude/5',
-  gemini: 'border-platform-gemini/25 bg-platform-gemini/5',
-}
-
-/** “按平台拆分”里的一块：平台标识加一排指标。 */
+/** “按平台拆分”里的一栏：平台标识加一排指标。不带底色和边框，两栏靠留白分开。 */
 function PlatformSplitPanel({ platform, summary, error }: { platform: Platform; summary?: UsageOverviewSummaryResponse; error?: string }) {
   const items: Array<[string, string]> = summary ? [
     ['请求', formatNumber(summary.totals.all.requests)],
@@ -291,7 +286,7 @@ function PlatformSplitPanel({ platform, summary, error }: { platform: Platform; 
     ['可计费', formatUsdFixed2(summary.external.billableCostUsd)],
   ] : []
   return (
-    <div className={cn('rounded-lg border p-3', PLATFORM_PANEL_CLASS[platform])}>
+    <div className={"min-w-0"}>
       <PlatformBadge platform={platform} />
       {error ? (
         <p className="mt-2 text-xs text-destructive">{error}</p>
@@ -364,7 +359,7 @@ function OverallSummarySection({
   }
   const SummaryStatCard = (props: ComponentProps<typeof StatCard>) => <div><StatCard {...props} />{platformParts && <PlatformPartsLine items={platformParts.map((part) => ({ platform: part.platform, text: partValue(String(props.title), part) }))} />}</div>
   return (
-    <SectionCard>
+    <SectionCard plain>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         <SummaryStatCard
           title="请求数"
@@ -449,7 +444,7 @@ function OverallSummarySection({
           tone={profitUsd < 0 ? 'error' : 'success'}
         />
       </div>
-      <div className="mt-3 rounded-lg bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+      <div className="mt-3 px-1 text-xs leading-5 text-muted-foreground">
         <span className="font-medium text-foreground/75">估算计费</span> 按最终上报给下游的 usage 计价，是对下游收的钱；
         <span className="ml-1 font-medium text-foreground/75">原始计费</span> 按上游返回的原始 usage 计价；
         <span className="ml-1 font-medium text-foreground/75">账号成本</span> 是上游原始成本乘以各账号的成本倍率，差额即估算计费减账号成本。
@@ -527,7 +522,7 @@ function AccountsSection({
   const profitUsd = zeroBelowCent(billing.profitUsd)
   const deltaTone = billingDeltaTone(profitUsd)
   return (
-    <SectionCard>
+    <SectionCard plain>
       {/* 5 张卡：宽屏一行排满；中等宽度 3 + 2，可计费说明最长，占两格补齐第二行。 */}
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
         <StatCard
@@ -577,7 +572,7 @@ function AccountsSection({
           className="sm:col-span-2 lg:col-span-2 2xl:col-span-1"
         />
       </div>
-      <div className="mt-3 rounded-lg bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+      <div className="mt-3 px-1 text-xs leading-5 text-muted-foreground">
         <span className="font-medium text-foreground/75" title="按整形后的展示 usage 计算的中间成本">展示计费</span>
         {' '}是整形后的中间口径；
         <span className="ml-1 font-medium text-foreground/75" title="按最终上报 usage 计算，包含输出补偿和成本底线修复">补偿后计费</span>
@@ -592,7 +587,7 @@ function AccountsSection({
       {rows.length === 0 ? (
         <EmptyState title="暂无账号" className="mt-3 py-8" />
       ) : (
-        <div className="mt-4 scrollbar-thin overflow-x-auto">
+        <div className="mt-4 scrollbar-thin overflow-x-auto rounded-xl bg-card shadow-sm [--surface:var(--card)]">
           <Table className="min-w-[1500px] text-xs">
             <TableHeader>
               <TableRow>
@@ -735,7 +730,7 @@ function RoutesSection({
   const totalBillableUsd = rows.reduce((sum, row) => sum + (row.usage?.billableCostUsd ?? 0), 0)
   const rowLabel = (row: RouteOverviewRow) => labelOf(row.key)
   return (
-    <SectionCard>
+    <SectionCard plain>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           title="活跃路由"
@@ -777,7 +772,7 @@ function RoutesSection({
           tone={!insights.highestErrorRate ? 'success' : insights.highestErrorRate.rate > 0.05 ? 'error' : 'warning'}
         />
       </div>
-      <div className="mt-3 rounded-lg bg-muted/25 px-3 py-2 text-xs text-muted-foreground">
+      <div className="mt-3 px-1 text-xs leading-5 text-muted-foreground">
         按请求进入的路由前缀汇总，前缀之后的入口路径（messages、count_tokens 等）合并计算；
         <span className="ml-1 font-medium text-foreground/75">展示计费</span>
         {' '}是整形后的中间口径，
@@ -792,7 +787,7 @@ function RoutesSection({
       {rows.length === 0 ? (
         <EmptyState title="暂无路由" className="mt-3 py-8" />
       ) : (
-        <div className="mt-4 scrollbar-thin overflow-x-auto">
+        <div className="mt-4 scrollbar-thin overflow-x-auto rounded-xl bg-card shadow-sm [--surface:var(--card)]">
           <Table className="min-w-[1500px] text-xs">
             <TableHeader>
               <TableRow>
@@ -1380,7 +1375,7 @@ export function OverviewPage() {
             />
             {platform === 'all' && <section className="rounded-xl bg-card p-4 shadow-sm">
               <div className="mb-3 text-[0.95rem] font-semibold leading-tight tracking-tight">按平台拆分</div>
-              <div className="grid gap-3 lg:grid-cols-2">
+              <div className="grid gap-x-10 gap-y-5 lg:grid-cols-2">
                 {([['claude', claudeSummary], ['gemini', geminiSummary]] as const).map(([name, query]) => <PlatformSplitPanel key={name} platform={name} summary={query.data} error={query.error ? analysisError(query.error) ?? extractErrorMessage(query.error) : undefined} />)}
               </div>
             </section>}

@@ -710,7 +710,7 @@ function RecordsView({
         noPadding
       >
         <div className="space-y-3 px-4 pt-4 pb-2">
-          <div className="rounded-xl bg-card p-3 shadow-sm">
+          <div className="pb-1">
             {/* 8 个格子（时间范围占两格）：中等宽度（含 1280）排成 4 列两行，保证时间范围放得下完整的起止；
                 足够宽时才排成一行，时间列设最小宽度。 */}
             <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-[1.2fr_1fr_minmax(10rem,1fr)_minmax(10rem,1fr)_0.9fr_0.95fr_0.95fr_auto]">
@@ -1334,7 +1334,7 @@ export function UsagePage() {
       <RecordsView key={platform} onViewDetail={setSelectedRecord} autoRefreshInterval={autoRefresh.refetchInterval} />
 
       {/* 底部状态 */}
-      <div className="rounded-xl bg-muted/30 px-3 py-2.5 text-xs text-muted-foreground">
+      <div className="px-1 text-xs text-muted-foreground">
         <span>用量 · </span>
         <span>{autoRefresh.enabled ? `每 ${autoRefresh.intervalSeconds} 秒自动刷新` : '自动刷新已关闭'}</span>
         {cleanupStatus.data?.status === 'running' && (

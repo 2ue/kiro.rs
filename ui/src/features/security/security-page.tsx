@@ -261,7 +261,7 @@ function RequestApiKeyDialog({
               </Button>
             </div>
             {limitDrafts.length === 0 ? (
-              <p className="rounded-md bg-muted/40 px-3 py-2 text-xs text-muted-foreground">未设置，不限用量。</p>
+              <p className="text-xs text-muted-foreground">未设置，不限用量。</p>
             ) : (
               <div className="space-y-2">
                 {limitDrafts.map((draft, index) => (
@@ -351,7 +351,7 @@ function KeyUsageLimitsView({
   if (item.usageLimits.length === 0) return null
   if (usage?.error) {
     return (
-      <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
+      <div className="mt-3 border-l-2 border-destructive/60 pl-3 text-xs text-destructive">
         用量计数读取失败，此 Key 的请求会被拒绝：{usage.error}
       </div>
     )
@@ -362,7 +362,7 @@ function KeyUsageLimitsView({
         const status = usage?.statuses.find((entry) => entry.metric === limit.metric && entry.period === limit.period)
         const view = status ? usageView(status) : null
         return (
-          <div key={`${limit.period}:${limit.metric}`} className="rounded-md border px-3 py-2">
+          <div key={`${limit.period}:${limit.metric}`} className="border-l-2 border-border py-0.5 pl-3">
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="font-medium">{periodLabel(limit.period)} {metricLabel(limit.metric)}</span>
               <span className={`tabular-nums ${status?.exceeded ? 'font-semibold text-destructive' : 'text-muted-foreground'}`}>
@@ -439,8 +439,8 @@ function RequestKeysSection({
       }
     >
       {/* Key 列表：每个 Key 一行，策略编辑默认收起。 */}
-      <div className="mt-3 overflow-hidden rounded-md border">
-        <div className="hidden grid-cols-[minmax(0,1.35fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto] gap-3 bg-muted/40 px-4 py-2 text-[11px] font-medium text-muted-foreground md:grid">
+      <div className="mt-3 overflow-hidden border-y">
+        <div className="hidden grid-cols-[minmax(0,1.35fr)_minmax(0,1.4fr)_minmax(0,1fr)_auto] gap-3 border-b px-4 py-2 text-[11px] font-medium text-muted-foreground md:grid">
           <span>名称 / 状态</span>
           <span>请求 Key</span>
           <span>准入策略</span>
@@ -749,7 +749,7 @@ export function SecurityPage() {
         {/* 修改区域 */}
         <div className="mt-5 space-y-2">
           <div className="text-sm font-semibold">修改登录 Key</div>
-          <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900 dark:border-amber-800/60 dark:bg-amber-950/30 dark:text-amber-100">
+          <div className="border-l-2 border-warning/60 pl-3 text-xs leading-5 text-warning">
             高危操作：保存后旧 Key 立即失效；所有其他已登录会话需重新登录。当前页面会自动写入新 Key。
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -780,18 +780,18 @@ export function SecurityPage() {
         <div className="space-y-3 text-sm text-muted-foreground">
           <p>将客户端的 API Base URL 设置为本代理的路由地址，API Key 设置为上方任意一个「请求调用 Key」。一条路由只绑定一个平台：Claude 客户端指向绑定 Claude 的路由，Gemini 客户端指向绑定 Gemini 的路由。</p>
           <div className="grid gap-4 lg:grid-cols-2">
-            <section className="space-y-2 rounded-lg border p-3">
+            <section className="space-y-2">
               <div><PlatformBadge platform="claude" /></div>
               {accessPrefixes.claude === null && <p className="text-xs text-warning">还没有启用的 Claude 路由：在路由页启用或新建一条 Claude 路由，再把下面的 &lt;路由名&gt; 换成它。</p>}
               <p className="break-words text-xs">{accessExamples.claude.auth}</p>
-              <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs">{accessExamples.claude.env}</pre>
-              <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs">{accessExamples.claude.curl}</pre>
+              <pre className="overflow-x-auto border-l-2 border-border py-0.5 pl-3 font-mono text-xs">{accessExamples.claude.env}</pre>
+              <pre className="overflow-x-auto border-l-2 border-border py-0.5 pl-3 font-mono text-xs">{accessExamples.claude.curl}</pre>
             </section>
-            <section className="space-y-2 rounded-lg border p-3">
+            <section className="space-y-2">
               <div><PlatformBadge platform="gemini" /></div>
               {accessPrefixes.gemini === null && <p className="text-xs text-warning">还没有启用的 Gemini 路由：在路由页新建一条并把平台选成 Gemini，再把下面的 &lt;路由名&gt; 换成它。</p>}
               <p className="break-words text-xs">{accessExamples.gemini.auth}</p>
-              <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs">{accessExamples.gemini.curl}</pre>
+              <pre className="overflow-x-auto border-l-2 border-border py-0.5 pl-3 font-mono text-xs">{accessExamples.gemini.curl}</pre>
               <p className="break-words text-xs">生成内容使用 {accessExamples.gemini.generate}；流式使用 :streamGenerateContent?alt=sse。其他 Gemini 路由的地址见路由页。</p>
             </section>
           </div>

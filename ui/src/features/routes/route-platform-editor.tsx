@@ -32,7 +32,7 @@ export function RoutePlatformEditor({value,catalog}:{value:RouteConfig;catalog?:
       </div>
     </div>
     <div className="grid gap-2">{endpoints.map(([label,endpoint])=>
-      <div key={label} className="flex min-w-0 items-center gap-2 rounded-md bg-muted/30 p-2">
+      <div key={label} className="flex min-w-0 items-center gap-2 py-0.5">
         <span className="w-16 shrink-0 text-xs text-muted-foreground">{label}</span>
         <code className="min-w-0 flex-1 break-all text-xs">{endpoint}</code>
         <Button variant="ghost" size="icon-xs" aria-label={`复制${label}接口地址`} onClick={()=>void navigator.clipboard.writeText(endpoint).then(()=>toast.success('接口地址已复制'),()=>toast.error('复制失败'))}><Copy/></Button>

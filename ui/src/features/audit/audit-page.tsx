@@ -207,7 +207,7 @@ function AuditDetailModal({ record, open, onClose }: { record: AdminAuditLogRow 
         {record.errorMessage && (
           <div>
             <div className="mb-1 text-xs font-semibold text-destructive">错误信息</div>
-            <pre className="scrollbar-thin max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-3 text-xs">
+            <pre className="scrollbar-thin max-h-32 overflow-auto whitespace-pre-wrap break-words border-l-2 border-border py-0.5 pl-3 text-xs">
               {record.errorMessage}
             </pre>
           </div>
@@ -342,7 +342,7 @@ function AccountEventsView({ onSelect, platform }: { onSelect: (record: AdminAud
         {summary.isLoading ? (
           <LoadingState text="统计中..." className="py-4" />
         ) : tiles.length === 0 ? (
-          <div className="rounded-lg bg-muted/30 px-4 py-3 text-sm text-muted-foreground">这段时间没有账号异动</div>
+          <div className="py-3 text-sm text-muted-foreground">这段时间没有账号异动</div>
         ) : (
           <StatGrid min="9.5rem">
             {tiles.map((tile) => (
@@ -406,7 +406,7 @@ function AccountEventsView({ onSelect, platform }: { onSelect: (record: AdminAud
         />
       ) : (
         <>
-          <div className="scrollbar-thin overflow-x-auto rounded-lg border">
+          <div className="scrollbar-thin overflow-x-auto">
             <Table className="min-w-[760px]">
               <TableHeader>
                 <TableRow>
@@ -523,7 +523,7 @@ function AllLogsView({ onSelect, platform }: { onSelect: (record: AdminAuditLogR
       </Toolbar>
 
       {showFilters && (
-        <div className="rounded-lg bg-muted/30 p-3">
+        <div className="border-y py-3">
           <div className="grid gap-2 sm:grid-cols-3">
             <Select value={categoryFilter} onValueChange={(v) => { setCategoryFilter(v); setPage(1) }}>
               <SelectTrigger size="sm"><SelectValue /></SelectTrigger>
@@ -563,7 +563,7 @@ function AllLogsView({ onSelect, platform }: { onSelect: (record: AdminAuditLogR
         />
       ) : (
         <>
-          <div className="scrollbar-thin overflow-x-auto rounded-lg border">
+          <div className="scrollbar-thin overflow-x-auto">
             <Table className="min-w-[720px]">
               <TableHeader>
                 <TableRow>

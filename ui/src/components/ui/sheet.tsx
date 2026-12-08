@@ -44,7 +44,7 @@ const SheetContent = React.forwardRef<React.ElementRef<typeof DialogPrimitive.Co
           ;(event.currentTarget as HTMLElement | null)?.focus()
         }}
         className={cn(
-          'pointer-events-auto fixed inset-y-0 right-0 z-10 flex h-full w-full flex-col bg-background shadow-2xl outline-none',
+          'pointer-events-auto fixed inset-y-0 right-0 z-10 flex h-full w-full flex-col bg-background shadow-2xl outline-none [--surface:var(--background)]',
           'data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:slide-in-from-right data-[state=closed]:slide-out-to-right',
           'data-[state=open]:duration-300 data-[state=closed]:duration-200',
           width,

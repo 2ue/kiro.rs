@@ -169,8 +169,8 @@ export function AccountCard({
   return (
     <div
       className={cn(
-        'rounded-lg border border-border/70 bg-card p-4 shadow-sm transition hover:shadow-md',
-        selected && 'border-primary/50 ring-1 ring-primary/30',
+        'border-b border-border/70 px-1 py-4 transition-colors last:border-b-0',
+        selected && 'bg-primary/5',
       )}
     >
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">

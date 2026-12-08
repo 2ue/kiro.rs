@@ -111,7 +111,7 @@ export function RouteCacheEditor({
         desc={templates ? "未覆盖的参数继承全局策略模板；改动过的参数只对这条路由生效。" : "按当前策略显示它真正需要的参数。"}
       >
         {templates && (
-          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-3.5 py-2.5 text-xs text-muted-foreground">
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b pb-3 text-xs text-muted-foreground">
             <span>
               {overridden > 0 ? `本路由覆盖了 ${overridden} 组参数，其余沿用“${CACHE_STRATEGIES.find(([k]) => k === type)?.[1]}”模板。` : `当前完全沿用“${CACHE_STRATEGIES.find(([k]) => k === type)?.[1]}”模板，没有路由级覆盖。`}
             </span>

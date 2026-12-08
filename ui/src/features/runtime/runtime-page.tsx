@@ -219,7 +219,7 @@ export function RuntimePage() {
                 {key === "capacity" && (
                   <div className="mt-5 grid gap-4 lg:grid-cols-2">
                     {(["claude", "gemini"] as const).map((platform) => (
-                      <section key={platform} className="space-y-3 rounded-lg border p-4">
+                      <section key={platform} className="space-y-3">
                         <div className="text-sm font-semibold">{platform === "claude" ? "Claude" : "Gemini"} 容量覆盖</div>
                         <p className="text-xs text-muted-foreground">留空继承上面的默认值；每个字段分别覆盖。</p>
                         <FieldGrid min="14rem">

@@ -27,12 +27,12 @@ export function InjectionRouteMatrix({
   const { search } = useLocation()
   const rows = routeInjectionMatrix(sortRoutes(routes), catalog, config, strict)
   return (
-    <div className="overflow-hidden rounded-xl border bg-card">
+    <div className="overflow-hidden">
       <Table className="min-w-[36rem] text-xs">
         <caption className="sr-only">各路由的注入项生效情况</caption>
         <TableHeader>
           <TableRow>
-            <TableHead className="sticky left-0 bg-muted/95">路由</TableHead>
+            <TableHead className="sticky left-0 bg-[hsl(var(--surface))]">路由</TableHead>
             {catalog.map((entry) => (
               <TableHead key={entry.id} title={entry.name}>
                 {entry.code} {entry.name}

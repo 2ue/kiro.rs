@@ -341,7 +341,7 @@ function AccountSyncDialog({ platform, onClose }: { platform: Platform; onClose:
       }
     >
       {error ? (
-        <div className="whitespace-pre-wrap break-words rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">{error}</div>
+        <div className="whitespace-pre-wrap break-words border-l-2 border-destructive/60 pl-3 text-sm text-destructive">{error}</div>
       ) : !preview ? (
         <div className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
           <Spinner size="sm" />

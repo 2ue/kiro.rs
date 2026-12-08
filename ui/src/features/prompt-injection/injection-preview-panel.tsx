@@ -23,7 +23,7 @@ function TextBlock({ title, text }: { title: string; text?: string | null }) {
   return (
     <div className="space-y-1">
       <div className="text-xs font-medium">{title}</div>
-      <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted/50 p-3 font-mono text-[0.7rem] leading-5">
+      <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words border-l-2 border-border py-0.5 pl-3 font-mono text-[0.7rem] leading-5">
         {text}
       </pre>
     </div>
@@ -32,7 +32,7 @@ function TextBlock({ title, text }: { title: string; text?: string | null }) {
 
 function BoolField({ id, label, checked, onChange }: { id: string; label: string; checked: boolean; onChange: (value: boolean) => void }) {
   return (
-    <label htmlFor={id} className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-xs">
+    <label htmlFor={id} className="flex items-center justify-between gap-3 py-1 text-xs">
       {label}
       <Switch id={id} checked={checked} onCheckedChange={onChange} />
     </label>
@@ -90,7 +90,7 @@ export function InjectionPreviewPanel({
   return (
     <div className="grid gap-4 xl:grid-cols-[22rem_minmax(0,1fr)]">
       <form
-        className="space-y-3 rounded-xl border bg-card p-4"
+        className="space-y-3"
         aria-label="预览条件"
         onSubmit={(event) => {
           event.preventDefault()
@@ -153,7 +153,7 @@ export function InjectionPreviewPanel({
         <p className="text-[0.7rem] leading-4 text-muted-foreground">{note}</p>
       </form>
 
-      <section className="space-y-4 rounded-xl border bg-card p-4" aria-live="polite" aria-label="预览结果">
+      <section className="space-y-4 lg:border-l lg:pl-5" aria-live="polite" aria-label="预览结果">
         {preview.isError && <Callout tone="error">预览失败：{extractErrorMessage(preview.error)}</Callout>}
         {!result && !preview.isError && (
           <p className="text-sm text-muted-foreground">选好条件后点"生成预览"。</p>

@@ -424,7 +424,7 @@ function Field({ label, className, children }: { label: string; className?: stri
 
 function Metric({ label, value, tone = 'neutral' }: { label: string; value: string; tone?: 'neutral' | 'good' | 'bad' }) {
   return (
-    <div className="rounded-lg border bg-card px-3 py-2">
+    <div className="min-w-0 py-1">
       <div className="text-xs text-muted-foreground">{label}</div>
       <div className={cn('mt-1 text-lg font-semibold tabular-nums', tone === 'good' && 'text-success', tone === 'bad' && 'text-destructive')}>
         {value}
@@ -692,7 +692,7 @@ function AccountEventsTimeline({ since, until, accountId, platform }: { since: s
         ) : (
           <div className="flex flex-wrap gap-2">
             {tiles.map((tile) => (
-              <div key={tile.kind} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs">
+              <div key={tile.kind} className="flex items-center gap-2 text-xs">
                 <Badge tone={tile.tone} size="xs">{tile.label}</Badge>
                 <span className="font-mono tabular-nums">{countsTruncated ? '≥ ' : ''}{formatNumber(tile.events)} 次</span>
                 <span className="text-muted-foreground">· {formatNumber(tile.accounts)} 个账号</span>

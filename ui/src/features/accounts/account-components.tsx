@@ -34,7 +34,7 @@ export function FormSection({ title, description, children }: {
 
 export function HintBox({ children }: { children: ReactNode }) {
   return (
-    <div className="rounded-lg bg-muted/40 px-3 py-2 text-xs leading-5 text-muted-foreground">
+    <div className="text-xs leading-5 text-muted-foreground">
       {children}
     </div>
   )

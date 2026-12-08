@@ -70,7 +70,7 @@ export function SettingRow({
 /** 分组容器：标题 + 一句说明，内部按行分隔。 */
 export function SettingGroup({ title, desc, children }: { title: string; desc: string; children: React.ReactNode }) {
   return (
-    <section className="rounded-lg border bg-background">
+    <section className="rounded-xl bg-card shadow-sm [--surface:var(--card)]">
       <header className="border-b px-4 py-2.5">
         <h3 className="text-[13px] font-semibold">{title}</h3>
         <p className="text-[11px] leading-4 text-muted-foreground">{desc}</p>

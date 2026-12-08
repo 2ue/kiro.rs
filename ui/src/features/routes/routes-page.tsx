@@ -176,7 +176,7 @@ function RouteCard({
         </div>
       </CardHeader>
       <CardContent className="mt-auto space-y-3 pt-1">
-        <div className="flex min-w-0 items-center gap-1 rounded-md border border-border/70 bg-muted/40 py-1 pl-2.5 pr-1">
+        <div className="flex min-w-0 items-center gap-1">
           <Link2 className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate font-mono text-xs" title={baseUrl}>{baseUrl}</span>
           <Button variant="ghost" size="icon-xs" title="复制完整路由地址" aria-label={`复制 ${prefix} 的完整路由地址`} onClick={() => void copyText("路由地址", baseUrl)}>
@@ -407,7 +407,7 @@ export function RoutesPage() {
       </StatGrid>
 
       <SectionCard
-        title="路由"
+        plain title="路由"
         description="每个入口独立配置缓存策略、提示词注入、路由功能与账号/模型规则。地址以平台开头：/claude/{路由名}、/gemini/{路由名}，平台的默认路由不带路由名；内置路由不能删除。"
         icon={<RouteIcon />}
       >

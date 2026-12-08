@@ -751,7 +751,7 @@ export function AccountsPage() {
         </Toolbar>
 
         {selected.size > 0 && (
-          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-primary/5 px-3 py-2 animate-in fade-in slide-in-from-top-2 duration-150">
+          <div className="mb-3 flex flex-wrap items-center gap-2 border-y border-border/70 py-2 animate-in fade-in slide-in-from-top-2 duration-150">
             <Badge tone="primary">已选 {selected.size}</Badge>
             <Button variant="outline" size="xs" disabled={batchBusy} onClick={batchTest}><CheckCircle2 />批量测试</Button>
             <Button variant="outline" size="xs" disabled={batchBusy} onClick={() => setBatchEditOpen(true)}><Filter />批量修改</Button>
@@ -817,7 +817,7 @@ export function AccountsPage() {
         ) : filtered.length === 0 ? (
           <EmptyState title="没有匹配的账号" description="换个关键字或筛选条件。" action={<Button variant="outline" size="sm" onClick={clearFilters}>清除筛选</Button>} />
         ) : (
-          <div className="space-y-3">
+          <div>
             {paged.items.map((account) => (
               <AccountCard
                 key={account.id}

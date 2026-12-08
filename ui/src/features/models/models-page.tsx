@@ -224,7 +224,7 @@ function CatalogStatusLine({
         )}
       </div>
       {status?.lastError && (
-        <div className="whitespace-pre-wrap break-words rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">{status.lastError}</div>
+        <div className="whitespace-pre-wrap break-words border-l-2 border-destructive/60 pl-3 text-xs text-destructive">{status.lastError}</div>
       )}
       {children}
     </div>

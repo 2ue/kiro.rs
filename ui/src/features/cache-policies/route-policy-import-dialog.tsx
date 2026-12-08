@@ -70,7 +70,7 @@ function ImportPreview({ imported, accountIds }: { imported: ImportedRoutePolicy
         {imported.sourceRoute && <Badge size="xs" tone="neutral">来自 {imported.sourceRoute}</Badge>}
       </div>
       {imported.highlights.length > 0 && (
-        <div className="my-2 rounded-md bg-warning/10 px-3 py-2 text-warning" role="alert">
+        <div className="my-2 border-l-2 border-warning/60 pl-3 text-warning" role="alert">
           <p className="font-medium">导入后行为会和原实例不同：</p>
           <ul className="mt-1 list-disc space-y-0.5 pl-4">
             {imported.highlights.map((item) => <li key={item}>{item}</li>)}

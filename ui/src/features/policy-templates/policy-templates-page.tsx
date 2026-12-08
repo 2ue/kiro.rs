@@ -302,7 +302,7 @@ export function PolicyTemplatesPage() {
       />
 
       <SectionCard
-        title="缓存策略模板"
+        plain title="缓存策略模板"
         description="路由选择某种缓存策略后，先读取这里的模板参数；路由编辑页里可以再做独立覆盖。每张卡单独编辑、单独保存。每种策略标出它绑定的平台，路由只能选它绑定的平台都支持的策略。"
         icon={<WandSparkles />}
       >

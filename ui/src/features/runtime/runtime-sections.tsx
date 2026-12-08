@@ -2627,7 +2627,7 @@ function FieldPolicyEditor({
   const set = <K extends keyof ReportedUsageFieldPolicy>(key: K) => (v: ReportedUsageFieldPolicy[K]) =>
     onChange({ ...policy, [key]: v })
   return (
-    <div className="min-w-0 space-y-4 rounded-lg border border-border/60 bg-muted/10 p-4">
+    <div className="min-w-0 space-y-4">
       <FieldGrid>
         <div className="min-w-0 space-y-1.5">
           <label className="block text-[13px] font-medium leading-5 text-foreground">{title}</label>
@@ -2781,7 +2781,7 @@ export function PathPolicyEditor({
           <StrictCacheEligibilityToggles policy={policy} onChange={onChange} />
         </div>
         {!policy.enabled && (
-          <div className="rounded-md bg-warning/5 px-3 py-2 text-xs leading-5 text-warning">
+          <div className="border-l-2 border-warning/60 pl-3 text-xs leading-5 text-warning">
             当前入口会尽量使用原始用量显示。重新开启后才会使用下面的展示规则。
           </div>
         )}
@@ -2902,7 +2902,7 @@ export function ModelMappingSection({
         checked={mapping.enabled}
         onChange={(v) => onChange({ ...mapping, enabled: v })}
       />
-      <div className="space-y-1 rounded-lg border bg-muted/20 p-3 text-xs leading-5 text-muted-foreground">
+      <div className="space-y-1 text-xs leading-5 text-muted-foreground">
         <p>顺序：请求先过模型页的清单（按请求里的原名比），再过这里的规则，最后是账号自己的映射规则。</p>
         <p>账号的映射模式决定它用不用这里的结果：“先全局映射，再账号规则”和“账号规则优先，其次全局映射”会用；“直接使用请求模型”和“请求模型优先映射”不看全局映射，仍按请求里的原名发给上游。</p>
       </div>
@@ -2917,8 +2917,8 @@ export function ModelMappingSection({
         <div className="text-xs leading-5 text-muted-foreground">
           来源是请求里的模型名，要和它一模一样才算命中（只忽略大小写和首尾空格）；目标是换成的模型名，按这里写的原样往下传。
         </div>
-        <div className="overflow-hidden rounded-lg border bg-card">
-          <div className="hidden grid-cols-[72px_1fr_1fr_1fr_48px] gap-2 border-b bg-muted/40 px-3 py-2 text-xs font-medium text-muted-foreground lg:grid">
+        <div className="overflow-hidden border-y">
+          <div className="hidden grid-cols-[72px_1fr_1fr_1fr_48px] gap-2 border-b px-3 py-2 text-xs font-medium text-muted-foreground lg:grid">
             <div>启用</div>
             <div>来源（请求里的名字）</div>
             <div>目标（换成的名字）</div>
@@ -2948,7 +2948,7 @@ export function ModelMappingSection({
           </div>
         </div>
         {blockedSources.length > 0 && (
-          <div className="rounded-lg border border-warning/40 bg-warning/5 p-3 text-xs leading-5 text-warning">
+          <div className="border-l-2 border-warning/60 pl-3 text-xs leading-5 text-warning">
             这些来源名不在任何平台的模型清单里，请求在映射之前就会被清单拒绝：
             <span className="font-mono">{blockedSources.join('、')}</span>
             。到模型页用“快捷添加”把它们加进清单，规则才用得上。

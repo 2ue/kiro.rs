@@ -99,7 +99,7 @@ export function RouteFeaturesEditor({
       >
         <p className="text-xs leading-5 text-muted-foreground">{FEATURE_TEXT[key].desc}</p>
         {own !== undefined && isOn(own) && typeof own === "object" && own !== null && (
-          <div className="mt-3 rounded-md border bg-muted/20 p-3">
+          <div className="mt-3 border-t pt-3">
             <ConfigFields value={own} prefix={key} onChange={(next) => set(key, next as unknown as RouteFeatureSet[ObjectFeature])} />
           </div>
         )}

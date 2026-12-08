@@ -25,13 +25,14 @@ const dotMap: Record<StatTone, string> = {
   info: 'bg-info',
 }
 
+// 图标只有颜色，不带底：卡片里不再套一块底色。
 const iconMap: Record<StatTone, string> = {
-  default: 'bg-muted text-muted-foreground',
-  primary: 'bg-muted text-muted-foreground',
-  success: 'bg-muted text-muted-foreground',
-  warning: 'bg-warning/10 text-warning',
-  error: 'bg-destructive/10 text-destructive',
-  info: 'bg-muted text-muted-foreground',
+  default: 'text-muted-foreground/70',
+  primary: 'text-muted-foreground/70',
+  success: 'text-muted-foreground/70',
+  warning: 'text-warning',
+  error: 'text-destructive',
+  info: 'text-muted-foreground/70',
 }
 
 const valueMap: Record<StatTone, string> = {
@@ -62,7 +63,7 @@ export function StatCard({ title, value, valueTitle, desc, icon, tone = 'default
           </div>
         </div>
         {icon && (
-          <div className={cn('flex size-8 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4', iconMap[tone])}>
+          <div className={cn('flex shrink-0 items-start pt-0.5 [&_svg]:size-4', iconMap[tone])}>
             {icon}
           </div>
         )}
