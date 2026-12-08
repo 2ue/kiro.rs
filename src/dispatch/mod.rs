@@ -11,11 +11,6 @@ use crate::common::contracts::errors::{
     ErrorClassifierConfig, PublicError, UpstreamFailure as AccountError,
 };
 use crate::models::support::normalize_account_support_candidates_for_platform;
-#[cfg(test)]
-use crate::models::support::{
-    SUPPORTED_MODELS_CACHE_MAX_LISTS, SupportedModelsCache, normalize_account_allowlist_models,
-    normalize_account_support_candidates, supported_models_match,
-};
 
 use crate::common::contracts::platform::Platform;
 use crate::common::contracts::upstream_usage::ObservedUpstreamUsage as UpstreamUsage;
@@ -567,15 +562,19 @@ impl DispatchManager {
         Ok(statuses)
     }
 
-    pub async fn filter_route_models(
+    /// 模型列表接口在某条路由上应返回的条目；`catalog` 是该平台的模型清单。
+    pub async fn route_listed_models(
         &self,
-        platform: Platform,
+        adapter: &'static dyn crate::platform::PlatformAdapter,
         route: &crate::config::routes::RouteConfig,
         endpoint: &str,
-        models: Vec<crate::common::contracts::models::CatalogModel>,
+        catalog: &[crate::common::contracts::models::ModelCapabilityItem],
+        model_mapping: &crate::config::ModelMappingConfig,
     ) -> Vec<crate::common::contracts::models::CatalogModel> {
-        let pools = self.load_static_pool_snapshot_for_platform(platform).await;
-        filter_models_for_route(platform, route, endpoint, models, &pools)
+        let pools = self
+            .load_static_pool_snapshot_for_platform(adapter.platform())
+            .await;
+        route_listed_models(adapter, route, endpoint, catalog, model_mapping, &pools)
     }
 
     #[cfg(test)]
@@ -921,37 +920,131 @@ mod golden_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 
-fn filter_models_for_route(
-    platform: Platform,
+/// 模型列表接口在某条路由上应返回的条目。
+///
+/// - 平台清单不为空：清单里开了“列出”的条目。
+/// - 平台清单为空（该平台不限制模型）：各账号声明能接的名字——白名单账号名单里的名字、
+///   账号映射规则的来源名、全局映射规则的来源名。
+///
+/// 两种情况都按同一条件过滤：路由的模型规则允许这个名字，且至少有一个启用的账号按自己的映射
+/// 设置能承接它。
+fn route_listed_models(
+    adapter: &'static dyn crate::platform::PlatformAdapter,
     route: &crate::config::routes::RouteConfig,
     endpoint: &str,
-    models: Vec<crate::common::contracts::models::CatalogModel>,
+    catalog: &[crate::common::contracts::models::ModelCapabilityItem],
+    model_mapping: &crate::config::ModelMappingConfig,
     pools: &[AccountEligibility],
 ) -> Vec<crate::common::contracts::models::CatalogModel> {
-    models
+    let platform = adapter.platform();
+    if !route.enabled_for_platform(platform) {
+        return Vec::new();
+    }
+    let serving = pools
+        .iter()
+        .filter(|pool| {
+            pool.platform == platform
+                && pool.enabled
+                && route.account_rule.allows_account(pool.id)
+                && account_eligibility_route_allowed(pool, Some(endpoint))
+        })
+        .collect::<Vec<_>>();
+    let declared;
+    let entries = if catalog.is_empty() {
+        declared = account_declared_model_entries(platform, &serving, model_mapping);
+        declared.as_slice()
+    } else {
+        catalog
+    };
+    adapter
+        .local_endpoints()
+        .listed_models(entries)
         .into_iter()
         .filter(|model| {
-            model.listed
-                && route.enabled_for_platform(platform)
-                && crate::models::support::route_model_rule_allows_for_platform(
-                    platform,
-                    &route.model_rule,
-                    &model.id,
-                )
-                && {
-                    let candidates =
-                        crate::models::support::normalize_account_support_candidates_for_platform(
-                            platform,
-                            [model.id.as_str()],
-                        );
-                    pools.iter().any(|pool| {
-                        pool.platform == platform
-                            && pool.enabled
-                            && route.account_rule.allows_account(pool.id)
-                            && account_eligibility_route_allowed(pool, Some(endpoint))
-                            && account_eligibility_matches_supported_models(pool, Some(&candidates))
-                    })
-                }
+            if !crate::models::support::route_model_rule_allows_for_platform(
+                platform,
+                &route.model_rule,
+                &model.id,
+            ) {
+                return false;
+            }
+            let requested =
+                crate::models::catalog::normalize_model_id_for_platform(platform, &model.id);
+            let processed = model_mapping.target_for(&requested).unwrap_or(&requested);
+            let candidates = normalize_account_support_candidates_for_platform(
+                platform,
+                [requested.as_str(), processed],
+            );
+            serving
+                .iter()
+                .any(|pool| account_eligibility_matches_supported_models(pool, Some(&candidates)))
+        })
+        .collect()
+}
+
+/// 平台清单为空时的候选名字：账号和全局映射里明确写出来的模型名。内置模型表里有的带上它的
+/// 能力信息，其余只有名字。
+fn account_declared_model_entries(
+    platform: Platform,
+    serving: &[&AccountEligibility],
+    model_mapping: &crate::config::ModelMappingConfig,
+) -> Vec<crate::common::contracts::models::ModelCapabilityItem> {
+    use crate::common::contracts::models::{
+        ModelCapabilityItem, ModelFilterMode, ModelMappingMode,
+    };
+
+    let mut names: Vec<String> = Vec::new();
+    let mut declare = |name: &str| {
+        let name = crate::models::catalog::normalize_model_id_for_platform(platform, name);
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    };
+    for pool in serving {
+        if pool.model_filter_mode == ModelFilterMode::Allowlist {
+            for model in pool.supported_models.iter() {
+                declare(model);
+            }
+        }
+        if pool.model_mapping_mode != ModelMappingMode::Passthrough {
+            for rule in pool.model_mapping_rules.iter().filter(|rule| rule.enabled) {
+                declare(&rule.source);
+            }
+        }
+    }
+    if model_mapping.enabled {
+        for rule in model_mapping.rules.iter().filter(|rule| rule.enabled) {
+            declare(&rule.source);
+        }
+    }
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let mut builtin =
+        crate::models::catalog::ModelCapabilitiesCatalog::seed_status_for_platform(platform)
+            .models
+            .into_iter()
+            .map(|item| (item.model.clone(), item))
+            .collect::<HashMap<_, _>>();
+    names
+        .into_iter()
+        .map(|name| match builtin.remove(&name) {
+            Some(mut item) => {
+                item.listed = true;
+                item
+            }
+            None => ModelCapabilityItem {
+                platform,
+                listed: true,
+                display_name: name.clone(),
+                model: name,
+                description: None,
+                max_input_tokens: None,
+                max_output_tokens: None,
+                supports_prompt_caching: None,
+                supported_input_types: vec!["TEXT".to_string()],
+                source: None,
+            },
         })
         .collect()
 }
@@ -1173,7 +1266,6 @@ use selection::account_eligibility_route_allowed;
 #[cfg(test)]
 use selection::account_matches_supported_models;
 use selection::account_matches_supported_models_normalized;
-use selection::account_resolved_model_allowed;
 use selection::account_route_allowed;
 #[cfg(test)]
 use selection::evaluate_account_degrade;

@@ -4,6 +4,8 @@ use crate::common::contracts::platform::Platform;
 
 #[path = "management.rs"]
 pub(crate) mod management;
+#[path = "model_catalog.rs"]
+pub(crate) mod model_catalog;
 #[path = "usage_identity.rs"]
 mod usage_identity;
 
@@ -3515,7 +3517,6 @@ impl AdminService {
             accounts: config.accounts.clone(),
             high_cache_threshold: config.high_cache_threshold.clone(),
             compat_profile: config.compat_profile.clone(),
-            model_resolution_mode: config.model_resolution_mode.clone(),
             model_mapping: config.model_mapping.clone(),
             audit_log_retention_enabled: config.audit_log_retention_enabled.clone(),
             audit_log_retention_days: config.audit_log_retention_days.clone(),
@@ -3647,9 +3648,6 @@ impl AdminService {
             }
             if let Some(value) = req.compat_profile {
                 config.compat_profile = value;
-            }
-            if let Some(value) = req.model_resolution_mode {
-                config.model_resolution_mode = value;
             }
             if let Some(value) = req.model_mapping {
                 config.model_mapping = value;
@@ -3891,13 +3889,14 @@ fn validate_manual_model_id(model: &str) -> Result<(), AdminServiceError> {
             MAX_MANUAL_MODEL_ID_LEN
         )));
     }
+    // 清单按请求里的原名放行，上游自己起的名字（如 `vendor/model`、`model@date`）也要能加进来。
     if !model.chars().all(|ch| {
         ch.is_ascii_lowercase()
             || ch.is_ascii_digit()
-            || matches!(ch, '-' | '_' | '.' | ':' | '[' | ']')
+            || matches!(ch, '-' | '_' | '.' | ':' | '[' | ']' | '/' | '@')
     }) {
         return Err(AdminServiceError::InvalidCredential(
-            "模型 ID 只能包含小写字母、数字、-、_、.、:、[、]".to_string(),
+            "模型 ID 只能包含小写字母、数字、-、_、.、:、[、]、/、@".to_string(),
         ));
     }
     Ok(())

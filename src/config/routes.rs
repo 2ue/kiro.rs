@@ -1122,15 +1122,18 @@ mod tests {
     }
 
     #[test]
-    fn model_rules_expand_variants_and_wildcards() {
+    fn model_rules_match_exact_names_and_trailing_wildcards() {
         for (pattern, model, matches) in [
-            (
-                "claude-opus-*",
-                "anthropic/claude-opus-4-6-thinking[1m]",
-                true,
-            ),
+            ("claude-opus-*", "claude-opus-4-6-thinking[1m]", true),
+            ("claude-opus-*", " Claude-Opus-5 ", true),
+            // 前缀按请求里的原名比，不会先去掉 `anthropic/` 这类前缀。
+            ("claude-opus-*", "anthropic/claude-opus-4-6", false),
             ("claude-opus-*", "claude-sonnet-4-5", false),
+            ("claude-sonnet-4-5", "claude-sonnet-4-5", true),
             ("claude-sonnet-4-5", "claude-sonnet-4.5", false),
+            ("claude-sonnet-4-5", "claude-sonnet-4-5-20250929", false),
+            ("claude-sonnet-4-5", "claude-sonnet-4-5-thinking", false),
+            ("claude-sonnet-4-5", "sonnet", false),
             (
                 "claude-sonnet-4-5-thinking",
                 "claude-sonnet-4.5-thinking",

@@ -42,35 +42,63 @@ pub struct ModelCapabilityItem {
     pub source: Option<String>,
 }
 
+/// 请求模型经过平台清单和全局显式映射后的结论。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelResolutionSource {
-    ExactUpstream,
-    Manual,
-    Alias,
-    FamilyNormalized,
+    /// 在平台清单里，没有命中全局映射，按原名继续。
+    Listed,
+    /// 命中了一条全局显式映射规则。
+    Mapping,
+    /// 平台清单为空：不限制模型，按原名继续。
     PassThrough,
+    /// 平台清单不为空，请求模型不在其中。
     Unsupported,
 }
 
 impl ModelResolutionSource {
     pub fn as_str(self) -> &'static str {
         match self {
-            Self::ExactUpstream => "exact_upstream",
-            Self::Manual => "manual",
-            Self::Alias => "alias",
-            Self::FamilyNormalized => "family_normalized",
+            Self::Listed => "listed",
+            Self::Mapping => "mapping",
             Self::PassThrough => "pass_through",
             Self::Unsupported => "unsupported",
         }
     }
 }
 
+/// 随调度请求携带的解析结论。只在命中全局映射（`upstream_model` 为映射目标）或被清单拒绝时有值；
+/// 按原名继续的请求三个字段都是 `None`。
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ModelResolutionOutcome {
     pub upstream_model: Option<String>,
     pub source: Option<String>,
     pub note: Option<String>,
+}
+
+impl ModelResolutionOutcome {
+    /// 请求模型不在平台清单里，调度前就该拒绝。
+    pub fn is_unsupported(&self) -> bool {
+        self.source.as_deref() == Some(ModelResolutionSource::Unsupported.as_str())
+    }
+}
+
+impl From<&ModelResolution> for ModelResolutionOutcome {
+    fn from(resolution: &ModelResolution) -> Self {
+        match resolution.source {
+            ModelResolutionSource::Listed | ModelResolutionSource::PassThrough => Self::default(),
+            ModelResolutionSource::Mapping => Self {
+                upstream_model: resolution.upstream_model.clone(),
+                source: Some(resolution.source.as_str().to_string()),
+                note: resolution.note.clone(),
+            },
+            ModelResolutionSource::Unsupported => Self {
+                upstream_model: None,
+                source: Some(resolution.source.as_str().to_string()),
+                note: resolution.note.clone(),
+            },
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -85,29 +113,22 @@ pub struct ModelResolution {
 }
 
 impl ModelResolution {
-    pub fn exact(model: String) -> Self {
+    pub fn listed(model: String) -> Self {
         Self {
             requested_model: model.clone(),
             upstream_model: Some(model),
-            source: ModelResolutionSource::ExactUpstream,
+            source: ModelResolutionSource::Listed,
             note: None,
         }
     }
 
-    pub fn resolved(
-        requested_model: String,
-        upstream_model: String,
-        source: ModelResolutionSource,
-    ) -> Self {
-        let note = if requested_model == upstream_model {
-            None
-        } else {
-            Some(format!("{} -> {}", requested_model, upstream_model))
-        };
+    /// `upstream_model` 是规则里写的目标名，保留大小写，映射后原样往下传。
+    pub fn mapped(requested_model: String, upstream_model: String) -> Self {
+        let note = Some(format!("{} -> {}", requested_model, upstream_model));
         Self {
             requested_model,
             upstream_model: Some(upstream_model),
-            source,
+            source: ModelResolutionSource::Mapping,
             note,
         }
     }
@@ -117,7 +138,7 @@ impl ModelResolution {
             requested_model,
             upstream_model: None,
             source: ModelResolutionSource::Unsupported,
-            note: None,
+            note: Some("model is not in the platform model list".to_string()),
         }
     }
 
@@ -126,7 +147,7 @@ impl ModelResolution {
             requested_model: requested_model.clone(),
             upstream_model: Some(requested_model),
             source: ModelResolutionSource::PassThrough,
-            note: Some("no mapping rule matched; passing requested model through".to_string()),
+            note: None,
         }
     }
 }

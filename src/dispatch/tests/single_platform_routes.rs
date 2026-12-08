@@ -484,7 +484,7 @@ async fn platform_prefixed_routes_serve_and_addresses_without_a_platform_are_not
         manager,
         recorder.clone(),
         config,
-        Arc::new(ModelCapabilitiesCatalog::new()),
+        Arc::new(ModelCapabilitiesCatalog::unrestricted()),
     );
 
     // Claude 协议：默认路由、内置路由、命名路由都可用，用量记录里的 endpoint 就是请求地址。

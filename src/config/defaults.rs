@@ -103,10 +103,6 @@ pub(crate) fn default_compat_profile() -> CompatProfile {
     CompatProfile::ClaudeCode
 }
 
-pub(crate) fn default_model_resolution_mode() -> ModelResolutionMode {
-    ModelResolutionMode::Compatible
-}
-
 pub(crate) fn default_prompt_cache_target_read_ratio() -> f64 {
     0.98
 }

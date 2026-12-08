@@ -262,20 +262,6 @@ async fn wait_for_static_pool_pg_loads(
     .expect("static pool PostgreSQL load counter must reach expected value");
 }
 
-/// 按旧算法（每次调用都重新展开列表）实现的参照，用来证明缓存版结果完全一致。
-fn uncached_supported_models_match(supported: &[String], candidates: Option<&[String]>) -> bool {
-    if supported.is_empty() {
-        return true;
-    }
-    let Some(candidates) = candidates else {
-        return false;
-    };
-    let expanded = normalize_account_allowlist_models(supported.iter().map(String::as_str));
-    candidates
-        .iter()
-        .any(|candidate| expanded.iter().any(|model| model == candidate))
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn account_authoritative_refresh_survives_leader_cancellation_for_five_rounds() {
     let Some((manager, postgres)) = test_account_manager_without_snapshot_timeouts().await else {
@@ -2942,293 +2928,97 @@ fn persisted_account_enum_parsers_reject_unknown_values_for_five_rounds() {
     }
 }
 
+/// 账号能否承接这条请求的模型（请求原名 + 全局映射后的名字，按账号自己的映射算外发名再比对）。
+fn account_takes(pool: &Account, route: &DispatchRequest) -> bool {
+    let authoritative =
+        account_matches_supported_models(pool, Some(&route.model_candidates_for_support()));
+    // 轻量快照与权威账号必须给出同一个结论。
+    let candidates = normalize_account_support_candidates_for_platform(
+        pool.platform,
+        route.model_candidates_for_support().into_iter().flatten(),
+    );
+    assert_eq!(
+        account_eligibility_matches_supported_models(
+            &account_eligibility_from_pool(pool),
+            Some(&candidates)
+        ),
+        authoritative,
+        "eligibility snapshot disagrees for {:?}",
+        pool.supported_models
+    );
+    authoritative
+}
+
+/// 模拟网关入口命中一条全局映射规则后的调度请求。
+fn globally_mapped_route(requested: &str, target: &str) -> DispatchRequest {
+    let mut route = test_route(requested);
+    route.resolution = crate::common::contracts::models::ModelResolutionOutcome {
+        upstream_model: Some(target.to_string()),
+        source: Some("mapping".to_string()),
+        note: Some(format!("{requested} -> {target}")),
+    };
+    route
+}
+
+fn outbound_model(route: &DispatchRequest, pool: &Account) -> Option<String> {
+    account_prepare_request(route, pool)
+        .ok()
+        .and_then(|prepared| prepared.outbound_model)
+}
+
 #[test]
-fn supported_model_filter_allows_empty_and_matches_route_candidates() {
+fn supported_model_filter_allows_empty_and_matches_the_exact_requested_name() {
     let mut pool = test_pool("https://example.com/v1", true);
     let route = test_route("claude-sonnet-4.5");
 
-    assert!(account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
+    assert!(account_takes(&pool, &route));
 
     pool.supported_models = vec!["claude-haiku-4.5".to_string()];
-    assert!(!account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
+    assert!(!account_takes(&pool, &route));
 
     pool.supported_models = vec!["claude-sonnet-4.5".to_string()];
-    assert!(account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
+    assert!(account_takes(&pool, &route));
+
+    // 只忽略大小写和首尾空格。
+    pool.supported_models = vec![" Claude-Sonnet-4.5 ".to_string()];
+    assert!(account_takes(&pool, &route));
 }
 
+/// 旧版会放行的各种“等价写法”现在都不放行：要接就把那个名字写进名单，或者写映射规则。
 #[test]
-fn cached_supported_models_match_agrees_with_expanding_on_every_call() {
-    let lists: Vec<Vec<String>> = [
-        vec![],
-        vec!["  ", ""],
-        vec![
-            "claude-haiku-4.5",
-            "claude-sonnet-4-5-20250929",
-            "deepseek-3.2",
-        ],
-        vec![
-            "Claude-Opus-4.8",
-            "claude-opus-4-8",
-            "claude-3-5-haiku-20241022",
-        ],
-        vec!["claude-sonnet-4.6-thinking", "glm-5", "claude-fable-5.1"],
-        vec!["claude-sonnet-4.6-thinking", "glm-5", "claude-fable-5.1"],
-        vec!["tenant-haiku-model"],
-    ]
-    .into_iter()
-    .map(|list| list.into_iter().map(str::to_string).collect())
-    .collect();
-    let requests = [
-        "claude-haiku-4-5",
-        " CLAUDE-HAIKU-4.5 ",
-        "haiku",
-        "sonnet",
-        "claude-sonnet-4.5",
-        "claude-sonnet-4-5-20250929",
-        "claude-opus-4.8[1m]",
-        "claude-sonnet-4-6-thinking",
-        "glm-5",
-        "tenant-haiku-model",
-        "claude-fable-5-1",
-        "",
-    ];
-    // 两轮：第二轮全部命中缓存，结果必须与第一轮和参照实现一致。
-    for round in 0..2 {
-        for list in &lists {
-            for requested in requests {
-                let candidates = normalize_account_support_candidates([requested]);
-                for candidates in [Some(candidates.as_slice()), None] {
-                    assert_eq!(
-                        supported_models_match(list, candidates),
-                        uncached_supported_models_match(list, candidates),
-                        "round {round} list {list:?} requested {requested:?} candidates {candidates:?}"
-                    );
-                }
-            }
-        }
-    }
-}
-
-#[test]
-fn cached_supported_models_match_never_answers_a_changed_list_from_a_stale_entry() {
-    let candidates = normalize_account_support_candidates(["claude-haiku-4.5"]);
-    let haiku = vec!["claude-haiku-4.5".to_string()];
-    let sonnet = vec!["claude-sonnet-4.5".to_string()];
-    assert!(supported_models_match(&haiku, Some(&candidates)));
-    assert!(!supported_models_match(&sonnet, Some(&candidates)));
-    // 同一账号把列表从 haiku 改成 sonnet 再改回：每次都按当前列表判定。
-    assert!(supported_models_match(&haiku, Some(&candidates)));
-    assert!(!supported_models_match(&sonnet, Some(&candidates)));
-    // 缓存条目数超过上限后整体重建，判定仍正确。
-    for index in 0..(SUPPORTED_MODELS_CACHE_MAX_LISTS * 2) {
-        let list = vec![format!("vendor-model-{index}")];
-        assert!(!supported_models_match(&list, Some(&candidates)));
-    }
-    assert!(supported_models_match(&haiku, Some(&candidates)));
-}
-
-#[test]
-fn account_eligibility_and_authoritative_account_agree_on_supported_models() {
+fn supported_model_filter_never_bridges_spellings() {
     let mut pool = test_pool("https://example.com/v1", true);
-    for (list, requested) in [
-        (vec!["claude-haiku-4.5"], "haiku"),
-        (vec!["claude-haiku-4.5"], "claude-haiku-4-5-20251001"),
-        (vec!["claude-sonnet-4-5-20250929"], "claude-sonnet-4.5"),
-        (vec!["tenant-haiku-model"], "haiku"),
-        (vec!["claude-opus-4.8"], "claude-opus-4-8[1m]"),
+    for (listed, requested) in [
+        ("claude-haiku-4-5", "haiku"),
+        ("haiku", "claude-haiku-4-5"),
+        ("claude-haiku-4-5", "claude-haiku-4-5-20251001"),
+        ("claude-haiku-4-5-20251001", "claude-haiku-4-5"),
+        ("claude-sonnet-4-5-20250929", "claude-sonnet-4-5"),
+        ("sonnet-4-5", "claude-sonnet-4-5-20250929"),
+        ("claude-sonnet-4-5", "sonnet-4-5"),
+        ("claude-sonnet-4-6-thinking[1m]", "sonnet-thinking[1m]"),
+        ("claude-sonnet-4-6-thinking", "claude-sonnet-4-6"),
+        ("claude-sonnet-4-6", "claude-sonnet-4-6-thinking"),
+        ("claude-opus-4-8", "claude-opus-4-8[1m]"),
+        ("claude-opus-4-8[1m]", "claude-opus-4-8"),
+        ("claude-opus-4.8", "claude-opus-4-8"),
+        ("claude-opus-4-8", "claude-opus-4.8"),
+        ("claude-opus-4-8", "anthropic/claude-opus-4-8"),
+        ("claude-haiku-4.5", "tenant-haiku-model"),
+        ("claude-haiku-4.5", "claude-custom-haiku-model"),
+        ("claude-sonnet-4-6", "claude-sonnet-5"),
     ] {
-        pool.supported_models = list.into_iter().map(str::to_string).collect();
-        let eligibility = account_eligibility_from_pool(&pool);
-        let candidates = normalize_account_support_candidates([requested]);
-        assert_eq!(
-            account_matches_supported_models_normalized(&pool, Some(&candidates)),
-            account_eligibility_matches_supported_models(&eligibility, Some(&candidates)),
-            "list {:?} requested {requested:?}",
-            pool.supported_models
-        );
-    }
-}
-
-#[test]
-fn supported_model_filter_bridges_claude_code_aliases_to_pool_models() {
-    let mut pool = test_pool("https://example.com/v1", true);
-    let route = test_route("haiku");
-
-    pool.supported_models = vec!["claude-haiku-4-5".to_string()];
-    assert!(account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-
-    pool.supported_models = vec!["haiku".to_string()];
-    assert!(account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-
-    pool.supported_models = vec!["claude-sonnet-4-5".to_string()];
-    assert!(!account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-}
-
-#[test]
-fn supported_model_filter_keeps_dates_but_does_not_bridge_numeric_dots() {
-    let mut pool = test_pool("https://example.com/v1", true);
-    let route = test_route("claude-sonnet-4-5-20250929");
-    for listed in ["sonnet-4.5", "claude-sonnet-4.5", "claude-sonnet-4.6"] {
         pool.supported_models = vec![listed.to_string()];
         assert!(
-            !account_matches_supported_models(&pool, Some(&route.model_candidates_for_support())),
-            "{listed}"
+            !account_takes(&pool, &test_route(requested)),
+            "名单 {listed} 不应接 {requested}"
+        );
+        pool.supported_models = vec![listed.to_string(), requested.to_string()];
+        assert!(
+            account_takes(&pool, &test_route(requested)),
+            "名单里写了 {requested} 就该接"
         );
     }
-    pool.supported_models = vec!["sonnet-4-5".to_string()];
-    assert!(account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-    let eligibility = account_eligibility_from_pool(&pool);
-    let dotted = normalize_account_support_candidates(["claude-sonnet-4.5"]);
-    assert!(!account_eligibility_matches_supported_models(
-        &eligibility,
-        Some(&dotted)
-    ));
-    pool.model_filter_mode = crate::models::support::ModelFilterMode::Denylist;
-    assert!(account_matches_supported_models_normalized(
-        &pool,
-        Some(&dotted)
-    ));
-}
-
-#[test]
-fn supported_model_filter_does_not_family_match_custom_names() {
-    let mut pool = test_pool("https://example.com/v1", true);
-    let route = test_route("tenant-haiku-model");
-
-    pool.supported_models = vec!["claude-haiku-4.5".to_string()];
-    assert!(!account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-
-    pool.supported_models = vec!["tenant-haiku-model".to_string()];
-    assert!(account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-
-    let route = test_route("claude-custom-haiku-model");
-    pool.supported_models = vec!["claude-haiku-4.5".to_string()];
-    assert!(!account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-}
-
-#[test]
-fn supported_model_filter_empty_list_allows_future_model_without_fallback() {
-    let mut pool = test_pool("https://example.com/v1", true);
-    let mut route = test_route("claude-sonnet-5");
-    route.resolution.upstream_model = Some("claude-sonnet-4.6".to_string());
-
-    pool.supported_models = vec!["claude-sonnet-4.6".to_string()];
-    assert!(!account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-
-    pool.supported_models = Vec::new();
-    assert!(account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-}
-
-#[test]
-fn supported_model_filter_keeps_custom_names_exact_unless_resolution_is_explicit() {
-    let mut pool = test_pool("https://example.com/v1", true);
-    let mut route = test_route("client-alias");
-    route.resolution.upstream_model = Some("claude-sonnet-4.5".to_string());
-
-    pool.supported_models = vec!["claude-sonnet-4.5".to_string()];
-    assert!(!account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-
-    pool.supported_models = vec!["client-alias".to_string()];
-    assert!(account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-
-    route.resolution.source = Some("alias".to_string());
-    pool.supported_models = vec!["claude-sonnet-4.5".to_string()];
-    assert!(account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-}
-
-#[test]
-fn supported_model_filter_prefers_caller_model_but_keeps_dotted_compatibility() {
-    let mut pool = test_pool("https://example.com/v1", true);
-    let mut route = test_route("claude-opus-4-8");
-    route.resolution.upstream_model = Some("claude-opus-4.8".to_string());
-    route.resolution.source = Some("alias".to_string());
-
-    pool.supported_models = vec!["claude-opus-4-8".to_string()];
-    assert!(account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-
-    pool.supported_models = vec!["claude-opus-4.8".to_string()];
-    assert!(
-        account_matches_supported_models(&pool, Some(&route.model_candidates_for_support())),
-        "dotted allowlists remain compatibility-only filters"
-    );
-
-    pool.supported_models = vec!["claude-haiku-4-5".to_string()];
-    assert!(!account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-}
-
-#[test]
-fn supported_model_filter_preserves_thinking_and_one_m_suffixes() {
-    let mut pool = test_pool("https://example.com/v1", true);
-    let route = test_route("sonnet-thinking[1m]");
-
-    pool.supported_models = vec!["claude-sonnet-4-6-thinking[1m]".to_string()];
-    assert!(account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-
-    pool.supported_models = vec!["claude-sonnet-4-6-thinking".to_string()];
-    assert!(!account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-
-    pool.supported_models = vec!["claude-sonnet-4-6[1m]".to_string()];
-    assert!(!account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
 }
 
 #[test]
@@ -3239,42 +3029,186 @@ fn supported_model_filter_requires_a_candidate_when_list_is_restricted() {
     assert!(!account_matches_supported_models(&pool, None));
     assert!(!account_matches_supported_models(
         &pool,
-        Some(&[None, None, None, None])
+        Some(&[None, None])
     ));
 }
 
 #[test]
-fn supported_model_filter_uses_original_payload_and_raw_model_candidates() {
+fn supported_model_filter_uses_the_model_in_the_request_body() {
     let mut pool = test_pool("https://example.com/v1", true);
-    let mut route = test_route("client-alias");
-    route.resolution.upstream_model = Some("claude-sonnet-4.5".to_string());
-
-    pool.supported_models = vec!["claude-sonnet-4.5".to_string()];
-    assert!(!account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-
-    pool.supported_models = vec!["client-alias".to_string()];
-    assert!(account_matches_supported_models(
-        &pool,
-        Some(&route.model_candidates_for_support())
-    ));
-
     let raw_route = raw_test_route(
-            br#"{"model":"raw-client-model","stream":true,"messages":[{"role":"user","content":"hello"}]}"#,
-        );
+        br#"{"model":"raw-client-model","stream":true,"messages":[{"role":"user","content":"hello"}]}"#,
+    );
     pool.supported_models = vec!["raw-client-model".to_string()];
-    assert!(account_matches_supported_models(
-        &pool,
-        Some(&raw_route.model_candidates_for_support())
-    ));
+    assert!(account_takes(&pool, &raw_route));
 
     pool.supported_models = vec!["other-model".to_string()];
-    assert!(!account_matches_supported_models(
-        &pool,
-        Some(&raw_route.model_candidates_for_support())
-    ));
+    assert!(!account_takes(&pool, &raw_route));
+}
+
+/// 账号名单只有 opus-5-5：写了 `opus-5 -> opus-5-5` 就能接 opus-5 并按 opus-5-5 外发，没写就不接。
+#[test]
+fn account_mapping_makes_the_pre_mapping_name_dispatchable() {
+    let mut pool = test_pool("https://example.com/v1", true);
+    pool.supported_models = vec!["claude-opus-5-5".to_string()];
+    let route = test_route("claude-opus-5");
+    assert!(!account_takes(&pool, &route));
+
+    pool.model_mapping_rules = vec![model_rule("claude-opus-5", "claude-opus-5-5")];
+    for mode in [
+        ModelMappingMode::PassthroughMapping,
+        ModelMappingMode::DirectMapping,
+        ModelMappingMode::ProcessedMapping,
+    ] {
+        pool.model_mapping_mode = mode;
+        assert!(account_takes(&pool, &route), "{mode:?}");
+        assert_eq!(
+            outbound_model(&route, &pool).as_deref(),
+            Some("claude-opus-5-5"),
+            "{mode:?}"
+        );
+        // 直接请求 opus-5-5 照常能接，其它模型不行。
+        assert!(account_takes(&pool, &test_route("claude-opus-5-5")));
+        assert!(!account_takes(&pool, &test_route("claude-sonnet-5")));
+        assert!(!account_takes(&pool, &test_route("claude-opus-5-thinking")));
+    }
+
+    // “直接使用请求模型”的账号不走规则：opus-5 原样外发，不在名单里。
+    pool.model_mapping_mode = ModelMappingMode::Passthrough;
+    assert!(!account_takes(&pool, &route));
+    assert_eq!(
+        outbound_model(&route, &pool).as_deref(),
+        Some("claude-opus-5")
+    );
+
+    // 名单写的是映射前的名字、映射目标不在名单里：外发的名字不在名单里，接不了。
+    pool.model_mapping_mode = ModelMappingMode::PassthroughMapping;
+    pool.supported_models = vec!["claude-opus-5".to_string()];
+    assert!(!account_takes(&pool, &route));
+}
+
+/// 全局映射把 opus-5 换成 opus-5-5 之后：跟随全局映射的账号按 opus-5-5 判断和外发，
+/// 不跟随的账号仍按请求原名。判断用的名字和真正外发的名字始终一致。
+#[test]
+fn global_mapping_is_applied_according_to_the_account_mapping_mode() {
+    let route = globally_mapped_route("claude-opus-5", "Claude-Opus-5-5");
+    let mut pool = test_pool("https://example.com/v1", true);
+    for (mode, outbound, takes_with_target_listed, takes_with_original_listed) in [
+        (
+            ModelMappingMode::ProcessedMapping,
+            "Claude-Opus-5-5",
+            true,
+            false,
+        ),
+        (
+            ModelMappingMode::DirectMapping,
+            "Claude-Opus-5-5",
+            true,
+            false,
+        ),
+        (
+            ModelMappingMode::PassthroughMapping,
+            "claude-opus-5",
+            false,
+            true,
+        ),
+        (ModelMappingMode::Passthrough, "claude-opus-5", false, true),
+    ] {
+        pool.model_mapping_mode = mode;
+        pool.supported_models = Vec::new();
+        assert!(account_takes(&pool, &route), "{mode:?}: 名单为空都接");
+        // 外发保留规则里写的大小写。
+        assert_eq!(
+            outbound_model(&route, &pool).as_deref(),
+            Some(outbound),
+            "{mode:?}"
+        );
+        pool.supported_models = vec!["claude-opus-5-5".to_string()];
+        assert_eq!(
+            account_takes(&pool, &route),
+            takes_with_target_listed,
+            "{mode:?}: 名单只有映射目标"
+        );
+        pool.supported_models = vec!["claude-opus-5".to_string()];
+        assert_eq!(
+            account_takes(&pool, &route),
+            takes_with_original_listed,
+            "{mode:?}: 名单只有请求原名"
+        );
+    }
+
+    // 账号规则的匹配对象：direct_mapping 看请求原名，processed_mapping 看全局映射后的名字。
+    pool.supported_models = vec!["upstream-name".to_string()];
+    for (mode, rule_source, takes) in [
+        (ModelMappingMode::DirectMapping, "claude-opus-5", true),
+        (ModelMappingMode::DirectMapping, "claude-opus-5-5", false),
+        (ModelMappingMode::ProcessedMapping, "claude-opus-5-5", true),
+        (ModelMappingMode::ProcessedMapping, "claude-opus-5", false),
+        (ModelMappingMode::PassthroughMapping, "claude-opus-5", true),
+        (
+            ModelMappingMode::PassthroughMapping,
+            "claude-opus-5-5",
+            false,
+        ),
+    ] {
+        pool.model_mapping_mode = mode;
+        pool.model_mapping_rules = vec![model_rule(rule_source, "upstream-name")];
+        assert_eq!(
+            account_takes(&pool, &route),
+            takes,
+            "{mode:?} rule on {rule_source}"
+        );
+        if takes {
+            assert_eq!(
+                outbound_model(&route, &pool).as_deref(),
+                Some("upstream-name")
+            );
+        }
+    }
+}
+
+/// 要求必须命中映射的账号，对没有规则的模型不参与调度（以前是选中后再报错换号）。
+#[test]
+fn account_requiring_a_mapping_hit_is_not_eligible_for_unmapped_models() {
+    let mut pool = test_pool("https://example.com/v1", true);
+    pool.model_mapping_require_match = true;
+    pool.model_mapping_rules = vec![model_rule("claude-opus-5", "claude-opus-5-5")];
+    assert!(account_takes(&pool, &test_route("claude-opus-5")));
+    assert!(!account_takes(&pool, &test_route("claude-sonnet-5")));
+    assert!(outbound_model(&test_route("claude-sonnet-5"), &pool).is_none());
+    pool.model_mapping_require_match = false;
+    assert!(account_takes(&pool, &test_route("claude-sonnet-5")));
+}
+
+/// 路由的模型规则只看请求原名，和平台清单一样；全局映射后的名字不参与。
+#[test]
+fn route_model_rule_checks_the_requested_name_only() {
+    let names = |values: &[&str]| {
+        normalize_account_support_candidates_for_platform(Platform::Claude, values.iter().copied())
+    };
+    let endpoint = Some("/claude/cc/v1/messages");
+    let mut config = AccountsConfig::default();
+    config.routes.route_mut("/claude/cc").model_rule = crate::config::routes::RouteRule {
+        mode: RouteRuleMode::AllowList,
+        rules: vec!["claude-opus-5".into()],
+    };
+    let allowed = |config: &AccountsConfig, values: &[&str]| {
+        route_account_allowed(Platform::Claude, config, 1, endpoint, Some(&names(values)))
+    };
+    assert!(allowed(&config, &["claude-opus-5"]));
+    assert!(allowed(&config, &["claude-opus-5", "claude-opus-5-5"]));
+    // 别的模型被全局映射成 opus-5：请求原名不在规则里，不放行。
+    assert!(!allowed(&config, &["claude-sonnet-5", "claude-opus-5"]));
+    assert!(!allowed(&config, &["claude-opus-5-thinking"]));
+    assert!(!allowed(&config, &[]));
+
+    config.routes.route_mut("/claude/cc").model_rule = crate::config::routes::RouteRule {
+        mode: RouteRuleMode::DenyList,
+        rules: vec!["claude-opus-5-5".into()],
+    };
+    assert!(!allowed(&config, &["claude-opus-5-5"]));
+    assert!(allowed(&config, &["claude-opus-5", "claude-opus-5-5"]));
+    assert!(allowed(&config, &["claude-opus-5-5-thinking"]));
 }
 
 #[test]
@@ -3304,6 +3238,18 @@ fn route_models_are_the_intersection_of_listing_route_and_account_rules() {
         "custom-hidden-model".into(),
     ];
     let pools = vec![account_eligibility_from_pool(&pool)];
+    let listed = |route: &crate::config::routes::RouteConfig,
+                  endpoint: &str,
+                  pools: &[crate::accounts::AccountEligibility]| {
+        route_listed_models(
+            crate::platform::adapter(crate::platform::Platform::Claude),
+            route,
+            endpoint,
+            &catalog.status().models,
+            &crate::config::ModelMappingConfig::default(),
+            pools,
+        )
+    };
     let mut routes = RoutesConfig::default();
     routes.route_mut("/claude/cc").model_rule = RouteRule {
         mode: RouteRuleMode::AllowList,
@@ -3314,22 +3260,12 @@ fn route_models_are_the_intersection_of_listing_route_and_account_rules() {
         rules: vec!["claude-opus-*".into()],
     };
     for (prefix, expected) in [
-        (
-            "/claude/cc",
-            vec!["claude-sonnet-4-5", "claude-sonnet-4-5-20250929"],
-        ),
+        // 账号名单里只有 claude-sonnet-4-5，带日期的写法是另一个名字，不会跟着列出来。
+        ("/claude/cc", vec!["claude-sonnet-4-5"]),
         ("/claude/ha", vec!["claude-opus-4-6"]),
     ] {
         let route = routes.route_mut(prefix);
-        let models = filter_models_for_route(
-            Platform::Claude,
-            route,
-            &format!("{prefix}/v1/models"),
-            crate::platform::adapter(crate::platform::Platform::Claude)
-                .local_endpoints()
-                .listed_models(&catalog.status().models),
-            &pools,
-        );
+        let models = listed(route, &format!("{prefix}/v1/models"), &pools);
         assert_eq!(
             models
                 .iter()
@@ -3341,49 +3277,16 @@ fn route_models_are_the_intersection_of_listing_route_and_account_rules() {
             mode: RouteRuleMode::DenyList,
             rules: vec![pool.id.to_string()],
         };
-        assert!(
-            filter_models_for_route(
-                Platform::Claude,
-                route,
-                &format!("{prefix}/v1/models"),
-                crate::platform::adapter(crate::platform::Platform::Claude)
-                    .local_endpoints()
-                    .listed_models(&catalog.status().models),
-                &pools
-            )
-            .is_empty()
-        );
+        assert!(listed(route, &format!("{prefix}/v1/models"), &pools).is_empty());
     }
     pool.supported_models.clear();
     pool.route_mode = RouteRuleMode::AllowList;
     pool.route_rules = vec!["/claude/cc".into()];
     let pools = vec![account_eligibility_from_pool(&pool)];
     let mut route = crate::config::routes::RouteConfig::new("/claude/ha");
-    assert!(
-        filter_models_for_route(
-            Platform::Claude,
-            &route,
-            "/claude/ha/v1/models",
-            crate::platform::adapter(crate::platform::Platform::Claude)
-                .local_endpoints()
-                .listed_models(&catalog.status().models),
-            &pools
-        )
-        .is_empty()
-    );
+    assert!(listed(&route, "/claude/ha/v1/models", &pools).is_empty());
     route.prefix = "/claude/cc".into();
-    assert!(
-        !filter_models_for_route(
-            Platform::Claude,
-            &route,
-            "/claude/cc/v1/models",
-            crate::platform::adapter(crate::platform::Platform::Claude)
-                .local_endpoints()
-                .listed_models(&catalog.status().models),
-            &pools
-        )
-        .is_empty()
-    );
+    assert!(!listed(&route, "/claude/cc/v1/models", &pools).is_empty());
 }
 
 #[test]
@@ -3451,7 +3354,8 @@ fn model_filter_denylist_authoritative_and_eligibility_agree_and_block_mapping()
         ("public-alias", false),
         ("other-model", true),
     ] {
-        let candidates = normalize_account_support_candidates([model]);
+        let candidates =
+            normalize_account_support_candidates_for_platform(Platform::Claude, [model]);
         assert_eq!(
             account_matches_supported_models_normalized(&pool, Some(&candidates)),
             expected,
@@ -3477,35 +3381,65 @@ fn model_filter_denylist_authoritative_and_eligibility_agree_and_block_mapping()
 }
 
 #[test]
-fn model_filter_blacklist_checks_explicit_resolved_model_without_changing_whitelist() {
+fn denylist_blocks_the_global_mapping_target() {
     use crate::models::support::ModelFilterMode;
     let mut pool = test_pool("https://example.test", true);
-    pool.supported_models = vec!["fable-5".into()];
-    let mut route = test_route("custom-alias");
-    route.resolution.upstream_model = Some("fable-5".into());
-    route.resolution.source = Some("explicit".into());
-    assert!(account_resolved_model_allowed(&pool, &route));
     pool.model_filter_mode = ModelFilterMode::Denylist;
-    assert!(!account_resolved_model_allowed(&pool, &route));
-    route.resolution.upstream_model = Some("other-model".into());
-    assert!(account_resolved_model_allowed(&pool, &route));
+    pool.supported_models = vec!["fable-5".into()];
+    // 这个账号不跟随全局映射、外发的是请求原名，但全局映射的目标在黑名单里，同样拒绝。
+    let route = globally_mapped_route("custom-alias", "fable-5");
+    assert!(!account_takes(&pool, &route));
+    assert!(account_takes(
+        &pool,
+        &globally_mapped_route("custom-alias", "other-model")
+    ));
+    // 白名单只看外发的名字：不跟随全局映射时外发 custom-alias，不在名单里；跟随时外发 fable-5。
+    pool.model_filter_mode = ModelFilterMode::Allowlist;
+    assert!(!account_takes(&pool, &route));
+    pool.model_mapping_mode = ModelMappingMode::ProcessedMapping;
+    assert!(account_takes(&pool, &route));
 }
 
 #[test]
 fn model_filter_cache_reuses_identical_lists_is_bounded_and_observes_edits() {
+    use crate::models::support::{SUPPORTED_MODELS_CACHE_MAX_LISTS, SupportedModelsCache};
     let mut cache = SupportedModelsCache::default();
     let models = vec!["fable-5".into()];
-    let initial = cache.expanded(&models);
+    let initial = cache.normalized(Platform::Claude, &models);
     for _ in 0..1000 {
-        assert!(std::rc::Rc::ptr_eq(&initial, &cache.expanded(&models)));
+        assert!(std::rc::Rc::ptr_eq(
+            &initial,
+            &cache.normalized(Platform::Claude, &models)
+        ));
     }
     assert_eq!(cache.lists.len(), 1);
-    let edited = cache.expanded(&["other-model".into()]);
-    assert!(!edited.variants.contains("fable-5"));
+    let edited = cache.normalized(Platform::Claude, &["other-model".into()]);
+    assert!(!edited.models.contains("fable-5"));
     for index in 0..256 {
-        cache.expanded(&[format!("model-{index}")]);
+        cache.normalized(Platform::Claude, &[format!("model-{index}")]);
     }
     assert!(cache.lists.len() <= SUPPORTED_MODELS_CACHE_MAX_LISTS);
+}
+
+/// 同一个账号把名单从 haiku 改成 sonnet 再改回：每次都按当前名单判定，超过缓存上限后也一样。
+#[test]
+fn account_filter_never_answers_a_changed_list_from_a_stale_cache_entry() {
+    let mut pool = test_pool("https://example.com/v1", true);
+    let route = test_route("claude-haiku-4.5");
+    let haiku = vec!["claude-haiku-4.5".to_string()];
+    let sonnet = vec!["claude-sonnet-4.5".to_string()];
+    for _ in 0..2 {
+        pool.supported_models = haiku.clone();
+        assert!(account_takes(&pool, &route));
+        pool.supported_models = sonnet.clone();
+        assert!(!account_takes(&pool, &route));
+    }
+    for index in 0..(crate::models::support::SUPPORTED_MODELS_CACHE_MAX_LISTS * 2) {
+        pool.supported_models = vec![format!("vendor-model-{index}")];
+        assert!(!account_takes(&pool, &route));
+    }
+    pool.supported_models = haiku;
+    assert!(account_takes(&pool, &route));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -217,6 +217,30 @@ pub fn create_admin_router(state: AdminState) -> Router {
             "/model-capabilities/manual/{model}",
             delete(delete_manual_model),
         )
+        .route(
+            "/model-capabilities/builtin",
+            get(super::service::model_catalog::builtin_models),
+        )
+        .route(
+            "/model-capabilities/restore-builtin",
+            post(super::service::model_catalog::restore_builtin_models),
+        )
+        .route(
+            "/model-capabilities/clear",
+            post(super::service::model_catalog::clear_model_catalog),
+        )
+        .route(
+            "/model-capabilities/batch-add",
+            post(super::service::model_catalog::add_models_to_catalog),
+        )
+        .route(
+            "/model-capabilities/remove",
+            post(super::service::model_catalog::remove_models_from_catalog),
+        )
+        .route(
+            "/model-capabilities/sync-accounts",
+            post(super::service::model_catalog::sync_catalog_with_accounts),
+        )
         .layer(middleware::from_fn_with_state(
             state.clone(),
             admin_auth_middleware,

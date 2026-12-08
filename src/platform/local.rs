@@ -24,12 +24,8 @@ pub(crate) struct CountTokensContext<'a> {
 }
 
 pub(crate) trait LocalEndpointRenderer: Send + Sync {
+    /// 把清单条目转成模型列表接口用的条目，只留开了“列出”的。
     fn listed_models(&self, entries: &[ModelCapabilityItem]) -> Vec<CatalogModel>;
-    fn listed_model(
-        &self,
-        entries: &[ModelCapabilityItem],
-        requested: &str,
-    ) -> Option<CatalogModel>;
     fn models_list(&self, entries: Vec<CatalogModel>, query: &ModelListQuery) -> Response;
     fn model_get(&self, entry: CatalogModel) -> Response;
     fn decode_count_tokens<'a>(

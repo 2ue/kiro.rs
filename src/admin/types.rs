@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::billing::pricing::ModelPricing;
 use crate::config::{
-    AccountsConfig, CachePolicyConfig, CompatProfile, ModelMappingConfig, ModelResolutionMode,
+    AccountsConfig, CachePolicyConfig, CompatProfile, ModelMappingConfig,
     PromptCacheCreationControlConfig, PromptInjectionConfig, ReportedUsageConfig,
     RequestAdmissionConfig, RouteFeaturesConfig,
 };
@@ -425,7 +425,6 @@ pub struct RuntimeConfigResponse {
     pub accounts: AccountsConfig,
     pub high_cache_threshold: i32,
     pub compat_profile: CompatProfile,
-    pub model_resolution_mode: ModelResolutionMode,
     pub model_mapping: ModelMappingConfig,
     pub audit_log_retention_enabled: bool,
     pub audit_log_retention_days: u32,
@@ -509,8 +508,6 @@ pub struct UpdateRuntimeConfigRequest {
     pub high_cache_threshold: Option<i32>,
     #[serde(default)]
     pub compat_profile: Option<CompatProfile>,
-    #[serde(default)]
-    pub model_resolution_mode: Option<ModelResolutionMode>,
     #[serde(default)]
     pub model_mapping: Option<ModelMappingConfig>,
     #[serde(default)]

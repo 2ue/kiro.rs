@@ -188,7 +188,9 @@ fn router(
             crate::shaping::creation_control::PromptCacheCreationController::default(),
         ),
         pricing_catalog: pricing,
-        model_capabilities: Arc::new(crate::models::catalog::ModelCapabilitiesCatalog::new()),
+        model_capabilities: Arc::new(
+            crate::models::catalog::ModelCapabilitiesCatalog::unrestricted(),
+        ),
         account_manager: Some(Arc::new(manager)),
     })
 }
@@ -788,7 +790,9 @@ async fn gemini_router_invalid_json_is400_without_dispatching_or_requiring_accou
                 crate::shaping::creation_control::PromptCacheCreationController::default(),
             ),
             pricing_catalog: Arc::new(crate::billing::catalog::PricingCatalog::new()),
-            model_capabilities: Arc::new(crate::models::catalog::ModelCapabilitiesCatalog::new()),
+            model_capabilities: Arc::new(
+                crate::models::catalog::ModelCapabilitiesCatalog::unrestricted(),
+            ),
             account_manager: None,
         },
     );
@@ -898,7 +902,9 @@ async fn gemini_router_non_json_content_type_rejects415_before_any_account_looku
                 crate::shaping::creation_control::PromptCacheCreationController::default(),
             ),
             pricing_catalog: Arc::new(crate::billing::catalog::PricingCatalog::new()),
-            model_capabilities: Arc::new(crate::models::catalog::ModelCapabilitiesCatalog::new()),
+            model_capabilities: Arc::new(
+                crate::models::catalog::ModelCapabilitiesCatalog::unrestricted(),
+            ),
             account_manager: None,
         },
     );

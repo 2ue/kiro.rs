@@ -44,7 +44,6 @@ pub(super) fn route_prefers_early_commit(
                     Some(&support_candidates),
                 )
                 && account_route_allowed(pool, Some(&route.ctx.endpoint))
-                && account_resolved_model_allowed(pool, route)
                 && account_matches_supported_models_normalized(pool, Some(&support_candidates))
         })
         .collect::<Vec<_>>();
@@ -101,7 +100,6 @@ fn model_precheck_facts(
             Some(&route.ctx.endpoint),
             Some(&models),
         ) && account_route_allowed(pool, Some(&route.ctx.endpoint))
-            && account_resolved_model_allowed(pool, route)
             && account_matches_supported_models_normalized(pool, Some(&models))
     });
     (enabled.len(), accepts_model)
@@ -126,6 +124,32 @@ fn external_model_precheck_final_error(
 }
 
 impl DispatchManager {
+    /// 记一条 `model_not_found` 失败并给出对外的 404；`reason` 只进记录，不对外。
+    fn reject_model_not_found(&self, route: &DispatchRequest, reason: &str) -> AccountFinalError {
+        let classifier = route.ctx.adapter.error_classifier();
+        let final_error = external_model_precheck_final_error(
+            classifier,
+            &route.requested_model(),
+            &route.ctx.error_id,
+        );
+        let mut diagnostics =
+            synthetic_external_error_diagnostics(route, StatusCode::NOT_FOUND, "external_dispatch");
+        if classifier.model_precheck_uses_public_diagnostics() {
+            diagnostics.public_error = Some(
+                final_error.public_error_for_adapter(route.ctx.adapter, &route.ctx.request_id),
+            );
+        }
+        self.record_external_failure(
+            route,
+            None,
+            Vec::new(),
+            "model_not_found",
+            reason,
+            diagnostics,
+        );
+        final_error
+    }
+
     pub async fn forward_with_failover(
         &self,
         config: AccountsConfig,
@@ -147,7 +171,11 @@ impl DispatchManager {
         route: DispatchRequest,
     ) -> AccountForwardOutcome {
         // 装箱：换池循环的 future 很大，直接内联会撑大所有调用方的栈帧。
-        if route.early_commit.is_some() || !route.is_stream() || !config.enabled {
+        if route.early_commit.is_some()
+            || !route.is_stream()
+            || !config.enabled
+            || route.resolution.is_unsupported()
+        {
             return Box::pin(self.forward_with_failover_inner(config, route, None)).await;
         }
         // 只加载一次权威快照并交给换池循环复用，不因判断模式多等一次。
@@ -297,6 +325,13 @@ impl DispatchManager {
             });
         }
 
+        // 平台模型清单不为空且请求模型不在清单里：不选账号，直接按模型不可用拒绝。
+        if route.resolution.is_unsupported() {
+            return AccountForwardOutcome::FinalError(
+                self.reject_model_not_found(&route, "model is not in the platform model list"),
+            );
+        }
+
         let payload_guard_retry_enabled = route.features.payload_guard_retry_config.is_some();
         let mut max_pool_attempts = if config.retry_max_attempts == 0 {
             None
@@ -358,30 +393,9 @@ impl DispatchManager {
             model_precheck_facts(&authoritative_pools, &route, &config);
         let classifier = route.ctx.adapter.error_classifier();
         if classifier.model_precheck_rejects(enabled_accounts, accepts_model) {
-            let final_error = external_model_precheck_final_error(
-                classifier,
-                &route.requested_model(),
-                &route.ctx.error_id,
+            return AccountForwardOutcome::FinalError(
+                self.reject_model_not_found(&route, "model rejected by route or account rules"),
             );
-            let mut diagnostics = synthetic_external_error_diagnostics(
-                &route,
-                StatusCode::NOT_FOUND,
-                "external_dispatch",
-            );
-            if classifier.model_precheck_uses_public_diagnostics() {
-                diagnostics.public_error = Some(
-                    final_error.public_error_for_adapter(route.ctx.adapter, &route.ctx.request_id),
-                );
-            }
-            self.record_external_failure(
-                &route,
-                None,
-                Vec::new(),
-                "model_not_found",
-                "model rejected by route or account rules",
-                diagnostics,
-            );
-            return AccountForwardOutcome::FinalError(final_error);
         }
 
         // The shared dispatch deadline bounds queueing and capacity waits (it is ~15 seconds from

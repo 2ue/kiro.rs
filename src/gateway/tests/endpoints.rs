@@ -2018,7 +2018,7 @@ fn handler_test_router(
         prompt_cache: Arc::new(PromptCacheTracker::default()),
         prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
         pricing_catalog: Arc::new(PricingCatalog::new()),
-        model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
+        model_capabilities: Arc::new(ModelCapabilitiesCatalog::unrestricted()),
         account_manager: manager,
     });
     (router, usage_recorder)

@@ -113,18 +113,14 @@ impl DispatchRequest {
             .to_string()
     }
 
-    pub(super) fn model_candidates_for_support(&self) -> [Option<&str>; 4] {
+    /// 调度比对用的模型名：`[请求原名, 全局映射后的名字]`。没有命中全局映射时两项相同。
+    /// 路由的模型规则只看第一项；账号能否承接按它自己的映射设置从这两项算出外发模型名再比对。
+    pub(super) fn model_candidates_for_support(&self) -> [Option<&str>; 2] {
         let routing = self.request_cache().routing(&self.ctx.facts);
+        let original = routing.provided_model.or(routing.model_hint);
         [
-            routing.provided_model,
-            routing.model_hint,
-            (matches!(
-                self.resolution.source.as_deref(),
-                Some("alias" | "family_normalized")
-            ))
-            .then_some(self.resolution.upstream_model.as_deref())
-            .flatten(),
-            None,
+            original,
+            self.resolution.upstream_model.as_deref().or(original),
         ]
     }
 

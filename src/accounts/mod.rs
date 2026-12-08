@@ -396,11 +396,12 @@ pub(crate) struct AccountEligibility {
     pub(crate) enabled: bool,
     pub(crate) auto_disabled: bool,
     pub(crate) auto_disabled_until: Option<DateTime<Utc>>,
-    /// 原始 `supportedModels` 列表；匹配时经 [`supported_models_match`] 的线程局部缓存展开，
-    /// 与权威 `Account` 路径同一套 allowlist 规则（含家族别名），避免快照与权威判定不一致。
+    /// 原始 `supportedModels` 列表；比对时与权威 `Account` 路径走同一个函数（按账号映射算出
+    /// 发给上游的名字再精确比对），避免快照与权威判定不一致。
     pub(crate) supported_models: Arc<Vec<String>>,
     pub(crate) model_filter_mode: crate::common::contracts::models::ModelFilterMode,
     pub(crate) model_mapping_mode: ModelMappingMode,
+    pub(crate) model_mapping_require_match: bool,
     pub(crate) model_mapping_rules: Arc<Vec<ModelMappingRule>>,
     pub(crate) route_mode: RouteRuleMode,
     pub(crate) route_rules: Arc<Vec<String>>,
@@ -426,6 +427,7 @@ pub(crate) fn account_eligibility_from_pool(pool: &Account) -> AccountEligibilit
         supported_models: Arc::new(pool.supported_models.clone()),
         model_filter_mode: pool.model_filter_mode,
         model_mapping_mode: pool.model_mapping_mode,
+        model_mapping_require_match: pool.model_mapping_require_match,
         model_mapping_rules: Arc::new(pool.model_mapping_rules.clone()),
         route_mode: pool.route_mode,
         route_rules: Arc::new(normalize_route_rules(&pool.route_rules)),

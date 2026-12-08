@@ -1,46 +1,10 @@
 #[allow(unused_imports)]
 use super::*;
 
-/// 请求模型解析策略。
+/// 映射规则上的分类标注。
 ///
-/// `compatible` 保持当前 Claude Code 兼容行为：允许 `sonnet`、`opus`、
-/// `default` 等短别名，也允许把同 family 的旧版/未来模型名映射到当前
-/// 上游 上游可用模型。`alias_only` 只允许精确模型和显式别名，不做
-/// 宽松 family 归一化。`exact_only` 只允许模型能力目录里的精确模型 ID。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum ModelResolutionMode {
-    Compatible,
-    AliasOnly,
-    ExactOnly,
-}
-
-impl Default for ModelResolutionMode {
-    fn default() -> Self {
-        Self::Compatible
-    }
-}
-
-impl ModelResolutionMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Compatible => "compatible",
-            Self::AliasOnly => "alias_only",
-            Self::ExactOnly => "exact_only",
-        }
-    }
-
-    pub fn allows_family_fallback(self) -> bool {
-        matches!(self, Self::Compatible)
-    }
-}
-
-/// 模型映射规则类型。
-///
-/// `version_equivalent` 表示同一上游小版本的不同写法，例如
-/// `claude-opus-4-5-20251101` -> `claude-opus-4-5`。`alias` 表示短别名或显式别名，
-/// 例如 `sonnet` -> 当前可用 Sonnet。`fallback` 表示兜底规则，只在精确和
-/// 版本等价都没有命中后生效。
+/// 只是给人看的标签，不影响匹配：规则一律按来源模型名精确匹配（忽略大小写和首尾空格）。
+/// 保留三个取值是为了让旧配置和已保存的账号规则照常读入。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum ModelMappingRuleKind {
@@ -71,9 +35,10 @@ pub struct ModelMappingRule {
 }
 
 impl ModelMappingRule {
+    /// 来源名转小写用于匹配；目标名只去首尾空格、保留大小写，映射后原样发给上游。
     pub fn normalized(mut self) -> Option<Self> {
         self.source = self.source.trim().to_ascii_lowercase();
-        self.target = self.target.trim().to_ascii_lowercase();
+        self.target = self.target.trim().to_string();
         self.note = self
             .note
             .and_then(|value| (!value.trim().is_empty()).then(|| value.trim().to_string()));
@@ -81,30 +46,16 @@ impl ModelMappingRule {
     }
 }
 
-/// 模型映射配置。
+/// 全局模型映射。
 ///
-/// 解析顺序固定为：显式映射 -> 上游模型列表精确匹配 -> 后缀兼容 ->
-/// 同版本格式兼容 -> 自动别名/同族跨版本 -> 可选跨族兜底 -> 透传。
-/// 关闭 `enabled` 后，规则和自动兼容解析都不生效；关闭自动规则且规则列表为空时，
-/// 未精确匹配的模型会直接透传给上游。
+/// 只有显式规则：请求里的模型名与某条启用规则的来源名相同，就换成该规则的目标名；没有命中就保持原名。
+/// 不做任何自动转换（短别名、带日期与不带日期互换、`-thinking` / `[1m]` 后缀、同族或跨族兜底都没有）。
+/// 旧配置里的 `autoGenerateRules`、`allowVersionFallback`、`allowCrossFamilyFallback` 读入时忽略。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelMappingConfig {
     #[serde(default = "default_true")]
     pub enabled: bool,
-    #[serde(default = "default_true")]
-    pub auto_generate_rules: bool,
-    /// 允许已知 Claude 模型在同族内跨小版本解析到当前可用模型。
-    ///
-    /// 例如请求一个已下线的 dated Sonnet 4，目录只有 Sonnet 4.5 时，
-    /// 可以选择将请求解析到 4.5。关闭后仍保留同版本的日期别名兼容。
-    #[serde(default = "default_true")]
-    pub allow_version_fallback: bool,
-    /// 允许在请求模型所属族完全没有可用模型时跨 Claude 族兜底。
-    ///
-    /// 默认关闭，避免 Sonnet/Opus/Haiku 之间静默改变能力语义。
-    #[serde(default)]
-    pub allow_cross_family_fallback: bool,
     #[serde(default)]
     pub rules: Vec<ModelMappingRule>,
 }
@@ -113,9 +64,6 @@ impl Default for ModelMappingConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            auto_generate_rules: true,
-            allow_version_fallback: true,
-            allow_cross_family_fallback: false,
             rules: Vec::new(),
         }
     }
@@ -129,5 +77,109 @@ impl ModelMappingConfig {
             .filter_map(ModelMappingRule::normalized)
             .collect();
         self
+    }
+
+    /// 请求模型名命中的显式规则目标；`model` 需已转小写去空格。总开关关闭或没有命中时返回 `None`。
+    pub fn target_for(&self, model: &str) -> Option<&str> {
+        if !self.enabled || model.is_empty() {
+            return None;
+        }
+        self.rules.iter().find_map(|rule| {
+            let target = rule.target.trim();
+            (rule.enabled && !target.is_empty() && rule.source.trim().eq_ignore_ascii_case(model))
+                .then_some(target)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(source: &str, target: &str, enabled: bool) -> ModelMappingRule {
+        ModelMappingRule {
+            enabled,
+            source: source.to_string(),
+            target: target.to_string(),
+            kind: ModelMappingRuleKind::default(),
+            note: None,
+        }
+    }
+
+    /// 旧配置里的解析模式和自动规则开关读入时忽略，再保存时不会写回去；规则本身照常保留。
+    #[test]
+    fn legacy_resolution_mode_and_auto_rule_switches_are_ignored_when_loading() {
+        let mut value = serde_json::to_value(Config::default()).unwrap();
+        assert!(value.get("modelResolutionMode").is_none());
+        value["modelResolutionMode"] = serde_json::json!("exact_only");
+        value["modelMapping"] = serde_json::json!({
+            "enabled": true,
+            "autoGenerateRules": true,
+            "allowVersionFallback": false,
+            "allowCrossFamilyFallback": true,
+            "rules": [
+                {"source": " Claude-Opus-5 ", "target": " Claude-Opus-5-5 ", "kind": "fallback", "note": "  "},
+                {"source": "", "target": "dropped"},
+                {"source": "dropped", "target": " "}
+            ]
+        });
+        let config: Config = serde_json::from_value(value).unwrap();
+        let mapping = config.model_mapping.clone().normalized();
+        assert!(mapping.enabled);
+        assert_eq!(mapping.rules.len(), 1);
+        // 来源名转小写用于匹配；目标名只去空格，大小写原样保留。
+        assert_eq!(mapping.rules[0].source, "claude-opus-5");
+        assert_eq!(mapping.rules[0].target, "Claude-Opus-5-5");
+        assert_eq!(mapping.rules[0].kind, ModelMappingRuleKind::Fallback);
+        assert_eq!(mapping.rules[0].note, None);
+
+        let saved = serde_json::to_value(&config).unwrap();
+        assert!(saved.get("modelResolutionMode").is_none());
+        for removed in [
+            "autoGenerateRules",
+            "allowVersionFallback",
+            "allowCrossFamilyFallback",
+        ] {
+            assert!(saved["modelMapping"].get(removed).is_none(), "{removed}");
+        }
+    }
+
+    #[test]
+    fn default_mapping_is_enabled_and_has_no_rules() {
+        let mapping = ModelMappingConfig::default();
+        assert!(mapping.enabled);
+        assert!(mapping.rules.is_empty());
+        assert_eq!(mapping.target_for("claude-opus-5"), None);
+        let parsed: ModelMappingConfig = serde_json::from_str("{}").unwrap();
+        assert_eq!(parsed, mapping);
+    }
+
+    #[test]
+    fn target_for_takes_the_first_enabled_rule_with_the_exact_source() {
+        let mapping = ModelMappingConfig {
+            enabled: true,
+            rules: vec![
+                rule("claude-opus-5", "disabled-target", false),
+                rule(" Claude-Opus-5 ", "  ", true),
+                rule("CLAUDE-OPUS-5", " First-Target ", true),
+                rule("claude-opus-5", "second-target", true),
+            ],
+        };
+        assert_eq!(mapping.target_for("claude-opus-5"), Some("First-Target"));
+        for other in [
+            "claude-opus-5-thinking",
+            "claude-opus-5[1m]",
+            "claude-opus-5-20260101",
+            "claude-opus",
+            "opus",
+            "",
+        ] {
+            assert_eq!(mapping.target_for(other), None, "{other}");
+        }
+        let disabled = ModelMappingConfig {
+            enabled: false,
+            ..mapping
+        };
+        assert_eq!(disabled.target_for("claude-opus-5"), None);
     }
 }

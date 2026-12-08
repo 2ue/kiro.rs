@@ -794,7 +794,7 @@ pub(super) fn account_eligibility_from_row(row: &PgRow) -> anyhow::Result<Accoun
     let model_mapping_mode: String = row.try_get("model_mapping_mode")?;
     ModelMappingMode::parse_known(&model_mapping_mode)
         .ok_or_else(|| anyhow::anyhow!("model_mapping_mode 值无效"))?;
-    row.try_get::<bool, _>("model_mapping_require_match")?;
+    let model_mapping_require_match = row.try_get::<bool, _>("model_mapping_require_match")?;
     let model_mapping_rules_value: serde_json::Value = row.try_get("model_mapping_rules")?;
     let model_mapping_rules =
         serde_json::from_value::<Vec<ModelMappingRule>>(model_mapping_rules_value)
@@ -826,6 +826,7 @@ pub(super) fn account_eligibility_from_row(row: &PgRow) -> anyhow::Result<Accoun
             &row.try_get::<String, _>("model_mapping_mode")?,
         )
         .ok_or_else(|| anyhow::anyhow!("invalid model mapping mode"))?,
+        model_mapping_require_match,
         model_mapping_rules: Arc::new(model_mapping_rules),
         supported_models: Arc::new(supported_models),
         route_mode,

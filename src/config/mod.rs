@@ -147,14 +147,7 @@ pub struct Config {
     #[serde(default = "default_compat_profile")]
     pub compat_profile: CompatProfile,
 
-    /// 请求模型解析策略（默认 compatible）。
-    ///
-    /// 控制 `sonnet`、`opus`、`default` 等短模型名，以及同 family 自动归一化
-    /// 是否允许在发送上游前映射为已配置的可用模型。
-    #[serde(default = "default_model_resolution_mode")]
-    pub model_resolution_mode: ModelResolutionMode,
-
-    /// 模型映射和兜底规则配置。
+    /// 全局模型映射：只有显式规则，不做自动转换。
     #[serde(default)]
     pub model_mapping: ModelMappingConfig,
 
@@ -308,7 +301,6 @@ impl Default for Config {
             prompt_injection: PromptInjectionConfig::default(),
             route_features: RouteFeaturesConfig::default(),
             compat_profile: default_compat_profile(),
-            model_resolution_mode: default_model_resolution_mode(),
             model_mapping: ModelMappingConfig::default(),
             prompt_cache_target_read_ratio: default_prompt_cache_target_read_ratio(),
             prompt_cache_token_scale: default_prompt_cache_token_scale(),

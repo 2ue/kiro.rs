@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::models::support::{
-    account_model_filter_allows_for_platform, normalize_account_support_candidates_for_platform,
-    route_model_rule_allows_for_platform,
+    AccountModelMapping, account_model_filter_allows_for_platform,
+    normalize_account_support_candidates_for_platform, route_model_rule_allows_for_platform,
 };
 
 fn load_score(in_flight: u32, max: u32) -> u64 {
@@ -532,17 +532,8 @@ pub(super) fn select_account_candidate(
     top.last().map(|(candidate, _)| candidate.pool.clone())
 }
 
-pub(super) fn account_resolved_model_allowed(pool: &Account, route: &DispatchRequest) -> bool {
-    if pool.model_filter_mode != crate::common::contracts::models::ModelFilterMode::Denylist {
-        return true;
-    }
-    let candidates = normalize_account_support_candidates_for_platform(
-        pool.platform,
-        route.resolution.upstream_model.as_deref(),
-    );
-    account_matches_supported_models_normalized(pool, Some(&candidates))
-}
-
+/// `model_candidates` 是 `[请求原名, 全局映射后的名字]`（相同时只有一项），
+/// 见 `normalize_account_support_candidates_for_platform`。
 pub(super) fn account_matches_supported_models_normalized(
     pool: &Account,
     model_candidates: Option<&[String]>,
@@ -552,8 +543,11 @@ pub(super) fn account_matches_supported_models_normalized(
         pool.model_filter_mode,
         &pool.supported_models,
         model_candidates,
-        pool.model_mapping_mode,
-        &pool.model_mapping_rules,
+        AccountModelMapping {
+            mode: pool.model_mapping_mode,
+            rules: &pool.model_mapping_rules,
+            require_match: pool.model_mapping_require_match,
+        },
     )
 }
 
@@ -592,8 +586,11 @@ pub(super) fn account_eligibility_matches_supported_models(
         pool.model_filter_mode,
         &pool.supported_models,
         model_candidates,
-        pool.model_mapping_mode,
-        &pool.model_mapping_rules,
+        AccountModelMapping {
+            mode: pool.model_mapping_mode,
+            rules: &pool.model_mapping_rules,
+            require_match: pool.model_mapping_require_match,
+        },
     )
 }
 
@@ -602,9 +599,6 @@ pub(super) fn account_matches_supported_models(
     pool: &Account,
     model_candidates: Option<&[Option<&str>]>,
 ) -> bool {
-    if pool.supported_models.is_empty() {
-        return true;
-    }
     let Some(model_candidates) = model_candidates else {
         return account_matches_supported_models_normalized(pool, None);
     };
@@ -628,10 +622,11 @@ pub(super) fn route_account_allowed(
     let Some(route) = config.routes.match_endpoint(endpoint) else {
         return false;
     };
+    // 路由的模型规则和平台清单一样按请求原名比对，即 `models` 的第一项。
     route.enabled_for_platform(platform)
         && route.account_rule.allows_account(id)
         && models.is_none_or(|models| {
-            models.iter().any(|model| {
+            models.first().is_some_and(|model| {
                 route_model_rule_allows_for_platform(platform, &route.model_rule, model)
             })
         })
@@ -819,19 +814,6 @@ impl DispatchManager {
             route.model_candidates_for_support().into_iter().flatten(),
         );
         let cooldown_candidates = route.model_cooldown_candidates();
-        let filtered = authoritative_pools
-            .iter()
-            .any(|pool| !account_resolved_model_allowed(pool, route))
-            .then(|| {
-                Arc::new(
-                    authoritative_pools
-                        .iter()
-                        .filter(|pool| account_resolved_model_allowed(pool, route))
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                )
-            });
-        let authoritative_pools = filtered.as_ref().unwrap_or(authoritative_pools);
         self.scan_pool_availability_from_snapshot(
             route.ctx.facts.platform,
             authoritative_pools,
@@ -871,7 +853,6 @@ impl DispatchManager {
                         Some(&support_candidates),
                     )
                     && account_route_allowed(pool, Some(&route.ctx.endpoint))
-                    && account_resolved_model_allowed(pool, route)
                     && account_matches_supported_models_normalized(pool, Some(&support_candidates))
             })
             .cloned()

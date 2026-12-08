@@ -1,72 +1,20 @@
 use super::*;
-use crate::config::{ModelMappingRule, ModelMappingRuleKind};
 
+/// Gemini 的模型名只去掉资源名前缀 `models/`、转小写，不展开任何别名或版本。
+/// 请求模型的放行与映射在 `models/g1_catalog_tests.rs` 里按平台测。
 #[test]
-fn gemini_exact_models_never_expand_claude_aliases_or_versions() {
-    let rules = GeminiModelRules;
-    let available = vec!["models/Gemini-2.5-pro".into(), "claude-sonnet-4-6".into()];
-    let mapping = ModelMappingConfig::default();
-    for requested in ["gemini-2.0-pro", "gemini-2.5-pro-thinking", "sonnet"] {
-        let resolution = rules.resolve(
-            requested,
-            &available,
-            ModelResolutionMode::ExactOnly,
-            &mapping,
-        );
-        assert_eq!(resolution.upstream_model, None);
-        assert_eq!(
-            rules.support_variants(requested),
-            vec![requested.to_string()]
-        );
+fn gemini_names_are_normalized_without_aliases_or_versions() {
+    assert_eq!(normalize(" models/GEMINI-4-Carbon "), "gemini-4-carbon");
+    for requested in [
+        "gemini-2.0-pro",
+        "gemini-4-carbon-thinking",
+        "gemini-4-carbon-001",
+        "sonnet",
+    ] {
+        assert_eq!(normalize(requested), requested);
     }
-    assert_eq!(
-        rules
-            .resolve(
-                " models/GEMINI-2.5-pro ",
-                &available,
-                ModelResolutionMode::ExactOnly,
-                &mapping
-            )
-            .upstream_model,
-        Some("gemini-2.5-pro".into())
-    );
-}
-
-#[test]
-fn gemini_global_mapping_does_not_change_normalized_request_or_exact_only_availability() {
-    let rules = GeminiModelRules;
-    let mapping = ModelMappingConfig {
-        enabled: true,
-        rules: vec![ModelMappingRule {
-            enabled: true,
-            source: "models/Alias".into(),
-            target: "models/Target".into(),
-            kind: ModelMappingRuleKind::Alias,
-            note: None,
-        }],
-        ..Default::default()
-    };
-    for available in [vec!["alias".into()], vec!["target".into()]] {
-        let exact = rules.resolve(
-            " models/ALIAS ",
-            &available,
-            ModelResolutionMode::ExactOnly,
-            &mapping,
-        );
-        assert_eq!(
-            exact.upstream_model,
-            available
-                .contains(&"alias".to_string())
-                .then(|| "alias".into())
-        );
-        let compatible = rules.resolve(
-            " models/ALIAS ",
-            &available,
-            ModelResolutionMode::Compatible,
-            &mapping,
-        );
-        assert_eq!(compatible.upstream_model, Some("alias".into()));
-    }
+    assert_eq!(normalize("  "), "");
+    assert_eq!(normalize("models/"), "");
 }
 
 #[test]

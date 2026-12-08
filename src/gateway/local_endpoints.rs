@@ -44,16 +44,15 @@ async fn route_models(state: &AppState, endpoint: &str) -> Vec<CatalogModel> {
         return Vec::new();
     };
     manager
-        .filter_route_models(
-            state.adapter.platform(),
+        .route_listed_models(
+            state.adapter,
             route,
             endpoint,
-            state.adapter.local_endpoints().listed_models(
-                &state
-                    .model_capabilities
-                    .status_for_platform(state.adapter.platform())
-                    .models,
-            ),
+            &state
+                .model_capabilities
+                .status_for_platform(state.adapter.platform())
+                .models,
+            &config.model_mapping,
         )
         .await
 }
@@ -71,21 +70,15 @@ async fn models_list_response(
 
 async fn model_retrieve_response(state: &AppState, model_id: &str, endpoint: &str) -> Response {
     let adapter = state.adapter;
-    let listed = adapter.local_endpoints().listed_model(
-        &state
-            .model_capabilities
-            .status_for_platform(state.adapter.platform())
-            .models,
-        model_id,
-    );
-    if let Some(model) = listed {
-        if route_models(state, endpoint)
-            .await
-            .iter()
-            .any(|entry| entry.id == model.id)
-        {
-            return adapter.local_endpoints().model_get(model);
-        }
+    // 和列表接口同一份结果里按精确名字查，不做别名或后缀转换。
+    let requested =
+        crate::models::catalog::normalize_model_id_for_platform(adapter.platform(), model_id);
+    if let Some(model) = route_models(state, endpoint)
+        .await
+        .into_iter()
+        .find(|entry| entry.id == requested)
+    {
+        return adapter.local_endpoints().model_get(model);
     }
     let renderer = adapter.error_renderer();
     let id = envelope::request_id();

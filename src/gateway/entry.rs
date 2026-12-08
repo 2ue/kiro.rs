@@ -150,6 +150,23 @@ fn external_route_request_from_facts(
     });
     let shaping = runtime_config.shaping_policy_for_path(endpoint, stream_hint.unwrap_or(false));
     let facts = adapter.ingress().prepare_dispatch(&facts, &raw_body);
+    // 请求模型先过平台模型清单，再过全局显式映射；结论随请求进调度，不在清单里的由调度统一拒绝并记录。
+    let resolution = {
+        let routing = adapter.request_cache().routing(&facts);
+        routing
+            .provided_model
+            .or(routing.model_hint)
+            .map(|model| {
+                crate::common::contracts::models::ModelResolutionOutcome::from(
+                    &state.model_capabilities.resolve_model_for_platform(
+                        adapter.platform(),
+                        model,
+                        &runtime_config.model_mapping,
+                    ),
+                )
+            })
+            .unwrap_or_default()
+    };
     let (compiled_routes, route_index) = runtime_config.compiled_route(endpoint);
     DispatchRequest {
         ctx: crate::dispatch::RequestContext {
@@ -184,11 +201,7 @@ fn external_route_request_from_facts(
         },
         client_model: model_hint.clone(),
         request_input_tokens: 0,
-        resolution: crate::common::contracts::models::ModelResolutionOutcome {
-            upstream_model: None,
-            source: None,
-            note: None,
-        },
+        resolution,
         route_subtype: UsageRouteSubtype::Account,
         // The public error ID is the request id so clients and logs share one identifier.
         stream_pre_output_hold: runtime_config.external_stream_pre_output_hold(),

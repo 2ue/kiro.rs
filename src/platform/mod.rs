@@ -21,14 +21,12 @@ use bytes::Bytes;
 
 use crate::common::contracts::cache::CacheBlock;
 use crate::common::contracts::facts::RequestFacts;
-use crate::common::contracts::models::{ModelCapabilityItem, ModelResolution};
+use crate::common::contracts::models::ModelCapabilityItem;
 #[cfg(test)]
 pub use crate::common::contracts::platform::IngressProtocol;
 pub use crate::common::contracts::platform::Platform;
 use crate::common::contracts::usage::{CacheWriteTtl, RequestCacheTtl, UsageCapabilities};
-use crate::config::{
-    ModelMappingConfig, ModelResolutionMode, PrefixToolCachePolicy, StableSegmentCachePolicy,
-};
+use crate::config::{PrefixToolCachePolicy, StableSegmentCachePolicy};
 
 pub trait PlatformAdapter: Send + Sync + 'static {
     fn platform(&self) -> Platform;
@@ -59,19 +57,8 @@ pub trait PlatformAdapter: Send + Sync + 'static {
 
 pub trait PlatformModelRules: Send + Sync {
     fn seed_source(&self) -> &'static str;
+    /// 平台的内置模型表。
     fn seed_models(&self) -> Vec<ModelCapabilityItem>;
-    fn resolve(
-        &self,
-        requested: &str,
-        available: &[String],
-        mode: ModelResolutionMode,
-        mapping: &ModelMappingConfig,
-    ) -> ModelResolution;
-    fn support_variants(&self, model: &str) -> Vec<String>;
-    fn allowlist_variants(&self, model: &str) -> Vec<String>;
-    fn support_list_variants(&self, model: &str) -> Vec<String>;
-    fn normalize_routing_model_id(&self, model: &str) -> Option<String>;
-    fn base_model(&self, model: &str) -> String;
     fn pricing_source(&self) -> &'static dyn pricing::PricingSource;
 }
 

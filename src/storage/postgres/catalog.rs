@@ -343,11 +343,147 @@ impl PostgresStore {
             .await
     }
 
+    /// 写入或更新 `status.models`，并删除不在其中的非手动条目；手动条目保留。
     pub async fn save_model_capabilities_status_for_platform(
         &self,
         platform: Platform,
         status: &ModelCapabilitiesStatus,
     ) -> anyhow::Result<()> {
+        self.write_model_capabilities_status(platform, status, false)
+            .await
+            .map(|_| ())
+    }
+
+    /// 把该平台的模型清单整体换成 `status.models`：不在其中的条目不论来源一律删除，它们的手动价格
+    /// 一并删除。`status.models` 为空即清空；状态行仍会写入，重启后读到的仍是空清单而不是内置模型表。
+    /// 返回被删掉的模型 id。
+    pub async fn replace_model_catalog_for_platform(
+        &self,
+        platform: Platform,
+        status: &ModelCapabilitiesStatus,
+    ) -> anyhow::Result<Vec<String>> {
+        self.write_model_capabilities_status(platform, status, true)
+            .await
+    }
+
+    /// 从该平台的模型清单里删除给定模型，不论来源；它们的手动价格一并删除。返回实际删掉的模型 id。
+    /// `catalog_source` 只在状态行还不存在时用来新建它，这样删到一个不剩之后重启仍是空清单。
+    pub async fn remove_models_for_platform(
+        &self,
+        platform: Platform,
+        models: &[String],
+        catalog_source: &str,
+    ) -> anyhow::Result<Vec<String>> {
+        let mut tx = self.pool.begin().await?;
+        let removed: Vec<String> = sqlx::query_scalar(
+            "DELETE FROM model_capabilities WHERE platform = $1 AND model = ANY($2::text[]) RETURNING model",
+        )
+        .bind(platform.as_str())
+        .bind(models)
+        .fetch_all(&mut *tx)
+        .await?;
+        if !removed.is_empty() {
+            sqlx::query(
+                "DELETE FROM model_pricing WHERE platform = $1 AND source = $2 AND model = ANY($3::text[])",
+            )
+            .bind(platform.as_str())
+            .bind(MANUAL_PRICING_SOURCE)
+            .bind(&removed)
+            .execute(&mut *tx)
+            .await?;
+        }
+        sqlx::query(
+            r#"
+            INSERT INTO model_capabilities_sync_status (id, source, model_count, updated_at)
+            VALUES ($1, $2, (SELECT count(*)::int FROM model_capabilities WHERE platform = $3), now())
+            ON CONFLICT (id) DO UPDATE
+            SET model_count = EXCLUDED.model_count,
+                updated_at = now()
+            "#,
+        )
+        .bind(catalog_sync_status_id(platform))
+        .bind(catalog_source)
+        .bind(platform.as_str())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(removed)
+    }
+
+    /// 启动时取某个平台的模型清单。
+    ///
+    /// - 库里从没整体存过这个平台的清单：写入内置模型表后返回。此前零散存下的条目保留，并覆盖同名的
+    ///   内置条目。
+    /// - 存过：原样返回，包括清空后的空清单，不再自动补内置模型。清单同时是放行名单，升级带来的
+    ///   新内置模型由管理员在模型页自己添加。
+    /// - 早期版本存下的“built-in”目录：换成当前内置模型表，手动条目保留。
+    pub async fn load_or_init_model_catalog_for_platform(
+        &self,
+        platform: Platform,
+    ) -> anyhow::Result<ModelCapabilitiesStatus> {
+        let persisted = self
+            .load_model_capabilities_status_for_platform(platform)
+            .await?;
+        let initialized = self
+            .model_catalog_initialized_for_platform(platform)
+            .await?;
+        let mut status =
+            crate::models::catalog::ModelCapabilitiesCatalog::seed_status_for_platform(platform);
+        match persisted {
+            Some(persisted) if initialized && !persisted.should_refresh_from_seed() => {
+                return Ok(persisted);
+            }
+            Some(persisted) if initialized => {
+                for item in persisted.models {
+                    if crate::models::catalog::is_manual_source(item.source.as_deref())
+                        && !status.models.iter().any(|seed| seed.model == item.model)
+                    {
+                        status.models.push(item);
+                    }
+                }
+            }
+            Some(partial) => {
+                for item in partial.models {
+                    match status
+                        .models
+                        .iter_mut()
+                        .find(|seed| seed.model == item.model)
+                    {
+                        Some(seed) => *seed = item,
+                        None => status.models.push(item),
+                    }
+                }
+            }
+            None => {}
+        }
+        status.model_count = status.models.len();
+        status.available = !status.models.is_empty();
+        self.save_model_capabilities_status_for_platform(platform, &status)
+            .await?;
+        Ok(status)
+    }
+
+    /// 该平台的模型清单是否整体写入过（存在状态行）。只有零散条目、没有状态行的是旧版本改单个条目
+    /// 留下的，不算一份完整清单。
+    pub async fn model_catalog_initialized_for_platform(
+        &self,
+        platform: Platform,
+    ) -> anyhow::Result<bool> {
+        Ok(
+            sqlx::query("SELECT 1 FROM model_capabilities_sync_status WHERE id = $1")
+                .bind(catalog_sync_status_id(platform))
+                .fetch_optional(&self.pool)
+                .await?
+                .is_some(),
+        )
+    }
+
+    async fn write_model_capabilities_status(
+        &self,
+        platform: Platform,
+        status: &ModelCapabilitiesStatus,
+        replace_all_sources: bool,
+    ) -> anyhow::Result<Vec<String>> {
         let mut tx = self.pool.begin().await?;
         let incoming_models: Vec<String> = status
             .models
@@ -392,7 +528,26 @@ impl PostgresStore {
             .execute(&mut *tx)
             .await?;
         }
-        if incoming_models.is_empty() {
+        let mut removed = Vec::new();
+        if replace_all_sources {
+            removed = sqlx::query_scalar(
+                "DELETE FROM model_capabilities WHERE platform = $1 AND model <> ALL($2::text[]) RETURNING model",
+            )
+            .bind(platform.as_str())
+            .bind(&incoming_models)
+            .fetch_all(&mut *tx)
+            .await?;
+            if !removed.is_empty() {
+                sqlx::query(
+                    "DELETE FROM model_pricing WHERE platform = $1 AND source = $2 AND model = ANY($3::text[])",
+                )
+                .bind(platform.as_str())
+                .bind(MANUAL_PRICING_SOURCE)
+                .bind(&removed)
+                .execute(&mut *tx)
+                .await?;
+            }
+        } else if incoming_models.is_empty() {
             sqlx::query("DELETE FROM model_capabilities WHERE platform = $2 AND source <> $1")
                 .bind(MANUAL_SOURCE)
                 .bind(platform.as_str())
@@ -431,7 +586,7 @@ impl PostgresStore {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
-        Ok(())
+        Ok(removed)
     }
 
     pub async fn load_model_capabilities_status(
@@ -654,39 +809,6 @@ impl PostgresStore {
 
         tx.commit().await?;
         Ok(())
-    }
-
-    /// 启动对齐种子时使用：删掉被判定为过期的种子派生条目，再 upsert 全部条目。
-    pub async fn replace_seed_model_capabilities(
-        &self,
-        status: &ModelCapabilitiesStatus,
-        removed: &[String],
-    ) -> anyhow::Result<()> {
-        self.replace_seed_model_capabilities_for_platform(Platform::Claude, status, removed)
-            .await
-    }
-
-    pub async fn replace_seed_model_capabilities_for_platform(
-        &self,
-        platform: Platform,
-        status: &ModelCapabilitiesStatus,
-        removed: &[String],
-    ) -> anyhow::Result<()> {
-        if !removed.is_empty() {
-            sqlx::query(
-                "DELETE FROM model_capabilities WHERE source = $1 AND model = ANY($2::text[]) AND platform = $3",
-            )
-            .bind(
-                crate::platform::registry().iter().find(|adapter| adapter.platform() == platform)
-                    .map(|adapter| adapter.model_rules().seed_source()).unwrap_or("unavailable"),
-            )
-            .bind(removed)
-            .bind(platform.as_str())
-            .execute(&self.pool)
-            .await?;
-        }
-        self.save_model_capabilities_status_for_platform(platform, status)
-            .await
     }
 
     pub async fn delete_manual_model(&self, model: &str) -> anyhow::Result<bool> {

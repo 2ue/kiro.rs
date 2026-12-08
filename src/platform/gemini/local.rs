@@ -83,17 +83,6 @@ impl LocalEndpointRenderer for GeminiLocalEndpoints {
         models.into_values().collect()
     }
 
-    fn listed_model(
-        &self,
-        entries: &[ModelCapabilityItem],
-        requested: &str,
-    ) -> Option<CatalogModel> {
-        let id = normalize(requested);
-        self.listed_models(entries)
-            .into_iter()
-            .find(|model| model.id == id)
-    }
-
     fn models_list(&self, entries: Vec<CatalogModel>, _query: &ModelListQuery) -> Response {
         let models = entries
             .into_iter()

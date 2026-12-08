@@ -322,88 +322,26 @@ pub(super) async fn services(
         Err(err) => tracing::warn!("从PgSQL加载Gemini模型价格失败: {}", err),
     }
     let model_capabilities = Arc::new(crate::models::catalog::ModelCapabilitiesCatalog::new());
-    match postgres_store.load_model_capabilities_status().await {
-        Ok(Some(status)) => {
-            if status.should_refresh_from_seed() {
+    for platform in crate::platform::Platform::ALL {
+        match postgres_store
+            .load_or_init_model_catalog_for_platform(platform)
+            .await
+        {
+            Ok(status) => {
                 tracing::info!(
-                    source = %status.source,
+                    platform = platform.as_str(),
                     model_count = status.model_count,
-                    "PgSQL 模型能力目录为旧内置目录，使用Anthropic seed 刷新"
+                    admits_any_model = status.models.is_empty(),
+                    "已从 PgSQL 加载模型清单"
                 );
-                let status = crate::models::catalog::ModelCapabilitiesCatalog::seed_status();
-                model_capabilities.load_persisted_status(status.clone());
-                if let Err(err) = postgres_store.save_model_capabilities_status(&status).await {
-                    tracing::warn!(
-                        "刷新 上游 模型 seed 到 PgSQL 失败，继续使用内存 seed: {}",
-                        err
-                    );
-                }
-            } else {
-                let mut status = status;
-                let (added, removed) = status.merge_missing_seed_models();
-                if !added.is_empty() || !removed.is_empty() {
-                    tracing::info!(added = ?added, removed = ?removed, "按当前内置种子对齐模型目录");
-                    if let Err(err) = postgres_store
-                        .replace_seed_model_capabilities(&status, &removed)
-                        .await
-                    {
-                        tracing::warn!("把对齐后的目录写回 PgSQL 失败，仅内存生效: {}", err);
-                    }
-                }
-                model_capabilities.load_persisted_status(status);
-                tracing::info!("已从 PgSQL 加载模型能力目录");
+                model_capabilities.load_persisted_status_for_platform(platform, status);
             }
+            Err(err) => tracing::warn!(
+                platform = platform.as_str(),
+                "从 PgSQL 加载模型清单失败，本次运行使用内置模型表: {}",
+                err
+            ),
         }
-        Ok(None) => {
-            let status = crate::models::catalog::ModelCapabilitiesCatalog::seed_status();
-            model_capabilities.load_persisted_status(status.clone());
-            if let Err(err) = postgres_store.save_model_capabilities_status(&status).await {
-                tracing::warn!(
-                    "保存 上游 模型 seed 到 PgSQL 失败，继续使用内存 seed: {}",
-                    err
-                );
-            } else {
-                tracing::info!(
-                    source = %status.source,
-                    model_count = status.model_count,
-                    "已使用Anthropic 模型 seed 初始化 PgSQL"
-                );
-            }
-        }
-        Err(err) => tracing::warn!(
-            "从 PgSQL 加载模型能力状态失败，使用内置模型目录继续: {}",
-            err
-        ),
-    }
-    match postgres_store
-        .load_model_capabilities_status_for_platform(crate::platform::Platform::Gemini)
-        .await
-    {
-        Ok(Some(mut status)) => {
-            // 没有持久化行时直接用内存里的内置种子；一旦库里有了行（比如改过某个模型的 listed），
-            // 就要把种子里的其余模型补进去，否则重启后目录只剩库里那几行，升级带来的新内置模型也进不来。
-            let added = crate::models::catalog::ModelCapabilitiesCatalog::merge_missing_seed_models_for_platform(
-                crate::platform::Platform::Gemini,
-                &mut status,
-            );
-            if !added.is_empty() {
-                tracing::info!(added = ?added, "按当前内置种子补齐 Gemini 模型目录");
-                if let Err(err) = postgres_store
-                    .replace_seed_model_capabilities_for_platform(
-                        crate::platform::Platform::Gemini,
-                        &status,
-                        &[],
-                    )
-                    .await
-                {
-                    tracing::warn!("把补齐后的 Gemini 目录写回 PgSQL 失败，仅内存生效: {}", err);
-                }
-            }
-            model_capabilities
-                .load_persisted_status_for_platform(crate::platform::Platform::Gemini, status)
-        }
-        Ok(None) => {}
-        Err(err) => tracing::warn!("从PgSQL加载Gemini模型目录失败: {}", err),
     }
     ServicesStage {
         request_api_key_store,

@@ -9,16 +9,11 @@ use axum::{
 };
 
 use crate::common::contracts::ingress::IngressError;
-use crate::common::contracts::models::{
-    CatalogModel, ModelCapabilityItem, ModelListQuery, ModelResolutionSource,
-};
-use crate::config::{ModelMappingConfig, ModelResolutionMode};
+use crate::common::contracts::models::{CatalogModel, ModelCapabilityItem, ModelListQuery};
 use crate::platform::features::PlatformFuture;
 use crate::platform::local::{CountTokensContext, LocalEndpointRenderer, LocalRequest};
 
-use super::models::{
-    model_created_at, standard_listing_id, standardize_model_listing, strip_model_compat_suffixes,
-};
+use super::models::model_created_at;
 use super::types::{CountTokensRequest, CountTokensResponse, Model, ModelsQuery, ModelsResponse};
 
 pub(crate) fn protocol_model(model: CatalogModel) -> Model {
@@ -78,49 +73,13 @@ pub(crate) fn all_models(entries: &[ModelCapabilityItem]) -> Vec<Model> {
 }
 
 impl LocalEndpointRenderer for super::ClaudeAdapter {
+    /// 清单里开了“列出”的条目原样列出，不按名字形态过滤或合并。
     fn listed_models(&self, entries: &[ModelCapabilityItem]) -> Vec<CatalogModel> {
-        standardize_model_listing(
-            all_models(entries)
-                .into_iter()
-                .filter(|model| model.listed)
-                .collect(),
-        )
-        .into_iter()
-        .map(catalog_model)
-        .collect()
-    }
-
-    fn listed_model(
-        &self,
-        entries: &[ModelCapabilityItem],
-        requested_model: &str,
-    ) -> Option<CatalogModel> {
-        let models = self.listed_models(entries);
-        let requested =
-            crate::common::model_id::normalize_model_id(requested_model).unwrap_or_default();
-        let (base, _) = strip_model_compat_suffixes(&requested);
-        let direct = [requested.clone(), base.clone()];
-        if let Some(model) = direct
-            .iter()
-            .find_map(|id| models.iter().find(|model| &model.id == id))
-        {
-            return Some(model.clone());
-        }
-        let upstream_ids = entries
-            .iter()
-            .map(|item| item.model.clone())
-            .collect::<Vec<_>>();
-        let resolution = super::models::resolve_model_with_catalog_mapping_and_mode(
-            &base,
-            &upstream_ids,
-            ModelResolutionMode::Compatible,
-            &ModelMappingConfig::default(),
-        );
-        if resolution.source == ModelResolutionSource::Unsupported {
-            return None;
-        }
-        let listing_id = standard_listing_id(resolution.upstream_model.as_deref()?)?;
-        models.into_iter().find(|model| model.id == listing_id)
+        all_models(entries)
+            .into_iter()
+            .filter(|model| model.listed)
+            .map(catalog_model)
+            .collect()
     }
 
     fn models_list(&self, entries: Vec<CatalogModel>, query: &ModelListQuery) -> Response {

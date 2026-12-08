@@ -46,21 +46,11 @@ async fn models_filter_platform_listed_and_exact_id_then_render_all_without_pagi
             .collect::<Vec<_>>(),
         vec!["foo", "z"]
     );
-    assert!(
-        GEMINI_LOCAL_ENDPOINTS
-            .listed_model(&models, " models/FOO ")
-            .is_some()
-    );
-    assert!(
-        GEMINI_LOCAL_ENDPOINTS
-            .listed_model(&models, "foo-thinking")
-            .is_none()
-    );
-    assert!(
-        GEMINI_LOCAL_ENDPOINTS
-            .listed_model(&models, "bar")
-            .is_none()
-    );
+    // 单个模型在同一份列表里按精确名字查（网关的 models/{id} 就是这么查的）。
+    let has = |id: &str| listed.iter().any(|model| model.id == normalize(id));
+    assert!(has(" models/FOO "));
+    assert!(!has("foo-thinking"));
+    assert!(!has("bar"));
     let body = value(GEMINI_LOCAL_ENDPOINTS.models_list(
         listed,
         &ModelListQuery {

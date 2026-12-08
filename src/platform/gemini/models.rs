@@ -1,14 +1,10 @@
-use std::collections::HashSet;
-
 use serde::Deserialize;
 
-use crate::common::contracts::models::{ModelCapabilityItem, ModelResolution};
+use crate::common::contracts::models::ModelCapabilityItem;
 use crate::common::contracts::platform::Platform;
-use crate::config::{ModelMappingConfig, ModelResolutionMode};
 use crate::platform::{PlatformModelRules, pricing::PricingSource};
 
-/// 内置 Gemini 模型种子的来源标识。种子只提供目录/展示知识：经 `resolve` 的来源过滤后
-/// 永远不会成为调度解析目标（见 `models/catalog.rs` 的 `resolve_model_with_mapping_for_platform`）。
+/// 内置 Gemini 模型表条目的来源标识。
 pub(crate) const SEED_SOURCE: &str = "gemini-seed";
 
 /// 内置的 Gemini 文本模型目录，按官方模型文档与弃用页整理：只收当前在列、没有弃用也没有下线的
@@ -107,42 +103,6 @@ impl PlatformModelRules for GeminiModelRules {
     }
     fn seed_models(&self) -> Vec<ModelCapabilityItem> {
         seed_catalog()
-    }
-    fn resolve(
-        &self,
-        requested: &str,
-        available: &[String],
-        mode: ModelResolutionMode,
-        _mapping: &ModelMappingConfig,
-    ) -> ModelResolution {
-        let requested = normalize(requested);
-        if requested.is_empty() {
-            return ModelResolution::unsupported(requested);
-        }
-        let available: HashSet<_> = available.iter().map(|model| normalize(model)).collect();
-        if available.contains(&requested) {
-            ModelResolution::exact(requested)
-        } else if mode == ModelResolutionMode::ExactOnly {
-            ModelResolution::unsupported(requested)
-        } else {
-            ModelResolution::pass_through(requested)
-        }
-    }
-    fn support_variants(&self, model: &str) -> Vec<String> {
-        self.allowlist_variants(model)
-    }
-    fn allowlist_variants(&self, model: &str) -> Vec<String> {
-        self.normalize_routing_model_id(model).into_iter().collect()
-    }
-    fn support_list_variants(&self, model: &str) -> Vec<String> {
-        self.allowlist_variants(model)
-    }
-    fn normalize_routing_model_id(&self, model: &str) -> Option<String> {
-        let value = normalize(model);
-        (!value.is_empty()).then_some(value)
-    }
-    fn base_model(&self, model: &str) -> String {
-        normalize(model)
     }
     fn pricing_source(&self) -> &'static dyn PricingSource {
         &super::pricing_source::GEMINI_PRICING_SOURCE

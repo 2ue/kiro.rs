@@ -21,7 +21,6 @@ pub(crate) struct RequestRuntimeConfig {
     compiled_routes: Arc<CompiledRoutes>,
     shaping_routes: Vec<crate::shaping::policy::CompiledShapingPair>,
     pub(crate) compat_profile: CompatProfile,
-    pub(crate) model_resolution_mode: ModelResolutionMode,
     pub(crate) model_mapping: ModelMappingConfig,
     pub(crate) payload_guard_enabled: bool,
     pub(crate) payload_guard_mode: PayloadGuardMode,
@@ -96,7 +95,6 @@ impl RequestRuntimeConfig {
             compiled_routes,
             shaping_routes,
             compat_profile: config.compat_profile,
-            model_resolution_mode: config.model_resolution_mode,
             model_mapping: config.model_mapping.clone().normalized(),
             payload_guard_enabled: config
                 .route_features

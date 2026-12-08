@@ -201,16 +201,15 @@ fn value_model_limit(
     facts: &crate::common::contracts::facts::RequestFacts,
 ) -> Option<i32> {
     let model = facts.requested_model.as_deref()?;
-    let resolution = state.model_capabilities.resolve_model_with_mapping(
-        model,
-        runtime.model_resolution_mode,
-        &runtime.model_mapping,
-    );
-    resolution
+    let platform = state.adapter.platform();
+    let catalog = &state.model_capabilities;
+    // 命中全局映射时按映射目标查上限，查不到再按请求原名查；都是精确名字。
+    catalog
+        .resolve_model_for_platform(platform, model, &runtime.model_mapping)
         .upstream_model
         .as_deref()
-        .and_then(|model| state.model_capabilities.max_output_tokens_for(model))
-        .or_else(|| state.model_capabilities.max_output_tokens_for(model))
+        .and_then(|model| catalog.max_output_tokens_for_platform(platform, model))
+        .or_else(|| catalog.max_output_tokens_for_platform(platform, model))
 }
 
 impl EntryRequestError {
