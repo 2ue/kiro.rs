@@ -6,7 +6,6 @@ FieldGrid,
 LoadingState,
 ModalShell,
 PageContainer,
-PageHeader,
 SectionCard,
 Toolbar,
 ToolbarActions,
@@ -17,6 +16,11 @@ import {
 Badge,
 Button,
 Checkbox,
+DropdownMenu,
+DropdownMenuContent,
+DropdownMenuItem,
+DropdownMenuLabel,
+DropdownMenuTrigger,
 Input,
 Spinner,
 Switch,
@@ -43,17 +47,20 @@ import { formatDate, formatNumber } from '@/lib/format'
 import { extractErrorMessage } from '@/lib/utils'
 import type { ModelCapabilityItem,ModelCatalogCandidate,ModelCatalogDiscoverResponse,ModelPriceItem,ModelPricing,UpsertManualModelRequest } from '@/types/api'
 import {
+ChevronDown,
 CloudDownload,
 Pencil,
 Plus,
 RefreshCw,
 Trash2,
 } from 'lucide-react'
-import { useEffect,useMemo,useState } from 'react'
+import { useEffect,useMemo,useState,type ComponentProps,type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { useSearchParams } from 'react-router-dom'
 import type { Platform } from '@/types/routes'
 import { buildManualPayload, formFromModel, normalizeModelKey, type ManualModelForm } from './model-form'
+import { MODEL_PLATFORMS, capabilityStatusFor, modelTabCounts, modelTabFromParam, pricingStatusFor, tabModels, tabPlatforms, tabPrices, type ModelTab } from './model-tabs'
+import { PlatformBadge, PlatformMark } from '@/features/shared/platform-filter'
 
 // ─── 工具 ──────────────────────────────────────────────────────────────────────
 
@@ -78,6 +85,7 @@ function sourceLabel(source?: string): string {
     case 'manual': return '手动添加'
     case 'synced': return '同步加入'
     case 'anthropic-seed':
+    case 'gemini-seed':
     case 'built-in': return '内置'
     case 'litellm': return '价格源'
     case undefined: return '同步'
@@ -88,7 +96,7 @@ function sourceLabel(source?: string): string {
 function sourceTone(source?: string): 'neutral' | 'primary' | 'secondary' | 'success' | 'warning' | 'error' | 'info' {
   if (source === 'manual') return 'primary'
   if (source === 'synced') return 'info'
-  if (source === 'built-in' || source === 'anthropic-seed') return 'secondary'
+  if (source === 'built-in' || source === 'anthropic-seed' || source === 'gemini-seed') return 'secondary'
   if (source === 'litellm') return 'success'
   return 'neutral'
 }
@@ -138,47 +146,120 @@ function findPricing(index: Map<string, ModelPriceItem>, model: string, platform
   return undefined
 }
 
-// ─── SyncCapabilitiesDialog ──────────────────────────────────────────────────
-
 // ─── ModelsPage ───────────────────────────────────────────────────────────────
+
+const PLATFORM_NAME: Record<Platform, string> = { claude: 'Claude', gemini: 'Gemini' }
+const MODELS_ENDPOINT: Record<Platform, string> = { claude: '/v1/models', gemini: '/v1beta/models' }
 
 export function ModelsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
-  const platform: Platform = searchParams.get('platform') === 'gemini' ? 'gemini' : 'claude'
-  return <ModelsPlatformPage key={platform} platform={platform} onPlatformChange={(value) => {
+  const tab = modelTabFromParam(searchParams.get('platform'))
+  return <ModelsCatalogPage key={tab} tab={tab} onTabChange={(value) => {
     const next = new URLSearchParams(searchParams)
-    next.set('platform', value)
+    if (value === 'all') next.delete('platform')
+    else next.set('platform', value)
     setSearchParams(next, { replace: true })
   }} />
 }
 
-function ModelsPlatformPage({ platform, onPlatformChange }: { platform: Platform; onPlatformChange: (value: Platform) => void }) {
+/** 平台相关的操作按钮：页签是某个平台时直接执行；在“全部”页签里先选平台。 */
+function PlatformActionButton({
+  tab,
+  onRun,
+  children,
+  ...button
+}: {
+  tab: ModelTab
+  onRun: (platform: Platform) => void
+  children: ReactNode
+} & Pick<ComponentProps<typeof Button>, 'variant' | 'size' | 'disabled'>) {
+  if (tab !== 'all') return <Button {...button} onClick={() => onRun(tab)}>{children}</Button>
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button {...button}>{children}<ChevronDown className="opacity-60" /></Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuLabel>选择平台</DropdownMenuLabel>
+        {MODEL_PLATFORMS.map((platform) => (
+          <DropdownMenuItem key={platform} onSelect={() => onRun(platform)}>
+            <PlatformMark platform={platform} />
+            {PLATFORM_NAME[platform]}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+/** 目录状态的一行：可用性、数量；“全部”页签里每个平台一行，前面带平台标识，来源和同步时间跟在后面。 */
+function CatalogStatusLine({
+  platform,
+  showPlatform,
+  status,
+  summary,
+}: {
+  platform: Platform
+  showPlatform: boolean
+  status?: { available: boolean; source: string; lastSyncedAt?: string; lastError?: string }
+  summary: string
+}) {
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        {showPlatform && <PlatformBadge platform={platform} />}
+        <Badge tone={status?.available ? 'success' : 'error'}>{status?.available ? '可用' : '不可用'}</Badge>
+        <span className="text-sm text-muted-foreground">{summary}</span>
+        {showPlatform && (
+          <span className="text-xs text-muted-foreground/80">
+            来源: {sourceLabel(status?.source)} · 最后同步: {status?.lastSyncedAt ? formatDate(status.lastSyncedAt) : '—'}
+          </span>
+        )}
+      </div>
+      {status?.lastError && (
+        <div className="whitespace-pre-wrap break-words rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">{status.lastError}</div>
+      )}
+    </div>
+  )
+}
+
+function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (value: ModelTab) => void }) {
   const listedMutation = useSetModelListed()
-  const capabilities = useModelCapabilities(platform)
-  const pricing = useModelPricing(60000, platform)
-  const syncPrice = useSyncModelPricing(platform)
+  // 一次取全两个平台，页签只是换一个视图；页签上的数量也来自这里。
+  const capabilities = useModelCapabilities('all')
+  const pricing = useModelPricing(60000, 'all')
+  const syncClaudePrice = useSyncModelPricing('claude')
+  const syncGeminiPrice = useSyncModelPricing('gemini')
   const deleteModel = useDeleteManualModel()
   const discover = useDiscoverModelCatalog()
   const confirm = useConfirm()
 
   const [editTarget, setEditTarget] = useState<ModelCapabilityItem | null>(null)
-  const [addOpen, setAddOpen] = useState(false)
+  const [addPlatform, setAddPlatform] = useState<Platform | null>(null)
   const [discovered, setDiscovered] = useState<ModelCatalogDiscoverResponse | null>(null)
   const [search, setSearch] = useState('')
   const [onlyListed, setOnlyListed] = useState(false)
   const [priceSearch, setPriceSearch] = useState('')
 
-  const capStatus = capabilities.data?.byPlatform?.[platform] ?? capabilities.data
-  const priceStatus = pricing.data?.byPlatform?.[platform] ?? pricing.data
-  const models = (capStatus?.models ?? []).filter((item) => item.platform === platform)
-  const priceIndex = useMemo(() => pricingIndex((priceStatus?.models ?? []).filter((item) => item.platform === platform), platform), [priceStatus?.models, platform])
+  const platforms = tabPlatforms(tab)
+  const showPlatform = tab === 'all'
+  const counts = modelTabCounts(capabilities.data)
+  const models = tabModels(capabilities.data, tab)
+  const prices = tabPrices(pricing.data, tab)
+  const priceIndexes = useMemo<Record<Platform, Map<string, ModelPriceItem>>>(() => ({
+    claude: pricingIndex(tabPrices(pricing.data, 'claude'), 'claude'),
+    gemini: pricingIndex(tabPrices(pricing.data, 'gemini'), 'gemini'),
+  }), [pricing.data])
+  const priceOf = (item: ModelCapabilityItem) => findPricing(priceIndexes[item.platform], item.model, item.platform)?.pricing
   const keyword = search.trim().toLowerCase()
   const visible = models.filter((m) =>
     (!keyword || `${m.model} ${m.displayName}`.toLowerCase().includes(keyword)) && (!onlyListed || m.listed),
   )
-  const listedCount = models.filter((m) => m.listed).length
   const priceKeyword = priceSearch.trim().toLowerCase()
-  const visiblePrices = (priceStatus?.models ?? []).filter((item) => item.platform === platform && (!priceKeyword || item.model.toLowerCase().includes(priceKeyword)))
+  const visiblePrices = prices.filter((item) => !priceKeyword || item.model.toLowerCase().includes(priceKeyword))
+  // 缓存写入价只有 Claude 有；“全部”页签里保留这两列，Gemini 的行显示为空。
+  const showCacheWrite = platforms.includes('claude')
+  const syncingPrice = syncClaudePrice.isPending || syncGeminiPrice.isPending
 
   const handleDelete = async (item: ModelCapabilityItem) => {
     const ok = await confirm({
@@ -194,83 +275,101 @@ function ModelsPlatformPage({ platform, onPlatformChange }: { platform: Platform
     })
   }
 
-  const startDiscover = () =>
+  const startDiscover = (platform: Platform) =>
     discover.mutate(platform, {
       onSuccess: (data) => {
-        if (data.platform !== platform) return toast.error('来源返回的平台与当前平台不一致')
+        if (data.platform !== platform) return toast.error('来源返回的平台与所选平台不一致')
         setDiscovered(data)
       },
       onError: (e) => toast.error(`拉取模型来源失败: ${extractErrorMessage(e)}`),
     })
 
-  const capLastSync = capStatus?.lastSyncedAt ? formatDate(capStatus.lastSyncedAt) : '—'
-  const priceLastSync = priceStatus?.lastSyncedAt ? formatDate(priceStatus.lastSyncedAt) : '—'
+  const syncPrice = (platform: Platform) =>
+    (platform === 'gemini' ? syncGeminiPrice : syncClaudePrice).mutate(undefined, {
+      onSuccess: (status) => {
+        const current = status.byPlatform?.[platform] ?? status
+        if (current.lastError) toast.warning(`${PLATFORM_NAME[platform]} 价格同步失败，继续使用当前价格: ${current.lastError}`)
+        else toast.success(`${PLATFORM_NAME[platform]} 价格目录已同步`)
+      },
+      onError: (e) => toast.error(`同步失败: ${extractErrorMessage(e)}`),
+    })
+
+  const singleCapability = showPlatform ? undefined : capabilityStatusFor(capabilities.data, tab)
+  const singlePricing = showPlatform ? undefined : pricingStatusFor(pricing.data, tab)
+  const sourceLine = (status?: { source: string; lastSyncedAt?: string }) =>
+    `来源: ${sourceLabel(status?.source)} · 最后同步: ${status?.lastSyncedAt ? formatDate(status.lastSyncedAt) : '—'}`
 
   return (
     <PageContainer>
-      <PageHeader
-        actions={
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              disabled={syncPrice.isPending}
-              onClick={() =>
-                syncPrice.mutate(undefined, {
-                  onSuccess: (status) => {
-                    const current = status.byPlatform?.[platform] ?? status
-                    if (current.lastError) toast.warning(`价格同步失败，继续使用当前价格: ${current.lastError}`)
-                    else toast.success('价格目录已同步')
-                  },
-                  onError: (e) => toast.error(`同步失败: ${extractErrorMessage(e)}`),
-                })
-              }
-            >
-              {syncPrice.isPending ? <Spinner size="sm" /> : <RefreshCw />}
-              同步价格
-            </Button>
-            <Button variant="outline" disabled={discover.isPending} onClick={startDiscover}>
-              {discover.isPending ? <Spinner size="sm" /> : <CloudDownload />}
-              从来源同步模型
-            </Button>
-            <Button onClick={() => setAddOpen(true)}>
-              <Plus />
-              手动添加
-            </Button>
-          </div>
-        }
-      />
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <Tabs value={tab} onValueChange={(value) => onTabChange(value as ModelTab)}>
+          <TabsList className="h-10">
+            <TabsTrigger value="all" className="h-8 gap-1.5 px-3.5">
+              全部
+              <span className="text-xs tabular-nums text-muted-foreground">{formatNumber(counts.all)}</span>
+            </TabsTrigger>
+            {MODEL_PLATFORMS.map((platform) => (
+              <TabsTrigger key={platform} value={platform} className="h-8 gap-1.5 px-3.5">
+                <PlatformMark platform={platform} className="size-3" />
+                {PLATFORM_NAME[platform]}
+                <span className="text-xs tabular-nums text-muted-foreground">{formatNumber(counts[platform])}</span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </Tabs>
+        <div className="flex flex-wrap items-center gap-2">
+          <PlatformActionButton tab={tab} variant="outline" disabled={syncingPrice} onRun={syncPrice}>
+            {syncingPrice ? <Spinner size="sm" /> : <RefreshCw />}
+            同步价格
+          </PlatformActionButton>
+          <PlatformActionButton tab={tab} variant="outline" disabled={discover.isPending} onRun={startDiscover}>
+            {discover.isPending ? <Spinner size="sm" /> : <CloudDownload />}
+            从来源同步模型
+          </PlatformActionButton>
+          <PlatformActionButton tab={tab} onRun={setAddPlatform}>
+            <Plus />
+            手动添加
+          </PlatformActionButton>
+        </div>
+      </div>
 
-      <Tabs value={platform} onValueChange={(value) => onPlatformChange(value as Platform)}>
-        <TabsList><TabsTrigger value="claude">Claude</TabsTrigger><TabsTrigger value="gemini">Gemini</TabsTrigger></TabsList>
-      </Tabs>
       <div className="grid gap-3 sm:grid-cols-2">
-        <SectionCard title="模型目录" description={`来源: ${sourceLabel(capStatus?.source)} · 最后同步: ${capLastSync}`}>
-          <div className="space-y-2">
-            <div className="flex items-center gap-2">
-              <Badge tone={capStatus?.available ? 'success' : 'error'}>{capStatus?.available ? '可用' : '不可用'}</Badge>
-              <span className="text-sm text-muted-foreground">共 {formatNumber(models.length)} 个模型，对外列出 {formatNumber(listedCount)} 个</span>
-            </div>
-            {capStatus?.lastError && (
-              <div className="whitespace-pre-wrap break-words rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">{capStatus.lastError}</div>
-            )}
+        <SectionCard title="模型目录" description={showPlatform ? '每个平台各有一份目录，互不影响。' : sourceLine(singleCapability)}>
+          <div className="space-y-2.5">
+            {platforms.map((platform) => {
+              const items = tabModels(capabilities.data, platform)
+              return (
+                <CatalogStatusLine
+                  key={platform}
+                  platform={platform}
+                  showPlatform={showPlatform}
+                  status={capabilityStatusFor(capabilities.data, platform)}
+                  summary={`共 ${formatNumber(items.length)} 个模型，对外列出 ${formatNumber(items.filter((m) => m.listed).length)} 个`}
+                />
+              )
+            })}
           </div>
         </SectionCard>
-        <SectionCard title="价格目录" description={`来源: ${sourceLabel(priceStatus?.source)} · 最后同步: ${priceLastSync}`}>
-          <div className="space-y-2">
-            <div className="flex items-center gap-2">
-              <Badge tone={priceStatus?.available ? 'success' : 'error'}>{priceStatus?.available ? '可用' : '不可用'}</Badge>
-              <span className="text-sm text-muted-foreground">共 {formatNumber(priceStatus?.modelCount ?? 0)} 个模型有价格</span>
-            </div>
-            {priceStatus?.lastError && (
-              <div className="whitespace-pre-wrap break-words rounded-lg border border-destructive/30 bg-destructive/5 p-2 text-xs text-destructive">{priceStatus.lastError}</div>
-            )}
+        <SectionCard title="价格目录" description={showPlatform ? '价格只在各自平台内匹配。' : sourceLine(singlePricing)}>
+          <div className="space-y-2.5">
+            {platforms.map((platform) => (
+              <CatalogStatusLine
+                key={platform}
+                platform={platform}
+                showPlatform={showPlatform}
+                status={pricingStatusFor(pricing.data, platform)}
+                summary={`共 ${formatNumber(tabPrices(pricing.data, platform).length)} 个模型有价格`}
+              />
+            ))}
           </div>
         </SectionCard>
       </div>
 
       <SectionCard
         title="模型清单"
-        description={`对外 ${platform === 'gemini' ? '/v1beta/models' : '/v1/models'} 只返回“列出”打开的模型。手动模型可编辑或删除；价格只在当前平台内匹配。`}
+        description={showPlatform
+          ? '两个平台的模型合在一起看。对外的模型列表仍按路由所在的平台分别返回，只包含“列出”打开的模型；手动模型可编辑或删除。'
+          : `对外 ${MODELS_ENDPOINT[tab]} 只返回“列出”打开的模型。手动模型可编辑或删除；价格只在当前平台内匹配。`}
         noPadding
       >
         <div className="border-b px-4 py-3">
@@ -290,15 +389,20 @@ function ModelsPlatformPage({ platform, onPlatformChange }: { platform: Platform
         ) : capabilities.error ? (
           <ErrorState message={extractErrorMessage(capabilities.error)} />
         ) : models.length === 0 ? (
-          <EmptyState title="暂无模型" description="从来源同步，或手动添加" action={<Button size="sm" onClick={startDiscover}><CloudDownload />从来源同步模型</Button>} />
+          <EmptyState
+            title="暂无模型"
+            description="从来源同步，或手动添加"
+            action={<PlatformActionButton tab={tab} size="sm" onRun={startDiscover}><CloudDownload />从来源同步模型</PlatformActionButton>}
+          />
         ) : visible.length === 0 ? (
           <EmptyState title="没有匹配的模型" description="换个关键字或取消筛选。" />
         ) : (
           <div className="scrollbar-thin overflow-x-auto">
-            <Table className="min-w-[960px]">
+            <Table className={showPlatform ? 'min-w-[1060px]' : 'min-w-[960px]'}>
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-10 text-right">#</TableHead>
+                  {showPlatform && <TableHead>平台</TableHead>}
                   <TableHead>模型 ID</TableHead>
                   <TableHead>显示名称</TableHead>
                   <TableHead className="text-right">最大输入</TableHead>
@@ -314,11 +418,12 @@ function ModelsPlatformPage({ platform, onPlatformChange }: { platform: Platform
               </TableHeader>
               <TableBody>
                 {visible.map((item, index) => {
-                  const price = findPricing(priceIndex, item.model, platform)?.pricing
+                  const price = priceOf(item)
                   const manual = isManual(item)
                   return (
-                    <TableRow key={item.model} className={item.listed ? undefined : 'opacity-60'}>
+                    <TableRow key={`${item.platform}:${item.model}`} className={item.listed ? undefined : 'opacity-60'}>
                       <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">{index + 1}</TableCell>
+                      {showPlatform && <TableCell><PlatformBadge size="xs" platform={item.platform} /></TableCell>}
                       <TableCell className="font-mono text-xs max-w-[220px]"><div className="truncate" title={item.model}>{item.model}</div></TableCell>
                       <TableCell className="text-sm text-muted-foreground max-w-[160px]"><div className="truncate">{item.displayName || '—'}</div></TableCell>
                       <TableCell className="text-right font-mono text-xs tabular-nums">{formatTokens(item.maxInputTokens)}</TableCell>
@@ -360,14 +465,14 @@ function ModelsPlatformPage({ platform, onPlatformChange }: { platform: Platform
 
       <SectionCard
         title="价格目录"
-        description={priceStatus?.sourceUrl || '同步后展示用于计费和成本估算的模型价格'}
+        description={singlePricing?.sourceUrl || '同步后展示用于计费和成本估算的模型价格'}
         noPadding
       >
         {pricing.isLoading ? (
           <LoadingState text="加载价格目录..." className="py-8" />
         ) : pricing.error ? (
           <ErrorState message={extractErrorMessage(pricing.error)} />
-        ) : !priceStatus?.models.length ? (
+        ) : prices.length === 0 ? (
           <EmptyState title="暂无价格数据" description="点击「同步价格」获取模型价格目录" />
         ) : (
           <>
@@ -375,7 +480,7 @@ function ModelsPlatformPage({ platform, onPlatformChange }: { platform: Platform
             <Toolbar>
               <ToolbarSearch value={priceSearch} onChange={setPriceSearch} placeholder="搜索价格目录里的模型 ID" />
               <ToolbarActions>
-                <span className="text-xs text-muted-foreground">{visiblePrices.length} / {priceStatus?.models.length ?? 0}</span>
+                <span className="text-xs text-muted-foreground">{visiblePrices.length} / {prices.length}</span>
               </ToolbarActions>
             </Toolbar>
           </div>
@@ -383,30 +488,32 @@ function ModelsPlatformPage({ platform, onPlatformChange }: { platform: Platform
             <EmptyState title="没有匹配的模型" description="换个关键字。" />
           ) : (
           <div className="scrollbar-thin overflow-x-auto">
-            <Table className="min-w-[860px]">
+            <Table className={showPlatform ? 'min-w-[960px]' : 'min-w-[860px]'}>
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-10 text-right">#</TableHead>
+                  {showPlatform && <TableHead>平台</TableHead>}
                   <TableHead>模型 ID</TableHead>
                   <TableHead>来源</TableHead>
                   <TableHead className="text-right">输入 $/M</TableHead>
                   <TableHead className="text-right">输出 $/M</TableHead>
-                  {platform === 'claude' && <TableHead className="text-right">缓存写 5 分钟 $/M</TableHead>}
-                  {platform === 'claude' && <TableHead className="text-right">缓存写 1 小时 $/M</TableHead>}
+                  {showCacheWrite && <TableHead className="text-right">缓存写 5 分钟 $/M</TableHead>}
+                  {showCacheWrite && <TableHead className="text-right">缓存写 1 小时 $/M</TableHead>}
                   <TableHead className="text-right">缓存读 $/M</TableHead>
                   <TableHead className="text-right">分档阈值 / 高档输入·输出·读 $/M</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {visiblePrices.map((item, index) => (
-                  <TableRow key={item.model}>
+                  <TableRow key={`${item.platform}:${item.model}`}>
                     <TableCell className="text-right font-mono text-xs tabular-nums text-muted-foreground">{index + 1}</TableCell>
+                    {showPlatform && <TableCell><PlatformBadge size="xs" platform={item.platform} /></TableCell>}
                     <TableCell className="font-mono text-xs max-w-[260px]"><div className="truncate" title={item.model}>{item.model}</div></TableCell>
                     <TableCell><Badge size="xs" tone={sourceTone(item.source)}>{sourceLabel(item.source)}</Badge></TableCell>
                     <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.inputCostPerToken)}</TableCell>
                     <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.outputCostPerToken)}</TableCell>
-                    {platform === 'claude' && <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.cacheCreationInputTokenCost)}</TableCell>}
-                    {platform === 'claude' && <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.cacheCreation1hInputTokenCost)}</TableCell>}
+                    {showCacheWrite && <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.platform === 'claude' ? item.pricing.cacheCreationInputTokenCost : undefined)}</TableCell>}
+                    {showCacheWrite && <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.platform === 'claude' ? item.pricing.cacheCreation1hInputTokenCost : undefined)}</TableCell>}
                     <TableCell className="text-right font-mono text-xs tabular-nums">{formatUsdPerM(item.pricing.cacheReadInputTokenCost)}</TableCell>
                     <TableCell className="text-right font-mono text-xs tabular-nums">{item.pricing.tierThresholdTokens == null ? '—' : `${formatNumber(item.pricing.tierThresholdTokens)} / ${formatUsdPerM(item.pricing.inputCostPerTokenAboveThreshold ?? item.pricing.inputCostPerToken)} · ${formatUsdPerM(item.pricing.outputCostPerTokenAboveThreshold ?? item.pricing.outputCostPerToken)} · ${formatUsdPerM(item.pricing.cacheReadInputTokenCostAboveThreshold ?? item.pricing.cacheReadInputTokenCost)}`}</TableCell>
                   </TableRow>
@@ -419,11 +526,11 @@ function ModelsPlatformPage({ platform, onPlatformChange }: { platform: Platform
         )}
       </SectionCard>
 
-      <EditModelDialog platform={platform} open={addOpen} onClose={() => setAddOpen(false)} />
+      {addPlatform && <EditModelDialog platform={addPlatform} open onClose={() => setAddPlatform(null)} />}
       {editTarget && (
-        <EditModelDialog platform={platform} open initial={editTarget} initialPricing={findPricing(priceIndex, editTarget.model, platform)?.pricing} onClose={() => setEditTarget(null)} />
+        <EditModelDialog platform={editTarget.platform} open initial={editTarget} initialPricing={priceOf(editTarget)} onClose={() => setEditTarget(null)} />
       )}
-      {discovered && <DiscoverDialog platform={platform} data={discovered} onClose={() => setDiscovered(null)} />}
+      {discovered && <DiscoverDialog platform={discovered.platform} data={discovered} onClose={() => setDiscovered(null)} />}
     </PageContainer>
   )
 }
