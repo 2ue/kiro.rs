@@ -51,13 +51,15 @@ import { buildAccountTestModelOptions, defaultAccountTestModelForOptions, DEFAUL
 import { cn, extractErrorMessage } from "@/lib/utils";
 import type { Account, AccountStatus } from "@/types/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Download, Filter, HeartPulse, ListChecks, Plus, Power, RefreshCw, RotateCcw, Trash2, Upload, Users, X } from "lucide-react";
+import { CheckCircle2, Download, Filter, HeartPulse, ListChecks, Plus, Power, RefreshCw, RotateCcw, Sparkles, Trash2, Upload, Users, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { accountRiskLink } from "@/features/account-risk/risk-url-params";
 import { crossPlatformBatchError, buildBatchUpdate, type BatchEditDraft } from "./account-batch";
+import { AccountBatchDiscoverModal } from "./account-batch-discover-modal";
 import { AccountBatchEditModal } from "./account-batch-edit-modal";
+import { modelRefreshSkipReason } from "./account-model-refresh";
 import { BatchRunModal, useBatchRun, type BatchTask } from "./account-batch-run";
 import { AccountCard } from "./account-card";
 import { AccountExportModal } from "./account-export-dialog";
@@ -208,6 +210,8 @@ export function AccountsPage() {
   const [effectiveId, setEffectiveId] = useState<number | null>(null);
   const [quickEdit, setQuickEdit] = useState<{ account: Account; field: QuickEditField } | null>(null);
   const [batchEditOpen, setBatchEditOpen] = useState(false);
+  /** 批量“从上游刷新模型”正在处理的账号；点按钮时定下这份名单，弹窗开着的时候列表刷新也不变。 */
+  const [batchDiscover, setBatchDiscover] = useState<Account[] | null>(null);
   /** 批量修改点了“应用”后正在取最新账号列表：弹窗保持打开，按钮转圈。 */
   const [batchEditSubmitting, setBatchEditSubmitting] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -324,6 +328,7 @@ export function AccountsPage() {
   const selectedCooling = selectedAccounts.filter((a) => (statusMap.get(a.id)?.cooldownRemainingSecs ?? 0) > 0);
   const selectedAutoDisabled = selectedAccounts.filter((a) => a.autoDisabled);
   const selectedRecoverable = selectedAccounts.filter((a) => recoveryActions(a, statusMap.get(a.id)).length > 0);
+  const selectedRefreshable = selectedAccounts.filter((a) => modelRefreshSkipReason(a) === null);
   const allDisabled = accounts.filter((a) => !a.enabled);
   const batchBusy = Boolean(batch.state?.running);
 
@@ -848,6 +853,7 @@ export function AccountsPage() {
             <Button variant="outline" size="xs" disabled={batchBusy || selectedAutoDisabled.length === 0} onClick={batchClearAutoDisabled}><RotateCcw />清除自动禁用 ({selectedAutoDisabled.length})</Button>
             <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
             <Button variant="outline" size="xs" disabled={batchBusy} onClick={() => setBatchEditOpen(true)}><Filter />批量修改</Button>
+            <Button variant="outline" size="xs" disabled={batchBusy || selectedRefreshable.length === 0} title="探测上游的模型列表，列出每个账号的“支持模型”会新增和移除什么，确认后才写入；只处理设了白名单的账号" onClick={() => setBatchDiscover(selectedAccounts)}><Sparkles />从上游刷新模型 ({selectedRefreshable.length})</Button>
             <Button variant="outline" size="xs" disabled={batchBusy || selectedDisabled.length === 0} onClick={() => void batchSetEnabled(true)}><Power />启用 ({selectedDisabled.length})</Button>
             <Button variant="outline" size="xs" disabled={batchBusy || selectedEnabled.length === 0} onClick={() => void batchSetEnabled(false)}><Power />停用 ({selectedEnabled.length})</Button>
             <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
@@ -1025,6 +1031,7 @@ export function AccountsPage() {
         onClose={() => setBatchEditOpen(false)}
         onSubmit={(draft) => void submitBatchEdit(draft)}
       />
+      <AccountBatchDiscoverModal accounts={batchDiscover} onClose={() => setBatchDiscover(null)} onApplied={invalidate} />
       <AccountImportModal open={importOpen} onClose={() => setImportOpen(false)} existingAccounts={allAccounts.data?.accounts ?? accounts} tagOptions={tags} onDone={invalidate} />
       <AccountExportModal
         open={exportOpen}
