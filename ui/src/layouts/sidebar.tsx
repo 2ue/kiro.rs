@@ -87,6 +87,11 @@ function SidebarFrame({
   )
 }
 
+/** 版本徽标：版本字符串原样完整展示，不截断、不改写。 */
+function versionLabel(data?: { version: string }) {
+  return data?.version ? `v${data.version}` : '—'
+}
+
 /**
  * 单层分组侧边栏:域作为分组标题,页面作为导航项直接平铺。
  * 干净、一目了然,无双层图标条。桌面常驻,移动端在抽屉中复用。
@@ -107,12 +112,12 @@ export function Sidebar({ onNavigate }: SidebarProps) {
         </NavLink>
       )}
       footer={
-        /* 版本 */
+        /* 版本：完整展示版本号与构建提交号，不截断 */
         <div className="shrink-0 px-4 py-3">
-          <div className="flex items-center justify-between pt-3">
-            <span className="text-[0.68rem] font-medium text-sidebar-muted">版本</span>
-            <span className="font-mono text-[0.68rem] font-semibold text-sidebar-foreground/70">
-              {version.data?.version ? `v${version.data.version}` : '—'}
+          <div className="flex items-start justify-between gap-2 pt-3">
+            <span className="shrink-0 text-[0.68rem] font-medium text-sidebar-muted">版本</span>
+            <span className="min-w-0 break-all text-right font-mono text-[0.68rem] font-semibold leading-tight text-sidebar-foreground/70">
+              {versionLabel(version.data)}
             </span>
           </div>
         </div>

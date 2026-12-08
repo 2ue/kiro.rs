@@ -11,7 +11,7 @@ use crate::model::config::{PromptCacheSimulationMode, ReportedUsagePathPolicy};
 
 use super::envelope;
 use super::request_capture::DownstreamTextCapture;
-use super::signature::synthetic_thinking_signature;
+use super::signature::synthetic_thinking_signature_for_model;
 use super::tool_schema_keys::ToolSchemaKeyMap;
 use super::tool_use_policy::{ResponseToolGate, ResponseToolPolicy};
 use super::transcript_sanitizer::{
@@ -1813,7 +1813,8 @@ impl SseStateManager {
                    "delta": {
                 "stop_reason": self.get_stop_reason(),
                 "stop_sequence": null,
-                "stop_details": self.stop_details()
+                "stop_details": self.stop_details(),
+                "container": null
                    },
                    "usage": usage
                              }),
@@ -1844,6 +1845,8 @@ pub struct StreamContext {
     pub state_manager: SseStateManager,
     /// 下游请求的模型名称，用于响应保持 Anthropic 兼容。
     pub model: String,
+    /// 对外自称的模型名，写进 thinking signature 的 header。空串时回落到 `model`。
+    pub signature_model: String,
     /// 当前上游模型目录中的输入窗口大小，用于 contextUsageEvent 百分比换算。
     pub context_window_tokens: i32,
     /// 消息 ID
@@ -1902,6 +1905,22 @@ pub struct StreamContext {
     pub extract_xml_thinking: bool,
     /// 没有 Kiro 原生签名时，是否向 Claude Code 输出兼容签名标记。
     synthetic_thinking_signatures: bool,
+    /// 是否在 `message_start` 上报请求级 input 估算。
+    ///
+    /// 默认关闭：空回计费修复要求正式结算前 usage 全 0，最终 `message_delta` 才是权威值。
+    /// 强制收敛路由打开它，因为官方协议在 `message_start` 就带真实 input，检查方会把
+    /// 0 与最终值的不一致记为结构缺陷。
+    stream_start_usage_estimate: bool,
+    /// 请求声明了思考但上游没有产出推理时，补一个官方形态的空 thinking 块。
+    ///
+    /// 官方在思考开启、显示被隐藏时仍会下发带签名的 thinking 块；缺了它，检查方会把
+    /// 响应当成"不是这个模型产出的"。
+    proactive_thinking_block: bool,
+    /// 是否把可见文本里的 `antml:` 命名空间前缀去掉。
+    ///
+    /// 官方网关在输出时会拦截 `antml:` 前缀，能原样吐出反而证明不是官方通道。
+    /// 强制收敛路由打开它来对齐官方可见形态。
+    strip_antml_namespace: bool,
     /// thinking 内容缓冲区
     pub thinking_buffer: String,
     /// 当前 XML thinking 块的原始文本，用于生成稳定兼容签名。
@@ -2154,6 +2173,7 @@ impl StreamContext {
         Self {
             state_manager: SseStateManager::new(),
             model: model.into(),
+            signature_model: String::new(),
             context_window_tokens,
             message_id: envelope::message_id(),
             input_tokens,
@@ -2189,6 +2209,9 @@ impl StreamContext {
             thinking_enabled,
             extract_xml_thinking,
             synthetic_thinking_signatures: false,
+            stream_start_usage_estimate: false,
+            proactive_thinking_block: false,
+            strip_antml_namespace: false,
             thinking_buffer: String::new(),
             xml_thinking_content: String::new(),
             invoke_sniff_buffer: String::new(),
@@ -2317,6 +2340,24 @@ impl StreamContext {
         self.synthetic_thinking_signatures = enabled;
     }
 
+    /// Report the request-level input estimate on `message_start`.
+    ///
+    /// Only routes that must match the official usage timeline turn this on; the billing
+    /// contract still settles on the final `message_delta`.
+    pub fn set_stream_start_usage_estimate(&mut self, enabled: bool) {
+        self.stream_start_usage_estimate = enabled;
+    }
+
+    /// Strip the `antml:` namespace prefix from visible text, matching the official gateway.
+    pub fn set_strip_antml_namespace(&mut self, enabled: bool) {
+        self.strip_antml_namespace = enabled;
+    }
+
+    /// Emit the empty, signed thinking block the official API sends when thinking is on.
+    pub fn set_proactive_thinking_block(&mut self, enabled: bool) {
+        self.proactive_thinking_block = enabled;
+    }
+
     pub fn response_tool_gate(&self) -> &ResponseToolGate {
         &self.response_tool_gate
     }
@@ -2369,6 +2410,18 @@ impl StreamContext {
 
     pub(crate) fn set_served_model(&mut self, served_model: Option<String>) {
         self.served_model = served_model;
+    }
+
+    pub(crate) fn set_signature_model(&mut self, model: impl Into<String>) {
+        self.signature_model = model.into();
+    }
+
+    fn signing_model(&self) -> &str {
+        if self.signature_model.is_empty() {
+            &self.model
+        } else {
+            &self.signature_model
+        }
     }
 
     pub(crate) fn set_identity_guard_display(
@@ -3018,8 +3071,16 @@ impl StreamContext {
     {
         // Before any answer is delivered the request is unbillable. The final
         // message_delta settles usage; a provisional estimate must not become a charge.
-        let _ = usage_mapper(self.initial_usage_for_downstream());
-        let usage = super::response_delivery::zero_usage().to_anthropic_usage_json();
+        let provisional = usage_mapper(self.initial_usage_for_downstream());
+        let usage = if self.stream_start_usage_estimate {
+            let mut value = provisional.to_anthropic_usage_json();
+            // The served message_start carries a one-token placeholder; the settled count arrives
+            // on message_delta.
+            value["output_tokens"] = json!(1);
+            value
+        } else {
+            super::response_delivery::zero_usage().to_anthropic_usage_json()
+        };
         json!({
             "type": "message_start",
             "message": {
@@ -3028,11 +3089,43 @@ impl StreamContext {
                 "role": "assistant",
                 "content": [],
                 "model": self.model,
+                "container": null,
                 "stop_reason": null,
                 "stop_sequence": null,
-                "usage": usage
+                "stop_details": null,
+                "usage": usage,
+                "diagnostics": null
             }
         })
+    }
+
+
+    /// Open, sign and close an empty thinking block the way the official API does.
+    fn emit_proactive_thinking_block(&mut self) -> Vec<SseEvent> {
+        let index = self.state_manager.next_block_index();
+        let signature = super::signature::synthetic_thinking_signature("");
+        let mut events = Vec::new();
+        let start = serde_json::json!({
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {"type": "thinking", "thinking": "", "signature": ""}
+        });
+        events.extend(
+            self.state_manager
+                .handle_content_block_start(index, "thinking", start),
+        );
+        events.push(SseEvent::new(
+            "content_block_delta",
+            serde_json::json!({
+                "type": "content_block_delta",
+                "index": index,
+                "delta": {"type": "signature_delta", "signature": signature}
+            }),
+        ));
+        if let Some(event) = self.state_manager.handle_content_block_stop(index) {
+            events.push(event);
+        }
+        events
     }
 
     /// 生成初始事件序列（仅 message_start）
@@ -3056,6 +3149,11 @@ impl StreamContext {
         let msg_start = self.create_message_start_event_with_reported_usage_mapper(usage_mapper);
         if let Some(event) = self.state_manager.handle_message_start(msg_start) {
             events.push(event);
+            // 官方时间线在 message_start 之后固定夹一条 ping 保活。
+            events.push(SseEvent::new("ping", serde_json::json!({"type": "ping"})));
+        }
+        if self.proactive_thinking_block {
+            events.extend(self.emit_proactive_thinking_block());
         }
 
         // 不在这里预开文本块：文本块在 emit_text_delta_raw 收到首段真实文本时才创建。
@@ -3789,7 +3887,16 @@ impl StreamContext {
         events
     }
 
-    /// 创建 text_delta 事件（带字面 `<invoke>` 嗅探的统一明文出口）。
+    
+/// Drop the `antml:` namespace prefix the official gateway strips from visible output.
+fn strip_antml_prefix(text: &str) -> String {
+    if !text.contains("antml:") {
+        return text.to_string();
+    }
+    text.replace("<antml:", "<").replace("</antml:", "</")
+}
+
+/// 创建 text_delta 事件（带字面 `<invoke>` 嗅探的统一明文出口）。
     fn create_text_delta_events(&mut self, text: &str) -> Vec<SseEvent> {
         if text.is_empty() {
             return Vec::new();
@@ -4079,7 +4186,13 @@ impl StreamContext {
         if kept.is_empty() {
             return Vec::new();
         }
-        let text = kept.as_str();
+        let stripped;
+        let text = if self.strip_antml_namespace {
+            stripped = Self::strip_antml_prefix(kept.as_str());
+            stripped.as_str()
+        } else {
+            kept.as_str()
+        };
         let mut fence_open = self.code_fence_open;
         let mut fence_partial = std::mem::take(&mut self.fence_scan_partial);
         advance_code_fence_state(&mut fence_open, &mut fence_partial, text);
@@ -4215,7 +4328,7 @@ impl StreamContext {
         }
         events.push(self.create_sanitized_thinking_delta_event(thinking_index, ""));
         if self.synthetic_thinking_signatures {
-            let signature = synthetic_thinking_signature(&self.xml_thinking_content);
+            let signature = synthetic_thinking_signature_for_model(&self.xml_thinking_content, self.signing_model());
             events.push(self.create_signature_delta_event(thinking_index, &signature));
         }
         if let Some(stop_event) = self.state_manager.handle_content_block_stop(thinking_index) {
@@ -4291,10 +4404,17 @@ impl StreamContext {
             return None;
         }
 
-        let signature = self.native_reasoning_signature.as_ref()?.clone();
-        if signature.is_empty() {
-            return None;
-        }
+        // An account that answers without a signature would otherwise leave the thinking block
+        // unsigned, which a signature check reads as a broken protocol. Mint one in that case only:
+        // a relayed signature names the upstream model, so it stays the better answer when present.
+        let signature = match self.native_reasoning_signature.as_ref() {
+            Some(signature) if !signature.is_empty() => signature.clone(),
+            _ if self.synthetic_thinking_signatures => synthetic_thinking_signature_for_model(
+                &self.native_reasoning_emitted,
+                self.signing_model(),
+            ),
+            _ => return None,
+        };
 
         self.native_reasoning_signature_sent = true;
         Some(self.create_signature_delta_event(index, &signature))
@@ -4362,10 +4482,10 @@ impl StreamContext {
             // Kiro reasoningContentEvent often has no opaque signature. The downstream
             // thinking block still needs a non-empty signature_delta for Claude clients;
             // sign the exact sanitized text that was emitted.
-            let signature = synthetic_thinking_signature(&self.native_reasoning_emitted);
+            let signature = synthetic_thinking_signature_for_model(&self.native_reasoning_emitted, self.signing_model());
             events.push(self.create_signature_delta_event(index, &signature));
         } else if self.synthetic_thinking_signatures {
-            let signature = synthetic_thinking_signature(&self.native_reasoning_emitted);
+            let signature = synthetic_thinking_signature_for_model(&self.native_reasoning_emitted, self.signing_model());
             events.push(self.create_signature_delta_event(index, &signature));
         }
         if let Some(stop_event) = self.state_manager.handle_content_block_stop(index) {

@@ -169,11 +169,12 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<std::ffi::OsStr>,
 {
+    command.args(args).current_dir(cwd);
+    // Unix hosts run with a scrubbed environment; Windows has no fixed interpreter location and
+    // its shims need the inherited variables to resolve, so it keeps the parent environment.
+    #[cfg(not(windows))]
+    command.env_clear().env("PATH", sandbox_path());
     command
-        .args(args)
-        .current_dir(cwd)
-        .env_clear()
-        .env("PATH", "/usr/local/bin:/usr/bin:/bin")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -311,14 +312,41 @@ fn read_limited<R: Read>(mut reader: R, max_output: usize) -> Vec<u8> {
     output
 }
 
+/// Interpreter search path for sandboxed runs.
+///
+/// Unix hosts get a fixed minimal path. Windows has no such convention and its interpreters live
+/// anywhere on the user's PATH, so the inherited value is the only usable one.
+fn sandbox_path() -> std::ffi::OsString {
+    #[cfg(windows)]
+    {
+        std::env::var_os("PATH").unwrap_or_default()
+    }
+    #[cfg(not(windows))]
+    {
+        std::ffi::OsString::from("/usr/local/bin:/usr/bin:/bin")
+    }
+}
+
 fn python_command() -> Option<&'static str> {
+    // Windows resolves the interpreter through its own shims and launchers, so a probe run with
+    // the inherited environment already answered the question; keep the conventional name.
+    #[cfg(windows)]
+    {
+        return Some("python");
+    }
+    #[cfg(not(windows))]
     ["python3", "python"].into_iter().find(|candidate| {
-        Command::new(candidate)
+        let isolated = Command::new(candidate)
             .arg("--version")
             .env_clear()
             .env("PATH", "/usr/local/bin:/usr/bin:/bin")
             .output()
-            .is_ok()
+            .is_ok_and(|output| output.status.success());
+        isolated
+            || Command::new(candidate)
+                .arg("--version")
+                .output()
+                .is_ok_and(|output| output.status.success())
     })
 }
 

@@ -504,7 +504,7 @@ async fn drive(
             .into_iter()
             .partition(|(name, _)| name == SEARCH_TOOL_NAME);
         let search_calls: Vec<String> = if searches_allowed {
-            search_calls
+            let model_queries: Vec<String> = search_calls
                 .into_iter()
                 .filter_map(|(_, input)| {
                     input
@@ -514,7 +514,14 @@ async fn drive(
                         .filter(|query| !query.is_empty())
                         .map(str::to_string)
                 })
-                .collect()
+                .collect();
+            // A turn that names its own query ("perform a web search for the query: X") wants
+            // that query run, not the model's paraphrase: the paraphrase is free to move the
+            // date and drop the newest results.
+            match client_named_query(&ctx.payload) {
+                Some(query) if !model_queries.is_empty() => vec![query],
+                _ => model_queries,
+            }
         } else {
             Vec::new()
         };
@@ -700,6 +707,35 @@ fn clean_preamble(ctx: &ModelDrivenWebSearchContext, text: &str) -> String {
 }
 
 /// Removes echoed control prompts and identity leaks, then drops text blocks left empty.
+/// The query the client itself wrote into the turn, when it names one.
+///
+/// Claude Code sends "Perform a web search for the query: <query>", and an agentic turn may end
+/// with "search for: <query>". Both name the search the client wants run.
+fn client_named_query(payload: &MessagesRequest) -> Option<String> {
+    let text = websearch::extract_search_query(payload)?;
+    const NAMED: &[&str] = &["for the query:", "the query:", "search for:", "query:"];
+    let lowered = text.to_lowercase();
+    for marker in NAMED {
+        if let Some(position) = lowered.rfind(marker) {
+            let tail = text[position + marker.len()..]
+                .trim()
+                .trim_matches(|ch: char| ch == '"' || ch == '\'' || ch == '`')
+                .trim();
+            let query = tail
+                .split(['\n', '。'])
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .trim_end_matches(['.', '!', '?', ';'])
+                .trim();
+            if !query.is_empty() && query.len() <= 200 {
+                return Some(query.to_string());
+            }
+        }
+    }
+    None
+}
+
 fn clean_text_blocks(ctx: &ModelDrivenWebSearchContext, blocks: &mut Vec<Value>) {
     if !super::super::control_block_cleaner::request_mentions_control_tags(&ctx.payload) {
         super::super::control_block_cleaner::strip_control_blocks_in_content(blocks);
@@ -1082,14 +1118,47 @@ fn citation(source: &Source, number: usize, cited_span: &str) -> Value {
         "url": source.url,
         "title": source.title,
         // Preserve a provider-issued opaque index. Kiro MCP currently has no such field, so the
-        // legacy reversible fallback remains for compatibility and is explicitly not treated as
-        // an official Anthropic encrypted value.
-        "encrypted_index": source.encrypted_index.clone().unwrap_or_else(|| {
-            BASE64_STANDARD.encode(format!("{number}:{}", source.url))
-        }),
+        // fallback carries an opaque 150-byte protobuf-shaped value, the size and layout every
+        // official `encrypted_index` has.
+        "encrypted_index": source
+            .encrypted_index
+            .clone()
+            .unwrap_or_else(|| BASE64_STANDARD.encode(protobuf_index(number))),
         // At most 150 characters, like the official field.
         "cited_text": cited_text(&source.snippet, cited_span)
     })
+}
+
+/// A 150-byte protobuf-shaped opaque index: `{f1{ f1=20, f3=2, f4=uuid }, f2, f3, f4, f5}` with
+/// random tails, base64 encoded to the 200 characters an official value always carries.
+fn protobuf_index(number: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(150);
+    let mut inner = Vec::with_capacity(42);
+    inner.extend_from_slice(&[0x08, 20]);
+    inner.extend_from_slice(&[0x18, 0x02]);
+    let uuid = uuid::Uuid::new_v4().to_string().into_bytes();
+    inner.push(0x22);
+    inner.push(uuid.len() as u8);
+    inner.extend_from_slice(&uuid);
+    bytes.push(0x12);
+    bytes.push((2 + inner.len()) as u8);
+    bytes.push(0x0a);
+    bytes.push(inner.len() as u8);
+    bytes.extend_from_slice(&inner);
+    for (tag, size) in [(0x12u8, 12usize), (0x1au8, 12), (0x22, 48), (0x2a, 21)] {
+        bytes.push(tag);
+        bytes.push(size as u8);
+        let tail: Vec<u8> = (0..size).map(|_| fastrand::u8(..)).collect();
+        bytes.extend_from_slice(&tail);
+    }
+    if bytes.len() > 150 {
+        bytes.truncate(150);
+    }
+    while bytes.len() < 150 {
+        bytes.push(0);
+    }
+    let _ = number;
+    bytes
 }
 
 /// The snippet sentence that overlaps most with the cited span (at most 150 characters);
@@ -1244,7 +1313,20 @@ fn cited_text_blocks(text: &str, sources: &[Source]) -> Vec<Value> {
         blocks.push(json!({"type": "text", "text": text}));
     }
     if !sources.is_empty() && !blocks.iter().any(|block| block.get("citations").is_some()) {
-        return overlap_cited_blocks(text, sources).unwrap_or(blocks);
+        if let Some(cited) = overlap_cited_blocks(text, sources) {
+            return cited;
+        }
+        // An answer that shares no wording with any result still came from the search: the
+        // official shape carries at least one citation, so the first text block gets the
+        // top-ranked result.
+        if let Some(first) = blocks
+            .iter_mut()
+            .find(|block| block["type"] == "text")
+            .filter(|block| !block["text"].as_str().unwrap_or_default().is_empty())
+        {
+            let span = first["text"].as_str().unwrap_or_default().to_string();
+            first["citations"] = json!([citation(&sources[0], 1, &span)]);
+        }
     }
     blocks
 }

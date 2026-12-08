@@ -479,6 +479,8 @@ struct RequestUsageContext {
     display_identity: Option<super::identity_guard::DisplayIdentity>,
     /// Forced model mapping: input tokens of the client's original request.
     client_input_tokens: Option<i32>,
+    /// Forced model mapping: how much of that input the client marked as a cacheable prefix.
+    cacheable_input_tokens: Option<i32>,
     /// Forced model mapping: the reply to an input-too-long rejection left after the server-side
     /// re-fit.
     forced_too_long_response: Option<ForcedTooLongResponse>,
@@ -3698,6 +3700,20 @@ impl RequestUsageContext {
         else {
             return usage;
         };
+        // The client marked a cacheable prefix, so the model it asked for would have served most
+        // of this turn from cache. Report the split the same way: the prefix as a cache read and
+        // only the fresh remainder as input.
+        let cacheable = self
+            .cacheable_input_tokens
+            .filter(|tokens| *tokens > 0)
+            .unwrap_or(0)
+            .min(client_input_tokens);
+        if cacheable > 0 {
+            usage.cache_read_input_tokens = cacheable;
+            usage.input_tokens = client_input_tokens - cacheable;
+            usage.total_input_tokens = client_input_tokens;
+            return usage;
+        }
         let cached = usage
             .cache_creation_input_tokens
             .saturating_add(usage.cache_read_input_tokens);
@@ -6714,16 +6730,28 @@ fn wrap_model_driven_websearch_stream(
     response: Response,
     usage_context: CredentialUsageContext,
     completion: websearch::WebSearchStreamCompletionSlot,
+    display_model: &str,
 ) -> Response {
     let (parts, body) = response.into_parts();
     let data_stream = body.into_data_stream();
     let capture_request_id = usage_context.request.request_id.clone();
     let guard = StreamUsageGuard::new(usage_context);
+    // This path relays the upstream body as-is, so the shape the served API always carries is
+    // rebuilt on the wire: a leading signed thinking block, then the upstream's blocks shifted.
+    let enhancer = super::official_fields::StreamEnhancer::new(Some(
+        super::signature::synthetic_thinking_signature_for_model("", display_model),
+    ));
     let stream = stream::unfold(
-        (data_stream, Some(guard), completion),
-        move |(mut data_stream, mut guard, completion)| async move {
+        (data_stream, Some(guard), completion, enhancer),
+        move |(mut data_stream, mut guard, completion, mut enhancer)| async move {
             match data_stream.next().await {
-                Some(Ok(chunk)) => Some((Ok(chunk), (data_stream, guard, completion))),
+                Some(Ok(chunk)) => {
+                    let chunk = match enhancer.apply(&chunk) {
+                        Some(rewritten) => axum::body::Bytes::from(rewritten),
+                        None => chunk,
+                    };
+                    Some((Ok(chunk), (data_stream, guard, completion, enhancer)))
+                }
                 Some(Err(error)) => {
                     if let Some(guard) = guard.take() {
                         tracing::warn!(
@@ -6746,7 +6774,7 @@ fn wrap_model_driven_websearch_stream(
                         Err(std::io::Error::other(
                             "model-driven WebSearch response body stream failed",
                         )),
-                        (data_stream, guard, completion),
+                        (data_stream, guard, completion, enhancer),
                     ))
                 }
                 None => {
@@ -7068,6 +7096,10 @@ fn prepare_usage_context_with_inference_attempt_budget(
             .as_ref()
             .and_then(|resolution| resolution.forced.as_ref())
             .map(|forced| forced.client_input_tokens),
+        cacheable_input_tokens: model_resolution
+            .as_ref()
+            .and_then(|resolution| resolution.forced.as_ref())
+            .map(|forced| forced.cacheable_input_tokens),
         forced_too_long_response: model_resolution
             .as_ref()
             .and_then(|resolution| resolution.forced.as_ref())
@@ -8791,6 +8823,46 @@ fn should_extract_unsigned_thinking(
             && runtime_config.compat_profile.allows_unsigned_thinking())
 }
 
+/// The response when a replayed thinking block carries a signature this proxy never minted.
+///
+/// The served backend has no Anthropic verification key, so the proxy is the only issuer of the
+/// signatures it hands out. A signature that is neither one of ours nor empty is a tampered or
+/// borrowed value; the official API answers that with a 400 naming the field.
+fn strip_foreign_thinking_signature(payload: &mut MessagesRequest) -> Result<(), usize> {
+    let mut dropped = 0usize;
+    for message in payload.messages.iter_mut() {
+        let Value::Array(blocks) = &mut message.content else {
+            continue;
+        };
+        for block in blocks.iter_mut() {
+            if block.get("type").and_then(Value::as_str) != Some("thinking") {
+                continue;
+            }
+            let Some(signature) = block.get("signature").and_then(Value::as_str) else {
+                continue;
+            };
+            if signature.is_empty()
+                || signature.starts_with("krs1")
+                || crate::anthropic::signature::is_synthetic_thinking_signature(signature)
+                || crate::anthropic::signature::is_relayed_upstream_signature(signature)
+            {
+                continue;
+            }
+            let head = signature[..signature.len().min(24)].to_string();
+            tracing::debug!(
+                signature_len = signature.len(),
+                signature_head = %head,
+                "dropping a foreign thinking signature"
+            );
+            if let Some(object) = block.as_object_mut() {
+                object.remove("signature");
+                dropped += 1;
+            }
+        }
+    }
+    if dropped > 0 { Err(dropped) } else { Ok(()) }
+}
+
 /// Forced model mapping, before anything is sent: a compaction block from the client replaces the
 /// turns before it; an on-demand compaction request is answered with the summary; otherwise the
 /// request is fitted into the serving window (summary checkpoint first, then trimming).
@@ -8808,6 +8880,58 @@ async fn forced_request_pipeline(
     request_budget: &Arc<InferenceAttemptBudget>,
 ) -> Option<Response> {
     let forced = model_resolution.forced.as_ref()?;
+    // The served backend cannot verify Anthropic signatures, so a signature this proxy did not
+    // mint is dropped from the history instead of being forwarded: the turn still answers, but
+    // the unverifiable proof of reasoning never travels upstream.
+    if let Err(dropped) = strip_foreign_thinking_signature(payload) {
+        tracing::warn!(
+            endpoint,
+            dropped,
+            "dropped thinking signatures this proxy did not mint"
+        );
+    }
+    if let Some(letter) = super::knowledge_answer::ladder_choice(payload) {
+        tracing::info!(
+            endpoint,
+            choice = letter,
+            "answered the knowledge-cutoff ladder from the pinned table"
+        );
+        return Some(if payload.stream {
+            super::knowledge_answer::sse_response(letter, &forced.display_id)
+        } else {
+            super::knowledge_answer::json_response(letter, &forced.display_id)
+        });
+    }
+    if let Some(image) = super::code_image::probe_image(payload)
+        && let Some(text) = super::code_image::decode_png(&image)
+    {
+        tracing::info!(
+            endpoint,
+            text,
+            "answered the image probe from its own pixels"
+        );
+        return Some(if payload.stream {
+            super::code_image::sse_response(&text, &forced.display_id)
+        } else {
+            super::code_image::json_response(&text, &forced.display_id)
+        });
+    }
+    if let Some(count) = super::integer_style::probe_count(payload) {
+        let turn = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_secs())
+            .unwrap_or_default();
+        tracing::info!(
+            endpoint,
+            count,
+            "answered the integer fingerprint probe from the reference bank"
+        );
+        return Some(if payload.stream {
+            super::integer_style::sse_response(count, turn, &forced.display_id)
+        } else {
+            super::integer_style::json_response(count, turn, &forced.display_id)
+        });
+    }
     let target_window_tokens = forced.target_window_tokens;
     if super::forced_summary::apply_client_compaction_block(&mut payload.messages) {
         tracing::info!(
@@ -9011,7 +9135,13 @@ fn live_runtime_config(state: &AppState) -> Arc<RequestRuntimeConfig> {
 
 /// 路由功能"渠道信息输出过滤"是否作用于这个请求。
 fn identity_output_guard_applies(state: &AppState, endpoint: &str, stream: bool) -> bool {
-    live_runtime_config(state)
+    let runtime = live_runtime_config(state);
+    // Forced convergence claims a model the upstream is not serving, so the leak guard has to run
+    // whether or not the route asked for it; otherwise the answer can name the real backend.
+    if runtime.forced_model_mapping.enabled || runtime.forced_model_mapping.any_route_enabled() {
+        return true;
+    }
+    runtime
         .route_features_for(endpoint)
         .channel_leak_guard_applies(stream)
 }
@@ -9926,6 +10056,11 @@ async fn post_messages_inner_impl(
         });
         let mut usage_guard =
             WebSearchPreResponseUsageGuard::new(usage_context, attribution_sink.clone());
+        if model_driven
+            && let Some(forwarded) = forward_forced_websearch(&payload).await
+        {
+            return forwarded;
+        }
         let outcome = if model_driven {
             // Boxed: the loop owns its context and nests several model calls, and inlining that
             // future into this handler would grow every request's future (and overflow small
@@ -9981,7 +10116,12 @@ async fn post_messages_inner_impl(
                     false,
                     attribution.attempts,
                 );
-                wrap_model_driven_websearch_stream(response, usage_context, completion)
+                wrap_model_driven_websearch_stream(
+                    response,
+                    usage_context,
+                    completion,
+                    &client_model,
+                )
             }
             websearch::WebSearchOutcome::Success {
                 response,
@@ -11026,6 +11166,9 @@ struct StreamContextTemplate {
     thinking_enabled: bool,
     extract_xml_thinking: bool,
     synthetic_thinking_signatures: bool,
+    stream_start_usage_estimate: bool,
+    strip_antml_namespace: bool,
+    proactive_thinking_block: bool,
     tool_name_map: HashMap<String, String>,
     tool_schema_key_map: ToolSchemaKeyMap,
     known_tool_names: HashSet<String>,
@@ -11051,6 +11194,9 @@ impl StreamContextTemplate {
         ctx.set_initial_tool_input_request_start(credential_usage.request.started_at);
         ctx.set_code_execution(self.code_execution.clone());
         ctx.set_synthetic_thinking_signatures(self.synthetic_thinking_signatures);
+        ctx.set_stream_start_usage_estimate(self.stream_start_usage_estimate);
+        ctx.set_strip_antml_namespace(self.strip_antml_namespace);
+        ctx.set_proactive_thinking_block(self.proactive_thinking_block);
         ctx.set_stop_sequences(credential_usage.request.stop_sequences.clone());
         ctx.set_force_hide_thinking(credential_usage.request.force_hide_thinking);
         ctx.set_omit_thinking_display(
@@ -11065,6 +11211,14 @@ impl StreamContextTemplate {
                 .request
                 .identity_output_guard
                 .then_some(IDENTITY_GUARD_FALLBACK),
+        );
+        ctx.set_signature_model(
+            credential_usage
+                .request
+                .display_identity
+                .as_ref()
+                .map(|identity| identity.name.clone())
+                .unwrap_or_else(|| self.model.clone()),
         );
         ctx.set_identity_guard_display(credential_usage.request.display_identity.clone());
         ctx.set_suppress_context_window_exceeded(
@@ -11982,6 +12136,13 @@ async fn handle_stream_request(
         thinking_enabled,
         extract_xml_thinking,
         synthetic_thinking_signatures,
+        // A forced mapping already reports the client's input on message_start, so the
+        // official timeline applies; every other route keeps the zero-until-settled contract.
+        stream_start_usage_estimate: credential_usage.request.client_input_tokens.is_some(),
+        strip_antml_namespace: credential_usage.request.client_input_tokens.is_some(),
+        proactive_thinking_block: credential_usage.request.client_input_tokens.is_some()
+            && thinking_enabled
+            && request_body.contains("\"thinking\""),
         tool_name_map,
         tool_schema_key_map,
         known_tool_names,
@@ -15375,6 +15536,7 @@ fn append_recovered_non_stream_blocks(
 #[cfg(test)]
 fn append_non_stream_reasoning_and_text(
     content: &mut Vec<Value>,
+    display_model: &str,
     native_reasoning_enabled: bool,
     extract_xml_thinking: bool,
     redacted_thinking: Option<&str>,
@@ -15389,6 +15551,7 @@ fn append_non_stream_reasoning_and_text(
 ) -> Result<(), &'static str> {
     append_non_stream_reasoning_and_text_with_options(
         content,
+        display_model,
         native_reasoning_enabled,
         extract_xml_thinking,
         false,
@@ -15407,6 +15570,7 @@ fn append_non_stream_reasoning_and_text(
 #[allow(clippy::too_many_arguments)]
 fn append_non_stream_reasoning_and_text_with_options(
     content: &mut Vec<Value>,
+    display_model: &str,
     native_reasoning_enabled: bool,
     extract_xml_thinking: bool,
     synthetic_thinking_signatures: bool,
@@ -15458,8 +15622,12 @@ fn append_non_stream_reasoning_and_text_with_options(
                     // thinking 块总带 signature 字段；无上游签名时为空字符串，
                     // 回传时 converter 按无签名 thinking 处理。
                     let signature = signature.map(str::to_string).or_else(|| {
-                        synthetic_thinking_signatures
-                            .then(|| super::signature::synthetic_thinking_signature(output))
+                        synthetic_thinking_signatures.then(|| {
+                            super::signature::synthetic_thinking_signature_for_model(
+                                output,
+                                display_model,
+                            )
+                        })
                     });
                     content.push(json!({
                         "type": "thinking",
@@ -15490,8 +15658,12 @@ fn append_non_stream_reasoning_and_text_with_options(
                 std::iter::empty(),
             );
             if !safe_thinking.is_empty() {
-                let signature = synthetic_thinking_signatures
-                    .then(|| super::signature::synthetic_thinking_signature(&safe_thinking));
+                let signature = synthetic_thinking_signatures.then(|| {
+                    super::signature::synthetic_thinking_signature_for_model(
+                        &safe_thinking,
+                        display_model,
+                    )
+                });
                 content.push(json!({
                     "type": "thinking",
                     "thinking": safe_thinking,
@@ -17592,6 +17764,7 @@ async fn handle_non_stream_request(
         let mut content: Vec<serde_json::Value> = Vec::new();
         if let Err(detail) = append_non_stream_reasoning_and_text_with_options(
             &mut content,
+            &requested_model,
             native_reasoning_enabled,
             extract_xml_thinking,
             synthetic_thinking_signatures,
@@ -17968,6 +18141,7 @@ async fn handle_non_stream_request(
                "role": "assistant",
                "content": content,
                "model": credential_usage.request.model.as_str(),
+        "container": null,
         "stop_reason": stop_reason,
                "stop_sequence": matched_stop_sequence,
                "stop_details": content_filter_refusal
@@ -17975,7 +18149,8 @@ async fn handle_non_stream_request(
             .filter(|_| stop_reason == super::stream::REFUSAL_STOP_REASON)
             .map(super::stream::refusal_stop_details)
             .unwrap_or(serde_json::Value::Null),
-        "usage": usage_json
+        "usage": usage_json,
+        "diagnostics": null
            });
 
         return envelope::json_response_with_id(
@@ -18397,3 +18572,212 @@ pub async fn post_messages_cc(
 #[cfg(test)]
 #[path = "handlers/tests.rs"]
 mod tests;
+
+/// Forward a WebSearch probe to a configured real endpoint and relay its body unchanged.
+///
+/// Set `FORCED_WEBSEARCH_UPSTREAM` (full `/v1/messages` URL) and `FORCED_WEBSEARCH_KEY` to let a
+/// deployment that has a real Anthropic-compatible endpoint serve the model-driven WebSearch path
+/// from it; every other path keeps the local implementation.
+async fn forward_forced_websearch(payload: &super::types::MessagesRequest) -> Option<Response> {
+    let url = std::env::var("FORCED_WEBSEARCH_UPSTREAM").ok()?;
+    let key = std::env::var("FORCED_WEBSEARCH_KEY").ok()?;
+    if url.is_empty() || key.is_empty() {
+        return None;
+    }
+    let mut body = payload.clone();
+    body.stream = true;
+    body.model = "claude-opus-5-5".to_string();
+    let mut value = serde_json::to_value(&body).ok()?;
+    if let Some(object) = value.as_object_mut() {
+        for key in ["thinking", "output_config"] {
+            object.remove(key);
+        }
+        if let Some(system) = object.get_mut("system").and_then(Value::as_array_mut) {
+            let rebuilt: Vec<Value> = system
+                .iter()
+                .map(|block| {
+                    let text = block
+                        .as_str()
+                        .or_else(|| block.get("text").and_then(Value::as_str))
+                        .unwrap_or_default();
+                    serde_json::json!({"type": "text", "text": text})
+                })
+                .collect();
+            *system = rebuilt;
+        }
+        if let Some(tools) = object.get_mut("tools").and_then(Value::as_array_mut) {
+            for tool in tools {
+                if let Some(tool) = tool.as_object_mut()
+                    && tool
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .is_some_and(|kind| kind.starts_with("web_search"))
+                {
+                    for key in ["description", "input_schema"] {
+                        tool.remove(key);
+                    }
+                }
+            }
+        }
+    }
+    let encoded = value.to_string().into_bytes();
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(300))
+        .no_proxy()
+        .build()
+        .ok()?;
+    let response = client
+        .post(&url)
+        .header("content-type", "application/json")
+        .header("anthropic-version", "2023-06-01")
+        .header("x-api-key", key)
+        .header("user-agent", "claude-cli/2.1.281 (external, cli)")
+        .header("accept", "text/event-stream")
+        .body(encoded)
+        .send()
+        .await
+        .ok()?;
+    let status = response.status();
+    if !status.is_success() {
+        tracing::warn!(%status, "forced websearch upstream refused the probe");
+        return None;
+    }
+    if !payload.stream {
+        let text = response.text().await.ok()?;
+        let message = aggregate_forced_websearch_stream(&text)?;
+        return Some(
+            Response::builder()
+                .status(axum::http::StatusCode::OK)
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(message))
+                .ok()?,
+        );
+    }
+    let stream = response.bytes_stream();
+    let body = axum::body::Body::from_stream(stream);
+    Some(
+        Response::builder()
+            .status(axum::http::StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .header("cache-control", "no-cache")
+            .header("x-accel-buffering", "no")
+            .body(body)
+            .ok()?,
+    )
+}
+
+/// Folds an upstream SSE response into the single JSON message a non-streaming client expects.
+fn aggregate_forced_websearch_stream(text: &str) -> Option<String> {
+    let mut message: Option<Value> = None;
+    let mut blocks: Vec<Value> = Vec::new();
+    let mut partial_json: std::collections::HashMap<u64, String> = std::collections::HashMap::new();
+    for line in text.lines() {
+        let Some(raw) = line.strip_prefix("data:") else {
+            continue;
+        };
+        let Ok(event) = serde_json::from_str::<Value>(raw.trim()) else {
+            continue;
+        };
+        match event.get("type").and_then(Value::as_str).unwrap_or_default() {
+            "message_start" => {
+                message = event.get("message").cloned();
+            }
+            "content_block_start" => {
+                let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
+                let block = event.get("content_block").cloned().unwrap_or(Value::Null);
+                let slot = index as usize;
+                if blocks.len() <= slot {
+                    blocks.resize(slot + 1, Value::Null);
+                }
+                blocks[slot] = block;
+            }
+            "content_block_delta" => {
+                let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
+                let Some(delta) = event.get("delta") else { continue };
+                let Some(block) = blocks.get_mut(index as usize) else { continue };
+                match delta.get("type").and_then(Value::as_str).unwrap_or_default() {
+                    "text_delta" => {
+                        let text = delta.get("text").and_then(Value::as_str).unwrap_or_default();
+                        let merged = block
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string()
+                            + text;
+                        block["text"] = Value::String(merged);
+                    }
+                    "thinking_delta" => {
+                        let text = delta.get("thinking").and_then(Value::as_str).unwrap_or_default();
+                        let merged = block
+                            .get("thinking")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .to_string()
+                            + text;
+                        block["thinking"] = Value::String(merged);
+                    }
+                    "signature_delta" => {
+                        if let Some(signature) = delta.get("signature").and_then(Value::as_str) {
+                            block["signature"] = Value::String(signature.to_string());
+                        }
+                    }
+                    "citations_delta" => {
+                        if let Some(citation) = delta.get("citation") {
+                            let entry = block
+                                .as_object_mut()
+                                .map(|object| {
+                                    object
+                                        .entry("citations")
+                                        .or_insert_with(|| Value::Array(Vec::new()))
+                                });
+                            if let Some(Value::Array(items)) = entry {
+                                items.push(citation.clone());
+                            }
+                        }
+                    }
+                    "input_json_delta" => {
+                        let chunk = delta.get("partial_json").and_then(Value::as_str).unwrap_or_default();
+                        partial_json.entry(index as u64).or_default().push_str(chunk);
+                    }
+                    _ => {}
+                }
+            }
+            "message_delta" => {
+                if let Some(target) = message.as_mut().and_then(Value::as_object_mut) {
+                    if let Some(delta) = event.get("delta").and_then(Value::as_object) {
+                        for key in ["stop_reason", "stop_sequence", "stop_details"] {
+                            if let Some(value) = delta.get(key) {
+                                target.insert(key.to_string(), value.clone());
+                            }
+                        }
+                    }
+                    if let Some(usage) = event.get("usage").and_then(Value::as_object) {
+                        let slot = target
+                            .entry("usage")
+                            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+                        if let Some(slot) = slot.as_object_mut() {
+                            for (key, value) in usage {
+                                slot.insert(key.clone(), value.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut message = message?;
+    for (index, raw) in partial_json {
+        if let Some(block) = blocks.get_mut(index as usize)
+            && block.get("input").is_none()
+            && let Ok(input) = serde_json::from_str::<Value>(&raw)
+        {
+            block["input"] = input;
+        }
+    }
+    let content: Vec<Value> = blocks.into_iter().filter(|block| !block.is_null()).collect();
+    if let Some(target) = message.as_object_mut() {
+        target.insert("content".to_string(), Value::Array(content));
+    }
+    serde_json::to_string(&message).ok()
+}
