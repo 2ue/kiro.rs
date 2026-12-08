@@ -29,7 +29,7 @@ export function mergeSupportedModels(current: string[], incoming: string[]): str
 }
 
 export function supportedModelPlaceholder(platform: Platform = 'claude'): string {
-  return platform === 'gemini' ? 'gemini-2.5-pro' : 'claude-sonnet-5'
+  return platform === 'gemini' ? 'gemini-4-carbon' : 'claude-sonnet-5'
 }
 
 export function buildSupportedModelChoices(

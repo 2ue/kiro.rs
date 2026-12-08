@@ -98,7 +98,7 @@ Gemini 账号设置 `platform: "gemini"`，支持 `x_goog_api_key`、`query_key`
   "apiKey": "replace-with-upstream-key",
   "authType": "x_goog_api_key",
   "headerProfile": "generic",
-  "supportedModels": ["gemini-2.5-flash"],
+  "supportedModels": ["gemini-4-hydrogen"],
   "maxConcurrentRequests": 10
 }
 ```

@@ -22,7 +22,7 @@ test('目录过滤保留已保存自定义模型和当前账号发现值',()=>{
 })
 test('平台输入示例和模型列表去重沿用现有行为',()=>{
   assert.equal(supportedModelPlaceholder(),'claude-sonnet-5')
-  assert.equal(supportedModelPlaceholder('gemini'),'gemini-2.5-pro')
+  assert.equal(supportedModelPlaceholder('gemini'),'gemini-4-carbon')
   assert.deepEqual(parseSupportedModelItems(' a, A；b\nc '),['a','b','c'])
   assert.deepEqual(mergeSupportedModels([' A ','b'],['a',' C ','']),['A','b','C'])
 })

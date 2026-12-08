@@ -400,7 +400,7 @@ export function RouteEditPage() {
               <div className="grid gap-5 py-3 md:grid-cols-2">
                 <div className="space-y-1.5">
                   <label className="text-sm font-medium" htmlFor="route-model-rules">模型规则</label>
-                  <p className="text-xs text-muted-foreground">每行一条，支持尾部 *，例如 {platform === "gemini" ? "gemini-2.5-pro 或 gemini-*" : "claude-sonnet-4-5 或 claude-opus-*"}。</p>
+                  <p className="text-xs text-muted-foreground">每行一条，支持尾部 *，例如 {platform === "gemini" ? "gemini-4-carbon 或 gemini-4-*" : "claude-sonnet-5-5 或 claude-opus-*"}。</p>
                   <Textarea
                     id="route-model-rules"
                     rows={12}
