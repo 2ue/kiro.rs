@@ -44,7 +44,7 @@ const sessions = Number(args.sessions || 0);
 // --honor-retry-after: after a 429 wait Retry-After (plus up to 50% jitter) before the next call,
 // as Claude Code and sub2api do, instead of retrying at once.
 const honorRetryAfter = args.honorRetryAfter === "true";
-const path = args.path || "/cc/v1/messages";
+const path = args.path || "/claude/cc/v1/messages";
 const agent = new http.Agent({ keepAlive: true, maxSockets: 4096 });
 
 function sendOne(marker, stream, sessionId) {

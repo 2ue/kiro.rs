@@ -10,7 +10,7 @@ import { resolveLoadTarget } from "./validation-target.mjs";
 
 const args = parseArgs(process.argv.slice(2));
 const { baseUrl, apiKey } = resolveLoadTarget(args);
-const path = args.path || process.env.CLAUDE_POOL_MESSAGES_PATH || "/cc/v1/messages";
+const path = args.path || process.env.CLAUDE_POOL_MESSAGES_PATH || "/claude/cc/v1/messages";
 const durationMs = parseDuration(args.duration || process.env.DURATION || "30s");
 const concurrency = Number.parseInt(args.concurrency || process.env.CONCURRENCY || "20", 10);
 const targetRpm = Number.parseInt(args.rpm || process.env.RPM || "2000", 10);

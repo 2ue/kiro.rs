@@ -22,7 +22,7 @@ test("probe retries 529 and maps masked accounts by name; drain verdict rejects 
   let attempts = 0;
   const server = http.createServer((req, res) => {
     res.setHeader("content-type", "application/json");
-    if (req.url === "/cc/v1/messages") {
+    if (req.url === "/claude/cc/v1/messages") {
       req.resume();
       req.on("end", () => {
         attempts += 1;

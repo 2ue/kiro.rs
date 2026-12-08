@@ -38,7 +38,7 @@ const LOADTEST_SSE_EVENT_MAX_BYTES: usize = 1024 * 1024;
 struct Args {
     #[arg(long, default_value = "http://127.0.0.1:9022")]
     base_url: String,
-    #[arg(long, default_value = "/cc/v1/messages")]
+    #[arg(long, default_value = "/claude/cc/v1/messages")]
     route: String,
     #[arg(long, default_value = "claude-sonnet-4-20250514")]
     model: String,

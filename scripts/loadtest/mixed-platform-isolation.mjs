@@ -7,15 +7,25 @@ import { resolveLoadTarget } from './validation-target.mjs';
 import { createB2JsonClient, accountRestoreEvidence } from './lib/b2-management.mjs';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-/** 一条路由只绑定一个平台：Claude 流量走已有的 /cc，Gemini 流量走本次运行临时建的 Gemini 路由。 */
+/**
+ * 一条路由只属于一个平台，平台由前缀决定：Claude 流量走已有的 /cc，Gemini 流量走本次运行临时建在 /gemini 下的路由。
+ * 这里是配置里的路由键；请求用的对外地址见 b2PublicPrefix。
+ */
 export function b2RoutePrefixes(runId) {
-  return { claude: '/cc', gemini: `/dfcache/b2-gemini-${runId}` };
+  return { claude: '/cc', gemini: `/gemini/b2-${runId}` };
+}
+/** 对外地址一律以平台开头：Claude 的路由键（""、/cc、/dfcache/{name}）对应 /claude[/{name}]，Gemini 的路由键本来就在 /gemini 下。 */
+export function b2PublicPrefix(prefix) {
+  if (prefix === '/gemini' || prefix.startsWith('/gemini/')) return prefix;
+  return prefix.startsWith('/dfcache/') ? `/claude/${prefix.slice('/dfcache/'.length)}` : `/claude${prefix}`;
 }
 export function b2RequestPath(platform, prefixes, model) {
   if (!PLATFORMS.includes(platform)) throw new Error('B2 request requires a known platform');
-  return platform === 'gemini' ? `${prefixes.gemini}/v1beta/models/${model}:generateContent` : `${prefixes.claude}/v1/messages`;
+  return platform === 'gemini'
+    ? `${b2PublicPrefix(prefixes.gemini)}/v1beta/models/${model}:generateContent`
+    : `${b2PublicPrefix(prefixes.claude)}/v1/messages`;
 }
-/** 测试期间的路由表：/cc 改成无缓存的 Claude 路由，另加一条无缓存的 Gemini 路由；其余路由原样保留。 */
+/** 测试期间的路由表：/cc 改成无缓存的 Claude 路由，另在 /gemini 下加一条无缓存的 Gemini 路由；其余路由原样保留。 */
 export function b2Routes(originalRoutes, prefixes, runId) {
   const cc = originalRoutes.find((r) => r.prefix === prefixes.claude);
   if (!cc) throw new Error('matrix requires existing /cc route');

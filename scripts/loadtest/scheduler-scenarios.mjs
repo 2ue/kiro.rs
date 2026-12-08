@@ -7,7 +7,7 @@
 //
 // Usage: node scheduler-scenarios.mjs --base-url http://127.0.0.1:PORT --api-key KEY
 //          --pool-mock http://127.0.0.1:MOCK
-//          --scenario NAME [--path /cc/v1/messages] [--out file.json]
+//          --scenario NAME [--path /claude/cc/v1/messages] [--out file.json]
 
 import http from "node:http";
 import { writeFileSync } from "node:fs";
@@ -33,7 +33,7 @@ const baseUrl = new URL(args.baseUrl);
 const apiKey = args.apiKey;
 const poolMock = args.poolMock;
 const prefix = args.accountTokenPrefix || "mock-access-70";
-const path = args.path || "/cc/v1/messages";
+const path = args.path || "/claude/cc/v1/messages";
 const agent = new http.Agent({ keepAlive: true, maxSockets: 2048 });
 // FD classification: the service's own listen port and the mock upstream port.
 const samplePorts = { downstreamPort: baseUrl.port, upstreamPort: new URL(poolMock).port };

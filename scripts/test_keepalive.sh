@@ -32,7 +32,7 @@ trap cleanup EXIT
 
 echo -e "${YELLOW}[1/3] 测试短响应（应该正常完成）${NC}"
 START_TIME=$(date +%s)
-curl -s -N -X POST "$API_URL/v1/messages" \
+curl -s -N -X POST "$API_URL/claude/v1/messages" \
   -H "Content-Type: application/json" \
   -H "x-api-key: $API_KEY" \
   -m 30 \
@@ -67,7 +67,7 @@ CONTENT_DELTA_COUNT=0
 EMPTY_DELTA_COUNT=0
 
 # 实时监控并统计
-curl -s -N -X POST "$API_URL/v1/messages" \
+curl -s -N -X POST "$API_URL/claude/v1/messages" \
   -H "Content-Type: application/json" \
   -H "x-api-key: $API_KEY" \
   -m $TIMEOUT_SECONDS \

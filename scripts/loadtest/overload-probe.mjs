@@ -88,7 +88,7 @@ const capacity = globalMax > 0 ? Math.min(accountSlots, globalMax) : accountSlot
 const rpmLimited = accountLimits ? Object.values(accountLimits).some((limit) => limit.rpm > 0) : perRpm > 0;
 const sessions = Number(args.sessions || 0);
 const bodyKb = Number(args.bodyKb || 0);
-const path = args.path || "/cc/v1/messages";
+const path = args.path || "/claude/cc/v1/messages";
 const clientTimeoutMs = Number(args.clientTimeoutMs || 300000);
 // Like a gateway, the client caps its connections to claude-pool. Without a cap the retry storm opens
 // tens of thousands of sockets and exhausts the local ephemeral ports (16k on macOS), which then
