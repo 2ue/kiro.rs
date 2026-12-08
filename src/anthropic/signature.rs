@@ -68,7 +68,7 @@ fn push_varint(out: &mut Vec<u8>, mut value: u64) {
 }
 
 fn push_varint_field(out: &mut Vec<u8>, number: u64, value: u64) {
-    push_varint(out, (number << 3) | 0);
+    push_varint(out, number << 3);
     push_varint(out, value);
 }
 
@@ -346,21 +346,27 @@ mod tests {
     fn signatures_decode_as_a_v4_envelope() {
         let signature = synthetic_thinking_signature("private thought");
         let raw = STANDARD.decode(signature).expect("base64");
-        let (version, _) = read_varint(&raw, 0).expect("version");
-        assert_eq!(version >> 3, 1);
-        assert_eq!(version & 7, 0);
-        let (value, _) = read_varint(&raw, 1).expect("version value");
-        assert_eq!(value, ENVELOPE_VERSION);
+        // v2 layout: the outer message opens with the container as field 2 (its field number is
+        // the envelope version), then carries the fixed trailer.
+        let (tag, _) = read_varint(&raw, 0).expect("tag");
+        assert_eq!(tag >> 3, ENVELOPE_VERSION);
+        assert_eq!(tag & 7, 2);
 
         let container = bytes_field(&raw, 2).expect("container");
+        let header = bytes_field(&container, 1).expect("header");
+        assert_eq!(
+            bytes_field(&header, 6).expect("model"),
+            SIGNATURE_MODEL.as_bytes()
+        );
         assert_eq!(bytes_field(&container, 2).expect("nonce").len(), NONCE_LEN);
-        assert_eq!(bytes_field(&container, 3).expect("nonce").len(), NONCE_LEN);
+        assert_eq!(
+            bytes_field(&container, 3).expect("stamped").len(),
+            NONCE_LEN
+        );
         assert_eq!(bytes_field(&container, 4).expect("mac").len(), MAC_LEN);
         let cipher = bytes_field(&container, 5).expect("cipher");
         assert!(cipher.len() >= CIPHER_MIN_BYTES);
         assert!(cipher.starts_with(SYNTHETIC_MARKER.as_slice()));
-        let header = bytes_field(&container, 1).expect("header");
-        assert!(header.windows(8).any(|w| w == b"thinking"));
     }
 
     #[test]

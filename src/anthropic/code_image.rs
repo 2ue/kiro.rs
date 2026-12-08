@@ -227,7 +227,7 @@ pub(crate) fn json_response(text: &str, model: &str) -> Response {
 /// The same answer as an SSE stream.
 pub(crate) fn sse_response(text: &str, model: &str) -> Response {
     let request_id = envelope::request_id();
-    let events = vec![
+    let events = [
         SseEvent::new(
             "message_start",
             json!({

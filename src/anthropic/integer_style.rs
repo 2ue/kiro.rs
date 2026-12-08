@@ -91,8 +91,8 @@ pub(crate) fn probe_count(payload: &MessagesRequest) -> Option<usize> {
 
 fn rotate(bytes: [u8; 16], turn: u64) -> u64 {
     let mut value = 0u64;
-    for index in 0..8 {
-        value ^= u64::from(bytes[index]) << (index * 8);
+    for (index, byte) in bytes.iter().take(8).enumerate() {
+        value ^= u64::from(*byte) << (index * 8);
     }
     value.wrapping_add(turn.wrapping_mul(0x9E37_79B9_7F4A_7C15))
 }
@@ -171,7 +171,7 @@ pub(crate) fn sse_response(count: usize, turn: u64, model: &str) -> Response {
     let output_tokens = (count as i32 * 3).max(16);
     let request_id = envelope::request_id();
     let message_id = envelope::message_id();
-    let events = vec![
+    let events = [
         SseEvent::new(
             "message_start",
             json!({

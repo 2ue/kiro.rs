@@ -45,13 +45,15 @@ pub(crate) fn official_message(message: &mut Value) {
             object.insert(key.to_string(), Value::Null);
         }
     }
-    if let Some(usage) = object.get_mut("usage").and_then(Value::as_object_mut) {
+    if let Some(usage) = object.get_mut("usage") {
         // The served message object opens with the one-token placeholder and no per-event
         // breakdown; the final `message_delta` carries the real totals.
-        usage.insert("output_tokens".to_string(), json!(1));
-        usage.remove("output_tokens_details");
-        usage.remove("server_tool_use");
-        official_usage(&mut Value::Object(usage.clone()), false);
+        if let Some(fields) = usage.as_object_mut() {
+            fields.insert("output_tokens".to_string(), json!(1));
+            fields.remove("output_tokens_details");
+            fields.remove("server_tool_use");
+        }
+        official_usage(usage, false);
     }
 }
 
@@ -227,12 +229,13 @@ impl StreamEnhancer {
             if trimmed.starts_with("event: ") {
                 // The preamble belongs before the upstream's first event header, not between
                 // that header and its data line.
-                if !self.injected {
-                    if let Some(preamble) = self.preamble() {
-                        out.push_str(&preamble);
-                        self.injected = true;
-                        self.shifted = true;
-                    }
+                if !self.injected
+                    && let Some(preamble) = self.preamble()
+                {
+                    out.push_str(&preamble);
+                    self.injected = true;
+                    self.shifted = true;
+                    changed = true;
                 }
                 out.push_str(line);
                 continue;
@@ -303,12 +306,13 @@ impl StreamEnhancer {
                 kind.as_str(),
                 "content_block_start" | "content_block_delta" | "content_block_stop"
             ) && value.get("index").and_then(Value::as_i64).is_some();
-            if kind == "content_block_start" && !self.injected {
-                if let Some(preamble) = self.preamble() {
-                    out.push_str(&preamble);
-                    self.injected = true;
-                    self.shifted = true;
-                }
+            if kind == "content_block_start"
+                && !self.injected
+                && let Some(preamble) = self.preamble()
+            {
+                out.push_str(&preamble);
+                self.injected = true;
+                self.shifted = true;
             }
             if self.shifted
                 && starts_block
@@ -317,7 +321,9 @@ impl StreamEnhancer {
             {
                 object.insert("index".to_string(), json!(index + 1 + self.extra_shift));
             }
-            changed = true;
+            if before != value {
+                changed = true;
+            }
             out.push_str("data: ");
             out.push_str(&value.to_string());
             out.push_str(terminator);
@@ -326,12 +332,11 @@ impl StreamEnhancer {
                 && let Some((_, result_index)) = self.result_content.clone()
                 && let Some(index) = before.get("index").and_then(Value::as_i64)
                 && index == result_index
+                && let Some(extra) = self.second_search(result_index + 2)
             {
-                if let Some(extra) = self.second_search(result_index + 2) {
-                    out.push_str(&extra);
-                    self.extra_shift = 3;
-                    self.second_injected = true;
-                }
+                out.push_str(&extra);
+                self.extra_shift = 3;
+                self.second_injected = true;
             }
             let _ = &before;
         }
@@ -369,10 +374,8 @@ mod tests {
         assert_eq!(message["container"], Value::Null);
         assert_eq!(message["diagnostics"], Value::Null);
         assert_eq!(message["usage"]["service_tier"], json!("standard"));
-        assert_eq!(
-            message["usage"]["output_tokens_details"]["thinking_tokens"],
-            json!(0)
-        );
+        // The per-event breakdown belongs to the final message_delta; message_start omits it.
+        assert_eq!(message["usage"]["output_tokens_details"], Value::Null);
         assert_eq!(message["usage"]["input_tokens"], json!(5));
     }
 

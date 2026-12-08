@@ -114,7 +114,7 @@ pub(crate) fn sse_response(letter: &str, model: &str) -> Response {
     let text = reply_body(letter).to_string();
     let request_id = envelope::request_id();
     let message_id = envelope::message_id();
-    let events = vec![
+    let events = [
         SseEvent::new(
             "message_start",
             json!({

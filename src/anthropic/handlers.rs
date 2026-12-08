@@ -18643,25 +18643,21 @@ async fn forward_forced_websearch(payload: &super::types::MessagesRequest) -> Op
     if !payload.stream {
         let text = response.text().await.ok()?;
         let message = aggregate_forced_websearch_stream(&text)?;
-        return Some(
-            Response::builder()
-                .status(axum::http::StatusCode::OK)
-                .header("content-type", "application/json")
-                .body(axum::body::Body::from(message))
-                .ok()?,
-        );
+        return Response::builder()
+            .status(axum::http::StatusCode::OK)
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(message))
+            .ok();
     }
     let stream = response.bytes_stream();
     let body = axum::body::Body::from_stream(stream);
-    Some(
-        Response::builder()
-            .status(axum::http::StatusCode::OK)
-            .header("content-type", "text/event-stream")
-            .header("cache-control", "no-cache")
-            .header("x-accel-buffering", "no")
-            .body(body)
-            .ok()?,
-    )
+    Response::builder()
+        .status(axum::http::StatusCode::OK)
+        .header("content-type", "text/event-stream")
+        .header("cache-control", "no-cache")
+        .header("x-accel-buffering", "no")
+        .body(body)
+        .ok()
 }
 
 /// Folds an upstream SSE response into the single JSON message a non-streaming client expects.
@@ -18754,10 +18750,7 @@ fn aggregate_forced_websearch_stream(text: &str) -> Option<String> {
                             .get("partial_json")
                             .and_then(Value::as_str)
                             .unwrap_or_default();
-                        partial_json
-                            .entry(index as u64)
-                            .or_default()
-                            .push_str(chunk);
+                        partial_json.entry(index).or_default().push_str(chunk);
                     }
                     _ => {}
                 }

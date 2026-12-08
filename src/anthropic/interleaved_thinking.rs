@@ -766,6 +766,17 @@ mod tests {
         assert!(filter.finish().is_empty());
     }
 
+    /// The placeholder shape: a thinking block with empty text and a freshly minted signature.
+    fn assert_placeholder(value: &Value) {
+        assert_eq!(value["type"], json!("thinking"));
+        assert_eq!(value["thinking"], json!(""));
+        assert!(
+            value["signature"]
+                .as_str()
+                .is_some_and(|signature| !signature.is_empty())
+        );
+    }
+
     fn empty_thinking() -> Value {
         json!({
             "type": "thinking",
@@ -816,9 +827,8 @@ mod tests {
             json!({"type": "tool_use", "id": "toolu_1", "name": "Read", "input": {}}),
         ];
         assert!(convert_content(&mut content));
-        assert_eq!(content[0], empty_thinking());
+        assert_placeholder(&content[0]);
         assert_eq!(content[1]["type"], json!("tool_use"));
-        assert!(!content[0]["signature"].as_str().unwrap().is_empty());
     }
 
     #[test]
@@ -843,10 +853,10 @@ mod tests {
         ];
         assert!(convert_content(&mut content));
         assert_eq!(content[0]["thinking"], json!("想"));
-        assert_eq!(content[1], empty_thinking());
-        assert_eq!(content[2], empty_thinking());
+        assert_placeholder(&content[1]);
+        assert_placeholder(&content[2]);
         assert_eq!(content[3]["type"], json!("tool_use"));
-        assert_eq!(content[4], empty_thinking());
+        assert_placeholder(&content[4]);
         assert_eq!(content[5]["type"], json!("server_tool_use"));
         assert_eq!(content[6]["type"], json!("web_search_tool_result"));
         assert_eq!(content[7], json!({"type": "text", "text": "最终回答"}));

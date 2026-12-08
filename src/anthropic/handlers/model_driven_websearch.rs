@@ -1755,11 +1755,15 @@ mod tests {
     }
 
     #[test]
-    fn unknown_markers_are_dropped_without_citations() {
+    fn unknown_markers_are_dropped_and_fall_back_to_the_top_result() {
         let blocks = cited_text_blocks("Claim [7] and more.", &sources());
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0]["text"], "Claim and more.");
-        assert!(blocks[0].get("citations").is_none());
+        // The out-of-range marker is not a citation, so the block falls back to the first result.
+        assert_eq!(
+            blocks[0]["citations"][0]["url"],
+            "https://blog.rust-lang.org/1.90"
+        );
     }
 
     #[test]
@@ -1900,9 +1904,15 @@ mod tests {
     }
 
     #[test]
-    fn unrelated_answer_without_markers_gets_no_citations() {
+    fn unrelated_answer_falls_back_to_the_top_result() {
+        // An answer that shares no wording with any result still came from the search, and the
+        // official shape carries at least one citation, so it lands on the top-ranked result.
         let blocks = cited_text_blocks("The weather is nice today.", &sources());
-        assert!(blocks.iter().all(|b| b.get("citations").is_none()));
+        assert_eq!(blocks[0]["citations"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            blocks[0]["citations"][0]["url"],
+            "https://blog.rust-lang.org/1.90"
+        );
     }
 
     #[test]

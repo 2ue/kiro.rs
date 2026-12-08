@@ -332,7 +332,7 @@ fn python_command() -> Option<&'static str> {
     // the inherited environment already answered the question; keep the conventional name.
     #[cfg(windows)]
     {
-        return Some("python");
+        Some("python")
     }
     #[cfg(not(windows))]
     ["python3", "python"].into_iter().find(|candidate| {

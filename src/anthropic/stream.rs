@@ -9405,7 +9405,7 @@ mod tests {
             let initial = ctx.generate_initial_events();
             assert_eq!(
                 initial.iter().map(|e| e.event.as_str()).collect::<Vec<_>>(),
-                vec!["message_start"],
+                vec!["message_start", "ping"],
                 "round {round}"
             );
             // 首个内容块之前没有可用于空 delta 保活的块，handler 退化为 ping。
