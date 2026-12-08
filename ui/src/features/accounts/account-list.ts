@@ -5,9 +5,11 @@ export type EnabledFilter = 'all' | 'enabled' | 'disabled'
 export type DispatchFilter = 'all' | 'dispatchable' | 'blocked'
 export type RuntimeFlag = 'cooldown' | 'concurrency_full' | 'probation' | 'failing' | 'auto_disabled'
 export type ProxyFilter = 'all' | 'with_proxy' | 'without_proxy'
+/** usage 的整理方式：按路径整理（current_path_policy），其余都是透传上游。 */
+export type UsageFilter = 'all' | 'current_path' | 'pass_through'
 export type AccountSortBy =
-  | 'default'
-  | 'priority'
+  | 'dispatch'
+  | 'attention'
   | 'name'
   | 'id'
   | 'created_at'
@@ -31,19 +33,34 @@ export const RUNTIME_FLAG_OPTIONS: Array<{ value: RuntimeFlag; label: string; ti
   { value: 'auto_disabled', label: '自动禁用', title: '命中自动禁用规则，需要清除或等待到期' },
 ]
 
-export const SORT_OPTIONS: Array<{ value: AccountSortBy; label: string }> = [
-  { value: 'default', label: '默认排序' },
-  { value: 'priority', label: '优先级' },
-  { value: 'name', label: '名称' },
-  { value: 'id', label: 'ID' },
-  { value: 'created_at', label: '创建时间' },
-  { value: 'updated_at', label: '更新时间' },
-  { value: 'dispatched', label: '调度次数（本实例）' },
-  { value: 'in_flight', label: '并发占用' },
-  { value: 'error_rate', label: '质量错误率' },
-  { value: 'ttft', label: '首字延迟' },
-  { value: 'cost_multiplier', label: '成本倍率' },
+/**
+ * 排序项。`order` 是选中这一项时的方向：名称、ID、调度顺序、成本从小到大，
+ * 错误率、延迟、占用、次数、时间从大到小（先看最差 / 最多 / 最新的）。`fixed` 的项没有方向可调。
+ */
+export const SORT_OPTIONS: Array<{ value: AccountSortBy; label: string; title?: string; order: SortOrder; fixed?: boolean }> = [
+  { value: 'dispatch', label: '调度顺序', title: '优先级数字小的先接请求，同级按 ID', order: 'asc' },
+  { value: 'attention', label: '异常在前', title: '自动禁用 → 冷却中 → 近期失败 → 观察期 → 并发已满 → 正常 → 停用', order: 'asc', fixed: true },
+  { value: 'name', label: '名称', order: 'asc' },
+  { value: 'id', label: 'ID', order: 'asc' },
+  { value: 'created_at', label: '创建时间', order: 'desc' },
+  { value: 'updated_at', label: '更新时间', order: 'desc' },
+  { value: 'dispatched', label: '调度次数（本实例）', order: 'desc' },
+  { value: 'in_flight', label: '并发占用', order: 'desc' },
+  { value: 'error_rate', label: '质量错误率', order: 'desc' },
+  { value: 'ttft', label: '首字延迟', order: 'desc' },
+  { value: 'cost_multiplier', label: '成本倍率', order: 'asc' },
 ]
+
+/** 不指定时的排序：后端返回的顺序，也就是调度顺序。 */
+export const DEFAULT_SORT: AccountSortBy = 'dispatch'
+
+export function defaultSortOrder(sortBy: AccountSortBy): SortOrder {
+  return SORT_OPTIONS.find((option) => option.value === sortBy)?.order ?? 'asc'
+}
+
+export function sortOrderIsFixed(sortBy: AccountSortBy): boolean {
+  return SORT_OPTIONS.find((option) => option.value === sortBy)?.fixed === true
+}
 
 export interface AccountListFilters {
   keyword: string
@@ -53,6 +70,7 @@ export interface AccountListFilters {
   runtime: RuntimeFlag[]
   model: string
   proxy: ProxyFilter
+  usage: UsageFilter
 }
 
 export const DEFAULT_ACCOUNT_FILTERS: AccountListFilters = {
@@ -63,6 +81,7 @@ export const DEFAULT_ACCOUNT_FILTERS: AccountListFilters = {
   runtime: [],
   model: MODEL_FILTER_ALL,
   proxy: 'all',
+  usage: 'all',
 }
 
 export type StatusMap = ReadonlyMap<number, AccountStatus>
@@ -179,13 +198,14 @@ export function hasActiveFilters(filters: AccountListFilters): boolean {
     filters.dispatch !== 'all' ||
     filters.runtime.length > 0 ||
     filters.model !== MODEL_FILTER_ALL ||
-    filters.proxy !== 'all'
+    filters.proxy !== 'all' ||
+    filters.usage !== 'all'
   )
 }
 
 /**
- * 单个账号是否满足全部筛选。多个运行状态同时选中时取交集（同时满足），
- * 对应 main credential_matches_query 里 runtime_status 逗号分隔后逐项 all 匹配的规则。
+ * 单个账号是否满足全部筛选。多个运行状态同时选中时满足任一即可：这些状态大多互斥，
+ * 一起选是想看“所有有问题的账号”。（main 的 credential_matches_query 要求逐项都满足，这里有意不同。）
  */
 export function accountMatchesFilters(
   account: Account,
@@ -201,7 +221,7 @@ export function accountMatchesFilters(
   if (filters.dispatch === 'blocked' && isDispatchable(status)) return false
   if (filters.runtime.length > 0) {
     const flags = accountRuntimeFlags(account, status, now)
-    if (!filters.runtime.every((flag) => flags.has(flag))) return false
+    if (!filters.runtime.some((flag) => flags.has(flag))) return false
   }
   if (filters.model === MODEL_FILTER_UNRESTRICTED) {
     if ((account.supportedModels ?? []).length > 0) return false
@@ -211,6 +231,9 @@ export function accountMatchesFilters(
   const hasProxy = Boolean(account.proxyUrl?.trim())
   if (filters.proxy === 'with_proxy' && !hasProxy) return false
   if (filters.proxy === 'without_proxy' && hasProxy) return false
+  const currentPath = account.usageProjectionMode === 'current_path_policy'
+  if (filters.usage === 'current_path' && !currentPath) return false
+  if (filters.usage === 'pass_through' && currentPath) return false
   return true
 }
 
@@ -231,7 +254,7 @@ function timeValue(value: string | undefined): number | null {
 
 function sortValue(account: Account, status: AccountStatus | undefined, sortBy: AccountSortBy): number | string | null {
   switch (sortBy) {
-    case 'priority': return account.priority
+    case 'dispatch': return account.priority
     case 'name': return account.name
     case 'id': return account.id
     case 'created_at': return timeValue(account.createdAt)
@@ -245,9 +268,29 @@ function sortValue(account: Account, status: AccountStatus | undefined, sortBy: 
   }
 }
 
-/** 稳定排序；没有数据的账号（比如还没有质量样本）不论升降序都排在最后，同值按 ID 升序。 */
-export function sortAccounts(accounts: readonly Account[], statuses: StatusMap, sortBy: AccountSortBy, order: SortOrder): Account[] {
-  if (sortBy === 'default') return [...accounts]
+/** “异常在前”的档位，越小越靠前。停用的排最后：那是人为关掉的，不需要处理。 */
+export function attentionRank(account: Account, status: AccountStatus | undefined, now = Date.now()): number {
+  if (!account.enabled) return 6
+  const flags = accountRuntimeFlags(account, status, now)
+  if (flags.has('auto_disabled')) return 0
+  if (flags.has('cooldown')) return 1
+  if (flags.has('failing')) return 2
+  if (flags.has('probation')) return 3
+  if (flags.has('concurrency_full')) return 4
+  return 5
+}
+
+/**
+ * 稳定排序；没有数据的账号（比如还没有质量样本）不论升降序都排在最后，同值按 ID 升序。
+ * “异常在前”不分方向：先按档位，同档按调度顺序。
+ */
+export function sortAccounts(accounts: readonly Account[], statuses: StatusMap, sortBy: AccountSortBy, order: SortOrder, now = Date.now()): Account[] {
+  if (sortBy === 'attention') {
+    return accounts
+      .map((account) => ({ account, rank: attentionRank(account, statuses.get(account.id), now) }))
+      .sort((left, right) => left.rank - right.rank || left.account.priority - right.account.priority || left.account.id - right.account.id)
+      .map((item) => item.account)
+  }
   const direction = order === 'asc' ? 1 : -1
   return accounts
     .map((account) => ({ account, value: sortValue(account, statuses.get(account.id), sortBy) }))
@@ -261,6 +304,66 @@ export function sortAccounts(accounts: readonly Account[], statuses: StatusMap, 
       return compared === 0 ? left.account.id - right.account.id : compared * direction
     })
     .map((item) => item.account)
+}
+
+/** 两组筛选是否相同；关键字不看首尾空白，运行状态不看勾选的先后。 */
+export function filtersEqual(left: AccountListFilters, right: AccountListFilters): boolean {
+  const key = (filters: AccountListFilters) =>
+    JSON.stringify([filters.keyword.trim(), filters.tag, filters.enabled, filters.dispatch, [...filters.runtime].sort(), filters.model, filters.proxy, filters.usage])
+  return key(left) === key(right)
+}
+
+/** 账号列表记在地址栏里的状态：筛选和排序。平台用单独的 `platform` 参数，不在这里。 */
+export interface AccountListState {
+  filters: AccountListFilters
+  sortBy: AccountSortBy
+  sortOrder: SortOrder
+}
+
+function oneOf<T extends string>(value: string | null, allowed: readonly T[], fallback: T): T {
+  return allowed.includes(value as T) ? (value as T) : fallback
+}
+
+/** 从地址参数读出筛选和排序；缺的、不认识的值回到默认。 */
+export function accountListStateFromParams(params: URLSearchParams): AccountListState {
+  const sortBy = oneOf(params.get('sort'), SORT_OPTIONS.map((option) => option.value), DEFAULT_SORT)
+  const known = RUNTIME_FLAG_OPTIONS.map((option) => option.value)
+  const runtime = (params.get('runtime') ?? '').split(',').filter((flag): flag is RuntimeFlag => known.includes(flag as RuntimeFlag))
+  return {
+    filters: {
+      keyword: params.get('q') ?? '',
+      tag: params.get('tag') || TAG_FILTER_ALL,
+      enabled: oneOf<EnabledFilter>(params.get('enabled'), ['all', 'enabled', 'disabled'], 'all'),
+      dispatch: oneOf<DispatchFilter>(params.get('dispatch'), ['all', 'dispatchable', 'blocked'], 'all'),
+      runtime: [...new Set(runtime)],
+      model: params.get('model') || MODEL_FILTER_ALL,
+      proxy: oneOf<ProxyFilter>(params.get('proxy'), ['all', 'with_proxy', 'without_proxy'], 'all'),
+      usage: oneOf<UsageFilter>(params.get('usage'), ['all', 'current_path', 'pass_through'], 'all'),
+    },
+    sortBy,
+    sortOrder: sortOrderIsFixed(sortBy) ? defaultSortOrder(sortBy) : oneOf<SortOrder>(params.get('order'), ['asc', 'desc'], defaultSortOrder(sortBy)),
+  }
+}
+
+/** 把筛选和排序写回地址参数：默认值不写，其它参数（比如 `platform`）原样保留。 */
+export function accountListStateToParams(current: URLSearchParams, state: AccountListState): URLSearchParams {
+  const next = new URLSearchParams(current)
+  const put = (key: string, value: string, isDefault: boolean) => {
+    if (isDefault) next.delete(key)
+    else next.set(key, value)
+  }
+  const { filters } = state
+  put('q', filters.keyword, filters.keyword.trim() === '')
+  put('tag', filters.tag, filters.tag === TAG_FILTER_ALL)
+  put('enabled', filters.enabled, filters.enabled === 'all')
+  put('dispatch', filters.dispatch, filters.dispatch === 'all')
+  put('runtime', filters.runtime.join(','), filters.runtime.length === 0)
+  put('model', filters.model, filters.model === MODEL_FILTER_ALL)
+  put('proxy', filters.proxy, filters.proxy === 'all')
+  put('usage', filters.usage, filters.usage === 'all')
+  put('sort', state.sortBy, state.sortBy === DEFAULT_SORT)
+  put('order', state.sortOrder, state.sortOrder === defaultSortOrder(state.sortBy))
+  return next
 }
 
 const SKIPPED_REASON_LABELS: Record<string, string> = {

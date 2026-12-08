@@ -4,10 +4,16 @@ import { test } from 'node:test'
 import {
   DEFAULT_ACCOUNT_FILTERS,
   MODEL_FILTER_UNRESTRICTED,
+  SORT_OPTIONS,
   accountFacetCounts,
+  accountListStateFromParams,
+  accountListStateToParams,
   accountRuntimeFlags,
   accountSupportsModel,
+  attentionRank,
+  defaultSortOrder,
   filterAccounts,
+  filtersEqual,
   hasActiveFilters,
   isAutoDisabledNow,
   matchesKeyword,
@@ -18,6 +24,7 @@ import {
   pruneSelection,
   skippedReasonLabel,
   sortAccounts,
+  sortOrderIsFixed,
   toggleSelectOne,
   toggleSelectPage,
 } from '../src/features/accounts/account-list.ts'
@@ -165,30 +172,106 @@ test('关键字："#3" 精确定位，其它按名称/地址/标签模糊匹配'
   assert.equal(matchesKeyword(a1, 'u1.example'), true)
 })
 
-test('筛选：启用状态、运行状态取交集、按模型、按代理、按标签', () => {
+test('筛选：启用状态、运行状态满足任一、按模型、按代理、按标签、按 usage 方式', () => {
   const ids = (filters: Partial<typeof DEFAULT_ACCOUNT_FILTERS>) =>
     filterAccounts(accounts, statuses, { ...DEFAULT_ACCOUNT_FILTERS, ...filters }, NOW).map((a) => a.id)
   assert.deepEqual(ids({}), [1, 2, 3, 4])
   assert.deepEqual(ids({ enabled: 'disabled' }), [2])
   assert.deepEqual(ids({ runtime: ['probation', 'concurrency_full'] }), [4])
-  assert.deepEqual(ids({ runtime: ['probation', 'cooldown'] }), [])
+  // 一起选是看“有任一问题的”：a1 在冷却，a4 在观察期
+  assert.deepEqual(ids({ runtime: ['probation', 'cooldown'] }), [1, 4])
+  assert.deepEqual(ids({ runtime: ['cooldown', 'auto_disabled'] }), [1, 3])
   assert.deepEqual(ids({ model: 'claude-opus-4-6' }), [2, 3])
   assert.deepEqual(ids({ model: MODEL_FILTER_UNRESTRICTED }), [2, 3])
   assert.deepEqual(ids({ proxy: 'with_proxy' }), [1])
   assert.deepEqual(ids({ proxy: 'without_proxy' }), [2, 3, 4])
   assert.deepEqual(ids({ tag: 'vip' }), [1])
+  assert.deepEqual(ids({ usage: 'pass_through' }), [1, 2, 3, 4])
+  assert.deepEqual(ids({ usage: 'current_path' }), [])
+  const byPath = [account(7, { usageProjectionMode: 'current_path_policy' }), account(8)]
+  assert.deepEqual(filterAccounts(byPath, new Map(), { ...DEFAULT_ACCOUNT_FILTERS, usage: 'current_path' }, NOW).map((a) => a.id), [7])
+  assert.deepEqual(filterAccounts(byPath, new Map(), { ...DEFAULT_ACCOUNT_FILTERS, usage: 'pass_through' }, NOW).map((a) => a.id), [8])
   assert.equal(hasActiveFilters(DEFAULT_ACCOUNT_FILTERS), false)
   assert.equal(hasActiveFilters({ ...DEFAULT_ACCOUNT_FILTERS, runtime: ['cooldown'] }), true)
+  assert.equal(hasActiveFilters({ ...DEFAULT_ACCOUNT_FILTERS, usage: 'current_path' }), true)
 })
 
-test('排序：优先级升降序、名称、调度次数；没有数据的排最后，同值按 ID', () => {
-  assert.deepEqual(sortAccounts(accounts, statuses, 'priority', 'asc').map((a) => a.id), [1, 2, 3, 4])
-  assert.deepEqual(sortAccounts(accounts, statuses, 'priority', 'desc').map((a) => a.id), [3, 4, 2, 1])
+test('排序：调度顺序升降序、名称、调度次数；没有数据的排最后，同值按 ID', () => {
+  assert.deepEqual(sortAccounts(accounts, statuses, 'dispatch', 'asc').map((a) => a.id), [1, 2, 3, 4])
+  assert.deepEqual(sortAccounts(accounts, statuses, 'dispatch', 'desc').map((a) => a.id), [3, 4, 2, 1])
   assert.deepEqual(sortAccounts(accounts, statuses, 'name', 'asc').map((a) => a.id), [1, 4, 3, 2])
   assert.deepEqual(sortAccounts(accounts, statuses, 'dispatched', 'desc').map((a) => a.id), [4, 1, 2, 3])
   assert.deepEqual(sortAccounts(accounts, statuses, 'dispatched', 'asc').map((a) => a.id), [2, 1, 4, 3])
   assert.deepEqual(sortAccounts(accounts, statuses, 'error_rate', 'asc').map((a) => a.id), [4, 1, 2, 3])
-  assert.deepEqual(sortAccounts(accounts, statuses, 'default', 'desc').map((a) => a.id), [1, 2, 3, 4])
+})
+
+test('排序方向跟着排序项走：名称、ID、调度顺序从小到大，错误率、延迟、占用、时间从大到小', () => {
+  for (const key of ['dispatch', 'name', 'id', 'cost_multiplier'] as const) assert.equal(defaultSortOrder(key), 'asc')
+  for (const key of ['created_at', 'updated_at', 'dispatched', 'in_flight', 'error_rate', 'ttft'] as const) assert.equal(defaultSortOrder(key), 'desc')
+  assert.deepEqual(SORT_OPTIONS.filter((option) => option.fixed).map((option) => option.value), ['attention'])
+  assert.equal(sortOrderIsFixed('attention'), true)
+  assert.equal(sortOrderIsFixed('name'), false)
+  assert.equal(SORT_OPTIONS[0].value, 'dispatch')
+})
+
+test('“异常在前”：自动禁用 → 冷却中 → 近期失败 → 观察期 → 并发已满 → 正常 → 停用，同档按调度顺序，不分方向', () => {
+  // a3 自动禁用；a1 冷却中；a4 同时并发已满、近期失败、观察期，取最靠前的“近期失败”；a2 停用
+  assert.deepEqual([a3, a1, a4, a2].map((a) => attentionRank(a, statuses.get(a.id), NOW)), [0, 1, 2, 6])
+  assert.deepEqual(sortAccounts(accounts, statuses, 'attention', 'asc', NOW).map((a) => a.id), [3, 1, 4, 2])
+  assert.deepEqual(sortAccounts(accounts, statuses, 'attention', 'desc', NOW).map((a) => a.id), [3, 1, 4, 2])
+  const probation = account(21, { priority: 5 })
+  const full = account(22, { maxConcurrentRequests: 1, priority: 1 })
+  const healthyLate = account(23, { priority: 9 })
+  const healthyEarly = account(24, { priority: 2 })
+  const stoppedButCooling = account(25, { enabled: false, priority: 1 })
+  const map = new Map<number, AccountStatus>([
+    [21, status(probation, { quality: { recentErrorRate: 0.1, sampleCount: 9, scoringActive: true, inProbation: true, probationRemainingSecs: 20, probationLevel: 1, recoveryProgress: 0 } })],
+    [22, status(full, { inFlight: 1 })],
+    [23, status(healthyLate)],
+    [24, status(healthyEarly)],
+    [25, status(stoppedButCooling, { cooldownRemainingSecs: 30 })],
+  ])
+  assert.deepEqual(
+    sortAccounts([healthyLate, stoppedButCooling, healthyEarly, full, probation], map, 'attention', 'asc', NOW).map((a) => a.id),
+    [21, 22, 24, 23, 25],
+  )
+})
+
+test('筛选和排序记在地址参数里：默认值不写，其它参数保留，读回来一致', () => {
+  const state = {
+    filters: { ...DEFAULT_ACCOUNT_FILTERS, keyword: '#12', enabled: 'enabled' as const, runtime: ['cooldown', 'auto_disabled'] as const, usage: 'current_path' as const, model: 'claude-opus-5', tag: 'vip', proxy: 'with_proxy' as const, dispatch: 'blocked' as const },
+    sortBy: 'error_rate' as const,
+    sortOrder: 'asc' as const,
+  }
+  const params = accountListStateToParams(new URLSearchParams('platform=gemini&q=old'), { ...state, filters: { ...state.filters, runtime: [...state.filters.runtime] } })
+  assert.equal(params.get('platform'), 'gemini')
+  assert.equal(params.toString(), 'platform=gemini&q=%2312&tag=vip&enabled=enabled&dispatch=blocked&runtime=cooldown%2Cauto_disabled&model=claude-opus-5&proxy=with_proxy&usage=current_path&sort=error_rate&order=asc')
+  assert.deepEqual(accountListStateFromParams(params), { ...state, filters: { ...state.filters, runtime: ['cooldown', 'auto_disabled'] } })
+
+  // 全是默认值：一个参数都不写，原有的筛选参数被清掉
+  const cleared = accountListStateToParams(params, { filters: DEFAULT_ACCOUNT_FILTERS, sortBy: 'dispatch', sortOrder: 'asc' })
+  assert.equal(cleared.toString(), 'platform=gemini')
+  assert.deepEqual(accountListStateFromParams(new URLSearchParams()), { filters: DEFAULT_ACCOUNT_FILTERS, sortBy: 'dispatch', sortOrder: 'asc' })
+
+  // 方向和排序项的默认方向一样时不写；不一样才写
+  assert.equal(accountListStateToParams(new URLSearchParams(), { filters: DEFAULT_ACCOUNT_FILTERS, sortBy: 'error_rate', sortOrder: 'desc' }).toString(), 'sort=error_rate')
+  assert.equal(accountListStateToParams(new URLSearchParams(), { filters: DEFAULT_ACCOUNT_FILTERS, sortBy: 'dispatch', sortOrder: 'desc' }).toString(), 'order=desc')
+  assert.equal(accountListStateFromParams(new URLSearchParams('sort=ttft')).sortOrder, 'desc')
+  assert.equal(accountListStateFromParams(new URLSearchParams('sort=name')).sortOrder, 'asc')
+})
+
+test('地址参数里不认识的值回到默认；“异常在前”不认方向参数；运行状态去重', () => {
+  const parsed = accountListStateFromParams(new URLSearchParams('enabled=maybe&dispatch=x&proxy=&usage=other&sort=priority&order=up&runtime=cooldown,nope,cooldown,failing'))
+  assert.deepEqual(parsed, { filters: { ...DEFAULT_ACCOUNT_FILTERS, runtime: ['cooldown', 'failing'] }, sortBy: 'dispatch', sortOrder: 'asc' })
+  assert.deepEqual(accountListStateFromParams(new URLSearchParams('sort=attention&order=desc')), { filters: DEFAULT_ACCOUNT_FILTERS, sortBy: 'attention', sortOrder: 'asc' })
+  assert.equal(accountListStateToParams(new URLSearchParams(), { filters: { ...DEFAULT_ACCOUNT_FILTERS, keyword: '   ' }, sortBy: 'attention', sortOrder: 'asc' }).toString(), 'sort=attention')
+})
+
+test('筛选是否相同：关键字不看首尾空白，运行状态不看先后', () => {
+  assert.equal(filtersEqual(DEFAULT_ACCOUNT_FILTERS, { ...DEFAULT_ACCOUNT_FILTERS, keyword: '  ' }), true)
+  assert.equal(filtersEqual({ ...DEFAULT_ACCOUNT_FILTERS, runtime: ['cooldown', 'failing'] }, { ...DEFAULT_ACCOUNT_FILTERS, runtime: ['failing', 'cooldown'] }), true)
+  assert.equal(filtersEqual({ ...DEFAULT_ACCOUNT_FILTERS, runtime: ['cooldown'] }, { ...DEFAULT_ACCOUNT_FILTERS, runtime: ['cooldown'], tag: 'vip' }), false)
+  assert.equal(filtersEqual(DEFAULT_ACCOUNT_FILTERS, { ...DEFAULT_ACCOUNT_FILTERS, usage: 'current_path' }), false)
 })
 
 test('不可调度原因转中文，未知原因原样显示', () => {

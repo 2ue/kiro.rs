@@ -52,7 +52,7 @@ import { cn, extractErrorMessage } from "@/lib/utils";
 import type { Account, AccountStatus } from "@/types/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Download, Filter, ListChecks, Plus, Power, RefreshCw, RotateCcw, Trash2, Upload, Users, X } from "lucide-react";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { accountRiskLink } from "@/features/account-risk/risk-url-params";
@@ -71,22 +71,29 @@ import {
   SORT_OPTIONS,
   TAG_FILTER_ALL,
   accountFacetCounts,
+  accountListStateFromParams,
+  accountListStateToParams,
+  defaultSortOrder,
   filterAccounts,
+  filtersEqual,
   hasActiveFilters,
   modelFilterOptions,
   pageSelectionState,
   paginate,
   pruneSelection,
   sortAccounts,
+  sortOrderIsFixed,
   toggleSelectOne,
   toggleSelectPage,
   type AccountListFilters,
+  type AccountListState,
   type AccountSortBy,
   type DispatchFilter,
   type EnabledFilter,
   type ProxyFilter,
   type RuntimeFlag,
   type SortOrder,
+  type UsageFilter,
 } from "./account-list";
 import { AccountQuickEditModal, type QuickEditField } from "./account-quick-edit";
 import { AccountTestModal } from "./account-test-modal";
@@ -173,9 +180,23 @@ export function AccountsPage() {
   const navigate = useNavigate();
   const promote = usePromoteAccountModels();
   const batch = useBatchRun();
-  const [filters, setFilters] = useState<AccountListFilters>(() => ({ ...DEFAULT_ACCOUNT_FILTERS, keyword: searchParams.get("q") ?? "" }));
-  const [sortBy, setSortBy] = useState<AccountSortBy>("default");
-  const [sortOrder, setSortOrder] = useState<SortOrder>("desc");
+  // 筛选和排序记在地址栏里：刷新、从别的页面返回都还在，链接也能直接发给别人。
+  const listState = useMemo(() => accountListStateFromParams(searchParams), [searchParams]);
+  const { sortBy, sortOrder } = listState;
+  // 关键字输入框自己留一份，停顿一下再写进地址：每敲一个字就改地址会打断输入法。
+  const [keyword, setKeyword] = useState(listState.filters.keyword);
+  const writtenKeyword = useRef(listState.filters.keyword);
+  const keywordTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    // 地址里的关键字被别处改了（后退、外部链接）：输入框跟上；自己写进去的不用管。
+    if (listState.filters.keyword === writtenKeyword.current) return;
+    writtenKeyword.current = listState.filters.keyword;
+    setKeyword(listState.filters.keyword);
+  }, [listState.filters.keyword]);
+  useEffect(() => () => {
+    if (keywordTimer.current) clearTimeout(keywordTimer.current);
+  }, []);
+  const filters = useMemo<AccountListFilters>(() => ({ ...listState.filters, keyword }), [listState.filters, keyword]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
   const [selected, setSelected] = useState<ReadonlySet<number>>(() => new Set());
@@ -250,9 +271,38 @@ export function AccountsPage() {
   if (query.error) return <ErrorState title="读取账号失败" message={extractErrorMessage(query.error)} action={<Button variant="outline" onClick={() => query.refetch()}>重试</Button>} />;
 
   const config = { ...defaultAccountsConfig(), ...runtimeConfig.data?.accounts };
-  const setFilter = <K extends keyof AccountListFilters>(key: K, value: AccountListFilters[K]) => setFilters((prev) => ({ ...prev, [key]: value }));
+  /** 地址里读回来的关键字：全是空白时不写进地址，读回来是空串。 */
+  const storedKeyword = (value: string) => (value.trim() === "" ? "" : value);
+  const cancelKeywordWrite = () => {
+    if (keywordTimer.current) clearTimeout(keywordTimer.current);
+    keywordTimer.current = null;
+  };
+  const writeList = (next: AccountListState) => {
+    cancelKeywordWrite();
+    writtenKeyword.current = storedKeyword(next.filters.keyword);
+    setKeyword(next.filters.keyword);
+    setSearchParams((prev) => accountListStateToParams(prev, next), { replace: true });
+  };
+  const setFilter = <K extends keyof AccountListFilters>(key: K, value: AccountListFilters[K]) => writeList({ filters: { ...filters, [key]: value }, sortBy, sortOrder });
   const toggleRuntime = (flag: RuntimeFlag) =>
-    setFilters((prev) => ({ ...prev, runtime: prev.runtime.includes(flag) ? prev.runtime.filter((item) => item !== flag) : [...prev.runtime, flag] }));
+    setFilter("runtime", filters.runtime.includes(flag) ? filters.runtime.filter((item) => item !== flag) : [...filters.runtime, flag]);
+  const changeKeyword = (value: string) => {
+    setKeyword(value);
+    cancelKeywordWrite();
+    keywordTimer.current = setTimeout(() => {
+      keywordTimer.current = null;
+      writtenKeyword.current = storedKeyword(value);
+      setSearchParams((prev) => {
+        const current = accountListStateFromParams(prev);
+        return accountListStateToParams(prev, { ...current, filters: { ...current.filters, keyword: value } });
+      }, { replace: true });
+    }, 300);
+  };
+  // 点统计卡：列表只按这张卡数的条件筛（其它筛选清掉，平台不变），列出来的就是卡上数的那些账号；再点一次取消。
+  const cardFilters = (patch: Partial<AccountListFilters>): AccountListFilters => ({ ...DEFAULT_ACCOUNT_FILTERS, ...patch });
+  const cardActive = (patch: Partial<AccountListFilters>) => filtersEqual(filters, cardFilters(patch));
+  const showOnly = (patch: Partial<AccountListFilters>) =>
+    writeList({ filters: cardActive(patch) ? DEFAULT_ACCOUNT_FILTERS : cardFilters(patch), sortBy, sortOrder });
   const filteredActive = hasActiveFilters(filters) || platform !== undefined;
 
   const summary = statuses.data?.summary;
@@ -558,7 +608,16 @@ export function AccountsPage() {
     });
   };
 
-  const clearFilters = () => {setFilters(DEFAULT_ACCOUNT_FILTERS);const next=new URLSearchParams(searchParams);next.delete("platform");setSearchParams(next);};
+  const clearFilters = () => {
+    cancelKeywordWrite();
+    writtenKeyword.current = "";
+    setKeyword("");
+    setSearchParams((prev) => {
+      const next = accountListStateToParams(prev, { filters: DEFAULT_ACCOUNT_FILTERS, sortBy, sortOrder });
+      next.delete("platform");
+      return next;
+    });
+  };
   const createButton = (
     <Button onClick={() => openEditor({ mode: "create", account: null, draft: defaultAccountForm(platform ?? 'claude') })}>
       <Plus />
@@ -591,12 +650,14 @@ export function AccountsPage() {
           desc={`启用 ${summary?.enabled ?? globalFacets.enabled.enabled} 个`}
           tone="info"
           icon={<ProgressRing value={concurrencyPct} size={40} strokeWidth={4} color="hsl(var(--info))" label={`${concurrencyPct}%`} />}
+          onClick={() => showOnly({})}
+          actionTitle="列出全部账号（清掉筛选）"
         />
-        <StatCard title="可调度" value={dispatchable} desc={dispatchable > 0 ? "当前能接请求的账号" : "没有账号可接请求"} tone={dispatchable > 0 ? "success" : "warning"} icon={<Users />} />
+        <StatCard title="可调度" value={dispatchable} desc={dispatchable > 0 ? "当前能接请求的账号" : "没有账号可接请求"} tone={dispatchable > 0 ? "success" : "warning"} icon={<Users />} onClick={() => showOnly({ dispatch: "dispatchable" })} active={cardActive({ dispatch: "dispatchable" })} actionTitle="只看可调度的账号" />
         <StatCard title="并发" value={`${inFlight}/${capacity || 0}`} desc={summary?.queuedRequests != null ? `排队 ${summary.queuedRequests}` : "在飞 / 总容量"} tone="default" />
-        <StatCard title="冷却中" value={inCooldown} desc="冷却结束后自动恢复" tone={inCooldown > 0 ? "warning" : "default"} />
-        <StatCard title="自动禁用" value={autoDisabled} desc={autoDisabled > 0 ? "需人工清除或等待到期" : "无"} tone={autoDisabled > 0 ? "error" : "default"} />
-        <StatCard title="按路径整理 usage" value={`${currentPathCount} 个`} desc="其余透传上游 usage" />
+        <StatCard title="冷却中" value={inCooldown} desc="冷却结束后自动恢复" tone={inCooldown > 0 ? "warning" : "default"} onClick={() => showOnly({ runtime: ["cooldown"] })} active={cardActive({ runtime: ["cooldown"] })} actionTitle="只看冷却中的账号" />
+        <StatCard title="自动禁用" value={autoDisabled} desc={autoDisabled > 0 ? "需人工清除或等待到期" : "无"} tone={autoDisabled > 0 ? "error" : "default"} onClick={() => showOnly({ runtime: ["auto_disabled"] })} active={cardActive({ runtime: ["auto_disabled"] })} actionTitle="只看被自动禁用的账号" />
+        <StatCard title="按路径整理 usage" value={`${currentPathCount} 个`} desc="其余透传上游 usage" onClick={() => showOnly({ usage: "current_path" })} active={cardActive({ usage: "current_path" })} actionTitle="只看按路径整理 usage 的账号" />
       </StatGrid>
 
       <SectionCard
@@ -678,14 +739,14 @@ export function AccountsPage() {
                 <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setFilter("runtime", [])}>清除运行状态</Button>
               )}
             </div>
-            {filters.runtime.length > 1 && <span className="text-[0.68rem] text-muted-foreground">同时满足所选状态</span>}
+            {filters.runtime.length > 1 && <span className="text-[0.68rem] text-muted-foreground">满足任一所选状态</span>}
           </div>
         </div>
 
         <Toolbar className="mb-3">
-          <div className="grid w-full min-w-0 items-end gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(11rem,1.4fr)_minmax(9rem,1fr)_minmax(7rem,9rem)_minmax(7rem,9rem)_minmax(8rem,10rem)_5.5rem_auto]">
+          <div className="grid w-full min-w-0 items-end gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-[minmax(11rem,1.4fr)_minmax(9rem,1fr)_minmax(7rem,9rem)_minmax(7rem,9rem)_minmax(7rem,9rem)_minmax(8rem,10rem)_5.5rem_auto]">
             <FilterField label="快速定位">
-              <Input value={filters.keyword} onChange={(e) => setFilter("keyword", e.target.value)} placeholder="#ID / 名称 / 地址 / 标签" className="h-8 text-xs" />
+              <Input value={keyword} onChange={(e) => changeKeyword(e.target.value)} placeholder="#ID / 名称 / 地址 / 标签" className="h-8 text-xs" />
             </FilterField>
             <FilterField label="可用模型">
               <Select value={filters.model} onValueChange={(v) => setFilter("model", v)}>
@@ -716,16 +777,26 @@ export function AccountsPage() {
                 </SelectContent>
               </Select>
             </FilterField>
+            <FilterField label="Usage 方式">
+              <Select value={filters.usage} onValueChange={(v) => setFilter("usage", v as UsageFilter)}>
+                <SelectTrigger size="sm" aria-label="按 usage 方式筛选"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部</SelectItem>
+                  <SelectItem value="current_path">按路径整理</SelectItem>
+                  <SelectItem value="pass_through">透传上游</SelectItem>
+                </SelectContent>
+              </Select>
+            </FilterField>
             <FilterField label="排序">
-              <Select value={sortBy} onValueChange={(v) => setSortBy(v as AccountSortBy)}>
+              <Select value={sortBy} onValueChange={(v) => writeList({ filters, sortBy: v as AccountSortBy, sortOrder: defaultSortOrder(v as AccountSortBy) })}>
                 <SelectTrigger size="sm" aria-label="排序"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {SORT_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+                  {SORT_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value} title={option.title}>{option.label}</SelectItem>)}
                 </SelectContent>
               </Select>
             </FilterField>
             <FilterField label="方向">
-              <Select value={sortOrder} onValueChange={(v) => setSortOrder(v as SortOrder)} disabled={sortBy === "default"}>
+              <Select value={sortOrder} onValueChange={(v) => writeList({ filters, sortBy, sortOrder: v as SortOrder })} disabled={sortOrderIsFixed(sortBy)}>
                 <SelectTrigger size="sm" aria-label="排序方向"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="desc">降序</SelectItem>
