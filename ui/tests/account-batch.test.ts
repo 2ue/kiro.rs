@@ -3,9 +3,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   BATCH_NOT_STARTED_MESSAGE,
+  applyMappingRulesEdit,
   applySupportedModelsEdit,
   buildBatchUpdate,
   countBatchEditFields,
+  crossPlatformBatchError,
   markNotStartedRows,
   mergeOverrides,
   notStartedIndices,
@@ -186,6 +188,78 @@ test('提交前校验', () => {
   assert.match(validateBatchEditDraft({ supportedModels: { mode: 'replace', models: [] } })!, /清空/)
   assert.match(validateBatchEditDraft({ overrides: { requestTimeoutSecs: -1 } })!, /非负整数/)
   assert.equal(countBatchEditFields({ priority: 1, overrides: { requestTimeoutSecs: 1, streamIdleTimeoutSecs: null } }), 3)
+})
+
+test('映射规则的五种操作：追加不动已有来源，覆盖改目标，替换，移除要来源和目标都相同，清空', () => {
+  const current = [
+    { enabled: true, source: 'gemini-2.5-pro', target: 'gemini-3.6-flash', kind: 'alias' as const },
+    { enabled: true, source: 'gemini-4-argon', target: 'gemini-4-carbon', kind: 'alias' as const, note: 'keep me' },
+  ]
+  const incoming = [
+    { source: 'Gemini-2.5-Pro', target: 'gemini-3.8-flash' },
+    { source: 'gemini-3.7-flash', target: 'gemini-3.8-flash' },
+    { source: 'gemini-3.7-flash', target: 'ignored-duplicate' },
+    { source: 'half', target: ' ' },
+  ]
+  const pairs = (rules: Array<{ source: string; target: string }>) => rules.map((rule) => `${rule.source}->${rule.target}`)
+
+  const appended = applyMappingRulesEdit(current, { mode: 'append', rules: incoming })
+  assert.deepEqual(pairs(appended.rules), ['gemini-2.5-pro->gemini-3.6-flash', 'gemini-4-argon->gemini-4-carbon', 'gemini-3.7-flash->gemini-3.8-flash'])
+  assert.deepEqual(appended.kept, ['Gemini-2.5-Pro'])
+  assert.equal(appended.rules[1].note, 'keep me')
+
+  const upserted = applyMappingRulesEdit(current, { mode: 'upsert', rules: incoming })
+  assert.deepEqual(pairs(upserted.rules), ['gemini-2.5-pro->gemini-3.8-flash', 'gemini-4-argon->gemini-4-carbon', 'gemini-3.7-flash->gemini-3.8-flash'])
+  assert.deepEqual(upserted.kept, [])
+
+  assert.deepEqual(applyMappingRulesEdit(current, { mode: 'replace', rules: incoming }).rules, [
+    { enabled: true, source: 'Gemini-2.5-Pro', target: 'gemini-3.8-flash', kind: 'alias' },
+    { enabled: true, source: 'gemini-3.7-flash', target: 'gemini-3.8-flash', kind: 'alias' },
+  ])
+  const removed = applyMappingRulesEdit(current, {
+    mode: 'remove',
+    rules: [{ source: 'GEMINI-4-ARGON', target: 'gemini-4-carbon' }, { source: 'gemini-2.5-pro', target: 'something-else' }],
+  })
+  assert.deepEqual(pairs(removed.rules), ['gemini-2.5-pro->gemini-3.6-flash'])
+  assert.deepEqual(applyMappingRulesEdit(current, { mode: 'clear', rules: incoming }).rules, [])
+  assert.equal(current[0].target, 'gemini-3.6-flash')
+  assert.equal(current.length, 2)
+})
+
+test('批量改映射规则：规则真的变了才提交，冲突和“规则不生效”写进提示', () => {
+  const account = {
+    ...base,
+    platform: 'gemini',
+    modelMappingMode: 'passthrough_mapping',
+    modelMappingRules: [{ enabled: true, source: 'gemini-2.5-pro', target: 'gemini-3.6-flash', kind: 'alias' }],
+  } as unknown as Account
+  const rules = [{ source: 'gemini-2.5-pro', target: 'gemini-3.8-flash' }, { source: 'gemini-4-argon', target: 'gemini-4-carbon' }]
+
+  const appended = buildBatchUpdate(account, { modelMapping: { mode: 'append', rules } })
+  assert.equal(appended.update.modelMappingRules?.length, 2)
+  assert.equal(appended.update.modelMappingMode, undefined)
+  assert.deepEqual(appended.changes, ['映射规则 2 条'])
+  assert.deepEqual(appended.warnings, ['来源已有别的规则，保持原样：gemini-2.5-pro'])
+
+  const again = buildBatchUpdate({ ...account, modelMappingRules: appended.update.modelMappingRules } as Account, { modelMapping: { mode: 'append', rules } })
+  assert.deepEqual(again.update, {})
+  assert.deepEqual(again.changes, [])
+
+  const withMode = buildBatchUpdate(account, { modelMapping: { mode: 'upsert', rules, mappingMode: 'direct_mapping' } })
+  assert.equal(withMode.update.modelMappingMode, 'direct_mapping')
+  assert.equal(withMode.update.modelMappingRules?.[0].target, 'gemini-3.8-flash')
+  assert.deepEqual(withMode.changes, ['映射规则 2 条', '映射模式'])
+  assert.deepEqual(withMode.warnings, [])
+
+  const passthrough = buildBatchUpdate({ ...account, modelMappingMode: 'passthrough' } as Account, { modelMapping: { mode: 'replace', rules } })
+  assert.ok(passthrough.warnings.some((warning) => warning.includes('规则不生效')))
+
+  assert.deepEqual(buildBatchUpdate(base, { modelMapping: { mode: 'clear', rules: [] } }).changes, [])
+  assert.match(validateBatchEditDraft({ modelMapping: { mode: 'append', rules: [{ source: 'a', target: '' }] } }) ?? '', /映射规则/)
+  assert.equal(validateBatchEditDraft({ modelMapping: { mode: 'append', rules: [], mappingMode: 'direct_mapping' } }), null)
+  assert.equal(validateBatchEditDraft({ modelMapping: { mode: 'clear', rules: [] } }), null)
+  assert.equal(countBatchEditFields({ modelMapping: { mode: 'clear', rules: [] } }), 1)
+  assert.match(crossPlatformBatchError([{ platform: 'claude' }, { platform: 'gemini' }], { modelMapping: { mode: 'clear', rules: [] } }) ?? '', /跨平台/)
 })
 
 test('模型筛选切换模式要求替换或清空，追加不反转旧名单', () => {

@@ -1,6 +1,6 @@
 // 批量修改：只改勾选的项。提交后由页面逐个 PUT /accounts/{id}，只带这个账号真正变化的字段；
 // overrides 在后端是整体替换，页面会先取最新的账号列表再逐个合并；取列表期间弹窗保持打开，取失败时填写内容不丢。
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -17,15 +17,18 @@ import {
   SelectValue,
 } from '@/components/ui'
 import { RouteSelector } from '@/features/route-scenarios/route-selector'
+import { mergeNames } from '@/features/shared/filter-options'
 import { SupportedModelTagsEditor } from '@/features/shared/supported-model-tags'
+import { useModelCapabilities } from '@/hooks/use-models'
 import { useRuntimeConfig } from '@/hooks/use-runtime-config'
 import {
   AUTO_DISABLE_POLICY_OPTIONS,
+  MODEL_MAPPING_MODE_OPTIONS,
   RULE_MODE_OPTIONS,
   USAGE_PROJECTION_MODE_OPTIONS,
   type EnumOption,
 } from '@/lib/enum-labels'
-import type { AutoDisablePolicy, RouteRuleMode, StreamRetryMode, UsageProjectionMode } from '@/types/api'
+import type { AutoDisablePolicy, ModelMappingMode, RouteRuleMode, StreamRetryMode, UsageProjectionMode } from '@/types/api'
 import {
   BATCH_PROXY_MASK_ERROR,
   crossPlatformBatchError,
@@ -33,11 +36,14 @@ import {
   countBatchEditFields,
   validateBatchEditDraft,
   type BatchEditDraft,
+  type MappingRulesEditMode,
   type OverrideKey,
   type SupportedModelsEditMode,
 } from './account-batch'
 import { BatchField, FormSection, NumberInput, SectionToggle, SwitchCell } from './account-form-parts'
-import { ACCOUNT_OVERRIDE_FIELDS, accountStreamRetryOptions, streamRetryDescription } from './account-utils'
+import { ACCOUNT_OVERRIDE_FIELDS, accountModelMappingExample, accountStreamRetryOptions, modelMappingPresetsForMode, streamRetryDescription } from './account-utils'
+import { rowsFromText } from './model-mapping-rows.ts'
+import { ModelMappingRulesEditor } from './model-mapping-rules-editor'
 
 type FieldKey =
   | 'priority'
@@ -50,6 +56,7 @@ type FieldKey =
   | 'tags'
   | 'route'
   | 'supportedModels'
+  | 'modelMapping'
   | 'proxy'
 
 const NO_FIELDS: Record<FieldKey, boolean> = {
@@ -63,6 +70,7 @@ const NO_FIELDS: Record<FieldKey, boolean> = {
   tags: false,
   route: false,
   supportedModels: false,
+  modelMapping: false,
   proxy: false,
 }
 
@@ -81,6 +89,9 @@ const initialValues = () => ({
   modelsMode: 'replace' as SupportedModelsEditMode,
   modelFilterMode: 'allowlist' as 'allowlist' | 'denylist',
   models: [] as string[],
+  mappingEditMode: 'append' as MappingRulesEditMode,
+  mappingMode: 'keep' as 'keep' | ModelMappingMode,
+  mappingRulesText: '',
   proxyMode: 'set' as 'set' | 'clear',
   proxyUrl: '',
 })
@@ -90,6 +101,14 @@ const MODELS_MODE_OPTIONS: Array<{ value: SupportedModelsEditMode; label: string
   { value: 'append', label: '追加下列模型' },
   { value: 'remove', label: '移除下列模型' },
   { value: 'clear', label: '清空（不限制）' },
+]
+
+const MAPPING_EDIT_MODE_OPTIONS: Array<{ value: MappingRulesEditMode; label: string }> = [
+  { value: 'append', label: '追加下列规则，来源已有规则的不动' },
+  { value: 'upsert', label: '追加下列规则，来源已有规则的改成这次的目标' },
+  { value: 'replace', label: '替换为下列规则' },
+  { value: 'remove', label: '移除下列规则（来源和目标都相同的）' },
+  { value: 'clear', label: '清空全部规则' },
 ]
 
 function EnumSelect<T extends string>({ id, value, options, onChange }: { id: string; value: T; options: EnumOption[]; onChange: (value: T) => void }) {
@@ -121,6 +140,9 @@ export function AccountBatchEditModal({ open, count, platforms, tagOptions, subm
   const [values, setValues] = useState(initialValues)
   const [overrideFields, setOverrideFields] = useState<Partial<Record<OverrideKey, boolean>>>({})
   const [overrideValues, setOverrideValues] = useState<Partial<Record<OverrideKey, string>>>({})
+  // 映射规则下拉的选项：这个平台清单里的名字，清单里没有的可以直接输入。
+  const catalog = useModelCapabilities(platform)
+  const mappingNames = useMemo(() => mergeNames((catalog.data?.models ?? []).map((item) => item.model)), [catalog.data?.models])
 
   useEffect(() => {
     if (!open) {
@@ -155,6 +177,13 @@ export function AccountBatchEditModal({ open, count, platforms, tagOptions, subm
     if (fields.tags) draft.tags = { add: values.tagsAdd, remove: values.tagsRemove }
     if (fields.route) draft.route = { routeMode: values.routeMode, routeRules: values.routeMode === 'allow_all' ? [] : values.routeRules }
     if (!mixed && fields.supportedModels) draft.supportedModels = { modelFilterMode: values.modelFilterMode, mode: values.modelsMode, models: values.modelsMode === 'clear' ? [] : values.models }
+    if (!mixed && fields.modelMapping) {
+      draft.modelMapping = {
+        mode: values.mappingEditMode,
+        rules: values.mappingEditMode === 'clear' ? [] : rowsFromText(values.mappingRulesText),
+        ...(values.mappingMode === 'keep' ? {} : { mappingMode: values.mappingMode }),
+      }
+    }
     if (!mixed && fields.proxy) draft.proxy = { mode: values.proxyMode, url: values.proxyUrl }
     const overrides: NonNullable<BatchEditDraft['overrides']> = {}
     for (const [key, label] of ACCOUNT_OVERRIDE_FIELDS) {
@@ -213,7 +242,7 @@ export function AccountBatchEditModal({ open, count, platforms, tagOptions, subm
       )}
     >
       <div className="space-y-4">
-        {mixed && <p className="text-sm text-muted-foreground">跨平台选择：仅共用字段可修改；支持模型、代理、成本倍率及恢复策略已禁用。</p>}
+        {mixed && <p className="text-sm text-muted-foreground">跨平台选择：仅共用字段可修改；支持模型、映射规则、代理、成本倍率及恢复策略已禁用。</p>}
         <FormSection title="调度" description="勾选左侧的框才会修改该项。">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <BatchField id="batch-priority" label="优先级" description="数字越小越靠前；同优先级再按容量和状态分配" enabled={fields.priority} onEnabledChange={toggle('priority')}>
@@ -301,6 +330,49 @@ export function AccountBatchEditModal({ open, count, platforms, tagOptions, subm
                   ? <p className="flex min-h-9 items-center text-xs text-muted-foreground">保存后这些账号可承接任意模型</p>
                   : <SupportedModelTagsEditor platform={platform} disabled={mixed} mode={values.modelFilterMode} value={values.models} onChange={(v) => set('models', v)} />}
               </Field>
+            </div>
+          ) : <p className="text-xs text-muted-foreground">不修改</p>}
+        </FormSection>
+
+        <FormSection
+          title={<SectionToggle id="batch-mapping" disabled={mixed} checked={!mixed && fields.modelMapping} onChange={toggle('modelMapping')}>映射规则</SectionToggle>}
+          description="把请求里的模型名换成另一个名字再发给上游；按来源名和每个账号现有的规则合并。"
+        >
+          {fields.modelMapping ? (
+            <div className="grid gap-4 md:grid-cols-2">
+              <Field label="操作">
+                <Select value={values.mappingEditMode} onValueChange={(v) => set('mappingEditMode', v as MappingRulesEditMode)}>
+                  <SelectTrigger aria-label="映射规则的操作"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {MAPPING_EDIT_MODE_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field label="映射模式" description="模式是“直接使用请求模型”的账号不使用映射规则。">
+                <Select value={values.mappingMode} onValueChange={(v) => set('mappingMode', v as 'keep' | ModelMappingMode)}>
+                  <SelectTrigger aria-label="映射模式"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="keep">保持各账号原来的模式</SelectItem>
+                    {MODEL_MAPPING_MODE_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </Field>
+              <div className="md:col-span-2">
+                <Field label="规则">
+                  {values.mappingEditMode === 'clear'
+                    ? <p className="flex min-h-9 items-center text-xs text-muted-foreground">保存后这些账号没有映射规则</p>
+                    : (
+                      <ModelMappingRulesEditor
+                        value={values.mappingRulesText}
+                        onChange={(text) => set('mappingRulesText', text)}
+                        presets={modelMappingPresetsForMode(values.mappingMode === 'keep' ? 'direct_mapping' : values.mappingMode, platform)}
+                        sourceNames={mappingNames}
+                        targetNames={mappingNames}
+                        example={accountModelMappingExample(platform)}
+                      />
+                    )}
+                </Field>
+              </div>
             </div>
           ) : <p className="text-xs text-muted-foreground">不修改</p>}
         </FormSection>

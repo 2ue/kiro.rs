@@ -2,8 +2,10 @@
 // 后端没有批量接口，批量操作都在前端逐个调用单账号接口。
 import type {
   Account,
+  AccountModelMappingRule,
   AccountOverrides,
   AutoDisablePolicy,
+  ModelMappingMode,
   RouteRuleMode,
   StreamRetryMode,
   UpdateAccountRequest,
@@ -115,6 +117,14 @@ export const OVERRIDE_KEYS: OverrideKey[] = [
 
 export type SupportedModelsEditMode = 'replace' | 'append' | 'remove' | 'clear'
 
+/** 映射规则的操作方式：追加（来源已有规则的不动）、追加并覆盖同来源的、整体替换、移除、清空。 */
+export type MappingRulesEditMode = 'append' | 'upsert' | 'replace' | 'remove' | 'clear'
+
+export interface MappingRuleInput {
+  source: string
+  target: string
+}
+
 /** 批量修改草稿：只有出现的字段才会修改；overrides 里值为 null 表示恢复继承全局。 */
 export interface BatchEditDraft {
   priority?: number
@@ -127,6 +137,8 @@ export interface BatchEditDraft {
   tags?: { add: string[]; remove: string[] }
   route?: { routeMode: RouteRuleMode; routeRules: string[] }
   supportedModels?: { mode: SupportedModelsEditMode; models: string[]; modelFilterMode?: 'allowlist' | 'denylist' }
+  /** `mappingMode` 不给就保持每个账号原来的映射模式。 */
+  modelMapping?: { mode: MappingRulesEditMode; rules: MappingRuleInput[]; mappingMode?: ModelMappingMode }
   proxy?: { mode: 'set' | 'clear'; url: string }
   overrides?: Partial<Record<OverrideKey, number | boolean | null>>
 }
@@ -177,6 +189,65 @@ export function applySupportedModelsEdit(current: readonly string[], edit: { mod
 
 const sameList = (left: readonly string[], right: readonly string[]) =>
   left.length === right.length && left.every((item, index) => item === right[index])
+
+/** 这次填的规则：去掉没填完的，来源重复的只留第一条。 */
+function cleanMappingRules(rules: readonly MappingRuleInput[]): MappingRuleInput[] {
+  const seen = new Set<string>()
+  const result: MappingRuleInput[] = []
+  for (const rule of rules) {
+    const source = rule.source.trim()
+    const target = rule.target.trim()
+    if (!source || !target || seen.has(modelKey(source))) continue
+    seen.add(modelKey(source))
+    result.push({ source, target })
+  }
+  return result
+}
+
+const newMappingRule = (rule: MappingRuleInput): AccountModelMappingRule => ({ enabled: true, source: rule.source, target: rule.target, kind: 'alias' })
+
+/**
+ * 按操作方式把这次填的规则和账号现有的规则合并；来源名不分大小写，目标名要一模一样。
+ * - append：来源已有规则的保持原样，目标和这次不一样的那些来源记在 `kept` 里；
+ * - upsert：来源已有规则的把目标改成这次的（并启用），其余追加；
+ * - replace：整体换成这次的；
+ * - remove：去掉来源和目标都和这次一样的规则；
+ * - clear：清空。
+ */
+export function applyMappingRulesEdit(
+  current: readonly AccountModelMappingRule[],
+  edit: { mode: MappingRulesEditMode; rules: readonly MappingRuleInput[] },
+): { rules: AccountModelMappingRule[]; kept: string[] } {
+  if (edit.mode === 'clear') return { rules: [], kept: [] }
+  const incoming = cleanMappingRules(edit.rules)
+  if (edit.mode === 'replace') return { rules: incoming.map(newMappingRule), kept: [] }
+  if (edit.mode === 'remove') {
+    const drop = new Map(incoming.map((rule) => [modelKey(rule.source), rule.target]))
+    return { rules: current.filter((rule) => drop.get(modelKey(rule.source)) !== rule.target.trim()).map((rule) => ({ ...rule })), kept: [] }
+  }
+  const rules = current.map((rule) => ({ ...rule }))
+  const positions = new Map<string, number>()
+  rules.forEach((rule, position) => {
+    if (!positions.has(modelKey(rule.source))) positions.set(modelKey(rule.source), position)
+  })
+  const kept: string[] = []
+  for (const rule of incoming) {
+    const position = positions.get(modelKey(rule.source))
+    if (position === undefined) {
+      positions.set(modelKey(rule.source), rules.length)
+      rules.push(newMappingRule(rule))
+    } else if (rules[position].target.trim() !== rule.target) {
+      if (edit.mode === 'upsert') rules[position] = { ...rules[position], target: rule.target, enabled: true }
+      else kept.push(rule.source)
+    }
+  }
+  return { rules, kept }
+}
+
+const mappingRuleText = (rule: AccountModelMappingRule) => JSON.stringify([rule.source, rule.target, rule.enabled !== false, rule.kind ?? 'alias', rule.note ?? ''])
+
+const sameMappingRules = (left: readonly AccountModelMappingRule[], right: readonly AccountModelMappingRule[]) =>
+  left.length === right.length && left.every((rule, index) => mappingRuleText(rule) === mappingRuleText(right[index]))
 
 export interface BatchUpdatePlan {
   /** PUT /accounts/{id} 的请求体，只含这次真正变化的字段。 */
@@ -262,6 +333,23 @@ export function buildBatchUpdate(account: Account, draft: BatchEditDraft): Batch
       changes.push(next.length ? `支持模型 ${next.length} 个` : '支持模型改为不限制')
     }
   }
+  if (draft.modelMapping) {
+    const current = account.modelMappingRules ?? []
+    const edit = applyMappingRulesEdit(current, draft.modelMapping)
+    if (!sameMappingRules(current, edit.rules)) {
+      update.modelMappingRules = edit.rules
+      changes.push(edit.rules.length ? `映射规则 ${edit.rules.length} 条` : '清空映射规则')
+    }
+    if (edit.kept.length > 0) warnings.push(`来源已有别的规则，保持原样：${edit.kept.join('、')}`)
+    const mappingMode = draft.modelMapping.mappingMode
+    if (mappingMode !== undefined && mappingMode !== account.modelMappingMode) {
+      update.modelMappingMode = mappingMode
+      changes.push('映射模式')
+    }
+    if ((mappingMode ?? account.modelMappingMode) === 'passthrough' && edit.rules.length > 0) {
+      warnings.push('映射模式是“直接使用请求模型”，规则不生效')
+    }
+  }
   if (draft.proxy) {
     const current = account.proxyUrl?.trim() || null
     if (draft.proxy.mode === 'clear') {
@@ -314,6 +402,9 @@ export function validateBatchEditDraft(draft: BatchEditDraft): string | null {
   if (draft.supportedModels && draft.supportedModels.mode !== 'clear' && draft.supportedModels.models.length === 0) {
     return draft.supportedModels.mode === 'replace' ? '支持模型：替换为空列表请选“清空（不限制）”' : '支持模型：至少填一个模型'
   }
+  if (draft.modelMapping && draft.modelMapping.mode !== 'clear' && draft.modelMapping.mappingMode === undefined && cleanMappingRules(draft.modelMapping.rules).length === 0) {
+    return '映射规则：至少填一条完整的规则，或改选“清空全部规则”'
+  }
   if (draft.proxy?.mode === 'set') {
     const url = draft.proxy.url.trim()
     if (!url) return '代理：请填写代理地址，或改选“清空”'
@@ -338,6 +429,6 @@ export function countBatchEditFields(draft: BatchEditDraft): number {
 
 export function crossPlatformBatchError(accounts: readonly Pick<Account,'platform'>[], draft: BatchEditDraft): string | null {
   if (new Set(accounts.map(item => item.platform)).size < 2) return null
-  const restricted: Array<keyof BatchEditDraft> = ['costMultiplier','autoDisablePolicy','preOutputStreamRetryMode','supportedModels','proxy']
+  const restricted: Array<keyof BatchEditDraft> = ['costMultiplier','autoDisablePolicy','preOutputStreamRetryMode','supportedModels','modelMapping','proxy']
   return restricted.some(key => draft[key] !== undefined) ? '跨平台批量修改只允许启停、优先级、并发、标签、路由、超时及 usage 参数' : null
 }
