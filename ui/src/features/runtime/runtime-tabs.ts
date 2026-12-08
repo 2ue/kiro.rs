@@ -5,7 +5,7 @@ export const RUNTIME_TABS = [
   { key: "accounts", label: "账号池" },
   { key: "models", label: "模型映射" },
   { key: "proxy", label: "代理与 TLS" },
-  { key: "retention", label: "数据保留" },
+  { key: "retention", label: "数据与统计" },
   { key: "features", label: "路由功能默认参数" },
 ] as const;
 export type RuntimeTab = (typeof RUNTIME_TABS)[number]["key"];

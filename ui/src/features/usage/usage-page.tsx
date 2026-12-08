@@ -4,8 +4,8 @@ import { analysisPlatform, platformQuery, platformSearch, analysisError } from '
 import { PlatformFilter, PlatformBadge } from '@/features/shared/platform-filter'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useRuntimeConfig } from '@/hooks/use-runtime-config'
-import { HighCacheThresholdEditor } from './high-cache-threshold'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
+import { withNavigationPlatform } from '@/lib/platform-navigation'
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
@@ -1241,7 +1241,7 @@ export function UsagePage() {
           title="缓存命中较高"
           value={formatCompact(data?.highCacheRequests ?? 0)}
           valueTitle={formatNumber(data?.highCacheRequests ?? 0)}
-          desc={<>单次缓存读取 ≥ {typeof highCacheThreshold === 'number' ? formatNumber(highCacheThreshold) : '—'} token · <HighCacheThresholdEditor /></>}
+          desc={<>单次缓存读取 ≥ {typeof highCacheThreshold === 'number' ? formatNumber(highCacheThreshold) : '—'} token · <Link to={withNavigationPlatform('/runtime?tab=retention', searchParams)} className="text-link underline-offset-2 hover:underline">在运行配置里改</Link></>}
           icon={<Zap />}
           tone="success"
         />

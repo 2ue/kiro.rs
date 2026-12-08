@@ -102,6 +102,7 @@ const labels: Record<string, string> = {
   usageRecordRetentionEnabled: "启用用量明细自动清理",
   usageRecordRetentionDays: "用量明细保留",
   usageRecordLimit: "内存用量记录上限",
+  highCacheThreshold: "缓存命中较高的阈值",
   thinkingTrigger: "自动触发 thinking",
   tooLongHandling: "输入过长处理",
   oversizedImageHandling: "超大图片处理",
@@ -143,6 +144,7 @@ const UNITS: Record<string, string> = {
   auditLogRetentionDays: "天",
   usageRecordRetentionDays: "天",
   usageRecordLimit: "条",
+  highCacheThreshold: "Token",
 };
 const DESCRIPTIONS: Record<string, string> = {
   globalMaxConcurrentRequests: "所有账号合计同时处理的请求上限；0 表示不限制。",
@@ -209,6 +211,7 @@ const DESCRIPTIONS: Record<string, string> = {
   usageRecordRetentionEnabled: "按下面的天数定期物理删除逐条用量明细；总览、趋势、排行用的汇总不受影响。这是会删数据的功能，默认关闭。",
   usageRecordRetentionDays: "超过天数的用量明细自动清理，含已软删的记录；超过天数没有活动的会话排行汇总也一起裁掉。",
   usageRecordLimit: "内存里保留的最近用量记录条数，用于控制台实时列表。",
+  highCacheThreshold: "单次请求的缓存读取达到这个数，用量页把它算进“缓存命中较高”。只影响统计，不改变请求的处理。",
   rpm: "每分钟允许的请求数；0 表示不限。",
   maxConcurrentRequests: "同时在飞的请求上限。",
   queueTimeoutMs: "排队超过该时长仍拿不到名额则直接返回错误。",

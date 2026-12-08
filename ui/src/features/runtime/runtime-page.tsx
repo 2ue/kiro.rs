@@ -289,7 +289,7 @@ export function RuntimePage() {
           </SectionCard>
         </TabsContent>
         <TabsContent value="retention">
-          <SectionCard description="审计日志、用量明细与内存用量记录保留多少。两个自动清理默认关闭，开启前请确认已有备份。">
+          <SectionCard description="审计日志和用量明细保留多久，以及用量页的统计口径。两个自动清理默认关闭，开启前请确认已有备份。">
             <ConfigFields
               value={{
                 auditLogRetentionEnabled: draft.auditLogRetentionEnabled,
@@ -297,6 +297,7 @@ export function RuntimePage() {
                 usageRecordRetentionEnabled: draft.usageRecordRetentionEnabled,
                 usageRecordRetentionDays: draft.usageRecordRetentionDays,
                 usageRecordLimit: draft.usageRecordLimit,
+                highCacheThreshold: draft.highCacheThreshold,
               }}
               onChange={(next) => setDraft({ ...draft, ...next })}
             />
