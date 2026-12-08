@@ -154,6 +154,170 @@
         "VIDEO",
         "PDF"
       ]
+    },
+    {
+      "model": "gemini-4-argon",
+      "listed": false,
+      "displayName": "Gemini 4 Argon",
+      "description": "官方已弃用：2026-12-15 起请求自动转到 gemini-4-carbon，按 Carbon 计价。默认同步输出上限 65,536；长输出（long decode）模式最多 1,048,576。上下文窗口为输入与输出合计。",
+      "maxInputTokens": 1048576,
+      "maxOutputTokens": 65536,
+      "supportsPromptCaching": true,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "AUDIO",
+        "VIDEO",
+        "PDF"
+      ]
+    },
+    {
+      "model": "gemini-3.7-flash",
+      "listed": false,
+      "displayName": "Gemini 3.7 Flash",
+      "description": "官方已弃用：请求自动转到 gemini-3.8-flash。",
+      "maxInputTokens": 1048576,
+      "maxOutputTokens": 65536,
+      "supportsPromptCaching": true,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "AUDIO",
+        "VIDEO",
+        "PDF"
+      ]
+    },
+    {
+      "model": "gemini-3.5-flash",
+      "listed": false,
+      "displayName": "Gemini 3.5 Flash",
+      "description": "官方已弃用：请求自动转到 gemini-3.6-flash。",
+      "maxInputTokens": 1048576,
+      "maxOutputTokens": 65536,
+      "supportsPromptCaching": true,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "AUDIO",
+        "VIDEO",
+        "PDF"
+      ]
+    },
+    {
+      "model": "gemini-2.5-pro",
+      "listed": false,
+      "displayName": "Gemini 2.5 Pro",
+      "description": "官方已弃用：2026-12-01 起请求自动转到 gemini-3.8-flash。",
+      "maxInputTokens": 1048576,
+      "maxOutputTokens": 65536,
+      "supportsPromptCaching": true,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "AUDIO",
+        "VIDEO",
+        "PDF"
+      ]
+    },
+    {
+      "model": "gemini-2.5-flash",
+      "listed": false,
+      "displayName": "Gemini 2.5 Flash",
+      "description": "官方已弃用：2026-12-01 起请求自动转到 gemini-3.5-flash-lite，按 3.5 Flash-Lite 计价。",
+      "maxInputTokens": 1048576,
+      "maxOutputTokens": 65536,
+      "supportsPromptCaching": true,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "AUDIO",
+        "VIDEO"
+      ]
+    },
+    {
+      "model": "gemini-nano-banana-3",
+      "listed": true,
+      "displayName": "Nano Banana 3",
+      "description": "图像生成与编辑，输出图像和文字；支持 1K / 2K / 4K / 8K。",
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 65536,
+      "supportsPromptCaching": false,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "VIDEO"
+      ]
+    },
+    {
+      "model": "gemini-nano-banana-2.1",
+      "listed": true,
+      "displayName": "Nano Banana 2.1",
+      "description": "图像生成与编辑，输出图像和文字。",
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 32768,
+      "supportsPromptCaching": false,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "VIDEO",
+        "PDF"
+      ]
+    },
+    {
+      "model": "gemini-3.1-flash-image",
+      "listed": true,
+      "displayName": "Nano Banana 2",
+      "description": "图像生成与编辑，输出图像和文字。",
+      "maxInputTokens": 131072,
+      "maxOutputTokens": 32768,
+      "supportsPromptCaching": false,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "VIDEO",
+        "PDF"
+      ]
+    },
+    {
+      "model": "gemini-3.1-flash-lite-image",
+      "listed": true,
+      "displayName": "Nano Banana 2 Lite",
+      "description": "图像生成与编辑，输出图像和文字；速度和成本优先。",
+      "maxInputTokens": 65536,
+      "maxOutputTokens": 4096,
+      "supportsPromptCaching": false,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "VIDEO",
+        "PDF"
+      ]
+    },
+    {
+      "model": "gemini-3-pro-image",
+      "listed": true,
+      "displayName": "Nano Banana Pro",
+      "description": "图像生成与编辑，输出图像和文字。",
+      "maxInputTokens": 65536,
+      "maxOutputTokens": 32768,
+      "supportsPromptCaching": false,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE"
+      ]
+    },
+    {
+      "model": "gemini-2.5-flash-image",
+      "listed": true,
+      "displayName": "Nano Banana",
+      "description": "图像生成与编辑，输出图像和文字。官方定于 2027-03-15 下线，替代为 gemini-3.1-flash-lite-image。",
+      "maxInputTokens": 65536,
+      "maxOutputTokens": 32768,
+      "supportsPromptCaching": false,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE"
+      ]
     }
   ]
 }

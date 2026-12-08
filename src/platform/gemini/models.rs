@@ -7,8 +7,10 @@ use crate::platform::{PlatformModelRules, pricing::PricingSource};
 /// 内置 Gemini 模型表条目的来源标识。
 pub(crate) const SEED_SOURCE: &str = "gemini-seed";
 
-/// 内置的 Gemini 文本模型目录，按官方模型文档与弃用页整理：只收当前在列、没有弃用也没有下线的
-/// 文本生成模型，不收别名，也不收 Live / TTS / 图像 / 视频 / 向量等专用模型。口径与采集日期见
+/// 内置的 Gemini 模型目录，按官方模型文档与弃用页整理，都是走 `generateContent` 的模型：
+/// 当前在列的文本生成模型；官方已弃用、但接口没有下线、请求会被自动转到新模型的旧文本模型 ID
+/// （默认不对外列出）；图像生成模型。不收别名、已下线的模型，也不收 Live / TTS / 视频 / 音乐 /
+/// 向量 / 智能体等走别的协议的专用模型。口径与采集日期见
 /// `docs/platform-refactor/08-平台维度.md` 的“内置模型表”一节。
 ///
 /// 顺序有用途：账号测试在没有指定模型、账号也没配支持模型时用第一个，所以第一个放免费层也能用的日常档。
@@ -64,37 +66,124 @@ fn normalize_seed_item(mut item: ModelCapabilityItem) -> ModelCapabilityItem {
     item
 }
 
-/// 种子 JSON 解析失败时的静态兜底，模型、顺序、上下限与输入类型都与 `data/gemini-models.seed.json` 一致
-/// （有测试比对），只是不带说明文字。
-fn static_seed_models() -> Vec<ModelCapabilityItem> {
-    [
-        ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
-        ("gemini-4-neon", "Gemini 4 Neon"),
-        ("gemini-4-carbon", "Gemini 4 Carbon"),
-        ("gemini-3.8-flash", "Gemini 3.8 Flash"),
-        ("gemini-3.6-flash", "Gemini 3.6 Flash"),
-        ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
-        ("gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite"),
-        ("gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview"),
-        ("gemini-3-flash-preview", "Gemini 3 Flash Preview"),
-        ("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite"),
-    ]
-    .into_iter()
-    .map(|(model, display_name)| ModelCapabilityItem {
+const ALL_INPUTS: &[&str] = &["TEXT", "IMAGE", "AUDIO", "VIDEO", "PDF"];
+
+fn static_item(
+    model: &str,
+    display_name: &str,
+    (max_input, max_output): (i32, i32),
+    caching: bool,
+    inputs: &[&str],
+    listed: bool,
+) -> ModelCapabilityItem {
+    ModelCapabilityItem {
         platform: Platform::Gemini,
-        listed: true,
+        listed,
         model: model.to_string(),
         display_name: display_name.to_string(),
         description: None,
-        max_input_tokens: Some(1_048_576),
-        max_output_tokens: Some(65_536),
-        supports_prompt_caching: Some(true),
-        supported_input_types: ["TEXT", "IMAGE", "AUDIO", "VIDEO", "PDF"]
-            .map(str::to_string)
-            .to_vec(),
+        max_input_tokens: Some(max_input),
+        max_output_tokens: Some(max_output),
+        supports_prompt_caching: Some(caching),
+        supported_input_types: inputs.iter().map(|kind| kind.to_string()).collect(),
         source: Some(SEED_SOURCE.to_string()),
-    })
-    .collect()
+    }
+}
+
+/// 在列的文本模型：1M 上下文、64K 输出、支持缓存、五种输入，默认对外列出。
+fn static_text(model: &str, display_name: &str) -> ModelCapabilityItem {
+    static_item(
+        model,
+        display_name,
+        (1_048_576, 65_536),
+        true,
+        ALL_INPUTS,
+        true,
+    )
+}
+
+/// 官方已弃用、请求会被自动转到新模型的旧文本模型 ID：上下限同上，默认不对外列出。
+fn static_legacy(model: &str, display_name: &str, inputs: &[&str]) -> ModelCapabilityItem {
+    static_item(
+        model,
+        display_name,
+        (1_048_576, 65_536),
+        true,
+        inputs,
+        false,
+    )
+}
+
+/// 图像生成模型：不支持缓存，默认对外列出。
+fn static_image(
+    model: &str,
+    display_name: &str,
+    limits: (i32, i32),
+    inputs: &[&str],
+) -> ModelCapabilityItem {
+    static_item(model, display_name, limits, false, inputs, true)
+}
+
+/// 种子 JSON 解析失败时的静态兜底，模型、顺序、上下限、缓存、输入类型和默认“列出”都与
+/// `data/gemini-models.seed.json` 一致（有测试比对），只是不带说明文字。
+fn static_seed_models() -> Vec<ModelCapabilityItem> {
+    const NO_PDF: &[&str] = &["TEXT", "IMAGE", "AUDIO", "VIDEO"];
+    const VISUAL: &[&str] = &["TEXT", "IMAGE", "VIDEO"];
+    const VISUAL_PDF: &[&str] = &["TEXT", "IMAGE", "VIDEO", "PDF"];
+    const STILL: &[&str] = &["TEXT", "IMAGE"];
+    vec![
+        static_text("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+        static_text("gemini-4-neon", "Gemini 4 Neon"),
+        static_text("gemini-4-carbon", "Gemini 4 Carbon"),
+        static_text("gemini-3.8-flash", "Gemini 3.8 Flash"),
+        static_text("gemini-3.6-flash", "Gemini 3.6 Flash"),
+        static_text("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
+        static_text("gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite"),
+        static_text("gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview"),
+        static_text("gemini-3-flash-preview", "Gemini 3 Flash Preview"),
+        static_text("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite"),
+        static_legacy("gemini-4-argon", "Gemini 4 Argon", ALL_INPUTS),
+        static_legacy("gemini-3.7-flash", "Gemini 3.7 Flash", ALL_INPUTS),
+        static_legacy("gemini-3.5-flash", "Gemini 3.5 Flash", ALL_INPUTS),
+        static_legacy("gemini-2.5-pro", "Gemini 2.5 Pro", ALL_INPUTS),
+        static_legacy("gemini-2.5-flash", "Gemini 2.5 Flash", NO_PDF),
+        static_image(
+            "gemini-nano-banana-3",
+            "Nano Banana 3",
+            (131_072, 65_536),
+            VISUAL,
+        ),
+        static_image(
+            "gemini-nano-banana-2.1",
+            "Nano Banana 2.1",
+            (131_072, 32_768),
+            VISUAL_PDF,
+        ),
+        static_image(
+            "gemini-3.1-flash-image",
+            "Nano Banana 2",
+            (131_072, 32_768),
+            VISUAL_PDF,
+        ),
+        static_image(
+            "gemini-3.1-flash-lite-image",
+            "Nano Banana 2 Lite",
+            (65_536, 4_096),
+            VISUAL_PDF,
+        ),
+        static_image(
+            "gemini-3-pro-image",
+            "Nano Banana Pro",
+            (65_536, 32_768),
+            STILL,
+        ),
+        static_image(
+            "gemini-2.5-flash-image",
+            "Nano Banana",
+            (65_536, 32_768),
+            STILL,
+        ),
+    ]
 }
 
 impl PlatformModelRules for GeminiModelRules {
