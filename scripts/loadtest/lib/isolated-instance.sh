@@ -78,6 +78,15 @@ PY
   done
 }
 
+# 模型清单是放行名单：压测用的合成模型名（Claude 的 sonnet、Gemini 的 b2-gemini-synthetic）不在内置表里，
+# 不加进清单的话请求在入口就被拒绝（404），到不了调度。
+seed_models() {
+  admin_api model-capabilities/batch-add -X POST \
+    --data-binary '{"platform":"claude","models":["sonnet"],"listed":true}' > "$D/models-claude.json" || return 1
+  admin_api model-capabilities/batch-add -X POST \
+    --data-binary '{"platform":"gemini","models":["b2-gemini-synthetic"],"listed":true}' > "$D/models-gemini.json" || return 1
+}
+
 apply_dispatch_settings() {
   admin_api config/runtime > "$D/runtime.json" || return 1
   if [ "${USE_CODE_DEFAULTS:-0}" = 1 ]; then
@@ -143,7 +152,7 @@ PY
   (cd "$D" && exec env RUST_LOG="${RUST_LOG:-info}" ./claude-pool -c config.json) > "$D/server-$case_name.log" 2>&1 &
   SERVER_PID=$!
   wait_url "http://127.0.0.1:$PORT/readyz" "$SERVER_PID" || { tail -25 "$D/server-$case_name.log"; return 1; }
-  seed_accounts "$case_name" && apply_dispatch_settings || return 1
+  seed_accounts "$case_name" && seed_models && apply_dispatch_settings || return 1
 }
 
 stop_instance() {
