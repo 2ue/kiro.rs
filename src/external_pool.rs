@@ -11094,6 +11094,7 @@ impl ExternalPoolManager {
                 match data_stream.next().await {
                     Some(Ok(chunk)) => {
                         if let Some(guard_ref) = guard.as_mut() {
+                            guard_ref.publish_terminal_refusal_usage();
                             guard_ref.persist_content_policy_incident().await;
                             guard_ref.record_downstream_chunk(&chunk);
                             if !chunk.is_empty() {
@@ -11567,6 +11568,28 @@ fn record_external_stream_end(
 }
 
 impl ExternalStreamUsageGuard {
+    fn publish_terminal_refusal_usage(&self) {
+        let Some(fee) = self
+            .route
+            .inference_attempt_budget
+            .handling_fee()
+            .filter(|fee| fee.terminal_public_refusal().is_some())
+        else {
+            return;
+        };
+        // The outer fee adapter may finish and drop this stream as soon as it
+        // sees the refusal. Publish this attempt's usage before yielding that
+        // frame, rather than waiting for the guard's final usage record. Reuse
+        // the recorder's snapshot so pool raw-source selection, cache TTLs and
+        // the start-only delivered-output fallback use the same charge base.
+        let Some(billing) = self.partial_billing() else {
+            return;
+        };
+        let mut usage = external_usage_cache_snapshot(billing.raw_usage);
+        usage.output_tokens = usage.output_tokens.max(billing.reported_usage.output_tokens);
+        fee.set_observed_upstream_usage(usage);
+    }
+
     async fn persist_content_policy_incident(&self) {
         let budget = &self.route.inference_attempt_budget;
         let Some(control) = budget.pool_control().filter(|control| {
