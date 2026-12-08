@@ -3,7 +3,6 @@ import { NavLink, useLocation } from 'react-router-dom'
 import { cn } from '@/lib/utils'
 import { navDomains, pagesOfDomain, type NavPage, type PageKey } from '@/types/ui'
 import { useSystemVersion } from '@/hooks/use-runtime-config'
-import { formatBuildTime } from '@/lib/ui-build'
 
 interface SidebarProps {
   onNavigate?: () => void
@@ -117,10 +116,6 @@ export function Sidebar({ onNavigate }: SidebarProps) {
             <span className="font-mono text-[0.68rem] font-semibold text-sidebar-foreground/70">
               {version.data?.version ? `v${version.data.version}` : '—'}
             </span>
-          </div>
-          <div className="flex items-center justify-between pt-1" title="这一版界面的构建时间。标签页开着不关会一直运行旧界面，和这里对不上时刷新一下。">
-            <span className="text-[0.68rem] font-medium text-sidebar-muted">界面</span>
-            <span className="font-mono text-[0.68rem] text-sidebar-foreground/70">{formatBuildTime(__UI_BUILD_TIME__)}</span>
           </div>
         </div>
       }

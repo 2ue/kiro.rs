@@ -11,10 +11,6 @@ const apiProxyTarget = process.env.VITE_API_PROXY_TARGET ?? 'http://127.0.0.1:90
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   base: '/ui/',
-  define: {
-    // 这次界面构建的时间。侧栏底部显示它，用来分辨一个标签页运行的是哪一版界面。
-    __UI_BUILD_TIME__: JSON.stringify(new Date().toISOString()),
-  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
