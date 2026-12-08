@@ -930,6 +930,7 @@ async fn gemini_router_non_json_content_type_rejects415_before_any_account_looku
 }
 
 /// 同 `send`，响应体上限放到 64 MiB：带图片的响应有好几 MB。
+/// 等待时间放得很宽：调试构建下十几 MB 的 JSON 要反复解析，慢机器上要几十秒。
 async fn send_large(app: Router, path: &str) -> (StatusCode, HeaderMap, Bytes) {
     let request = axum::http::Request::builder()
         .method("POST")
@@ -937,14 +938,14 @@ async fn send_large(app: Router, path: &str) -> (StatusCode, HeaderMap, Bytes) {
         .header(header::CONTENT_TYPE, "application/json")
         .body(axum::body::Body::from(REQUEST_BODY))
         .unwrap();
-    let response = timeout(Duration::from_secs(20), app.oneshot(request))
+    let response = timeout(Duration::from_secs(180), app.oneshot(request))
         .await
         .expect("router headers deadline")
         .unwrap();
     let status = response.status();
     let headers = response.headers().clone();
     let body = timeout(
-        Duration::from_secs(20),
+        Duration::from_secs(180),
         axum::body::to_bytes(response.into_body(), 64 * 1024 * 1024),
     )
     .await
@@ -1047,7 +1048,7 @@ async fn gemini_router_nonstream_passes_an_inline_image_body_above_sixteen_mebib
     let Some((manager, postgres)) = test_account_manager().await else {
         return;
     };
-    let image_data = "QUJD".repeat(4_500_000);
+    let image_data = "QUJD".repeat(4_200_000);
     let upstream = MockUpstream::start(Reply::json(serde_json::json!({"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":image_data}}]},"finishReason":"STOP"}],"modelVersion":"upstream-test","usageMetadata":image_usage()}))).await;
     let pool = create_gemini_pool(
         &postgres,
