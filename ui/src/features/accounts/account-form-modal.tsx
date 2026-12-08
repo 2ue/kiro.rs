@@ -15,6 +15,8 @@ import {
 } from "@/components/ui";
 import { RouteSelector } from "@/features/route-scenarios/route-selector";
 import { SupportedModelTagsEditor } from "@/features/shared/supported-model-tags";
+import { mergeNames } from "@/features/shared/filter-options";
+import { ModelMappingRulesEditor } from "./model-mapping-rules-editor";
 import { intersectWithBuiltin, mappingSourcesOutsideCatalog, mappingTargetsOutsideAllowlist } from "@/features/models/model-catalog";
 import { useBuiltinModels, useModelCapabilities } from "@/hooks/use-models";
 import { useRuntimeConfig } from "@/hooks/use-runtime-config";
@@ -33,11 +35,10 @@ import {
 } from "@/lib/enum-labels";
 import type { Account } from "@/types/api";
 import { useQuery } from "@tanstack/react-query";
-import { Eraser, ListFilter, ListPlus, Plus, Save, Upload } from "lucide-react";
+import { ListFilter, Plus, Save } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import { cn } from "@/lib/utils";
 import {
   ACCOUNT_OVERRIDE_FIELDS,
   accountModelMappingExample,
@@ -45,42 +46,12 @@ import {
   streamRetryDescription,
   changeAccountPlatform,
   PROXY_MASK_HINT,
-  appendModelMappingPreset,
-  appendModelMappingPresets,
-  appendModelMappingRules,
-  modelMappingPresetClass,
   modelMappingPresetsForMode,
   hasMaskedProxyCredentials,
   parseModelMappingRules,
   type AccountFormDraft,
-  type AccountModelMappingPreset,
 } from "./account-utils";
 import { RUNTIME_LINKS } from "./account-usage";
-
-/** 快捷映射标签：点一下把这条规则追加到映射规则里，已存在的源模型跳过。与 main 外部池表单一致。 */
-function ModelMappingPresetTags({ presets, disabled, onSelect }: {
-  presets: AccountModelMappingPreset[]
-  disabled?: boolean
-  onSelect: (preset: AccountModelMappingPreset) => void
-}) {
-  if (!presets.length) return null
-  return (
-    <div className="flex flex-wrap gap-2">
-      {presets.map((preset) => (
-        <button
-          key={`${preset.source}->${preset.target}`}
-          type="button"
-          className={cn("rounded-lg px-3 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50", modelMappingPresetClass(preset.tone))}
-          title={`${preset.source} -> ${preset.target}`}
-          disabled={disabled}
-          onClick={() => onSelect(preset)}
-        >
-          + {preset.label}
-        </button>
-      ))}
-    </div>
-  )
-}
 
 /** 分组标题：同一视觉层级，左侧竖线对齐统计卡的风格。 */
 function Group({ title, description, actions, children }: { title: string; description?: string; actions?: ReactNode; children: ReactNode }) {
@@ -136,7 +107,6 @@ export function AccountFormModal({
   const [discoveredModels, setDiscoveredModels] = useState<string[]>([])
   const [discovering, setDiscovering] = useState(false);
   const discoveryGeneration = useRef(0);
-  const [quickImportText, setQuickImportText] = useState("");
   const confirm = useConfirm();
   // 异步操作（从上游发现模型）返回后要拿最新草稿比较，不能用点击时闭包里的旧值。
   const draftRef = useRef(draft);
@@ -159,6 +129,15 @@ export function AccountFormModal({
   const sourcesOutsideCatalog = useMemo(
     () => mappingSourcesOutsideCatalog(mappingRules, platformCatalog.data?.models ?? [], draft.platform),
     [mappingRules, platformCatalog.data?.models, draft.platform],
+  );
+  // 映射规则下拉的选项：来源是平台清单里的名字，目标再加上这个账号名单里和刚从上游发现的名字。
+  const mappingSourceNames = useMemo(
+    () => mergeNames((platformCatalog.data?.models ?? []).filter((item) => item.platform === draft.platform).map((item) => item.model)),
+    [platformCatalog.data?.models, draft.platform],
+  );
+  const mappingTargetNames = useMemo(
+    () => mergeNames(draft.supportedModelsText.split("\n"), discoveredModels, mappingSourceNames),
+    [draft.supportedModelsText, discoveredModels, mappingSourceNames],
   );
 
   /** 从上游取模型列表填进名单；`onlyBuiltin` 为 true 时只留下内置模型表里有的名字。 */
@@ -214,48 +193,9 @@ export function AccountFormModal({
     discoveryGeneration.current += 1;
     setDiscovering(false);
     setDiscoveredModels([]);
-    if (!open) setQuickImportText("");
     return () => { discoveryGeneration.current += 1; };
   }, [open, account?.id, draft.platform]);
 
-  const addMappingPreset = (preset: AccountModelMappingPreset) => {
-    const result = appendModelMappingPreset(draft.modelMappingRulesText, preset);
-    onDraftChange((p) => ({ ...p, modelMappingRulesText: result.text }));
-    if (result.added) toast.success("模型映射规则已添加");
-    else toast.info("该模型映射规则已存在");
-  };
-  const addAllMappingPresets = () => {
-    const result = appendModelMappingPresets(draft.modelMappingRulesText, mappingPresets);
-    onDraftChange((p) => ({ ...p, modelMappingRulesText: result.text }));
-    if (result.added > 0) toast.success(`已添加 ${result.added} 条模型映射规则`);
-    else toast.info("快捷模型映射规则都已存在");
-  };
-  const importMappingRules = () => {
-    const rules = parseModelMappingRules(quickImportText);
-    if (!rules.length) {
-      toast.error("没有可导入的模型映射规则");
-      return;
-    }
-    const result = appendModelMappingRules(draft.modelMappingRulesText, rules);
-    onDraftChange((p) => ({ ...p, modelMappingRulesText: result.text }));
-    if (result.added > 0) {
-      toast.success(`已导入 ${result.added} 条模型映射规则`);
-      setQuickImportText("");
-    } else {
-      toast.info("导入的模型映射规则都已存在");
-    }
-  };
-  const clearMappingRules = async () => {
-    const count = parseModelMappingRules(draft.modelMappingRulesText).length;
-    if (!count) return;
-    const ok = await confirm({
-      title: "清空映射规则？",
-      message: `会清空当前表单里的 ${count} 条映射规则，保存后才生效。`,
-      confirmText: "清空",
-      tone: "danger",
-    });
-    if (ok) set("modelMappingRulesText", "");
-  };
 
   const text = (key: "name" | "baseUrl" | "apiKey" | "proxyUrl", label: string, extra?: { placeholder?: string; required?: boolean; description?: string; password?: boolean }) => (
     <Field label={label} htmlFor={`account-${key}`} required={extra?.required} description={extra?.description}>
@@ -481,26 +421,16 @@ export function AccountFormModal({
           </FieldGrid>
           {draft.modelMappingMode !== "passthrough" && (
             <>
-              <Field label="映射规则" htmlFor="account-modelMappingRules" description={`每行一条：${accountModelMappingExample(draft.platform).split("\n")[0]}`}>
-                <div className="space-y-2">
-                  <div className="flex flex-wrap justify-end gap-2">
-                    <Button type="button" size="xs" variant="ghost" disabled={saving || !mappingPresets.length} onClick={addAllMappingPresets}>
-                      <ListPlus />
-                      全部添加
-                    </Button>
-                    <Button type="button" size="xs" variant="ghost" disabled={saving || !draft.modelMappingRulesText.trim()} onClick={() => void clearMappingRules()}>
-                      <Eraser />
-                      清空
-                    </Button>
-                  </div>
-                  <Textarea
-                    id="account-modelMappingRules"
-                    rows={5}
-                    placeholder={accountModelMappingExample(draft.platform)}
-                    value={draft.modelMappingRulesText}
-                    onChange={(e) => set("modelMappingRulesText", e.target.value)}
-                  />
-                </div>
+              <Field label="映射规则" description="每条规则把左边的模型名换成右边的名字再发给上游。">
+                <ModelMappingRulesEditor
+                  value={draft.modelMappingRulesText}
+                  onChange={(text) => set("modelMappingRulesText", text)}
+                  presets={mappingPresets}
+                  sourceNames={mappingSourceNames}
+                  targetNames={mappingTargetNames}
+                  example={accountModelMappingExample(draft.platform)}
+                  disabled={saving}
+                />
               </Field>
               {targetsOutsideAllowlist.length > 0 && (
                 <Callout tone="warning">
@@ -516,24 +446,6 @@ export function AccountFormModal({
                   。到模型页用“快捷添加”把它们加进清单，规则才用得上。
                 </Callout>
               )}
-              <ModelMappingPresetTags presets={mappingPresets} disabled={saving} onSelect={addMappingPreset} />
-              <Field label="快捷导入" htmlFor="account-modelMappingQuickImport" description="粘贴多行 source -> target（也认 =>、→、=），点击解析导入后追加到上方规则，已存在的源模型跳过。">
-                <div className="space-y-2">
-                  <Textarea
-                    id="account-modelMappingQuickImport"
-                    rows={3}
-                    value={quickImportText}
-                    placeholder={accountModelMappingExample(draft.platform)}
-                    onChange={(e) => setQuickImportText(e.target.value)}
-                  />
-                  <div className="flex justify-end">
-                    <Button type="button" size="xs" variant="outline" disabled={saving || !quickImportText.trim()} onClick={importMappingRules}>
-                      <Upload />
-                      解析导入
-                    </Button>
-                  </div>
-                </div>
-              </Field>
             </>
           )}
         </Group>
