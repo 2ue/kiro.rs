@@ -33,6 +33,10 @@ import { InjectionPreviewPanel } from "@/features/prompt-injection/injection-pre
 import { injectionPrefixChanges } from "@/features/prompt-injection/injection-rules";
 import { useAccounts } from "@/hooks/use-accounts";
 import { SEARCH_THRESHOLD, matchesQuery } from "@/lib/select-search";
+import { mergeNames } from "@/features/shared/filter-options";
+import { tabModels } from "@/features/models/model-tabs";
+import { useModelCapabilities } from "@/hooks/use-models";
+import { coveringWildcard, hasRule, seriesWildcards, toggleRule } from "./route-model-presets";
 import { PLATFORM_LABELS, platformIgnoredParameters, strategyBindingError } from "@/features/cache-policies/platform-strategies";
 import {
   useCacheStrategyCatalog,
@@ -84,10 +88,12 @@ export function RouteEditPage() {
     catalog = usePromptInjectionCatalog(),
     accounts = useAccounts(),
     update = useUpdateRoutes(),
-    strategyCatalog = useCacheStrategyCatalog();
+    strategyCatalog = useCacheStrategyCatalog(),
+    capabilities = useModelCapabilities("all");
   const [draft, setDraft] = useState<RouteConfig | null>(null),
     [showEffective, setShowEffective] = useState(false),
-    [accountSearch, setAccountSearch] = useState("");
+    [accountSearch, setAccountSearch] = useState(""),
+    [modelSearch, setModelSearch] = useState("");
   const confirm = useConfirm();
   // 页签跟随 ?tab=（例如注入矩阵链接到 ?tab=injection）；切换页签只替换地址，不进历史。
   const [searchParams, setSearchParams] = useSearchParams();
@@ -161,9 +167,14 @@ export function RouteEditPage() {
           : !draft.accountRule.rules.includes(String(a.id)) &&
             !draft.accountRule.rules.includes("*"))),
   );
-  const models = [
-    ...new Set(availableAccounts.flatMap((a) => a.supportedModels)),
-  ].sort();
+  // 模型规则的快捷标签：平台清单里的名字加上可用账号声明支持的，再按系列给出通配写法。
+  const models = mergeNames(
+    tabModels(capabilities.data, platform).map((item) => item.model),
+    availableAccounts.flatMap((a) => a.supportedModels),
+  );
+  const modelSeries = seriesWildcards(models);
+  const visibleModels = models.filter((model) => matchesQuery(model, modelSearch));
+  const toggleModelRule = (value: string) => set("modelRule", { ...draft.modelRule, rules: toggleRule(draft.modelRule.rules, value) });
   /** 注入开关改动会改变这条路由写进 system 的内容，已有会话的缓存前缀会失效，先确认。 */
   const confirmInjectionChange = async (): Promise<boolean> => {
     if (!saved?.enabled || !catalog.data || !runtime.data) return true;
@@ -425,29 +436,66 @@ export function RouteEditPage() {
                     onChange={(e) => set("modelRule", { ...draft.modelRule, rules: e.target.value.split("\n") })}
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <div className="text-sm font-medium">当前可用的 {platformLabel} 账号支持的模型</div>
-                  <p className="text-xs text-muted-foreground">点一下加入规则。支持模型为空的账号不限模型。</p>
-                  {models.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-muted-foreground">可用账号没有声明支持的模型。</p>
-                  ) : (
-                    <div className="flex max-h-[20rem] flex-wrap gap-1.5 overflow-y-auto rounded-md border p-2">
-                      {models.map((model) => {
-                        const included = draft.modelRule.rules.includes(model);
-                        return (
-                          <Button
-                            key={model}
-                            size="xs"
-                            variant={included ? "secondary" : "outline"}
-                            className="font-mono"
-                            onClick={() => set("modelRule", { ...draft.modelRule, rules: included ? draft.modelRule.rules.filter((r) => r !== model) : [...new Set([...draft.modelRule.rules.filter(Boolean), model])] })}
-                          >
-                            {model}
-                          </Button>
-                        );
-                      })}
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <div className="text-sm font-medium">快捷添加</div>
+                    <p className="text-xs text-muted-foreground">点一下加入规则，再点一下移除。</p>
+                  </div>
+                  {modelSeries.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-xs text-muted-foreground">按系列：尾部的 * 表示以它前面这段开头的名字都算</div>
+                      <div className="flex flex-wrap gap-1.5" role="group" aria-label="按系列添加">
+                        {modelSeries.map(({ pattern, count }) => {
+                          const included = hasRule(draft.modelRule.rules, pattern);
+                          return (
+                            <Button
+                              key={pattern}
+                              size="xs"
+                              variant={included ? "secondary" : "outline"}
+                              className="font-mono"
+                              aria-pressed={included}
+                              title={`下面的名字里有 ${count} 个以它开头`}
+                              onClick={() => toggleModelRule(pattern)}
+                            >
+                              {pattern}
+                            </Button>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-xs text-muted-foreground">单个模型：{platformLabel} 模型清单里的，加上可用账号声明支持的</div>
+                      {models.length >= SEARCH_THRESHOLD && (
+                        <ToolbarSearch className="w-48 flex-none" value={modelSearch} onChange={setModelSearch} placeholder="搜索模型名" />
+                      )}
+                    </div>
+                    {models.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-muted-foreground">{platformLabel} 模型清单是空的，可用账号也没有声明支持的模型；在左边直接写名字。</p>
+                    ) : (
+                      <div className="flex max-h-[16rem] flex-wrap content-start gap-1.5 overflow-y-auto rounded-md border p-2" role="group" aria-label="按模型添加">
+                        {visibleModels.length === 0 && <p className="w-full py-4 text-center text-xs text-muted-foreground">没有匹配的模型</p>}
+                        {visibleModels.map((model) => {
+                          const included = hasRule(draft.modelRule.rules, model);
+                          const covered = included ? null : coveringWildcard(draft.modelRule.rules, model);
+                          return (
+                            <Button
+                              key={model}
+                              size="xs"
+                              variant={included ? "secondary" : "outline"}
+                              className={covered ? "border-dashed font-mono text-muted-foreground" : "font-mono"}
+                              aria-pressed={included}
+                              title={covered ? `规则 ${covered} 已经把它算进去了` : undefined}
+                              onClick={() => toggleModelRule(model)}
+                            >
+                              {model}
+                            </Button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             )}
