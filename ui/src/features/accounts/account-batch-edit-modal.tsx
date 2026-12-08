@@ -287,9 +287,13 @@ export function AccountBatchEditModal({ open, count, platforms, tagOptions, subm
                 </Select>
               </Field>
               <Field label="模型筛选模式">
-                <select className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm" value={values.modelFilterMode} onChange={(event) => { set('modelFilterMode', event.target.value as 'allowlist' | 'denylist'); set('modelsMode', 'replace') }}>
-                  <option value="allowlist">白名单：只允许列表内模型</option><option value="denylist">黑名单：只禁止列表内模型</option>
-                </select>
+                <Select value={values.modelFilterMode} onValueChange={(next) => { set('modelFilterMode', next as 'allowlist' | 'denylist'); set('modelsMode', 'replace') }}>
+                  <SelectTrigger aria-label="模型筛选模式"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="allowlist">白名单：只允许列表内模型</SelectItem>
+                    <SelectItem value="denylist">黑名单：只禁止列表内模型</SelectItem>
+                  </SelectContent>
+                </Select>
                 <p className="text-xs text-muted-foreground">同一账号仅启用一种模式。切换模式须替换或清空列表；追加/移除仅适用于已有相同模式的账号。</p>
               </Field>
               <Field label="模型">
