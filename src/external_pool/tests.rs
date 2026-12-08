@@ -11718,6 +11718,53 @@ fn external_failure_standard_usage_keeps_diagnostic_input_and_zeroes_billable_fi
 }
 
 #[test]
+fn external_risk_usage_projection_retains_input_cache_and_raw_output_for_additive_fee() {
+    let raw = ExternalPoolUsageSnapshot {
+        total_input_tokens: 1_750,
+        input_tokens: 1_000,
+        billable_input_tokens: 1_500,
+        output_tokens: 900,
+        cache_read_input_tokens: 250,
+        cache_creation_input_tokens: 500,
+        cache_creation_5m_input_tokens: 400,
+        cache_creation_1h_input_tokens: 100,
+    };
+    let usage = external_usage_cache_snapshot(raw);
+    assert_eq!(usage.total_input_tokens, 1_750);
+    assert_eq!(usage.input_tokens, 1_000);
+    assert_eq!(usage.output_tokens, 900);
+    assert_eq!(usage.cache_read_input_tokens, 250);
+    assert_eq!(usage.cache_creation_input_tokens, 500);
+    assert_eq!(usage.cache_creation_5m_input_tokens, 400);
+    assert_eq!(usage.cache_creation_1h_input_tokens, 100);
+    let fee = crate::anthropic::handling_fee::HandlingFeeState::new(
+        crate::model::request_screening::UpstreamHandlingFeeConfig {
+            enabled: true,
+            mode: crate::model::request_screening::UpstreamHandlingFeeMode::OutputTokens,
+            output_tokens: 1_234,
+            ..Default::default()
+        },
+        vec!["model_access_restricted".into()],
+    );
+    let metadata = serde_json::from_value(
+        serde_json::json!({"upstreamError":{"eventType":"error","code":"model_access_restricted","message":"restricted"}}),
+    )
+    .unwrap();
+    assert!(fee.observe_trusted(&metadata));
+    fee.set_observed_upstream_usage(usage);
+    let charge = fee
+        .charge(
+            &crate::anthropic::pricing::PricingCatalog::default(),
+            "claude-sonnet-5",
+            fee.observed_upstream_usage().unwrap().output_tokens,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(charge.raw_output_tokens, 900);
+    assert_eq!(charge.billable_output_tokens, 2_134);
+}
+
+#[test]
 fn raw_passthrough_failure_keeps_estimated_total_input_but_zeroes_billable_usage() {
     let route = raw_test_route(
         br#"{"model":"claude-sonnet-5","max_tokens":64,"stream":false,"messages":[{"role":"user","content":"hello from raw passthrough"}],"system":"You are concise."}"#,
@@ -24126,7 +24173,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
     let response = crate::anthropic::handling_fee_delivery::deliver(
         response,
         fee.clone(),
-        pricing,
+        pricing.clone(),
         "claude-sonnet-4-6".into(),
         true,
     )
@@ -24167,6 +24214,21 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
         "a consumed upstream risk is not a client disconnect"
     );
     assert_eq!(record.output_tokens, 1235);
+    assert_eq!(record.compat_input_tokens, 111);
+    let expected_cost = pricing.estimate(
+        "claude-sonnet-4-6",
+        crate::anthropic::cache::CacheUsage {
+            total_input_tokens: 111,
+            input_tokens: 111,
+            output_tokens: 1235,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            cache_creation_5m_input_tokens: 0,
+            cache_creation_1h_input_tokens: 0,
+        },
+    );
+    assert!(expected_cost.available);
+    assert!((record.estimated_cost_usd - expected_cost.cost_usd).abs() < 1e-12);
     let audit = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
     assert_eq!(audit["rawOutputTokens"], 1);
     assert_eq!(audit["addedOutputTokens"], 1234);

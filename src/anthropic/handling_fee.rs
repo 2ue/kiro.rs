@@ -36,6 +36,31 @@ fn invalid(code: &'static str, message: &'static str) -> HandlingFeeError {
     HandlingFeeError { code, message }
 }
 
+fn merge_positive_usage(
+    mut current: super::cache::CacheUsage,
+    incoming: super::cache::CacheUsage,
+) -> super::cache::CacheUsage {
+    if incoming.input_tokens > 0 {
+        current.input_tokens = incoming.input_tokens;
+    }
+    if incoming.output_tokens > 0 {
+        current.output_tokens = incoming.output_tokens;
+    }
+    if incoming.cache_read_input_tokens > 0 {
+        current.cache_read_input_tokens = incoming.cache_read_input_tokens;
+    }
+    if incoming.cache_creation_input_tokens > 0 {
+        current.cache_creation_input_tokens = incoming.cache_creation_input_tokens;
+        current.cache_creation_5m_input_tokens = incoming.cache_creation_5m_input_tokens;
+        current.cache_creation_1h_input_tokens = incoming.cache_creation_1h_input_tokens;
+    }
+    current.total_input_tokens = current
+        .input_tokens
+        .saturating_add(current.cache_read_input_tokens)
+        .saturating_add(current.cache_creation_input_tokens);
+    current
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HandlingFeeCharge {
@@ -66,6 +91,7 @@ impl HandlingFeeCharge {
 struct FeeObservation {
     matched_markers: BTreeSet<String>,
     reason_code: Option<String>,
+    upstream_usage: Option<super::cache::CacheUsage>,
     public_refusal: Option<super::risk_error::RiskError>,
     terminal_public_refusal: Option<super::risk_error::RiskError>,
     charge: Option<HandlingFeeCharge>,
@@ -109,6 +135,17 @@ impl HandlingFeeState {
         effective.matched_error_markers = matched.clone();
         let mut state = self.inner.lock();
         state.matched_markers.extend(matched);
+        if let Some(token_usage) = metadata
+            .token_usage
+            .as_ref()
+            .filter(|usage| super::cache::metadata_usage_has_signal(usage))
+        {
+            let incoming = super::cache::usage_from_metadata_or_estimate(Some(token_usage), 0, 0);
+            state.upstream_usage = Some(match state.upstream_usage {
+                Some(previous) => merge_positive_usage(previous, incoming),
+                None => incoming,
+            });
+        }
         let risk = public_refusal
             .unwrap_or_else(|| super::risk_error::RiskError::from_metadata(&effective));
         state.reason_code.get_or_insert_with(|| risk.code.clone());
@@ -129,6 +166,7 @@ impl HandlingFeeState {
     pub(crate) fn begin_risk_handoff(&self) {
         let mut state = self.inner.lock();
         state.terminal_public_refusal = None;
+        state.upstream_usage = None;
     }
     /// A replacement attempt is an explicit final-owner handoff. Intermediate
     /// usage may have provisionally selected raw=0; the eventual target owns its
@@ -137,11 +175,21 @@ impl HandlingFeeState {
     pub(crate) fn begin_new_attempt(&self) {
         let mut state = self.inner.lock();
         state.terminal_public_refusal = None;
+        state.upstream_usage = None;
         state.charge = None;
         state.error = None;
     }
     pub(crate) fn terminal_public_refusal(&self) -> Option<super::risk_error::RiskError> {
         self.inner.lock().terminal_public_refusal.clone()
+    }
+    pub(crate) fn set_observed_upstream_usage(&self, usage: super::cache::CacheUsage) {
+        self.inner.lock().upstream_usage = Some(usage);
+    }
+    /// Token usage from the matched authoritative upstream event. A risk fee is
+    /// additive: refusal adapters use this snapshot to retain input and cache
+    /// usage instead of publishing only the extra output-token charge.
+    pub(crate) fn observed_upstream_usage(&self) -> Option<super::cache::CacheUsage> {
+        self.inner.lock().upstream_usage
     }
     /// Inspect only an actual upstream HTTP-error body or SSE `error` frame.
     /// The caller establishes transport provenance; this parser never visits
@@ -298,6 +346,7 @@ impl HandlingFeeState {
             let mut observation = copy.inner.lock();
             observation.matched_markers = state.matched_markers.clone();
             observation.reason_code = state.reason_code.clone();
+            observation.upstream_usage = state.upstream_usage;
         }
         drop(state);
         copy.charge(pricing, model, raw_output_tokens)
@@ -583,7 +632,7 @@ pub(crate) async fn receipt_hint(
 mod tests {
     use super::super::pricing::ModelPricing;
     use super::*;
-    use crate::kiro::model::events::{MetadataRefusal, MetadataStopDetails};
+    use crate::kiro::model::events::{MetadataRefusal, MetadataStopDetails, MetadataTokenUsage};
     use std::sync::Arc;
 
     fn configuration(mode: UpstreamHandlingFeeMode) -> UpstreamHandlingFeeConfig {
@@ -610,6 +659,67 @@ mod tests {
     }
     fn state(config: UpstreamHandlingFeeConfig) -> HandlingFeeState {
         HandlingFeeState::new(config, vec!["CONTENT_FILTERED".into(), "CYBER".into()])
+    }
+
+    #[test]
+    fn trusted_refusal_keeps_upstream_input_cache_and_output_as_fee_base() {
+        let mut event = metadata();
+        event.token_usage = Some(MetadataTokenUsage {
+            uncached_input_tokens: 1_000,
+            output_tokens: 900,
+            cache_read_input_tokens: 250,
+            cache_write_input_tokens: 500,
+            ..Default::default()
+        });
+        let fee = state(configuration(UpstreamHandlingFeeMode::OutputTokens));
+        assert!(fee.observe_trusted(&event));
+        let upstream = fee.observed_upstream_usage().unwrap();
+        assert_eq!(upstream.input_tokens, 1_000);
+        assert_eq!(upstream.cache_read_input_tokens, 250);
+        assert_eq!(upstream.cache_creation_input_tokens, 500);
+        assert_eq!(upstream.output_tokens, 900);
+
+        let charge = fee
+            .charge(
+                &PricingCatalog::default(),
+                "claude-sonnet-5",
+                upstream.output_tokens,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(charge.raw_output_tokens, 900);
+        assert_eq!(charge.billable_output_tokens, 919);
+    }
+
+    #[test]
+    fn risk_retry_clears_attempt_usage_but_preserves_one_request_fee() {
+        for handoff in [false, true] {
+            let fee = state(configuration(UpstreamHandlingFeeMode::OutputTokens));
+            let mut event = metadata();
+            event.token_usage = Some(MetadataTokenUsage {
+                uncached_input_tokens: 1_000,
+                output_tokens: 900,
+                cache_read_input_tokens: 250,
+                cache_write_input_tokens: 500,
+                ..Default::default()
+            });
+            assert!(fee.observe_trusted(&event));
+            assert!(fee.observed_upstream_usage().is_some());
+            if handoff {
+                fee.begin_risk_handoff();
+            } else {
+                fee.begin_new_attempt();
+            }
+            assert!(fee.matched());
+            assert!(fee.terminal_public_refusal().is_none());
+            assert!(fee.observed_upstream_usage().is_none());
+            let charge = fee
+                .charge(&PricingCatalog::default(), "claude-sonnet-5", 0)
+                .unwrap()
+                .unwrap();
+            assert_eq!(charge.raw_output_tokens, 0);
+            assert_eq!(charge.billable_output_tokens, 19);
+        }
     }
 
     #[test]

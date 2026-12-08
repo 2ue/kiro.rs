@@ -14,6 +14,7 @@ use axum::{
 use futures::{Stream, StreamExt};
 use serde_json::{Value, json};
 
+use super::cache::CacheUsage;
 use super::{
     handling_fee::HandlingFeeState, pricing::PricingCatalog, response_delivery::Delivery,
     stream::SseEvent,
@@ -42,8 +43,29 @@ fn refusal_text(error: &Value) -> Option<String> {
     ))
 }
 
-fn usage(output: i32) -> Value {
-    json!({"input_tokens":0,"output_tokens":output,"cache_read_input_tokens":0,"cache_creation_input_tokens":0})
+fn usage(usage: CacheUsage) -> Value {
+    let mut value = usage.to_anthropic_usage_json();
+    // Keep the established refusal shape while preserving the standard TTL
+    // breakdown. These optional normal-generation fields were never emitted
+    // by the refusal adapter.
+    value
+        .as_object_mut()
+        .unwrap()
+        .remove("output_tokens_details");
+    value.as_object_mut().unwrap().remove("server_tool_use");
+    value
+}
+
+fn refusal_usage(fee: &HandlingFeeState, output_tokens: i32) -> CacheUsage {
+    let mut usage = fee
+        .observed_upstream_usage()
+        .unwrap_or_else(super::response_delivery::zero_usage);
+    usage.output_tokens = output_tokens;
+    usage.total_input_tokens = usage
+        .input_tokens
+        .saturating_add(usage.cache_read_input_tokens)
+        .saturating_add(usage.cache_creation_input_tokens);
+    usage
 }
 
 pub(crate) async fn deliver(
@@ -155,9 +177,33 @@ pub(crate) async fn deliver(
                 .pointer("/usage/output_tokens")
                 .and_then(Value::as_i64)
             && let Ok(output) = i32::try_from(output)
-            && let Ok(Some(charge)) = fee.charge(&pricing, &model, output)
+            && let Some(charge) = fee
+                .charge(
+                    &pricing,
+                    &model,
+                    fee.terminal_public_refusal()
+                        .and_then(|_| fee.observed_upstream_usage())
+                        .map(|usage| usage.output_tokens)
+                        .unwrap_or(output),
+                )
+                .ok()
+                .flatten()
         {
             value["usage"]["output_tokens"] = json!(charge.billable_output_tokens);
+            if fee.terminal_public_refusal().is_some()
+                && let Some(upstream_usage) = fee.observed_upstream_usage()
+            {
+                value["usage"]["input_tokens"] = json!(upstream_usage.input_tokens);
+                value["usage"]["cache_read_input_tokens"] =
+                    json!(upstream_usage.cache_read_input_tokens);
+                value["usage"]["cache_creation_input_tokens"] =
+                    json!(upstream_usage.cache_creation_input_tokens);
+                if let Some(breakdown) = upstream_usage.cache_creation_breakdown_json() {
+                    value["usage"]["cache_creation"] = breakdown;
+                } else if let Some(usage) = value["usage"].as_object_mut() {
+                    usage.remove("cache_creation");
+                }
+            }
             parts.headers.remove(header::CONTENT_LENGTH);
             parts.headers.remove(header::CONTENT_ENCODING);
             return Response::from_parts(parts, Json(value).into_response().into_body());
@@ -186,7 +232,14 @@ pub(crate) async fn deliver(
             )
         })
         .or_else(|| parsed.as_ref().and_then(refusal_text));
-    let charge = fee.charge(&pricing, &model, 0).ok().flatten();
+    let raw_output_tokens = fee
+        .observed_upstream_usage()
+        .map(|usage| usage.output_tokens)
+        .unwrap_or_default();
+    let charge = fee
+        .charge(&pricing, &model, raw_output_tokens)
+        .ok()
+        .flatten();
     if let (Some(text), Some(charge)) = (text, charge) {
         let id = parts
             .headers
@@ -197,13 +250,20 @@ pub(crate) async fn deliver(
             .to_string();
         let value = json!({"id":id,"type":"message","role":"assistant","model":model,
             "content":[{"type":"text","text":text}],"stop_reason":"end_turn","stop_sequence":null,
-            "usage":usage(charge.billable_output_tokens)});
+            "usage":usage(refusal_usage(&fee, charge.billable_output_tokens))});
         parts.status = StatusCode::OK;
         parts.headers.remove(header::CONTENT_LENGTH);
         parts.headers.remove(header::CONTENT_ENCODING);
         parts.headers.remove(header::RETRY_AFTER);
         if requested_stream {
-            let events = refusal_events(&id, &model, &text, charge.billable_output_tokens, 0, true);
+            let events = refusal_events(
+                &id,
+                &model,
+                &text,
+                refusal_usage(&fee, charge.billable_output_tokens),
+                0,
+                true,
+            );
             parts.headers.insert(
                 header::CONTENT_TYPE,
                 axum::http::HeaderValue::from_static("text/event-stream"),
@@ -246,7 +306,11 @@ fn billable_http_sse_refusal(
     let Some(risk) = fee.terminal_public_refusal() else {
         return response;
     };
-    let Ok(Some(charge)) = fee.charge(pricing, model, 0) else {
+    let raw_output_tokens = fee
+        .observed_upstream_usage()
+        .map(|usage| usage.output_tokens)
+        .unwrap_or_default();
+    let Ok(Some(charge)) = fee.charge(pricing, model, raw_output_tokens) else {
         return response;
     };
     let text = format!(
@@ -280,7 +344,7 @@ fn billable_http_sse_refusal(
                 &id,
                 model,
                 &text,
-                charge.billable_output_tokens,
+                refusal_usage(fee, charge.billable_output_tokens),
                 0,
                 true,
             )),
@@ -292,7 +356,7 @@ fn billable_http_sse_refusal(
     );
     let value = json!({"id":id,"type":"message","role":"assistant","model":model,
         "content":[{"type":"text","text":text}],"stop_reason":"end_turn","stop_sequence":null,
-        "usage":usage(charge.billable_output_tokens)});
+        "usage":usage(refusal_usage(fee, charge.billable_output_tokens))});
     Response::from_parts(parts, Json(value).into_response().into_body())
 }
 
@@ -300,19 +364,21 @@ fn refusal_events(
     id: &str,
     model: &str,
     text: &str,
-    output: i32,
+    billable_usage: CacheUsage,
     index: i64,
     include_start: bool,
 ) -> String {
     let mut events = Vec::new();
     if include_start {
-        events.push(SseEvent::new("message_start", json!({"type":"message_start","message":{"id":id,"type":"message","role":"assistant","model":model,"content":[],"stop_reason":null,"stop_sequence":null,"usage":usage(0)}})));
+        let mut initial_usage = billable_usage;
+        initial_usage.output_tokens = 0;
+        events.push(SseEvent::new("message_start", json!({"type":"message_start","message":{"id":id,"type":"message","role":"assistant","model":model,"content":[],"stop_reason":null,"stop_sequence":null,"usage":usage(initial_usage)}})));
     }
     events.extend([
         SseEvent::new("content_block_start", json!({"type":"content_block_start","index":index,"content_block":{"type":"text","text":""}})),
         SseEvent::new("content_block_delta", json!({"type":"content_block_delta","index":index,"delta":{"type":"text_delta","text":text}})),
         SseEvent::new("content_block_stop", json!({"type":"content_block_stop","index":index})),
-        SseEvent::new("message_delta", json!({"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":output}})),
+        SseEvent::new("message_delta", json!({"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":usage(billable_usage)})),
         SseEvent::new("message_stop", json!({"type":"message_stop"})),
     ]);
     events
@@ -412,6 +478,21 @@ impl FeeStream {
                 .to_string();
             if kind == "message_start" {
                 self.started = true;
+                if self.fee.terminal_public_refusal().is_some()
+                    && let Some(upstream_usage) = self.fee.observed_upstream_usage()
+                {
+                    value["message"]["usage"]["input_tokens"] = json!(upstream_usage.input_tokens);
+                    value["message"]["usage"]["cache_read_input_tokens"] =
+                        json!(upstream_usage.cache_read_input_tokens);
+                    value["message"]["usage"]["cache_creation_input_tokens"] =
+                        json!(upstream_usage.cache_creation_input_tokens);
+                    if let Some(breakdown) = upstream_usage.cache_creation_breakdown_json() {
+                        value["message"]["usage"]["cache_creation"] = breakdown;
+                    } else if let Some(usage) = value["message"]["usage"].as_object_mut() {
+                        usage.remove("cache_creation");
+                    }
+                    rewritten = true;
+                }
                 if let Some(model) = value
                     .pointer("/message/model")
                     .and_then(Value::as_str)
@@ -442,10 +523,22 @@ impl FeeStream {
                     .pointer("/usage/output_tokens")
                     .and_then(Value::as_i64)
                 && let Ok(output) = i32::try_from(output)
-                && let Ok(Some(charge)) =
-                    self.fee.preview_charge(&self.pricing, &self.model, output)
+                && let Ok(Some(charge)) = self.fee.preview_charge(
+                    &self.pricing,
+                    &self.model,
+                    self.fee
+                        .terminal_public_refusal()
+                        .and_then(|_| self.fee.observed_upstream_usage())
+                        .map(|usage| usage.output_tokens)
+                        .unwrap_or(output),
+                )
             {
                 value["usage"]["output_tokens"] = json!(charge.billable_output_tokens);
+                if self.fee.terminal_public_refusal().is_some()
+                    && self.fee.observed_upstream_usage().is_some()
+                {
+                    value["usage"] = usage(refusal_usage(&self.fee, charge.billable_output_tokens));
+                }
                 rewritten = true;
             }
             self.delivered.observe_value(value);
@@ -518,16 +611,23 @@ impl FeeStream {
                 }
             }
         }
+        let observed_output_tokens = self
+            .fee
+            .observed_upstream_usage()
+            .map(|usage| usage.output_tokens)
+            .unwrap_or_default();
         let Ok(Some(charge)) = self.fee.charge(
             &self.pricing,
             &self.model,
-            delivered.partial_usage().output_tokens,
+            observed_output_tokens.max(delivered.partial_usage().output_tokens),
         ) else {
             return false;
         };
         self.flush_pending_tool(true);
         if !self.started {
-            self.push("message_start", json!({"type":"message_start","message":{"id":"msg_policy_refusal","type":"message","role":"assistant","model":self.model,"content":[],"stop_reason":null,"stop_sequence":null,"usage":usage(0)}}));
+            let mut initial_usage = refusal_usage(&self.fee, 0);
+            initial_usage.output_tokens = 0;
+            self.push("message_start", json!({"type":"message_start","message":{"id":"msg_policy_refusal","type":"message","role":"assistant","model":self.model,"content":[],"stop_reason":null,"stop_sequence":null,"usage":usage(initial_usage)}}));
             self.started = true;
         }
         let open = std::mem::take(&mut self.open_blocks);
@@ -544,7 +644,8 @@ impl FeeStream {
             "content_block_stop",
             json!({"type":"content_block_stop","index":index}),
         );
-        self.push("message_delta", json!({"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":charge.billable_output_tokens}}));
+        let billable_usage = refusal_usage(&self.fee, charge.billable_output_tokens);
+        self.push("message_delta", json!({"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":usage(billable_usage)}));
         self.push("message_stop", json!({"type":"message_stop"}));
         self.terminal = true;
         true
@@ -686,6 +787,168 @@ mod tests {
         .response(StatusCode::FORBIDDEN, "req_fee_delivery")
     }
 
+    fn observed_refusal_usage(fee: &HandlingFeeState) {
+        fee.set_observed_upstream_usage(CacheUsage {
+            total_input_tokens: 1_750,
+            input_tokens: 1_000,
+            output_tokens: 900,
+            cache_creation_input_tokens: 500,
+            cache_read_input_tokens: 250,
+            cache_creation_5m_input_tokens: 500,
+            cache_creation_1h_input_tokens: 0,
+        });
+    }
+
+    #[tokio::test]
+    async fn handling_fee_json_refusal_keeps_real_input_cache_and_adds_to_raw_output() {
+        let fee = fee(true);
+        observed_refusal_usage(&fee);
+        let source = Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({
+                "id":"msg_fee_json",
+                "type":"message",
+                "role":"assistant",
+                "model":"claude-sonnet-4-6",
+                "content":[],
+                "usage":{"input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}
+            }).to_string()))
+            .unwrap();
+        let response = deliver(
+            source,
+            fee,
+            Arc::new(PricingCatalog::default()),
+            "claude-sonnet-4-6".into(),
+            false,
+        )
+        .await;
+        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let value: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["usage"]["input_tokens"], 1_000);
+        assert_eq!(value["usage"]["cache_read_input_tokens"], 250);
+        assert_eq!(value["usage"]["cache_creation_input_tokens"], 500);
+        assert_eq!(value["usage"]["output_tokens"], 2_134);
+    }
+
+    #[tokio::test]
+    async fn handling_fee_stream_refusal_keeps_real_input_cache_and_adds_to_raw_output() {
+        let fee = fee(true);
+        observed_refusal_usage(&fee);
+        let start = SseEvent::new("message_start", json!({
+            "type":"message_start",
+            "message":{"id":"msg_fee_stream","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[],"usage":{"input_tokens":1000,"output_tokens":0,"cache_read_input_tokens":250,"cache_creation_input_tokens":500}}
+        })).to_sse_string();
+        let error = SseEvent::new("error", json!({
+            "type":"error",
+            "error":{"type":"permission_error","code":"upstream_cyber","source":"upstream","message":"refused"}
+        })).to_sse_string();
+        let source = Response::builder()
+            .header(header::CONTENT_TYPE, "text/event-stream")
+            .body(Body::from(format!("{start}{error}")))
+            .unwrap();
+        let response = deliver(
+            source,
+            fee,
+            Arc::new(PricingCatalog::default()),
+            "claude-sonnet-4-6".into(),
+            true,
+        )
+        .await;
+        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        let events = body
+            .split("\n\n")
+            .filter_map(|event| event_value(event.as_bytes()))
+            .collect::<Vec<_>>();
+        let start = events
+            .iter()
+            .find(|event| event["type"] == "message_start")
+            .unwrap();
+        let end = events
+            .iter()
+            .find(|event| event["type"] == "message_delta")
+            .unwrap();
+        assert_eq!(start["message"]["usage"]["input_tokens"], 1_000);
+        assert_eq!(start["message"]["usage"]["cache_read_input_tokens"], 250);
+        assert_eq!(
+            start["message"]["usage"]["cache_creation_input_tokens"],
+            500
+        );
+        assert_eq!(end["usage"]["output_tokens"], 2_134);
+    }
+
+    #[tokio::test]
+    async fn handling_fee_late_refusal_usage_corrects_an_already_delivered_start() {
+        let fee = fee(false);
+        let start = SseEvent::new("message_start", json!({
+            "type":"message_start", "message":{"id":"msg_late_fee","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[],"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}
+        })).to_sse_string();
+        let late_fee = fee.clone();
+        let (ready, wait) = tokio::sync::oneshot::channel();
+        let chunks = futures::stream::once(async move { Ok::<_,std::io::Error>(Bytes::from(start)) })
+            .chain(futures::stream::once(async move {
+                wait.await.unwrap();
+                let metadata = serde_json::from_value(json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER"}}})).unwrap();
+                assert!(late_fee.observe_trusted(&metadata));
+                late_fee.set_observed_upstream_usage(CacheUsage {
+                    total_input_tokens:1750, input_tokens:1000, output_tokens:900,
+                    cache_read_input_tokens:250, cache_creation_input_tokens:500,
+                    cache_creation_5m_input_tokens:400, cache_creation_1h_input_tokens:100,
+                });
+                Ok(Bytes::from(SseEvent::new("error", json!({"type":"error","error":{"type":"permission_error","source":"upstream","message":"refused"}})).to_sse_string()))
+            }));
+        let source = Response::builder()
+            .header(header::CONTENT_TYPE, "text/event-stream")
+            .body(Body::from_stream(chunks))
+            .unwrap();
+        let response = deliver(
+            source,
+            fee,
+            Arc::new(PricingCatalog::default()),
+            "claude-sonnet-4-6".into(),
+            true,
+        )
+        .await;
+        let mut stream = response.into_body().into_data_stream();
+        let first = stream.next().await.unwrap().unwrap();
+        assert_eq!(
+            event_value(&first).unwrap()["message"]["usage"]["input_tokens"],
+            0
+        );
+        ready.send(()).unwrap();
+        let mut wire = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            wire.extend_from_slice(&chunk.unwrap());
+        }
+        let wire = String::from_utf8(wire).unwrap();
+        let events = wire
+            .split("\n\n")
+            .filter_map(|event| event_value(event.as_bytes()))
+            .collect::<Vec<_>>();
+        let end = events
+            .iter()
+            .find(|event| event["type"] == "message_delta")
+            .unwrap();
+        assert_eq!(end["usage"]["input_tokens"], 1000);
+        assert_eq!(end["usage"]["cache_read_input_tokens"], 250);
+        assert_eq!(end["usage"]["cache_creation_input_tokens"], 500);
+        assert_eq!(
+            end["usage"]["cache_creation"]["ephemeral_5m_input_tokens"],
+            400
+        );
+        assert_eq!(
+            end["usage"]["cache_creation"]["ephemeral_1h_input_tokens"],
+            100
+        );
+        assert_eq!(end["usage"]["output_tokens"], 2134);
+        assert_eq!(wire.matches("event: message_stop").count(), 1);
+    }
+
     #[tokio::test]
     async fn global_pool_screening_fee_progress_usage_does_not_settle_intermediate_total() {
         let fee = fee(true);
@@ -818,7 +1081,14 @@ mod tests {
 
     #[tokio::test]
     async fn handling_fee_delivery_partial_stream_charges_once_and_preserves_prior_content() {
-        let prefix = refusal_events("msg_partial", "claude-sonnet-4-6", "abcd", 0, 0, true);
+        let prefix = refusal_events(
+            "msg_partial",
+            "claude-sonnet-4-6",
+            "abcd",
+            crate::anthropic::response_delivery::zero_usage(),
+            0,
+            true,
+        );
         let prefix = prefix.split("event: message_delta").next().unwrap();
         let error=SseEvent::new("error",json!({"type":"error","error":{"type":"permission_error","code":"upstream_cyber","source":"upstream","message":"CYBER refusal"}})).to_sse_string();
         let wire = format!("{prefix}{error}");
@@ -853,7 +1123,14 @@ mod tests {
     #[tokio::test]
     async fn handling_fee_delivery_crlf_and_mixed_delimiters_preserve_the_charge() {
         for mixed in [false, true] {
-            let prefix = refusal_events("msg_crlf", "claude-sonnet-4-6", "abcd", 0, 0, true);
+            let prefix = refusal_events(
+                "msg_crlf",
+                "claude-sonnet-4-6",
+                "abcd",
+                crate::anthropic::response_delivery::zero_usage(),
+                0,
+                true,
+            );
             let prefix = prefix.split("event: message_delta").next().unwrap();
             let error = SseEvent::new("error", json!({"type":"error","error":{"type":"permission_error","code":"upstream_cyber","source":"upstream","message":"CYBER refusal"}})).to_sse_string();
             let prefix = prefix.replace('\n', "\r\n");
@@ -958,7 +1235,7 @@ mod tests {
         let mut frames = vec![
             SseEvent::new(
                 "message_start",
-                json!({"type":"message_start","message":{"id":"msg_tool","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[],"usage":usage(0)}}),
+                json!({"type":"message_start","message":{"id":"msg_tool","type":"message","role":"assistant","model":"claude-sonnet-4-6","content":[],"usage":usage(crate::anthropic::response_delivery::zero_usage())}}),
             ),
             SseEvent::new(
                 "content_block_start",
@@ -1208,7 +1485,14 @@ mod tests {
 
     #[tokio::test]
     async fn handling_fee_delivery_body_error_after_match_preserves_actual_partial_usage() {
-        let prefix = refusal_events("msg_read_error", "claude-sonnet-4-6", "abcd", 0, 0, true);
+        let prefix = refusal_events(
+            "msg_read_error",
+            "claude-sonnet-4-6",
+            "abcd",
+            crate::anthropic::response_delivery::zero_usage(),
+            0,
+            true,
+        );
         let prefix = prefix
             .split("event: message_delta")
             .next()

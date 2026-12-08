@@ -11222,16 +11222,40 @@ impl ExternalPoolManager {
                 .unwrap_or_else(|| estimated_external_request_input_tokens(route, None))
         };
         let usage = billing.as_ref().map(|billing| billing.reported_usage);
+        let mut raw_usage = billing.as_ref().map(|billing| billing.raw_usage);
+        let current_refusal_usage = route
+            .inference_attempt_budget
+            .handling_fee()
+            .filter(|fee| {
+                status != UsageRecordStatus::Success && fee.terminal_public_refusal().is_some()
+            })
+            .and_then(|fee| {
+                raw_usage
+                    .map(|raw| {
+                        let mut raw = external_usage_cache_snapshot(raw);
+                        // A start-only upstream snapshot has no final output
+                        // count. Keep the delivered estimate in that case.
+                        raw.output_tokens = raw
+                            .output_tokens
+                            .max(usage.map(|usage| usage.output_tokens).unwrap_or_default());
+                        raw
+                    })
+                    .or_else(|| fee.observed_upstream_usage())
+            });
         let input_tokens = request_input_tokens;
-        let standard_usage = external_standard_usage_for_status(
-            if billing.is_some() {
-                UsageRecordStatus::Success
-            } else {
-                status
-            },
-            request_input_tokens,
-            usage,
-        );
+        let standard_usage = current_refusal_usage
+            .map(external_usage_snapshot)
+            .unwrap_or_else(|| {
+                external_standard_usage_for_status(
+                    if billing.is_some() {
+                        UsageRecordStatus::Success
+                    } else {
+                        status
+                    },
+                    request_input_tokens,
+                    usage,
+                )
+            });
         let compat_input_tokens = standard_usage.input_tokens;
         let billable_input_tokens = standard_usage.billable_input_tokens;
         let mut output_tokens = standard_usage.output_tokens;
@@ -11247,10 +11271,30 @@ impl ExternalPoolManager {
             .filter(|billing| billing.pricing_available)
             .map(|billing| billing.billable_cost_usd)
             .unwrap_or(0.0);
+        let mut original_cost_usd = billing
+            .as_ref()
+            .map(|billing| billing.raw_cost_usd)
+            .unwrap_or(0.0);
         let mut pricing_model = billing
             .as_ref()
             .and_then(|billing| billing.pricing_model.clone());
-        let usage_source = external_record_usage_source(billing.as_ref(), usage.is_some());
+        let mut usage_source = external_record_usage_source(billing.as_ref(), usage.is_some());
+        if let Some(refusal_usage) = current_refusal_usage {
+            let model = billing
+                .as_ref()
+                .and_then(|billing| billing.pricing_model.clone())
+                .or_else(|| route.upstream_model.clone())
+                .unwrap_or_else(|| route.requested_model());
+            let estimate = route.pricing_catalog.estimate(&model, refusal_usage);
+            estimated_cost_usd = estimate.cost_usd;
+            pricing_available = estimate.available;
+            pricing_model = Some(estimate.model);
+            if billing.is_none() {
+                raw_usage = Some(external_usage_snapshot(refusal_usage));
+                original_cost_usd = estimated_cost_usd;
+                usage_source = UsageSource::UpstreamMetadata;
+            }
+        }
         let duration_ms = route.started_at.elapsed().as_millis() as u64;
         let external_outbound_model = attempts
             .iter()
@@ -11259,6 +11303,9 @@ impl ExternalPoolManager {
         let latency_trace = external_usage_latency_trace(route);
         let mut error_metadata = error_diagnostics.metadata;
         if let Some(fee) = route.inference_attempt_budget.handling_fee() {
+            if fee.matched() {
+                fee.set_observed_upstream_usage(external_usage_cache_snapshot(standard_usage));
+            }
             match fee.charge(
                 &route.pricing_catalog,
                 &route.requested_model(),
@@ -11312,7 +11359,7 @@ impl ExternalPoolManager {
             credential_label: None,
             status,
             usage_source,
-            raw_usage: billing.as_ref().map(|billing| billing.raw_usage),
+            raw_usage,
             total_input_tokens: input_tokens,
             compat_input_tokens,
             billable_input_tokens,
@@ -11328,10 +11375,7 @@ impl ExternalPoolManager {
             // unavailable raw price with the shaped/billable estimate: that
             // would make the generic "original cost" field silently change
             // meaning.
-            original_cost_usd: billing
-                .as_ref()
-                .map(|billing| billing.raw_cost_usd)
-                .unwrap_or(0.0),
+            original_cost_usd,
             kiro_metering_usage: 0.0,
             pricing_available,
             pricing_model,
@@ -11426,6 +11470,20 @@ fn external_standard_usage_for_status(
         cache_read_input_tokens: 0,
         cache_creation_5m_input_tokens: 0,
         cache_creation_1h_input_tokens: 0,
+    }
+}
+
+fn external_usage_cache_snapshot(
+    usage: ExternalPoolUsageSnapshot,
+) -> crate::anthropic::cache::CacheUsage {
+    crate::anthropic::cache::CacheUsage {
+        total_input_tokens: usage.total_input_tokens,
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        cache_creation_input_tokens: usage.cache_creation_input_tokens,
+        cache_read_input_tokens: usage.cache_read_input_tokens,
+        cache_creation_5m_input_tokens: usage.cache_creation_5m_input_tokens,
+        cache_creation_1h_input_tokens: usage.cache_creation_1h_input_tokens,
     }
 }
 

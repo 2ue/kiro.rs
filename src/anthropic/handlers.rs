@@ -6052,6 +6052,19 @@ impl CredentialUsageContext {
             }
         });
         if let Some(fee) = self.request.latency.inference_attempt_budget.handling_fee() {
+            if status != UsageRecordStatus::Success && fee.terminal_public_refusal().is_some() {
+                // A trusted upstream risk refusal can consume real input and
+                // cache tokens even when no answer is delivered. Keep that
+                // usage as the billing base; the configured fee is additive.
+                if let Some(raw_usage) = raw_usage {
+                    standard_usage = raw_usage;
+                } else if let Some(upstream_usage) = fee.observed_upstream_usage() {
+                    standard_usage = upstream_usage;
+                }
+            }
+            if fee.matched() {
+                fee.set_observed_upstream_usage(standard_usage);
+            }
             match fee.charge(
                 &self.request.pricing_catalog,
                 &self.request.model,

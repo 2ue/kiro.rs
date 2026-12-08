@@ -4825,7 +4825,7 @@ async fn handler_eventstream_fault_upstream(
                     json!({"content":"abcd"}),
                 ));
             }
-            body.extend(eventstream_test_frame("metadataEvent", json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER","explanation":"fixture refusal"}}, "tokenUsage":{"uncachedInputTokens":1000,"outputTokens":900,"cacheWriteInputTokens":500}})));
+            body.extend(eventstream_test_frame("metadataEvent", json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER","explanation":"fixture refusal"}}, "tokenUsage":{"uncachedInputTokens":1000,"outputTokens":900,"cacheReadInputTokens":250,"cacheWriteInputTokens":500}})));
             body.extend(eventstream_test_frame(
                 "meteringEvent",
                 json!({"usage":0.42}),
@@ -21186,6 +21186,29 @@ fn handling_fee_e2e_public_output(body: &str, path: &str, stream: bool) -> i64 {
     value.expect("billable output usage must reach the caller")
 }
 
+fn handling_fee_e2e_public_input_usage(body: &str, stream: bool) -> (i64, i64, i64) {
+    let usage = if stream {
+        body.lines()
+            .filter_map(|line| line.strip_prefix("data:"))
+            .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
+            .find(|value| value["type"] == "message_start")
+            .map(|value| value["message"]["usage"].clone())
+            .expect("streaming refusal includes message_start usage")
+    } else {
+        let value: Value = serde_json::from_str(body).expect("billable JSON response");
+        value["usage"].clone()
+    };
+    (
+        usage["input_tokens"].as_i64().unwrap_or_default(),
+        usage["cache_read_input_tokens"]
+            .as_i64()
+            .unwrap_or_default(),
+        usage["cache_creation_input_tokens"]
+            .as_i64()
+            .unwrap_or_default(),
+    )
+}
+
 #[test]
 fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence() {
     run_handling_fee_e2e_fixture("handling-fee-native-e2e", || async {
@@ -21229,16 +21252,31 @@ fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence()
                 );
                 assert!(manager.export_credentials().iter().all(|c| !c.disabled));
                 let record = usage_record_for_request(&recorder, &request_id);
-                assert_eq!(record.billable_input_tokens, 0);
-                assert_eq!(record.cache_read_input_tokens, 0);
-                assert_eq!(record.cache_creation_input_tokens, 0);
+                let raw = record
+                    .raw_usage
+                    .as_ref()
+                    .expect("raw upstream or request-estimated usage is retained");
+                assert_eq!(record.compat_input_tokens, raw.input_tokens);
+                assert_eq!(
+                    record.billable_input_tokens,
+                    raw.input_tokens + raw.cache_creation_input_tokens
+                );
+                assert_eq!(record.cache_read_input_tokens, raw.cache_read_input_tokens);
+                assert_eq!(
+                    record.cache_creation_input_tokens,
+                    raw.cache_creation_input_tokens
+                );
                 let output = handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream);
                 assert_eq!(output, i64::from(record.output_tokens));
                 let audit = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
                 assert_eq!(audit["applied"], true);
                 assert_eq!(audit["addedOutputTokens"], 1234);
                 assert_eq!(audit["billableOutputTokens"].as_i64(), Some(output));
-                assert_eq!(audit["rawOutputTokens"].as_i64(), Some(output - 1234));
+                assert_eq!(
+                    audit["rawOutputTokens"].as_i64(),
+                    Some(i64::from(raw.output_tokens))
+                );
+                assert_eq!(output, i64::from(raw.output_tokens) + 1234);
                 assert!(output >= 1234);
                 if matches!(
                     fault,
@@ -21250,17 +21288,24 @@ fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence()
                         .as_ref()
                         .expect("observed upstream metadata survives the early refusal stop");
                     assert_eq!(raw.output_tokens, 900);
+                    assert_eq!(raw.input_tokens, 1000);
+                    assert_eq!(raw.cache_read_input_tokens, 250);
                     assert_eq!(raw.cache_creation_input_tokens, 500);
+                    assert_eq!(
+                        handling_fee_e2e_public_input_usage(&body, stream),
+                        (1000, 250, 500),
+                        "the refusal response retains real input and cache usage"
+                    );
                 }
                 if matches!(fault, HandlerEventStreamFault::ZeroOutputRefusal) {
-                    assert_eq!(output, 1234);
+                    assert_eq!(output, 2134);
                 }
                 if matches!(fault, HandlerEventStreamFault::PartialOutputRefusal)
                     && body.contains("abcd")
                 {
                     assert_eq!(
-                        output, 1235,
-                        "only actually delivered partial text is added"
+                        output, 2134,
+                        "observed upstream output remains the base for the additive fee"
                     );
                 }
                 if stream {
@@ -21345,8 +21390,11 @@ fn handling_fee_e2e_openai_adapters_preserve_billable_usage_and_clear_refusal() 
                 assert!(!body.contains("event: error"));
                 let request_id = headers["request-id"].to_str().unwrap();
                 let record = usage_record_for_request(&recorder, request_id);
-                assert_eq!(handling_fee_e2e_public_output(&body, path, stream), 1234);
-                assert_eq!(record.output_tokens, 1234);
+                assert_eq!(handling_fee_e2e_public_output(&body, path, stream), 2134);
+                assert_eq!(record.output_tokens, 2134);
+                assert_eq!(record.compat_input_tokens, 1000);
+                assert_eq!(record.cache_read_input_tokens, 250);
+                assert_eq!(record.cache_creation_input_tokens, 500);
                 assert_eq!(record.endpoint, path);
                 assert_eq!(upstream.hits(), 1);
                 assert!(manager.export_credentials().iter().all(|c| !c.disabled));
@@ -22278,16 +22326,16 @@ fn handling_fee_e2e_usd_uses_manual_output_price_ceil_and_matches_settlement() {
             assert!(body.contains("refused"));
             assert_eq!(
                 handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
-                2001
+                2901
             );
             let record = usage_record_for_request(&recorder, &request_id);
-            assert_eq!(record.output_tokens, 2001);
+            assert_eq!(record.output_tokens, 2901);
             let audit = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
             assert_eq!(audit["mode"], "usd");
             assert_eq!(audit["configuredAmountUnits"], 5_000_001);
-            assert_eq!(audit["rawOutputTokens"], 0);
+            assert_eq!(audit["rawOutputTokens"], 900);
             assert_eq!(audit["addedOutputTokens"], 2001);
-            assert_eq!(audit["billableOutputTokens"], 2001);
+            assert_eq!(audit["billableOutputTokens"], 2901);
             assert_eq!(audit["outputCostPerToken"], json!(0.000025));
             assert_eq!(upstream.hits(), 1);
             assert!(
