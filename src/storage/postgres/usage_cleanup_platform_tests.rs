@@ -315,7 +315,8 @@ async fn postgres_platform_cleanup_checks_summary_coverage_before_delete_and_adv
     let Some(config) = config() else { return };
     let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
     let usage = PostgresUsageStore::new(store.clone());
-    let cutoff = Utc::now() - chrono::Duration::hours(1);
+    // PostgreSQL 的时间只到微秒：水位读回来是截到微秒的值，拿纳秒精度的 cutoff 去比会差不到 1 微秒。
+    let cutoff = chrono::SubsecRound::trunc_subsecs(Utc::now() - chrono::Duration::hours(1), 6);
     usage
         .record_batch(vec![
             record(
