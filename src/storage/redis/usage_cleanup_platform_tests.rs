@@ -12,7 +12,7 @@ fn config() -> Option<Config> {
 fn record(id: &str, platform: Platform, time: DateTime<Utc>) -> UsageRecord {
     serde_json::from_value(serde_json::json!({
         "platform": platform, "id": id, "createdAt": time.to_rfc3339(),
-        "endpoint": "/v1/messages", "stream": false, "model": "shared-model",
+        "endpoint": "/claude/v1/messages", "stream": false, "model": "shared-model",
         "accountId": 7, "credentialId": 7, "requestApiKeyId": "shared-key",
         "status": "success", "usageSource": "upstream_metadata",
         "totalInputTokens": 10, "compatInputTokens": 10, "billableInputTokens": 10,

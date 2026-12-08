@@ -49,18 +49,9 @@ async fn dispatch(State(routers): State<ProtocolRouters>, request: Request) -> R
         .map(|value| &value.0)
         .unwrap_or_else(|| request.uri());
     let config = routers.state.runtime.snapshot();
-    // 地址 → 平台：共用路径（模型列表 / 模型详情）归哪个协议由地址所在的平台决定。平台命名空间下的地址
-    // 即使没有配这条路由也归该平台（404 用它的格式），其余地址看匹配到的路由。
-    let namespace_platform = crate::config::routes::platform_for_route_prefix(uri.path());
-    let route_platform = if namespace_platform == Platform::default() {
-        config
-            .compiled_routes
-            .as_ref()
-            .and_then(|routes| routes.match_endpoint(uri.path()))
-            .map(|route| route.platform())
-    } else {
-        Some(namespace_platform)
-    };
+    // 地址 → 平台：地址以平台开头，共用路径（模型列表 / 模型详情）归哪个协议就由它决定。平台命名空间下
+    // 没有配的路由名也归该平台（404 用它的格式）；不在任何命名空间里的地址没有平台。
+    let route_platform = crate::config::routes::platform_for_route_prefix(uri.path());
     let ingress = crate::platform::downstream_protocol(Platform::Gemini).unwrap();
     if !ingress.owns_request(request.method(), uri, route_platform) {
         return routers.claude.oneshot(request).await.unwrap();
@@ -249,10 +240,17 @@ mod tests {
         path: &str,
         header: Option<(&str, &str)>,
     ) -> (StatusCode, serde_json::Value) {
-        let claude = Router::new().route(
-            "/v1/models",
-            get(|| async { axum::Json(serde_json::json!({"claude":true})) }),
-        );
+        let claude = Router::new()
+            .route(
+                "/claude/v1/models",
+                get(|| async { axum::Json(serde_json::json!({"claude":true})) }),
+            )
+            .fallback(|| async {
+                (
+                    StatusCode::NOT_FOUND,
+                    axum::Json(serde_json::json!({"claudeFallback":true})),
+                )
+            });
         let app = compose(claude, state);
         let mut request = Request::builder().uri(path);
         if let Some((name, value)) = header {
@@ -271,7 +269,7 @@ mod tests {
     async fn gemini_disabled_and_registered_entries_use_protocol_errors() {
         // Claude 路由不接 Gemini 协议；没有配 Gemini 路由时 /gemini 下也是 404。都按 Gemini 的格式应答。
         for gemini in [false, true] {
-            for prefix in ["", "/cc", "/ha", "/na"] {
+            for prefix in ["/claude", "/claude/cc", "/claude/ha", "/claude/na"] {
                 let (code, body) =
                     send(state(gemini), &format!("{prefix}/v1beta/models"), None).await;
                 assert_eq!(code, StatusCode::NOT_FOUND, "{prefix}");
@@ -303,9 +301,12 @@ mod tests {
         // Claude 路由：不管凭证怎么带、有没有配 Gemini 路由，模型列表都由 Claude 协议应答。
         for gemini in [false, true] {
             for (path, header) in [
-                ("/v1/models", Some(("authorization", "Bearer g2-key"))),
-                ("/v1/models?key=g2-key", None),
-                ("/v1/models", Some(("x-goog-api-key", "g2-key"))),
+                (
+                    "/claude/v1/models",
+                    Some(("authorization", "Bearer g2-key")),
+                ),
+                ("/claude/v1/models?key=g2-key", None),
+                ("/claude/v1/models", Some(("x-goog-api-key", "g2-key"))),
             ] {
                 let (code, body) = send(state(gemini), path, header).await;
                 assert_eq!(code, StatusCode::OK, "{path}");
@@ -353,7 +354,7 @@ mod tests {
 
     #[tokio::test]
     async fn shared_models_are_decided_per_route_when_platforms_are_mixed() {
-        // 根路由是 Claude，/gemini/cc 是 Gemini：两条路由用同一把 Key、同一种带法，结果跟着路由走。
+        // /claude 是 Claude 路由，/gemini/cc 是 Gemini 路由：用同一把 Key、同一种带法，结果跟着路由走。
         let mixed = state(false);
         mixed.runtime.install_local(|config| {
             config.routes.route_mut("/gemini/cc");
@@ -362,7 +363,7 @@ mod tests {
             Some(("authorization", "Bearer g2-key")),
             Some(("x-goog-api-key", "g2-key")),
         ] {
-            let (code, body) = send(mixed.clone(), "/v1/models", header).await;
+            let (code, body) = send(mixed.clone(), "/claude/v1/models", header).await;
             assert_eq!(code, StatusCode::OK);
             assert_eq!(body["claude"], true);
             let (code, body) = send(mixed.clone(), "/gemini/cc/v1/models", header).await;
@@ -396,10 +397,10 @@ mod tests {
     async fn disabled_platform_precedes_model_validation_and_missing_routes_stay_unavailable() {
         let app_state = state(false);
         for path in [
-            "/v1beta/models/",
-            "/v1beta/models/%FF",
-            "/cc/v1beta/models/%00",
-            "/dfcache/missing/v1beta/models",
+            "/claude/v1beta/models/",
+            "/claude/v1beta/models/%FF",
+            "/claude/cc/v1beta/models/%00",
+            "/claude/missing/v1beta/models",
             "/gemini/v1beta/models/%FF",
             "/gemini/missing/v1beta/models",
         ] {
@@ -413,7 +414,7 @@ mod tests {
         // 没有配的路由名：即使默认路由 /gemini 开着也是 404，不会当成默认路由的请求。
         for path in [
             "/gemini/missing/v1beta/models?key=g2-key",
-            "/dfcache/missing/v1beta/models?key=g2-key",
+            "/claude/missing/v1beta/models?key=g2-key",
         ] {
             let (status, _) = send(enabled.clone(), path, None).await;
             assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
@@ -423,6 +424,31 @@ mod tests {
         });
         let (status, _) = send(enabled, "/gemini/team/v1beta/models?key=g2-key", None).await;
         assert_eq!(status, StatusCode::OK);
+    }
+
+    /// 不在任何平台命名空间里的地址（包括不带平台的旧地址）不归 Gemini 协议，走通用的 404；
+    /// 即使配了 Gemini 路由、带着有效的 Key 也一样。
+    #[tokio::test]
+    async fn addresses_outside_the_platform_namespaces_are_not_dispatched() {
+        for gemini in [false, true] {
+            for path in [
+                "/v1beta/models",
+                "/v1beta/models/gemini-x:generateContent?key=g2-key",
+                "/v1/models",
+                "/v1/models?key=g2-key",
+                "/cc/v1beta/models",
+                "/cc/v1/models",
+                "/dfcache/team/v1beta/models",
+                "/geminix/v1beta/models",
+                "/claudex/v1/models",
+                "/",
+            ] {
+                let (code, body) =
+                    send(state(gemini), path, Some(("x-goog-api-key", "g2-key"))).await;
+                assert_eq!(code, StatusCode::NOT_FOUND, "{path}");
+                assert_eq!(body["claudeFallback"], true, "{path}");
+            }
+        }
     }
 
     #[tokio::test]

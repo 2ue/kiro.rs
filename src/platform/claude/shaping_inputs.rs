@@ -1080,7 +1080,7 @@ mod shaping_input_tests {
             max_output_tokens: Some(1024),
             top_level_cache_marker: false,
             metadata_conversation_id: None,
-            endpoint_label: "/v1/messages".to_string(),
+            endpoint_label: "/claude/v1/messages".to_string(),
             platform_cache: cache,
         }
     }

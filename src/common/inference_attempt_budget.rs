@@ -43,7 +43,7 @@ pub(crate) struct InferenceAttemptBudget {
     exhausted: AtomicBool,
     started_at: Instant,
     dispatch_deadline: OnceLock<Instant>,
-    /// Request entry route (e.g. `/cc/v1/messages`) used to apply per-credential route
+    /// Request entry route (e.g. `/claude/cc/v1/messages`) used to apply per-credential route
     /// rules on every local dispatch of this request, including stream retries and MCP calls.
     dispatch_route: OnceLock<String>,
     /// 本请求内已经空回（只有 usage/metadata、零帧或空响应体）的本地账号。同一请求后续派发

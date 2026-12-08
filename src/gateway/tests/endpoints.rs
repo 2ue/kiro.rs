@@ -47,30 +47,6 @@ fn messages_request_for_model(model: &str) -> MessagesRequest {
 }
 
 #[test]
-fn defined_cache_route_requires_explicit_configuration() {
-    let state = AppState::new(
-        Arc::new(crate::common::auth::RequestApiKeyStore::new(["test-key"])),
-        Arc::new(UsageRecorder::new(10)),
-        Arc::new(PromptCacheTracker::default()),
-        Arc::new(PromptCacheCreationController::default()),
-    );
-    state.runtime.install_local(|config| {
-        config.routes.route_mut("/dfcache/cc").cache_policy = CacheRoutePolicyPatch {
-            cache_type: Some(PromptCacheStrategyType::CurrentHighCache),
-            route_namespace: Some(true),
-            ..Default::default()
-        };
-    });
-
-    assert_eq!(
-        resolve_defined_cache_route(&state, "cc").unwrap(),
-        "/dfcache/cc"
-    );
-    assert!(resolve_defined_cache_route(&state, "aa").is_err());
-    assert!(resolve_defined_cache_route(&state, "aa/b").is_err());
-}
-
-#[test]
 fn admin_route_update_is_visible_to_request_path_config_snapshot() {
     let state = AppState::new(
         Arc::new(RequestApiKeyStore::new(["test-key"])),
@@ -85,8 +61,11 @@ fn admin_route_update_is_visible_to_request_path_config_snapshot() {
             config.prompt_cache_target_read_ratio = 0.75;
             config.prompt_cache_token_scale = 2.0;
             config.accounts.request_timeout_secs = 42;
-            config.routes.route_mut("/cc").cache_policy.cache_type =
-                Some(PromptCacheStrategyType::NoCache);
+            config
+                .routes
+                .route_mut("/claude/cc")
+                .cache_policy
+                .cache_type = Some(PromptCacheStrategyType::NoCache);
         })
         .unwrap();
 
@@ -98,20 +77,20 @@ fn admin_route_update_is_visible_to_request_path_config_snapshot() {
     ] {
         assert_eq!(
             runtime_config
-                .shaping_policy_for_path("/v1/messages", true)
+                .shaping_policy_for_path("/claude/v1/messages", true)
                 .prompt_cache_target_read_ratio,
             0.75
         );
         assert_eq!(
             runtime_config
-                .shaping_policy_for_path("/v1/messages", true)
+                .shaping_policy_for_path("/claude/v1/messages", true)
                 .prompt_cache_token_scale,
             2.0
         );
         assert_eq!(runtime_config.accounts.request_timeout_secs, 42);
         assert_eq!(
             runtime_config
-                .cache_policy_for_path("/cc/v1/messages")
+                .cache_policy_for_path("/claude/cc/v1/messages")
                 .policy
                 .cache_type,
             PromptCacheStrategyType::NoCache
@@ -228,7 +207,7 @@ async fn parse_messages_payload_rejects_empty_model_before_routing() {
 #[test]
 fn raw_external_route_request_applies_non_stream_skip_cache_route() {
     let mut routes = crate::config::routes::RoutesConfig::default();
-    routes.route_mut(&"/cc".to_string()).cache_policy = CacheRoutePolicyPatch {
+    routes.route_mut(&"/claude/cc".to_string()).cache_policy = CacheRoutePolicyPatch {
         cache_type: Some(PromptCacheStrategyType::CurrentHighCache),
         reported_usage: Some(ReportedUsagePathPolicy {
             skip_non_stream_usage_projection: true,
@@ -245,7 +224,7 @@ fn raw_external_route_request_applies_non_stream_skip_cache_route() {
     );
     state.runtime.install_local(|config| config.routes = routes);
     let runtime_config = RequestRuntimeConfig::from_app_state(&state);
-    let cache_route = runtime_config.cache_policy_for_path("/cc/v1/messages");
+    let cache_route = runtime_config.cache_policy_for_path("/claude/cc/v1/messages");
     assert_eq!(
         cache_route.policy.cache_type,
         PromptCacheStrategyType::CurrentHighCache
@@ -264,7 +243,7 @@ fn raw_external_route_request_applies_non_stream_skip_cache_route() {
             Bytes::from_static(
                 br#"{"model":"client-model","stream":false,"messages":[{"role":"user","content":"hello"}]}"#,
             ),
-            "/cc/v1/messages",
+            "/claude/cc/v1/messages",
             "req_raw_non_stream_skip".to_string(),
             Arc::new(InferenceAttemptBudget::new(4)),
             None,
@@ -296,7 +275,7 @@ fn raw_external_route_request_applies_non_stream_skip_cache_route() {
             Bytes::from_static(
                 br#"{"model":"client-model","stream":true,"messages":[{"role":"user","content":"hello"}]}"#,
             ),
-            "/cc/v1/messages",
+            "/claude/cc/v1/messages",
             "req_raw_stream_skip".to_string(),
             Arc::new(InferenceAttemptBudget::new(4)),
             None,
@@ -335,7 +314,7 @@ fn raw_external_route_request_is_preparse_raw_only() {
         &runtime_config,
         HeaderMap::new(),
         raw_body.clone(),
-        "/cc/v1/messages",
+        "/claude/cc/v1/messages",
         "req_raw_preparse_test".to_string(),
         Arc::new(InferenceAttemptBudget::new(4)),
         None,
@@ -876,14 +855,18 @@ async fn messages_without_external_manager_return_529() {
             Arc::new(PromptCacheCreationController::default()),
         );
         let raw = Bytes::from_static(br#"{"model":"claude-sonnet-4-6","max_tokens":16,"messages":[{"role":"user","content":"hello"}]}"#);
-        let facts = state.adapter.ingress().probe(&raw, "/v1/messages").facts;
+        let facts = state
+            .adapter
+            .ingress()
+            .probe(&raw, "/claude/v1/messages")
+            .facts;
         let response = post_messages_inner(
             state,
             HeaderMap::new(),
             raw.clone(),
             facts,
             raw,
-            "/v1/messages".to_string(),
+            "/claude/v1/messages".to_string(),
             Arc::new(InferenceAttemptBudget::new(4)),
             None,
             None,
@@ -922,7 +905,8 @@ async fn count_tokens_keeps_local_estimation_available_without_an_external_manag
         system: None,
         tools: None,
     };
-    let response = count_tokens_for_endpoint(state, payload, "/v1/messages/count_tokens").await;
+    let response =
+        count_tokens_for_endpoint(state, payload, "/claude/v1/messages/count_tokens").await;
     assert_eq!(response.status(), StatusCode::OK);
     let body = axum::body::to_bytes(response.into_body(), 65536)
         .await
@@ -935,18 +919,18 @@ async fn count_tokens_keeps_local_estimation_available_without_an_external_manag
 fn all_multimodal_handlers_reject_21_remote_sources_before_upstream_for_five_rounds() {
     run_handler_fixture_on_large_stack_thread("multimodal-handler-matrix", || async {
         const MESSAGE_PATHS: [&str; 5] = [
-            "/v1/messages",
-            "/cc/v1/messages",
-            "/na/v1/messages",
-            "/ha/v1/messages",
-            "/dfcache/demo/v1/messages",
+            "/claude/v1/messages",
+            "/claude/cc/v1/messages",
+            "/claude/na/v1/messages",
+            "/claude/ha/v1/messages",
+            "/claude/demo/v1/messages",
         ];
         const COUNT_TOKEN_PATHS: [&str; 5] = [
-            "/v1/messages/count_tokens",
-            "/cc/v1/messages/count_tokens",
-            "/na/v1/messages/count_tokens",
-            "/ha/v1/messages/count_tokens",
-            "/dfcache/demo/v1/messages/count_tokens",
+            "/claude/v1/messages/count_tokens",
+            "/claude/cc/v1/messages/count_tokens",
+            "/claude/na/v1/messages/count_tokens",
+            "/claude/ha/v1/messages/count_tokens",
+            "/claude/demo/v1/messages/count_tokens",
         ];
         let upstream = MultimodalHandlerUpstream::start().await;
         let Some(app) = multimodal_handler_test_router(&upstream.base_url).await else {
@@ -1116,36 +1100,36 @@ fn builtin_routes_follow_runtime_cache_and_prompt_config_matrix() {
             return;
         };
 
-        let cc_policy = config.cache_policy_for_path("/cc/v1/messages");
+        let cc_policy = config.cache_policy_for_path("/claude/cc/v1/messages");
         assert_eq!(
             cc_policy.policy.cache_type,
             PromptCacheStrategyType::NoCache
         );
         assert_eq!(cc_policy.namespace, None);
-        let na_policy = config.cache_policy_for_path("/na/v1/messages");
+        let na_policy = config.cache_policy_for_path("/claude/na/v1/messages");
         assert_eq!(
             na_policy.policy.cache_type,
             PromptCacheStrategyType::CurrentHighCache
         );
         assert_eq!(na_policy.namespace, None);
-        let ha_policy = config.cache_policy_for_path("/ha/v1/messages");
+        let ha_policy = config.cache_policy_for_path("/claude/ha/v1/messages");
         assert_eq!(
             ha_policy.policy.cache_type,
             PromptCacheStrategyType::CurrentHighCache
         );
-        assert_eq!(ha_policy.namespace.as_deref(), Some("/ha"));
+        assert_eq!(ha_policy.namespace.as_deref(), Some("/claude/ha"));
 
         let (v1_body, v1_record, v1_upstream_body) = route_policy_matrix_message_request(
             &app,
             &usage_recorder,
             &upstream,
-            "/v1/messages",
+            "/claude/v1/messages",
             "shared",
         )
         .await;
         assert!(
             !v1_upstream_body.contains(ROUTE_POLICY_MATRIX_PROMPT_MARKER),
-            "/v1 should not receive /ha prompt steering"
+            "/v1 should not receive /claude/ha prompt steering"
         );
         assert!(usage_field(&v1_body, "cache_creation_input_tokens") > 0);
         assert_eq!(usage_field(&v1_body, "cache_read_input_tokens"), 0);
@@ -1156,13 +1140,13 @@ fn builtin_routes_follow_runtime_cache_and_prompt_config_matrix() {
             &app,
             &usage_recorder,
             &upstream,
-            "/cc/v1/messages",
+            "/claude/cc/v1/messages",
             "shared",
         )
         .await;
         assert!(
             !cc_upstream_body.contains(ROUTE_POLICY_MATRIX_PROMPT_MARKER),
-            "/cc should not receive /ha prompt steering"
+            "/claude/cc should not receive /claude/ha prompt steering"
         );
         assert_eq!(usage_field(&cc_body, "cache_creation_input_tokens"), 0);
         assert_eq!(usage_field(&cc_body, "cache_read_input_tokens"), 0);
@@ -1173,17 +1157,17 @@ fn builtin_routes_follow_runtime_cache_and_prompt_config_matrix() {
             &app,
             &usage_recorder,
             &upstream,
-            "/na/v1/messages",
+            "/claude/na/v1/messages",
             "shared",
         )
         .await;
         assert!(
             !na_upstream_body.contains(ROUTE_POLICY_MATRIX_PROMPT_MARKER),
-            "/na should not receive /ha prompt steering"
+            "/claude/na should not receive /claude/ha prompt steering"
         );
         assert!(
             usage_field(&na_body, "cache_read_input_tokens") > 0,
-            "/na is configured high-cache with shared namespace, so it should read the /v1 cache entry"
+            "/claude/na is configured high-cache with shared namespace, so it should read the /v1 cache entry"
         );
         assert!(na_record.cache_read_input_tokens > 0);
 
@@ -1192,18 +1176,18 @@ fn builtin_routes_follow_runtime_cache_and_prompt_config_matrix() {
                 &app,
                 &usage_recorder,
                 &upstream,
-                "/ha/v1/messages",
+                "/claude/ha/v1/messages",
                 "shared",
             )
             .await;
         assert!(
             ha_first_upstream_body.contains(ROUTE_POLICY_MATRIX_PROMPT_MARKER),
-            "/ha should receive configured prompt steering"
+            "/claude/ha should receive configured prompt steering"
         );
         assert_eq!(
             usage_field(&ha_first_body, "cache_read_input_tokens"),
             0,
-            "/ha is configured with independent namespace, so it must not read /v1 or /na cache entries"
+            "/claude/ha is configured with independent namespace, so it must not read /v1 or /claude/na cache entries"
         );
         assert!(usage_field(&ha_first_body, "cache_creation_input_tokens") > 0);
         assert_eq!(ha_first_record.cache_read_input_tokens, 0);
@@ -1214,22 +1198,26 @@ fn builtin_routes_follow_runtime_cache_and_prompt_config_matrix() {
                 &app,
                 &usage_recorder,
                 &upstream,
-                "/ha/v1/messages",
+                "/claude/ha/v1/messages",
                 "shared",
             )
             .await;
         assert!(ha_second_upstream_body.contains(ROUTE_POLICY_MATRIX_PROMPT_MARKER));
         assert!(
             usage_field(&ha_second_body, "cache_read_input_tokens") > 0,
-            "second /ha request should read from its own independent namespace"
+            "second /claude/ha request should read from its own independent namespace"
         );
         assert!(ha_second_record.cache_read_input_tokens > 0);
 
         let hits_before_count_tokens = upstream.hits();
-        let v1_count = route_policy_matrix_count_tokens(&app, "/v1/messages/count_tokens").await;
-        let cc_count = route_policy_matrix_count_tokens(&app, "/cc/v1/messages/count_tokens").await;
-        let na_count = route_policy_matrix_count_tokens(&app, "/na/v1/messages/count_tokens").await;
-        let ha_count = route_policy_matrix_count_tokens(&app, "/ha/v1/messages/count_tokens").await;
+        let v1_count =
+            route_policy_matrix_count_tokens(&app, "/claude/v1/messages/count_tokens").await;
+        let cc_count =
+            route_policy_matrix_count_tokens(&app, "/claude/cc/v1/messages/count_tokens").await;
+        let na_count =
+            route_policy_matrix_count_tokens(&app, "/claude/na/v1/messages/count_tokens").await;
+        let ha_count =
+            route_policy_matrix_count_tokens(&app, "/claude/ha/v1/messages/count_tokens").await;
         assert_eq!(
             upstream.hits(),
             hits_before_count_tokens,
@@ -1237,15 +1225,15 @@ fn builtin_routes_follow_runtime_cache_and_prompt_config_matrix() {
         );
         assert_eq!(
             cc_count, v1_count,
-            "/cc should not receive /ha prompt steering"
+            "/claude/cc should not receive /claude/ha prompt steering"
         );
         assert_eq!(
             na_count, v1_count,
-            "/na should not receive /ha prompt steering"
+            "/claude/na should not receive /claude/ha prompt steering"
         );
         assert!(
             ha_count > v1_count,
-            "/ha count_tokens should include configured prompt steering: ha={ha_count}, v1={v1_count}"
+            "/claude/ha count_tokens should include configured prompt steering: ha={ha_count}, v1={v1_count}"
         );
     });
 }
@@ -1276,7 +1264,7 @@ fn each_prompt_injection_item_switches_off_alone_in_the_real_request() {
         };
         let request: super::injection_preview::PromptInjectionPreviewRequest =
             serde_json::from_value(json!({
-                "route": "/v1",
+                "route": "/claude",
                 "model": "claude-sonnet-4-20250514",
                 "toolChoice": "any",
             }))
@@ -1293,7 +1281,7 @@ fn each_prompt_injection_item_switches_off_alone_in_the_real_request() {
                         .expect("handler test storage available");
                 let index = upstream.hits();
                 let response = app
-                    .oneshot(multimodal_handler_request("/v1/messages", payload))
+                    .oneshot(multimodal_handler_request("/claude/v1/messages", payload))
                     .await
                     .expect("message response");
                 assert_eq!(response.status(), StatusCode::OK);
@@ -1402,7 +1390,7 @@ async fn multimodal_handler_test_router_with_usage(
         .image_processing
         .get_or_insert_with(Default::default);
 
-    config.routes.route_mut("/dfcache/demo").cache_policy = CacheRoutePolicyPatch {
+    config.routes.route_mut("/claude/demo").cache_policy = CacheRoutePolicyPatch {
         cache_type: Some(PromptCacheStrategyType::CurrentHighCache),
         route_namespace: Some(true),
         ..Default::default()
@@ -1538,22 +1526,31 @@ fn response_request_id(response: &Response) -> String {
 fn route_policy_matrix_config(_base_url: &str) -> Config {
     let mut config = Config::default();
 
-    config.routes.route_mut(&"/cc".to_string()).cache_policy = CacheRoutePolicyPatch {
+    config
+        .routes
+        .route_mut(&"/claude/cc".to_string())
+        .cache_policy = CacheRoutePolicyPatch {
         cache_type: Some(PromptCacheStrategyType::NoCache),
         ..CacheRoutePolicyPatch::default()
     };
-    config.routes.route_mut(&"/na".to_string()).cache_policy = CacheRoutePolicyPatch {
+    config
+        .routes
+        .route_mut(&"/claude/na".to_string())
+        .cache_policy = CacheRoutePolicyPatch {
         cache_type: Some(PromptCacheStrategyType::CurrentHighCache),
         route_namespace: Some(false),
         ..CacheRoutePolicyPatch::default()
     };
-    config.routes.route_mut(&"/ha".to_string()).cache_policy = CacheRoutePolicyPatch {
+    config
+        .routes
+        .route_mut(&"/claude/ha".to_string())
+        .cache_policy = CacheRoutePolicyPatch {
         cache_type: Some(PromptCacheStrategyType::CurrentHighCache),
         route_namespace: Some(true),
         ..CacheRoutePolicyPatch::default()
     };
 
-    // 只有 /ha 显式开启自定义注入项；其他注入项全部关闭。
+    // 只有 /claude/ha 显式开启自定义注入项；其他注入项全部关闭。
     {
         use crate::config::InjectionId;
         use crate::config::prompt_injection::{ItemOverride, ItemSetting, TextKey};
@@ -1563,7 +1560,10 @@ fn route_policy_matrix_config(_base_url: &str) -> Config {
                 .defaults
                 .insert(id, ItemSetting { enabled: false });
         }
-        config.routes.route_mut(&"/ha".to_string()).prompt_injection = [(
+        config
+            .routes
+            .route_mut(&"/claude/ha".to_string())
+            .prompt_injection = [(
             InjectionId::Custom,
             ItemOverride {
                 enabled: Some(true),
@@ -1683,7 +1683,7 @@ async fn run_strict_request_protocol_contamination_fails_closed_before_upstream_
         let response = app
             .clone()
             .oneshot(multimodal_handler_request(
-                "/v1/messages",
+                "/claude/v1/messages",
                 json!({
                     "model": "claude-sonnet-4-20250514",
                     "max_tokens": 32,
@@ -1849,7 +1849,7 @@ async fn run_oversized_current_image_is_resized_when_switched_on() {
             return;
         };
         let request = multimodal_handler_request(
-            "/v1/messages",
+            "/claude/v1/messages",
             json!({
                 "model": "claude-sonnet-4-20250514",
                 "max_tokens": 256,
@@ -2166,20 +2166,20 @@ async fn account_endpoint_gate_applies_global_enable_and_route_policy() {
     // 账号池是唯一上游路径，默认开启；显式关闭总开关后请求必须被拒。
     let mut config = AccountsConfig::default();
     assert!(config.enabled);
-    assert!(account_enabled_for_endpoint(&config, "/cc/v1/messages", &manager).await);
+    assert!(account_enabled_for_endpoint(&config, "/claude/cc/v1/messages", &manager).await);
 
     config.enabled = false;
-    assert!(!account_enabled_for_endpoint(&config, "/cc/v1/messages", &manager).await);
+    assert!(!account_enabled_for_endpoint(&config, "/claude/cc/v1/messages", &manager).await);
 
     config.enabled = true;
-    assert!(account_enabled_for_endpoint(&config, "/cc/v1/messages", &manager).await);
+    assert!(account_enabled_for_endpoint(&config, "/claude/cc/v1/messages", &manager).await);
 
-    config.routes.route_mut("/cc").account_rule = crate::config::routes::RouteRule {
+    config.routes.route_mut("/claude/cc").account_rule = crate::config::routes::RouteRule {
         mode: crate::config::RouteRuleMode::DenyList,
         rules: vec!["*".into()],
     };
-    assert!(!account_enabled_for_endpoint(&config, "/cc/v1/messages", &manager).await);
-    assert!(account_enabled_for_endpoint(&config, "/v1/messages", &manager).await);
+    assert!(!account_enabled_for_endpoint(&config, "/claude/cc/v1/messages", &manager).await);
+    assert!(account_enabled_for_endpoint(&config, "/claude/v1/messages", &manager).await);
 
     for route in &mut config.routes.routes {
         route.account_rule = crate::config::routes::RouteRule {
@@ -2187,9 +2187,9 @@ async fn account_endpoint_gate_applies_global_enable_and_route_policy() {
             rules: vec!["*".into()],
         };
     }
-    config.routes.route_mut("/dfcache/team-a").account_rule = Default::default();
-    assert!(!account_enabled_for_endpoint(&config, "/v1/messages", &manager).await);
-    assert!(account_enabled_for_endpoint(&config, "/dfcache/team-a/v1/messages", &manager).await);
+    config.routes.route_mut("/claude/team-a").account_rule = Default::default();
+    assert!(!account_enabled_for_endpoint(&config, "/claude/v1/messages", &manager).await);
+    assert!(account_enabled_for_endpoint(&config, "/claude/team-a/v1/messages", &manager).await);
 }
 
 async fn account_enabled_for_endpoint(
@@ -2219,18 +2219,21 @@ async fn account_enabled_for_endpoint(
 #[tokio::test]
 async fn custom_route_http_entrypoints_enforce_definition_and_enabled_state() {
     let mut config = Config::default();
-    config.routes.route_mut("/dfcache/team");
-    config.routes.route_mut("/dfcache/disabled").enabled = false;
-    config.routes.route_mut("/cc").enabled = false;
+    config.routes.route_mut("/claude/team");
+    config.routes.route_mut("/claude/disabled").enabled = false;
+    config.routes.route_mut("/claude/cc").enabled = false;
     let (app, _) = handler_test_router(config, None);
     for (prefix, enabled) in [
-        ("/dfcache/team", true),
-        // 根级前缀从来不是入口：即使想定义也会被校验拒绝，这里只能是 404。
+        ("/claude/team", true),
+        // 不带平台的前缀不是入口：想定义也会被校验拒绝，这里只能是 404。
         ("/team", false),
         ("/missing", false),
-        ("/dfcache/missing", false),
-        ("/dfcache/disabled", false),
         ("/cc", false),
+        ("/dfcache/team", false),
+        ("", false),
+        ("/claude/missing", false),
+        ("/claude/disabled", false),
+        ("/claude/cc", false),
     ] {
         for (method, suffix) in [
             ("GET", "models"),
@@ -2268,9 +2271,9 @@ async fn custom_route_http_entrypoints_enforce_definition_and_enabled_state() {
             if !enabled {
                 assert_eq!(status, StatusCode::NOT_FOUND, "{prefix}/{suffix}");
                 assert_eq!(value["error"]["type"], "not_found_error");
-                // /dfcache 下未定义或已停用的名字走路由层，报“未配置或已停用”；根级未知前缀
+                // /claude 下未定义或已停用的名字走路由层，报“未配置或已停用”；不带平台的地址
                 // 根本不进路由层，是普通 404。
-                if prefix.starts_with("/dfcache/") || prefix == "/cc" {
+                if prefix.starts_with("/claude/") {
                     assert!(
                         value["error"]["message"]
                             .as_str()
@@ -2313,7 +2316,7 @@ fn return_request_model_switch_controls_whether_client_model_is_kept() {
     );
 }
 
-/// R0 整形参数快照：每条内置路由与一条 `/dfcache/x` 路由，流式与非流式各一次，
+/// R0 整形参数快照：每条内置路由与一条 `/claude/x` 路由，流式与非流式各一次，
 /// 记录账号交接请求里的全部整形参数（docs/platform-refactor/06-优化清单.md O8）。
 #[test]
 fn refactor_snapshot_shaping_parameters_per_route() {
@@ -2324,7 +2327,7 @@ fn refactor_snapshot_shaping_parameters_per_route() {
         Arc::new(PromptCacheCreationController::default()),
     );
     state.runtime.install_local(|config| {
-        config.routes.route_mut("/dfcache/x").cache_policy = CacheRoutePolicyPatch {
+        config.routes.route_mut("/claude/x").cache_policy = CacheRoutePolicyPatch {
             cache_type: Some(PromptCacheStrategyType::BoundedHighCache),
             route_namespace: Some(true),
             ..Default::default()
@@ -2333,11 +2336,11 @@ fn refactor_snapshot_shaping_parameters_per_route() {
     let runtime_config = RequestRuntimeConfig::from_app_state(&state);
     let mut snapshots = Vec::new();
     for endpoint in [
-        "/v1/messages",
-        "/cc/v1/messages",
-        "/ha/v1/messages",
-        "/na/v1/messages",
-        "/dfcache/x/v1/messages",
+        "/claude/v1/messages",
+        "/claude/cc/v1/messages",
+        "/claude/ha/v1/messages",
+        "/claude/na/v1/messages",
+        "/claude/x/v1/messages",
     ] {
         for stream in [false, true] {
             let raw_body = Bytes::from(format!(

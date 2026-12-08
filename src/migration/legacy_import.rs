@@ -208,6 +208,9 @@ fn migrate_accounts(rows: &[Value], report: &mut MigrationReport) -> Vec<Value> 
                 report.moved(&format!("{path}.{key}"), &format!("accounts[{name}].{target_key}"));
             } else { report.discarded(&format!("{path}.{key}"), value); }
         }
+        if let Some(rules) = target.get_mut("route_rules").and_then(Value::as_array_mut) {
+            convert_route_rules(rules, &format!("{path}.route_rules"), report);
+        }
         if row["request_body_mode"] == "normalized" { report.normalized_accounts.push(name.into()); }
         if target.get("model_mapping_mode").and_then(Value::as_str) == Some("processed_mapping") {
             target.insert("model_mapping_mode".into(), json!("passthrough_mapping"));
@@ -235,6 +238,28 @@ fn migrate_accounts(rows: &[Value], report: &mut MigrationReport) -> Vec<Value> 
             Err(error) => { report.errors.push(format!("{path}：{error}")); None }
         }
     }).collect()
+}
+
+/// 旧库的账号路由规则是没有平台前缀的路径片段；换成现在的路由键。换不了的保留原值并在报告里标出：
+/// 它导入后不匹配任何路由，需要在控制台重新选择。
+fn convert_route_rules(rules: &mut [Value], path: &str, report: &mut MigrationReport) {
+    for rule in rules {
+        let Some(old) = rule.as_str().map(str::to_string) else {
+            continue;
+        };
+        match crate::config::routes::route_rule_from_legacy(&old) {
+            Some(new) if new != old => {
+                report
+                    .changes
+                    .push(format!("[路由键] {path}: {old} → {new}"));
+                *rule = json!(new);
+            }
+            Some(_) => {}
+            None => report.highlights.push(format!(
+                "{path}: 规则 {old} 没有对应的路由键，导入后不匹配任何路由，请在控制台重新选择"
+            )),
+        }
+    }
 }
 
 fn validate_account(account: &CreateAccountRequest) -> anyhow::Result<()> {
@@ -379,7 +404,7 @@ fn migrate_config(mut value: Value, report: &mut MigrationReport) -> Value {
         ("reportedUsage.pathOverrides", "reportedUsage"),
         ("promptInjection.pathOverrides", "promptInjection"),
         ("routeFeatures.pathOverrides", "features"),
-        ("definedCacheRoutes", "prefix=/dfcache/{name}"),
+        ("definedCacheRoutes", "prefix=/claude/{name}"),
         ("accounts.accountRouteMode", "accountRule"),
         ("accounts.accountRouteRules", "accountRule"),
     ] {
@@ -768,6 +793,24 @@ fn migrate_scenarios(rows: &[Value], report: &mut MigrationReport) -> Vec<Value>
                     if let Some(entry) = content.remove(key) {
                         report
                             .discarded(&format!("routeScenarios[{}].content.{key}", name), &entry);
+                    }
+                }
+                for (index, account) in content
+                    .get_mut("externalAccounts")
+                    .and_then(Value::as_array_mut)
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
+                    if let Some(rules) = account.get_mut("routeRules").and_then(Value::as_array_mut)
+                    {
+                        convert_route_rules(
+                            rules,
+                            &format!(
+                                "routeScenarios[{name}].content.externalAccounts[{index}].routeRules"
+                            ),
+                            report,
+                        );
                     }
                 }
             }

@@ -50,8 +50,6 @@ pub(super) use local_endpoints::{
 };
 use rejection::record_pre_usage_rejection_with_metadata_and_context;
 
-#[cfg(test)]
-pub(super) use crate::gateway::route_context::resolve_defined_cache_route;
 pub(super) use crate::gateway::route_context::{RequestRuntimeConfig, request_runtime_config};
 
 #[cfg(test)]

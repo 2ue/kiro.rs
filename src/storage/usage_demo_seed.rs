@@ -18,10 +18,10 @@ const DEMO_DATABASE_PREFIX: &str = "pool_overview_demo_";
 const DEMO_POOL_NAMES: [&str; 3] = ["demo-pool-alpha", "demo-pool-beta", "demo-pool-gamma"];
 const DEMO_MODELS: [&str; 3] = ["claude-opus-5-5", "claude-sonnet-5", "claude-haiku-4-5"];
 const DEMO_ENDPOINTS: [&str; 4] = [
-    "/cc/v1/messages",
-    "/v1/messages",
-    "/v1/count_tokens",
-    "/api/messages",
+    "/claude/cc/v1/messages",
+    "/claude/v1/messages",
+    "/claude/v1/messages/count_tokens",
+    "/claude/team/v1/messages",
 ];
 const DEMO_REQUEST_KEYS: [&str; 3] = ["demo-client-alpha", "demo-client-beta", "demo-client-gamma"];
 const DEMO_BATCH_SIZE: usize = 500;

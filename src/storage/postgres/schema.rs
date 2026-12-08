@@ -1697,7 +1697,7 @@ mod platform_migration_tests {
     fn record(id: &str, created_at: DateTime<Utc>) -> UsageRecord {
         serde_json::from_value(serde_json::json!({
             "platform": "claude", "id": id, "createdAt": created_at.to_rfc3339(),
-            "endpoint": "/v1/messages", "stream": false, "model": "claude-sonnet-4-5",
+            "endpoint": "/claude/v1/messages", "stream": false, "model": "claude-sonnet-4-5",
             "status": "success", "usageSource": "upstream_metadata",
             "totalInputTokens": 10, "compatInputTokens": 10, "billableInputTokens": 10,
             "outputTokens": 2, "cacheReadInputTokens": 0,

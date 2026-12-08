@@ -350,7 +350,7 @@ impl ResolvedInjections {
 
 #[cfg(test)]
 impl ResolvedInjections {
-    /// 测试用：新装默认配置下本地 `/v1`，再把 `changes` 里的项设成给定值。
+    /// 测试用：新装默认配置下默认路由 `/claude`，再把 `changes` 里的项设成给定值。
     pub(crate) fn with_items(changes: &[(InjectionId, bool)]) -> Self {
         Self::with_items_and_profile(changes, CompatProfile::default())
     }
@@ -365,7 +365,7 @@ impl ResolvedInjections {
                 .defaults
                 .insert(*id, ItemSetting { enabled: *enabled });
         }
-        Self::resolve("/v1/messages", profile, &config)
+        Self::resolve("/claude/v1/messages", profile, &config)
     }
 
     /// 测试用：在 `with_items` 的基础上改一段文本。
@@ -390,10 +390,10 @@ impl ResolvedInjections {
 }
 
 impl Default for ResolvedInjections {
-    /// 新装默认配置下本地 `/v1` 的结果。
+    /// 新装默认配置下默认路由 `/claude` 的结果。
     fn default() -> Self {
         Self::resolve(
-            "/v1/messages",
+            "/claude/v1/messages",
             CompatProfile::default(),
             &PromptInjectionConfig::default(),
         )
@@ -683,10 +683,10 @@ mod passthrough_route_tests {
     fn passthrough_features_default_off_and_longest_prefix_can_disable_defaults() {
         let defaults = RouteFeaturesConfig::default();
         for path in [
-            "/v1/messages",
-            "/cc/v1/messages",
-            "/ha/v1/messages",
-            "/na/v1/messages",
+            "/claude/v1/messages",
+            "/claude/cc/v1/messages",
+            "/claude/ha/v1/messages",
+            "/claude/na/v1/messages",
         ] {
             assert!(defaults.resolve(path).is_empty());
         }
@@ -703,13 +703,18 @@ mod passthrough_route_tests {
         let config =
             crate::config::Config::from_json_value(serde_json::to_value(config).unwrap()).unwrap();
         let compiled = config.routes.compile_with_config(&config);
-        let broad = compiled.match_endpoint("/cc/v1/messages").unwrap().features;
+        // 上面是更早的配置写法（pathOverrides 的键不带平台），读入时转成路由：/cc → /claude/cc，
+        // /dfcache/nested → /claude/nested。
+        let broad = compiled
+            .match_endpoint("/claude/cc/v1/messages")
+            .unwrap()
+            .features;
         assert!(broad.reasoning_compat.is_none());
         assert!(broad.image_processing.is_some());
         assert!(broad.history_sanitize);
-        // 自定义路由挂在 /dfcache 下，不再嵌套在 /cc 之内：它只继承全局默认，不继承 /cc 的覆盖。
+        // 命名路由与 /claude/cc 平级，不嵌套在它之内：只继承全局默认，不继承 /claude/cc 的覆盖。
         let nested = compiled
-            .match_endpoint("/dfcache/nested/v1/messages")
+            .match_endpoint("/claude/nested/v1/messages")
             .unwrap()
             .features;
         assert!(nested.reasoning_compat.is_some());
@@ -718,7 +723,7 @@ mod passthrough_route_tests {
         assert!(nested.missing_max_tokens.is_some());
         assert!(
             compiled
-                .match_endpoint("/ccc/v1/messages")
+                .match_endpoint("/claude/ccc/v1/messages")
                 .unwrap()
                 .features
                 .reasoning_compat

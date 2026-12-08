@@ -219,7 +219,7 @@ impl ExternalMessagesFakeServer {
         };
         let app = axum::Router::new()
             .route("/v1/messages", axum::routing::post(messages))
-            .route("/cc/v1/messages", axum::routing::post(messages))
+            .route("/claude/cc/v1/messages", axum::routing::post(messages))
             .with_state(state);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -698,7 +698,7 @@ pub(crate) fn test_route(model: &str) -> DispatchRequest {
         &Bytes::new(),
         &effective_raw_body,
         Some(payload),
-        "/cc/v1/messages",
+        "/claude/cc/v1/messages",
         "req_external_billing",
         "req_error_external_billing",
     );
@@ -710,7 +710,7 @@ pub(crate) fn test_route(model: &str) -> DispatchRequest {
                 let config = Config::default();
                 ReportedUsageConfig {
                     default: config
-                        .cache_policy_for_path("/cc/v1/messages")
+                        .cache_policy_for_path("/claude/cc/v1/messages")
                         .policy
                         .reported_usage,
                 }
@@ -1052,5 +1052,4 @@ mod gemini_shaping_g4;
 mod gemini_g4;
 
 mod platform_strategy_binding;
-mod public_route_addresses;
 mod single_platform_routes;

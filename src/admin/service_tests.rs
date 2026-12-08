@@ -753,21 +753,19 @@ fn runtime_config_normalizes_custom_routes_and_installs_defaults() {
     config
         .routes
         .routes
-        .push(crate::config::routes::RouteConfig::new(
-            " dfcache/example/ ",
-        ));
+        .push(crate::config::routes::RouteConfig::new(" claude/example/ "));
     normalize_and_validate_runtime_config(&mut config).unwrap();
     assert!(
         config
             .routes
             .routes
             .iter()
-            .any(|route| route.prefix == "/dfcache/example")
+            .any(|route| route.prefix == "/claude/example")
     );
     config
         .routes
         .routes
-        .push(crate::config::routes::RouteConfig::new("/dfcache/example"));
+        .push(crate::config::routes::RouteConfig::new("/claude/example"));
     assert!(normalize_and_validate_runtime_config(&mut config).is_err());
 }
 
@@ -1259,7 +1257,7 @@ async fn admin_audit_records_failed_changes_auth_failures_capture_and_export() {
     let marker = uuid::Uuid::new_v4().simple().to_string();
 
     // 准备：一条自定义路由和一个引用它的请求 Key，用于删路由检查（内置路由本来就不可删）。
-    let team_prefix = format!("/dfcache/team-{marker}");
+    let team_prefix = format!("/claude/team-{marker}");
     runtime
         .update(|config| {
             config

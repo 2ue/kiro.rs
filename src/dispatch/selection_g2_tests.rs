@@ -39,7 +39,7 @@ fn route_selection_follows_the_route_platform_and_its_model_rule() {
         mode: RouteRuleMode::AllowList,
         rules: vec!["models/Foo".into()],
     };
-    config.routes.route_mut("/ha").model_rule = crate::config::routes::RouteRule {
+    config.routes.route_mut("/claude/ha").model_rule = crate::config::routes::RouteRule {
         mode: RouteRuleMode::AllowList,
         rules: vec!["claude-only".into()],
     };
@@ -67,14 +67,14 @@ fn route_selection_follows_the_route_platform_and_its_model_rule() {
         Platform::Claude,
         &config,
         1,
-        Some("/ha/v1/messages"),
+        Some("/claude/ha/v1/messages"),
         Some(&claude)
     ));
     assert!(!route_account_allowed(
         Platform::Claude,
         &config,
         1,
-        Some("/ha/v1/messages"),
+        Some("/claude/ha/v1/messages"),
         Some(&foo)
     ));
     // Claude 路由不接 Gemini 请求。
@@ -82,15 +82,15 @@ fn route_selection_follows_the_route_platform_and_its_model_rule() {
         Platform::Gemini,
         &config,
         1,
-        Some("/ha/v1beta/models/foo:generateContent"),
+        Some("/claude/ha/v1beta/models/foo:generateContent"),
         Some(&foo)
     ));
-    // 同名的 Claude 路由 /cc 与 Gemini 路由 /gemini/cc 互不相干。
+    // 同名的 Claude 路由 /claude/cc 与 Gemini 路由 /gemini/cc 互不相干。
     assert!(!route_account_allowed(
         Platform::Gemini,
         &config,
         1,
-        Some("/cc/v1beta/models/foo:generateContent"),
+        Some("/claude/cc/v1beta/models/foo:generateContent"),
         Some(&foo)
     ));
     config.routes.route_mut("/gemini/cc").enabled = false;
@@ -101,12 +101,12 @@ fn route_selection_follows_the_route_platform_and_its_model_rule() {
         Some(gemini_call),
         Some(&foo)
     ));
-    config.routes.route_mut("/ha").enabled = false;
+    config.routes.route_mut("/claude/ha").enabled = false;
     assert!(!route_account_allowed(
         Platform::Claude,
         &config,
         1,
-        Some("/ha/v1/messages"),
+        Some("/claude/ha/v1/messages"),
         Some(&claude)
     ));
 }

@@ -284,7 +284,10 @@ mod tests {
         let original = store.snapshot();
         assert!(
             store
-                .update(|config| config.routes.routes.retain(|route| route.prefix != "/cc"))
+                .update(|config| config
+                    .routes
+                    .routes
+                    .retain(|route| route.prefix != "/claude/cc"))
                 .is_err()
         );
         assert!(

@@ -87,7 +87,10 @@ impl AuxiliaryFallbackFakeServer {
                 "/generateAssistantResponse",
                 axum::routing::post(local_inference),
             )
-            .route("/cc/v1/messages", axum::routing::post(external_inference))
+            .route(
+                "/claude/cc/v1/messages",
+                axum::routing::post(external_inference),
+            )
             .route("/v1/messages", axum::routing::post(external_inference))
             .with_state(hits.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -1763,25 +1766,26 @@ async fn account_route_mode_is_applied_per_pool_for_selection_and_eligibility() 
     let mut cc_request = create_pool_request("route-allow-cc", 1, true);
     cc_request.supported_models = vec![model.clone()];
     cc_request.route_mode = RouteRuleMode::AllowList;
-    cc_request.route_rules = vec!["/cc".to_string()];
+    cc_request.route_rules = vec!["/claude/cc".to_string()];
     let cc_pool = postgres.create_account(cc_request).await.unwrap();
 
     let mut v1_request = create_pool_request("route-allow-v1", 2, true);
     v1_request.supported_models = vec![model.clone()];
     v1_request.route_mode = RouteRuleMode::AllowList;
-    v1_request.route_rules = vec!["/v1".to_string()];
+    // 规则写的是路由键：/claude 只匹配默认路由，不连带匹配 /claude/cc、/claude/ha。
+    v1_request.route_rules = vec!["/claude".to_string()];
     let v1_pool = postgres.create_account(v1_request).await.unwrap();
 
     let mut ha_request = create_pool_request("route-deny-cc-v1", 3, true);
     ha_request.supported_models = vec![model.clone()];
     ha_request.route_mode = RouteRuleMode::DenyList;
-    ha_request.route_rules = vec!["/cc".to_string(), "/v1".to_string()];
+    ha_request.route_rules = vec!["/claude/cc".to_string(), "/claude".to_string()];
     let ha_pool = postgres.create_account(ha_request).await.unwrap();
 
     manager.invalidate_static_pool_snapshot();
 
     let mut cc_route = test_route(&model);
-    cc_route.ctx.endpoint = "/cc/v1/messages".to_string();
+    cc_route.ctx.endpoint = "/claude/cc/v1/messages".to_string();
     let cc_selection = manager
         .select_pool_for_route(&HashSet::new(), &config, &cc_route)
         .await;
@@ -1801,7 +1805,7 @@ async fn account_route_mode_is_applied_per_pool_for_selection_and_eligibility() 
     );
 
     let mut v1_route = test_route(&model);
-    v1_route.ctx.endpoint = "/v1/messages".to_string();
+    v1_route.ctx.endpoint = "/claude/v1/messages".to_string();
     v1_route.reported_usage = ReportedUsageConfig::default();
     let v1_selection = manager
         .select_pool_for_route(&HashSet::new(), &config, &v1_route)
@@ -1822,7 +1826,7 @@ async fn account_route_mode_is_applied_per_pool_for_selection_and_eligibility() 
     );
 
     let mut ha_route = test_route(&model);
-    ha_route.ctx.endpoint = "/ha/v1/messages".to_string();
+    ha_route.ctx.endpoint = "/claude/ha/v1/messages".to_string();
     let ha_selection = manager
         .select_pool_for_route(&HashSet::new(), &config, &ha_route)
         .await;
@@ -1848,33 +1852,64 @@ async fn account_route_mode_is_applied_per_pool_for_selection_and_eligibility() 
 fn account_route_policy_applies_per_pool_rules() {
     let mut pool = test_pool("https://example.com/v1", true);
 
-    assert!(account_route_allowed(&pool, Some("/cc/v1/messages")));
+    assert!(account_route_allowed(&pool, Some("/claude/cc/v1/messages")));
     assert!(account_route_allowed(&pool, None));
 
     pool.route_mode = crate::config::RouteRuleMode::AllowList;
-    pool.route_rules = vec!["/cc".to_string(), "/dfcache/team".to_string()];
-    assert!(account_route_allowed(&pool, Some("/cc/v1/messages")));
+    pool.route_rules = vec!["/claude/cc".to_string(), "/claude/team".to_string()];
+    assert!(account_route_allowed(&pool, Some("/claude/cc/v1/messages")));
     assert!(account_route_allowed(
         &pool,
-        Some("/dfcache/team/v1/messages")
+        Some("/claude/team/v1/messages")
     ));
     assert!(!account_route_allowed(
         &pool,
-        Some("/dfcache/team-a/v1/messages")
+        Some("/claude/team-a/v1/messages")
     ));
-    assert!(!account_route_allowed(&pool, Some("/v1/messages")));
+    assert!(!account_route_allowed(&pool, Some("/claude/v1/messages")));
 
     pool.route_rules = vec!["*".to_string()];
-    assert!(account_route_allowed(&pool, Some("/v1/messages")));
-    assert!(account_route_allowed(&pool, Some("/ha/v1/messages")));
+    assert!(account_route_allowed(&pool, Some("/claude/v1/messages")));
+    assert!(account_route_allowed(&pool, Some("/claude/ha/v1/messages")));
 
     pool.route_mode = crate::config::RouteRuleMode::DenyList;
-    pool.route_rules = vec!["/cc".to_string()];
-    assert!(!account_route_allowed(&pool, Some("/cc/v1/messages")));
-    assert!(account_route_allowed(&pool, Some("/v1/messages")));
+    pool.route_rules = vec!["/claude/cc".to_string()];
+    assert!(!account_route_allowed(
+        &pool,
+        Some("/claude/cc/v1/messages")
+    ));
+    assert!(account_route_allowed(&pool, Some("/claude/v1/messages")));
 
     pool.route_rules = vec!["*".to_string()];
-    assert!(!account_route_allowed(&pool, Some("/v1/messages")));
+    assert!(!account_route_allowed(&pool, Some("/claude/v1/messages")));
+
+    // 规则是路由键，完全一致才匹配：默认路由的规则不连带匹配同平台的命名路由，也不跨平台。
+    pool.route_mode = crate::config::RouteRuleMode::AllowList;
+    pool.route_rules = vec!["/claude".to_string(), "/gemini/team".to_string()];
+    assert!(account_route_allowed(&pool, Some("/claude/v1/messages")));
+    assert!(!account_route_allowed(
+        &pool,
+        Some("/claude/cc/v1/messages")
+    ));
+    assert!(!account_route_allowed(
+        &pool,
+        Some("/claude/team/v1/messages")
+    ));
+    assert!(account_route_allowed(
+        &pool,
+        Some("/gemini/team/v1beta/models/{model}:generateContent")
+    ));
+    assert!(!account_route_allowed(
+        &pool,
+        Some("/gemini/v1beta/models/{model}:generateContent")
+    ));
+    // 不带平台的旧规则什么都不匹配。
+    pool.route_rules = vec!["/cc".to_string(), "/v1".to_string()];
+    assert!(!account_route_allowed(
+        &pool,
+        Some("/claude/cc/v1/messages")
+    ));
+    assert!(!account_route_allowed(&pool, Some("/claude/v1/messages")));
 }
 
 #[test]
@@ -3270,20 +3305,20 @@ fn route_models_are_the_intersection_of_listing_route_and_account_rules() {
     ];
     let pools = vec![account_eligibility_from_pool(&pool)];
     let mut routes = RoutesConfig::default();
-    routes.route_mut("/cc").model_rule = RouteRule {
+    routes.route_mut("/claude/cc").model_rule = RouteRule {
         mode: RouteRuleMode::AllowList,
         rules: vec!["claude-sonnet-*".into()],
     };
-    routes.route_mut("/ha").model_rule = RouteRule {
+    routes.route_mut("/claude/ha").model_rule = RouteRule {
         mode: RouteRuleMode::AllowList,
         rules: vec!["claude-opus-*".into()],
     };
     for (prefix, expected) in [
         (
-            "/cc",
+            "/claude/cc",
             vec!["claude-sonnet-4-5", "claude-sonnet-4-5-20250929"],
         ),
-        ("/ha", vec!["claude-opus-4-6"]),
+        ("/claude/ha", vec!["claude-opus-4-6"]),
     ] {
         let route = routes.route_mut(prefix);
         let models = filter_models_for_route(
@@ -3321,14 +3356,14 @@ fn route_models_are_the_intersection_of_listing_route_and_account_rules() {
     }
     pool.supported_models.clear();
     pool.route_mode = RouteRuleMode::AllowList;
-    pool.route_rules = vec!["/cc".into()];
+    pool.route_rules = vec!["/claude/cc".into()];
     let pools = vec![account_eligibility_from_pool(&pool)];
-    let mut route = crate::config::routes::RouteConfig::new("/ha");
+    let mut route = crate::config::routes::RouteConfig::new("/claude/ha");
     assert!(
         filter_models_for_route(
             Platform::Claude,
             &route,
-            "/ha/v1/models",
+            "/claude/ha/v1/models",
             crate::platform::adapter(crate::platform::Platform::Claude)
                 .local_endpoints()
                 .listed_models(&catalog.status().models),
@@ -3336,12 +3371,12 @@ fn route_models_are_the_intersection_of_listing_route_and_account_rules() {
         )
         .is_empty()
     );
-    route.prefix = "/cc".into();
+    route.prefix = "/claude/cc".into();
     assert!(
         !filter_models_for_route(
             Platform::Claude,
             &route,
-            "/cc/v1/models",
+            "/claude/cc/v1/models",
             crate::platform::adapter(crate::platform::Platform::Claude)
                 .local_endpoints()
                 .listed_models(&catalog.status().models),

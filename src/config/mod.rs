@@ -227,11 +227,8 @@ pub struct Config {
     #[serde(default)]
     pub cache_policy: CachePolicyConfig,
 
-    /// 自定义 high-cache 路由前缀。
-    ///
-    /// 只允许 `/dfcache/{name}` 形式，实际模型接口为
-    /// `/dfcache/{name}/v1/messages` 等。未列入这里的 `/dfcache/*`
-    /// 路径会直接报错，避免误放开未知路由。
+    /// 路由定义。路由键就是地址前缀，一律以平台开头：`/claude`、`/claude/{name}`、`/gemini`、
+    /// `/gemini/{name}`，实际接口为 `/claude/{name}/v1/messages` 等。没有列入这里的路由名返回 404。
     #[serde(default)]
     pub routes: RoutesConfig,
 
@@ -350,8 +347,8 @@ impl Config {
     pub fn cache_policy_for_path(&self, path: &str) -> ResolvedCacheRoutePolicy {
         self.routes
             .compile_with_config(self)
-            .match_endpoint(path)
-            .expect("builtin root route")
+            .match_endpoint_or_default(path)
+            .expect("builtin default route")
             .cache_policy
             .clone()
     }
@@ -479,7 +476,7 @@ impl Config {
     /// Apply one-way runtime config migrations that keep old PgSQL configs aligned
     /// with current built-in route semantics.
     pub fn apply_runtime_config_migrations(&mut self) -> bool {
-        // 迁移可能拆出新路由（旧的双平台路由），回写前先补齐 id，落库后不再变化。
+        // 更早的配置形态转成路由时会生成没有 id 的路由，回写前先补齐，落库后不再变化。
         self.routes = self.routes.clone().assign_route_ids();
         let changed =
             self.runtime_config_migration_version != CURRENT_RUNTIME_CONFIG_MIGRATION_VERSION;
@@ -713,7 +710,7 @@ mod tests {
         assert_eq!(round_trip, cache_policy);
 
         let minea = config
-            .cache_policy_for_path("/dfcache/minea/v1/messages")
+            .cache_policy_for_path("/claude/minea/v1/messages")
             .policy
             .hit_shaping;
         // 没有显式开启时保持关闭。
@@ -725,19 +722,19 @@ mod tests {
         // 默认关闭，没有单独配置的策略继承默认值。
         assert!(!CacheHitShapingPolicy::default().enabled);
         let pool = config
-            .cache_policy_for_path("/dfcache/pool/v1/messages")
+            .cache_policy_for_path("/claude/pool/v1/messages")
             .policy
             .hit_shaping;
         assert_eq!(pool, CacheHitShapingPolicy::default());
         let v1 = config
-            .cache_policy_for_path("/v1/messages")
+            .cache_policy_for_path("/claude/v1/messages")
             .policy
             .hit_shaping;
         assert_eq!(v1, CacheHitShapingPolicy::default());
 
         // no_cache 不整形。
         let na = config
-            .cache_policy_for_path("/na/v1/messages")
+            .cache_policy_for_path("/claude/na/v1/messages")
             .policy
             .hit_shaping;
         assert!(!na.enabled);
@@ -748,7 +745,7 @@ mod tests {
         let mut config = Config::default();
         assert!(
             !config
-                .cache_policy_for_path("/dfcache/minea/v1/messages")
+                .cache_policy_for_path("/claude/minea/v1/messages")
                 .policy
                 .cold_request_guard
                 .enabled
@@ -767,11 +764,11 @@ mod tests {
         assert!(!patch.is_empty());
         config
             .routes
-            .route_mut(&"/dfcache/minea".to_string())
+            .route_mut(&"/claude/minea".to_string())
             .cache_policy = patch.clone();
         assert!(
             config
-                .cache_policy_for_path("/dfcache/minea/v1/messages")
+                .cache_policy_for_path("/claude/minea/v1/messages")
                 .policy
                 .cold_request_guard
                 .enabled
@@ -779,18 +776,21 @@ mod tests {
         // 其他路由不受影响；no_cache 路由始终关闭。
         assert!(
             !config
-                .cache_policy_for_path("/dfcache/mineb/v1/messages")
+                .cache_policy_for_path("/claude/mineb/v1/messages")
                 .policy
                 .cold_request_guard
                 .enabled
         );
-        config.routes.route_mut(&"/na".to_string()).cache_policy = CacheRoutePolicyPatch {
+        config
+            .routes
+            .route_mut(&"/claude/na".to_string())
+            .cache_policy = CacheRoutePolicyPatch {
             cache_type: Some(PromptCacheStrategyType::NoCache),
             ..patch
         };
         assert!(
             !config
-                .cache_policy_for_path("/na/v1/messages")
+                .cache_policy_for_path("/claude/na/v1/messages")
                 .policy
                 .cold_request_guard
                 .enabled
@@ -799,7 +799,7 @@ mod tests {
         let empty = CacheRoutePolicyPatch::default();
         assert!(empty.is_empty());
         let round_trip: CacheRoutePolicyPatch = serde_json::from_value(
-            serde_json::to_value(&config.routes.route_mut("/dfcache/minea").cache_policy).unwrap(),
+            serde_json::to_value(&config.routes.route_mut("/claude/minea").cache_policy).unwrap(),
         )
         .unwrap();
         assert_eq!(
@@ -814,7 +814,7 @@ mod tests {
     fn zero_usage_repair_defaults_on_and_layers_template_and_route_overrides() {
         let mut config = Config::default();
         let defaults = config
-            .cache_policy_for_path("/dfcache/minea/v1/messages")
+            .cache_policy_for_path("/claude/minea/v1/messages")
             .policy
             .zero_usage_repair;
         assert!(defaults.input.enabled && defaults.output.enabled);
@@ -832,9 +832,9 @@ mod tests {
         }))
         .expect("route patch");
         assert!(!route_patch.is_empty());
-        config.routes.route_mut("/dfcache/minea").cache_policy = route_patch.clone();
+        config.routes.route_mut("/claude/minea").cache_policy = route_patch.clone();
         let resolved = config
-            .cache_policy_for_path("/dfcache/minea/v1/messages")
+            .cache_policy_for_path("/claude/minea/v1/messages")
             .policy
             .zero_usage_repair;
         assert!(!resolved.input.enabled);
@@ -844,12 +844,12 @@ mod tests {
         assert_eq!(resolved.output.max_tokens, 80);
 
         // 无缓存路由同样生效（零用量修复与缓存策略无关）。
-        config.routes.route_mut("/na").cache_policy = CacheRoutePolicyPatch {
+        config.routes.route_mut("/claude/na").cache_policy = CacheRoutePolicyPatch {
             cache_type: Some(PromptCacheStrategyType::NoCache),
             ..route_patch.clone()
         };
         let no_cache = config
-            .cache_policy_for_path("/na/v1/messages")
+            .cache_policy_for_path("/claude/na/v1/messages")
             .policy
             .zero_usage_repair;
         assert!(!no_cache.input.enabled);
@@ -868,7 +868,7 @@ mod tests {
         }))
         .expect("patch json");
         let base = Config::default()
-            .cache_policy_for_path("/cc/v1/messages")
+            .cache_policy_for_path("/claude/cc/v1/messages")
             .policy;
         let err = patch.validate("routes./cc.cachePolicy", base).unwrap_err();
         assert!(err.contains("zeroUsageRepair.output.maxTokens"), "{err}");
@@ -1227,56 +1227,74 @@ mod tests {
     fn account_route_policy_denies_matching_routes_only() {
         let mut config = TestEndpointRule {
             mode: RouteRuleMode::DenyList,
-            rules: vec!["/cc".to_string(), "/dfcache/team-a".to_string()],
+            rules: vec!["/claude/cc".to_string(), "/claude/team-a".to_string()],
             ..TestEndpointRule::default()
         };
 
-        assert!(!config.allows("/cc/v1/messages"));
-        assert!(!config.allows("/dfcache/team-a/v1/messages"));
-        assert!(config.allows("/v1/messages"));
+        assert!(!config.allows("/claude/cc/v1/messages"));
+        assert!(!config.allows("/claude/team-a/v1/messages"));
+        assert!(config.allows("/claude/v1/messages"));
 
         config.rules = vec!["*".to_string()];
-        assert!(!config.allows("/v1/messages"));
-        assert!(!config.allows("/ha/v1/messages"));
+        assert!(!config.allows("/claude/v1/messages"));
+        assert!(!config.allows("/claude/ha/v1/messages"));
     }
 
     #[test]
     fn account_route_policy_allow_list_requires_a_match() {
         let config = TestEndpointRule {
             mode: RouteRuleMode::AllowList,
-            rules: vec!["/ha".to_string(), "/dfcache/team-b".to_string()],
+            rules: vec!["/claude/ha".to_string(), "/claude/team-b".to_string()],
             ..TestEndpointRule::default()
         };
 
-        assert!(config.allows("/ha/v1/messages"));
-        assert!(config.allows("/dfcache/team-b/v1/messages"));
-        assert!(!config.allows("/cc/v1/messages"));
-        assert!(!config.allows("/v1/messages"));
+        assert!(config.allows("/claude/ha/v1/messages"));
+        assert!(config.allows("/claude/team-b/v1/messages"));
+        assert!(!config.allows("/claude/cc/v1/messages"));
+        assert!(!config.allows("/claude/v1/messages"));
     }
 
     #[test]
     fn account_route_policy_matches_case_insensitively() {
         let config = TestEndpointRule {
             mode: RouteRuleMode::AllowList,
-            rules: vec!["/CC/V1".to_string()],
+            rules: vec!["/Claude/CC/".to_string()],
             ..TestEndpointRule::default()
         };
 
-        assert!(config.allows("/cc/v1/messages"));
-        assert!(!config.allows("/ha/v1/messages"));
+        assert!(config.allows("/claude/cc/v1/messages"));
+        assert!(config.allows("/CLAUDE/cc/v1/messages"));
+        assert!(!config.allows("/claude/ha/v1/messages"));
     }
 
+    /// 规则写的是路由键，与请求所在的路由完全一致才匹配：默认路由 /claude 的规则不连带匹配 /claude/cc，
+    /// 带着接口路径的规则（/claude/cc/v1）、不带平台的旧规则（/cc、/v1）什么都不匹配。
     #[test]
-    fn account_route_policy_does_not_match_mid_path_segments() {
-        let config = TestEndpointRule {
+    fn account_route_policy_matches_the_exact_route_key() {
+        let mut config = TestEndpointRule {
             mode: RouteRuleMode::AllowList,
-            rules: vec!["/v1".to_string()],
+            rules: vec!["/claude".to_string()],
             ..TestEndpointRule::default()
         };
 
-        assert!(config.allows("/v1/messages"));
-        assert!(!config.allows("/cc/v1/messages"));
-        assert!(!config.allows("/ha/v1/messages"));
+        assert!(config.allows("/claude/v1/messages"));
+        assert!(config.allows("/claude/v1/messages/count_tokens"));
+        assert!(!config.allows("/claude/cc/v1/messages"));
+        assert!(!config.allows("/claude/ha/v1/messages"));
+        assert!(!config.allows("/gemini/v1beta/models/x:generateContent"));
+
+        config.rules = vec!["/gemini".to_string()];
+        assert!(config.allows("/gemini/v1beta/models/x:generateContent"));
+        assert!(config.allows("/gemini/v1/models/x:generateContent"));
+        assert!(!config.allows("/gemini/cc/v1beta/models/x:generateContent"));
+
+        config.rules = vec![
+            "/claude/cc/v1".to_string(),
+            "/cc".to_string(),
+            "/v1".to_string(),
+        ];
+        assert!(!config.allows("/claude/cc/v1/messages"));
+        assert!(!config.allows("/claude/v1/messages"));
     }
 
     #[test]
@@ -1341,7 +1359,7 @@ mod tests {
         assert_eq!(
             config
                 .reported_usage
-                .policy_for_path("/v1/messages")
+                .policy_for_path("/claude/v1/messages")
                 .input
                 .mode,
             ReportedUsageFieldMode::Raw
@@ -1349,20 +1367,20 @@ mod tests {
         assert_eq!(
             config
                 .reported_usage
-                .policy_for_path("/v1/messages")
+                .policy_for_path("/claude/v1/messages")
                 .final_cache_read_max_tokens,
             800_000
         );
         assert_eq!(
             config
                 .reported_usage
-                .policy_for_path("/v1/messages")
+                .policy_for_path("/claude/v1/messages")
                 .final_cache_creation_max_tokens,
             500_000
         );
         let policy = config
             .routes
-            .match_endpoint("/cc/v1/messages")
+            .match_endpoint("/claude/cc/v1/messages")
             .unwrap()
             .reported_usage
             .clone()
@@ -1460,13 +1478,13 @@ mod tests {
     #[test]
     fn reported_usage_default_and_prefix_overrides_match_longest_prefix() {
         let mut config = Config::default();
-        config.routes.route_mut("/cc/v1").reported_usage = Some(ReportedUsagePathPolicy {
+        config.routes.route_mut("/claude/cc/v1").reported_usage = Some(ReportedUsagePathPolicy {
             input: ReportedUsageFieldPolicy::sample_input_max(32),
             ..Default::default()
         });
         assert_eq!(
             config
-                .cache_policy_for_path("/v1/messages")
+                .cache_policy_for_path("/claude/v1/messages")
                 .policy
                 .reported_usage
                 .input
@@ -1475,7 +1493,7 @@ mod tests {
         );
         assert_eq!(
             config
-                .cache_policy_for_path("/v1/messages")
+                .cache_policy_for_path("/claude/v1/messages")
                 .policy
                 .reported_usage
                 .final_cache_read_max_tokens,
@@ -1483,7 +1501,7 @@ mod tests {
         );
         assert_eq!(
             config
-                .cache_policy_for_path("/cc/v1/messages")
+                .cache_policy_for_path("/claude/cc/v1/messages")
                 .policy
                 .reported_usage
                 .input
@@ -1492,15 +1510,27 @@ mod tests {
         );
         assert_eq!(
             config
-                .cache_policy_for_path("/cc/other")
+                .cache_policy_for_path("/claude/cc/other")
                 .policy
                 .reported_usage
                 .input
                 .max_tokens,
             96
         );
-        assert!(config.routes.route_mut("/na").reported_usage.is_none());
-        assert!(config.routes.route_mut("/na").reported_usage.is_none());
+        assert!(
+            config
+                .routes
+                .route_mut("/claude/na")
+                .reported_usage
+                .is_none()
+        );
+        assert!(
+            config
+                .routes
+                .route_mut("/claude/na")
+                .reported_usage
+                .is_none()
+        );
     }
 
     #[test]
@@ -1553,16 +1583,16 @@ mod tests {
             ..Config::default()
         };
 
-        config.routes.route_mut("/ha").reported_usage = Some(ReportedUsagePathPolicy {
+        config.routes.route_mut("/claude/ha").reported_usage = Some(ReportedUsagePathPolicy {
             input: ReportedUsageFieldPolicy::sample_input_max(500),
             cache_creation: ReportedUsageFieldPolicy::sample_target(150_000),
             ..ReportedUsagePathPolicy::default()
         });
-        config.routes.route_mut("/ha").cache_policy = CacheRoutePolicyPatch {
+        config.routes.route_mut("/claude/ha").cache_policy = CacheRoutePolicyPatch {
             cache_type: Some(PromptCacheStrategyType::CurrentHighCache),
             ..CacheRoutePolicyPatch::default()
         };
-        let ha = config.cache_policy_for_path("/ha/v1/messages");
+        let ha = config.cache_policy_for_path("/claude/ha/v1/messages");
         assert_eq!(
             ha.policy.cache_type,
             PromptCacheStrategyType::CurrentHighCache
@@ -1581,7 +1611,10 @@ mod tests {
             150_000
         );
 
-        config.routes.route_mut(&"/ha".to_string()).cache_policy = CacheRoutePolicyPatch {
+        config
+            .routes
+            .route_mut(&"/claude/ha".to_string())
+            .cache_policy = CacheRoutePolicyPatch {
             cache_type: Some(PromptCacheStrategyType::CurrentHighCache),
             reported_usage: Some(ReportedUsagePathPolicy {
                 input: ReportedUsageFieldPolicy::sample_input_max(42),
@@ -1590,7 +1623,7 @@ mod tests {
             ..CacheRoutePolicyPatch::default()
         };
 
-        let explicit_ha = config.cache_policy_for_path("/ha/v1/messages");
+        let explicit_ha = config.cache_policy_for_path("/claude/ha/v1/messages");
         assert_eq!(explicit_ha.policy.reported_usage.input.max_tokens, 42);
     }
 
@@ -1624,7 +1657,7 @@ mod tests {
                 .skip_non_stream_usage_projection
         );
 
-        let inherited = config.cache_policy_for_path("/cc/v1/messages");
+        let inherited = config.cache_policy_for_path("/claude/cc/v1/messages");
         assert_eq!(inherited.namespace, None);
         assert_eq!(
             inherited.policy.cache_type,
@@ -1781,14 +1814,14 @@ mod tests {
         .expect("deserialize config");
         config.routes = config.routes.with_builtin_path_defaults();
 
-        let builtin = config.cache_policy_for_path("/cc/v1/messages");
+        let builtin = config.cache_policy_for_path("/claude/cc/v1/messages");
         assert_eq!(
             builtin.policy.cache_type,
             PromptCacheStrategyType::CurrentHighCache
         );
 
-        let resolved = config.cache_policy_for_path("/dfcache/stable/v1/messages");
-        assert_eq!(resolved.namespace.as_deref(), Some("/dfcache/stable"));
+        let resolved = config.cache_policy_for_path("/claude/stable/v1/messages");
+        assert_eq!(resolved.namespace.as_deref(), Some("/claude/stable"));
         assert_eq!(
             resolved.policy.cache_type,
             PromptCacheStrategyType::StableSegmentCache
@@ -1853,8 +1886,8 @@ mod tests {
             .validate_with_config(&config)
             .expect("valid plus policy");
 
-        let template = config.cache_policy_for_path("/dfcache/plus/v1/messages");
-        assert_eq!(template.namespace.as_deref(), Some("/dfcache/plus"));
+        let template = config.cache_policy_for_path("/claude/plus/v1/messages");
+        assert_eq!(template.namespace.as_deref(), Some("/claude/plus"));
         assert_eq!(
             template.policy.cache_type,
             PromptCacheStrategyType::PrefixToolPlus
@@ -1873,7 +1906,7 @@ mod tests {
         assert!(!template.policy.hit_shaping.enabled);
         assert!(!template.policy.reported_usage.enabled);
 
-        let custom = config.cache_policy_for_path("/dfcache/plus-custom/v1/messages");
+        let custom = config.cache_policy_for_path("/claude/plus-custom/v1/messages");
         let plus = custom.policy.prefix_tool_plus;
         assert!(plus.creation_frequency.enabled);
         assert_eq!(
@@ -1927,7 +1960,7 @@ mod tests {
             .validate_with_config(&config)
             .expect("valid bounded policy");
 
-        let template = config.cache_policy_for_path("/dfcache/bounded/v1/messages");
+        let template = config.cache_policy_for_path("/claude/bounded/v1/messages");
         assert_eq!(
             template.policy.cache_type,
             PromptCacheStrategyType::BoundedHighCache
@@ -1938,14 +1971,14 @@ mod tests {
         assert_eq!(template.policy.hit_shaping.min_cost_ratio, 0.3);
         assert_eq!(template.policy.simulation.token_scale, 2.0);
 
-        let custom = config.cache_policy_for_path("/dfcache/bounded-custom/v1/messages");
-        assert_eq!(custom.namespace.as_deref(), Some("/dfcache/bounded-custom"));
+        let custom = config.cache_policy_for_path("/claude/bounded-custom/v1/messages");
+        assert_eq!(custom.namespace.as_deref(), Some("/claude/bounded-custom"));
         assert_eq!(custom.policy.hit_shaping.max_read_multiplier, 5.0);
         assert_eq!(custom.policy.hit_shaping.target_hit_ratio, 0.95);
         assert_eq!(custom.policy.reported_usage.input.max_tokens, 500);
 
         // current_high_cache 不受新模板影响。
-        let current = config.cache_policy_for_path("/dfcache/current/v1/messages");
+        let current = config.cache_policy_for_path("/claude/current/v1/messages");
         assert_eq!(
             current.policy.cache_type,
             PromptCacheStrategyType::CurrentHighCache
@@ -2014,14 +2047,14 @@ mod tests {
         .expect("deserialize config");
         config.routes = config.routes.with_builtin_path_defaults();
 
-        let template = config.cache_policy_for_path("/cc/v1/messages");
+        let template = config.cache_policy_for_path("/claude/cc/v1/messages");
         assert_eq!(
             template.policy.cache_type,
             PromptCacheStrategyType::CurrentHighCache
         );
 
-        let resolved = config.cache_policy_for_path("/dfcache/pool-param/v1/messages");
-        assert_eq!(resolved.namespace.as_deref(), Some("/dfcache/pool-param"));
+        let resolved = config.cache_policy_for_path("/claude/pool-param/v1/messages");
+        assert_eq!(resolved.namespace.as_deref(), Some("/claude/pool-param"));
         assert_eq!(
             resolved.policy.cache_type,
             PromptCacheStrategyType::PrefixTool
@@ -2115,7 +2148,7 @@ mod tests {
         };
         config
             .routes
-            .route_mut(&"/dfcache/team-a".to_string())
+            .route_mut(&"/claude/team-a".to_string())
             .cache_policy = CacheRoutePolicyPatch {
             creation_control: Some(PromptCacheCreationControlConfig {
                 enabled: true,
@@ -2131,8 +2164,8 @@ mod tests {
             ..CacheRoutePolicyPatch::default()
         };
 
-        let overridden = config.cache_policy_for_path("/dfcache/team-a/v1/messages");
-        assert_eq!(overridden.namespace.as_deref(), Some("/dfcache/team-a"));
+        let overridden = config.cache_policy_for_path("/claude/team-a/v1/messages");
+        assert_eq!(overridden.namespace.as_deref(), Some("/claude/team-a"));
         assert_eq!(
             overridden.policy.creation_control.scope_mode,
             PromptCacheCreationControlScopeMode::CredentialConversationModel
@@ -2152,7 +2185,7 @@ mod tests {
             30
         );
 
-        let inherited = config.cache_policy_for_path("/cc/v1/messages");
+        let inherited = config.cache_policy_for_path("/claude/cc/v1/messages");
         assert_eq!(inherited.namespace, None);
         assert_eq!(
             inherited
@@ -2194,11 +2227,17 @@ mod tests {
     #[test]
     fn builtin_route_cache_strategy_is_config_driven() {
         let mut config = Config::default();
-        config.routes.route_mut(&"/cc".to_string()).cache_policy = CacheRoutePolicyPatch {
+        config
+            .routes
+            .route_mut(&"/claude/cc".to_string())
+            .cache_policy = CacheRoutePolicyPatch {
             cache_type: Some(PromptCacheStrategyType::NoCache),
             ..CacheRoutePolicyPatch::default()
         };
-        config.routes.route_mut(&"/na".to_string()).cache_policy = CacheRoutePolicyPatch {
+        config
+            .routes
+            .route_mut(&"/claude/na".to_string())
+            .cache_policy = CacheRoutePolicyPatch {
             cache_type: Some(PromptCacheStrategyType::CurrentHighCache),
             route_namespace: Some(false),
             simulation: Some(CacheSimulationPolicyPatch {
@@ -2212,18 +2251,21 @@ mod tests {
             }),
             ..CacheRoutePolicyPatch::default()
         };
-        config.routes.route_mut(&"/ha".to_string()).cache_policy = CacheRoutePolicyPatch {
+        config
+            .routes
+            .route_mut(&"/claude/ha".to_string())
+            .cache_policy = CacheRoutePolicyPatch {
             cache_type: Some(PromptCacheStrategyType::CurrentHighCache),
             route_namespace: Some(true),
             ..CacheRoutePolicyPatch::default()
         };
 
-        let cc = config.cache_policy_for_path("/cc/v1/messages");
+        let cc = config.cache_policy_for_path("/claude/cc/v1/messages");
         assert_eq!(cc.policy.cache_type, PromptCacheStrategyType::NoCache);
         assert_eq!(cc.namespace, None);
         assert!(!cc.policy.reported_usage.enabled);
 
-        let na = config.cache_policy_for_path("/na/v1/messages");
+        let na = config.cache_policy_for_path("/claude/na/v1/messages");
         assert_eq!(
             na.policy.cache_type,
             PromptCacheStrategyType::CurrentHighCache
@@ -2233,19 +2275,20 @@ mod tests {
         assert_eq!(na.policy.simulation.target_read_ratio, 0.72);
         assert_eq!(na.policy.reported_usage.input.max_tokens, 77);
 
-        let ha = config.cache_policy_for_path("/ha/v1/messages");
+        let ha = config.cache_policy_for_path("/claude/ha/v1/messages");
         assert_eq!(
             ha.policy.cache_type,
             PromptCacheStrategyType::CurrentHighCache
         );
-        assert_eq!(ha.namespace.as_deref(), Some("/ha"));
+        assert_eq!(ha.namespace.as_deref(), Some("/claude/ha"));
     }
 
     #[test]
     fn cache_policy_builtin_defaults_do_not_overwrite_existing_path() {
         let mut routes = RoutesConfig::default();
-        routes.route_mut("/cc").cache_policy.cache_type = Some(PromptCacheStrategyType::PrefixTool);
-        routes.route_mut("/na").cache_policy = CacheRoutePolicyPatch {
+        routes.route_mut("/claude/cc").cache_policy.cache_type =
+            Some(PromptCacheStrategyType::PrefixTool);
+        routes.route_mut("/claude/na").cache_policy = CacheRoutePolicyPatch {
             cache_type: Some(PromptCacheStrategyType::CurrentHighCache),
             simulation: Some(CacheSimulationPolicyPatch {
                 enabled: Some(true),
@@ -2254,18 +2297,24 @@ mod tests {
             ..Default::default()
         };
         let mut routes = routes.with_builtin_path_defaults();
-        for prefix in ["", "/cc", "/ha", "/na"] {
+        for prefix in ["/claude", "/claude/cc", "/claude/ha", "/claude/na"] {
             assert!(routes.routes.iter().any(|route| route.prefix == prefix));
         }
         assert_eq!(
-            routes.route_mut("/cc").cache_policy.cache_type,
+            routes.route_mut("/claude/cc").cache_policy.cache_type,
             Some(PromptCacheStrategyType::PrefixTool)
         );
         assert_eq!(
-            routes.route_mut("/na").cache_policy.cache_type,
+            routes.route_mut("/claude/na").cache_policy.cache_type,
             Some(PromptCacheStrategyType::CurrentHighCache)
         );
-        assert!(routes.route_mut("/na").cache_policy.simulation.is_some());
+        assert!(
+            routes
+                .route_mut("/claude/na")
+                .cache_policy
+                .simulation
+                .is_some()
+        );
     }
 
     #[test]
@@ -2292,13 +2341,13 @@ mod tests {
             Config::from_json_value(serde_json::json!({"definedCacheRoutes": ["/dfcache/team-a"]}))
                 .unwrap();
 
-        let resolved = config.cache_policy_for_path("/dfcache/team-a/v1/messages");
+        let resolved = config.cache_policy_for_path("/claude/team-a/v1/messages");
 
         assert_eq!(
             resolved.policy.cache_type,
             PromptCacheStrategyType::CurrentHighCache
         );
-        assert_eq!(resolved.namespace.as_deref(), Some("/dfcache/team-a"));
+        assert_eq!(resolved.namespace.as_deref(), Some("/claude/team-a"));
     }
 
     #[test]

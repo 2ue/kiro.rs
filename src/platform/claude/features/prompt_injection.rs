@@ -162,10 +162,10 @@ mod tests {
     fn fresh_install_keeps_injections_off_on_every_builtin_route() {
         let config = PromptInjectionConfig::default();
         for endpoint in [
-            "/v1/messages",
-            "/cc/v1/messages",
-            "/na/v1/messages",
-            "/ha/v1/messages",
+            "/claude/v1/messages",
+            "/claude/cc/v1/messages",
+            "/claude/na/v1/messages",
+            "/claude/ha/v1/messages",
         ] {
             let mut req = request();
             assert!(
@@ -183,7 +183,7 @@ mod tests {
         set(&mut config, InjectionId::TaskQuality, true);
         set(&mut config, InjectionId::IdentityPrompt, true);
         set(&mut config, InjectionId::LanguageConstraint, true);
-        let injections = resolve(&config, "/cc/v1/messages");
+        let injections = resolve(&config, "/claude/cc/v1/messages");
         let mut req = request();
         req.system = Some(vec![SystemMessage {
             text: "client system".to_string(),
@@ -239,7 +239,8 @@ mod tests {
                 set(&mut config, id, id != off);
             }
             let mut req = request();
-            let applied = apply_to_messages_request(&resolve(&config, "/v1/messages"), &mut req);
+            let applied =
+                apply_to_messages_request(&resolve(&config, "/claude/v1/messages"), &mut req);
             let expected: Vec<_> = [
                 InjectionId::IdentityPrompt,
                 InjectionId::LanguageConstraint,
@@ -257,7 +258,8 @@ mod tests {
     fn route_override_wins_over_default_and_longest_prefix_wins() {
         let mut config = crate::config::Config::default();
         set(&mut config.prompt_injection, InjectionId::TaskQuality, true);
-        config.routes.route_mut("/dfcache").prompt_injection.insert(
+        // 全局默认开；默认路由 /claude 自己关掉，/claude/a 自己打开，/claude/cc 没有设置。
+        config.routes.route_mut("/claude").prompt_injection.insert(
             InjectionId::TaskQuality,
             ItemOverride {
                 enabled: Some(false),
@@ -265,7 +267,7 @@ mod tests {
         );
         config
             .routes
-            .route_mut("/dfcache/a")
+            .route_mut("/claude/a")
             .prompt_injection
             .insert(
                 InjectionId::TaskQuality,
@@ -275,9 +277,13 @@ mod tests {
             );
         let compiled = config.routes.compile_with_config(&config);
         for (endpoint, expected) in [
-            ("/v1/messages", true),
-            ("/dfcache/b/v1/messages", false),
-            ("/dfcache/a/v1/messages", true),
+            // 路由自己的设置优先于全局默认。
+            ("/claude/v1/messages", false),
+            ("/claude/a/v1/messages", true),
+            // 路由之间不继承：/claude/cc 跟随全局默认，不受默认路由 /claude 的设置影响。
+            ("/claude/cc/v1/messages", true),
+            // 按最长前缀匹配：没有配的路由名落在默认路由的路径空间里。
+            ("/claude/b/v1/messages", false),
         ] {
             assert_eq!(
                 compiled
@@ -295,7 +301,7 @@ mod tests {
     fn count_tokens_follows_apply_to_count_tokens() {
         let mut config = PromptInjectionConfig::default();
         set(&mut config, InjectionId::TaskQuality, true);
-        let injections = resolve(&config, "/cc/v1/messages/count_tokens");
+        let injections = resolve(&config, "/claude/cc/v1/messages/count_tokens");
         let payload = || CountTokensRequest {
             model: "claude-sonnet-4-5".to_string(),
             messages: request().messages,
@@ -322,8 +328,11 @@ mod tests {
     fn strict_blocks_request_prompts_but_not_identity() {
         let mut config = PromptInjectionConfig::default();
         set(&mut config, InjectionId::IdentityPrompt, true);
-        let injections =
-            ResolvedInjections::resolve("/cc/v1/messages", CompatProfile::AnthropicStrict, &config);
+        let injections = ResolvedInjections::resolve(
+            "/claude/cc/v1/messages",
+            CompatProfile::AnthropicStrict,
+            &config,
+        );
         let mut req = request();
         let applied = apply_to_messages_request(&injections, &mut req);
         assert_eq!(applied.items, vec![InjectionId::IdentityPrompt]);
@@ -338,7 +347,7 @@ mod tests {
             .texts
             .insert(TextKey::TaskQuality, "edited task".to_string());
         let mut req = request();
-        let applied = apply_to_messages_request(&resolve(&config, "/v1/messages"), &mut req);
+        let applied = apply_to_messages_request(&resolve(&config, "/claude/v1/messages"), &mut req);
         assert_eq!(applied.items, vec![InjectionId::TaskQuality]);
         assert!(req.system.unwrap()[0].text.contains("\nedited task\n"));
     }

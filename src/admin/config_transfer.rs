@@ -904,7 +904,7 @@ mod tests {
     fn admin_config_transfer_compares_account_references_by_name_and_reports_deletions() {
         let mut config = Config::default();
         config.set_request_api_keys(vec!["request-key-123"]);
-        config.routes.route_mut("/cc").account_rule.rules = vec!["42".into()];
+        config.routes.route_mut("/claude/cc").account_rule.rules = vec!["42".into()];
         let rows = json!({"runtimeConfig":config,"accounts":[{"id":42,"name":"team","base_url":"https://example.com","api_key":"secret","tags":["premium"],"proxy_url":"http://user:pass@localhost:3128","cost_multiplier":0.6,"overrides":{"requestTimeoutSecs":120}}],"routeScenarios":[],"modelPricing":[],"manualModels":[]});
         let package = package_from_rows(rows.clone(), true).unwrap();
         validate_package(&package, &config).unwrap();
@@ -914,7 +914,7 @@ mod tests {
             .as_array_mut()
             .unwrap()
             .iter_mut()
-            .find(|route| route["prefix"] == "/cc")
+            .find(|route| route["prefix"] == "/claude/cc")
             .unwrap()["accountRule"]["rules"] = json!(["7"]);
         assert!(
             compare_packages(&package, &other_machine, true)

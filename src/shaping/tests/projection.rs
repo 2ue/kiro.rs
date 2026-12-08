@@ -453,7 +453,7 @@ fn prefix_tool_usage_projection_applies_path_cache_creation_policy() {
             br#"{"type":"message","usage":{"input_tokens":0,"output_tokens":62,"cache_creation_input_tokens":1300180,"cache_read_input_tokens":37,"cache_creation":{"ephemeral_5m_input_tokens":1300180,"ephemeral_1h_input_tokens":0}}}"#,
         );
     let mut route = test_route("claude-opus-4-8");
-    route.ctx.endpoint = "/cc/v1/messages".to_string();
+    route.ctx.endpoint = "/claude/cc/v1/messages".to_string();
     route.prompt_cache_strategy_type = PromptCacheStrategyType::PrefixTool;
     route.prompt_cache_simulation_mode = PromptCacheSimulationMode::Disabled;
     route.reported_usage.default = ReportedUsagePathPolicy {
@@ -846,7 +846,7 @@ data: {"type":"message_delta","usage":{"input_tokens":100000,"output_tokens":120
 "#;
     let capture = Arc::new(SyncMutex::new(ExternalUsageCapture::default()));
     let mut route = test_route("claude-sonnet-4-5");
-    route.ctx.endpoint = "/v1/messages".to_string();
+    route.ctx.endpoint = "/claude/v1/messages".to_string();
     route.reported_usage = ReportedUsageConfig::default();
     disable_path_output_postprocess(&mut route);
     let mut pool = test_pool("http://pool.example.com", false);
@@ -1333,7 +1333,7 @@ fn usage_projection_applies_account_uplift_after_path_policy() {
             br#"{"type":"message","usage":{"input_tokens":100000,"output_tokens":1,"cache_creation_input_tokens":50000,"cache_read_input_tokens":0}}"#,
         );
     let mut route = test_route("claude-sonnet-4-5");
-    route.ctx.endpoint = "/v1/messages".to_string();
+    route.ctx.endpoint = "/claude/v1/messages".to_string();
     route.reported_usage = ReportedUsageConfig::default();
     let mut pool = test_pool("http://pool.example.com", false);
     pool.usage_projection_mode = UsageProjectionMode::CurrentPathPolicy;
@@ -2059,7 +2059,7 @@ fn usage_projection_ignores_external_raw_cache_when_local_policy_reads() {
             br#"{"type":"message","usage":{"input_tokens":100000,"output_tokens":1,"cache_creation_input_tokens":80000,"cache_read_input_tokens":0}}"#,
         );
     let mut route = test_route("claude-sonnet-4-5");
-    route.ctx.endpoint = "/v1/messages".to_string();
+    route.ctx.endpoint = "/claude/v1/messages".to_string();
     route.reported_usage = ReportedUsageConfig::default();
     let mut pool = test_pool("http://pool.example.com", false);
     pool.usage_projection_mode = UsageProjectionMode::CurrentPathPolicy;
@@ -2192,7 +2192,7 @@ fn usage_projection_output_uplift_changes_only_final_reported_usage() {
             br#"{"type":"message","usage":{"input_tokens":100000,"output_tokens":1200,"cache_creation_input_tokens":50000,"cache_read_input_tokens":0}}"#,
         );
     let mut route = test_route("claude-sonnet-4-5");
-    route.ctx.endpoint = "/v1/messages".to_string();
+    route.ctx.endpoint = "/claude/v1/messages".to_string();
     route.reported_usage = ReportedUsageConfig::default();
     disable_path_output_postprocess(&mut route);
     let mut pool = test_pool("http://pool.example.com", false);
@@ -2232,7 +2232,7 @@ fn usage_projection_output_uplift_only_applies_above_threshold() {
             br#"{"type":"message","usage":{"input_tokens":100000,"output_tokens":800,"cache_creation_input_tokens":50000,"cache_read_input_tokens":0}}"#,
         );
     let mut route = test_route("claude-sonnet-4-5");
-    route.ctx.endpoint = "/v1/messages".to_string();
+    route.ctx.endpoint = "/claude/v1/messages".to_string();
     route.reported_usage = ReportedUsageConfig::default();
     let mut pool = test_pool("http://pool.example.com", false);
     pool.usage_projection_mode = UsageProjectionMode::CurrentPathPolicy;
@@ -2878,7 +2878,7 @@ fn usage_projection_updates_account_cache_after_success() {
             br#"{"type":"message","usage":{"input_tokens":100000,"output_tokens":1,"cache_creation_input_tokens":50000,"cache_read_input_tokens":0}}"#,
         );
     let mut route = test_route("claude-sonnet-4-5");
-    route.ctx.endpoint = "/v1/messages".to_string();
+    route.ctx.endpoint = "/claude/v1/messages".to_string();
     route.reported_usage = ReportedUsageConfig::default();
     let mut pool = test_pool("http://pool.example.com", false);
     pool.usage_projection_mode = UsageProjectionMode::CurrentPathPolicy;
@@ -2935,7 +2935,7 @@ fn usage_projection_uses_resolved_model_without_mutating_payload_model() {
             br#"{"type":"message","usage":{"input_tokens":100000,"output_tokens":1,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}"#,
         );
     let mut route = test_route("sonnet");
-    route.ctx.endpoint = "/v1/messages".to_string();
+    route.ctx.endpoint = "/claude/v1/messages".to_string();
     route.reported_usage = ReportedUsageConfig::default();
     route.resolution.upstream_model = Some("claude-sonnet-4-5".to_string());
     route.resolution.source = Some("alias".to_string());

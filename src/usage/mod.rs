@@ -75,18 +75,21 @@ mod tests {
     use serde_json::json;
     use tokio::sync::{Notify, Semaphore};
 
-    /// 路由前缀取最后一个 `/v1/` 之前的部分；默认路由为 `/`。
+    /// 路由前缀取最后一个 `/v1/` 之前的部分，也就是路由键；不带平台的入口路径（迁移前的历史记录）归到 `/`。
     #[test]
     fn route_prefix_comes_from_the_last_v1_segment() {
         for (endpoint, expected) in [
+            ("/claude/v1/messages", "/claude"),
+            ("/claude/v1/messages/count_tokens", "/claude"),
+            ("/gemini/v1/models/x:generateContent", "/gemini"),
             ("/v1/messages", "/"),
             ("/v1/messages/count_tokens", "/"),
-            ("/cc/v1/messages", "/cc"),
-            ("/cc/v1/messages/count_tokens", "/cc"),
-            ("/dfcache/team-a/v1/messages", "/dfcache/team-a"),
-            ("/dfcache/v1/v1/messages", "/dfcache/v1"),
-            ("/cc/v1", "/cc"),
-            ("  /ha/v1/messages  ", "/ha"),
+            ("/claude/cc/v1/messages", "/claude/cc"),
+            ("/claude/cc/v1/messages/count_tokens", "/claude/cc"),
+            ("/claude/team-a/v1/messages", "/claude/team-a"),
+            ("/claude/v1/v1/messages", "/claude/v1"),
+            ("/claude/cc/v1", "/claude/cc"),
+            ("  /claude/ha/v1/messages  ", "/claude/ha"),
             ("", "unknown"),
             ("unknown", "unknown"),
             ("/healthz", "/healthz"),
@@ -99,28 +102,47 @@ mod tests {
         }
         assert_eq!(normalize_usage_route_filter(" "), None);
         assert_eq!(normalize_usage_route_filter("/").as_deref(), Some("/"));
-        assert_eq!(normalize_usage_route_filter("/cc/").as_deref(), Some("/cc"));
-        assert_eq!(normalize_usage_route_filter("cc").as_deref(), Some("/cc"));
+        assert_eq!(
+            normalize_usage_route_filter("/claude/cc/").as_deref(),
+            Some("/claude/cc")
+        );
+        assert_eq!(
+            normalize_usage_route_filter("claude/cc").as_deref(),
+            Some("/claude/cc")
+        );
+        assert_eq!(
+            normalize_usage_route_filter("/claude").as_deref(),
+            Some("/claude")
+        );
     }
 
-    /// 内存查询的路由筛选与 PgSQL 同一口径：默认路由不吞其它路由。
+    /// 内存查询的路由筛选与 PgSQL 同一口径：按路由键精确匹配，默认路由不吞同平台的其它路由，
+    /// 同名路由不跨平台。
     #[test]
     fn record_matches_route_filter_by_exact_prefix() {
         let mut default_route = record("default", 0, UsageSource::UpstreamMetadata);
-        default_route.endpoint = "/v1/messages".to_string();
+        default_route.endpoint = "/claude/v1/messages".to_string();
         let mut cc = record("cc", 0, UsageSource::UpstreamMetadata);
-        cc.endpoint = "/cc/v1/messages".to_string();
-        let mut nested = record("nested", 0, UsageSource::UpstreamMetadata);
-        nested.endpoint = "/dfcache/cc/v1/messages".to_string();
+        cc.endpoint = "/claude/cc/v1/messages".to_string();
+        let mut gemini_cc = record("gemini-cc", 0, UsageSource::UpstreamMetadata);
+        gemini_cc.endpoint = "/gemini/cc/v1beta/models/{model}:generateContent".to_string();
+        // 迁移前的历史记录：入口路径不带平台，统计里归到 "/"。
+        let mut legacy = record("legacy", 0, UsageSource::UpstreamMetadata);
+        legacy.endpoint = "/v1/messages".to_string();
         let query = |route: &str| UsageRecordQuery {
             route: Some(route.to_string()),
             ..UsageRecordQuery::default()
         };
-        assert!(record_matches(&default_route, &query("/")));
-        assert!(!record_matches(&cc, &query("/")));
-        assert!(record_matches(&cc, &query("/cc")));
-        assert!(!record_matches(&nested, &query("/cc")));
-        assert!(record_matches(&nested, &query("/dfcache/cc/")));
+        assert!(record_matches(&default_route, &query("/claude")));
+        assert!(!record_matches(&cc, &query("/claude")));
+        assert!(!record_matches(&gemini_cc, &query("/claude")));
+        assert!(record_matches(&cc, &query("/claude/cc")));
+        assert!(!record_matches(&gemini_cc, &query("/claude/cc")));
+        assert!(record_matches(&gemini_cc, &query("/gemini/cc/")));
+        assert!(!record_matches(&cc, &query("/gemini/cc")));
+        assert!(record_matches(&legacy, &query("/")));
+        assert!(!record_matches(&default_route, &query("/")));
+        assert!(!record_matches(&legacy, &query("/claude")));
         assert!(record_matches(&cc, &query("  ")));
     }
 
@@ -279,7 +301,7 @@ mod tests {
             account_cost_usd: 0.0,
             id: id.to_string(),
             created_at,
-            endpoint: "/v1/messages".to_string(),
+            endpoint: "/claude/v1/messages".to_string(),
             stream: true,
             model: "claude-sonnet-4-5".to_string(),
             requested_max_tokens: None,
@@ -458,7 +480,7 @@ mod tests {
             let request_api_key_id = format!("request-key-digest-{round}");
             let usage = sampled_request_rejection_usage_record(
                 &request_id,
-                "/v1/messages",
+                "/claude/v1/messages",
                 Some(request_api_key_id.clone()),
                 reason,
                 stage,
@@ -471,7 +493,7 @@ mod tests {
                 DateTime::parse_from_rfc3339(&usage.created_at).is_ok(),
                 "round {round}"
             );
-            assert_eq!(usage.endpoint, "/v1/messages", "round {round}");
+            assert_eq!(usage.endpoint, "/claude/v1/messages", "round {round}");
             assert!(!usage.stream, "round {round}");
             assert_eq!(usage.model, "unknown", "round {round}");
             assert_eq!(
@@ -543,7 +565,7 @@ mod tests {
             let usage = sampled_request_rejection_usage_record_with_metadata_and_context(
                 crate::common::contracts::platform::Platform::Claude,
                 &format!("req_local_body_prepare_{round}"),
-                "/cc/v1/messages",
+                "/claude/cc/v1/messages",
                 None,
                 "local_body_prepare",
                 "local_body_prepare",
@@ -1100,7 +1122,7 @@ mod tests {
         let usage = sampled_request_rejection_usage_record_with_metadata_and_context(
             crate::common::contracts::platform::Platform::Claude,
             "rejection-platform",
-            "/cc/v1/messages",
+            "/claude/cc/v1/messages",
             None,
             "provider_not_ready",
             "handler_preflight",
@@ -1598,14 +1620,14 @@ mod tests {
             item.platform = platform;
             item.model = "same-model".into();
             item.request_api_key_id = Some("same-key".into());
-            item.endpoint = "/dfcache/v1/v1beta/models/same-model:generateContent".into();
+            item.endpoint = "/claude/v1/v1beta/models/same-model:generateContent".into();
             recorder.record(item);
         }
         let query = |platform| UsageRecordQuery {
             platform,
             model: Some("same-model".into()),
             request_api_key_id: Some("same-key".into()),
-            route: Some("/dfcache/v1".into()),
+            route: Some("/claude/v1".into()),
             limit: 1,
             ..Default::default()
         };
@@ -1633,14 +1655,14 @@ mod tests {
     fn g5_route_prefix_uses_last_v1_or_v1beta_segment() {
         for (endpoint, expected) in [
             ("/v1beta/models/x:generateContent", "/"),
-            ("/cc/v1beta", "/cc"),
-            ("/cc/v1/models/v1beta", "/cc/v1/models"),
+            ("/claude/cc/v1beta", "/claude/cc"),
+            ("/claude/cc/v1/models/v1beta", "/claude/cc/v1/models"),
             (
-                "/dfcache/v1/v1beta/models/x:streamGenerateContent",
-                "/dfcache/v1",
+                "/claude/v1/v1beta/models/x:streamGenerateContent",
+                "/claude/v1",
             ),
-            ("/dfcache/v1beta/v1/messages", "/dfcache/v1beta"),
-            ("/dfcache/v1/v1/messages", "/dfcache/v1"),
+            ("/claude/v1beta/v1/messages", "/claude/v1beta"),
+            ("/claude/v1/v1/messages", "/claude/v1"),
             (
                 "/v1beta-not-version/models/x",
                 "/v1beta-not-version/models/x",

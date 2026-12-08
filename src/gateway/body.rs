@@ -371,7 +371,7 @@ mod g4_platform_error_tests {
     }
 
     fn gemini_request(body: axum::body::Body) -> Request {
-        let uri: axum::http::Uri = "/v1beta/models/gemini-test:generateContent"
+        let uri: axum::http::Uri = "/gemini/v1beta/models/gemini-test:generateContent"
             .parse()
             .unwrap();
         let protocol =
@@ -391,7 +391,7 @@ mod g4_platform_error_tests {
     #[tokio::test]
     async fn gemini_body_limit_keeps_exact_boundary_and_public413() {
         let app = Router::new()
-            .route("/v1beta/models/{*model}", post(accepted))
+            .route("/gemini/v1beta/models/{*model}", post(accepted))
             .layer(DefaultBodyLimit::max(4));
         let exact = app
             .clone()
@@ -426,7 +426,7 @@ mod g4_platform_error_tests {
 
     #[tokio::test]
     async fn gemini_body_read_failure_hides_framework_error_text() {
-        let app = Router::new().route("/v1beta/models/{*model}", post(accepted));
+        let app = Router::new().route("/gemini/v1beta/models/{*model}", post(accepted));
         let body = axum::body::Body::from_stream(futures::stream::once(async {
             Err::<Bytes, _>(std::io::Error::other("framework synthetic private detail"))
         }));
@@ -466,7 +466,7 @@ mod g4_body_rejection_usage_tests {
         ));
         let app = axum::Router::new()
             .route(
-                "/v1beta/models/{*model}",
+                "/gemini/v1beta/models/{*model}",
                 axum::routing::post(|IngressBody(_, _, _): IngressBody| async { "unreachable" }),
             )
             .layer(axum::extract::DefaultBodyLimit::max(4))
@@ -478,7 +478,7 @@ mod g4_body_rejection_usage_tests {
                 ),
                 request_admission_middleware,
             ));
-        let uri: axum::http::Uri = "/v1beta/models/gemini-test:generateContent"
+        let uri: axum::http::Uri = "/gemini/v1beta/models/gemini-test:generateContent"
             .parse()
             .unwrap();
         let endpoint = crate::platform::downstream_protocol(Platform::Gemini)

@@ -1,6 +1,6 @@
 [
   {
-    "endpoint": "/v1/messages",
+    "endpoint": "/claude/v1/messages",
     "streamHint": false,
     "zeroUsageRepair": {
       "input": {
@@ -276,7 +276,7 @@
     "payloadGuardInitialConfig": "PayloadGuardConfig { enabled: false, max_bytes: 0, trim_history: false, shaping: PayloadShapingConfig { enabled: true, truncate_historical_tool_results: true, historical_tool_result_max_chars: 8000, historical_tool_result_head_lines: 80, historical_tool_result_tail_lines: 40, discard_historical_thinking: true, compress_tool_definitions: true, tool_definitions_budget_bytes: 20000, tool_description_max_chars: 4000, tool_schema_annotation_max_chars: 1000, web_fetch_trim_enabled: true, web_fetch_body_max_chars: 12000, fit_current_payload_to_budget: false, truncate_current_tool_results: false, current_tool_result_max_chars: 80000, truncate_current_user_content: false, current_user_content_max_chars: 120000, truncate_current_documents: false, current_document_max_chars: 80000, truncate_current_images: false, current_images_max_bytes: 180000, oversized_image_handling: DropWithPlaceholder } }"
   },
   {
-    "endpoint": "/v1/messages",
+    "endpoint": "/claude/v1/messages",
     "streamHint": true,
     "zeroUsageRepair": {
       "input": {
@@ -552,7 +552,7 @@
     "payloadGuardInitialConfig": "PayloadGuardConfig { enabled: false, max_bytes: 0, trim_history: false, shaping: PayloadShapingConfig { enabled: true, truncate_historical_tool_results: true, historical_tool_result_max_chars: 8000, historical_tool_result_head_lines: 80, historical_tool_result_tail_lines: 40, discard_historical_thinking: true, compress_tool_definitions: true, tool_definitions_budget_bytes: 20000, tool_description_max_chars: 4000, tool_schema_annotation_max_chars: 1000, web_fetch_trim_enabled: true, web_fetch_body_max_chars: 12000, fit_current_payload_to_budget: false, truncate_current_tool_results: false, current_tool_result_max_chars: 80000, truncate_current_user_content: false, current_user_content_max_chars: 120000, truncate_current_documents: false, current_document_max_chars: 80000, truncate_current_images: false, current_images_max_bytes: 180000, oversized_image_handling: DropWithPlaceholder } }"
   },
   {
-    "endpoint": "/cc/v1/messages",
+    "endpoint": "/claude/cc/v1/messages",
     "streamHint": false,
     "zeroUsageRepair": {
       "input": {
@@ -828,7 +828,7 @@
     "payloadGuardInitialConfig": "PayloadGuardConfig { enabled: false, max_bytes: 0, trim_history: false, shaping: PayloadShapingConfig { enabled: true, truncate_historical_tool_results: true, historical_tool_result_max_chars: 8000, historical_tool_result_head_lines: 80, historical_tool_result_tail_lines: 40, discard_historical_thinking: true, compress_tool_definitions: true, tool_definitions_budget_bytes: 20000, tool_description_max_chars: 4000, tool_schema_annotation_max_chars: 1000, web_fetch_trim_enabled: true, web_fetch_body_max_chars: 12000, fit_current_payload_to_budget: false, truncate_current_tool_results: false, current_tool_result_max_chars: 80000, truncate_current_user_content: false, current_user_content_max_chars: 120000, truncate_current_documents: false, current_document_max_chars: 80000, truncate_current_images: false, current_images_max_bytes: 180000, oversized_image_handling: DropWithPlaceholder } }"
   },
   {
-    "endpoint": "/cc/v1/messages",
+    "endpoint": "/claude/cc/v1/messages",
     "streamHint": true,
     "zeroUsageRepair": {
       "input": {
@@ -1104,7 +1104,7 @@
     "payloadGuardInitialConfig": "PayloadGuardConfig { enabled: false, max_bytes: 0, trim_history: false, shaping: PayloadShapingConfig { enabled: true, truncate_historical_tool_results: true, historical_tool_result_max_chars: 8000, historical_tool_result_head_lines: 80, historical_tool_result_tail_lines: 40, discard_historical_thinking: true, compress_tool_definitions: true, tool_definitions_budget_bytes: 20000, tool_description_max_chars: 4000, tool_schema_annotation_max_chars: 1000, web_fetch_trim_enabled: true, web_fetch_body_max_chars: 12000, fit_current_payload_to_budget: false, truncate_current_tool_results: false, current_tool_result_max_chars: 80000, truncate_current_user_content: false, current_user_content_max_chars: 120000, truncate_current_documents: false, current_document_max_chars: 80000, truncate_current_images: false, current_images_max_bytes: 180000, oversized_image_handling: DropWithPlaceholder } }"
   },
   {
-    "endpoint": "/ha/v1/messages",
+    "endpoint": "/claude/ha/v1/messages",
     "streamHint": false,
     "zeroUsageRepair": {
       "input": {
@@ -1380,7 +1380,7 @@
     "payloadGuardInitialConfig": "PayloadGuardConfig { enabled: false, max_bytes: 0, trim_history: false, shaping: PayloadShapingConfig { enabled: true, truncate_historical_tool_results: true, historical_tool_result_max_chars: 8000, historical_tool_result_head_lines: 80, historical_tool_result_tail_lines: 40, discard_historical_thinking: true, compress_tool_definitions: true, tool_definitions_budget_bytes: 20000, tool_description_max_chars: 4000, tool_schema_annotation_max_chars: 1000, web_fetch_trim_enabled: true, web_fetch_body_max_chars: 12000, fit_current_payload_to_budget: false, truncate_current_tool_results: false, current_tool_result_max_chars: 80000, truncate_current_user_content: false, current_user_content_max_chars: 120000, truncate_current_documents: false, current_document_max_chars: 80000, truncate_current_images: false, current_images_max_bytes: 180000, oversized_image_handling: DropWithPlaceholder } }"
   },
   {
-    "endpoint": "/ha/v1/messages",
+    "endpoint": "/claude/ha/v1/messages",
     "streamHint": true,
     "zeroUsageRepair": {
       "input": {
@@ -1656,7 +1656,7 @@
     "payloadGuardInitialConfig": "PayloadGuardConfig { enabled: false, max_bytes: 0, trim_history: false, shaping: PayloadShapingConfig { enabled: true, truncate_historical_tool_results: true, historical_tool_result_max_chars: 8000, historical_tool_result_head_lines: 80, historical_tool_result_tail_lines: 40, discard_historical_thinking: true, compress_tool_definitions: true, tool_definitions_budget_bytes: 20000, tool_description_max_chars: 4000, tool_schema_annotation_max_chars: 1000, web_fetch_trim_enabled: true, web_fetch_body_max_chars: 12000, fit_current_payload_to_budget: false, truncate_current_tool_results: false, current_tool_result_max_chars: 80000, truncate_current_user_content: false, current_user_content_max_chars: 120000, truncate_current_documents: false, current_document_max_chars: 80000, truncate_current_images: false, current_images_max_bytes: 180000, oversized_image_handling: DropWithPlaceholder } }"
   },
   {
-    "endpoint": "/na/v1/messages",
+    "endpoint": "/claude/na/v1/messages",
     "streamHint": false,
     "zeroUsageRepair": {
       "input": {
@@ -1932,7 +1932,7 @@
     "payloadGuardInitialConfig": "PayloadGuardConfig { enabled: false, max_bytes: 0, trim_history: false, shaping: PayloadShapingConfig { enabled: true, truncate_historical_tool_results: true, historical_tool_result_max_chars: 8000, historical_tool_result_head_lines: 80, historical_tool_result_tail_lines: 40, discard_historical_thinking: true, compress_tool_definitions: true, tool_definitions_budget_bytes: 20000, tool_description_max_chars: 4000, tool_schema_annotation_max_chars: 1000, web_fetch_trim_enabled: true, web_fetch_body_max_chars: 12000, fit_current_payload_to_budget: false, truncate_current_tool_results: false, current_tool_result_max_chars: 80000, truncate_current_user_content: false, current_user_content_max_chars: 120000, truncate_current_documents: false, current_document_max_chars: 80000, truncate_current_images: false, current_images_max_bytes: 180000, oversized_image_handling: DropWithPlaceholder } }"
   },
   {
-    "endpoint": "/na/v1/messages",
+    "endpoint": "/claude/na/v1/messages",
     "streamHint": true,
     "zeroUsageRepair": {
       "input": {
@@ -2208,7 +2208,7 @@
     "payloadGuardInitialConfig": "PayloadGuardConfig { enabled: false, max_bytes: 0, trim_history: false, shaping: PayloadShapingConfig { enabled: true, truncate_historical_tool_results: true, historical_tool_result_max_chars: 8000, historical_tool_result_head_lines: 80, historical_tool_result_tail_lines: 40, discard_historical_thinking: true, compress_tool_definitions: true, tool_definitions_budget_bytes: 20000, tool_description_max_chars: 4000, tool_schema_annotation_max_chars: 1000, web_fetch_trim_enabled: true, web_fetch_body_max_chars: 12000, fit_current_payload_to_budget: false, truncate_current_tool_results: false, current_tool_result_max_chars: 80000, truncate_current_user_content: false, current_user_content_max_chars: 120000, truncate_current_documents: false, current_document_max_chars: 80000, truncate_current_images: false, current_images_max_bytes: 180000, oversized_image_handling: DropWithPlaceholder } }"
   },
   {
-    "endpoint": "/dfcache/x/v1/messages",
+    "endpoint": "/claude/x/v1/messages",
     "streamHint": false,
     "zeroUsageRepair": {
       "input": {
@@ -2276,7 +2276,7 @@
     },
     "promptCacheStrategyType": "bounded_high_cache",
     "promptCacheSimulationMode": "HighCache",
-    "promptCacheRouteNamespace": "/dfcache/x",
+    "promptCacheRouteNamespace": "/claude/x",
     "cacheTtlMode": "follow_request_default_5m",
     "promptCacheTargetReadRatio": 0.98,
     "promptCacheTokenScale": 1.6,
@@ -2484,7 +2484,7 @@
     "payloadGuardInitialConfig": "PayloadGuardConfig { enabled: false, max_bytes: 0, trim_history: false, shaping: PayloadShapingConfig { enabled: true, truncate_historical_tool_results: true, historical_tool_result_max_chars: 8000, historical_tool_result_head_lines: 80, historical_tool_result_tail_lines: 40, discard_historical_thinking: true, compress_tool_definitions: true, tool_definitions_budget_bytes: 20000, tool_description_max_chars: 4000, tool_schema_annotation_max_chars: 1000, web_fetch_trim_enabled: true, web_fetch_body_max_chars: 12000, fit_current_payload_to_budget: false, truncate_current_tool_results: false, current_tool_result_max_chars: 80000, truncate_current_user_content: false, current_user_content_max_chars: 120000, truncate_current_documents: false, current_document_max_chars: 80000, truncate_current_images: false, current_images_max_bytes: 180000, oversized_image_handling: DropWithPlaceholder } }"
   },
   {
-    "endpoint": "/dfcache/x/v1/messages",
+    "endpoint": "/claude/x/v1/messages",
     "streamHint": true,
     "zeroUsageRepair": {
       "input": {
@@ -2552,7 +2552,7 @@
     },
     "promptCacheStrategyType": "bounded_high_cache",
     "promptCacheSimulationMode": "HighCache",
-    "promptCacheRouteNamespace": "/dfcache/x",
+    "promptCacheRouteNamespace": "/claude/x",
     "cacheTtlMode": "follow_request_default_5m",
     "promptCacheTargetReadRatio": 0.98,
     "promptCacheTokenScale": 1.6,

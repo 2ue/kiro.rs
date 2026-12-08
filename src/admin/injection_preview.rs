@@ -21,7 +21,7 @@ fn default_model() -> String {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PromptInjectionPreviewRequest {
-    /// 路由前缀，例如 `/cc`、`/v1`、`/dfcache/team`。
+    /// 路由前缀，例如 `/claude`、`/claude/cc`、`/claude/team`。
     pub route: String,
     #[serde(default = "default_model")]
     pub model: String,
@@ -108,7 +108,7 @@ fn normalize_route(route: &str) -> Result<String, String> {
         .ok_or_else(|| format!("无效的路由：{route}"))
 }
 
-/// 路由对应的生成入口；保留 `/v1` 作为根路由的历史别名。
+/// 路由对应的生成入口：路由前缀加上平台声明的生成接口路径。
 fn messages_endpoint(
     adapter: &'static dyn crate::platform::PlatformAdapter,
     route: &str,
@@ -120,11 +120,7 @@ fn messages_endpoint(
         .find(|ingress| ingress.action == crate::platform::ingress::IngressAction::Generate)
         .map(|ingress| ingress.path)
         .ok_or_else(|| "当前平台未声明生成入口".to_string())?;
-    Ok(if route == "/v1" {
-        path.to_string()
-    } else {
-        format!("{route}{path}")
-    })
+    Ok(format!("{route}{path}"))
 }
 
 fn item_statuses(injections: &ResolvedInjections, applied: &[String]) -> Vec<PreviewItem> {

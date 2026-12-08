@@ -2953,7 +2953,7 @@ pub(super) fn push_usage_filters(
         .as_deref()
         .and_then(normalize_usage_route_filter)
     {
-        // 默认路由的前缀为空；最后一个平台版本段决定实际路由。
+        // `/` 表示版本段之前没有前缀的入口；最后一个平台版本段决定实际路由。
         let prefix = if route == USAGE_DEFAULT_ROUTE_KEY {
             ""
         } else {
@@ -2969,7 +2969,7 @@ pub(super) fn push_usage_filters(
         builder.push_bind(format!("{prefix}/v1beta"));
         builder.push(")");
         // LIKE 只是粗筛（能走前缀匹配）；再按最后一个平台版本段之前的前缀精确比较，
-        // 与总览分组、延迟分位、内存筛选同一口径（如 /dfcache/v1/v1/messages 归 /dfcache/v1）。
+        // 与总览分组、延迟分位、内存筛选同一口径（如 /claude/cc/v1/messages 归 /claude/cc，不归 /claude）。
         builder.push(
             " AND COALESCE(NULLIF(rtrim(regexp_replace(endpoint, '^(.*)/v1(beta)?(/.*)?$', '\\1'), '/'), ''), '/') = ",
         );

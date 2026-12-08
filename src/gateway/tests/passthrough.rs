@@ -22,10 +22,16 @@ async fn patched(raw: &Bytes, features: RouteFeatureSet) -> Bytes {
     let mut config = Config::default();
     config.route_features.defaults = features;
     let runtime = RequestRuntimeConfig::from_config(&config);
-    request_entry::route_body_patches(&state, &HeaderMap::new(), "/cc/v1/messages", raw, &runtime)
-        .await
-        .unwrap()
-        .apply(raw)
+    request_entry::route_body_patches(
+        &state,
+        &HeaderMap::new(),
+        "/claude/cc/v1/messages",
+        raw,
+        &runtime,
+    )
+    .await
+    .unwrap()
+    .apply(raw)
 }
 
 #[tokio::test]
@@ -68,7 +74,7 @@ async fn passthrough_default_bytes_and_headers_reach_mock_upstream() {
             &runtime,
             headers.clone(),
             raw.clone(),
-            "/cc/v1/messages",
+            "/claude/cc/v1/messages",
             "req_passthrough".into(),
             Arc::new(InferenceAttemptBudget::new(1)),
             None,
@@ -239,7 +245,7 @@ async fn passthrough_injection_changes_system_only() {
     let patches = request_entry::route_body_patches(
         &state,
         &HeaderMap::new(),
-        "/v1/messages",
+        "/claude/v1/messages",
         &raw,
         &runtime,
     )
@@ -265,7 +271,7 @@ async fn passthrough_capacity_returns_529() {
         state(),
         HeaderMap::new(),
         Bytes::from_static(br#"{"model":"test","messages":[]}"#),
-        "/v1/messages".into(),
+        "/claude/v1/messages".into(),
         None,
         None,
         None,
@@ -302,7 +308,7 @@ async fn passthrough_invalid_json_error_has_public_id() {
         state(),
         HeaderMap::new(),
         Bytes::from_static(b"{ invalid"),
-        "/v1/messages".into(),
+        "/claude/v1/messages".into(),
         None,
         None,
         None,
@@ -330,15 +336,18 @@ async fn passthrough_invalid_json_error_has_public_id() {
 async fn passthrough_count_tokens_image_processing_uses_route_feature() {
     let state = state();
     state.runtime.install_local(|config| {
-        config.routes.route_mut("/images").features =
+        config.routes.route_mut("/claude/images").features =
             crate::config::prompt_injection::RouteFeatureOverride {
                 image_processing: Some(Some(ImageProcessingConfig::default())),
                 ..Default::default()
             };
     });
     for (endpoint, expected_status) in [
-        ("/v1/messages/count_tokens", StatusCode::OK),
-        ("/images/v1/messages/count_tokens", StatusCode::BAD_REQUEST),
+        ("/claude/v1/messages/count_tokens", StatusCode::OK),
+        (
+            "/claude/images/v1/messages/count_tokens",
+            StatusCode::BAD_REQUEST,
+        ),
     ] {
         let payload = serde_json::from_value(json!({
             "model":"claude-sonnet-4-6",

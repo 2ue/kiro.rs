@@ -466,7 +466,7 @@ mod tests {
             Some(probe.clone()),
             probe.model.clone(),
             probe.stream,
-            "/cc/v1/messages".to_string(),
+            "/claude/cc/v1/messages".to_string(),
         )
     }
 
@@ -502,7 +502,7 @@ mod tests {
             Some(Arc::new(probe_raw_messages_body(&original))),
             Some("m".into()),
             Some(false),
-            "/cc/v1/messages".to_string(),
+            "/claude/cc/v1/messages".to_string(),
         );
         assert!(
             ClaudeAdapter
@@ -538,7 +538,7 @@ mod tests {
             None,
             None,
             None,
-            "/cc/v1/messages".to_string(),
+            "/claude/cc/v1/messages".to_string(),
         );
         assert_eq!(
             ClaudeAdapter.requested_max_tokens(&typed, &original, &effective),
@@ -580,7 +580,7 @@ mod tests {
             None,
             None,
             None,
-            "/cc/v1/messages".to_string(),
+            "/claude/cc/v1/messages".to_string(),
         );
         assert!(ClaudeAdapter.stable_conversation_id(&typed).is_some());
         assert_eq!(ClaudeAdapter.raw_payload_parse_count(&typed), 0);
@@ -635,7 +635,7 @@ mod tests {
             None,
             Some("hint".into()),
             Some(true),
-            "/cc/v1/messages".to_string(),
+            "/claude/cc/v1/messages".to_string(),
         );
         let sibling = facts.clone();
         let payload = test_support::payload_mut(&mut facts).unwrap();

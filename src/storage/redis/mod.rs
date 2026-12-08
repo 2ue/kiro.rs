@@ -986,7 +986,7 @@ mod tests {
         {
             let mut value = serde_json::json!({
                 "platform":platform,"id":format!("g5-{index}"),"createdAt":(now + chrono::Duration::seconds(index as i64)).to_rfc3339(),
-                "endpoint":"/dfcache/v1/v1beta/models/same-model:generateContent","stream":false,"model":"same-model","requestApiKeyId":"same-key",
+                "endpoint":"/claude/v1/v1beta/models/same-model:generateContent","stream":false,"model":"same-model","requestApiKeyId":"same-key",
                 "status":"success","usageSource":"upstream_metadata","totalInputTokens":10,"compatInputTokens":10,"billableInputTokens":10,"outputTokens":2,"cacheReadInputTokens":0,
                 "cacheCreationInputTokens":0,"cacheCreation5mInputTokens":0,"cacheCreation1hInputTokens":0,"durationMs":30,"simulated":false,"externalAttempts":[]
             });
@@ -1012,7 +1012,7 @@ mod tests {
             platform,
             model: Some("same-model".into()),
             request_api_key_id: Some("same-key".into()),
-            route: Some("/dfcache/v1".into()),
+            route: Some("/claude/v1".into()),
             ..Default::default()
         };
         for platform in [Platform::Gemini, Platform::Claude, Platform::Gemini] {
@@ -1069,7 +1069,7 @@ mod tests {
         let result = store
             .usage_records_page(
                 UsageRecordQuery {
-                    route: Some("/dfcache".into()),
+                    route: Some("/claude".into()),
                     ..query(Some(Platform::Gemini))
                 },
                 1,

@@ -114,7 +114,7 @@ mod tests {
     fn historical_error() -> UsageRecord {
         serde_json::from_value(json!({
             "id": "historical-error", "createdAt": "2026-11-27T00:00:00Z",
-            "endpoint": "/v1/messages", "stream": true, "model": "claude-sonnet-4-5",
+            "endpoint": "/claude/v1/messages", "stream": true, "model": "claude-sonnet-4-5",
             "status": "error", "usageSource": "none", "totalInputTokens": 0,
             "compatInputTokens": 0, "billableInputTokens": 0, "outputTokens": 0,
             "cacheReadInputTokens": 0, "cacheCreationInputTokens": 0,

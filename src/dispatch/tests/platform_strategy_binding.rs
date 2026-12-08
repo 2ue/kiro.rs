@@ -40,7 +40,7 @@ fn gemini_prefix(strategy: PromptCacheStrategyType) -> String {
 }
 
 fn claude_prefix(strategy: PromptCacheStrategyType) -> String {
-    format!("/dfcache/cla-{}", strategy.as_str().replace('_', "-"))
+    format!("/claude/cla-{}", strategy.as_str().replace('_', "-"))
 }
 
 /// 一条路由只属于一个平台（由前缀决定）、挂一个策略。
@@ -88,7 +88,7 @@ pub(super) fn gateway_test_config() -> Config {
     config
 }
 
-/// 用给定配置起真实 Router（内部路径）；路由先补 id 并过一遍保存时的校验。
+/// 用给定配置起真实 Router（与线上相同的入口）；路由先补 id 并过一遍保存时的校验。
 pub(super) fn router_with_config(
     manager: DispatchManager,
     recorder: Arc<UsageRecorder>,
@@ -101,21 +101,6 @@ pub(super) fn router_with_config(
         config,
         model_capabilities,
     ))
-}
-
-/// 与线上相同的入口：对外地址（平台前缀必填）先换算成内部路径再进 Router。
-/// `legacy_unprefixed` 是升级过渡开关。
-pub(super) fn public_router_with_config(
-    manager: DispatchManager,
-    recorder: Arc<UsageRecorder>,
-    config: Config,
-    model_capabilities: Arc<crate::models::catalog::ModelCapabilitiesCatalog>,
-    legacy_unprefixed: bool,
-) -> Router {
-    crate::gateway::router::create_public_router(
-        router_dependencies(manager, recorder, config, model_capabilities),
-        legacy_unprefixed,
-    )
 }
 
 fn router_dependencies(

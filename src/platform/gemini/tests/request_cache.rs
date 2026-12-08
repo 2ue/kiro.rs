@@ -11,7 +11,7 @@ fn url_facts_win_over_body_and_query_keys_are_removed_before_caching() {
     let body=Bytes::from_static(br#"{"model":"models/body-wrong","stream":false,"contents":[],"generationConfig":{"maxOutputTokens":32}}"#);
     let cache = build(
         &body,
-        "/cc/v1/models/url-right:streamGenerateContent?key=synthetic-secret&%6bey=second&alt=sse&x=one&x=two",
+        "/gemini/cc/v1/models/url-right:streamGenerateContent?key=synthetic-secret&%6bey=second&alt=sse&x=one&x=two",
     );
     assert_eq!(
         cache.endpoint.version,
@@ -50,7 +50,7 @@ fn url_facts_win_over_body_and_query_keys_are_removed_before_caching() {
 #[test]
 fn shared_parsed_dom_is_reused_across_getters_and_cloned_facts() {
     let body=Bytes::from_static(br#"{"contents":[{"role":"user","parts":[{"text":"hello"}]}],"tools":[{"functionDeclarations":[{"name":"a"},{"name":"a"},{"name":"b"}]}]}"#);
-    let cache = build(&body, "/v1beta/models/m:generateContent");
+    let cache = build(&body, "/gemini/v1beta/models/m:generateContent");
     let facts = cache.clone().facts();
     for _ in 0..4 {
         let projection = GEMINI_REQUEST_CACHE_CODEC
@@ -96,7 +96,7 @@ fn effective_rebind_refreshes_dom_once_without_changing_endpoint_or_sibling() {
     let first=Bytes::from_static(br#"{"model":"wrong","contents":[{"role":"user","parts":[{"text":"effective payload"}]}],"generationConfig":{"maxOutputTokens":16}}"#);
     let second =
         Bytes::from_static(br#"{"contents":[],"generationConfig":{"maxOutputTokens":64}}"#);
-    let facts = build(&original, "/v1beta/models/url-model:generateContent").facts();
+    let facts = build(&original, "/gemini/v1beta/models/url-model:generateContent").facts();
     let sibling = facts.clone();
     assert_eq!(
         GEMINI_REQUEST_CACHE_CODEC.requested_max_tokens(&facts, &original, &first),
@@ -146,7 +146,7 @@ fn optional_max_output_and_invalid_bodies_do_not_invent_defaults() {
     ] {
         let body = Bytes::from(json!({"contents":[],"generationConfig":config}).to_string());
         assert_eq!(
-            build(&body, "/v1beta/models/m:generateContent")
+            build(&body, "/gemini/v1beta/models/m:generateContent")
                 .facts()
                 .max_output_tokens,
             expected
@@ -161,13 +161,13 @@ fn optional_max_output_and_invalid_bodies_do_not_invent_defaults() {
             from_body_and_uri(
                 &body,
                 &Method::POST,
-                &"/v1beta/models/m:generateContent".parse().unwrap()
+                &"/gemini/v1beta/models/m:generateContent".parse().unwrap()
             )
             .is_err()
         );
     }
     let body = Bytes::from_static(br#"{"contents":[]}"#);
-    let facts = build(&body, "/v1beta/models/m:countTokens").facts();
+    let facts = build(&body, "/gemini/v1beta/models/m:countTokens").facts();
     assert_eq!(facts.action, RequestAction::CountTokens);
     assert!(!GEMINI_REQUEST_CACHE_CODEC.top_level_cache_marker(&facts));
     assert_eq!(GEMINI_REQUEST_CACHE_CODEC.top_level_cache_ttl(&facts), None);
@@ -183,7 +183,7 @@ fn invalid_effective_body_invalidates_old_dom_instead_of_reusing_original_fields
     let original =
         Bytes::from_static(br#"{"contents":[],"generationConfig":{"maxOutputTokens":8}}"#);
     let invalid = Bytes::from_static(b"[]");
-    let facts = build(&original, "/v1beta/models/url-model:generateContent").facts();
+    let facts = build(&original, "/gemini/v1beta/models/url-model:generateContent").facts();
     let rebound = GEMINI_REQUEST_CACHE_CODEC.rebind_effective(
         &facts,
         &original,

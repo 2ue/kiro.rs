@@ -145,43 +145,28 @@ pub(crate) fn resolve_endpoint(
     Ok(endpoint)
 }
 
-/// Gemini 路由的前缀命名空间：`/gemini`（默认路由）或 `/gemini/{name}`。
-/// 与 `config::routes::platform_route_namespace(Platform::Gemini)` 一致，有测试锁定。
-pub(crate) const ROUTE_NAMESPACE: &str = "/gemini";
-
-/// 把路径拆成（路由前缀，接口路径）。Gemini 路由只在自己的命名空间里；其余前缀形态是 Claude 路由，
-/// 仍然识别是为了让发错地址的 Gemini 协议请求按 Gemini 的格式得到 404。
+/// 把路径拆成（路由前缀，接口路径）。路由前缀是 `/{平台}`（该平台的默认路由）或 `/{平台}/{name}`。
+/// Gemini 路由在 `/gemini` 下；其它平台命名空间下的前缀也识别，这样发错地址的 Gemini 协议请求能按
+/// Gemini 的格式得到 404。不在任何平台命名空间里的路径不是接口地址。
 fn split_route_prefix(path: &str) -> Option<(&str, &str)> {
-    if let Some(rest) = path.strip_prefix(ROUTE_NAMESPACE)
-        && rest.starts_with('/')
-    {
-        if rest.starts_with("/v1/") || rest.starts_with("/v1beta/") {
-            return Some((ROUTE_NAMESPACE, rest));
-        }
-        let (name, tail) = rest[1..].split_once('/')?;
-        if name.is_empty() || matches!(name, "." | "..") {
-            return None;
-        }
-        let prefix_len = ROUTE_NAMESPACE.len() + 1 + name.len();
-        return Some((&path[..prefix_len], &path[prefix_len..])).filter(|_| !tail.is_empty());
+    let namespace_len = crate::platform::Platform::ALL
+        .into_iter()
+        .find_map(|platform| {
+            let namespace = crate::config::routes::platform_route_namespace(platform);
+            path.strip_prefix(namespace.as_str())
+                .filter(|rest| rest.starts_with('/'))
+                .map(|_| namespace.len())
+        })?;
+    let rest = &path[namespace_len..];
+    if rest.starts_with("/v1/") || rest.starts_with("/v1beta/") {
+        return Some((&path[..namespace_len], rest));
     }
-    if path.starts_with("/v1/") || path.starts_with("/v1beta/") {
-        return Some(("", path));
-    }
-    for prefix in ["/cc", "/ha", "/na"] {
-        if let Some(rest) = path.strip_prefix(prefix)
-            && rest.starts_with('/')
-        {
-            return Some((prefix, rest));
-        }
-    }
-    let route = path.strip_prefix("/dfcache/")?;
-    let (name, rest) = route.split_once('/')?;
+    let (name, tail) = rest[1..].split_once('/')?;
     if name.is_empty() || matches!(name, "." | "..") {
         return None;
     }
-    let prefix_len = "/dfcache/".len() + name.len();
-    Some((&path[..prefix_len], &path[prefix_len..])).filter(|_| !rest.is_empty())
+    let prefix_len = namespace_len + 1 + name.len();
+    Some((&path[..prefix_len], &path[prefix_len..])).filter(|_| !tail.is_empty())
 }
 
 fn decode_model(raw: &str) -> Result<String, IngressError> {

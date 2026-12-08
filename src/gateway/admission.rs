@@ -1222,7 +1222,7 @@ pub(crate) async fn request_admission_middleware(
     mut request: Request<Body>,
     next: Next,
 ) -> Response {
-    // 推理路由都挂在 `/v1`、`/cc/v1`、`/dfcache/{name}/v1` 这类前缀下；nest 之后
+    // 推理路由都挂在 `/claude/v1`、`/claude/cc/v1`、`/claude/{name}/v1` 这类前缀下；nest 之后
     // `request.uri()` 只剩 `/messages`，拒绝记录与限额判定要用完整入口路径。
     let endpoint = request_endpoint_path(&request);
     let Some(identity) = request.extensions().get::<RequestApiKeyIdentity>().copied() else {
@@ -1725,19 +1725,19 @@ mod tests {
                 hits,
                 body_mode: BodyMode::Pending,
             });
-        let app = Router::new().nest("/cc/v1", inner);
+        let app = Router::new().nest("/claude/cc/v1", inner);
         let key = identity("nested-route-key");
 
         // 第一条请求占住唯一的并发名额（响应体一直挂着）。
         let holding = app
             .clone()
-            .oneshot(request("/cc/v1/messages", key))
+            .oneshot(request("/claude/cc/v1/messages", key))
             .await
             .unwrap();
         assert_eq!(holding.status(), StatusCode::OK);
         let rejected = app
             .clone()
-            .oneshot(request("/cc/v1/messages", key))
+            .oneshot(request("/claude/cc/v1/messages", key))
             .await
             .unwrap();
         assert_eq!(rejected.status(), StatusCode::TOO_MANY_REQUESTS);
@@ -1749,7 +1749,7 @@ mod tests {
             crate::common::contracts::platform::Platform::Claude
         );
         assert_eq!(
-            records[0].endpoint, "/cc/v1/messages",
+            records[0].endpoint, "/claude/cc/v1/messages",
             "nested prefix must stay in the recorded endpoint"
         );
         drop(holding);
@@ -2739,7 +2739,7 @@ mod g4_platform_error_tests {
                 Platform::Gemini,
             ),
             identity,
-            "/v1beta/models/gemini-test:generateContent",
+            "/gemini/v1beta/models/gemini-test:generateContent",
         )
         .await
         .unwrap();

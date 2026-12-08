@@ -463,7 +463,8 @@ async fn scenario_http_options_preview_and_effective_route_report_platform_appli
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(effective["platform"], "gemini");
-    assert_eq!(effective["publicPrefix"], "/gemini/cc");
+    assert_eq!(effective["prefix"], "/gemini/cc");
+    assert!(effective.get("publicPrefix").is_none());
     let ignored = effective["ignoredParameters"].as_array().unwrap();
     assert!(ignored.contains(&json!("features.historySanitize")));
     assert!(ignored.contains(&json!("cachePolicy.creationControl")));

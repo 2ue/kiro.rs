@@ -46,26 +46,21 @@ pub struct AnthropicRouterDependencies {
     pub account_manager: Option<Arc<DispatchManager>>,
 }
 
-/// 创建 Anthropic API 路由
+/// 创建网关路由。地址一律以平台开头：`/claude[/{name}]/v1/...`、`/gemini[/{name}]/v1beta/...`。
 ///
-/// # 端点
-/// - `GET /v1/models` - 获取可用模型列表
-/// - `POST /v1/messages` - 创建消息（对话）
-/// - `POST /v1/messages/count_tokens` - 计算 token 数量
-/// - `GET /na/v1/models` - 获取可用模型列表
-/// - `POST /na/v1/messages` - 创建消息
-/// - `POST /na/v1/messages/count_tokens` - 计算 token 数量
-/// - `GET /ha/v1/models` - 获取可用模型列表
-/// - `POST /ha/v1/messages` - 创建消息
-/// - `POST /ha/v1/messages/count_tokens` - 计算 token 数量
+/// # Claude 端点（`P` 为 `/claude`、`/claude/cc`、`/claude/ha`、`/claude/na` 或 `/claude/{name}`）
+/// - `GET P/v1/models` - 获取可用模型列表
+/// - `POST P/v1/messages` - 创建消息（对话）
+/// - `POST P/v1/messages/count_tokens` - 计算 token 数量
+/// - `GET P/api/hello` - Claude Code 预连接探测
+///
+/// Gemini 端点由 `protocol_router` 按 `/gemini` 命名空间分发。
 ///
 /// # 认证
 /// 所有 `/v1` 路径需要 API Key 认证，支持：
 /// - `x-api-key` header
 /// - `Authorization: Bearer <token>` header
 ///
-///
-/// 这里的路径都是内部路径（路由键 + 接口路径）。对外地址由 `create_public_router` 换算。
 pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
     let AnthropicRouterDependencies {
         runtime,
@@ -101,11 +96,13 @@ pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
             usage_recorder.clone(),
             adapter.platform(),
         );
+        // 这个平台的路由都在它的命名空间下：默认路由就是命名空间本身，其余是 `{namespace}/{name}`。
+        let namespace = crate::config::routes::platform_route_namespace(adapter.platform());
         for (prefix, state) in [
-            ("", v1_state.clone()),
-            ("/na", na_v1_state.clone()),
-            ("/cc", cc_v1_state.clone()),
-            ("/ha", ha_v1_state.clone()),
+            (namespace.clone(), v1_state.clone()),
+            (format!("{namespace}/na"), na_v1_state.clone()),
+            (format!("{namespace}/cc"), cc_v1_state.clone()),
+            (format!("{namespace}/ha"), ha_v1_state.clone()),
         ] {
             let state = state.with_adapter(adapter);
             let mut protected = Router::new();
@@ -139,7 +136,7 @@ pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
         for ingress in adapter.ingress().ingress_routes() {
             if ingress.action == crate::platform::ingress::IngressAction::Hello {
                 router = router.route(
-                    &format!("/dfcache/{{route}}{}", ingress.path),
+                    &format!("{namespace}/{{route}}{}", ingress.path),
                     get(api_hello).with_state(custom_state.clone()),
                 );
                 continue;
@@ -162,7 +159,7 @@ pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
                 auth_middleware,
             ))
             .with_state(custom_state);
-        router = router.nest("/dfcache", custom);
+        router = router.nest(&namespace, custom);
     }
     let claude = router.fallback(route_not_found);
     super::protocol_router::compose_with_admission(claude, protocol_state, request_admission)
@@ -170,20 +167,6 @@ pub fn create_router(dependencies: AnthropicRouterDependencies) -> Router {
         .layer(cors_layer())
         .layer(DefaultBodyLimit::max(MAX_MESSAGES_BODY_SIZE))
         .layer(middleware::from_fn(capture_http_ingress))
-}
-
-/// 对外的网关路由：在 `create_router` 外面套一层对外地址换算（`public_paths`），地址必须以平台开头：
-/// `/claude[/{name}]/v1/…`、`/gemini[/{name}]/v1beta/…`。换算在最外层，里面的请求体限额、鉴权、路由匹配、
-/// 用量记录看到的都是内部路径。`legacy_unprefixed` 是升级过渡开关：打开后没有平台前缀的旧地址仍然可用。
-pub fn create_public_router(
-    dependencies: AnthropicRouterDependencies,
-    legacy_unprefixed: bool,
-) -> Router {
-    create_router(dependencies).layer(middleware::from_fn(
-        move |request: axum::extract::Request, next: middleware::Next| {
-            super::public_paths::public_path_middleware(legacy_unprefixed, request, next)
-        },
-    ))
 }
 
 fn register_endpoint(
@@ -341,11 +324,11 @@ mod tests {
     #[tokio::test]
     async fn actual_anthropic_message_routes_reject_before_handler_for_five_rounds() {
         const PATHS: [&str; 5] = [
-            "/v1/messages",
-            "/na/v1/messages",
-            "/cc/v1/messages",
-            "/ha/v1/messages",
-            "/dfcache/demo/v1/messages",
+            "/claude/v1/messages",
+            "/claude/na/v1/messages",
+            "/claude/cc/v1/messages",
+            "/claude/ha/v1/messages",
+            "/claude/demo/v1/messages",
         ];
         let body = serde_json::json!({
             "model": "claude-sonnet-4-20250514",
@@ -361,7 +344,7 @@ mod tests {
                 .map(|(index, _)| format!("actual-route-{round}-{index}"))
                 .collect::<Vec<_>>();
             let mut config = Config::default();
-            config.routes.route_mut("/dfcache/demo").cache_policy =
+            config.routes.route_mut("/claude/demo").cache_policy =
                 crate::config::CacheRoutePolicyPatch {
                     cache_type: Some(crate::config::PromptCacheStrategyType::CurrentHighCache),
                     route_namespace: Some(true),
@@ -416,14 +399,14 @@ mod tests {
     #[tokio::test]
     async fn all_message_routes_normalize_oversized_bodies_without_a_provider_for_five_rounds() {
         const PATHS: [&str; 5] = [
-            "/v1/messages",
-            "/na/v1/messages",
-            "/cc/v1/messages",
-            "/ha/v1/messages",
-            "/dfcache/demo/v1/messages",
+            "/claude/v1/messages",
+            "/claude/na/v1/messages",
+            "/claude/cc/v1/messages",
+            "/claude/ha/v1/messages",
+            "/claude/demo/v1/messages",
         ];
         let mut config = Config::default();
-        config.routes.route_mut("/dfcache/demo").cache_policy =
+        config.routes.route_mut("/claude/demo").cache_policy =
             crate::config::CacheRoutePolicyPatch {
                 cache_type: Some(crate::config::PromptCacheStrategyType::CurrentHighCache),
                 route_namespace: Some(true),
@@ -489,7 +472,7 @@ mod tests {
 
     fn test_router(keys: &[&str]) -> Router {
         let mut config = Config::default();
-        config.routes.route_mut("/dfcache/demo").cache_policy =
+        config.routes.route_mut("/claude/demo").cache_policy =
             crate::config::CacheRoutePolicyPatch {
                 cache_type: Some(crate::config::PromptCacheStrategyType::CurrentHighCache),
                 route_namespace: Some(true),
@@ -521,7 +504,7 @@ mod tests {
     async fn refactor_snapshot_route_behavior() {
         let usage_recorder = Arc::new(UsageRecorder::new(100));
         let mut config = Config::default();
-        config.routes.route_mut("/dfcache/demo").cache_policy =
+        config.routes.route_mut("/claude/demo").cache_policy =
             crate::config::CacheRoutePolicyPatch {
                 cache_type: Some(crate::config::PromptCacheStrategyType::CurrentHighCache),
                 route_namespace: Some(true),
@@ -542,7 +525,14 @@ mod tests {
         });
         let body = r#"{"model":"claude-sonnet-4-6","max_tokens":16,"messages":[{"role":"user","content":"ping"}]}"#;
         let mut rows = Vec::new();
-        for prefix in ["", "/cc", "/ha", "/na", "/dfcache/demo", "/dfcache/missing"] {
+        for prefix in [
+            "/claude",
+            "/claude/cc",
+            "/claude/ha",
+            "/claude/na",
+            "/claude/demo",
+            "/claude/missing",
+        ] {
             for (method, path) in [
                 ("POST", "/v1/messages"),
                 ("POST", "/v1/messages/count_tokens"),
@@ -621,21 +611,36 @@ mod tests {
     async fn admin_route_update_is_visible_to_request_path() {
         let runtime = RuntimeConfigStore::new(Config::default(), None);
         let app = test_router_with_runtime(&["runtime-update-key"], runtime.clone());
-        assert_eq!(message_status(&app, "/cc/v1/messages").await.as_u16(), 529);
+        assert_eq!(
+            message_status(&app, "/claude/cc/v1/messages")
+                .await
+                .as_u16(),
+            529
+        );
 
         runtime
-            .update(|config| config.routes.route_mut("/cc").enabled = false)
+            .update(|config| config.routes.route_mut("/claude/cc").enabled = false)
             .unwrap();
         assert_eq!(
-            message_status(&app, "/cc/v1/messages").await,
+            message_status(&app, "/claude/cc/v1/messages").await,
             StatusCode::NOT_FOUND
         );
-        assert_eq!(message_status(&app, "/na/v1/messages").await.as_u16(), 529);
+        assert_eq!(
+            message_status(&app, "/claude/na/v1/messages")
+                .await
+                .as_u16(),
+            529
+        );
 
         runtime
-            .update(|config| config.routes.route_mut("/cc").enabled = true)
+            .update(|config| config.routes.route_mut("/claude/cc").enabled = true)
             .unwrap();
-        assert_eq!(message_status(&app, "/cc/v1/messages").await.as_u16(), 529);
+        assert_eq!(
+            message_status(&app, "/claude/cc/v1/messages")
+                .await
+                .as_u16(),
+            529
+        );
     }
 
     #[tokio::test]
@@ -651,33 +656,48 @@ mod tests {
         }]);
         let runtime = RuntimeConfigStore::new(config, None);
         let app = test_router_with_runtime(&["runtime-update-key"], runtime.clone());
-        assert_eq!(message_status(&app, "/cc/v1/messages").await.as_u16(), 529);
+        assert_eq!(
+            message_status(&app, "/claude/cc/v1/messages")
+                .await
+                .as_u16(),
+            529
+        );
 
         runtime
             .update(|config| {
-                config.request_api_key_policies[0].allowed_routes = vec!["/na".into()];
+                config.request_api_key_policies[0].allowed_routes = vec!["/claude/na".into()];
             })
             .unwrap();
         assert_eq!(
-            message_status(&app, "/cc/v1/messages").await,
+            message_status(&app, "/claude/cc/v1/messages").await,
             StatusCode::FORBIDDEN
         );
-        assert_eq!(message_status(&app, "/na/v1/messages").await.as_u16(), 529);
+        assert_eq!(
+            message_status(&app, "/claude/na/v1/messages")
+                .await
+                .as_u16(),
+            529
+        );
 
         runtime
             .update(|config| config.request_api_key_policies[0].allowed_routes.clear())
             .unwrap();
-        assert_eq!(message_status(&app, "/cc/v1/messages").await.as_u16(), 529);
+        assert_eq!(
+            message_status(&app, "/claude/cc/v1/messages")
+                .await
+                .as_u16(),
+            529
+        );
     }
 
     #[tokio::test]
     async fn authentication_failures_tell_clients_not_to_retry_for_five_rounds() {
         const PATHS: [&str; 5] = [
-            "/v1/messages",
-            "/na/v1/messages",
-            "/cc/v1/messages",
-            "/ha/v1/messages",
-            "/dfcache/demo/v1/messages",
+            "/claude/v1/messages",
+            "/claude/na/v1/messages",
+            "/claude/cc/v1/messages",
+            "/claude/ha/v1/messages",
+            "/claude/demo/v1/messages",
         ];
         let app = test_router(&["should-retry-key"]);
         for _round in 0..5 {
@@ -735,11 +755,11 @@ mod tests {
         let app = test_router(&["hello-key"]);
         for _round in 0..5 {
             for path in [
-                "/api/hello",
-                "/na/api/hello",
-                "/cc/api/hello",
-                "/ha/api/hello",
-                "/dfcache/demo/api/hello",
+                "/claude/api/hello",
+                "/claude/na/api/hello",
+                "/claude/cc/api/hello",
+                "/claude/ha/api/hello",
+                "/claude/demo/api/hello",
             ] {
                 for method in ["HEAD", "GET"] {
                     let response = app
@@ -769,11 +789,23 @@ mod tests {
         let app = test_router(&["fallback-key"]);
         for _round in 0..5 {
             for (method, path) in [
-                ("GET", "/cc"),
-                ("HEAD", "/cc"),
-                ("GET", "/v1/nope"),
-                ("GET", "/v1/models/claude-sonnet-4-6/extra"),
-                ("POST", "/dfcache/demo/v1/unknown"),
+                ("GET", "/claude"),
+                ("GET", "/claude/cc"),
+                ("HEAD", "/claude/cc"),
+                ("GET", "/claude/v1/nope"),
+                ("GET", "/claude/v1/models/claude-sonnet-4-6/extra"),
+                ("POST", "/claude/demo/v1/unknown"),
+                // 不带平台的地址不属于任何路由。
+                ("POST", "/v1/messages"),
+                ("POST", "/v1/messages/count_tokens"),
+                ("GET", "/v1/models"),
+                ("POST", "/cc/v1/messages"),
+                ("POST", "/ha/v1/messages"),
+                ("POST", "/na/v1/messages"),
+                ("POST", "/dfcache/demo/v1/messages"),
+                ("GET", "/api/hello"),
+                ("GET", "/cc/api/hello"),
+                ("POST", "/claudex/v1/messages"),
             ] {
                 let response = app
                     .clone()
@@ -798,7 +830,11 @@ mod tests {
                 assert_eq!(value["error"]["type"], "not_found_error", "{path}");
             }
 
-            for path in ["/v1/messages", "/cc/v1/messages", "/cc/v1/models"] {
+            for path in [
+                "/claude/v1/messages",
+                "/claude/cc/v1/messages",
+                "/claude/cc/v1/models",
+            ] {
                 let response = app
                     .clone()
                     .oneshot(
@@ -836,6 +872,39 @@ mod tests {
                     "{path}: method probing still requires a key"
                 );
             }
+        }
+    }
+
+    /// 保留名（v1、v1beta、api）不是路由名：把它们放在路由名的位置上，或者用没有配的路由名，都是 404，
+    /// 不会被当成默认路由 /claude 的请求。
+    #[tokio::test]
+    async fn reserved_names_and_unconfigured_route_names_are_not_routes() {
+        let app = test_router(&["runtime-update-key"]);
+        for endpoint in [
+            "/claude/v1/v1/messages",
+            "/claude/v1beta/v1/messages",
+            "/claude/api/v1/messages",
+            "/claude/missing/v1/messages",
+            "/claude/demo-other/v1/messages",
+            "/claude/cc/demo/v1/messages",
+        ] {
+            assert_eq!(
+                message_status(&app, endpoint).await,
+                StatusCode::NOT_FOUND,
+                "{endpoint}"
+            );
+        }
+        // 对照：配了的路由能进到调度（没有账号，529）。
+        for endpoint in [
+            "/claude/v1/messages",
+            "/claude/cc/v1/messages",
+            "/claude/demo/v1/messages",
+        ] {
+            assert_eq!(
+                message_status(&app, endpoint).await.as_u16(),
+                529,
+                "{endpoint}"
+            );
         }
     }
 

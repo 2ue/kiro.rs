@@ -1535,7 +1535,7 @@ mod tests {
             .expect("high-cache profile");
         let default_scope = test_scope("route-namespace-session");
         let custom_scope = PromptCacheScope {
-            route_namespace: Some("/dfcache/team-a".to_string()),
+            route_namespace: Some("/claude/team-a".to_string()),
             ..default_scope.clone()
         };
 
@@ -1601,7 +1601,8 @@ mod tests {
     #[test]
     fn stable_segment_first_miss_then_success_commit_hits() {
         let tracker = PromptCacheTracker::default();
-        let scope = PromptCacheScope::new("stable-session".to_string(), Some("/cc".to_string()));
+        let scope =
+            PromptCacheScope::new("stable-session".to_string(), Some("/claude/cc".to_string()));
         let mut req = request("stable segment system prompt ".repeat(300));
         req.messages = vec![
             Message {
@@ -1655,7 +1656,10 @@ mod tests {
     #[test]
     fn stable_segment_respects_min_total_and_route_namespace_isolation() {
         let tracker = PromptCacheTracker::default();
-        let scope_a = PromptCacheScope::new("stable-isolated".to_string(), Some("/cc".to_string()));
+        let scope_a = PromptCacheScope::new(
+            "stable-isolated".to_string(),
+            Some("/claude/cc".to_string()),
+        );
         let scope_b = PromptCacheScope::new(
             "stable-isolated".to_string(),
             Some("/stable-other".to_string()),

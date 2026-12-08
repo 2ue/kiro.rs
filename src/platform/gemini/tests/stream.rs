@@ -160,7 +160,7 @@ fn gemini_disables_keepalive_for_sse_and_array_while_claude_keeps_its_policy() {
     use std::sync::Arc;
     let body = Bytes::from_static(br#"{"contents":[{"parts":[{"text":"hello"}]}]}"#);
     for suffix in ["", "?alt=sse"] {
-        let uri = format!("/cc/v1beta/models/gemini-test:streamGenerateContent{suffix}")
+        let uri = format!("/gemini/cc/v1beta/models/gemini-test:streamGenerateContent{suffix}")
             .parse()
             .unwrap();
         let facts = Arc::new(

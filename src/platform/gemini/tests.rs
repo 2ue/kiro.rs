@@ -26,15 +26,17 @@ fn routes_keep_post_model_action_dynamic_and_cover_all_prefix_shapes() {
             .filter(|route| route.method == Method::POST)
             .all(|route| route.action.is_none())
     );
-    // Gemini 路由在 /gemini 命名空间下；其余形态是 Claude 路由的前缀，识别它们是为了按 Gemini 的格式返回 404。
+    // Gemini 路由在 /gemini 命名空间下；其它平台命名空间下的前缀也识别，是为了让发错地址的 Gemini 协议请求
+    // 按 Gemini 的格式得到 404。
     for prefix in [
         "/gemini",
         "/gemini/r1",
-        "",
-        "/cc",
-        "/ha",
-        "/na",
-        "/dfcache/r1",
+        "/gemini/cc",
+        "/claude",
+        "/claude/cc",
+        "/claude/ha",
+        "/claude/na",
+        "/claude/r1",
     ] {
         let path = format!("{prefix}/v1beta/models/gemini-2.5-flash:generateContent");
         let endpoint = ingress
@@ -54,8 +56,8 @@ fn routes_keep_post_model_action_dynamic_and_cover_all_prefix_shapes() {
 fn gemini_routes_live_in_the_gemini_namespace() {
     use crate::platform::Platform;
     assert_eq!(
-        crate::config::routes::platform_route_namespace(Platform::Gemini).as_deref(),
-        Some(ingress::ROUTE_NAMESPACE)
+        crate::config::routes::platform_route_namespace(Platform::Gemini),
+        "/gemini"
     );
     let ingress = GeminiIngress;
     for (path, prefix, version) in [
@@ -174,7 +176,7 @@ fn dynamic_actions_and_stream_query_are_exact() {
         let endpoint = ingress
             .resolve_endpoint(
                 &Method::POST,
-                &uri(&format!("/v1/models/models%2Ffoo:{action}?alt=sse")),
+                &uri(&format!("/gemini/v1/models/models%2Ffoo:{action}?alt=sse")),
             )
             .unwrap();
         assert_eq!(endpoint.action, expected);
@@ -185,7 +187,7 @@ fn dynamic_actions_and_stream_query_are_exact() {
     let json_mode = ingress
         .resolve_endpoint(
             &Method::POST,
-            &uri("/v1/models/foo:streamGenerateContent?alt=json"),
+            &uri("/gemini/v1/models/foo:streamGenerateContent?alt=json"),
         )
         .unwrap();
     assert!(!json_mode.downstream_sse);
@@ -195,23 +197,32 @@ fn dynamic_actions_and_stream_query_are_exact() {
 fn get_models_and_model_use_distinct_actions() {
     let ingress = GeminiIngress;
     let list = ingress
-        .resolve_endpoint(&Method::GET, &uri("/cc/v1beta/models?pageSize=10"))
+        .resolve_endpoint(&Method::GET, &uri("/gemini/cc/v1beta/models?pageSize=10"))
         .unwrap();
     assert_eq!(list.action, IngressAction::ListModels);
     assert!(list.requested_model.is_none());
     let model = ingress
-        .resolve_endpoint(&Method::GET, &uri("/cc/v1beta/models/gemini-2.5-flash"))
+        .resolve_endpoint(
+            &Method::GET,
+            &uri("/gemini/cc/v1beta/models/gemini-2.5-flash"),
+        )
         .unwrap();
     assert_eq!(model.action, IngressAction::GetModel);
     assert_eq!(model.requested_model.as_deref(), Some("gemini-2.5-flash"));
-    for path in ["/v1beta/models", "/v1/models"] {
+    for (path, version) in [
+        ("/gemini/v1beta/models", "v1beta"),
+        ("/gemini/v1/models", "v1"),
+        ("/gemini/team/v1beta/models", "v1beta"),
+        ("/gemini/team/v1/models", "v1"),
+    ] {
         assert_eq!(
             ingress
                 .resolve_endpoint(&Method::GET, &uri(path))
                 .unwrap()
                 .version
                 .as_str(),
-            path.trim_start_matches('/').split('/').next().unwrap()
+            version,
+            "{path}"
         );
     }
 }
@@ -220,9 +231,9 @@ fn get_models_and_model_use_distinct_actions() {
 fn path_errors_are_fixed_and_single_decode() {
     let ingress = GeminiIngress;
     for path in [
-        "/v1/models/foo:embedContent",
-        "/v1/models/foo",
-        "/v1/models/foo:GenerateContent",
+        "/gemini/v1/models/foo:embedContent",
+        "/gemini/v1/models/foo",
+        "/gemini/v1/models/foo:GenerateContent",
     ] {
         assert_eq!(
             ingress
@@ -233,9 +244,9 @@ fn path_errors_are_fixed_and_single_decode() {
         );
     }
     for path in [
-        "/v1/models/:generateContent",
-        "/v1/models/models%2F:generateContent",
-        "/v1/models/%FF:generateContent",
+        "/gemini/v1/models/:generateContent",
+        "/gemini/v1/models/models%2F:generateContent",
+        "/gemini/v1/models/%FF:generateContent",
     ] {
         assert_eq!(
             ingress
@@ -249,7 +260,7 @@ fn path_errors_are_fixed_and_single_decode() {
         ingress
             .resolve_endpoint(
                 &Method::POST,
-                &uri("/v1/models/tunedModels%2Ffoo:generateContent")
+                &uri("/gemini/v1/models/tunedModels%2Ffoo:generateContent")
             )
             .unwrap_err()
             .status,
@@ -259,7 +270,7 @@ fn path_errors_are_fixed_and_single_decode() {
     let endpoint = ingress
         .resolve_endpoint(
             &Method::POST,
-            &uri("/v1/models/models%252Ffoo:generateContent"),
+            &uri("/gemini/v1/models/models%252Ffoo:generateContent"),
         )
         .unwrap();
     assert_eq!(endpoint.requested_model.as_deref(), Some("models%2Ffoo"));
@@ -270,12 +281,12 @@ fn shared_model_paths_belong_to_the_route_platform_not_to_credentials() {
     // 模型列表 / 模型详情两个协议共用路径：只有路由绑定 Gemini 时才归 Gemini，
     // 查询串里带不带 key 不影响归属。
     for path in [
-        "/v1/models",
-        "/v1/models?key=",
-        "/v1/models?key=value",
-        "/v1/models/foo",
-        "/cc/v1/models",
-        "/dfcache/team/v1/models/foo",
+        "/gemini/v1/models",
+        "/gemini/v1/models?key=",
+        "/gemini/v1/models?key=value",
+        "/gemini/v1/models/foo",
+        "/gemini/cc/v1/models",
+        "/gemini/team/v1/models/foo",
     ] {
         assert!(
             ingress::owns_request(&Method::GET, &uri(path), true),
@@ -288,10 +299,10 @@ fn shared_model_paths_belong_to_the_route_platform_not_to_credentials() {
     }
     // 协议专属路径不看路由平台，始终按 Gemini 协议应答（包括入口未开时的 404）。
     for (method, path) in [
-        (Method::GET, "/v1beta/models"),
-        (Method::GET, "/ha/v1beta/models/foo"),
-        (Method::POST, "/v1/models/foo:generateContent"),
-        (Method::POST, "/dfcache/team/v1beta/models/foo:countTokens"),
+        (Method::GET, "/gemini/v1beta/models"),
+        (Method::GET, "/gemini/ha/v1beta/models/foo"),
+        (Method::POST, "/gemini/v1/models/foo:generateContent"),
+        (Method::POST, "/gemini/team/v1beta/models/foo:countTokens"),
     ] {
         for route_is_gemini in [true, false] {
             assert!(
@@ -300,11 +311,17 @@ fn shared_model_paths_belong_to_the_route_platform_not_to_credentials() {
             );
         }
     }
-    // Claude 协议路径、不认识的前缀：即使路由是 Gemini 也不接。
+    // Claude 协议路径、不在任何平台命名空间里的地址：即使路由是 Gemini 也不接。
     for (method, path) in [
-        (Method::POST, "/v1/messages"),
-        (Method::POST, "/cc/v1/messages/count_tokens"),
+        (Method::POST, "/gemini/v1/messages"),
+        (Method::POST, "/gemini/cc/v1/messages/count_tokens"),
+        (Method::POST, "/claude/cc/v1/messages"),
         (Method::GET, "/unknown/v1/models"),
+        (Method::GET, "/v1/models"),
+        (Method::GET, "/v1beta/models"),
+        (Method::POST, "/v1beta/models/foo:generateContent"),
+        (Method::GET, "/cc/v1beta/models"),
+        (Method::GET, "/dfcache/team/v1beta/models"),
     ] {
         assert!(
             !ingress::owns_request(&method, &uri(path), true),
@@ -314,9 +331,13 @@ fn shared_model_paths_belong_to_the_route_platform_not_to_credentials() {
     // DownstreamProtocol 入口：只有路由平台恰好是 Gemini 才算。
     use crate::platform::{Platform, ingress::DownstreamProtocol};
     let protocol = GeminiIngress;
-    assert!(protocol.owns_request(&Method::GET, &uri("/v1/models"), Some(Platform::Gemini)));
+    assert!(protocol.owns_request(
+        &Method::GET,
+        &uri("/gemini/v1/models"),
+        Some(Platform::Gemini)
+    ));
     for other in [Some(Platform::Claude), None] {
-        assert!(!protocol.owns_request(&Method::GET, &uri("/v1/models?key=value"), other));
+        assert!(!protocol.owns_request(&Method::GET, &uri("/gemini/v1/models?key=value"), other));
     }
 }
 
@@ -328,7 +349,7 @@ fn key_priority_preserves_empty_high_priority_and_duplicate_query_first() {
     marked.insert("authorization", HeaderValue::from_static("Bearer bearer"));
     assert_eq!(
         ingress
-            .extract_downstream_key(&marked, &uri("/v1/models?key=query"))
+            .extract_downstream_key(&marked, &uri("/gemini/v1/models?key=query"))
             .as_deref(),
         Some("")
     );
@@ -336,27 +357,30 @@ fn key_priority_preserves_empty_high_priority_and_duplicate_query_first() {
     bearer.insert("authorization", HeaderValue::from_static("Bearer bearer"));
     assert_eq!(
         ingress
-            .extract_downstream_key(&bearer, &uri("/v1/models?key=query"))
+            .extract_downstream_key(&bearer, &uri("/gemini/v1/models?key=query"))
             .as_deref(),
         Some("bearer")
     );
     let empty = headers(&[("x-goog-api-key", "")]);
     assert_eq!(
         ingress
-            .extract_downstream_key(&empty, &uri("/v1/models?key=first&key=second"))
+            .extract_downstream_key(&empty, &uri("/gemini/v1/models?key=first&key=second"))
             .as_deref(),
         Some("")
     );
     assert_eq!(
         ingress
-            .extract_downstream_key(&HeaderMap::new(), &uri("/v1/models?key=first&key=second"))
+            .extract_downstream_key(
+                &HeaderMap::new(),
+                &uri("/gemini/v1/models?key=first&key=second")
+            )
             .as_deref(),
         Some("first")
     );
     let non_bearer = headers(&[("authorization", "Basic abc")]);
     assert_eq!(
         ingress
-            .extract_downstream_key(&non_bearer, &uri("/v1/models?key=query"))
+            .extract_downstream_key(&non_bearer, &uri("/gemini/v1/models?key=query"))
             .as_deref(),
         Some("query")
     );
@@ -408,12 +432,12 @@ fn renderer_uses_public_error_not_upstream_text() {
 #[test]
 fn malformed_percent_utf8_and_tuned_prefix_cannot_pass_as_valid_models() {
     for path in [
-        "/v1/models/%:generateContent",
-        "/v1/models/%2:generateContent",
-        "/v1/models/%GG:generateContent",
-        "/v1/models/%C3%28:generateContent",
-        "/v1/models/%00:generateContent",
-        "/v1/models/%20:generateContent",
+        "/gemini/v1/models/%:generateContent",
+        "/gemini/v1/models/%2:generateContent",
+        "/gemini/v1/models/%GG:generateContent",
+        "/gemini/v1/models/%C3%28:generateContent",
+        "/gemini/v1/models/%00:generateContent",
+        "/gemini/v1/models/%20:generateContent",
     ] {
         assert_eq!(
             ingress::resolve_endpoint(&Method::POST, &uri(path))
@@ -424,9 +448,9 @@ fn malformed_percent_utf8_and_tuned_prefix_cannot_pass_as_valid_models() {
         );
     }
     for path in [
-        "/v1/models/tunedModels%2Fsecret:generateContent",
-        "/v1/models/models%2FtunedModels%2Fsecret:generateContent",
-        "/v1beta/tunedModels/secret:generateContent",
+        "/gemini/v1/models/tunedModels%2Fsecret:generateContent",
+        "/gemini/v1/models/models%2FtunedModels%2Fsecret:generateContent",
+        "/gemini/v1beta/tunedModels/secret:generateContent",
     ] {
         assert_eq!(
             ingress::resolve_endpoint(&Method::POST, &uri(path))
@@ -437,13 +461,13 @@ fn malformed_percent_utf8_and_tuned_prefix_cannot_pass_as_valid_models() {
     }
     let endpoint = ingress::resolve_endpoint(
         &Method::POST,
-        &uri("/cc/v1beta/models/vendor%3Amodel:streamGenerateContent?key=secret&alt=sse"),
+        &uri("/gemini/cc/v1beta/models/vendor%3Amodel:streamGenerateContent?key=secret&alt=sse"),
     )
     .unwrap();
     assert_eq!(endpoint.requested_model.as_deref(), Some("vendor:model"));
     assert_eq!(
         endpoint.endpoint_label,
-        "/cc/v1beta/models/{model}:streamGenerateContent"
+        "/gemini/cc/v1beta/models/{model}:streamGenerateContent"
     );
     assert!(!endpoint.endpoint_label.contains("secret"));
     assert!(!endpoint.endpoint_label.contains("vendor"));
@@ -452,15 +476,22 @@ fn malformed_percent_utf8_and_tuned_prefix_cannot_pass_as_valid_models() {
 #[test]
 fn exact_versions_prefixes_and_no_unrequested_endpoint_mounts() {
     for path in [
-        "/v1beta2/models/foo:generateContent",
-        "/V1/models/foo:generateContent",
-        "/cc-extra/v1/models/foo:generateContent",
+        "/gemini/v1beta2/models/foo:generateContent",
+        "/gemini/V1/models/foo:generateContent",
+        "/gemini/cc/v1beta2/models/foo:generateContent",
+        // 不在任何平台命名空间里：不带平台的旧地址、只是长得像平台的第一段。
+        "/v1/models/foo:generateContent",
+        "/v1beta/models/foo:generateContent",
+        "/cc/v1/models/foo:generateContent",
+        "/dfcache/team/v1/models/foo:generateContent",
+        "/geminix/v1/models/foo:generateContent",
+        "/gemini-extra/v1/models/foo:generateContent",
         "/other/v1/models/foo:generateContent",
-        "/dfcache//v1/models/foo:generateContent",
-        "/dfcache/a/b/v1/models/foo:generateContent",
-        "/api/hello",
-        "/v1beta/files",
-        "/v1beta/cachedContents",
+        "/gemini//v1/models/foo:generateContent",
+        "/gemini/a/b/v1/models/foo:generateContent",
+        "/gemini/api/hello",
+        "/gemini/v1beta/files",
+        "/gemini/v1beta/cachedContents",
     ] {
         assert_eq!(
             ingress::resolve_endpoint(&Method::POST, &uri(path))
@@ -470,14 +501,14 @@ fn exact_versions_prefixes_and_no_unrequested_endpoint_mounts() {
         );
     }
     assert_eq!(
-        ingress::resolve_endpoint(&Method::PUT, &uri("/v1beta/models/foo"))
+        ingress::resolve_endpoint(&Method::PUT, &uri("/gemini/v1beta/models/foo"))
             .unwrap_err()
             .status,
         StatusCode::NOT_FOUND
     );
     let endpoint = ingress::resolve_endpoint(
         &Method::POST,
-        &uri("/v1/models/claude-sonnet:generateContent"),
+        &uri("/gemini/v1/models/claude-sonnet:generateContent"),
     )
     .unwrap();
     assert_eq!(endpoint.requested_model.as_deref(), Some("claude-sonnet"));
@@ -493,13 +524,14 @@ fn invalid_and_empty_first_auth_value_never_fall_through() {
         HeaderValue::from_static("Bearer lower-key"),
     );
     assert_eq!(
-        ingress::extract_downstream_key(&invalid, &uri("/v1/models?key=query")).as_deref(),
+        ingress::extract_downstream_key(&invalid, &uri("/gemini/v1/models?key=query")).as_deref(),
         Some("")
     );
     for authorization in ["Bearer", "bearer ", "Bearer bad key"] {
         let headers = headers(&[("authorization", authorization)]);
         assert_eq!(
-            ingress::extract_downstream_key(&headers, &uri("/v1/models?key=query")).as_deref(),
+            ingress::extract_downstream_key(&headers, &uri("/gemini/v1/models?key=query"))
+                .as_deref(),
             Some("")
         );
     }
@@ -509,7 +541,7 @@ fn invalid_and_empty_first_auth_value_never_fall_through() {
         "key=%GG&key=lower",
         "%6Bey=%FF&key=lower",
     ] {
-        let uri = uri(&format!("/v1/models?{query}"));
+        let uri = uri(&format!("/gemini/v1/models?{query}"));
         assert_eq!(
             ingress::extract_downstream_key(&HeaderMap::new(), &uri).as_deref(),
             Some("")
@@ -518,7 +550,7 @@ fn invalid_and_empty_first_auth_value_never_fall_through() {
     assert_eq!(
         ingress::extract_downstream_key(
             &HeaderMap::new(),
-            &uri("/v1/models?%6Bey=one%2Btwo+three")
+            &uri("/gemini/v1/models?%6Bey=one%2Btwo+three")
         )
         .as_deref(),
         Some("one+two three")

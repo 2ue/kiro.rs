@@ -2,7 +2,7 @@
   "responses": [
     {
       "method": "POST",
-      "uri": "/v1/messages",
+      "uri": "/claude/v1/messages",
       "status": 529,
       "errorType": "overloaded_error",
       "inputTokens": null,
@@ -10,7 +10,7 @@
     },
     {
       "method": "POST",
-      "uri": "/v1/messages/count_tokens",
+      "uri": "/claude/v1/messages/count_tokens",
       "status": 200,
       "errorType": null,
       "inputTokens": 1,
@@ -18,7 +18,7 @@
     },
     {
       "method": "GET",
-      "uri": "/v1/models",
+      "uri": "/claude/v1/models",
       "status": 200,
       "errorType": null,
       "inputTokens": null,
@@ -26,7 +26,7 @@
     },
     {
       "method": "GET",
-      "uri": "/v1/models/claude-sonnet-4-6",
+      "uri": "/claude/v1/models/claude-sonnet-4-6",
       "status": 404,
       "errorType": "not_found_error",
       "inputTokens": null,
@@ -34,7 +34,7 @@
     },
     {
       "method": "GET",
-      "uri": "/api/hello",
+      "uri": "/claude/api/hello",
       "status": 200,
       "errorType": null,
       "inputTokens": null,
@@ -42,7 +42,7 @@
     },
     {
       "method": "POST",
-      "uri": "/cc/v1/messages",
+      "uri": "/claude/cc/v1/messages",
       "status": 529,
       "errorType": "overloaded_error",
       "inputTokens": null,
@@ -50,7 +50,7 @@
     },
     {
       "method": "POST",
-      "uri": "/cc/v1/messages/count_tokens",
+      "uri": "/claude/cc/v1/messages/count_tokens",
       "status": 200,
       "errorType": null,
       "inputTokens": 1,
@@ -58,7 +58,7 @@
     },
     {
       "method": "GET",
-      "uri": "/cc/v1/models",
+      "uri": "/claude/cc/v1/models",
       "status": 200,
       "errorType": null,
       "inputTokens": null,
@@ -66,7 +66,7 @@
     },
     {
       "method": "GET",
-      "uri": "/cc/v1/models/claude-sonnet-4-6",
+      "uri": "/claude/cc/v1/models/claude-sonnet-4-6",
       "status": 404,
       "errorType": "not_found_error",
       "inputTokens": null,
@@ -74,7 +74,7 @@
     },
     {
       "method": "GET",
-      "uri": "/cc/api/hello",
+      "uri": "/claude/cc/api/hello",
       "status": 200,
       "errorType": null,
       "inputTokens": null,
@@ -82,7 +82,7 @@
     },
     {
       "method": "POST",
-      "uri": "/ha/v1/messages",
+      "uri": "/claude/ha/v1/messages",
       "status": 529,
       "errorType": "overloaded_error",
       "inputTokens": null,
@@ -90,7 +90,7 @@
     },
     {
       "method": "POST",
-      "uri": "/ha/v1/messages/count_tokens",
+      "uri": "/claude/ha/v1/messages/count_tokens",
       "status": 200,
       "errorType": null,
       "inputTokens": 1,
@@ -98,7 +98,7 @@
     },
     {
       "method": "GET",
-      "uri": "/ha/v1/models",
+      "uri": "/claude/ha/v1/models",
       "status": 200,
       "errorType": null,
       "inputTokens": null,
@@ -106,7 +106,7 @@
     },
     {
       "method": "GET",
-      "uri": "/ha/v1/models/claude-sonnet-4-6",
+      "uri": "/claude/ha/v1/models/claude-sonnet-4-6",
       "status": 404,
       "errorType": "not_found_error",
       "inputTokens": null,
@@ -114,7 +114,7 @@
     },
     {
       "method": "GET",
-      "uri": "/ha/api/hello",
+      "uri": "/claude/ha/api/hello",
       "status": 200,
       "errorType": null,
       "inputTokens": null,
@@ -122,7 +122,7 @@
     },
     {
       "method": "POST",
-      "uri": "/na/v1/messages",
+      "uri": "/claude/na/v1/messages",
       "status": 529,
       "errorType": "overloaded_error",
       "inputTokens": null,
@@ -130,7 +130,7 @@
     },
     {
       "method": "POST",
-      "uri": "/na/v1/messages/count_tokens",
+      "uri": "/claude/na/v1/messages/count_tokens",
       "status": 200,
       "errorType": null,
       "inputTokens": 1,
@@ -138,7 +138,7 @@
     },
     {
       "method": "GET",
-      "uri": "/na/v1/models",
+      "uri": "/claude/na/v1/models",
       "status": 200,
       "errorType": null,
       "inputTokens": null,
@@ -146,7 +146,7 @@
     },
     {
       "method": "GET",
-      "uri": "/na/v1/models/claude-sonnet-4-6",
+      "uri": "/claude/na/v1/models/claude-sonnet-4-6",
       "status": 404,
       "errorType": "not_found_error",
       "inputTokens": null,
@@ -154,7 +154,7 @@
     },
     {
       "method": "GET",
-      "uri": "/na/api/hello",
+      "uri": "/claude/na/api/hello",
       "status": 200,
       "errorType": null,
       "inputTokens": null,
@@ -162,7 +162,7 @@
     },
     {
       "method": "POST",
-      "uri": "/dfcache/demo/v1/messages",
+      "uri": "/claude/demo/v1/messages",
       "status": 529,
       "errorType": "overloaded_error",
       "inputTokens": null,
@@ -170,7 +170,7 @@
     },
     {
       "method": "POST",
-      "uri": "/dfcache/demo/v1/messages/count_tokens",
+      "uri": "/claude/demo/v1/messages/count_tokens",
       "status": 200,
       "errorType": null,
       "inputTokens": 1,
@@ -178,7 +178,7 @@
     },
     {
       "method": "GET",
-      "uri": "/dfcache/demo/v1/models",
+      "uri": "/claude/demo/v1/models",
       "status": 200,
       "errorType": null,
       "inputTokens": null,
@@ -186,7 +186,7 @@
     },
     {
       "method": "GET",
-      "uri": "/dfcache/demo/v1/models/claude-sonnet-4-6",
+      "uri": "/claude/demo/v1/models/claude-sonnet-4-6",
       "status": 404,
       "errorType": "not_found_error",
       "inputTokens": null,
@@ -194,7 +194,7 @@
     },
     {
       "method": "GET",
-      "uri": "/dfcache/demo/api/hello",
+      "uri": "/claude/demo/api/hello",
       "status": 200,
       "errorType": null,
       "inputTokens": null,
@@ -202,7 +202,7 @@
     },
     {
       "method": "POST",
-      "uri": "/dfcache/missing/v1/messages",
+      "uri": "/claude/missing/v1/messages",
       "status": 404,
       "errorType": "not_found_error",
       "inputTokens": null,
@@ -210,7 +210,7 @@
     },
     {
       "method": "POST",
-      "uri": "/dfcache/missing/v1/messages/count_tokens",
+      "uri": "/claude/missing/v1/messages/count_tokens",
       "status": 404,
       "errorType": "not_found_error",
       "inputTokens": null,
@@ -218,7 +218,7 @@
     },
     {
       "method": "GET",
-      "uri": "/dfcache/missing/v1/models",
+      "uri": "/claude/missing/v1/models",
       "status": 404,
       "errorType": "not_found_error",
       "inputTokens": null,
@@ -226,7 +226,7 @@
     },
     {
       "method": "GET",
-      "uri": "/dfcache/missing/v1/models/claude-sonnet-4-6",
+      "uri": "/claude/missing/v1/models/claude-sonnet-4-6",
       "status": 404,
       "errorType": "not_found_error",
       "inputTokens": null,
@@ -234,7 +234,7 @@
     },
     {
       "method": "GET",
-      "uri": "/dfcache/missing/api/hello",
+      "uri": "/claude/missing/api/hello",
       "status": 200,
       "errorType": null,
       "inputTokens": null,
@@ -242,10 +242,10 @@
     }
   ],
   "recordedEndpoints": [
-    "/cc/v1/messages",
-    "/dfcache/demo/v1/messages",
-    "/ha/v1/messages",
-    "/na/v1/messages",
-    "/v1/messages"
+    "/claude/cc/v1/messages",
+    "/claude/demo/v1/messages",
+    "/claude/ha/v1/messages",
+    "/claude/na/v1/messages",
+    "/claude/v1/messages"
   ]
 }

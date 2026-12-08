@@ -9,12 +9,9 @@ use PromptCacheStrategyType::{
     BoundedHighCache, CurrentHighCache, NoCache, PrefixTool, PrefixToolPlus, StableSegmentCache,
 };
 
-/// 某个平台下名为 `name` 的路由前缀：Claude 是 `/dfcache/{name}`，Gemini 是 `/gemini/{name}`。
+/// 某个平台下名为 `name` 的路由前缀：`/claude/{name}`、`/gemini/{name}`。
 fn prefix(name: &str, platform: Platform) -> String {
-    match platform_route_namespace(platform) {
-        Some(namespace) => format!("{namespace}/{name}"),
-        None => format!("{CUSTOM_ROUTE_PREFIX}{name}"),
-    }
+    format!("{}/{name}", platform_route_namespace(platform))
 }
 
 fn route(name: &str, platform: Platform, strategy: Option<PromptCacheStrategyType>) -> RouteConfig {
@@ -175,11 +172,11 @@ fn binding_check_covers_default_strategy_stopped_routes_and_root_prefix() {
     default_route.cache_policy.cache_type = Some(StableSegmentCache);
     let message = check_restricted(default_route).unwrap_err();
     assert!(message.starts_with("路由 /gemini 的缓存策略"), "{message}");
-    // 平台没有任何可选策略时报“无”；根路由的前缀是空串，报错里显示为 /。
+    // 平台没有任何可选策略时报“无”；报错里的路由就是路由键（这里是第一条内置路由 /claude）。
     let message = RoutesConfig::default()
         .validate_platform_strategies_with(|_, _| false, |_| Vec::new())
         .unwrap_err();
-    assert!(message.starts_with("路由 / 的缓存策略"), "{message}");
+    assert!(message.starts_with("路由 /claude 的缓存策略"), "{message}");
     assert!(message.ends_with("该平台可选的策略：无"), "{message}");
 }
 
@@ -206,13 +203,13 @@ fn builtin_table_accepts_every_strategy_on_every_platform() {
 
 #[test]
 fn validate_runs_the_binding_check_on_the_save_and_load_path() {
-    // validate() → validate_platform_strategies()：新形态与两种旧形态（读入时转换）都经过绑定校验。
+    // validate() → validate_platform_strategies()：读入的路由（写没写 platform 都一样）都经过绑定校验。
     let routes: RoutesConfig = serde_json::from_value(json!([
         {"prefix": "/gemini/gem", "cachePolicy": {"cacheType": "prefix_tool"}},
-        {"prefix": "/dfcache/old", "cachePolicy": {"cacheType": "stable_segment_cache"},
-         "platforms": {"claude": {"enabled": false}, "gemini": {"enabled": true}}},
-        {"prefix": "/dfcache/mid", "platform": "gemini", "cachePolicy": {"cacheType": "no_cache"}},
-        {"prefix": "/dfcache/cla", "cachePolicy": {"cacheType": "bounded_high_cache"}}
+        {"prefix": "/gemini/old", "platform": "gemini",
+         "cachePolicy": {"cacheType": "stable_segment_cache"}},
+        {"prefix": "/gemini", "cachePolicy": {"cacheType": "no_cache"}},
+        {"prefix": "/claude/cla", "cachePolicy": {"cacheType": "bounded_high_cache"}}
     ]))
     .unwrap();
     let routes = routes.with_builtin_path_defaults();
@@ -233,9 +230,10 @@ fn validate_runs_the_binding_check_on_the_save_and_load_path() {
         find("/gemini/old").cache_strategy_type(),
         StableSegmentCache
     );
-    assert_eq!(find("/gemini/mid").platform, Platform::Gemini);
-    assert_eq!(find("/gemini/mid").cache_strategy_type(), NoCache);
-    assert_eq!(find("/dfcache/cla").platform, Platform::Claude);
+    assert_eq!(find("/gemini").platform, Platform::Gemini);
+    assert_eq!(find("/gemini").cache_strategy_type(), NoCache);
+    assert_eq!(find("/claude/cla").platform, Platform::Claude);
+    assert_eq!(find("/claude/cla").cache_strategy_type(), BoundedHighCache);
 }
 
 #[test]
@@ -266,7 +264,7 @@ fn compiled_route_exposes_the_strategy_of_its_platform_entry() {
     for platform in Platform::ALL {
         assert_eq!(stopped.cache_strategy_for_platform(platform), None);
     }
-    let na = find("/na");
+    let na = find("/claude/na");
     assert_eq!(na.platform(), Platform::Claude);
     assert_eq!(
         na.cache_strategy_for_platform(Platform::Claude),

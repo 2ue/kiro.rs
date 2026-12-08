@@ -81,7 +81,7 @@ mod tests {
             max_output_tokens: None,
             top_level_cache_marker: true,
             metadata_conversation_id: Some("opaque".into()),
-            endpoint_label: "/cc/v1beta/models/{model}:streamGenerateContent".into(),
+            endpoint_label: "/gemini/cc/v1beta/models/{model}:streamGenerateContent".into(),
             platform_cache: Arc::new(7_u32),
         };
         let headers = axum::http::HeaderMap::new();

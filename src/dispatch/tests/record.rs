@@ -133,7 +133,7 @@ fn account_billing_uses_output_uplift_as_final_reported_cost() {
             br#"{"type":"message","usage":{"input_tokens":1000,"output_tokens":1200,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}"#,
         );
     let mut route = test_route("claude-sonnet-4-5");
-    route.ctx.endpoint = "/v1/messages".to_string();
+    route.ctx.endpoint = "/claude/v1/messages".to_string();
     route.reported_usage = ReportedUsageConfig::default();
     disable_path_output_postprocess(&mut route);
     let mut pool = test_pool("http://pool.example.com", false);

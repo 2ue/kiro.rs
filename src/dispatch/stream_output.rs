@@ -174,7 +174,7 @@ mod tests {
                 ))
             },
         );
-        let uri = "/cc/v1beta/models/gemini-test:streamGenerateContent"
+        let uri = "/gemini/cc/v1beta/models/gemini-test:streamGenerateContent"
             .parse()
             .unwrap();
         let facts = Arc::new(

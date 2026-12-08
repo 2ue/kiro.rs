@@ -142,18 +142,24 @@ mod tests {
                 enabled: true,
                 request_admission: None,
                 usage_limits: vec![],
-                allowed_routes: vec!["cc/".into()],
+                allowed_routes: vec!["claude/cc/".into()],
             }];
         });
         let app = Router::new()
-            .route("/cc/v1/messages", get(|| async { "ok" }))
-            .route("/ha/v1/messages", get(|| async { "ok" }))
+            .route("/claude/cc/v1/messages", get(|| async { "ok" }))
+            .route("/claude/ha/v1/messages", get(|| async { "ok" }))
+            .route("/claude/v1/messages", get(|| async { "ok" }))
             .route("/v1/messages", get(|| async { "ok" }))
+            .route("/cc/v1/messages", get(|| async { "ok" }))
             .layer(axum::middleware::from_fn_with_state(state, auth_middleware));
         for (path, expected) in [
-            ("/cc/v1/messages", StatusCode::OK),
-            ("/ha/v1/messages", StatusCode::FORBIDDEN),
+            ("/claude/cc/v1/messages", StatusCode::OK),
+            ("/claude/ha/v1/messages", StatusCode::FORBIDDEN),
+            // 默认路由 /claude 与 /claude/cc 是两条路由：只允许 /claude/cc 的 Key 不能访问默认路由。
+            ("/claude/v1/messages", StatusCode::FORBIDDEN),
+            // 不带平台的地址不属于任何路由，受限的 Key 一律拒绝。
             ("/v1/messages", StatusCode::FORBIDDEN),
+            ("/cc/v1/messages", StatusCode::FORBIDDEN),
         ] {
             let response = app
                 .clone()

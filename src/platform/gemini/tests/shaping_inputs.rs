@@ -191,7 +191,7 @@ fn cache_eligibility_uses_only_minimum_prefix_length_and_never_ttl_marker() {
     let cache = super::super::request_cache::from_body_and_uri(
         &long,
         &axum::http::Method::POST,
-        &"/v1beta/models/m:generateContent".parse().unwrap(),
+        &"/gemini/v1beta/models/m:generateContent".parse().unwrap(),
     )
     .unwrap();
     let facts = std::sync::Arc::new(cache).facts();

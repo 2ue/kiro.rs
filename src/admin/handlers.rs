@@ -1652,7 +1652,7 @@ mod tests {
             model: None,
             status: None,
             source: None,
-            endpoint: Some("/ha".to_string()),
+            endpoint: Some("/claude/ha".to_string()),
             route: None,
             stream: None,
             min_cache_read: None,
@@ -1669,7 +1669,7 @@ mod tests {
         assert_eq!(query.q.as_deref(), Some("sonnet"));
         assert_eq!(query.conversation_id.as_deref(), Some("session-a"));
         assert_eq!(query.request_api_key_id, Some("a".repeat(64)));
-        assert_eq!(query.endpoint.as_deref(), Some("/ha"));
+        assert_eq!(query.endpoint.as_deref(), Some("/claude/ha"));
     }
     #[test]
     fn g5_records_http_query_platform_is_optional_and_strict() {
@@ -1696,7 +1696,7 @@ mod tests {
             assert_eq!(paged.platform, expected);
         }
         let uri: axum::http::Uri = format!(
-            "/?platform=gemini&requestApiKeyId={}&page=2&limit=1&route=%2Fdfcache%2Fv1",
+            "/?platform=gemini&requestApiKeyId={}&page=2&limit=1&route=%2Fclaude%2Fteam",
             "a".repeat(64)
         )
         .parse()
@@ -1708,7 +1708,7 @@ mod tests {
             .unwrap();
         assert_eq!(query.platform, Some(Platform::Gemini));
         assert_eq!(query.request_api_key_id, Some("a".repeat(64)));
-        assert_eq!(query.route.as_deref(), Some("/dfcache/v1"));
+        assert_eq!(query.route.as_deref(), Some("/claude/team"));
         assert_eq!((page, limit), (2, 1));
         let uri: axum::http::Uri = "/".parse().unwrap();
         assert_eq!(

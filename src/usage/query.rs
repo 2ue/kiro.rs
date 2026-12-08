@@ -52,12 +52,13 @@ impl Default for UsageRecordQuery {
     }
 }
 
-/// 默认路由（空前缀）在统计里的键。
+/// 版本段之前没有任何前缀的入口路径（`/v1/...`）在统计里的键。现在的地址一律以平台开头，只有没有迁移的
+/// 历史记录才会归到这个键。
 pub const USAGE_DEFAULT_ROUTE_KEY: &str = "/";
 
-/// 从入口路径取路由前缀：取最后一个 `/v1/` 或 `/v1beta/` 版本段之前的部分，
-/// 这样自定义路由名本身含 `v1`（如 `/dfcache/v1`）也不会被截错。默认路由返回 `/`，
-/// 空或 `unknown` 返回 `unknown`，不含版本段的路径原样返回。
+/// 从入口路径取路由前缀（路由键，如 `/claude`、`/claude/cc`、`/gemini/team`）：取最后一个 `/v1/` 或
+/// `/v1beta/` 版本段之前的部分。版本段之前为空时返回 `/`，空或 `unknown` 返回 `unknown`，不含版本段的
+/// 路径原样返回。
 pub fn usage_route_prefix_for_endpoint(endpoint: &str) -> String {
     let endpoint = endpoint.trim();
     if endpoint.is_empty() || endpoint == "unknown" {
@@ -82,7 +83,7 @@ pub fn usage_route_prefix_for_endpoint(endpoint: &str) -> String {
     }
 }
 
-/// 路由前缀筛选：把 `/` 归一成默认路由的空前缀，其余去掉结尾斜杠；空串表示不筛选。
+/// 路由前缀筛选：`/` 原样保留（见 `USAGE_DEFAULT_ROUTE_KEY`），其余补上开头的斜杠、去掉结尾斜杠；空串表示不筛选。
 pub fn normalize_usage_route_filter(route: &str) -> Option<String> {
     let route = route.trim();
     if route.is_empty() {

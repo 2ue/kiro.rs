@@ -136,7 +136,76 @@ fn migration_report_and_config_cover_all_mappings() {
             .routes
             .routes
             .iter()
-            .any(|r| r.prefix == "/dfcache/sample")
+            .any(|r| r.prefix == "/claude/sample")
+    );
+}
+
+/// 旧库的路由规则是没有平台前缀的路径片段：导入时换成路由键，换不了的保留并在报告里标出。
+#[test]
+fn migration_converts_route_rules_to_route_keys() {
+    let mut package = sample();
+    package.accounts[0]["route_mode"] = json!("allow_list");
+    package.accounts[0]["route_rules"] = json!([
+        "/cc",
+        "/dfcache/sample",
+        "/v1",
+        "/ha/v1",
+        "*",
+        "/",
+        "/claude/na",
+        "/dfcache"
+    ]);
+    package.route_scenarios[0]["content"]["externalAccounts"] =
+        json!([{"id": 1, "routeMode": "deny_list", "routeRules": ["/na", "/other"]}]);
+    let plan = prepare_import(&package, &Config::default());
+    assert_eq!(
+        plan.accounts[0]["route_rules"],
+        json!([
+            "/claude/cc",
+            "/claude/sample",
+            "/claude",
+            "/claude/ha",
+            "*",
+            "*",
+            "/claude/na",
+            "/dfcache"
+        ])
+    );
+    assert_eq!(
+        plan.scenarios[0]["content"]["externalAccounts"][0]["routeRules"],
+        json!(["/claude/na", "/other"])
+    );
+    let text = plan.report.render(false);
+    for expected in [
+        "/cc → /claude/cc",
+        "/dfcache/sample → /claude/sample",
+        "/v1 → /claude",
+        "/na → /claude/na",
+        "规则 /dfcache 没有对应的路由键",
+        "规则 /other 没有对应的路由键",
+    ] {
+        assert!(text.contains(expected), "{expected}\n{text}");
+    }
+    // 路由本身也是新的路由键：内置四条加上旧的 /dfcache/sample。
+    let config = plan.config.as_ref().unwrap();
+    for prefix in [
+        "/claude",
+        "/claude/cc",
+        "/claude/ha",
+        "/claude/na",
+        "/claude/sample",
+    ] {
+        assert!(
+            config.routes.routes.iter().any(|r| r.prefix == prefix),
+            "{prefix}"
+        );
+    }
+    assert!(
+        config
+            .routes
+            .routes
+            .iter()
+            .all(|r| crate::config::routes::platform_for_route_prefix(&r.prefix).is_some())
     );
 }
 

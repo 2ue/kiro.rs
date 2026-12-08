@@ -100,7 +100,7 @@ fn anthropic_passthrough_profile_uses_allowlist_and_beta_query() {
     );
 
     let config = AccountsConfig::default();
-    let url = account_url(&pool, "/cc/v1/messages", &config).expect("url");
+    let url = account_url(&pool, "/claude/cc/v1/messages", &config).expect("url");
     assert_eq!(
         url.as_str(),
         "https://pool.example.com/v1/messages?beta=true"
@@ -1028,8 +1028,12 @@ fn account_url_adds_single_v1_for_standard_message_path() {
     ];
 
     for (base_url, expected) in cases {
-        let actual = account_url(&test_pool(base_url, false), "/cc/v1/messages", &config)
-            .expect("valid account url");
+        let actual = account_url(
+            &test_pool(base_url, false),
+            "/claude/cc/v1/messages",
+            &config,
+        )
+        .expect("valid account url");
         assert_eq!(actual.as_str(), expected);
     }
 }
@@ -1039,7 +1043,7 @@ fn account_url_uses_pool_messages_path() {
     let config = AccountsConfig::default();
     let base_v1 = account_url(
         &test_pool("http://pool.example.com/v1", true),
-        "/v1/messages",
+        "/claude/v1/messages",
         &config,
     )
     .expect("valid account url");
@@ -1047,7 +1051,7 @@ fn account_url_uses_pool_messages_path() {
 
     let cc_path = account_url(
         &test_pool("http://pool.example.com", true),
-        "/cc/v1/messages",
+        "/claude/cc/v1/messages",
         &config,
     )
     .expect("valid account url");

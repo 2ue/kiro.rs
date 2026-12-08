@@ -85,7 +85,7 @@ async fn platform_schema_upgrade_preserves_legacy_json_catalog_data_and_old_chec
         .execute(store.pool()).await.unwrap();
     let usage: UsageRecord = serde_json::from_value(serde_json::json!({
         "id":"g1-legacy", "createdAt":Utc::now().to_rfc3339(),
-        "endpoint":"/v1/messages", "stream":false, "model":"same-model",
+        "endpoint":"/claude/v1/messages", "stream":false, "model":"same-model",
         "status":"success", "usageSource":"upstream_metadata",
         "totalInputTokens":10, "compatInputTokens":10, "billableInputTokens":10,
         "outputTokens":2, "cacheReadInputTokens":0, "cacheCreationInputTokens":0,

@@ -107,7 +107,7 @@ pub(super) fn normalize_routes(
 }
 
 /// 删路由前检查请求 Key 的 `allowedRoutes`：被删前缀仍被任一 Key 引用时拒绝，并列出 Key 名称。
-/// 两侧都按 `normalize_route_prefix` 比较，所以 policy 里写成 `/`、`/v1` 的根前缀也能对上。
+/// 两侧都按 `normalize_route_prefix` 比较（去掉首尾空白与多余的斜杠）。
 pub(super) fn reject_removing_routes_referenced_by_keys(
     before: &RoutesConfig,
     after: &RoutesConfig,
@@ -148,17 +148,7 @@ pub(super) fn reject_removing_routes_referenced_by_keys(
         } else {
             policy.name.trim().to_string()
         };
-        let display = referenced
-            .iter()
-            .map(|prefix| {
-                if prefix.is_empty() {
-                    "/".to_string()
-                } else {
-                    prefix.clone()
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(", ");
+        let display = referenced.join(", ");
         blocked.push(format!("{label}（{display}）"));
     }
     if blocked.is_empty() {
@@ -168,31 +158,6 @@ pub(super) fn reject_removing_routes_referenced_by_keys(
         "以下请求 Key 的允许路由仍引用了要删除的路由，请先调整 Key：{}",
         blocked.join("；")
     )))
-}
-
-/// 对外地址 `/claude/{名字}` 里，内置路由名与接口路径的第一段（`cc`、`v1`、`api` 等）指的不是自定义路由，
-/// 所以新建或改名的 Claude 自定义路由不能叫这些名字。保存前就有的同名路由不拦（否则旧配置没法再保存），
-/// 它们没有对外地址，只能在过渡开关下用旧地址访问。
-pub(super) fn reject_new_route_names_shadowed_in_public_addresses(
-    before: &RoutesConfig,
-    after: &RoutesConfig,
-) -> Result<(), AdminServiceError> {
-    use crate::config::routes::{public_route_prefix, route_name_shadowed_in_public_address};
-    let existing: BTreeSet<String> = before
-        .routes
-        .iter()
-        .map(|route| normalize_route_prefix(&route.prefix))
-        .collect();
-    for route in &after.routes {
-        let prefix = normalize_route_prefix(&route.prefix);
-        if route_name_shadowed_in_public_address(&prefix) && !existing.contains(&prefix) {
-            return Err(AdminServiceError::InvalidRequest(format!(
-                "路由名与已有地址 {} 冲突，请换一个名字",
-                public_route_prefix(&prefix)
-            )));
-        }
-    }
-    Ok(())
 }
 
 fn cache_value(resolved: &crate::config::ResolvedCacheRoutePolicy) -> Value {
@@ -454,9 +419,7 @@ fn effective_route(config: &Config, prefix: &str) -> Result<Value, AdminServiceE
         }
     }
     Ok(
-        // publicPrefix：对外地址的前缀（平台开头），客户端的 base URL 用它；prefix 是内部的路由键。
-        json!({"prefix": prefix, "publicPrefix": crate::config::routes::public_route_prefix(&prefix),
-        "cachePolicy": cache, "features": features,
+        json!({"prefix": prefix, "cachePolicy": cache, "features": features,
         "injections": {"items":injection_items,"texts":injection_texts}, "accountRule": route.config.account_rule,
         "modelRule": route.config.model_rule,
         // 路由 → 平台 → 策略：路由绑定的平台、该平台入口实际挂的策略（路由停用时为 null）、
@@ -516,7 +479,6 @@ impl AdminService {
     fn update_routes_inner(&self, routes: RoutesConfig) -> Result<RoutesConfig, AdminServiceError> {
         let config = self.runtime.config();
         let routes = normalize_routes(routes, &config)?;
-        reject_new_route_names_shadowed_in_public_addresses(&config.routes, &routes)?;
         reject_removing_routes_referenced_by_keys(
             &config.routes,
             &routes,
@@ -945,14 +907,14 @@ mod tests {
         let config = Config::default();
         let mut routes = config.routes.clone();
         // Claude 路由保持原写法，只去空白；Gemini 路由归一成 Gemini 的模型名并去重。
-        routes.route_mut("/cc").model_rule.rules = vec![" Shared ".into()];
+        routes.route_mut("/claude/cc").model_rule.rules = vec![" Shared ".into()];
         let gemini = routes.route_mut("/gemini/gem");
         gemini.model_rule = crate::config::routes::RouteRule {
             mode: crate::config::RouteRuleMode::AllowList,
             rules: vec![" models/Foo* ".into(), "foo*".into()],
         };
         let routes = normalize_routes(routes, &config).unwrap();
-        let claude = routes.match_endpoint("/cc/v1/models").unwrap();
+        let claude = routes.match_endpoint("/claude/cc/v1/models").unwrap();
         assert_eq!(claude.platform, crate::platform::Platform::Claude);
         assert_eq!(claude.model_rule.rules, vec!["Shared"]);
         let gemini = routes.match_endpoint("/gemini/gem/v1/models").unwrap();
@@ -982,7 +944,7 @@ mod tests {
         let list = value.as_array_mut().unwrap();
         list.push(json!({"prefix": "/gemini", "name": "default"}));
         list.push(json!({"prefix": "/gemini/team", "name": "team"}));
-        list.push(json!({"prefix": "/dfcache/team", "name": "team"}));
+        list.push(json!({"prefix": "/claude/team", "name": "team"}));
         let routes: RoutesConfig = serde_json::from_value(value).unwrap();
         let saved = normalize_routes(routes, &config).unwrap();
         let platform = |prefix: &str| {
@@ -995,7 +957,7 @@ mod tests {
         };
         assert_eq!(platform("/gemini"), crate::platform::Platform::Gemini);
         assert_eq!(platform("/gemini/team"), crate::platform::Platform::Gemini);
-        assert_eq!(platform("/dfcache/team"), crate::platform::Platform::Claude);
+        assert_eq!(platform("/claude/team"), crate::platform::Platform::Claude);
         // 命名空间下声明成别的平台：读入就拒绝。
         let mut value = serde_json::to_value(&config.routes).unwrap();
         value
@@ -1005,20 +967,24 @@ mod tests {
         assert!(serde_json::from_value::<RoutesConfig>(value).is_err());
         // 代码里拼出来的不一致路由过不了保存校验。
         for (prefix, wrong) in [
-            ("/cc", crate::platform::Platform::Gemini),
-            ("/dfcache/team", crate::platform::Platform::Gemini),
+            ("/claude/cc", crate::platform::Platform::Gemini),
+            ("/claude/team", crate::platform::Platform::Gemini),
             ("/gemini/team", crate::platform::Platform::Claude),
         ] {
             let mut routes = config.routes.clone();
             routes.route_mut(prefix).platform = wrong;
             assert!(normalize_routes(routes, &config).is_err(), "{prefix}");
         }
-        // 保留名与非法名字。
+        // 保留名、非法名字、不带平台的前缀。
         for prefix in [
             "/gemini/v1",
             "/gemini/v1beta",
             "/gemini/a/b",
-            "/claude/team",
+            "/claude/v1",
+            "/claude/api",
+            "/claude/a/b",
+            "/team",
+            "/dfcache/team",
         ] {
             let mut routes = config.routes.clone();
             routes.route_mut(prefix);
@@ -1026,91 +992,59 @@ mod tests {
         }
     }
 
+    /// 路由键就是地址前缀：生效路由里的 prefix 直接给客户端当 base URL 用，没有另一套“对外地址”。
     #[test]
-    fn new_claude_routes_cannot_take_a_name_used_by_builtin_addresses() {
-        let config = Config::default();
-        for prefix in [
-            "/dfcache/cc",
-            "/dfcache/ha",
-            "/dfcache/na",
-            "/dfcache/v1",
-            "/dfcache/api",
-        ] {
-            let mut routes = config.routes.clone();
-            routes.route_mut(prefix);
-            let routes = normalize_routes(routes, &config).unwrap();
-            let error =
-                reject_new_route_names_shadowed_in_public_addresses(&config.routes, &routes)
-                    .unwrap_err();
-            assert!(
-                matches!(&error, AdminServiceError::InvalidRequest(message) if message.contains("/claude/")),
-                "{prefix}: {error:?}"
-            );
-            // 保存前就有的同名路由不拦，旧配置还能继续保存。
-            reject_new_route_names_shadowed_in_public_addresses(&routes, &routes).unwrap();
-        }
-        // 同名的 Gemini 路由与其它名字不受影响。
-        let mut routes = config.routes.clone();
-        for prefix in [
-            "/gemini/cc",
-            "/gemini/api",
-            "/dfcache/team",
-            "/dfcache/claude",
-        ] {
-            routes.route_mut(prefix);
-        }
-        let routes = normalize_routes(routes, &config).unwrap();
-        reject_new_route_names_shadowed_in_public_addresses(&config.routes, &routes).unwrap();
-    }
-
-    #[test]
-    fn effective_route_reports_the_public_prefix() {
+    fn effective_route_prefix_is_the_address() {
         let mut config = Config::default();
-        config.routes.route_mut("/dfcache/team");
+        config.routes.route_mut("/claude/team");
         config.routes.route_mut("/gemini");
         config.routes.route_mut("/gemini/team");
-        for (prefix, public) in [
-            ("", "/claude"),
-            ("/cc", "/claude/cc"),
-            ("/dfcache/team", "/claude/team"),
-            ("/gemini", "/gemini"),
-            ("/gemini/team", "/gemini/team"),
+        for prefix in [
+            "/claude",
+            "/claude/cc",
+            "/claude/team",
+            "/gemini",
+            "/gemini/team",
         ] {
             let value = effective_route(&config, prefix).unwrap();
             assert_eq!(value["prefix"], prefix);
-            assert_eq!(value["publicPrefix"], public, "{prefix}");
+            assert!(value.get("publicPrefix").is_none(), "{prefix}");
+        }
+        // 不带平台的旧路由键、没有配的路由名都查不到。
+        for prefix in [
+            "",
+            "/",
+            "/cc",
+            "/dfcache/team",
+            "/claude/missing",
+            "/gemini/cc",
+        ] {
+            assert!(effective_route(&config, prefix).is_err(), "{prefix:?}");
         }
     }
 
+    /// 不带平台的路由键（升级前的写法）不做转换：管理端保存时拒绝，报错指向迁移文档。
     #[test]
-    fn admin_routes_accept_the_legacy_platform_switches_and_save_single_platform_routes() {
-        // 旧客户端 / 旧配置还会发来 platforms：读入时转换，Gemini 入口拆到 /gemini 命名空间下。
+    fn admin_routes_reject_route_keys_without_a_platform() {
         let config = Config::default();
-        let mut value = serde_json::to_value(&config.routes).unwrap();
-        value.as_array_mut().unwrap().push(json!({
-            "prefix": "/dfcache/both", "name": "both",
-            "cachePolicy": {"cacheType": "prefix_tool"},
-            "platforms": {"claude": {"enabled": true}, "gemini": {"enabled": true,
-                "modelRule": {"mode": "allow_list", "rules": ["models/Gemini-X"]}}}
-        }));
-        let routes: RoutesConfig = serde_json::from_value(value).unwrap();
-        let saved = normalize_routes(routes, &config).unwrap();
-        let find = |prefix: &str| saved.routes.iter().find(|route| route.prefix == prefix);
-        let claude = find("/dfcache/both").unwrap();
-        let gemini = find("/gemini/both").unwrap();
-        assert_eq!(claude.platform, crate::platform::Platform::Claude);
-        assert_eq!(gemini.platform, crate::platform::Platform::Gemini);
-        assert_eq!(gemini.name, "both (Gemini)");
-        assert_eq!(gemini.model_rule.rules, vec!["gemini-x"]);
-        assert!(gemini.id > 0 && gemini.id != claude.id);
-        let serialized = serde_json::to_value(&saved).unwrap();
-        assert!(
-            serialized
-                .as_array()
+        for prefix in ["", "/cc", "/team", "/dfcache/team", "/v1"] {
+            let mut value = serde_json::to_value(&config.routes).unwrap();
+            value
+                .as_array_mut()
                 .unwrap()
-                .iter()
-                .all(|route| route.get("platforms").is_none())
-        );
+                .push(json!({"prefix": prefix, "name": "old"}));
+            let routes: RoutesConfig = serde_json::from_value(value).unwrap();
+            let error = normalize_routes(routes, &config).unwrap_err().to_string();
+            assert!(error.contains("必须以平台开头"), "{prefix:?}: {error}");
+            assert!(error.contains("第 10 节"), "{prefix:?}: {error}");
+        }
+        // 平台下的保留名同样拒绝，但那是名字不合法，不是旧写法。
+        for prefix in ["/claude/v1", "/claude/api", "/gemini/v1beta"] {
+            let mut routes = config.routes.clone();
+            routes.route_mut(prefix);
+            let error = normalize_routes(routes, &config).unwrap_err().to_string();
+            assert!(error.contains("不能是"), "{prefix}: {error}");
+        }
     }
 
     #[test]
@@ -1125,7 +1059,7 @@ mod tests {
         assert_eq!(value["platform"], "gemini");
         assert_eq!(value["modelRule"]["rules"], json!(["foo"]));
         assert!(value.get("platforms").is_none());
-        let value = effective_route(&config, "/ha").unwrap();
+        let value = effective_route(&config, "/claude/ha").unwrap();
         assert_eq!(value["platform"], "claude");
     }
     #[test]
@@ -1211,7 +1145,7 @@ mod tests {
         assert!(ignored.contains(&json!("cachePolicy.creationControl")));
         assert!(ignored.contains(&json!("features.historySanitize")));
         // Claude 路由：有缓存写，没有不生效的缓存参数。
-        let value = effective_route(&config, "/na").unwrap();
+        let value = effective_route(&config, "/claude/na").unwrap();
         assert_eq!(value["platform"], "claude");
         assert_eq!(value["cacheStrategy"], "no_cache");
         assert_eq!(value["cacheWrite"], true);
@@ -1235,10 +1169,10 @@ mod tests {
         let config = Config::default();
         for strategy in crate::config::PromptCacheStrategyType::ALL {
             for platform in Platform::ALL {
-                let prefix = match crate::config::routes::platform_route_namespace(platform) {
-                    Some(namespace) => format!("{namespace}/bound"),
-                    None => "/dfcache/bound".to_string(),
-                };
+                let prefix = format!(
+                    "{}/bound",
+                    crate::config::routes::platform_route_namespace(platform)
+                );
                 let mut routes = config.routes.clone();
                 let route = routes.route_mut(&prefix);
                 route.cache_policy.cache_type = Some(strategy);
@@ -1271,15 +1205,15 @@ mod tests {
     fn admin_routes_normalize_validate_and_preserve_disabled_routes() {
         let config = Config::default();
         let mut routes = config.routes.clone();
-        routes.route_mut(" /dfcache/team/// ").enabled = false;
+        routes.route_mut(" /claude/team/// ").enabled = false;
         let normalized = normalize_routes(routes, &config).unwrap();
         assert!(
             normalized
                 .routes
                 .iter()
-                .any(|r| r.prefix == "/dfcache/team" && !r.enabled)
+                .any(|r| r.prefix == "/claude/team" && !r.enabled)
         );
-        // 根级自定义前缀会和内置入口、/api、/ui 抢路径，管理端保存必须拒绝。
+        // 不带平台的前缀不是有效的路由键（还会和 /api、/ui 抢路径），管理端保存必须拒绝。
         let mut rooted = normalized.clone();
         rooted
             .routes
@@ -1288,14 +1222,14 @@ mod tests {
         let mut duplicate = normalized.clone();
         duplicate
             .routes
-            .push(crate::config::routes::RouteConfig::new("cc/"));
+            .push(crate::config::routes::RouteConfig::new("claude/cc/"));
         assert!(normalize_routes(duplicate, &config).is_err());
         let mut missing = normalized.clone();
-        missing.routes.retain(|r| r.prefix != "/cc");
+        missing.routes.retain(|r| r.prefix != "/claude/cc");
         assert!(normalize_routes(missing, &config).is_err());
         // 模型通配符只能在末尾；路由场景应用也走这里，不能绕过。
         let mut wildcard = normalized;
-        wildcard.route_mut("/cc").model_rule.rules = vec!["claude-*-opus".into()];
+        wildcard.route_mut("/claude/cc").model_rule.rules = vec!["claude-*-opus".into()];
         let err = normalize_routes(wildcard, &config).unwrap_err();
         assert!(err.to_string().contains("通配符"), "{err}");
     }
@@ -1304,7 +1238,7 @@ mod tests {
         let config = Config::default();
         let before = config.routes.clone();
         let mut after = before.clone();
-        after.routes.retain(|route| route.prefix != "/ha");
+        after.routes.retain(|route| route.prefix != "/claude/ha");
         let policies = vec![
             RequestApiKeyPolicy {
                 api_key: "sk-team-a-12345678".into(),
@@ -1312,7 +1246,7 @@ mod tests {
                 enabled: true,
                 request_admission: None,
                 usage_limits: Vec::new(),
-                allowed_routes: vec!["/ha/".into(), "/cc".into()],
+                allowed_routes: vec!["/claude/ha/".into(), "/claude/cc".into()],
             },
             RequestApiKeyPolicy {
                 api_key: "sk-team-b-12345678".into(),
@@ -1320,47 +1254,64 @@ mod tests {
                 enabled: true,
                 request_admission: None,
                 usage_limits: Vec::new(),
-                allowed_routes: vec!["/cc".into()],
+                allowed_routes: vec!["/claude/cc".into()],
             },
         ];
         let err = reject_removing_routes_referenced_by_keys(&before, &after, &policies)
-            .expect_err("removing /ha must be blocked while team-a allows it");
+            .expect_err("removing /claude/ha must be blocked while team-a allows it");
         let message = err.to_string();
         assert!(message.contains("team-a"), "{message}");
-        assert!(message.contains("/ha"), "{message}");
+        assert!(message.contains("/claude/ha"), "{message}");
         assert!(
             !message.contains("sk-team"),
             "密钥明文不能出现在错误里: {message}"
         );
-        // 没有 Key 引用的前缀可以删；根前缀在 policy 里写成 "/" 也能对上。
+        // 没有 Key 引用的前缀可以删；policy 里少写开头或多写结尾的斜杠也能对上。默认路由 /claude 与
+        // /claude/cc 是两条路由：只引用 /claude/cc 的 Key 不拦删除 /claude。
         assert!(reject_removing_routes_referenced_by_keys(&before, &after, &policies[1..]).is_ok());
-        let mut without_root = before.clone();
-        without_root.routes.retain(|route| !route.prefix.is_empty());
-        let root_policy = vec![RequestApiKeyPolicy {
+        let mut without_default = before.clone();
+        without_default
+            .routes
+            .retain(|route| route.prefix != "/claude");
+        assert!(
+            reject_removing_routes_referenced_by_keys(&before, &without_default, &policies[1..])
+                .is_ok()
+        );
+        let default_policy = vec![RequestApiKeyPolicy {
             api_key: "sk-root-12345678".into(),
-            name: "root".into(),
+            name: "default-route-key".into(),
             enabled: true,
             request_admission: None,
             usage_limits: Vec::new(),
-            allowed_routes: vec!["/".into()],
+            allowed_routes: vec!["claude/".into()],
         }];
-        let err = reject_removing_routes_referenced_by_keys(&before, &without_root, &root_policy)
-            .expect_err("root prefix written as / must still match");
-        assert!(err.to_string().contains("root"));
-        assert!(reject_removing_routes_referenced_by_keys(&before, &before, &root_policy).is_ok());
+        let err =
+            reject_removing_routes_referenced_by_keys(&before, &without_default, &default_policy)
+                .expect_err("the default route written as claude/ must still match");
+        assert!(err.to_string().contains("default-route-key"));
+        assert!(
+            reject_removing_routes_referenced_by_keys(&before, &before, &default_policy).is_ok()
+        );
+        assert!(
+            reject_removing_routes_referenced_by_keys(&before, &after, &default_policy).is_ok()
+        );
     }
     #[test]
     fn admin_routes_effective_marks_explicit_global_and_builtin_sources() {
         let mut config = Config::default();
         config.route_features.defaults.history_sanitize = true;
-        config.routes.route_mut("/cc").features.history_sanitize = Some(false);
-        let value = effective_route(&config, "/cc/").unwrap();
+        config
+            .routes
+            .route_mut("/claude/cc")
+            .features
+            .history_sanitize = Some(false);
+        let value = effective_route(&config, "/claude/cc/").unwrap();
         assert_eq!(value["sources"]["features.historySanitize"], "route");
         assert_eq!(
             value["sources"]["features.thinkingModelName"],
             "builtin_default"
         );
-        let value = effective_route(&config, "/na").unwrap();
+        let value = effective_route(&config, "/claude/na").unwrap();
         assert_eq!(
             value["sources"]["features.historySanitize"],
             "global_template"

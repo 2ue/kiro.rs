@@ -13,7 +13,7 @@ use super::{
     CachePolicyConfig, CacheRoutePolicy, CacheRoutePolicyPatch, Config, PromptCacheStrategyType,
     ReportedUsageConfig, ReportedUsageFieldPolicy, ReportedUsagePathPolicy,
     ResolvedCacheRoutePolicy, RouteRuleMode, platform_cache_strategies,
-    platform_supports_cache_strategy, resolve_cache_policy_for_route, route_policy_allows,
+    platform_supports_cache_strategy, resolve_cache_policy_for_route,
 };
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -41,182 +41,33 @@ impl RouteRule {
     }
 }
 
-/// 旧形态（已废弃，只读不写）：一条路由按平台各有一个入口开关与模型规则。现在一条路由只绑定
-/// 一个平台（`RouteConfig::platform`）；读到旧形态时由 `migrate_legacy_route_platforms` 转换。
-#[derive(Deserialize, Clone, Debug, PartialEq, Default)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct LegacyRoutePlatform {
-    #[serde(default)]
-    enabled: bool,
-    #[serde(default, deserialize_with = "deserialize_platform_model_rule")]
-    model_rule: Option<RouteRule>,
-}
-
-fn deserialize_platform_model_rule<'de, D>(deserializer: D) -> Result<Option<RouteRule>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    struct Input {
-        #[serde(default)]
-        mode: RouteRuleMode,
-        #[serde(default)]
-        rules: Vec<String>,
-    }
-    Option::<Input>::deserialize(deserializer).map(|input| {
-        input.map(|input| RouteRule {
-            mode: input.mode,
-            rules: input.rules,
-        })
-    })
-}
-
-#[derive(Deserialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct LegacyRoutePlatforms {
-    #[serde(
-        default = "default_claude_route_platform",
-        deserialize_with = "deserialize_claude_route_platform"
-    )]
-    claude: LegacyRoutePlatform,
-    #[serde(default)]
-    gemini: LegacyRoutePlatform,
-}
-
-fn default_claude_route_platform() -> LegacyRoutePlatform {
-    LegacyRoutePlatform {
-        enabled: true,
-        model_rule: None,
-    }
-}
-
-fn deserialize_claude_route_platform<'de, D>(
-    deserializer: D,
-) -> Result<LegacyRoutePlatform, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    struct Input {
-        #[serde(default = "default_true")]
-        enabled: bool,
-        #[serde(default, deserialize_with = "deserialize_platform_model_rule")]
-        model_rule: Option<RouteRule>,
-    }
-    let input = Input::deserialize(deserializer)?;
-    Ok(LegacyRoutePlatform {
-        enabled: input.enabled,
-        model_rule: input.model_rule,
-    })
-}
-
 fn is_default_platform(platform: &Platform) -> bool {
     *platform == Platform::default()
 }
 
-fn display_route_prefix(prefix: &str) -> &str {
-    if prefix.is_empty() { "/" } else { prefix }
+/// 平台的路由命名空间。路由键（配置里的 `prefix`）就是客户端访问的地址前缀，一律以平台开头：
+/// `/claude`、`/gemini` 是各平台的默认路由，`/claude/{name}`、`/gemini/{name}` 是命名路由。
+pub fn platform_route_namespace(platform: Platform) -> String {
+    format!("/{}", platform.as_str())
 }
 
-/// 平台的路由命名空间：路由的平台由前缀决定。Gemini 路由的前缀固定是 `/gemini` 或 `/gemini/{name}`。
-/// Claude 没有内部命名空间，沿用 `""`、`/cc`、`/ha`、`/na`、`/dfcache/{name}`；对外地址里的
-/// `/claude` 前缀由网关入口统一换算（`gateway::public_paths`）。
-pub fn platform_route_namespace(platform: Platform) -> Option<String> {
-    (platform != Platform::default()).then(|| format!("/{}", platform.as_str()))
-}
-
-/// 路由前缀（或请求路径）所属的平台：落在某个平台命名空间里的归那个平台，其余都是 Claude。
-pub fn platform_for_route_prefix(prefix: &str) -> Platform {
+/// 路由前缀（或请求路径）所属的平台：第一段是哪个平台的命名空间就归哪个平台，都不是时为 `None`。
+pub fn platform_for_route_prefix(prefix: &str) -> Option<Platform> {
     let prefix = normalize_route_prefix(prefix);
-    Platform::ALL
-        .into_iter()
-        .find(|platform| {
-            platform_route_namespace(*platform).is_some_and(|namespace| {
-                prefix == namespace
-                    || prefix
-                        .strip_prefix(namespace.as_str())
-                        .is_some_and(|rest| rest.starts_with('/'))
-            })
-        })
-        .unwrap_or_default()
+    Platform::ALL.into_iter().find(|platform| {
+        let namespace = platform_route_namespace(*platform);
+        prefix == namespace
+            || prefix
+                .strip_prefix(namespace.as_str())
+                .is_some_and(|rest| rest.starts_with('/'))
+    })
 }
 
-/// 平台命名空间下不能用作路由名的段：它们是接口路径的第一段（`/gemini/v1beta/...` 是默认路由的接口）。
-pub const RESERVED_ROUTE_NAMES: [&str; 2] = ["v1", "v1beta"];
+/// 不能用作路由名的段：它们是默认路由下接口路径的第一段。`/claude/v1/...`、`/claude/api/hello`、
+/// `/gemini/v1beta/...` 都是默认路由的接口，不是名为 `v1`、`api`、`v1beta` 的路由。
+pub const RESERVED_ROUTE_NAMES: [&str; 3] = ["v1", "v1beta", "api"];
 
-/// Claude 默认路由下接口路径的第一段：对外地址 `/claude/v1/…`、`/claude/api/…` 是默认路由的接口，不是名为
-/// `v1`、`api` 的路由。`v1beta` 也算在内，这样发到 Claude 默认路由的 Gemini 协议请求能按 Gemini 的格式得到 404。
-pub const CLAUDE_ROOT_PATH_SEGMENTS: [&str; 3] = ["v1", "v1beta", "api"];
-
-fn default_platform_namespace() -> String {
-    format!("/{}", Platform::default().as_str())
-}
-
-/// 路由的对外前缀：对外地址一律以平台开头，`/{平台}[/{路由名}]`。
-///
-/// 路由键（配置里的 `prefix`）与对外前缀一一对应：`""` ↔ `/claude`，`/cc` ↔ `/claude/cc`，
-/// `/dfcache/{name}` ↔ `/claude/{name}`；Gemini 路由的键本来就在 `/gemini` 下，内外一致。
-pub fn public_route_prefix(prefix: &str) -> String {
-    let prefix = normalize_route_prefix(prefix);
-    if platform_for_route_prefix(&prefix) != Platform::default() {
-        return prefix;
-    }
-    let namespace = default_platform_namespace();
-    match prefix.strip_prefix(CUSTOM_ROUTE_PREFIX) {
-        Some(name) => format!("{namespace}/{name}"),
-        None => format!("{namespace}{prefix}"),
-    }
-}
-
-/// 对外路径 → 内部路径（路由键 + 接口路径）；没有平台前缀时返回 `None`。
-///
-/// - `/claude/v1/…`、`/claude/api/…` → `/v1/…`、`/api/…`（默认路由）
-/// - `/claude/cc/…`、`/claude/ha/…`、`/claude/na/…` → `/cc/…`、`/ha/…`、`/na/…`
-/// - `/claude/{name}/…` → `/dfcache/{name}/…`
-/// - `/gemini/…` → 不变
-pub fn internal_route_path(path: &str) -> Option<String> {
-    if platform_for_route_prefix(path) != Platform::default() {
-        return Some(path.to_string());
-    }
-    let namespace = default_platform_namespace();
-    let rest = path.strip_prefix(namespace.as_str())?;
-    if !rest.is_empty() && !rest.starts_with('/') {
-        return None;
-    }
-    let segment = rest.trim_start_matches('/').split('/').next().unwrap_or("");
-    if segment.is_empty()
-        || CLAUDE_ROOT_PATH_SEGMENTS.contains(&segment)
-        || builtin_route_name(segment)
-    {
-        return Some(if rest.is_empty() {
-            "/".to_string()
-        } else {
-            rest.to_string()
-        });
-    }
-    Some(format!(
-        "{}{rest}",
-        CUSTOM_ROUTE_PREFIX.trim_end_matches('/')
-    ))
-}
-
-fn builtin_route_name(name: &str) -> bool {
-    BUILTIN_ROUTE_PREFIXES
-        .iter()
-        .any(|prefix| !prefix.is_empty() && prefix.trim_start_matches('/') == name)
-}
-
-/// Claude 自定义路由的名字是否被对外地址占用：`/claude/cc/…` 指内置路由 `/cc`，`/claude/v1/…` 是默认路由的接口，
-/// 所以名为 `cc`、`v1` 等的自定义路由（`/dfcache/cc`）没有对外地址。
-pub fn route_name_shadowed_in_public_address(prefix: &str) -> bool {
-    normalize_route_prefix(prefix)
-        .strip_prefix(CUSTOM_ROUTE_PREFIX)
-        .is_some_and(|name| CLAUDE_ROOT_PATH_SEGMENTS.contains(&name) || builtin_route_name(name))
-}
-
-/// 命名空间下的路由名：1–64 个小写字母、数字、`.`、`_`、`-`。
+/// 路由名：1–64 个小写字母、数字、`.`、`_`、`-`。
 fn valid_route_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 64
@@ -226,191 +77,14 @@ fn valid_route_name(name: &str) -> bool {
         })
 }
 
-/// 旧形态里的路由挪进平台命名空间后的前缀：根路由 → `/gemini`，`/cc` → `/gemini/cc`，
-/// `/dfcache/team` → `/gemini/team`；与已有前缀重名、或者名字是保留名时加序号。
-fn namespaced_route_prefix(platform: Platform, prefix: &str, taken: &BTreeSet<String>) -> String {
-    let namespace = platform_route_namespace(platform).unwrap_or_default();
-    let name = prefix
-        .strip_prefix(CUSTOM_ROUTE_PREFIX)
-        .unwrap_or(prefix)
-        .trim_matches('/');
-    let candidate = if name.is_empty() {
-        namespace.clone()
-    } else {
-        format!("{namespace}/{name}")
-    };
-    if !RESERVED_ROUTE_NAMES.contains(&name) && !taken.contains(&candidate) {
-        return candidate;
-    }
-    // 路由名最长 64 个字符，给序号留出位置。
-    let base = if name.is_empty() {
-        "default".to_string()
-    } else {
-        name.chars().take(56).collect()
-    };
-    let mut index = 2;
-    loop {
-        let candidate = format!("{namespace}/{base}-{index}");
-        if !taken.contains(&candidate) {
-            return candidate;
-        }
-        index += 1;
-    }
-}
-
-/// 配置 JSON 的 `routes` 里是否还有旧形态（读入时会被转换，需要回写一次）：按平台的入口开关
-/// `platforms`，或者 `platform` 与前缀所属的平台不一致。
-pub fn has_legacy_route_platforms(config: &Value) -> bool {
-    config
-        .get("routes")
-        .and_then(Value::as_array)
-        .is_some_and(|routes| {
-            routes.iter().any(|route| {
-                route.get("platforms").is_some()
-                    || route
-                        .get("platform")
-                        .and_then(Value::as_str)
-                        .is_some_and(|platform| {
-                            let prefix = route.get("prefix").and_then(Value::as_str).unwrap_or("");
-                            platform != platform_for_route_prefix(prefix).as_str()
-                        })
-            })
-        })
-}
-
-/// 旧形态迁移：平台由路由前缀决定（Gemini 路由在 `/gemini` 命名空间下），读入时把旧写法转成这个形态。
-///
-/// - 没有 `platforms` 也没有 `platform`：不动。引入 Gemini 之前的配置都是这样，读入后就是 Claude 路由。
-/// - `platform`（单平台字段）：与前缀所属的平台一致就不动；写着 Gemini、前缀却是 Claude 形态的，
-///   按“只开 Gemini”处理。同时带着 `platforms` 时以 `platform` 为准。
-/// - `platforms`（按平台的入口开关）：
-///   - 只开 Claude（旧缺省）：Claude 路由；平台模型规则非空时替换路由的模型规则。
-///   - 只开 Gemini：自定义路由整条挪进 Gemini 命名空间（`namespaced_route_prefix`，id 不变）；
-///     内置路由不能删，原前缀留为停用的 Claude 路由，另在命名空间下建一条 Gemini 路由。
-///   - 两个都开：原前缀留给 Claude，Gemini 入口拆成命名空间下的一条新路由，缓存策略、usage 整形、
-///     账号规则等照抄。
-///   - 两个都没开：按 Claude 路由保留并停用（原来所有入口都是 404）。
-///
-/// 转换是幂等的；返回是否有改动。
-pub fn migrate_legacy_route_platforms(routes: &mut Vec<Value>) -> Result<bool, String> {
-    let mut taken = routes
-        .iter()
-        .filter_map(|route| route.get("prefix").and_then(Value::as_str))
-        .map(normalize_route_prefix)
-        .collect::<BTreeSet<_>>();
-    let mut split = Vec::new();
-    let mut changed = false;
-    for route in routes.iter_mut() {
-        let Some(fields) = route.as_object_mut() else {
-            continue;
-        };
-        let prefix =
-            normalize_route_prefix(fields.get("prefix").and_then(Value::as_str).unwrap_or(""));
-        let legacy = fields.remove("platforms");
-        changed |= legacy.is_some();
-        let declared = match fields.get("platform") {
-            None | Some(Value::Null) => None,
-            Some(value) => Some(serde_json::from_value::<Platform>(value.clone()).map_err(
-                |error| {
-                    format!(
-                        "路由 {} 的 platform 无效: {error}",
-                        display_route_prefix(&prefix)
-                    )
-                },
-            )?),
-        };
-        let by_prefix = platform_for_route_prefix(&prefix);
-        let legacy = match declared {
-            Some(platform) if platform == by_prefix => continue,
-            Some(platform) if platform_route_namespace(platform).is_none() => {
-                return Err(format!(
-                    "路由 {} 的前缀属于平台 {}，platform 不能是 {}",
-                    display_route_prefix(&prefix),
-                    by_prefix.as_str(),
-                    platform.as_str()
-                ));
-            }
-            // 写着另一个平台、前缀却是 Claude 形态：等同于只开了那个平台的入口。
-            Some(_) => json!({"claude": {"enabled": false}, "gemini": {"enabled": true}}),
-            None => match legacy {
-                // 命名空间下的路由平台已经确定，不看旧开关。
-                Some(legacy) if by_prefix == Platform::default() => legacy,
-                _ => continue,
-            },
-        };
-        changed = true;
-        let legacy: LegacyRoutePlatforms = serde_json::from_value(legacy).map_err(|error| {
-            format!(
-                "路由 {} 的 platforms 无效: {error}",
-                display_route_prefix(&prefix)
-            )
-        })?;
-        let claude_rule = legacy.claude.model_rule.as_ref().map(|rule| json!(rule));
-        let gemini_rule = legacy.gemini.model_rule.as_ref().map(|rule| json!(rule));
-        match (legacy.claude.enabled, legacy.gemini.enabled) {
-            (true, false) => {
-                if let Some(rule) = claude_rule {
-                    fields.insert("modelRule".into(), rule);
-                }
-            }
-            (false, true) if !is_builtin_route_prefix(&prefix) => {
-                let moved = namespaced_route_prefix(Platform::Gemini, &prefix, &taken);
-                taken.insert(moved.clone());
-                fields.insert("prefix".into(), json!(moved));
-                fields.insert("platform".into(), json!(Platform::Gemini));
-                if let Some(rule) = gemini_rule {
-                    fields.insert("modelRule".into(), rule);
-                }
-            }
-            (false, false) => {
-                fields.remove("platform");
-                fields.insert("enabled".into(), json!(false));
-            }
-            (claude_enabled, _) => {
-                let mut gemini = fields.clone();
-                let sibling = namespaced_route_prefix(Platform::Gemini, &prefix, &taken);
-                taken.insert(sibling.clone());
-                fields.remove("platform");
-                if !claude_enabled {
-                    // 内置路由只开了 Gemini：原前缀不能删，留为停用的 Claude 路由。
-                    fields.insert("enabled".into(), json!(false));
-                }
-                // 原路由有自己的名称就带上平台标记；没有名称、或者名称只是照抄了原前缀，就用新前缀。
-                let name = gemini
-                    .get("name")
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|name| {
-                        !name.is_empty()
-                            && *name != prefix
-                            && *name != display_route_prefix(&prefix)
-                    })
-                    .map_or_else(|| sibling.clone(), |name| format!("{name} (Gemini)"));
-                gemini.insert("id".into(), json!(0));
-                gemini.insert("prefix".into(), json!(sibling));
-                gemini.insert("name".into(), json!(name));
-                gemini.insert("platform".into(), json!(Platform::Gemini));
-                if let Some(rule) = gemini_rule {
-                    gemini.insert("modelRule".into(), rule);
-                }
-                if let Some(rule) = claude_rule {
-                    fields.insert("modelRule".into(), rule);
-                }
-                split.push(Value::Object(gemini));
-            }
-        }
-    }
-    routes.extend(split);
-    Ok(changed)
-}
-
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RouteConfig {
-    /// 稳定标识。控制台用它拼 URL、做引用；前缀只是入口路径，可能重命名。
+    /// 稳定标识。控制台用它拼 URL、做引用；前缀是入口地址，可能重命名。
     /// 旧配置没有这个字段时为 0，加载与保存时由 `assign_route_ids` 补齐。
     #[serde(default)]
     pub id: u64,
+    /// 路由键，也就是客户端访问的地址前缀：`/{平台}`（该平台的默认路由）或 `/{平台}/{路由名}`。
     pub prefix: String,
     #[serde(default)]
     pub name: String,
@@ -418,8 +92,7 @@ pub struct RouteConfig {
     pub enabled: bool,
     /// 路由的平台：一条路由只服务一个平台，入口协议、模型列表与模型规则、可选的缓存策略、调度的账号
     /// 都由它决定。平台由前缀决定（`platform_for_route_prefix`），读入配置时按前缀设置，校验时要求两者
-    /// 一致；这个字段只是把结果带在路由上。Claude 路由不写出它，没有 Gemini 路由的配置与引入 Gemini
-    /// 之前逐字段相同。
+    /// 一致；这个字段只是把结果带在路由上。Claude 路由不写出它。
     #[serde(default, skip_serializing_if = "is_default_platform")]
     pub platform: Platform,
     #[serde(default)]
@@ -436,7 +109,7 @@ pub struct RouteConfig {
     pub model_rule: RouteRule,
 }
 impl RouteConfig {
-    /// 这条路由是否服务某个平台的请求：路由启用，且绑定的就是这个平台。
+    /// 这条路由是否服务某个平台的请求：路由启用，并且属于这个平台。
     pub fn enabled_for_platform(&self, platform: Platform) -> bool {
         self.enabled && self.platform == platform
     }
@@ -451,7 +124,7 @@ impl RouteConfig {
         Self {
             id: 0,
             name: prefix.clone(),
-            platform: platform_for_route_prefix(&prefix),
+            platform: platform_for_route_prefix(&prefix).unwrap_or_default(),
             prefix,
             enabled: true,
             cache_policy: Default::default(),
@@ -470,23 +143,30 @@ impl RouteConfig {
 pub struct RoutesConfig {
     pub routes: Vec<RouteConfig>,
 }
-/// 读入时先把旧形态（`platforms` 入口开关、与前缀不一致的 `platform`）转成“平台由前缀决定”的路由，
-/// 再按前缀设置每条路由的平台。已存的运行配置、配置文件、配置包、路由场景、管理端保存都经过这里，
-/// 所以旧形态在任何入口都会被转换，不会被静默忽略。
+/// 读入时按前缀设置每条路由的平台。路由上写了 `platform` 但与前缀所属的平台不一致时报错，不会悄悄改掉。
 impl<'de> Deserialize<'de> for RoutesConfig {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: serde::Deserializer<'de>,
     {
-        let mut routes = Vec::<Value>::deserialize(deserializer)?;
-        migrate_legacy_route_platforms(&mut routes).map_err(serde::de::Error::custom)?;
-        let mut routes = routes
-            .into_iter()
-            .map(serde_json::from_value::<RouteConfig>)
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(serde::de::Error::custom)?;
-        for route in &mut routes {
-            route.platform = platform_for_route_prefix(&route.prefix);
+        let raw = Vec::<Value>::deserialize(deserializer)?;
+        let mut routes = Vec::with_capacity(raw.len());
+        for value in raw {
+            let declared = value.get("platform").is_some();
+            let mut route: RouteConfig =
+                serde_json::from_value(value).map_err(serde::de::Error::custom)?;
+            if let Some(platform) = platform_for_route_prefix(&route.prefix) {
+                if declared && route.platform != platform {
+                    return Err(serde::de::Error::custom(format!(
+                        "路由 {} 的前缀属于平台 {}，platform 不能写成 {}",
+                        route.prefix,
+                        platform.as_str(),
+                        route.platform.as_str()
+                    )));
+                }
+                route.platform = platform;
+            }
+            routes.push(route);
         }
         Ok(Self { routes })
     }
@@ -497,24 +177,21 @@ impl Default for RoutesConfig {
     }
 }
 
-pub const BUILTIN_ROUTE_PREFIXES: [&str; 4] = ["", "/cc", "/ha", "/na"];
-/// 自定义路由只能挂在这个专有前缀下，和内置入口、管理端 `/api`、控制台 `/ui`
-/// 以及将来新增的内置路径隔离，避免任意前缀污染已有路由。
-pub const CUSTOM_ROUTE_PREFIX: &str = "/dfcache/";
+/// 内置路由：Claude 的默认路由与三条预设路由，不可删除。其余路由（包括 Gemini 的默认路由）按需新建。
+pub const BUILTIN_ROUTE_PREFIXES: [&str; 4] = ["/claude", "/claude/cc", "/claude/ha", "/claude/na"];
+/// 内置的默认路由。
+pub const DEFAULT_ROUTE_PREFIX: &str = BUILTIN_ROUTE_PREFIXES[0];
+const CC_ROUTE_PREFIX: &str = BUILTIN_ROUTE_PREFIXES[1];
+const HA_ROUTE_PREFIX: &str = BUILTIN_ROUTE_PREFIXES[2];
+const NA_ROUTE_PREFIX: &str = BUILTIN_ROUTE_PREFIXES[3];
 
+/// 去掉首尾空白与多余的斜杠，补上开头的 `/`；空输入返回空串（不是有效的路由键）。
 pub fn normalize_route_prefix(prefix: &str) -> String {
-    let prefix = prefix.trim();
-    if prefix.is_empty() || prefix.trim_matches('/').is_empty() {
-        return String::new();
-    }
-    let prefix = format!("/{}", prefix.trim_start_matches('/'))
-        .trim_end_matches('/')
-        .to_string();
-    // 旧根入口覆盖使用 /v1。
-    if prefix == "/v1" {
+    let prefix = prefix.trim().trim_matches('/');
+    if prefix.is_empty() {
         String::new()
     } else {
-        prefix
+        format!("/{prefix}")
     }
 }
 
@@ -522,46 +199,42 @@ pub fn is_builtin_route_prefix(prefix: &str) -> bool {
     BUILTIN_ROUTE_PREFIXES.contains(&prefix)
 }
 
-/// 路由前缀合法性。返回归一化后的前缀；内置前缀原样返回。
-/// - Claude 自定义路由：`/dfcache/{name}`，name 为 1–64 个小写字母、数字、`.`、`_`、`-`。
-/// - 平台命名空间（Gemini）：`/gemini`（默认路由）或 `/gemini/{name}`，name 规则同上，且不能是接口路径的
-///   第一段（`RESERVED_ROUTE_NAMES`）。
+/// 路由前缀合法性，返回归一化后的前缀。前缀必须是 `/{平台}`（该平台的默认路由）或 `/{平台}/{name}`：
+/// name 为 1–64 个小写字母、数字、`.`、`_`、`-`，且不能是接口路径的第一段（`RESERVED_ROUTE_NAMES`）。
 pub fn validate_route_prefix(prefix: &str) -> Result<String, String> {
     let normalized = normalize_route_prefix(prefix);
-    if is_builtin_route_prefix(&normalized) {
-        return Ok(normalized);
-    }
-    let platform = platform_for_route_prefix(&normalized);
-    if let Some(namespace) = platform_route_namespace(platform) {
-        // 与自定义路由一样，名字统一成小写。
-        let name = normalized[namespace.len()..]
-            .trim_start_matches('/')
-            .to_ascii_lowercase();
-        let name = name.as_str();
-        if name.is_empty() {
-            return Ok(namespace);
-        }
-        if valid_route_name(name) && !RESERVED_ROUTE_NAMES.contains(&name) {
-            return Ok(format!("{namespace}/{name}"));
-        }
+    let Some(platform) = platform_for_route_prefix(&normalized) else {
+        let namespaces = Platform::ALL
+            .into_iter()
+            .map(platform_route_namespace)
+            .collect::<Vec<_>>();
         return Err(format!(
-            "{} 路由的前缀必须是 {namespace} 或 {namespace}/{{name}}，name 只允许小写字母、数字、点、下划线或短横线（1–64 个字符），且不能是 {}：{prefix}",
-            platform.as_str(),
-            RESERVED_ROUTE_NAMES.join("、")
+            "路由前缀必须以平台开头（{}），例如 /claude/team：{prefix:?} 不是有效的前缀。不带平台的旧写法（\"\"、/cc、/dfcache/team）需要先迁移，步骤见 docs/platform-refactor/08-平台维度.md 第 10 节",
+            namespaces.join("、")
         ));
+    };
+    let namespace = platform_route_namespace(platform);
+    // 路由名统一成小写。
+    let name = normalized[namespace.len()..]
+        .trim_start_matches('/')
+        .to_ascii_lowercase();
+    if name.is_empty() {
+        return Ok(namespace);
     }
-    super::normalize_defined_cache_route(&normalized).ok_or_else(|| {
-        format!(
-            "自定义路由前缀必须是 {CUSTOM_ROUTE_PREFIX}{{name}}，name 只允许小写字母、数字、点、下划线或短横线（1–64 个字符）：{prefix}"
-        )
-    })
+    if valid_route_name(&name) && !RESERVED_ROUTE_NAMES.contains(&name.as_str()) {
+        return Ok(format!("{namespace}/{name}"));
+    }
+    Err(format!(
+        "路由前缀必须是 {namespace} 或 {namespace}/{{name}}，name 只允许小写字母、数字、点、下划线或短横线（1–64 个字符），且不能是 {}：{prefix}",
+        RESERVED_ROUTE_NAMES.join("、")
+    ))
 }
 fn prefix_matches(prefix: &str, endpoint: &str) -> bool {
-    prefix.is_empty()
-        || endpoint == prefix
-        || endpoint
-            .strip_prefix(prefix)
-            .is_some_and(|rest| rest.starts_with('/'))
+    !prefix.is_empty()
+        && (endpoint == prefix
+            || endpoint
+                .strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with('/')))
 }
 impl RoutesConfig {
     /// 给没有 id 的路由分配 id：取现有最大 id 顺延，保证已有 id 不变。重复 id 视为无效。
@@ -588,18 +261,18 @@ impl RoutesConfig {
                 continue;
             }
             let mut route = RouteConfig::new(prefix);
-            route.cache_policy.cache_type = Some(if prefix == "/na" {
+            route.cache_policy.cache_type = Some(if prefix == NA_ROUTE_PREFIX {
                 PromptCacheStrategyType::NoCache
             } else {
                 PromptCacheStrategyType::CurrentHighCache
             });
             route.cache_policy.route_namespace = Some(false);
-            if prefix == "/cc" || prefix == "/ha" {
+            if prefix == CC_ROUTE_PREFIX || prefix == HA_ROUTE_PREFIX {
                 let mut policy = ReportedUsagePathPolicy {
                     input: ReportedUsageFieldPolicy::sample_input_max(96),
                     ..Default::default()
                 };
-                if prefix == "/cc" {
+                if prefix == CC_ROUTE_PREFIX {
                     policy.cache_creation =
                         ReportedUsageFieldPolicy::sample_target_with_multiplier(3_000, 1.2);
                 }
@@ -620,22 +293,13 @@ impl RoutesConfig {
             if route.id != 0 && !seen_ids.insert(route.id) {
                 return Err(format!("重复路由 id: {}", route.id));
             }
-            // 平台由前缀决定：Gemini 路由只能在 /gemini 下，其余前缀都是 Claude 路由。
-            let expected = platform_for_route_prefix(&prefix);
-            if route.platform != expected {
-                return Err(match platform_route_namespace(route.platform) {
-                    Some(namespace) => format!(
-                        "路由 {} 的平台是 {}，前缀必须是 {namespace} 或 {namespace}/{{name}}",
-                        display_route_prefix(&prefix),
-                        route.platform.as_str()
-                    ),
-                    None => format!(
-                        "路由 {} 的前缀属于平台 {}，平台不能是 {}",
-                        display_route_prefix(&prefix),
-                        expected.as_str(),
-                        route.platform.as_str()
-                    ),
-                });
+            // 平台由前缀决定：/claude 下的是 Claude 路由，/gemini 下的是 Gemini 路由。
+            if platform_for_route_prefix(&prefix) != Some(route.platform) {
+                let namespace = platform_route_namespace(route.platform);
+                return Err(format!(
+                    "路由 {prefix} 的平台是 {}，前缀必须是 {namespace} 或 {namespace}/{{name}}",
+                    route.platform.as_str()
+                ));
             }
             if route
                 .account_rule
@@ -677,8 +341,7 @@ impl RoutesConfig {
                 .map(PromptCacheStrategyType::as_str)
                 .collect::<Vec<_>>();
             return Err(format!(
-                "路由 {} 的缓存策略 {} 没有绑定平台 {}；该平台可选的策略：{}",
-                display_route_prefix(&prefix),
+                "路由 {prefix} 的缓存策略 {} 没有绑定平台 {}；该平台可选的策略：{}",
                 strategy.as_str(),
                 platform.as_str(),
                 if choices.is_empty() {
@@ -810,6 +473,15 @@ impl CompiledRoutes {
             .iter()
             .find(|route| prefix_matches(&route.config.prefix, endpoint))
     }
+    /// 匹配不到时退回内置的默认路由（校验保证它存在）。请求进入处理前已经按路由校验过，这里只是
+    /// 给取策略的调用方兜底，避免在路径不属于任何路由时取不到策略。
+    pub fn match_endpoint_or_default(&self, endpoint: &str) -> Option<&CompiledRoute> {
+        self.match_endpoint(endpoint).or_else(|| {
+            self.routes
+                .iter()
+                .find(|route| route.config.prefix == DEFAULT_ROUTE_PREFIX)
+        })
+    }
     pub fn endpoint_enabled(&self, endpoint: &str) -> bool {
         self.endpoint_enabled_for_platform(Platform::Claude, endpoint)
     }
@@ -821,12 +493,97 @@ impl CompiledRoutes {
         let Some(relative) = endpoint.strip_prefix(&route.config.prefix) else {
             return false;
         };
-        let supported_version = relative == "/v1"
-            || relative.starts_with("/v1/")
-            || (platform == Platform::Gemini
-                && (relative == "/v1beta" || relative.starts_with("/v1beta/")));
-        supported_version && route.enabled_for_platform(platform)
+        let after_version = relative
+            .strip_prefix("/v1beta")
+            .filter(|_| platform == Platform::Gemini)
+            .or_else(|| relative.strip_prefix("/v1"))
+            .filter(|rest| rest.is_empty() || rest.starts_with('/'));
+        let Some(after_version) = after_version else {
+            return false;
+        };
+        // 版本段后面紧跟的又是保留名（/claude/v1/v1/messages）：那是把保留名当路由名用的地址，
+        // 不是任何路由的接口。
+        let first_segment = after_version
+            .trim_start_matches('/')
+            .split('/')
+            .next()
+            .unwrap_or("");
+        !RESERVED_ROUTE_NAMES.contains(&first_segment) && route.enabled_for_platform(platform)
     }
+}
+
+// ─── 更早的配置形态（pathOverrides / definedCacheRoutes / accountRouteRules）转成路由 ───
+//
+// 这些字段的键是没有平台前缀的路径片段（""、/v1、/cc、/cc/v1、/dfcache、/dfcache/{name}），语义是“按路径前缀
+// 继承”。转换在这套路径片段里按原语义算出每条路由的设置，最后把路由键写成现在的形式（都是 Claude 路由）：
+// `""` → `/claude`，`/cc` → `/claude/cc`，`/dfcache/{name}` → `/claude/{name}`。
+
+const LEGACY_BUILTIN_PREFIXES: [&str; 4] = ["", "/cc", "/ha", "/na"];
+const LEGACY_CUSTOM_PREFIX: &str = "/dfcache/";
+
+fn legacy_normalize_route_prefix(prefix: &str) -> String {
+    let prefix = normalize_route_prefix(prefix);
+    // 根入口的覆盖写成 /v1。
+    if prefix == "/v1" {
+        String::new()
+    } else {
+        prefix
+    }
+}
+
+/// 路径片段是不是一个可访问的入口：内置前缀或 `/dfcache/{name}`。
+fn legacy_route_prefix(prefix: &str) -> Option<String> {
+    let normalized = legacy_normalize_route_prefix(prefix);
+    if LEGACY_BUILTIN_PREFIXES.contains(&normalized.as_str()) {
+        return Some(normalized);
+    }
+    super::normalize_defined_cache_route(&normalized)
+}
+
+fn legacy_prefix_matches(prefix: &str, endpoint: &str) -> bool {
+    prefix.is_empty()
+        || endpoint == prefix
+        || endpoint
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// 路径片段形式的入口 → 现在的路由键。
+fn route_prefix_from_legacy(prefix: &str) -> String {
+    let namespace = platform_route_namespace(Platform::default());
+    match prefix.strip_prefix(LEGACY_CUSTOM_PREFIX) {
+        Some(name) => format!("{namespace}/{name}"),
+        None => format!("{namespace}{prefix}"),
+    }
+}
+
+/// 现在的 Claude 路由键 → 路径片段形式；其它平台的路由在那套路径里没有对应，返回 `None`。
+fn legacy_prefix_for_route(prefix: &str) -> Option<String> {
+    let namespace = platform_route_namespace(Platform::default());
+    let normalized = normalize_route_prefix(prefix);
+    if is_builtin_route_prefix(&normalized) {
+        return Some(normalized[namespace.len()..].to_string());
+    }
+    let name = normalized
+        .strip_prefix(namespace.as_str())?
+        .strip_prefix('/')?;
+    Some(format!("{LEGACY_CUSTOM_PREFIX}{name}"))
+}
+
+/// 更早部署里的账号路由规则写的是没有平台前缀的路径片段，按路径前缀匹配；现在的规则是路由键。
+/// 恰好指向一个入口的片段换成对应的路由键（`/v1` → `/claude`，`/cc`、`/cc/v1` → `/claude/cc`，
+/// `/dfcache/{name}` → `/claude/{name}`），`*` 与匹配全部入口的 `/` 换成 `*`，已经带平台的原样返回；
+/// 其余（例如覆盖多个入口的 `/dfcache`）没有等价的写法，返回 `None`。
+pub fn route_rule_from_legacy(rule: &str) -> Option<String> {
+    let rule = super::normalize_route_rule(rule)?;
+    if rule == "*" || rule == "/" {
+        return Some("*".to_string());
+    }
+    if platform_for_route_prefix(&rule).is_some() {
+        return Some(rule);
+    }
+    let entry = rule.strip_suffix("/v1").unwrap_or(&rule);
+    legacy_route_prefix(entry).map(|prefix| route_prefix_from_legacy(&prefix))
 }
 
 pub fn migrate_path_overrides_to_routes(value: &mut Value) -> bool {
@@ -848,17 +605,33 @@ pub fn migrate_path_overrides_to_routes(value: &mut Value) -> bool {
     if !legacy {
         return false;
     }
+    // 下面的 routes 以路径片段形式的入口为键，最后统一换成现在的路由键。
     let builtin = serde_json::to_value(RoutesConfig::default()).expect("serialize builtin routes");
     let mut routes = builtin
         .as_array()
         .unwrap()
         .iter()
-        .map(|route| (route["prefix"].as_str().unwrap().to_string(), route.clone()))
+        .filter_map(|route| {
+            let prefix = legacy_prefix_for_route(route["prefix"].as_str()?)?;
+            Some((prefix, route.clone()))
+        })
         .collect::<BTreeMap<String, Value>>();
+    // 已有的 routes：现在写法的 Claude 路由换成路径片段参与合并，其它平台的路由原样带过去。
+    let mut other_platform_routes = Vec::new();
     if let Some(existing) = value.get("routes").and_then(Value::as_array) {
         for route in existing {
-            let prefix =
-                normalize_route_prefix(route.get("prefix").and_then(Value::as_str).unwrap_or(""));
+            let raw = route.get("prefix").and_then(Value::as_str).unwrap_or("");
+            let prefix = if platform_for_route_prefix(raw).is_some() {
+                match legacy_prefix_for_route(raw) {
+                    Some(prefix) => prefix,
+                    None => {
+                        other_platform_routes.push(route.clone());
+                        continue;
+                    }
+                }
+            } else {
+                legacy_normalize_route_prefix(raw)
+            };
             routes.insert(prefix, route.clone());
         }
     }
@@ -886,7 +659,7 @@ pub fn migrate_path_overrides_to_routes(value: &mut Value) -> bool {
             overrides
                 .iter()
                 .filter(|(_, policy)| policy.as_object().is_some_and(|fields| !fields.is_empty()))
-                .map(|(prefix, policy)| (normalize_route_prefix(prefix), policy.clone()))
+                .map(|(prefix, policy)| (legacy_normalize_route_prefix(prefix), policy.clone()))
                 .collect::<BTreeMap<_, _>>()
         })
         .unwrap_or_default();
@@ -900,7 +673,7 @@ pub fn migrate_path_overrides_to_routes(value: &mut Value) -> bool {
             for (prefix, policy) in overrides {
                 // 旧表的键可以是任意路径片段（/cc/v1、/dfcache、/new ...）。只有内置前缀和
                 // /dfcache/{name} 才是可访问入口；其余键只作为下方最长前缀匹配的来源，不生成路由。
-                let Ok(prefix) = validate_route_prefix(&prefix) else {
+                let Some(prefix) = legacy_route_prefix(&prefix) else {
                     continue;
                 };
                 let route = routes
@@ -916,10 +689,10 @@ pub fn migrate_path_overrides_to_routes(value: &mut Value) -> bool {
         .and_then(|v| v.as_array().cloned())
     {
         for name in defined.iter().filter_map(Value::as_str) {
-            let candidate = if name.trim().starts_with("/dfcache/") {
+            let candidate = if name.trim().starts_with(LEGACY_CUSTOM_PREFIX) {
                 name.trim().to_string()
             } else {
-                format!("/dfcache/{}", name.trim().trim_matches('/'))
+                format!("{LEGACY_CUSTOM_PREFIX}{}", name.trim().trim_matches('/'))
             };
             if let Some(prefix) = super::normalize_defined_cache_route(&candidate) {
                 let route = routes
@@ -957,7 +730,7 @@ pub fn migrate_path_overrides_to_routes(value: &mut Value) -> bool {
                     } else {
                         candidate.as_str()
                     };
-                    prefix_matches(candidate, &endpoint)
+                    legacy_prefix_matches(candidate, &endpoint)
                 })
                 .max_by_key(|(candidate, _)| candidate.len())
                 .map(|(_, policy)| policy.clone())
@@ -966,8 +739,10 @@ pub fn migrate_path_overrides_to_routes(value: &mut Value) -> bool {
         }
         if let Some((_, policy)) = legacy_reported
             .iter()
-            .filter(|(candidate, _)| prefix_matches(&normalize_route_prefix(candidate), &endpoint))
-            .max_by_key(|(candidate, _)| normalize_route_prefix(candidate).len())
+            .filter(|(candidate, _)| {
+                legacy_prefix_matches(&legacy_normalize_route_prefix(candidate), &endpoint)
+            })
+            .max_by_key(|(candidate, _)| legacy_normalize_route_prefix(candidate).len())
         {
             route["reportedUsage"] = policy.clone();
         }
@@ -978,10 +753,10 @@ pub fn migrate_path_overrides_to_routes(value: &mut Value) -> bool {
             let mut matching = source
                 .iter()
                 .filter(|(candidate, _)| {
-                    prefix_matches(&normalize_route_prefix(candidate), &endpoint)
+                    legacy_prefix_matches(&legacy_normalize_route_prefix(candidate), &endpoint)
                 })
                 .collect::<Vec<_>>();
-            matching.sort_by_key(|(candidate, _)| normalize_route_prefix(candidate).len());
+            matching.sort_by_key(|(candidate, _)| legacy_normalize_route_prefix(candidate).len());
             let mut merged = serde_json::Map::new();
             for (_, patch) in matching {
                 if let Some(fields) = patch.as_object() {
@@ -1026,20 +801,60 @@ pub fn migrate_path_overrides_to_routes(value: &mut Value) -> bool {
             } else {
                 format!("{prefix}/v1/messages")
             };
-            if !route_policy_allows(mode, &rules, &endpoint) {
+            if !legacy_route_policy_allows(mode, &rules, &endpoint) {
                 route["accountRule"] = json!({"mode":"deny_list", "rules":["*"]});
                 tracing::warn!(route = prefix, "迁移的路由账号规则拒绝全部账号");
             }
         }
     }
-    value["routes"] = Value::Array(routes.into_values().collect());
+    let mut migrated = routes
+        .into_iter()
+        .map(|(legacy, mut route)| {
+            let prefix = route_prefix_from_legacy(&legacy);
+            // 没有名称、或者名称只是照抄了路径片段的，改用现在的路由键。
+            let name = route
+                .get("name")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or("");
+            if name.is_empty() || legacy_normalize_route_prefix(name) == legacy {
+                route["name"] = json!(prefix);
+            }
+            route["prefix"] = json!(prefix);
+            route
+        })
+        .collect::<Vec<_>>();
+    migrated.extend(other_platform_routes);
+    value["routes"] = Value::Array(migrated);
     value["runtimeConfigMigrationVersion"] = json!(2);
     true
 }
 
+/// 旧的全局账号路由规则（`accounts.accountRouteRules`）按路径前缀匹配。
+fn legacy_route_policy_allows(mode: RouteRuleMode, rules: &[String], endpoint: &str) -> bool {
+    let matches = |rule: &String| {
+        let Some(rule) = super::normalize_route_rule(rule) else {
+            return false;
+        };
+        if rule == "*" {
+            return true;
+        }
+        let endpoint = endpoint.trim().to_ascii_lowercase();
+        endpoint == rule
+            || endpoint
+                .strip_prefix(&rule)
+                .is_some_and(|rest| rule.ends_with('/') || rest.starts_with('/'))
+    };
+    match mode {
+        RouteRuleMode::AllowAll => true,
+        RouteRuleMode::AllowList => rules.iter().any(matches),
+        RouteRuleMode::DenyList => !rules.iter().any(matches),
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::{AccountsConfig, CapacityMode};
+    use super::super::{AccountsConfig, CapacityMode, route_policy_allows};
     use super::*;
     use crate::accounts::AccountOverrides;
 
@@ -1048,54 +863,84 @@ mod tests {
         for (raw, expected) in [
             ("", ""),
             (" / ", ""),
-            (" cc/// ", "/cc"),
-            ("/dfcache/foo/", "/dfcache/foo"),
+            (" claude/cc/// ", "/claude/cc"),
+            ("/claude/foo/", "/claude/foo"),
             ("custom", "/custom"),
         ] {
             assert_eq!(normalize_route_prefix(raw), expected);
         }
         let mut routes = RoutesConfig::default();
-        routes.route_mut("/dfcache/team");
-        routes.route_mut("/dfcache/foo");
+        routes.route_mut("/claude/team");
+        routes.route_mut("/claude/foo");
         let compiled = routes.compile();
         for (endpoint, prefix) in [
-            ("/v1/messages", ""),
-            ("/unknown", ""),
-            ("/cc/v1/messages", "/cc"),
-            ("/cc/team/v1/messages", "/cc"),
-            ("/cc/teams", "/cc"),
-            ("/dfcache/team/v1/messages", "/dfcache/team"),
-            ("/dfcache/foo/v1/messages", "/dfcache/foo"),
-            ("/dfcache/foobar/v1/messages", ""),
+            ("/claude/v1/messages", "/claude"),
+            ("/claude/cc/v1/messages", "/claude/cc"),
+            ("/claude/cc/team/v1/messages", "/claude/cc"),
+            ("/claude/cc/teams", "/claude/cc"),
+            ("/claude/team/v1/messages", "/claude/team"),
+            ("/claude/foo/v1/messages", "/claude/foo"),
+            // 没有配的路由名落在默认路由的路径空间里，但不是它的接口（见下面的 endpoint_enabled）。
+            ("/claude/foobar/v1/messages", "/claude"),
         ] {
             assert_eq!(
                 compiled.match_endpoint(endpoint).unwrap().config.prefix,
                 prefix
             );
         }
-        assert!(!compiled.endpoint_enabled("/dfcache/missing/v1/messages"));
-        assert!(!compiled.endpoint_enabled("/missing/v1/messages"));
-        assert!(compiled.endpoint_enabled("/dfcache/foo/v1/messages"));
-        routes.route_mut("/dfcache/foo").enabled = false;
-        assert!(
-            !routes
-                .compile()
-                .endpoint_enabled("/dfcache/foo/v1/messages")
-        );
+        // 不在任何平台命名空间里的路径不属于任何路由；取策略的调用方用默认路由兜底。
+        for endpoint in [
+            "",
+            "/v1/messages",
+            "/cc/v1/messages",
+            "/dfcache/team/v1/messages",
+            "/unknown",
+            "/claudex/v1/messages",
+        ] {
+            assert!(compiled.match_endpoint(endpoint).is_none(), "{endpoint}");
+            assert_eq!(
+                compiled
+                    .match_endpoint_or_default(endpoint)
+                    .unwrap()
+                    .config
+                    .prefix,
+                DEFAULT_ROUTE_PREFIX
+            );
+            assert!(!compiled.endpoint_enabled(endpoint), "{endpoint}");
+        }
+        assert!(compiled.endpoint_enabled("/claude/v1/messages"));
+        assert!(compiled.endpoint_enabled("/claude/foo/v1/messages"));
+        assert!(!compiled.endpoint_enabled("/claude/missing/v1/messages"));
+        assert!(!compiled.endpoint_enabled("/claude/foobar/v1/messages"));
+        // 保留名不是路由名：/claude/v1/v1/messages 不是名为 v1 的路由的接口。
+        assert!(!compiled.endpoint_enabled("/claude/v1/v1/messages"));
+        assert!(!compiled.endpoint_enabled("/claude/api/v1/messages"));
+        assert!(!compiled.endpoint_enabled("/claude/v1beta/v1/messages"));
+        routes.route_mut("/claude/foo").enabled = false;
+        assert!(!routes.compile().endpoint_enabled("/claude/foo/v1/messages"));
     }
 
     #[test]
     fn duplicate_prefixes_and_builtin_removal_are_rejected() {
-        for builtin in ["", "/cc", "/ha", "/na"] {
+        for builtin in BUILTIN_ROUTE_PREFIXES {
             let mut routes = RoutesConfig::default();
             routes.routes.retain(|route| route.prefix != builtin);
             assert!(routes.validate().is_err(), "{builtin}");
             assert!(routes.with_builtin_path_defaults().validate().is_ok());
         }
-        for duplicate in [" cc/ ", "/cc", "/v1", "/"] {
+        for duplicate in [
+            " claude/cc/ ",
+            "/claude/cc",
+            "/claude/CC",
+            "/claude",
+            "/claude/",
+        ] {
             let mut routes = RoutesConfig::default();
             routes.routes.push(RouteConfig::new(duplicate));
-            assert!(routes.validate().is_err(), "{duplicate}");
+            assert!(
+                routes.validate().unwrap_err().contains("重复路由前缀"),
+                "{duplicate}"
+            );
         }
     }
 
@@ -1105,19 +950,19 @@ mod tests {
         let ids = routes.routes.iter().map(|r| r.id).collect::<Vec<_>>();
         assert_eq!(ids, vec![1, 2, 3, 4], "内置四条按顺序拿到 1..4");
         let mut routes = routes;
-        routes.routes.push(RouteConfig::new("/dfcache/team"));
+        routes.routes.push(RouteConfig::new("/claude/team"));
         let routes = routes.assign_route_ids();
-        assert_eq!(routes.route_by_id(5).unwrap().prefix, "/dfcache/team");
+        assert_eq!(routes.route_by_id(5).unwrap().prefix, "/claude/team");
         // 删掉中间一条再补，不复用旧 id
         let mut routes = routes;
         routes.routes.retain(|r| r.id != 2);
-        routes.routes.push(RouteConfig::new("/dfcache/other"));
+        routes.routes.push(RouteConfig::new("/claude/other"));
         let routes = routes.assign_route_ids();
-        assert_eq!(routes.route_by_id(6).unwrap().prefix, "/dfcache/other");
+        assert_eq!(routes.route_by_id(6).unwrap().prefix, "/claude/other");
         assert!(routes.route_by_id(2).is_none());
         // 旧 JSON 没有 id 字段也能解析并补齐
         let parsed: RoutesConfig =
-            serde_json::from_str(r#"[{"prefix":"/cc"},{"prefix":"/dfcache/x"}]"#).unwrap();
+            serde_json::from_str(r#"[{"prefix":"/claude/cc"},{"prefix":"/claude/x"}]"#).unwrap();
         let parsed = parsed.with_builtin_path_defaults();
         assert!(parsed.routes.iter().all(|r| r.id > 0));
         let mut dup = RoutesConfig::default();
@@ -1125,23 +970,42 @@ mod tests {
         assert!(dup.validate().is_err());
     }
 
-    /// 自定义路由只接受 /dfcache/{name}：任意根级前缀会和内置入口、/api、/ui 抢路径，必须拒绝。
+    /// 路由键必须以平台开头：`/{平台}` 或 `/{平台}/{name}`。不带平台的旧写法、保留名、多段路由名都拒绝。
     #[test]
-    fn custom_prefixes_must_live_under_dfcache() {
+    fn route_prefixes_must_start_with_a_platform() {
         for (raw, expected) in [
-            ("/dfcache/team-a", Some("/dfcache/team-a")),
-            (" dfcache/Team.B_1/ ", Some("/dfcache/team.b_1")),
-            ("/cc", Some("/cc")),
-            ("v1", Some("")),
+            ("/claude", Some("/claude")),
+            (" claude/ ", Some("/claude")),
+            ("/claude/cc", Some("/claude/cc")),
+            ("/claude/team-a", Some("/claude/team-a")),
+            (" claude/Team.B_1/ ", Some("/claude/team.b_1")),
+            ("/gemini", Some("/gemini")),
+            ("/gemini/cc", Some("/gemini/cc")),
+            ("/gemini/Team", Some("/gemini/team")),
+            // 不带平台的旧写法
+            ("", None),
+            ("/", None),
+            ("v1", None),
+            ("/cc", None),
             ("/team", None),
-            ("/cc/team", None),
+            ("/dfcache/team", None),
             ("/api", None),
             ("/ui", None),
-            ("/dfcache", None),
-            ("/dfcache/", None),
-            ("/dfcache/a/b", None),
-            ("/dfcache/has space", None),
-            ("/dfcachex/a", None),
+            // 保留名：默认路由下接口路径的第一段
+            ("/claude/v1", None),
+            ("/claude/V1", None),
+            ("/claude/v1beta", None),
+            ("/claude/api", None),
+            ("/gemini/v1", None),
+            ("/gemini/v1beta", None),
+            ("/gemini/api", None),
+            // 多段、非法字符、只是长得像平台的第一段
+            ("/claude/a/b", None),
+            ("/claude/has space", None),
+            ("/claude/..", None),
+            ("/claudex/a", None),
+            ("/Claude/a", None),
+            ("/openai/a", None),
         ] {
             assert_eq!(
                 validate_route_prefix(raw).ok().as_deref(),
@@ -1149,12 +1013,74 @@ mod tests {
                 "{raw:?}"
             );
         }
+        for (prefix, platform) in [
+            ("/claude", Some(Platform::Claude)),
+            ("/claude/cc/v1/messages", Some(Platform::Claude)),
+            ("/gemini", Some(Platform::Gemini)),
+            ("/gemini/team/v1beta/models", Some(Platform::Gemini)),
+            ("", None),
+            ("/v1/messages", None),
+            ("/cc", None),
+            ("/geminix", None),
+        ] {
+            assert_eq!(platform_for_route_prefix(prefix), platform, "{prefix:?}");
+        }
+        // 旧写法的报错要指向迁移文档，而不是只说“不合法”。
+        for legacy in ["", "/cc", "/dfcache/team"] {
+            let mut routes = RoutesConfig::default();
+            routes.routes.push(RouteConfig::new(legacy));
+            let error = routes.validate().unwrap_err();
+            assert!(error.contains("第 10 节"), "{legacy:?}: {error}");
+        }
         let mut routes = RoutesConfig::default();
-        routes.routes.push(RouteConfig::new("/team"));
-        assert!(routes.validate().is_err());
-        let mut routes = RoutesConfig::default();
-        routes.routes.push(RouteConfig::new("/dfcache/team"));
+        routes.routes.push(RouteConfig::new("/claude/team"));
         assert!(routes.validate().is_ok());
+        // 平台由前缀决定：前缀在 /claude 下的路由不能标成别的平台。
+        let mut routes = RoutesConfig::default();
+        let mut route = RouteConfig::new("/claude/team");
+        assert_eq!(route.platform, Platform::Claude);
+        route.platform = Platform::Gemini;
+        routes.routes.push(route);
+        assert!(
+            routes
+                .validate()
+                .unwrap_err()
+                .contains("前缀必须是 /gemini")
+        );
+        assert_eq!(RouteConfig::new("/gemini/team").platform, Platform::Gemini);
+    }
+
+    /// 读入配置时平台按前缀设置；写了 platform 但与前缀不一致时报错，不会悄悄改掉。
+    #[test]
+    fn deserialize_sets_platform_from_prefix_and_rejects_mismatch() {
+        let routes: RoutesConfig = serde_json::from_value(json!([
+            {"prefix": "/claude/team"},
+            {"prefix": "/gemini"},
+            {"prefix": "/gemini/team", "platform": "gemini"}
+        ]))
+        .unwrap();
+        let platforms = routes
+            .routes
+            .iter()
+            .map(|route| route.platform)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            platforms,
+            vec![Platform::Claude, Platform::Gemini, Platform::Gemini]
+        );
+        // 写出时 Claude 路由不带 platform，Gemini 路由带。
+        let written = serde_json::to_value(&routes).unwrap();
+        assert!(written[0].get("platform").is_none());
+        assert_eq!(written[1]["platform"], "gemini");
+        for mismatch in [
+            json!([{"prefix": "/claude/team", "platform": "gemini"}]),
+            json!([{"prefix": "/gemini/team", "platform": "claude"}]),
+        ] {
+            let error = serde_json::from_value::<RoutesConfig>(mismatch)
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("platform 不能写成"), "{error}");
+        }
     }
 
     #[test]
@@ -1175,8 +1101,8 @@ mod tests {
                 let account_rules = account_rules
                     .iter()
                     .map(|rule| match rule.as_str() {
-                        "7" => "/cc".into(),
-                        "8" => "/ha".into(),
+                        "7" => "/claude/cc".into(),
+                        "8" => "/claude/ha".into(),
                         _ => rule.clone(),
                     })
                     .collect::<Vec<_>>();
@@ -1185,7 +1111,7 @@ mod tests {
                     rules: rules.clone(),
                 };
                 let actual = route.allows_account(7)
-                    && route_policy_allows(*account_mode, &account_rules, "/CC/v1/messages");
+                    && route_policy_allows(*account_mode, &account_rules, "/Claude/CC/v1/messages");
                 assert_eq!(
                     actual,
                     *expected && *account_expected,
@@ -1320,28 +1246,28 @@ mod tests {
         assert!(migrate_path_overrides_to_routes(&mut value));
         let config: Config = serde_json::from_value(value.clone()).unwrap();
         config.routes.validate().unwrap();
-        for prefix in ["", "/cc", "/ha", "/na", "/dfcache/foo", "/dfcache/bar"] {
-            assert!(
-                config
-                    .routes
-                    .routes
-                    .iter()
-                    .any(|route| route.prefix == prefix),
-                "{prefix}"
-            );
-        }
-        // 旧表里的根级键不是合法入口，不能变成可访问路由。
-        for prefix in ["/cache", "/report", "/inject", "/feature"] {
-            assert!(
-                !config
-                    .routes
-                    .routes
-                    .iter()
-                    .any(|route| route.prefix == prefix),
-                "{prefix} must not become a route"
-            );
-        }
-        let cc = config.routes.match_endpoint("/cc/v1/messages").unwrap();
+        // 旧表里的根级键（/cache、/report、/inject、/feature）不是合法入口，不能变成可访问路由：
+        // 迁移后只有内置四条和两条 /dfcache/{name} 转成的路由，路由键都带平台。
+        assert_eq!(
+            config
+                .routes
+                .routes
+                .iter()
+                .map(|route| route.prefix.as_str())
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from([
+                "/claude",
+                "/claude/cc",
+                "/claude/ha",
+                "/claude/na",
+                "/claude/foo",
+                "/claude/bar"
+            ])
+        );
+        let cc = config
+            .routes
+            .match_endpoint("/claude/cc/v1/messages")
+            .unwrap();
         assert!(cc.reported_usage.is_some());
         assert!(cc.cache_policy.cache_type.is_some());
         assert_eq!(cc.features.thinking_model_name, Some(true));
@@ -1353,11 +1279,21 @@ mod tests {
         assert!(
             !config
                 .routes
-                .match_endpoint("/ha/v1/messages")
+                .match_endpoint("/claude/ha/v1/messages")
                 .unwrap()
                 .account_rule
                 .allows_account(1)
         );
+        // 旧规则写的 /dfcache/foo 放行的是现在的 /claude/foo，没写到的 /dfcache/bar 被拒绝。
+        for (prefix, allowed) in [("/claude/foo", true), ("/claude/bar", false)] {
+            let route = config
+                .routes
+                .routes
+                .iter()
+                .find(|route| route.prefix == prefix)
+                .unwrap();
+            assert_eq!(route.account_rule.allows_account(1), allowed, "{prefix}");
+        }
         assert_eq!(value["runtimeConfigMigrationVersion"], 2);
         assert!(!migrate_path_overrides_to_routes(&mut value));
         assert_eq!(
@@ -1372,18 +1308,33 @@ mod tests {
             "cachePolicy":{"pathOverrides":{"/dfcache":{"cacheType":"bounded_high_cache"}}},
             "routeFeatures":{"pathOverrides":{"/new":{"historySanitize":true}, "/dfcache/team":{"thinkingModelName":true}, "/cc/team":{"historySanitize":true}}}
         })).unwrap();
-        // 旧表里的 /new、/cc/team 不是合法入口（不在 /dfcache 下），迁移时丢弃，请求落回内置路由。
+        // 旧表里的 /new、/cc/team 不是合法入口（不在 /dfcache 下），迁移时丢弃，不生成路由。
+        assert_eq!(
+            config
+                .routes
+                .routes
+                .iter()
+                .map(|route| route.prefix.as_str())
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from([
+                "/claude",
+                "/claude/cc",
+                "/claude/ha",
+                "/claude/na",
+                "/claude/team"
+            ])
+        );
         for (endpoint, expected) in [
             (
-                "/new/v1/messages",
+                "/claude/v1/messages",
                 PromptCacheStrategyType::CurrentHighCache,
             ),
             (
-                "/dfcache/team/v1/messages",
+                "/claude/team/v1/messages",
                 PromptCacheStrategyType::BoundedHighCache,
             ),
             (
-                "/cc/team/v1/messages",
+                "/claude/cc/team/v1/messages",
                 PromptCacheStrategyType::CurrentHighCache,
             ),
         ] {
@@ -1407,7 +1358,7 @@ mod tests {
         });
         assert!(migrate_path_overrides_to_routes(&mut value));
         let routes: RoutesConfig = serde_json::from_value(value["routes"].clone()).unwrap();
-        for (prefix, expected) in [("/dfcache/team", 17), ("/dfcache/other", 42)] {
+        for (prefix, expected) in [("/claude/team", 17), ("/claude/other", 42)] {
             let route = routes
                 .routes
                 .iter()
@@ -1443,6 +1394,67 @@ mod tests {
             assert_eq!(value["routes"].as_array().unwrap().len(), 4);
         }
     }
+
+    /// 迁移写出的路由键一律带平台：根入口 → /claude，/cc → /claude/cc，/dfcache/{name} → /claude/{name}。
+    /// 已经是新写法的路由（含其它平台的）原样保留；照抄路径片段的名称跟着换成新键，自己起的名称不动。
+    #[test]
+    fn migration_writes_platform_prefixed_route_keys() {
+        let mut value = json!({
+            "routes": [
+                {"prefix": "/gemini", "name": "g", "platform": "gemini", "cachePolicy": {"cacheType": "no_cache"}},
+                {"prefix": "/claude/keep", "name": "keep me", "cachePolicy": {"cacheType": "no_cache"}},
+                {"prefix": "/dfcache/old", "name": "/dfcache/old", "cachePolicy": {"cacheType": "no_cache"}},
+                {"prefix": "/ha", "name": "高缓存", "cachePolicy": {"cacheType": "current_high_cache"}}
+            ],
+            "definedCacheRoutes": ["team"],
+            "routeFeatures": {"pathOverrides": {"/cc": {"historySanitize": true}}}
+        });
+        assert!(migrate_path_overrides_to_routes(&mut value));
+        let names = value["routes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|route| {
+                (
+                    route["prefix"].as_str().unwrap().to_string(),
+                    route["name"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        assert_eq!(
+            names,
+            BTreeMap::from(
+                [
+                    ("/claude", "/claude"),
+                    ("/claude/cc", "/claude/cc"),
+                    ("/claude/ha", "高缓存"),
+                    ("/claude/na", "/claude/na"),
+                    ("/claude/keep", "keep me"),
+                    ("/claude/old", "/claude/old"),
+                    ("/claude/team", "/claude/team"),
+                    ("/gemini", "g"),
+                ]
+                .map(|(prefix, name)| (prefix.to_string(), name.to_string()))
+            )
+        );
+        let config = Config::from_json_value(value).unwrap();
+        config.routes.validate().unwrap();
+        let compiled = config.routes.compile_with_config(&config);
+        assert!(
+            compiled
+                .match_endpoint("/claude/cc/v1/messages")
+                .unwrap()
+                .features
+                .history_sanitize
+        );
+        assert_eq!(
+            compiled
+                .match_endpoint("/gemini/v1beta/models")
+                .unwrap()
+                .platform(),
+            Platform::Gemini
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1470,7 +1482,7 @@ mod legacy_fixture_tests {
         config.routes.validate_with_config(&config).unwrap();
         let compiled = config.routes.compile_with_config(&config);
         let team = compiled
-            .match_endpoint("/dfcache/team-a/v1/messages")
+            .match_endpoint("/claude/team-a/v1/messages")
             .unwrap();
         assert_eq!(
             team.cache_policy.policy.cache_type,
@@ -1481,14 +1493,14 @@ mod legacy_fixture_tests {
         assert!(team.injections.allows(InjectionId::Custom));
         assert!(
             compiled
-                .match_endpoint("/dfcache/team-b/v1/messages")
+                .match_endpoint("/claude/team-b/v1/messages")
                 .unwrap()
                 .features
                 .history_sanitize
         );
         assert!(
             !compiled
-                .match_endpoint("/na/v1/messages")
+                .match_endpoint("/claude/na/v1/messages")
                 .unwrap()
                 .config
                 .account_rule
@@ -1506,7 +1518,7 @@ mod legacy_fixture_tests {
         let route = config
             .routes
             .compile()
-            .match_endpoint("/cc/v1/messages")
+            .match_endpoint("/claude/cc/v1/messages")
             .unwrap()
             .clone();
         assert_eq!(

@@ -485,7 +485,7 @@ mod tests {
                 &runtime_config,
                 HeaderMap::new(),
                 effective.clone(),
-                "/cc/v1/messages",
+                "/claude/cc/v1/messages",
                 "req_missing_max_raw_route".to_string(),
                 Arc::new(InferenceAttemptBudget::new(4)),
                 None,
@@ -630,7 +630,7 @@ mod tests {
         for count in 1..=5 {
             record_entry_request_error(
                 Some(&attribution),
-                "/cc/v1/messages",
+                "/claude/cc/v1/messages",
                 &format!("req_entry_missing_max_tokens_{count}"),
                 &error,
                 Some(&raw_probe),
@@ -685,7 +685,7 @@ mod tests {
             .with_original_effort(original);
         record_entry_request_error(
             Some(&attribution),
-            "/dfcache/minea/v1/messages",
+            "/claude/minea/v1/messages",
             "req_entry_bad_effort",
             &error,
             Some(&raw_probe),
@@ -701,7 +701,7 @@ mod tests {
             EntryRequestError::invalid("max_tokens: field is required", "missing_max_tokens");
         record_entry_request_error(
             Some(&attribution),
-            "/dfcache/minea/v1/messages",
+            "/claude/minea/v1/messages",
             "req_entry_other",
             &other,
             Some(&raw_probe),
@@ -758,7 +758,7 @@ mod tests {
         for count in 1..=5 {
             record_entry_request_error(
                 Some(&attribution),
-                "/v1/messages",
+                "/claude/v1/messages",
                 &format!("req_entry_bad_json_{count}"),
                 &error,
                 None,
@@ -883,11 +883,11 @@ mod tests {
             ),
         ];
         let endpoints = [
-            "/v1/messages",
-            "/cc/v1/messages",
-            "/na/v1/messages",
-            "/ha/v1/messages",
-            "/dfcache/demo/v1/messages",
+            "/claude/v1/messages",
+            "/claude/cc/v1/messages",
+            "/claude/na/v1/messages",
+            "/claude/ha/v1/messages",
+            "/claude/demo/v1/messages",
         ];
 
         for round in 0..5 {

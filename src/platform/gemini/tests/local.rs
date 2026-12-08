@@ -24,7 +24,7 @@ async fn value(response: Response) -> Value {
 fn request(body: &Value) -> Request {
     Request::builder()
         .method("POST")
-        .uri("/cc/v1beta/models/url-model:countTokens?key=synthetic-secret")
+        .uri("/gemini/cc/v1beta/models/url-model:countTokens?key=synthetic-secret")
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .unwrap()
@@ -115,7 +115,7 @@ async fn count_tokens_wrapped_unwrapped_and_zero_input_have_local_protocol_shape
         let response = GEMINI_LOCAL_ENDPOINTS
             .count_tokens(
                 CountTokensContext {
-                    endpoint: "/cc/v1beta/models/{model}:countTokens",
+                    endpoint: "/gemini/cc/v1beta/models/{model}:countTokens",
                     capture_request_id: Some("synthetic-capture"),
                     injections: &injections,
                     apply_prompt_injections: true,
@@ -145,7 +145,7 @@ async fn count_tokens_decode_errors_are_gemini_and_do_not_echo_query_secret() {
     for body in ["[]", "not json", r#"{"generateContentRequest":null}"#] {
         let request = Request::builder()
             .method("POST")
-            .uri("/cc/v1beta/models/m:countTokens?key=synthetic-secret")
+            .uri("/gemini/cc/v1beta/models/m:countTokens?key=synthetic-secret")
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
             .unwrap();
@@ -170,7 +170,7 @@ async fn count_tokens_uses_original_uri_without_capture_or_protocol_field_rewrit
         .body(Body::from(r#"{"model":"models/body-model","contents":[]}"#))
         .unwrap();
     request.extensions_mut().insert(OriginalUri(
-        "/cc/v1/models/url-model:countTokens?key=synthetic-secret"
+        "/gemini/cc/v1/models/url-model:countTokens?key=synthetic-secret"
             .parse()
             .unwrap(),
     ));
@@ -198,7 +198,7 @@ async fn count_tokens_uses_original_uri_without_capture_or_protocol_field_rewrit
     let response = GEMINI_LOCAL_ENDPOINTS
         .count_tokens(
             CountTokensContext {
-                endpoint: "/cc/v1/models/{model}:countTokens",
+                endpoint: "/gemini/cc/v1/models/{model}:countTokens",
                 capture_request_id: None,
                 injections: &injections,
                 apply_prompt_injections: true,

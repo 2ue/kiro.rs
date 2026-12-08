@@ -92,6 +92,9 @@ pub(crate) fn normalize_route_rules(rules: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// 账号路由规则里的一项是否匹配这次请求。规则写的是路由键（`/claude/cc`、`/gemini`），与请求所在的路由完全
+/// 一致才算匹配；`*` 匹配全部。路由键之后紧跟的是接口路径的版本段（`/v1/...`、`/v1beta/...`），所以
+/// 默认路由 `/claude` 的规则不会匹配 `/claude/cc/v1/messages`。
 pub(crate) fn route_rule_matches(rule: &str, endpoint: &str) -> bool {
     let Some(rule) = normalize_route_rule(rule) else {
         return false;
@@ -100,11 +103,12 @@ pub(crate) fn route_rule_matches(rule: &str, endpoint: &str) -> bool {
         return true;
     }
     let endpoint = endpoint.trim().to_ascii_lowercase();
-    if endpoint == rule {
-        return true;
-    }
     let Some(rest) = endpoint.strip_prefix(&rule) else {
         return false;
     };
-    rule.ends_with('/') || rest.starts_with('/')
+    rest.is_empty()
+        || ["/v1", "/v1beta"].iter().any(|version| {
+            rest.strip_prefix(version)
+                .is_some_and(|tail| tail.is_empty() || tail.starts_with('/'))
+        })
 }

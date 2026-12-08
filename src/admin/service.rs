@@ -5099,11 +5099,9 @@ impl AdminService {
         self.runtime.config()
     }
     pub(super) fn route_scenario_routes(&self) -> Vec<String> {
+        // 账号路由规则里可选的路由：已配置的路由键（内置路由始终在配置里）。
         let config = self.runtime.config();
-        let mut routes: std::collections::BTreeSet<String> = ["/v1", "/cc", "/ha", "/na"]
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+        let mut routes = std::collections::BTreeSet::<String>::new();
         let normalize = |path: &str| crate::config::normalize_route_rules(&[path.to_string()]);
         for route in &config.routes.routes {
             routes.extend(normalize(&route.prefix));

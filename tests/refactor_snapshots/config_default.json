@@ -234,8 +234,8 @@
   "routes": [
     {
       "id": 1,
-      "prefix": "",
-      "name": "",
+      "prefix": "/claude",
+      "name": "/claude",
       "enabled": true,
       "cachePolicy": {
         "cacheType": "current_high_cache",
@@ -271,8 +271,8 @@
     },
     {
       "id": 2,
-      "prefix": "/cc",
-      "name": "/cc",
+      "prefix": "/claude/cc",
+      "name": "/claude/cc",
       "enabled": true,
       "cachePolicy": {
         "cacheType": "current_high_cache",
@@ -353,8 +353,8 @@
     },
     {
       "id": 3,
-      "prefix": "/ha",
-      "name": "/ha",
+      "prefix": "/claude/ha",
+      "name": "/claude/ha",
       "enabled": true,
       "cachePolicy": {
         "cacheType": "current_high_cache",
@@ -435,8 +435,8 @@
     },
     {
       "id": 4,
-      "prefix": "/na",
-      "name": "/na",
+      "prefix": "/claude/na",
+      "name": "/claude/na",
       "enabled": true,
       "cachePolicy": {
         "cacheType": "no_cache",

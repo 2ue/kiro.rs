@@ -1267,7 +1267,7 @@ mod tests {
             account_cost_usd: 0.0,
             id: id.to_string(),
             created_at: Utc::now().to_rfc3339(),
-            endpoint: "/v1/messages".to_string(),
+            endpoint: "/claude/v1/messages".to_string(),
             stream: false,
             model: "claude-sonnet-4-5".to_string(),
             requested_max_tokens: None,
@@ -2533,7 +2533,7 @@ mod tests {
         let path = overview
             .top_paths
             .iter()
-            .find(|row| row.key == "/cc/v1/messages")
+            .find(|row| row.key == "/claude/cc/v1/messages")
             .expect("path rank row");
         assert_eq!(path.requests, 2);
         assert_eq!(path.success_requests, 1);
@@ -2612,7 +2612,7 @@ mod tests {
     }
 
     /// 路由页签：入口维度按路由前缀合并出完整指标与成本，时序按路由拆分，
-    /// 延迟分位与明细筛选用同一个前缀口径（自定义路由名含 v1 也不截错）。
+    /// 延迟分位与明细筛选用同一个前缀口径（按最后一个版本段切分，默认路由不吞其它路由）。
     #[tokio::test]
     async fn postgres_overview_groups_endpoints_by_route_prefix() {
         let Some(config) = test_config() else {
@@ -2632,12 +2632,18 @@ mod tests {
             record.account_cost_usd = account_cost;
             record
         };
-        let cc_messages = record("route-cc-1", "/cc/v1/messages", 100, 1.5);
-        let mut cc_failed = record("route-cc-2", "/cc/v1/messages/count_tokens", 300, 0.5);
+        let cc_messages = record("route-cc-1", "/claude/cc/v1/messages", 100, 1.5);
+        let mut cc_failed = record(
+            "route-cc-2",
+            "/claude/cc/v1/messages/count_tokens",
+            300,
+            0.5,
+        );
         cc_failed.status = UsageRecordStatus::Error;
         cc_failed.error_type = Some("overloaded".to_string());
-        let default_route = record("route-default", "/v1/messages", 50, 1.0);
-        let custom = record("route-custom", "/dfcache/v1/v1/messages", 70, 1.0);
+        let default_route = record("route-default", "/claude/v1/messages", 50, 1.0);
+        // 路由键之后有两个版本段的入口路径：按最后一个版本段归到 /claude/v1，用来验证各处口径一致。
+        let custom = record("route-custom", "/claude/v1/v1/messages", 70, 1.0);
         usage_store
             .record_batch(vec![
                 cc_messages.clone(),
@@ -2668,12 +2674,12 @@ mod tests {
                 .clone()
         };
         assert_eq!(overview.routes.len(), 3, "{:?}", overview.routes);
-        let cc = route("/cc");
+        let cc = route("/claude/cc");
         assert_eq!(
             cc.endpoints,
             vec![
-                "/cc/v1/messages".to_string(),
-                "/cc/v1/messages/count_tokens".to_string()
+                "/claude/cc/v1/messages".to_string(),
+                "/claude/cc/v1/messages/count_tokens".to_string()
             ]
         );
         assert_eq!(cc.metrics.requests, 2);
@@ -2690,20 +2696,20 @@ mod tests {
             (cc.billable_cost_usd - billing.billable_cost_usd * 2.0).abs() < 1e-9,
             "{cc:?}"
         );
-        assert_eq!(route("/").metrics.requests, 1);
-        assert_eq!(route("/dfcache/v1").metrics.requests, 1);
+        assert_eq!(route("/claude").metrics.requests, 1);
+        assert_eq!(route("/claude/v1").metrics.requests, 1);
         // 路由合计与全局一致：每条记录只落一个路由。
         let routed_requests: usize = overview.routes.iter().map(|row| row.metrics.requests).sum();
         assert_eq!(routed_requests, overview.totals.all.requests);
 
-        // 时序：分组按可计费降序，/cc 两条记录排第一；每个点按路由拆分。
+        // 时序：分组按可计费降序，/claude/cc 两条记录排第一；每个点按路由拆分。
         assert_eq!(
             overview
                 .series_groups
                 .routes
                 .first()
                 .map(|group| group.key.as_str()),
-            Some("/cc"),
+            Some("/claude/cc"),
             "{:?}",
             overview.series_groups.routes
         );
@@ -2715,7 +2721,7 @@ mod tests {
         let cc_point = point
             .routes
             .iter()
-            .find(|item| item.key == "/cc")
+            .find(|item| item.key == "/claude/cc")
             .expect("cc breakdown");
         assert_eq!(cc_point.metrics.requests, 2);
         assert_eq!(
@@ -2732,7 +2738,7 @@ mod tests {
         let latency_cc = latency
             .routes
             .iter()
-            .find(|row| row.route == "/cc")
+            .find(|row| row.route == "/claude/cc")
             .expect("cc latency");
         assert_eq!(latency_cc.samples, 2);
         assert!(
@@ -2745,17 +2751,20 @@ mod tests {
             .map(|row| row.route.clone())
             .collect::<Vec<_>>();
         latency_keys.sort();
-        assert_eq!(latency_keys, vec!["/", "/cc", "/dfcache/v1"]);
+        assert_eq!(latency_keys, vec!["/claude", "/claude/cc", "/claude/v1"]);
 
         // 明细筛选：按前缀精确匹配，默认路由不吞掉其它路由。
         for (route_filter, expected) in [
-            ("/cc", vec!["route-cc-1", "route-cc-2"]),
-            ("/", vec!["route-default"]),
-            ("/dfcache/v1", vec!["route-custom"]),
-            ("/dfcache/v1/", vec!["route-custom"]),
-            // /dfcache/v1/v1/messages 的 LIKE 也能命中 "/dfcache/v1/%"，必须靠精确前缀排除。
-            ("/dfcache", vec![]),
-            ("/ha", vec![]),
+            ("/claude/cc", vec!["route-cc-1", "route-cc-2"]),
+            // /claude/v1/v1/messages 的 LIKE 也能命中 "/claude/v1/%"，必须靠精确前缀排除：
+            // 默认路由 /claude 只匹配自己的记录。
+            ("/claude", vec!["route-default"]),
+            ("/claude/v1", vec!["route-custom"]),
+            ("/claude/v1/", vec!["route-custom"]),
+            // 版本段之前没有前缀的入口（迁移前的历史记录）这里没有。
+            ("/", vec![]),
+            ("/claude/ha", vec![]),
+            ("/gemini", vec![]),
         ] {
             let page = usage_store
                 .query_page(
@@ -4681,7 +4690,7 @@ mod tests {
             account_cost_usd: 0.0,
             id: id.to_string(),
             created_at: Utc::now().to_rfc3339(),
-            endpoint: "/cc/v1/messages".to_string(),
+            endpoint: "/claude/cc/v1/messages".to_string(),
             stream: id.ends_with('0'),
             model: "claude-sonnet-4-5".to_string(),
             requested_max_tokens: None,
@@ -4815,7 +4824,7 @@ mod tests {
                 model_filter_mode: Default::default(),
                 supported_models: Vec::new(),
                 route_mode: RouteRuleMode::AllowList,
-                route_rules: vec!["/CC".to_string(), "/ha".to_string()],
+                route_rules: vec!["/Claude/CC".to_string(), "/claude/ha".to_string()],
                 notes: None,
             })
             .await
@@ -4832,7 +4841,7 @@ mod tests {
         assert_eq!(created.route_mode, RouteRuleMode::AllowList);
         assert_eq!(
             created.route_rules,
-            vec!["/cc".to_string(), "/ha".to_string()]
+            vec!["/claude/cc".to_string(), "/claude/ha".to_string()]
         );
 
         let listed = store.list_accounts(false).await.unwrap();
@@ -4862,7 +4871,7 @@ mod tests {
         assert_eq!(loaded.route_mode, RouteRuleMode::AllowList);
         assert_eq!(
             loaded.route_rules,
-            vec!["/cc".to_string(), "/ha".to_string()]
+            vec!["/claude/cc".to_string(), "/claude/ha".to_string()]
         );
 
         let updated = store
@@ -4873,7 +4882,7 @@ mod tests {
 
                     pre_output_stream_retry_mode: Some(StreamRetryMode::Disabled),
                     route_mode: Some(RouteRuleMode::DenyList),
-                    route_rules: Some(vec!["/V1".to_string()]),
+                    route_rules: Some(vec!["/Claude/".to_string()]),
                     ..UpdateAccountRequest::default()
                 },
             )
@@ -4889,7 +4898,7 @@ mod tests {
             StreamRetryMode::Disabled
         );
         assert_eq!(updated.route_mode, RouteRuleMode::DenyList);
-        assert_eq!(updated.route_rules, vec!["/v1".to_string()]);
+        assert_eq!(updated.route_rules, vec!["/claude".to_string()]);
 
         let inherited = store
             .update_account(
@@ -4908,7 +4917,7 @@ mod tests {
             StreamRetryMode::Disabled
         );
         assert_eq!(inherited.route_mode, RouteRuleMode::DenyList);
-        assert_eq!(inherited.route_rules, vec!["/v1".to_string()]);
+        assert_eq!(inherited.route_rules, vec!["/claude".to_string()]);
 
         store.drop_test_schema().await.unwrap();
     }
@@ -5198,7 +5207,7 @@ mod tests {
             item.created_at = (now + ChronoDuration::seconds(index as i64)).to_rfc3339();
             item.model = "same-model".into();
             item.request_api_key_id = Some("same-key".into());
-            item.endpoint = "/dfcache/v1/v1beta/models/same-model:generateContent".into();
+            item.endpoint = "/claude/v1/v1beta/models/same-model:generateContent".into();
             item.raw_upstream_usage = (platform == Platform::Gemini).then(|| raw.clone());
             usage_store.record(item).await.unwrap();
         }
@@ -5208,7 +5217,7 @@ mod tests {
             limit: 1,
             model: Some("same-model".into()),
             request_api_key_id: Some("same-key".into()),
-            route: Some("/dfcache/v1".into()),
+            route: Some("/claude/v1".into()),
             ..Default::default()
         };
         assert_eq!(usage_store.query(query(None)).await.unwrap().total, 4);

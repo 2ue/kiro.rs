@@ -32,7 +32,7 @@ fn route_for(strategy: PromptCacheStrategyType, stream: bool) -> DispatchRequest
     } else {
         "generateContent"
     };
-    let uri = format!("/cc/v1beta/models/{MODEL}:{action}?alt=sse")
+    let uri = format!("/gemini/cc/v1beta/models/{MODEL}:{action}?alt=sse")
         .parse()
         .unwrap();
     route.ctx.facts =

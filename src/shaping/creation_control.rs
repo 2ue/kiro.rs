@@ -873,9 +873,9 @@ mod tests {
         let controller = PromptCacheCreationController::default();
         let config = enabled_config();
         let mut first_scope = scope();
-        first_scope.route_namespace = Some("/dfcache/a".to_string());
+        first_scope.route_namespace = Some("/claude/a".to_string());
         let mut second_scope = scope();
-        second_scope.route_namespace = Some("/dfcache/b".to_string());
+        second_scope.route_namespace = Some("/claude/b".to_string());
 
         let first = controller.apply_success(Some(&first_scope), config, usage(20_000));
         let second = controller.apply_success(Some(&second_scope), config, usage(12_000));

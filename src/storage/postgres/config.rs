@@ -15,11 +15,8 @@ impl PostgresStore {
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(0) as u32;
         let migrated = crate::config::routes::migrate_path_overrides_to_routes(&mut value);
-        // 旧形态的按平台入口（routes[].platforms）在反序列化时转成单平台路由；
-        // 这里记下来，让启动流程把转换结果回写一次，拆出的路由从此有稳定的 id。
-        let legacy_platforms = crate::config::routes::has_legacy_route_platforms(&value);
         let mut config: Config = serde_json::from_value(value)?;
-        if migrated || legacy_platforms {
+        if migrated {
             config.runtime_config_migration_version = previous_migration.min(1);
         }
         config.set_config_path_for_runtime(None);
@@ -593,6 +590,12 @@ impl PostgresStore {
             Some(mut config) => {
                 let mut changed = config.fill_missing_access_keys_from(file_config);
                 changed |= config.apply_runtime_config_migrations();
+                // 库里的路由必须过得了校验才能启动。不带平台的旧路由键不做转换，在这里报错（报错指向
+                // 迁移文档）；否则服务会带着这些访问不到的路由启动，内置路由则按默认设置补出来。
+                config
+                    .routes
+                    .validate_with_config(&config)
+                    .map_err(|error| anyhow::anyhow!("PgSQL 里的运行配置无效：{error}"))?;
 
                 if changed {
                     self.save_runtime_config(&config).await?;

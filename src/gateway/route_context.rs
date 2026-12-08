@@ -44,7 +44,7 @@ impl RequestRuntimeConfig {
     pub(crate) fn compiled_route(&self, endpoint: &str) -> (Arc<CompiledRoutes>, usize) {
         let route_index = self
             .compiled_routes
-            .match_endpoint(endpoint)
+            .match_endpoint_or_default(endpoint)
             .and_then(|matched| {
                 self.compiled_routes
                     .routes
@@ -219,8 +219,8 @@ impl RequestRuntimeConfig {
     #[cfg(test)]
     pub(crate) fn cache_policy_for_path(&self, path: &str) -> ResolvedCacheRoutePolicy {
         self.compiled_routes
-            .match_endpoint(path)
-            .expect("builtin root route")
+            .match_endpoint_or_default(path)
+            .expect("builtin default route")
             .cache_policy
             .clone()
     }
@@ -231,8 +231,8 @@ impl RequestRuntimeConfig {
     ) -> Arc<crate::shaping::policy::ResolvedShapingPolicy> {
         let matched = self
             .compiled_routes
-            .match_endpoint(path)
-            .expect("builtin root route");
+            .match_endpoint_or_default(path)
+            .expect("builtin default route");
         let index = self
             .compiled_routes
             .routes
@@ -318,29 +318,4 @@ pub async fn route_middleware(
         );
     }
     next.run(request).await
-}
-
-pub(crate) fn resolve_defined_cache_route(
-    state: &AppState,
-    route: &str,
-) -> Result<String, Response> {
-    let candidate = format!("/dfcache/{route}");
-    let Some(prefix) = normalize_defined_cache_route(&candidate) else {
-        return Err(envelope::error_response(
-            StatusCode::NOT_FOUND,
-            "not_found_error",
-            format!("dfcache route is invalid: {candidate}"),
-        ));
-    };
-    let config = state.runtime.snapshot();
-    if !config.routes.routes.iter().any(|route| {
-        route.enabled && crate::config::routes::normalize_route_prefix(&route.prefix) == prefix
-    }) {
-        return Err(envelope::error_response(
-            StatusCode::NOT_FOUND,
-            "not_found_error",
-            format!("route is not configured or disabled: {prefix}"),
-        ));
-    }
-    Ok(prefix)
 }

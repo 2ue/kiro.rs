@@ -208,7 +208,7 @@ async fn external_capacity_scheduler_error_uses_request_id_and_error_type() {
             metadata: None,
             stop_sequences: None,
         }),
-        "/v1/messages",
+        "/claude/v1/messages",
         "req_external_capacity",
         "req_01capacity",
     );
