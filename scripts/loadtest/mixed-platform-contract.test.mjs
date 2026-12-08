@@ -3,27 +3,22 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { B2_POLICY, phaseMetrics, partitionSnapshot, saturated, drained, comparePhases, correlateArrivals } from './lib/mixed-platform-contract.mjs';
 import { createMixedPlatformMock, mixedMarker } from './lib/mixed-platform-mock.mjs';
-import { validateB2Storage, preSetupDrainSnapshot, b2RequestHeaders, b2RoutePrefixes, b2PublicPrefix, b2RequestPath, b2Routes } from './mixed-platform-isolation.mjs';
+import { validateB2Storage, preSetupDrainSnapshot, b2RequestHeaders, b2RoutePrefixes, b2RequestPath, b2Routes } from './mixed-platform-isolation.mjs';
 
 test('B2 gives each platform its own single-platform route and keeps unrelated routes untouched', () => {
   const prefixes = b2RoutePrefixes('0123456789abcdef');
-  // Route keys as stored in the config: the Gemini route lives under /gemini.
-  assert.deepEqual(prefixes, { claude: '/cc', gemini: '/gemini/b2-0123456789abcdef' });
-  // Request addresses always start with the platform.
+  // Route keys as stored in the config start with the platform and are the request address prefix.
+  assert.deepEqual(prefixes, { claude: '/claude/cc', gemini: '/gemini/b2-0123456789abcdef' });
   assert.equal(b2RequestPath('claude', prefixes, 'sonnet'), '/claude/cc/v1/messages');
   assert.equal(b2RequestPath('gemini', prefixes, 'b2-gemini-synthetic'),
     '/gemini/b2-0123456789abcdef/v1beta/models/b2-gemini-synthetic:generateContent');
   assert.throws(() => b2RequestPath('unknown', prefixes, 'm'), /known platform/);
-  for (const [prefix, address] of [['', '/claude'], ['/cc', '/claude/cc'], ['/dfcache/team', '/claude/team'],
-    ['/gemini', '/gemini'], ['/gemini/team', '/gemini/team']]) {
-    assert.equal(b2PublicPrefix(prefix), address);
-  }
 
   const original = [
-    { id: 1, prefix: '', name: '', enabled: true, cachePolicy: { cacheType: 'current_high_cache' } },
-    // /cc may still carry a leftover platform field or the legacy per-platform switches.
-    { id: 2, prefix: '/cc', name: '/cc', enabled: false, platform: 'claude', cachePolicy: { cacheType: 'prefix_tool' },
-      platforms: { claude: { enabled: true }, gemini: { enabled: true } }, modelRule: { mode: 'allow_list', rules: ['x'] } },
+    { id: 1, prefix: '/claude', name: '/claude', enabled: true, cachePolicy: { cacheType: 'current_high_cache' } },
+    // /claude/cc may carry an explicit platform field.
+    { id: 2, prefix: '/claude/cc', name: '/claude/cc', enabled: false, platform: 'claude', cachePolicy: { cacheType: 'prefix_tool' },
+      modelRule: { mode: 'allow_list', rules: ['x'] } },
     { id: 7, prefix: '/gemini/team', name: 'team', enabled: true, platform: 'gemini' },
   ];
   const snapshot = structuredClone(original);
@@ -35,10 +30,9 @@ test('B2 gives each platform its own single-platform route and keeps unrelated r
   const policy = { enabled: true, cachePolicy: { cacheType: 'no_cache' }, features: {}, promptInjection: {},
     accountRule: { mode: 'allow_all', rules: [] }, modelRule: { mode: 'allow_all', rules: [] } };
   // The Claude route carries no platform field at all; the Gemini route says so explicitly.
-  assert.deepEqual(routes[1], { id: 2, prefix: '/cc', name: '/cc', ...policy });
+  assert.deepEqual(routes[1], { id: 2, prefix: '/claude/cc', name: '/claude/cc', ...policy });
   assert.deepEqual(routes[3], { id: 0, prefix: prefixes.gemini, name: 'B2 0123456789abcdef gemini', ...policy, platform: 'gemini' });
-  assert.equal(routes.some((route) => 'platforms' in route), false);
-  assert.throws(() => b2Routes([original[0]], prefixes, 'x'), /existing \/cc route/);
+  assert.throws(() => b2Routes([original[0]], prefixes, 'x'), /existing \/claude\/cc route/);
 });
 
 test('B2 sends each protocol its accepted downstream key header without mixing platforms', () => {

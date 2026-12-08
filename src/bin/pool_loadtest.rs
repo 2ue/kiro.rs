@@ -76,8 +76,6 @@ struct Args {
     tool_input_depth: usize,
     #[arg(long, default_value_t = 0)]
     tool_count: usize,
-    #[arg(long)]
-    dfcache_route: Option<String>,
     #[arg(long, default_value_t = 60)]
     timeout_secs: u64,
     #[arg(long)]
@@ -297,10 +295,7 @@ async fn main() -> anyhow::Result<()> {
         sleep(Duration::from_millis(150)).await;
     }
 
-    let route = args
-        .dfcache_route
-        .clone()
-        .unwrap_or_else(|| args.route.clone());
+    let route = args.route.clone();
     let config = RunConfig {
         base_url: args.base_url,
         route,
@@ -2338,7 +2333,7 @@ mod tests {
     fn test_config(payload_case: PayloadCase) -> RunConfig {
         RunConfig {
             base_url: "http://127.0.0.1:19022".to_string(),
-            route: "/cc/v1/messages".to_string(),
+            route: "/claude/cc/v1/messages".to_string(),
             model: "claude-sonnet-4-20250514".to_string(),
             concurrency: 1,
             requests: 1,
