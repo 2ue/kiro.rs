@@ -306,6 +306,16 @@ export function sortAccounts(accounts: readonly Account[], statuses: StatusMap, 
     .map((item) => item.account)
 }
 
+export type RecoveryAction = 'cooldown' | 'auto_disabled'
+
+/** “测试并恢复”对一个账号要清什么：冷却中的清冷却，被自动禁用的清自动禁用；两样都没有就不在处理范围内。 */
+export function recoveryActions(account: Pick<Account, 'autoDisabled'>, status: AccountStatus | undefined): RecoveryAction[] {
+  const actions: RecoveryAction[] = []
+  if ((status?.cooldownRemainingSecs ?? 0) > 0) actions.push('cooldown')
+  if (account.autoDisabled) actions.push('auto_disabled')
+  return actions
+}
+
 /** 两组筛选是否相同；关键字不看首尾空白，运行状态不看勾选的先后。 */
 export function filtersEqual(left: AccountListFilters, right: AccountListFilters): boolean {
   const key = (filters: AccountListFilters) =>

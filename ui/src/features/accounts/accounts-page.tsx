@@ -51,7 +51,7 @@ import { buildAccountTestModelOptions, defaultAccountTestModelForOptions, DEFAUL
 import { cn, extractErrorMessage } from "@/lib/utils";
 import type { Account, AccountStatus } from "@/types/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CheckCircle2, Download, Filter, ListChecks, Plus, Power, RefreshCw, RotateCcw, Trash2, Upload, Users, X } from "lucide-react";
+import { CheckCircle2, Download, Filter, HeartPulse, ListChecks, Plus, Power, RefreshCw, RotateCcw, Trash2, Upload, Users, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -81,6 +81,7 @@ import {
   pageSelectionState,
   paginate,
   pruneSelection,
+  recoveryActions,
   sortAccounts,
   sortOrderIsFixed,
   toggleSelectOne,
@@ -322,6 +323,7 @@ export function AccountsPage() {
   const selectedDisabled = selectedAccounts.filter((a) => !a.enabled);
   const selectedCooling = selectedAccounts.filter((a) => (statusMap.get(a.id)?.cooldownRemainingSecs ?? 0) > 0);
   const selectedAutoDisabled = selectedAccounts.filter((a) => a.autoDisabled);
+  const selectedRecoverable = selectedAccounts.filter((a) => recoveryActions(a, statusMap.get(a.id)).length > 0);
   const allDisabled = accounts.filter((a) => !a.enabled);
   const batchBusy = Boolean(batch.state?.running);
 
@@ -348,24 +350,46 @@ export function AccountsPage() {
     return confirm({ ...second, tone: "danger" });
   };
 
+  /** 用单个测试时的默认模型给账号发一条最小请求；批量测试和“测试并恢复”共用。 */
+  const probeAccount = async (account: Account): Promise<{ ok: boolean; message: string }> => {
+    const platformCatalog = await getAccountModelCatalog(account.platform);
+    const model = defaultAccountTestModelForOptions(buildAccountTestModelOptions(platformCatalog.models, account.supportedModels, account.platform), account.platform);
+    if (!model) return { ok: false, message: "当前平台没有可用测试模型，请先填写支持模型或同步目录" };
+    const result = await testAccount(account.id, { model, prompt: DEFAULT_TEST_PROMPT });
+    const detail = [`模型 ${result.model || model}`, result.status ? `HTTP ${result.status}` : null, result.response ? `响应：${result.response.slice(0, 60)}` : null]
+      .filter(Boolean)
+      .join(" · ");
+    return result.ok ? { ok: true, message: detail } : { ok: false, message: `${result.message || "测试失败"}（${detail}）` };
+  };
+
   const batchTest = () => {
     const byId = new Map(selectedAccounts.map((a) => [a.id, a]));
     startBatch(`批量测试（${selectedAccounts.length} 个账号）`, selectedAccounts, async (item) => {
       const account = byId.get(item.id);
       if (!account) return {status:'skipped',message:'账号已不存在'};
-      const platformCatalog = await getAccountModelCatalog(account.platform);
-      const model = defaultAccountTestModelForOptions(buildAccountTestModelOptions(platformCatalog.models, account.supportedModels, account.platform), account.platform);
-      if (!model) return {status:'failed',message:'当前平台没有可用测试模型，请先填写支持模型或同步目录'};
-      const result = await testAccount(item.id, { model, prompt: DEFAULT_TEST_PROMPT });
-      const detail = [`模型 ${result.model || model}`, result.status ? `HTTP ${result.status}` : null, result.response ? `响应：${result.response.slice(0, 60)}` : null]
-        .filter(Boolean)
-        .join(" · ");
-      return result.ok
-        ? { status: "success", message: detail }
-        : { status: "failed", message: `${result.message || "测试失败"}（${detail}）` };
+      const probe = await probeAccount(account);
+      return { status: probe.ok ? "success" : "failed", message: probe.message };
     }, {
       description: "每个账号用单个测试时的默认模型（账号有支持模型列表时取列表里的模型）发一条最小请求，验证地址、密钥与请求头配置。",
       keepSelection: true,
+    });
+  };
+
+  /** 上游出过问题之后把还能用的账号放回来：测试通过才清冷却和自动禁用，没通过的原样不动。 */
+  const batchTestAndRecover = () => {
+    // 开始时就定下每个账号要清什么：之后重试失败项时，账号状态可能已经刷新过了。
+    const plans = new Map(selectedRecoverable.map((a) => [a.id, { account: a, actions: recoveryActions(a, statusMap.get(a.id)) }]));
+    startBatch(`测试并恢复（${selectedRecoverable.length} 个账号）`, selectedRecoverable, async (item) => {
+      const plan = plans.get(item.id);
+      if (!plan) return { status: "skipped", message: "账号已不存在" };
+      const probe = await probeAccount(plan.account);
+      if (!probe.ok) return { status: "failed", message: `${probe.message}；冷却和自动禁用保持不变` };
+      if (plan.actions.includes("cooldown")) await clearAccountCooldown(item.id);
+      if (plan.actions.includes("auto_disabled")) await clearAccountAutoDisabled(item.id);
+      const cleared = plan.actions.map((action) => (action === "cooldown" ? "冷却" : "自动禁用")).join("和");
+      return { status: "success", message: `测试通过，已清除${cleared}（${probe.message}）` };
+    }, {
+      description: "给选中项里冷却中或被自动禁用的账号各发一条最小请求：通过的清除冷却和自动禁用，马上恢复调度；没通过的保持原状。",
     });
   };
 
@@ -817,13 +841,18 @@ export function AccountsPage() {
         {selected.size > 0 && (
           <div className="mb-3 flex flex-wrap items-center gap-2 border-y border-border/70 py-2 animate-in fade-in slide-in-from-top-2 duration-150">
             <Badge tone="primary">已选 {selected.size}</Badge>
+            {/* 按用途分组：排障 | 调整 | 导出 | 删除 */}
             <Button variant="outline" size="xs" disabled={batchBusy} onClick={batchTest}><CheckCircle2 />批量测试</Button>
+            <Button variant="outline" size="xs" disabled={batchBusy || selectedRecoverable.length === 0} title="只处理选中项里冷却中或被自动禁用的账号：测试通过的清除冷却和自动禁用，没通过的保持原状" onClick={batchTestAndRecover}><HeartPulse />测试并恢复 ({selectedRecoverable.length})</Button>
+            <Button variant="outline" size="xs" disabled={batchBusy || selectedCooling.length === 0} onClick={batchClearCooldown}><RotateCcw />清除冷却 ({selectedCooling.length})</Button>
+            <Button variant="outline" size="xs" disabled={batchBusy || selectedAutoDisabled.length === 0} onClick={batchClearAutoDisabled}><RotateCcw />清除自动禁用 ({selectedAutoDisabled.length})</Button>
+            <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
             <Button variant="outline" size="xs" disabled={batchBusy} onClick={() => setBatchEditOpen(true)}><Filter />批量修改</Button>
             <Button variant="outline" size="xs" disabled={batchBusy || selectedDisabled.length === 0} onClick={() => void batchSetEnabled(true)}><Power />启用 ({selectedDisabled.length})</Button>
             <Button variant="outline" size="xs" disabled={batchBusy || selectedEnabled.length === 0} onClick={() => void batchSetEnabled(false)}><Power />停用 ({selectedEnabled.length})</Button>
-            <Button variant="outline" size="xs" disabled={batchBusy || selectedCooling.length === 0} onClick={batchClearCooldown}><RotateCcw />清除冷却 ({selectedCooling.length})</Button>
-            <Button variant="outline" size="xs" disabled={batchBusy || selectedAutoDisabled.length === 0} onClick={batchClearAutoDisabled}><RotateCcw />清除自动禁用 ({selectedAutoDisabled.length})</Button>
+            <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
             <Button variant="outline" size="xs" onClick={() => setExportOpen(true)}><Download />导出 ({selected.size})</Button>
+            <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
             <Button variant="outline" size="xs" className="text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={batchBusy} onClick={() => void batchDisableAndDelete()}>
               <Trash2 />禁用并删除 ({selected.size})
             </Button>

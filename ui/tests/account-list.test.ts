@@ -22,6 +22,7 @@ import {
   pageSelectionState,
   paginate,
   pruneSelection,
+  recoveryActions,
   skippedReasonLabel,
   sortAccounts,
   sortOrderIsFixed,
@@ -265,6 +266,16 @@ test('地址参数里不认识的值回到默认；“异常在前”不认方�
   assert.deepEqual(parsed, { filters: { ...DEFAULT_ACCOUNT_FILTERS, runtime: ['cooldown', 'failing'] }, sortBy: 'dispatch', sortOrder: 'asc' })
   assert.deepEqual(accountListStateFromParams(new URLSearchParams('sort=attention&order=desc')), { filters: DEFAULT_ACCOUNT_FILTERS, sortBy: 'attention', sortOrder: 'asc' })
   assert.equal(accountListStateToParams(new URLSearchParams(), { filters: { ...DEFAULT_ACCOUNT_FILTERS, keyword: '   ' }, sortBy: 'attention', sortOrder: 'asc' }).toString(), 'sort=attention')
+})
+
+test('“测试并恢复”的处理范围：冷却中的清冷却，被自动禁用的清自动禁用，都没有的不处理', () => {
+  assert.deepEqual(recoveryActions(a1, statuses.get(1)), ['cooldown'])
+  assert.deepEqual(recoveryActions(a3, statuses.get(3)), ['auto_disabled'])
+  assert.deepEqual(recoveryActions(account(31, { autoDisabled: true }), status(account(31), { cooldownRemainingSecs: 5 })), ['cooldown', 'auto_disabled'])
+  // 停用、并发已满、观察期都不是它管的
+  assert.deepEqual(recoveryActions(a2, statuses.get(2)), [])
+  assert.deepEqual(recoveryActions(a4, statuses.get(4)), [])
+  assert.deepEqual(recoveryActions(account(32), undefined), [])
 })
 
 test('筛选是否相同：关键字不看首尾空白，运行状态不看先后', () => {
