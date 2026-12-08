@@ -15,7 +15,7 @@
             (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)
           if (dark) document.documentElement.classList.add('dark')
           var palette = localStorage.getItem('claude-pool-console:palette')
-          if (palette === 'navy' || palette === 'graphite')
+          if (palette && palette !== 'gold' && /^[a-z]+$/.test(palette))
             document.documentElement.setAttribute('data-palette', palette)
         } catch (e) {}
       })()

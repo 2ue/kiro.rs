@@ -6,12 +6,16 @@
 
 /* ============================================================================
    Claude Pool Console 设计系统 v4 — Tailwind v4
-   三套配色，各有亮 / 暗两版，由 <html data-palette> 切换（见 app/theme.tsx）：
+   七套配色，各有亮 / 暗两版，由 <html data-palette> 切换（见 app/theme.tsx）：
      墨金（默认）  暖白底、墨色主操作、香槟金点缀、炭黑侧栏
      藏蓝 navy     冷白底、宝蓝主操作、深蓝侧栏
      石墨 graphite 纯中性灰、黑白主操作
+     青绿 qinglv   绢黄底、石青主操作、石绿点缀（千里江山图）
+     天青 tianqing 月白底、黛蓝主操作、天青点缀（汝窑）
+     竹青 zhuqing  素白底、竹青主操作、嫩绿点缀
+     朱砂 zhusha   暖白底、绛红主操作、宫墙红侧栏配琉璃黄
    用色克制：大面积只有中性色；颜色只表示品牌点缀、状态（绿 / 橙 / 红 / 蓝）和平台（Claude 赤陶 / Gemini 蓝）。
-   语义色、平台色、图表色三套共用，只在亮 / 暗之间变化。
+   语义色、平台色、图表色各套共用，只在亮 / 暗之间变化。
    ============================================================================ */
 
 @layer base {
@@ -63,7 +67,7 @@
     /* 图表网格线 */
     --chart-grid: 39 22% 88%;
 
-    /* 语义色（三套配色共用） */
+    /* 语义色（各套配色共用） */
     --destructive: 4 76% 40%;
     --destructive-foreground: 0 0% 100%;
     --success: 150 59% 30%;
@@ -329,9 +333,349 @@
 
     --chart-grid: 240 4% 17%;
   }
+
+  /* 青绿：取自《千里江山图》的石青、石绿 */
+  :root[data-palette='qinglv'] {
+    --background: 44 34% 95%;
+    --surface-subtle: 44 28% 91.5%;
+    --card: 0 0% 100%;
+    --card-foreground: 198 34% 11%;
+    --elevated: 0 0% 100%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 198 34% 11%;
+    --foreground: 198 34% 11%;
+
+    --primary: 198 68% 26%;
+    --primary-foreground: 44 50% 97%;
+    --secondary: 198 30% 24%;
+    --secondary-foreground: 44 50% 97%;
+    --muted: 44 28% 91.5%;
+    --muted-foreground: 195 10% 37%;
+    --accent: 198 68% 26%;
+    --accent-foreground: 44 50% 97%;
+
+    --brand: 163 52% 33%;
+    --brand-foreground: 0 0% 100%;
+    --brand-ink: 165 62% 24%;
+    --link: 198 72% 28%;
+
+    --border: 43 24% 86%;
+    --border-strong: 42 18% 75%;
+    --input: 42 18% 78%;
+    --ring: 192 64% 34%;
+
+    --shadow-tint: 198 45% 12%;
+    --edge: 198 35% 20% / 0.09;
+
+    --sidebar: 198 58% 14.5%;
+    --sidebar-foreground: 185 22% 86%;
+    --sidebar-muted: 190 16% 62%;
+    --sidebar-accent: 160 50% 66%;
+    --sidebar-active: 198 50% 21.5%;
+    --sidebar-border: 198 46% 20.5%;
+
+    --chart-grid: 43 24% 86%;
+  }
+
+  :root[data-palette='qinglv'].dark {
+    --background: 198 34% 6.5%;
+    --surface-subtle: 198 29% 9%;
+    --card: 198 25% 10.5%;
+    --card-foreground: 44 30% 89%;
+    --elevated: 198 21% 14%;
+    --popover: 198 23% 12%;
+    --popover-foreground: 44 30% 89%;
+    --foreground: 44 30% 89%;
+
+    --primary: 164 46% 58%;
+    --primary-foreground: 198 55% 8%;
+    --secondary: 44 16% 85%;
+    --secondary-foreground: 198 34% 11%;
+    --muted: 198 20% 15.5%;
+    --muted-foreground: 190 10% 62%;
+    --accent: 164 46% 58%;
+    --accent-foreground: 198 55% 8%;
+
+    --brand: 164 46% 58%;
+    --brand-foreground: 198 55% 8%;
+    --brand-ink: 164 52% 66%;
+    --link: 192 62% 68%;
+
+    --border: 198 18% 18.5%;
+    --border-strong: 197 14% 28%;
+    --input: 197 14% 24%;
+    --ring: 164 46% 58%;
+
+    --shadow-tint: 198 60% 3%;
+    --edge: 44 40% 95% / 0.08;
+
+    --sidebar: 198 38% 5.5%;
+    --sidebar-foreground: 185 20% 80%;
+    --sidebar-muted: 190 13% 53%;
+    --sidebar-accent: 162 48% 62%;
+    --sidebar-active: 198 30% 13%;
+    --sidebar-border: 198 26% 13.5%;
+
+    --chart-grid: 198 18% 18.5%;
+  }
+
+  /* 天青：汝窑的釉色，配鸦青 */
+  :root[data-palette='tianqing'] {
+    --background: 190 26% 96%;
+    --surface-subtle: 190 22% 92.5%;
+    --card: 0 0% 100%;
+    --card-foreground: 205 28% 12%;
+    --elevated: 0 0% 100%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 205 28% 12%;
+    --foreground: 205 28% 12%;
+
+    --primary: 205 30% 28%;
+    --primary-foreground: 190 40% 98%;
+    --secondary: 205 16% 32%;
+    --secondary-foreground: 190 40% 98%;
+    --muted: 190 22% 92.5%;
+    --muted-foreground: 200 9% 39%;
+    --accent: 205 30% 28%;
+    --accent-foreground: 190 40% 98%;
+
+    --brand: 182 36% 46%;
+    --brand-foreground: 205 40% 8%;
+    --brand-ink: 186 52% 25%;
+    --link: 186 52% 25%;
+
+    --border: 190 20% 87%;
+    --border-strong: 192 15% 76%;
+    --input: 192 15% 79%;
+    --ring: 184 44% 36%;
+
+    --shadow-tint: 205 40% 13%;
+    --edge: 205 30% 22% / 0.08;
+
+    --sidebar: 203 26% 16%;
+    --sidebar-foreground: 188 20% 87%;
+    --sidebar-muted: 194 12% 63%;
+    --sidebar-accent: 180 40% 72%;
+    --sidebar-active: 203 22% 23%;
+    --sidebar-border: 203 20% 22%;
+
+    --chart-grid: 190 20% 87%;
+  }
+
+  :root[data-palette='tianqing'].dark {
+    --background: 203 22% 7%;
+    --surface-subtle: 203 19% 9.5%;
+    --card: 203 17% 11%;
+    --card-foreground: 188 22% 90%;
+    --elevated: 203 15% 14.5%;
+    --popover: 203 16% 12.5%;
+    --popover-foreground: 188 22% 90%;
+    --foreground: 188 22% 90%;
+
+    --primary: 180 38% 66%;
+    --primary-foreground: 203 45% 8%;
+    --secondary: 190 14% 85%;
+    --secondary-foreground: 205 28% 12%;
+    --muted: 203 14% 16%;
+    --muted-foreground: 195 9% 62%;
+    --accent: 180 38% 66%;
+    --accent-foreground: 203 45% 8%;
+
+    --brand: 180 38% 66%;
+    --brand-foreground: 203 45% 8%;
+    --brand-ink: 180 44% 72%;
+    --link: 180 44% 72%;
+
+    --border: 203 13% 19%;
+    --border-strong: 202 11% 29%;
+    --input: 202 11% 25%;
+    --ring: 180 38% 66%;
+
+    --shadow-tint: 203 55% 3%;
+    --edge: 188 40% 96% / 0.08;
+
+    --sidebar: 203 26% 5.5%;
+    --sidebar-foreground: 188 18% 80%;
+    --sidebar-muted: 194 11% 54%;
+    --sidebar-accent: 180 38% 68%;
+    --sidebar-active: 203 20% 13.5%;
+    --sidebar-border: 203 18% 14%;
+
+    --chart-grid: 203 13% 19%;
+  }
+
+  /* 竹青：竹林的深浅两种绿；链接用靛青，和“成功”的绿分开 */
+  :root[data-palette='zhuqing'] {
+    --background: 84 22% 95.5%;
+    --surface-subtle: 84 18% 92%;
+    --card: 0 0% 100%;
+    --card-foreground: 150 26% 10%;
+    --elevated: 0 0% 100%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 150 26% 10%;
+    --foreground: 150 26% 10%;
+
+    --primary: 150 42% 24%;
+    --primary-foreground: 84 45% 97%;
+    --secondary: 150 18% 26%;
+    --secondary-foreground: 84 45% 97%;
+    --muted: 84 18% 92%;
+    --muted-foreground: 130 8% 37%;
+    --accent: 150 42% 24%;
+    --accent-foreground: 84 45% 97%;
+
+    --brand: 92 44% 40%;
+    --brand-foreground: 150 45% 7%;
+    --brand-ink: 120 46% 24%;
+    --link: 196 70% 27%;
+
+    --border: 86 18% 86%;
+    --border-strong: 90 13% 75%;
+    --input: 90 13% 78%;
+    --ring: 140 44% 34%;
+
+    --shadow-tint: 150 40% 11%;
+    --edge: 150 30% 18% / 0.09;
+
+    --sidebar: 150 36% 12.5%;
+    --sidebar-foreground: 100 18% 86%;
+    --sidebar-muted: 115 11% 60%;
+    --sidebar-accent: 88 54% 66%;
+    --sidebar-active: 150 30% 19%;
+    --sidebar-border: 150 27% 18.5%;
+
+    --chart-grid: 86 18% 86%;
+  }
+
+  :root[data-palette='zhuqing'].dark {
+    --background: 150 22% 6%;
+    --surface-subtle: 150 19% 8.5%;
+    --card: 150 16% 10%;
+    --card-foreground: 84 22% 89%;
+    --elevated: 150 14% 13.5%;
+    --popover: 150 15% 11.5%;
+    --popover-foreground: 84 22% 89%;
+    --foreground: 84 22% 89%;
+
+    --primary: 90 48% 62%;
+    --primary-foreground: 150 55% 7%;
+    --secondary: 84 14% 85%;
+    --secondary-foreground: 150 26% 10%;
+    --muted: 150 13% 15%;
+    --muted-foreground: 115 8% 62%;
+    --accent: 90 48% 62%;
+    --accent-foreground: 150 55% 7%;
+
+    --brand: 90 48% 62%;
+    --brand-foreground: 150 55% 7%;
+    --brand-ink: 92 52% 70%;
+    --link: 190 58% 68%;
+
+    --border: 150 12% 18%;
+    --border-strong: 148 10% 28%;
+    --input: 148 10% 24%;
+    --ring: 90 48% 62%;
+
+    --shadow-tint: 150 60% 3%;
+    --edge: 84 40% 95% / 0.08;
+
+    --sidebar: 150 28% 5%;
+    --sidebar-foreground: 100 16% 80%;
+    --sidebar-muted: 115 10% 52%;
+    --sidebar-accent: 88 52% 64%;
+    --sidebar-active: 150 22% 12.5%;
+    --sidebar-border: 150 20% 13%;
+
+    --chart-grid: 150 12% 18%;
+  }
+
+  /* 朱砂：宫墙红配琉璃黄。红色只给主操作和侧栏，链接、标记、焦点环用金色，不和“错误”的红混在一起；暗色下主操作也改用琉璃黄 */
+  :root[data-palette='zhusha'] {
+    --background: 34 34% 96%;
+    --surface-subtle: 34 28% 92.5%;
+    --card: 0 0% 100%;
+    --card-foreground: 8 24% 11%;
+    --elevated: 0 0% 100%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 8 24% 11%;
+    --foreground: 8 24% 11%;
+
+    --primary: 356 54% 30%;
+    --primary-foreground: 38 70% 97%;
+    --secondary: 8 18% 27%;
+    --secondary-foreground: 38 70% 97%;
+    --muted: 34 28% 92.5%;
+    --muted-foreground: 16 8% 38%;
+    --accent: 356 54% 30%;
+    --accent-foreground: 38 70% 97%;
+
+    --brand: 40 78% 44%;
+    --brand-foreground: 8 40% 9%;
+    --brand-ink: 34 74% 28%;
+    --link: 34 74% 28%;
+
+    --border: 32 24% 87%;
+    --border-strong: 30 18% 76%;
+    --input: 30 18% 79%;
+    --ring: 38 82% 36%;
+
+    --shadow-tint: 8 40% 12%;
+    --edge: 8 30% 20% / 0.09;
+
+    --sidebar: 4 56% 22%;
+    --sidebar-foreground: 36 44% 90%;
+    --sidebar-muted: 24 26% 70%;
+    --sidebar-accent: 42 84% 66%;
+    --sidebar-active: 4 50% 30%;
+    --sidebar-border: 4 46% 29%;
+
+    --chart-grid: 32 24% 87%;
+  }
+
+  :root[data-palette='zhusha'].dark {
+    --background: 8 15% 6%;
+    --surface-subtle: 8 13% 8.5%;
+    --card: 8 11% 10%;
+    --card-foreground: 36 30% 89%;
+    --elevated: 8 10% 13.5%;
+    --popover: 8 10% 11.5%;
+    --popover-foreground: 36 30% 89%;
+    --foreground: 36 30% 89%;
+
+    --primary: 42 76% 62%;
+    --primary-foreground: 8 55% 8%;
+    --secondary: 36 16% 85%;
+    --secondary-foreground: 8 24% 11%;
+    --muted: 8 9% 15%;
+    --muted-foreground: 20 9% 62%;
+    --accent: 42 76% 62%;
+    --accent-foreground: 8 55% 8%;
+
+    --brand: 42 76% 62%;
+    --brand-foreground: 8 55% 8%;
+    --brand-ink: 41 80% 69%;
+    --link: 41 80% 69%;
+
+    --border: 8 9% 18%;
+    --border-strong: 8 8% 28%;
+    --input: 8 8% 24%;
+    --ring: 42 76% 62%;
+
+    --shadow-tint: 8 60% 3%;
+    --edge: 36 40% 95% / 0.08;
+
+    --sidebar: 4 48% 10%;
+    --sidebar-foreground: 32 26% 83%;
+    --sidebar-muted: 18 14% 57%;
+    --sidebar-accent: 42 84% 66%;
+    --sidebar-active: 4 42% 17.5%;
+    --sidebar-border: 4 38% 16.5%;
+
+    --chart-grid: 8 9% 18%;
+  }
 }
 
-/* 总览分时趋势专用分类色（三套配色共用）。
+/* 总览分时趋势专用分类色（各套配色共用）。
  * 语义：1 蓝=主体/正常，2 金=需关注，3 青绿=成功/恢复，4 砖红=失败，5 墨蓝=其他。
  * 第 5 位与蓝同色系，靠明度拉开（亮色取深、暗色取浅）。任意两色在正常视觉和红、绿、蓝三类色盲模拟下的
  * OKLab 色差都不低于 0.10，其中“成功 / 失败”这一对在绿色盲下为 0.12。
