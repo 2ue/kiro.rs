@@ -6,6 +6,8 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useRuntimeConfig } from '@/hooks/use-runtime-config'
 import { Link, useSearchParams } from 'react-router-dom'
 import { withNavigationPlatform } from '@/lib/platform-navigation'
+import { OptionSelect } from '@/features/shared/option-select'
+import { useUsageFilterOptions } from '@/features/shared/use-usage-filter-options'
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
@@ -573,6 +575,7 @@ function RecordsView({
     !!endpoint.trim() || !!conversationId.trim() || !!requestApiKeyId.trim() ||
     accountSelection !== 'all' || !!minCacheRead.trim()
   const showAdvancedFilters = advancedOpen || hasAdvancedFilters
+  const filterOptions = useUsageFilterOptions(platformQuery(platform), showAdvancedFilters)
   const selectedAccountId = useMemo(() => parseAccountSelection(accountSelection), [accountSelection])
   const normalizedRequestApiKeyId = normalizeRequestApiKeyId(requestApiKeyIdD)
   const requestApiKeyIdInvalid = Boolean(requestApiKeyId.trim() && !normalizeRequestApiKeyId(requestApiKeyId))
@@ -724,11 +727,15 @@ function RecordsView({
                 />
               </FilterField>
               <FilterField label="模型">
-                <Input
-                  placeholder="claude-opus-4.8"
+                <OptionSelect
                   value={model}
-                  onChange={(e) => { setModel(e.target.value); setPage(1) }}
-                  className="h-9 text-xs"
+                  onChange={(value) => { setModel(value); setPage(1) }}
+                  options={filterOptions.models}
+                  allLabel="全部模型"
+                  searchPlaceholder="搜索模型"
+                  size="default"
+                  mono
+                  aria-label="按模型筛选"
                 />
               </FilterField>
               <FilterField label="时间范围" className="md:col-span-2">
@@ -794,11 +801,14 @@ function RecordsView({
                     />
                   </FilterField>
                   <FilterField label="入口路径">
-                    <Input
-                      placeholder="/claude/cc/v1/messages"
+                    <OptionSelect
                       value={endpoint}
-                      onChange={(e) => { setEndpoint(e.target.value); setPage(1) }}
-                      className="h-8 text-xs"
+                      onChange={(value) => { setEndpoint(value); setPage(1) }}
+                      options={filterOptions.endpoints}
+                      allLabel="全部入口"
+                      searchPlaceholder="搜索路径"
+                      mono
+                      aria-label="按入口路径筛选"
                     />
                   </FilterField>
                   <FilterField label="会话 ID">
@@ -809,15 +819,15 @@ function RecordsView({
                       className="h-8 font-mono text-xs"
                     />
                   </FilterField>
-                  <FilterField label="请求渠道 ID">
+                  <FilterField label="请求渠道">
                     <div>
-                      <Input
-                        placeholder="完整 64 位 SHA-256 digest"
+                      <OptionSelect
                         value={requestApiKeyId}
-                        maxLength={64}
-                        aria-invalid={requestApiKeyIdInvalid}
-                        onChange={(e) => { setRequestApiKeyId(e.target.value); setPage(1) }}
-                        className="h-8 font-mono text-xs"
+                        onChange={(value) => { setRequestApiKeyId(value); setPage(1) }}
+                        options={filterOptions.keys}
+                        allLabel="全部渠道"
+                        searchPlaceholder="搜索名称或粘贴渠道 ID"
+                        aria-label="按请求渠道筛选"
                       />
                       {requestApiKeyIdInvalid && (
                         <div className="mt-1 text-[0.68rem] text-destructive">无效值不会发送；请复制完整渠道 ID</div>

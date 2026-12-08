@@ -1,5 +1,8 @@
 import { analysisPlatform, platformQuery, platformSearch, scopedLink, analysisError } from '@/features/shared/analysis-platform'
 import { PlatformFilter } from '@/features/shared/platform-filter'
+import { accountOptions } from '@/features/shared/filter-options'
+import { OptionSelect } from '@/features/shared/option-select'
+import { useUsageFilterOptions } from '@/features/shared/use-usage-filter-options'
 import type { Platform } from '@/types/routes'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -19,7 +22,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAccountEventWindowSummary, useAuditLogsPage, useUsageDashboardAccountRisk } from '@/hooks/use-usage'
-import { useAccountQualityHistory } from '@/hooks/use-accounts'
+import { useAccountQualityHistory, useAccounts } from '@/hooks/use-accounts'
 import { ACTOR_LABELS, accountEventView, summarizeAccountEvents, summaryHonorsWindow, summaryTiles } from '@/features/audit/account-events'
 import {
   bucketDescription,
@@ -197,6 +200,8 @@ export function AccountRiskPage() {
     limit: 50,
   }))
 
+  const accounts = useAccounts(platformQuery(platform))
+  const filterOptions = useUsageFilterOptions(platformQuery(platform), false)
   const scopedSubmitted = { ...submitted, platform: platformQuery(platform) }
   const riskQuery = useUsageDashboardAccountRisk(scopedSubmitted)
   useEffect(() => {
@@ -299,11 +304,28 @@ export function AccountRiskPage() {
           <Field label="严重阈值">
             <Input value={criticalInput} inputMode="numeric" onChange={(e) => setCriticalInput(e.target.value)} />
           </Field>
-          <Field label="账号 ID">
-            <Input placeholder="全部" value={poolInput} onChange={(e) => setPoolInput(e.target.value)} />
+          <Field label="账号">
+            <OptionSelect
+              value={poolInput}
+              onChange={setPoolInput}
+              options={accountOptions(accounts.data?.accounts ?? [])}
+              allLabel="全部账号"
+              searchPlaceholder="搜索名称或 ID"
+              size="default"
+              aria-label="账号"
+            />
           </Field>
-          <Field label="路径">
-            <Input placeholder="全部" value={endpointInput} onChange={(e) => setEndpointInput(e.target.value)} />
+          <Field label="入口路径">
+            <OptionSelect
+              value={endpointInput}
+              onChange={setEndpointInput}
+              options={filterOptions.endpoints}
+              allLabel="全部入口"
+              searchPlaceholder="搜索路径"
+              size="default"
+              mono
+              aria-label="入口路径"
+            />
           </Field>
           <Field label="流式">
             <Select value={streamFilter} onValueChange={(value) => setStreamFilter(value as StreamFilter)}>
@@ -318,7 +340,16 @@ export function AccountRiskPage() {
             </Select>
           </Field>
           <Field label="模型" className="md:col-span-2 xl:col-span-2">
-            <Input placeholder="全部" value={modelInput} onChange={(e) => setModelInput(e.target.value)} />
+            <OptionSelect
+              value={modelInput}
+              onChange={setModelInput}
+              options={filterOptions.models}
+              allLabel="全部模型"
+              searchPlaceholder="搜索模型"
+              size="default"
+              mono
+              aria-label="模型"
+            />
           </Field>
         </div>
         {data && (
