@@ -139,36 +139,38 @@ docker compose -f docker-compose.database.yml up -d
 自建镜像：
 
 ```bash
-docker build -t "claude-pool:$CLAUDE_POOL_VERSION" .
-CLAUDE_POOL_IMAGE=claude-pool \
+docker build -t "gateway-pool:$CLAUDE_POOL_VERSION" .
+CLAUDE_POOL_IMAGE=gateway-pool \
   docker compose -f docker-compose.database.yml up -d
 ```
 
 ## 分支与发布
 
-`claude-pool` 维护在仓库 `2ue/kiro.rs` 的 **`claude-main`** 分支上，是一条独立主线：只单向从 `main` 合入通用修复，永不合回 `main`。版本号、tag、镜像都与 `main` 隔离：
+本分支 **`gateway-main`** 是从 `claude-main`（1.0.21）硬分叉出来的独立主线：在 Claude 之外接入了 Gemini，路由按平台分。它不合回 `claude-main`，`claude-main` 之后的改动也不自动合进来，需要的逐个移植。三条线的版本号、tag、镜像互不相干：
 
-| 项 | `claude-main` | `main`（kiro-rs） |
-|---|---|---|
-| 包名 / 二进制 | `claude-pool` | `kiro-rs` |
-| 版本来源 | `Cargo.toml` 的 `[package].version` | `Cargo.toml` |
-| 发布 tag | `claude-vMAJOR.MINOR.PATCH` | `vMAJOR.MINOR.PATCH` |
-| 镜像 | `ghcr.io/2ue/claude-pool`、`docker.io/<user>/claude-pool` | `ghcr.io/2ue/kiro-rs` |
-| 质量门禁 | 对 `claude-main` 的 push / PR 跑全量门禁 | 对 `main` |
+| 项 | `gateway-main`（本分支） | `claude-main` | `main`（kiro-rs） |
+|---|---|---|---|
+| 包名 / 二进制 | `claude-pool` | `claude-pool` | `kiro-rs` |
+| 版本来源 | `Cargo.toml` 的 `[package].version`，从分叉时的 1.0.21 往下排 | `Cargo.toml` | `Cargo.toml` |
+| 发布 tag | `gateway-vMAJOR.MINOR.PATCH` | `claude-vMAJOR.MINOR.PATCH` | `vMAJOR.MINOR.PATCH` |
+| 镜像 | `ghcr.io/2ue/gateway-pool`、`docker.io/<user>/gateway-pool` | `ghcr.io/2ue/claude-pool`、`docker.io/<user>/claude-pool` | `ghcr.io/2ue/kiro-rs` |
+| 质量门禁 | 对 `gateway-main` 的 push / PR 跑全量门禁 | 对 `claude-main` | 对 `main` |
 
-发布步骤（在 `claude-main` 的 worktree 内执行）：
+改名的只有镜像和 tag。镜像里的程序名（`claude-pool`）、环境变量（`CLAUDE_POOL_*`）、compose 里的容器名都没有改。
+
+发布步骤（在 `gateway-main` 上执行）：
 
 ```bash
-# 1. 顺延版本号：Cargo.toml、Cargo.lock、package.json、ui/package.json 四处一致
+# 1. 版本号：Cargo.toml、Cargo.lock、package.json、ui/package.json 四处一致
 # 2. 提交
 release_version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
 git commit -am "chore(release): $release_version"
-# 3. 推送分支并打 tag，tag 必须严格等于 claude-v + Cargo 版本
-git push origin claude-main
-git tag "claude-v$release_version" && git push origin "claude-v$release_version"
+# 3. 推送分支并打 tag，tag 必须严格等于 gateway-v + Cargo 版本
+git push origin gateway-main
+git tag "gateway-v$release_version" && git push origin "gateway-v$release_version"
 ```
 
-tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Cargo 版本一致、运行 release 档质量门禁、构建 amd64 与 arm64 镜像并推送多架构 manifest；`latest` 只在 `claude-v*` 命名空间内按最高版本更新。
+tag 推送后 `Publish Gateway Pool Docker Images` 工作流会校验 tag 与 Cargo 版本一致、运行 release 档质量门禁、构建 amd64 与 arm64 镜像并推送多架构 manifest；`latest` 只在 `gateway-v*` 命名空间内按最高版本更新。发布镜像之前，同一个提交在 `gateway-main` 上的全量质量门禁必须已经通过。
 
 `docker-compose.yml` 和 `docker-compose.deploy.yml` 连接已有基础设施；`docker-compose.database.yml` 启动应用、PostgreSQL 和 Redis；`docker-compose.local-infra.yml` 只启动本地开发依赖。详见 [Docker 部署](docs/ai-docker-compose-deployment.md)。
 
@@ -294,7 +296,7 @@ Gemini 当前支持 `returnRequestModel`，回写 `modelVersion`；其余 Claude
 | `CLAUDE_POOL_NEW_UI_*` | 对应 UI 变量的优先读取形式 |
 | `CLAUDE_POOL_CAPTURE_DIR` | 诊断采集目录，默认 `logs/llm-capture` |
 | `CLAUDE_POOL_HTTP_DRAIN_SECS` | 优雅退出时 HTTP 排空等待，默认 `45s` |
-| `CLAUDE_POOL_IMAGE`、`CLAUDE_POOL_VERSION` | Compose 镜像仓库与 tag，默认 `ghcr.io/2ue/claude-pool:latest` |
+| `CLAUDE_POOL_IMAGE`、`CLAUDE_POOL_VERSION` | Compose 镜像仓库与 tag，默认 `ghcr.io/2ue/gateway-pool:latest` |
 | `CLAUDE_POOL_POSTGRES_DB`、`CLAUDE_POOL_POSTGRES_USER`、`CLAUDE_POOL_POSTGRES_PASSWORD` | Compose 数据库名、用户、密码 |
 | `CLAUDE_POOL_POSTGRES_PORT`、`CLAUDE_POOL_REDIS_PORT` | 本地依赖宿主端口，默认 `25432`、`26379` |
 

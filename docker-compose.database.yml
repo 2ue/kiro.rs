@@ -43,7 +43,7 @@ services:
     restart: unless-stopped
 
   claude-pool-app:
-    image: ${CLAUDE_POOL_IMAGE:-ghcr.io/2ue/claude-pool}:${CLAUDE_POOL_VERSION:-latest}
+    image: ${CLAUDE_POOL_IMAGE:-ghcr.io/2ue/gateway-pool}:${CLAUDE_POOL_VERSION:-latest}
     container_name: claude-pool-app
     depends_on:
       claude-pool-postgres:

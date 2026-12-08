@@ -40,7 +40,7 @@
 
 | # | 决策 |
 |---|---|
-| 1 | 一份代码，不硬分叉；目标维护线为 `claude-main`，实施在其派生 worktree `../2ue_kiro.rs-platform-refactor` 的 `feat/platform-refactor`，逐步本地提交；不碰 main 与现网。发布沿用 `claude-vX.Y.Z`，本轮不执行推送或发布 |
+| 1 | 一份代码，不硬分叉；目标维护线为 `claude-main`，实施在其派生 worktree `../2ue_kiro.rs-platform-refactor` 的 `feat/platform-refactor`，逐步本地提交；不碰 main 与现网。发布沿用 `claude-vX.Y.Z`，本轮不执行推送或发布。**2026-12-08 改为**：不合入 `claude-main`，从 `claude-main`（1.0.21）硬分叉为 `gateway-main`；tag 用 `gateway-vX.Y.Z`，镜像用 `gateway-pool`，版本号从分叉时的 1.0.21 往下排；`claude-main` 之后的改动不自动合入，需要的逐个移植（[10 第 3 节](10-验收.md#3-发布)） |
 | 2 | 按 R0→R9→G1→G7 顺序推进；2026-12-04继续实施决定：R9本地验收/提交后继续本地G1–G7，实际发布单独待授权与真实结果，不伪造完成 |
 | 3 | 第一期 Claude 对外行为不变：48 个 golden 用例逐字节一致，现有测试断言不改 |
 | 4 | 平台由请求进入的入口协议决定，不由模型名决定 |

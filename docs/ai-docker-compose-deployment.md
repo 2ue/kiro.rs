@@ -41,11 +41,11 @@ docker compose -f docker-compose.database.yml ps
 docker compose -f docker-compose.database.yml logs --tail=100 claude-pool-app
 ```
 
-`CLAUDE_POOL_IMAGE` 默认 `ghcr.io/2ue/claude-pool`，`CLAUDE_POOL_PORT` 默认 `8990`，`CLAUDE_POOL_VERSION` 默认 `latest`。部署自建镜像时：
+`CLAUDE_POOL_IMAGE` 默认 `ghcr.io/2ue/gateway-pool`，`CLAUDE_POOL_PORT` 默认 `8990`，`CLAUDE_POOL_VERSION` 默认 `latest`。部署自建镜像时：
 
 ```bash
-docker build -t claude-pool:1.0.0 .
-CLAUDE_POOL_IMAGE=claude-pool CLAUDE_POOL_VERSION=1.0.0 \
+docker build -t gateway-pool:1.0.21 .
+CLAUDE_POOL_IMAGE=gateway-pool CLAUDE_POOL_VERSION=1.0.21 \
   docker compose -f docker-compose.database.yml up -d
 ```
 

@@ -2,13 +2,13 @@
 
 import { spawnSync } from "node:child_process";
 
-// claude-main releases are tagged `claude-vMAJOR.MINOR.PATCH` so they never collide with the
-// `v*` tags of the main branch in the same repository.
+// gateway-main releases are tagged `gateway-vMAJOR.MINOR.PATCH` so they never collide with the
+// `claude-v*` tags of claude-main or the `v*` tags of main in the same repository.
 const tag = process.argv[2] ?? "";
-const match = /^claude-v([0-9]+\.[0-9]+\.[0-9]+)$/.exec(tag);
+const match = /^gateway-v([0-9]+\.[0-9]+\.[0-9]+)$/.exec(tag);
 if (!match) {
   console.error(
-    `Release tags must use claude-vMAJOR.MINOR.PATCH format; received ${JSON.stringify(tag)}.`,
+    `Release tags must use gateway-vMAJOR.MINOR.PATCH format; received ${JSON.stringify(tag)}.`,
   );
   process.exit(1);
 }

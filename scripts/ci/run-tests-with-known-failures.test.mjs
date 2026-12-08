@@ -142,10 +142,10 @@ test("known failure list holds only fully qualified test names", () => {
   }
 });
 
-test("Quality Gate runs the full profile on claude-main pushes through the filter", () => {
+test("Quality Gate runs the full profile on gateway-main pushes through the filter", () => {
   const workflow = readFileSync(new URL("../../.github/workflows/build.yaml", import.meta.url), "utf8");
 
-  assert.match(workflow, /push:\n\s+branches:\n\s+- claude-main/);
+  assert.match(workflow, /push:\n\s+branches:\n\s+- gateway-main/);
   assert.match(workflow, /quality-\$\{\{ github\.workflow \}\}-\$\{\{ github\.event\.pull_request\.number \|\| github\.ref \}\}/);
   assert.match(workflow, /QUALITY_PROFILE: \$\{\{ inputs\.profile \|\| 'full' \}\}/);
   // Both feature sets run in parallel matrix jobs, each multi-threaded.
@@ -179,7 +179,7 @@ test("manifest checks a successful same-SHA push and exposes the documented esca
   assert.match(workflow, /workflow_dispatch run exists[\s\S]*?Manually confirm it used profile=full/);
   assert.match(workflow, /vars\.ALLOW_RELEASE_WITHOUT_FULL_QUALITY != 'true'/);
   assert.match(workflow, /vars\.ALLOW_RELEASE_WITHOUT_FULL_QUALITY == 'true'/);
-  assert.match(workflow, /Please wait for the Quality Gate run on claude-main for this commit to finish and pass, or manually dispatch the full profile/);
+  assert.match(workflow, /Please wait for the Quality Gate run on gateway-main for this commit to finish and pass, or manually dispatch the full profile/);
   // octokit 的方法名是 listWorkflowRuns（GET /actions/workflows/{id}/runs）；写错方法名只会在发版时才报
   // "is not a function"，所以在这里锁住。
   assert.match(workflow, /github\.rest\.actions\.listWorkflowRuns\(/);
