@@ -710,8 +710,14 @@ impl DispatchManager {
                                 ),
                             ));
                         }
+                        // 一次轮询里缓冲只往后追加：没找到完整事件之后，只扫新到的部分。
+                        let mut scanner = crate::dispatch::sse::SseEventScanner::default();
+                        let max_event_bytes = super::stream_runtime::max_sse_event_buffer_bytes(
+                            stream_plan.adapter(),
+                        );
                         loop {
-                            let projected = drain_sse_batch_for_downstream(
+                            let projected = drain_sse_batch_with_scanner(
+                                &mut scanner,
                                 early_commit_downstream.as_deref(),
                                 &mut buffer,
                                 projection_context.as_ref(),
@@ -766,7 +772,8 @@ impl DispatchManager {
                                                 .mark_first_upstream_chunk(route_started_at);
                                             last_chunk_at = Instant::now();
                                             buffer.extend_from_slice(&chunk);
-                                            let projected = drain_sse_batch_for_downstream(
+                                            let projected = drain_sse_batch_with_scanner(
+                                                &mut scanner,
                                                 early_commit_downstream.as_deref(),
                                                 &mut buffer,
                                                 projection_context.as_ref(),
@@ -800,7 +807,7 @@ impl DispatchManager {
                                                     ),
                                                 ));
                                             }
-                                            if buffer.len() > ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES {
+                                            if buffer.len() > max_event_bytes {
                                                 let error_type = "api_error";
                                                 tracing::warn!(
                                                     request_id = %stream_error_mask.request_id,
@@ -808,7 +815,7 @@ impl DispatchManager {
                                                     pool_id = stream_error_mask.pool_id,
                                                     pool_name = %stream_error_mask.pool_name,
                                                     buffered_bytes = buffer.len(),
-                                                    max_buffered_bytes = ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES,
+                                                    max_buffered_bytes = max_event_bytes,
                                                     terminal_event = error_type,
                                                     "account stream event buffer exceeded limit"
                                                 );
@@ -1064,15 +1071,20 @@ impl DispatchManager {
                 stream_usage_projection,
             })
         } else {
+            let non_stream_max_bytes = route
+                .ctx
+                .adapter
+                .non_stream_response_max_bytes()
+                .unwrap_or(ACCOUNT_NON_STREAM_RESPONSE_MAX_BYTES);
             let bytes = tokio::select! {
                 body = response_bytes_with_limit_and_body_timeout(
                     response,
                     response_body_timeout_secs,
-                    ACCOUNT_NON_STREAM_RESPONSE_MAX_BYTES,
+                    non_stream_max_bytes,
                 ) => body.map_err(|err| external_response_body_read_error(
                     err,
                     status,
-                    ACCOUNT_NON_STREAM_RESPONSE_MAX_BYTES,
+                    non_stream_max_bytes,
                     outbound_model.clone(),
                 ))?,
                 _ = lease.wait_until_lost() => {

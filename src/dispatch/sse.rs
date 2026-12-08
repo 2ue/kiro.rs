@@ -167,6 +167,33 @@ pub(crate) fn find_sse_event_delimiter(buffer: &[u8]) -> Option<(usize, usize)> 
     }
 }
 
+/// 在只往后追加的缓冲里找事件分隔符：上次没找到之后只扫新追加的部分，不再每来一块数据就把整个缓冲重扫一遍。
+/// 一张图片是几 MB 的单个事件，要分几百块才收齐。
+///
+/// 找到分隔符后，调用方要把这个事件从缓冲头部取走；缓冲换了内容时要换一个新的扫描器。
+#[derive(Debug, Default)]
+pub(crate) struct SseEventScanner {
+    /// 上次扫描时的缓冲长度：这之前没有完整的分隔符。
+    scanned: usize,
+}
+
+impl SseEventScanner {
+    pub(crate) fn next_delimiter(&mut self, buffer: &[u8]) -> Option<(usize, usize)> {
+        // 分隔符最长 4 个字节，可能有 3 个字节落在上次扫过的末尾。
+        let start = self.scanned.min(buffer.len()).saturating_sub(3);
+        match find_sse_event_delimiter(&buffer[start..]) {
+            Some((index, delimiter_len)) => {
+                self.scanned = 0;
+                Some((start + index, delimiter_len))
+            }
+            None => {
+                self.scanned = buffer.len();
+                None
+            }
+        }
+    }
+}
+
 pub(crate) fn complete_data_values(
     event: &mut ParsedSseEvent,
 ) -> impl Iterator<Item = (usize, &Value)> {
@@ -861,6 +888,67 @@ mod tests {
         assert!(!write_joined_json(&mut event, 100, json!({"n": 2})));
         assert!(!event.dirty);
         assert_eq!(render(&mut event), event.original);
+    }
+}
+
+#[cfg(test)]
+mod scanner_tests {
+    use super::*;
+
+    /// 把 `wire` 按 `size` 字节一块追加进缓冲，每来一块就把完整事件取走，返回取到的事件。
+    /// `verify` 时每一步都和“把整个缓冲重扫一遍”的结果对照。
+    fn drain_in_chunks(wire: &[u8], size: usize, verify: bool) -> Vec<Vec<u8>> {
+        let mut buffer = Vec::new();
+        let mut scanner = SseEventScanner::default();
+        let mut events = Vec::new();
+        for chunk in wire.chunks(size) {
+            buffer.extend_from_slice(chunk);
+            loop {
+                let found = scanner.next_delimiter(&buffer);
+                if verify {
+                    assert_eq!(
+                        found,
+                        find_sse_event_delimiter(&buffer),
+                        "chunk size {size}"
+                    );
+                }
+                let Some((index, delimiter_len)) = found else {
+                    break;
+                };
+                events.push(buffer.drain(..index + delimiter_len).collect());
+            }
+        }
+        events
+    }
+
+    #[test]
+    fn incremental_scan_matches_a_full_rescan_at_every_chunk_boundary() {
+        let wire = b"data: {\"a\":1}\n\ndata: {\"b\":2}\r\n\r\n: comment\n\nevent: x\r\ndata: 1\r\ndata: 2\r\n\r\ndata: tail\n\r\n\r\n\n\ndata: last\n\n\r\n\r\r\n\r\n";
+        let expected = drain_in_chunks(wire, wire.len(), true);
+        assert!(expected.len() >= 7, "sample must contain several events");
+        assert_eq!(
+            expected.concat().len(),
+            wire.len(),
+            "every byte ends an event"
+        );
+        for size in 1..wire.len() {
+            assert_eq!(
+                drain_in_chunks(wire, size, true),
+                expected,
+                "chunk size {size}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_multi_megabyte_single_line_event_is_found_once_its_delimiter_arrives() {
+        let mut wire = b"data: ".to_vec();
+        wire.resize(3 * 1024 * 1024, b'A');
+        wire.extend_from_slice(b"\r\n\r\ndata: next\n\n");
+        let events = drain_in_chunks(&wire, 4096, false);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].len(), 3 * 1024 * 1024 + 4);
+        assert_eq!(events[1], b"data: next\n\n");
     }
 }
 

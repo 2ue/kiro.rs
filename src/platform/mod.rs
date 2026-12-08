@@ -53,6 +53,10 @@ pub trait PlatformAdapter: Send + Sync + 'static {
         request_id: Option<String>,
         error_id: Option<String>,
     ) -> Box<dyn stream::StreamTransform>;
+    /// 这个平台的非流式响应体最多读多少字节；`None` 用调度层的默认值。
+    fn non_stream_response_max_bytes(&self) -> Option<usize> {
+        None
+    }
 }
 
 pub trait PlatformModelRules: Send + Sync {

@@ -4,6 +4,16 @@ use super::*;
 
 pub(super) const ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES: usize = 1024 * 1024;
 
+/// 上游流里单个事件（以及首个输出之前攒下的内容）最多缓冲多少字节：平台有自己的上限就用平台的。
+pub(super) fn max_sse_event_buffer_bytes(
+    adapter: &'static dyn crate::platform::PlatformAdapter,
+) -> usize {
+    adapter
+        .stream_semantics()
+        .max_event_bytes()
+        .unwrap_or(ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES)
+}
+
 const ACCOUNT_STREAM_KEEPALIVE_INTERVAL_SECS: u64 = 5;
 
 pub(super) const SAFE_EXTERNAL_STREAM_ERROR_EVENT: &str =
@@ -195,8 +205,10 @@ where
     let first_output_deadline = (config.stream_first_output_timeout_secs > 0)
         .then(|| attempt_started_at + Duration::from_secs(config.stream_first_output_timeout_secs));
     let hold_deadline = hold_deadline.filter(|_| first_output_deadline.is_none());
+    let max_event_bytes = max_sse_event_buffer_bytes(route.ctx.adapter);
+    let mut scanner = crate::dispatch::sse::SseEventScanner::default();
     loop {
-        while let Some((idx, delimiter_len)) = find_sse_event_delimiter(buffer) {
+        while let Some((idx, delimiter_len)) = scanner.next_delimiter(buffer) {
             let end = idx + delimiter_len;
             let mut event =
                 crate::dispatch::sse::parse(Bytes::from(buffer.drain(..end).collect::<Vec<_>>()));
@@ -233,14 +245,14 @@ where
                 &batch,
             ));
             prefix.extend(batch.bytes);
-            if prefix.len() > ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES {
+            if prefix.len() > max_event_bytes {
                 tracing::warn!(
                     request_id = %route.ctx.request_id,
                     error_id = %route.ctx.error_id,
                     pool_id = pool.id,
                     pool_name = %pool.name,
                     buffered_bytes = prefix.len(),
-                    max_buffered_bytes = ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES,
+                    max_buffered_bytes = max_event_bytes,
                     "account pre-output stream prefix exceeded limit before commit"
                 );
                 return Err(external_pre_output_stream_protocol_error(
@@ -255,14 +267,14 @@ where
             }
         }
 
-        if buffer.len() > ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES {
+        if buffer.len() > max_event_bytes {
             tracing::warn!(
                 request_id = %route.ctx.request_id,
                 error_id = %route.ctx.error_id,
                 pool_id = pool.id,
                 pool_name = %pool.name,
                 buffered_bytes = buffer.len(),
-                max_buffered_bytes = ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES,
+                max_buffered_bytes = max_event_bytes,
                 "account pre-output stream event buffer exceeded limit"
             );
             return Err(external_pre_output_stream_protocol_error(
@@ -1013,8 +1025,36 @@ fn drain_sse_events_for_downstream(
     .bytes
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drain_sse_batch_for_downstream(
+    early_commit: Option<&ExternalEarlyCommitDownstream>,
+    buffer: &mut Vec<u8>,
+    projection: Option<&ExternalUsageProjectionContext>,
+    capture: Option<&Arc<SyncMutex<ExternalUsageCapture>>>,
+    stream_error_mask: Option<&ExternalStreamErrorMask>,
+    plan: ExternalStreamProcessingPlan,
+    transcript_state: Option<&mut ExternalAnthropicTranscriptState>,
+    client_model: Option<&str>,
+) -> crate::dispatch::stream::StreamBatch {
+    drain_sse_batch_with_scanner(
+        &mut crate::dispatch::sse::SseEventScanner::default(),
+        early_commit,
+        buffer,
+        projection,
+        capture,
+        stream_error_mask,
+        plan,
+        transcript_state,
+        client_model,
+    )
+}
+
+/// 把缓冲里的完整事件逐个取出来处理。扫描进度记在调用方的 `scanner` 里：
+/// 同一个缓冲反复追加、反复调用时，只扫新到的部分。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drain_sse_batch_with_scanner(
+    scanner: &mut crate::dispatch::sse::SseEventScanner,
     early_commit: Option<&ExternalEarlyCommitDownstream>,
     buffer: &mut Vec<u8>,
     projection: Option<&ExternalUsageProjectionContext>,
@@ -1026,7 +1066,7 @@ pub(super) fn drain_sse_batch_for_downstream(
 ) -> crate::dispatch::stream::StreamBatch {
     let mut events = Vec::new();
     let mut out = Vec::new();
-    while let Some((idx, delimiter_len)) = find_sse_event_delimiter(buffer) {
+    while let Some((idx, delimiter_len)) = scanner.next_delimiter(buffer) {
         let end = idx + delimiter_len;
         let event =
             crate::dispatch::sse::parse(Bytes::from(buffer.drain(..end).collect::<Vec<_>>()));
@@ -1501,6 +1541,32 @@ mod gemini_stream_lifecycle_tests {
         assert_eq!(capture.lock().estimated_output_tokens, expected);
         assert!(capture.lock().stream_usage.committed.is_some());
         assert_eq!(batch.events[0].data_values().count(), 1);
+    }
+}
+
+#[cfg(test)]
+mod event_buffer_limit_tests {
+    use super::*;
+    use crate::platform::{Platform, adapter};
+
+    #[test]
+    fn gemini_responses_may_carry_inline_images_and_claude_keeps_its_limits() {
+        assert_eq!(
+            max_sse_event_buffer_bytes(adapter(Platform::Claude)),
+            ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES
+        );
+        assert_eq!(
+            adapter(Platform::Claude).non_stream_response_max_bytes(),
+            None
+        );
+        assert_eq!(
+            max_sse_event_buffer_bytes(adapter(Platform::Gemini)),
+            32 * 1024 * 1024
+        );
+        assert_eq!(
+            adapter(Platform::Gemini).non_stream_response_max_bytes(),
+            Some(32 * 1024 * 1024)
+        );
     }
 }
 

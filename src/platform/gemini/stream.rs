@@ -10,6 +10,11 @@ pub(crate) struct GeminiStreamSemantics;
 
 pub(crate) static GEMINI_STREAM_SEMANTICS: GeminiStreamSemantics = GeminiStreamSemantics;
 
+/// Gemini 的响应会内联图片：整张图连同签名是流里的一个事件，也是非流式响应体的主体。
+/// 实测一张 1024×1024 的图约 1.5 MB，按像素数估到 4K 是二十几 MB。
+/// 单个流事件和非流式响应体都按这个数封顶。
+pub(crate) const MAX_RESPONSE_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;
+
 fn candidates(value: &Value) -> impl Iterator<Item = &Value> {
     value
         .get("candidates")
@@ -75,6 +80,9 @@ pub(crate) fn estimate_output(value: &Value) -> i32 {
 }
 
 impl StreamSemantics for GeminiStreamSemantics {
+    fn max_event_bytes(&self) -> Option<usize> {
+        Some(MAX_RESPONSE_PAYLOAD_BYTES)
+    }
     fn downstream_encoder(
         &self,
         facts: &crate::common::contracts::facts::RequestFacts,

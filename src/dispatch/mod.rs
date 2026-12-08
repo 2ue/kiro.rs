@@ -1349,6 +1349,7 @@ use crate::{
 mod stream_output;
 mod stream_runtime;
 
+#[cfg(test)]
 use stream_runtime::ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES;
 use stream_runtime::ExternalAnthropicTranscriptState;
 use stream_runtime::ExternalStreamProcessingPlan;
@@ -1361,7 +1362,7 @@ use stream_runtime::capture_external_transcript_fatal_error;
 use stream_runtime::capture_sse_event_usage;
 #[cfg(test)]
 use stream_runtime::count_external_stream_events_before_first_output;
-use stream_runtime::drain_sse_batch_for_downstream;
+use stream_runtime::drain_sse_batch_with_scanner;
 #[cfg(test)]
 use stream_runtime::drain_sse_events;
 #[cfg(test)]

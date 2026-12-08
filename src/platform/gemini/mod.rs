@@ -87,6 +87,9 @@ impl super::PlatformAdapter for GeminiAdapter {
     fn platform(&self) -> super::Platform {
         super::Platform::Gemini
     }
+    fn non_stream_response_max_bytes(&self) -> Option<usize> {
+        Some(stream::MAX_RESPONSE_PAYLOAD_BYTES)
+    }
     fn ingress(&self) -> &'static dyn super::ingress::RequestIngress {
         &GeminiIngress
     }

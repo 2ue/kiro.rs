@@ -16,6 +16,11 @@ pub trait StreamTransform: Send {
 }
 
 pub trait StreamSemantics: Send + Sync {
+    /// 这个平台的上游流里单个事件最多缓冲多少字节，首个输出之前攒下的内容也按它封顶；
+    /// `None` 用调度层的默认值。
+    fn max_event_bytes(&self) -> Option<usize> {
+        None
+    }
     fn downstream_encoder(
         &self,
         _facts: &crate::common::contracts::facts::RequestFacts,

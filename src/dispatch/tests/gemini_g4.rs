@@ -929,6 +929,158 @@ async fn gemini_router_non_json_content_type_rejects415_before_any_account_looku
     );
 }
 
+/// 同 `send`，响应体上限放到 64 MiB：带图片的响应有好几 MB。
+async fn send_large(app: Router, path: &str) -> (StatusCode, HeaderMap, Bytes) {
+    let request = axum::http::Request::builder()
+        .method("POST")
+        .uri(path)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(axum::body::Body::from(REQUEST_BODY))
+        .unwrap();
+    let response = timeout(Duration::from_secs(20), app.oneshot(request))
+        .await
+        .expect("router headers deadline")
+        .unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = timeout(
+        Duration::from_secs(20),
+        axum::body::to_bytes(response.into_body(), 64 * 1024 * 1024),
+    )
+    .await
+    .expect("router body deadline")
+    .unwrap();
+    (status, headers, body)
+}
+
+fn image_usage() -> serde_json::Value {
+    serde_json::json!({"promptTokenCount":23,"candidatesTokenCount":1448,"totalTokenCount":1471})
+}
+
+/// 图片是流里的单个大事件（实测一张 1024×1024 的图连同签名约 1.5 MB），超过 Claude 流用的 1 MiB 事件上限。
+/// 图在第一个事件里（首个输出之前缓冲的路径）和排在文字之后（已经开始输出的路径）两种顺序，
+/// SSE 和数组两种输出，都要原样送到，用量照常记录。
+#[tokio::test]
+async fn gemini_router_stream_passes_multi_megabyte_inline_image_events() {
+    let Some((manager, postgres)) = test_account_manager().await else {
+        return;
+    };
+    let image_data = "QUJD".repeat(600 * 1024);
+    let image = serde_json::json!({"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/jpeg","data":image_data},"thoughtSignature":"c2ln"}]}}],"modelVersion":"upstream-test"});
+    let done = serde_json::json!({"candidates":[{"content":{"role":"model","parts":[{"text":""}]},"finishReason":"STOP"}],"modelVersion":"upstream-test","usageMetadata":image_usage()});
+    let mut run = 0;
+    for image_first in [true, false] {
+        for alt in ["&alt=sse", ""] {
+            run += 1;
+            let mut wire = Vec::new();
+            if !image_first {
+                wire.extend_from_slice(
+                    format!("data: {}\n\n", text_delta("here is the image")).as_bytes(),
+                );
+            }
+            wire.extend_from_slice(format!("data: {image}\n\n").as_bytes());
+            wire.extend_from_slice(format!("data: {done}\n\n").as_bytes());
+            assert!(wire.len() > 2 * 1024 * 1024);
+            // 上游按 16 KiB 一块发：图片事件要一百多块才收齐。
+            let mut reply = Reply::sse(vec![]);
+            reply.chunks = wire
+                .chunks(16 * 1024)
+                .map(|chunk| (Duration::ZERO, Bytes::copy_from_slice(chunk)))
+                .collect();
+            let upstream = MockUpstream::start(reply).await;
+            let pool = create_gemini_pool(
+                &postgres,
+                &format!("gemini-image-stream-{run}"),
+                &upstream,
+                1,
+                AccountAuthType::XGoogApiKey,
+                "image-key",
+            )
+            .await;
+            manager.invalidate_static_pool_snapshot();
+            let recorder = Arc::new(UsageRecorder::new(16));
+            let path = format!(
+                "/gemini/cc/v1beta/models/gemini-test:streamGenerateContent?key={DOWNSTREAM_KEY}{alt}"
+            );
+            let (status, headers, body) = send_large(
+                router(
+                    manager.clone(),
+                    recorder.clone(),
+                    Arc::new(crate::billing::catalog::PricingCatalog::new()),
+                ),
+                &path,
+            )
+            .await;
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "image_first={image_first} alt={alt:?}"
+            );
+            let values = stream_values(&body, alt);
+            let image_index = usize::from(!image_first);
+            assert_eq!(
+                values.len(),
+                image_index + 2,
+                "image_first={image_first} alt={alt:?}"
+            );
+            let part = &values[image_index]["candidates"][0]["content"]["parts"][0];
+            assert_eq!(part["inlineData"]["mimeType"], "image/jpeg");
+            assert!(part["inlineData"]["data"].as_str().unwrap() == image_data);
+            assert_eq!(part["thoughtSignature"], "c2ln");
+            let last = values.last().unwrap();
+            assert_eq!(last["candidates"][0]["finishReason"], "STOP");
+            assert_eq!(last["usageMetadata"]["candidatesTokenCount"], 1448);
+            let usage =
+                wait_for_usage_record(&recorder, headers["request-id"].to_str().unwrap()).await;
+            assert!(usage.stream);
+            assert_eq!(usage.output_tokens, 1448);
+            assert_eq!(usage.raw_upstream_usage, Some(image_usage()));
+            postgres.soft_delete_account(pool.id).await.unwrap();
+        }
+    }
+    postgres.drop_test_schema().await.unwrap();
+}
+
+/// 非流式响应里的大图可以超过 Claude 用的 16 MiB 响应上限。
+#[tokio::test]
+async fn gemini_router_nonstream_passes_an_inline_image_body_above_sixteen_mebibytes() {
+    let Some((manager, postgres)) = test_account_manager().await else {
+        return;
+    };
+    let image_data = "QUJD".repeat(4_500_000);
+    let upstream = MockUpstream::start(Reply::json(serde_json::json!({"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":image_data}}]},"finishReason":"STOP"}],"modelVersion":"upstream-test","usageMetadata":image_usage()}))).await;
+    let pool = create_gemini_pool(
+        &postgres,
+        "gemini-image-nonstream",
+        &upstream,
+        1,
+        AccountAuthType::XGoogApiKey,
+        "image-key",
+    )
+    .await;
+    manager.invalidate_static_pool_snapshot();
+    let recorder = Arc::new(UsageRecorder::new(16));
+    let (status, headers, body) = send_large(
+        router(
+            manager.clone(),
+            recorder.clone(),
+            Arc::new(crate::billing::catalog::PricingCatalog::new()),
+        ),
+        &format!("/gemini/cc/v1beta/models/gemini-test:generateContent?key={DOWNSTREAM_KEY}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.len() > 16 * 1024 * 1024);
+    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let part = &value["candidates"][0]["content"]["parts"][0];
+    assert!(part["inlineData"]["data"].as_str().unwrap() == image_data);
+    let usage = wait_for_usage_record(&recorder, headers["request-id"].to_str().unwrap()).await;
+    assert!(!usage.stream);
+    assert_eq!(usage.output_tokens, 1448);
+    postgres.soft_delete_account(pool.id).await.unwrap();
+    postgres.drop_test_schema().await.unwrap();
+}
+
 fn stream_values(body: &Bytes, alt: &str) -> Vec<serde_json::Value> {
     if alt.is_empty() {
         serde_json::from_slice(body).unwrap()

@@ -98,8 +98,10 @@ where
     S: Stream<Item = Result<Bytes, reqwest::Error>> + Unpin,
 {
     let mut last_chunk_at = Instant::now();
+    let max_event_bytes = super::stream_runtime::max_sse_event_buffer_bytes(route.ctx.adapter);
+    let mut scanner = crate::dispatch::sse::SseEventScanner::default();
     loop {
-        while let Some((idx, delimiter_len)) = find_sse_event_delimiter(buffer) {
+        while let Some((idx, delimiter_len)) = scanner.next_delimiter(buffer) {
             let end = idx + delimiter_len;
             let mut event =
                 crate::dispatch::sse::parse(Bytes::from(buffer.drain(..end).collect::<Vec<_>>()));
@@ -172,7 +174,7 @@ where
                 &processed,
             ));
             prefix.extend(processed.bytes);
-            if prefix.len() > ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES {
+            if prefix.len() > max_event_bytes {
                 return Err(external_pre_output_stream_protocol_error(
                     "external pre-output stream buffer exceeded limit",
                     "stream_pre_output_buffer_limit",
@@ -186,7 +188,7 @@ where
             }
         }
 
-        if buffer.len() > ACCOUNT_MAX_SSE_EVENT_BUFFER_BYTES {
+        if buffer.len() > max_event_bytes {
             return Err(external_pre_output_stream_protocol_error(
                 "external pre-output stream event exceeded buffer limit",
                 "stream_pre_output_buffer_limit",

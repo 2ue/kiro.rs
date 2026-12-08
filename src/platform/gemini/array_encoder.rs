@@ -3,7 +3,7 @@ use serde_json::Value;
 #[cfg(test)]
 use crate::common::contracts::sse::ParsedSseEvent;
 
-const MAX_EVENT_BYTES: usize = 1024 * 1024;
+const MAX_EVENT_BYTES: usize = super::stream::MAX_RESPONSE_PAYLOAD_BYTES;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GeminiArrayEncodeErrorKind {
