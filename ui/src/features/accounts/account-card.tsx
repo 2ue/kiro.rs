@@ -217,12 +217,7 @@ export function AccountCard({
         </div>
         <div className="flex flex-wrap gap-1.5 lg:shrink-0 lg:justify-end">
           <Button variant="ghost" size="xs" onClick={onEdit}><Pencil />编辑</Button>
-          <Button variant="ghost" size="xs" title="复制全部配置（含密钥）为一个新账号，默认停用，复制后打开编辑" disabled={busy} onClick={onCopy}>
-            <CopyPlus />复制
-          </Button>
           <Button variant="ghost" size="xs" onClick={onTest}><FlaskConical />测试</Button>
-          <Button variant="ghost" size="xs" onClick={onDiagnose} title="在账号风控页查看这个账号的缓存、成本、质量与异动"><Activity />诊断</Button>
-          <Button variant="ghost" size="xs" onClick={onOpenUsage} title="查看这个账号的用量明细"><BarChart3 />用量</Button>
           <Button variant="ghost" size="xs" disabled={busy} onClick={onToggleEnabled}>
             <Power />{account.enabled ? '停用' : '启用'}
           </Button>
@@ -237,6 +232,13 @@ export function AccountCard({
               <Button variant="ghost" size="icon-xs" title="更多操作" aria-label="更多操作"><Ellipsis /></Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="text-xs text-muted-foreground">查看</DropdownMenuLabel>
+                <DropdownMenuItem onSelect={onOpenUsage} title="查看这个账号的用量明细"><BarChart3 />用量</DropdownMenuItem>
+                <DropdownMenuItem onSelect={onDiagnose} title="在账号风控页查看这个账号的缓存、成本、质量与异动"><Activity />诊断</DropdownMenuItem>
+                <DropdownMenuItem onSelect={onShowEffective}><Eye />生效参数</DropdownMenuItem>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
               <DropdownMenuGroup>
                 <DropdownMenuLabel className="text-xs text-muted-foreground">调度</DropdownMenuLabel>
                 <DropdownMenuItem onSelect={() => onQuickEdit('route')}>
@@ -257,12 +259,12 @@ export function AccountCard({
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
-                <DropdownMenuLabel className="text-xs text-muted-foreground">查看与维护</DropdownMenuLabel>
-                <DropdownMenuItem onSelect={onShowEffective}><Eye />生效参数</DropdownMenuItem>
+                <DropdownMenuLabel className="text-xs text-muted-foreground">维护</DropdownMenuLabel>
                 <DropdownMenuItem disabled={busy || !cooling} onSelect={onClearCooldown}><RotateCcw />清除冷却</DropdownMenuItem>
                 <DropdownMenuItem disabled={busy || !account.autoDisabled} onSelect={onClearAutoDisabled}><RotateCcw />清除自动禁用</DropdownMenuItem>
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={busy} onSelect={onCopy} title="复制全部配置（含密钥）为一个新账号，默认停用，复制后打开编辑"><CopyPlus />复制为新账号</DropdownMenuItem>
               <DropdownMenuItem destructive disabled={busy} onSelect={onDelete}><Trash2 />删除</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
