@@ -126,6 +126,7 @@ impl HandlingFeeState {
     /// Source risk evidence can add the configured fee, but cannot replace a
     /// target channel's independent result. A later trusted target refusal
     /// creates a new terminal projection without adding a second charge.
+    #[allow(dead_code)]
     pub(crate) fn begin_risk_handoff(&self) {
         let mut state = self.inner.lock();
         state.terminal_public_refusal = None;

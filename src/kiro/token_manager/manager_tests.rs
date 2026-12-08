@@ -18032,6 +18032,8 @@ fn global_pool_screening_concurrent_partial_updates_merge_under_runtime_write_tr
 
 #[path = "manager_cooldown_wait_tests.rs"]
 mod cooldown_wait_tests;
+
+#[test]
 fn forced_target_selection_respects_per_account_permissions_and_actual_model_cooldowns() {
     use crate::model::forced_model_mapping::ForcedCredentialTarget;
     let mut config = Config::default();

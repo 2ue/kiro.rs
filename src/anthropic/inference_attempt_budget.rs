@@ -380,6 +380,7 @@ impl InferenceAttemptBudget {
         });
         self.reschedule_started.store(true, Ordering::Release);
     }
+    #[allow(dead_code)]
     pub(crate) fn needs_pre_usage_terminal_projection(&self) -> bool {
         !self.has_final_usage()
             && self.reschedule_started.load(Ordering::Acquire)
@@ -387,6 +388,7 @@ impl InferenceAttemptBudget {
     }
     /// The actual proxy-generated early response owns status/type/message.
     /// This covers every pre-dispatch exit, even one without attributed usage.
+    #[allow(dead_code)]
     pub(crate) fn project_pre_usage_terminal(
         &self,
         status: u16,
@@ -466,6 +468,7 @@ impl InferenceAttemptBudget {
         }
         attempts
     }
+    #[allow(dead_code)]
     pub(crate) fn finish_deferred_usage(&self, stream_body_owns_result: bool) {
         if stream_body_owns_result && !self.has_final_usage() {
             return;
@@ -491,6 +494,7 @@ impl InferenceAttemptBudget {
             }
         }
     }
+    #[allow(dead_code)]
     pub(crate) fn begin_risk_handoff_usage(&self) {
         self.final_usage_recorded.store(false, Ordering::Release);
         if let Some(fee) = self.handling_fee() {
@@ -500,6 +504,7 @@ impl InferenceAttemptBudget {
     pub(crate) fn has_final_usage(&self) -> bool {
         self.final_usage_recorded.load(Ordering::Acquire)
     }
+    #[allow(dead_code)]
     pub(crate) fn freeze_provider_config(&self, config: Arc<crate::model::config::Config>) {
         let _ = self.frozen_provider_config.set(config);
     }
@@ -509,6 +514,7 @@ impl InferenceAttemptBudget {
     pub(crate) fn request_id(&self) -> &str {
         &self.request_id
     }
+    #[allow(dead_code)]
     pub(crate) fn set_pool_screening(
         &self,
         policy: Arc<super::pool_screening::RequestPoolScreening>,

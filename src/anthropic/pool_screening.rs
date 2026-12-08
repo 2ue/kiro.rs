@@ -129,6 +129,7 @@ struct PolicyState {
 }
 impl RequestPoolScreening {
     #[allow(clippy::too_many_arguments)]
+    #[allow(dead_code)]
     pub fn new(
         config: RequestScreeningConfig,
         body: Bytes,
@@ -172,6 +173,7 @@ impl RequestPoolScreening {
         let s = self.state.lock();
         (!s.handled).then(|| s.pending.clone()).flatten()
     }
+    #[allow(dead_code)]
     pub fn mark_handoff_handled(&self) {
         self.state.lock().handled = true;
     }

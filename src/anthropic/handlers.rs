@@ -17413,7 +17413,7 @@ async fn handle_non_stream_request(
         let mut metadata_usage: Option<crate::kiro::model::events::MetadataTokenUsage> = None;
         let mut kiro_metering_usage: Option<f64> = None;
         let mut native_thinking_content = String::new();
-        let mut native_thinking_signature: Option<String> = None;
+        let native_thinking_signature: Option<String> = None;
         let mut redacted_thinking: Option<String> = None;
         let mut seen_tool_sigs: HashSet<String> = HashSet::new();
         // Structured tool_use blocks are deduplicated by id only: two identical calls (for example
