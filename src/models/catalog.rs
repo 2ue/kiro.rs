@@ -256,6 +256,36 @@ impl ModelCapabilitiesCatalog {
         ModelCapabilitiesSnapshot::for_platform(platform).status()
     }
 
+    /// 把平台当前内置种子里有、已持久化目录里没有的模型补进去；已有的条目（包括改过 listed 的）不动，
+    /// 种子里已经去掉的旧条目也不删。目录是空的时候不补：空目录是管理员明确清空的结果。
+    /// 返回补进去的模型 id。
+    pub fn merge_missing_seed_models_for_platform(
+        platform: Platform,
+        status: &mut ModelCapabilitiesStatus,
+    ) -> Vec<String> {
+        if status.models.is_empty() {
+            return Vec::new();
+        }
+        let existing: std::collections::HashSet<String> = status
+            .models
+            .iter()
+            .map(|item| normalize_model_id_for_platform(platform, &item.model))
+            .collect();
+        let mut added = Vec::new();
+        for item in Self::seed_status_for_platform(platform).models {
+            if existing.contains(&item.model) {
+                continue;
+            }
+            added.push(item.model.clone());
+            status.models.push(item);
+        }
+        if !added.is_empty() {
+            status.model_count = status.models.len();
+            status.available = true;
+        }
+        added
+    }
+
     #[cfg(test)]
     pub fn upsert_manual_model(&self, item: ModelCapabilityItem) -> ModelCapabilitiesStatus {
         self.upsert_manual_model_for_platform(Platform::Claude, item)

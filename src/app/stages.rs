@@ -379,8 +379,29 @@ pub(super) async fn services(
         .load_model_capabilities_status_for_platform(crate::platform::Platform::Gemini)
         .await
     {
-        Ok(Some(status)) => model_capabilities
-            .load_persisted_status_for_platform(crate::platform::Platform::Gemini, status),
+        Ok(Some(mut status)) => {
+            // 没有持久化行时直接用内存里的内置种子；一旦库里有了行（比如改过某个模型的 listed），
+            // 就要把种子里的其余模型补进去，否则重启后目录只剩库里那几行，升级带来的新内置模型也进不来。
+            let added = crate::models::catalog::ModelCapabilitiesCatalog::merge_missing_seed_models_for_platform(
+                crate::platform::Platform::Gemini,
+                &mut status,
+            );
+            if !added.is_empty() {
+                tracing::info!(added = ?added, "按当前内置种子补齐 Gemini 模型目录");
+                if let Err(err) = postgres_store
+                    .replace_seed_model_capabilities_for_platform(
+                        crate::platform::Platform::Gemini,
+                        &status,
+                        &[],
+                    )
+                    .await
+                {
+                    tracing::warn!("把补齐后的 Gemini 目录写回 PgSQL 失败，仅内存生效: {}", err);
+                }
+            }
+            model_capabilities
+                .load_persisted_status_for_platform(crate::platform::Platform::Gemini, status)
+        }
         Ok(None) => {}
         Err(err) => tracing::warn!("从PgSQL加载Gemini模型目录失败: {}", err),
     }

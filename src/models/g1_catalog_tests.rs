@@ -51,14 +51,14 @@ fn gemini_has_no_claude_seed_or_family_resolution() {
     assert!(
         seed.models
             .iter()
-            .any(|item| item.model == "gemini-2.5-pro")
+            .any(|item| item.model == "gemini-4-carbon")
     );
     // 只存在于种子、没有任何账号/手工目录登记的模型，ExactOnly 下必须判不支持（种子非调度目标）。
     assert_eq!(
         ModelCapabilitiesCatalog::new()
             .resolve_model_with_mapping_for_platform(
                 Platform::Gemini,
-                "gemini-2.5-pro",
+                "gemini-4-carbon",
                 ModelResolutionMode::ExactOnly,
                 &ModelMappingConfig::default(),
             )
@@ -102,4 +102,74 @@ fn empty_explicit_reload_clears_only_target_platform() {
     catalog.load_persisted_status_for_platform(Platform::Gemini, status);
     assert!(!catalog.status_for_platform(Platform::Gemini).available);
     assert!(catalog.status().available);
+}
+
+#[test]
+fn missing_seed_models_are_added_to_a_persisted_gemini_catalog_without_touching_existing_rows() {
+    let mut hidden = item(Platform::Gemini, "gemini-4-carbon", 10);
+    hidden.listed = false;
+    hidden.source = Some("gemini-seed".to_string());
+    let mut status = ModelCapabilitiesStatus {
+        available: true,
+        source: "gemini-seed".to_string(),
+        model_count: 3,
+        last_synced_at: None,
+        last_error: None,
+        models: vec![
+            hidden,
+            item(Platform::Gemini, "relay-only-model", 10),
+            // 旧种子里有、新种子已去掉的条目：保留，由管理员自己决定删不删。
+            item(Platform::Gemini, "gemini-2.0-flash", 10),
+        ],
+    };
+    let added = ModelCapabilitiesCatalog::merge_missing_seed_models_for_platform(
+        Platform::Gemini,
+        &mut status,
+    );
+    assert!(added.contains(&"gemini-4-hydrogen".to_string()));
+    assert!(added.contains(&"gemini-3.8-flash".to_string()));
+    assert!(!added.contains(&"gemini-4-carbon".to_string()));
+    let carbon = status
+        .models
+        .iter()
+        .find(|model| model.model == "gemini-4-carbon")
+        .unwrap();
+    assert!(!carbon.listed, "用户关掉的 listed 不能被种子覆盖");
+    assert_eq!(carbon.max_output_tokens, Some(10));
+    for kept in ["relay-only-model", "gemini-2.0-flash"] {
+        assert!(status.models.iter().any(|model| model.model == kept));
+    }
+    assert_eq!(status.model_count, status.models.len());
+    assert!(
+        status
+            .models
+            .iter()
+            .all(|model| model.platform == Platform::Gemini)
+    );
+    // 幂等
+    assert!(
+        ModelCapabilitiesCatalog::merge_missing_seed_models_for_platform(
+            Platform::Gemini,
+            &mut status
+        )
+        .is_empty()
+    );
+
+    // 明确清空的目录不会被种子重新填满。
+    let mut empty = ModelCapabilitiesStatus {
+        available: false,
+        source: "gemini-seed".to_string(),
+        model_count: 0,
+        last_synced_at: None,
+        last_error: None,
+        models: Vec::new(),
+    };
+    assert!(
+        ModelCapabilitiesCatalog::merge_missing_seed_models_for_platform(
+            Platform::Gemini,
+            &mut empty
+        )
+        .is_empty()
+    );
+    assert!(empty.models.is_empty());
 }

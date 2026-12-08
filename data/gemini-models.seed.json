@@ -1,11 +1,12 @@
 {
-  "version": "2026-12-07",
+  "version": "2026-12-08",
   "source": "gemini-seed",
   "models": [
     {
-      "model": "gemini-2.5-pro",
+      "model": "gemini-4-hydrogen",
       "listed": true,
-      "displayName": "Gemini 2.5 Pro",
+      "displayName": "Gemini 4 Hydrogen",
+      "description": "默认同步输出上限 65,536；长输出（long decode）模式最多 1,048,576。上下文窗口为输入与输出合计。",
       "maxInputTokens": 1048576,
       "maxOutputTokens": 65536,
       "supportsPromptCaching": true,
@@ -13,13 +14,15 @@
         "TEXT",
         "IMAGE",
         "AUDIO",
-        "VIDEO"
+        "VIDEO",
+        "PDF"
       ]
     },
     {
-      "model": "gemini-2.5-flash",
+      "model": "gemini-4-neon",
       "listed": true,
-      "displayName": "Gemini 2.5 Flash",
+      "displayName": "Gemini 4 Neon",
+      "description": "默认同步输出上限 65,536；长输出（long decode）模式最多 1,048,576。上下文窗口为输入与输出合计。",
       "maxInputTokens": 1048576,
       "maxOutputTokens": 65536,
       "supportsPromptCaching": true,
@@ -27,7 +30,114 @@
         "TEXT",
         "IMAGE",
         "AUDIO",
-        "VIDEO"
+        "VIDEO",
+        "PDF"
+      ]
+    },
+    {
+      "model": "gemini-4-carbon",
+      "listed": true,
+      "displayName": "Gemini 4 Carbon",
+      "description": "默认同步输出上限 65,536；长输出（long decode）模式最多 1,048,576。上下文窗口为输入与输出合计。",
+      "maxInputTokens": 1048576,
+      "maxOutputTokens": 65536,
+      "supportsPromptCaching": true,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "AUDIO",
+        "VIDEO",
+        "PDF"
+      ]
+    },
+    {
+      "model": "gemini-3.8-flash",
+      "listed": true,
+      "displayName": "Gemini 3.8 Flash",
+      "maxInputTokens": 1048576,
+      "maxOutputTokens": 65536,
+      "supportsPromptCaching": true,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "AUDIO",
+        "VIDEO",
+        "PDF"
+      ]
+    },
+    {
+      "model": "gemini-3.6-flash",
+      "listed": true,
+      "displayName": "Gemini 3.6 Flash",
+      "maxInputTokens": 1048576,
+      "maxOutputTokens": 65536,
+      "supportsPromptCaching": true,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "AUDIO",
+        "VIDEO",
+        "PDF"
+      ]
+    },
+    {
+      "model": "gemini-3.5-flash-lite",
+      "listed": true,
+      "displayName": "Gemini 3.5 Flash-Lite",
+      "maxInputTokens": 1048576,
+      "maxOutputTokens": 65536,
+      "supportsPromptCaching": true,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "AUDIO",
+        "VIDEO",
+        "PDF"
+      ]
+    },
+    {
+      "model": "gemini-3.1-flash-lite",
+      "listed": true,
+      "displayName": "Gemini 3.1 Flash-Lite",
+      "maxInputTokens": 1048576,
+      "maxOutputTokens": 65536,
+      "supportsPromptCaching": true,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "AUDIO",
+        "VIDEO",
+        "PDF"
+      ]
+    },
+    {
+      "model": "gemini-3.1-pro-preview",
+      "listed": true,
+      "displayName": "Gemini 3.1 Pro Preview",
+      "maxInputTokens": 1048576,
+      "maxOutputTokens": 65536,
+      "supportsPromptCaching": true,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "AUDIO",
+        "VIDEO",
+        "PDF"
+      ]
+    },
+    {
+      "model": "gemini-3-flash-preview",
+      "listed": true,
+      "displayName": "Gemini 3 Flash Preview",
+      "maxInputTokens": 1048576,
+      "maxOutputTokens": 65536,
+      "supportsPromptCaching": true,
+      "supportedInputTypes": [
+        "TEXT",
+        "IMAGE",
+        "AUDIO",
+        "VIDEO",
+        "PDF"
       ]
     },
     {
@@ -41,35 +151,8 @@
         "TEXT",
         "IMAGE",
         "AUDIO",
-        "VIDEO"
-      ]
-    },
-    {
-      "model": "gemini-2.0-flash",
-      "listed": true,
-      "displayName": "Gemini 2.0 Flash",
-      "maxInputTokens": 1048576,
-      "maxOutputTokens": 8192,
-      "supportsPromptCaching": true,
-      "supportedInputTypes": [
-        "TEXT",
-        "IMAGE",
-        "AUDIO",
-        "VIDEO"
-      ]
-    },
-    {
-      "model": "gemini-2.0-flash-lite",
-      "listed": true,
-      "displayName": "Gemini 2.0 Flash-Lite",
-      "maxInputTokens": 1048576,
-      "maxOutputTokens": 8192,
-      "supportsPromptCaching": true,
-      "supportedInputTypes": [
-        "TEXT",
-        "IMAGE",
-        "AUDIO",
-        "VIDEO"
+        "VIDEO",
+        "PDF"
       ]
     }
   ]

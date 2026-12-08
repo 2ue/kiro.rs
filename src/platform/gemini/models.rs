@@ -11,8 +11,11 @@ use crate::platform::{PlatformModelRules, pricing::PricingSource};
 /// 永远不会成为调度解析目标（见 `models/catalog.rs` 的 `resolve_model_with_mapping_for_platform`）。
 pub(crate) const SEED_SOURCE: &str = "gemini-seed";
 
-/// 从官方公开文档整理的最小文本模型目录。真实 live `GET /v1beta/models` 核验仍需真实 key；
-/// 采集来源与边界见 `docs/platform-refactor/history/w2-gemini-official-seed-20261207/README.md`。
+/// 内置的 Gemini 文本模型目录，按官方模型文档与弃用页整理：只收当前在列、没有弃用也没有下线的
+/// 文本生成模型，不收别名，也不收 Live / TTS / 图像 / 视频 / 向量等专用模型。口径与采集日期见
+/// `docs/platform-refactor/08-平台维度.md` 的“内置模型表”一节。
+///
+/// 顺序有用途：账号测试在没有指定模型、账号也没配支持模型时用第一个，所以第一个放免费层也能用的日常档。
 const SEED_JSON: &str = include_str!("../../../data/gemini-models.seed.json");
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -65,46 +68,36 @@ fn normalize_seed_item(mut item: ModelCapabilityItem) -> ModelCapabilityItem {
     item
 }
 
-/// 种子 JSON 解析失败时的静态兜底，与 `data/gemini-models.seed.json` 保持同一口径：
-/// 仅真实官方文本模型，不含别名或非生成类模型。
+/// 种子 JSON 解析失败时的静态兜底，模型、顺序、上下限与输入类型都与 `data/gemini-models.seed.json` 一致
+/// （有测试比对），只是不带说明文字。
 fn static_seed_models() -> Vec<ModelCapabilityItem> {
     [
-        ("gemini-2.5-pro", "Gemini 2.5 Pro", 1_048_576, 65_536),
-        ("gemini-2.5-flash", "Gemini 2.5 Flash", 1_048_576, 65_536),
-        (
-            "gemini-2.5-flash-lite",
-            "Gemini 2.5 Flash-Lite",
-            1_048_576,
-            65_536,
-        ),
-        ("gemini-2.0-flash", "Gemini 2.0 Flash", 1_048_576, 8_192),
-        (
-            "gemini-2.0-flash-lite",
-            "Gemini 2.0 Flash-Lite",
-            1_048_576,
-            8_192,
-        ),
+        ("gemini-4-hydrogen", "Gemini 4 Hydrogen"),
+        ("gemini-4-neon", "Gemini 4 Neon"),
+        ("gemini-4-carbon", "Gemini 4 Carbon"),
+        ("gemini-3.8-flash", "Gemini 3.8 Flash"),
+        ("gemini-3.6-flash", "Gemini 3.6 Flash"),
+        ("gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite"),
+        ("gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite"),
+        ("gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview"),
+        ("gemini-3-flash-preview", "Gemini 3 Flash Preview"),
+        ("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite"),
     ]
     .into_iter()
-    .map(
-        |(model, display_name, max_input, max_output)| ModelCapabilityItem {
-            platform: Platform::Gemini,
-            listed: true,
-            model: model.to_string(),
-            display_name: display_name.to_string(),
-            description: None,
-            max_input_tokens: Some(max_input),
-            max_output_tokens: Some(max_output),
-            supports_prompt_caching: Some(true),
-            supported_input_types: vec![
-                "TEXT".to_string(),
-                "IMAGE".to_string(),
-                "AUDIO".to_string(),
-                "VIDEO".to_string(),
-            ],
-            source: Some(SEED_SOURCE.to_string()),
-        },
-    )
+    .map(|(model, display_name)| ModelCapabilityItem {
+        platform: Platform::Gemini,
+        listed: true,
+        model: model.to_string(),
+        display_name: display_name.to_string(),
+        description: None,
+        max_input_tokens: Some(1_048_576),
+        max_output_tokens: Some(65_536),
+        supports_prompt_caching: Some(true),
+        supported_input_types: ["TEXT", "IMAGE", "AUDIO", "VIDEO", "PDF"]
+            .map(str::to_string)
+            .to_vec(),
+        source: Some(SEED_SOURCE.to_string()),
+    })
     .collect()
 }
 
