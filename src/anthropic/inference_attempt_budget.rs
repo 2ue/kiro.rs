@@ -498,6 +498,12 @@ impl InferenceAttemptBudget {
         let metadata = record
             .error_metadata
             .get_or_insert_with(|| serde_json::json!({}));
+        // This is a new, locally generated terminal without a target send.
+        // Keep the source's real usage/cost below, but never leave an applied
+        // surcharge audit from an earlier refusal on this technical outcome.
+        if let Some(metadata) = metadata.as_object_mut() {
+            metadata.remove("upstreamTokenSurcharge");
+        }
         if metadata.get("preDispatchBilling").is_none() {
             metadata["preDispatchBilling"] = serde_json::json!({
                 "billingOwner":"prior_attempt", "targetUpstreamSent":false,
@@ -559,17 +565,9 @@ impl InferenceAttemptBudget {
             .get_or_insert_with(Default::default)
             .inference_attempts = Some(self.snapshot());
         if let Some(fee) = self.handling_fee() {
-            if let Some(charge) = fee.finalized_charge() {
-                record.output_tokens = charge.billable_output_tokens;
-                record.estimated_cost_usd += charge
-                    .output_cost_per_token
-                    .map(|price| f64::from(charge.added_output_tokens) * price)
-                    .unwrap_or(0.0);
-                record
-                    .error_metadata
-                    .get_or_insert_with(|| serde_json::json!({}))["upstreamTokenSurcharge"] =
-                    charge.audit_json();
-            }
+            // A source refusal cannot authorize charging a local validation,
+            // capacity, timeout or cancellation terminal with no target send.
+            fee.clear_current_charge_eligibility();
         }
         record.error_metadata = self.merge_screening_metadata(record.error_metadata.take());
     }
@@ -604,10 +602,13 @@ impl InferenceAttemptBudget {
     /// checks. Even a zero-send target owns its technical terminal result;
     /// historical source fee evidence must not project that result as success.
     pub(crate) fn begin_retry_dispatch(&self) {
-        if self.pool_screening().is_some() && self.snapshot().consumed > 0 {
-            self.reschedule_started.store(true, Ordering::Release);
-            // Keep the deferred source until a target actually records. A raw
-            // external target can still be cancelled before it has a body guard.
+        if self.snapshot().consumed > 0 {
+            if self.pool_screening().is_some() {
+                self.reschedule_started.store(true, Ordering::Release);
+            }
+            // Fee ownership follows every physical attempt, including Legacy.
+            // Keep any deferred source usage unchanged; clearing eligibility
+            // must not relabel consumed source tokens as an unsent target.
             if let Some(fee) = self.handling_fee() {
                 fee.begin_new_attempt();
             }
@@ -1084,12 +1085,11 @@ impl InferenceAttemptBudget {
         // deferred source bill; a dispatched target settles its own usage.
         self.reschedule_started.store(false, Ordering::Release);
 
-        if self.pool_screening().is_some()
-            && next > 1
+        if next > 1
             && let Some(fee) = self.handling_fee()
         {
-            // An earlier explicit-mode attempt can add a fee, but it cannot
-            // replace the result of a new physical attempt with its refusal.
+            // A newly reserved physical attempt owns fee eligibility in every
+            // routing mode. Historical evidence cannot authorize its refusal.
             fee.begin_new_attempt();
         }
         match kind {
@@ -1599,8 +1599,8 @@ mod tests {
             assert_eq!(row.cache_creation_input_tokens, 500);
             assert_eq!(row.cache_creation_5m_input_tokens, 400);
             assert_eq!(row.cache_creation_1h_input_tokens, 100);
-            assert_eq!(row.output_tokens, 2134);
-            assert!((row.estimated_cost_usd - 0.25 - fee_cost).abs() < 1e-12);
+            assert_eq!(row.output_tokens, 900);
+            assert!((row.estimated_cost_usd - 0.25).abs() < 1e-12);
             assert_eq!(row.original_cost_usd, 0.25);
             assert_eq!(row.kiro_metering_usage, 0.42);
             assert_eq!(row.external_pool_billing.is_some(), external_source);
@@ -1609,6 +1609,7 @@ mod tests {
                 assert_eq!(billing.raw_cost_usd, 0.25);
             }
             let metadata = row.error_metadata.as_ref().unwrap();
+            assert!(metadata.get("upstreamTokenSurcharge").is_none());
             assert_eq!(metadata["sourceOnly"], true);
             assert_eq!(metadata["targetOnly"], true);
             let provenance = &metadata["preDispatchBilling"];
@@ -1631,7 +1632,7 @@ mod tests {
     }
 
     #[test]
-    fn zero_send_target_retains_prior_consumption_and_adds_fee_idempotently() {
+    fn zero_send_technical_terminal_retains_prior_consumption_without_source_surcharge() {
         use super::*;
         use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
         let recorder = Arc::new(super::super::usage::UsageRecorder::new(10));
@@ -1701,9 +1702,16 @@ mod tests {
         assert_eq!(row.compat_input_tokens, 1000);
         assert_eq!(row.cache_creation_input_tokens, 500);
         assert_eq!(row.cache_read_input_tokens, 250);
-        assert_eq!(row.output_tokens, 2134);
-        assert!((row.estimated_cost_usd - 0.25 - fee_cost).abs() < 1e-12);
+        assert_eq!(row.output_tokens, 900);
+        assert!((row.estimated_cost_usd - 0.25).abs() < 1e-12);
         assert_eq!(row.original_cost_usd, 0.25);
+        assert!(
+            row.error_metadata
+                .as_ref()
+                .unwrap()
+                .get("upstreamTokenSurcharge")
+                .is_none()
+        );
         let provenance = &row.error_metadata.as_ref().unwrap()["preDispatchBilling"];
         assert_eq!(provenance["billingOwner"], "prior_attempt");
         assert_eq!(provenance["sourceCredentialId"], 42);
@@ -1750,6 +1758,295 @@ mod tests {
         assert_eq!(records[0].error_status_code, None);
         assert_eq!(records[0].public_error_status_code, None);
         assert_eq!(records[0].public_error_type, None);
+    }
+
+    fn fee_attempt_budget_fixture(
+        max_attempts: u32,
+        explicit: bool,
+    ) -> (
+        InferenceAttemptBudget,
+        Arc<super::super::handling_fee::HandlingFeeState>,
+    ) {
+        use crate::model::request_screening::{
+            GlobalScreeningPolicy, RequestScreeningConfig, UpstreamHandlingFeeConfig,
+            UpstreamHandlingFeeMode,
+        };
+        let budget = InferenceAttemptBudget::new(max_attempts);
+        if explicit {
+            budget.set_pool_screening(super::super::pool_screening::RequestPoolScreening::new(
+                RequestScreeningConfig {
+                    global_policy: Some(GlobalScreeningPolicy::default()),
+                    ..Default::default()
+                },
+                bytes::Bytes::from_static(b"{}"),
+                Default::default(),
+                "/v1/messages".into(),
+                None,
+                budget.request_id().into(),
+                true,
+                true,
+            ));
+        }
+        let fee = Arc::new(super::super::handling_fee::HandlingFeeState::new(
+            UpstreamHandlingFeeConfig {
+                enabled: true,
+                mode: UpstreamHandlingFeeMode::OutputTokens,
+                output_tokens: 1234,
+                ..Default::default()
+            },
+            vec!["CYBER".into()],
+        ));
+        budget.set_handling_fee(fee.clone());
+        (budget, fee)
+    }
+
+    fn content_fee_metadata() -> crate::kiro::model::events::MetadataEvent {
+        serde_json::from_value(serde_json::json!({
+            "stopReason":"CONTENT_FILTERED", "stopDetails":{"refusal":{"category":"CYBER"}},
+            "tokenUsage":{"uncachedInputTokens":1000,"outputTokens":900,"cacheReadInputTokens":250,"cacheWriteInputTokens":500}
+        })).unwrap()
+    }
+
+    #[test]
+    fn every_pool_mode_resets_fee_on_retry_dispatch_and_each_real_target_send() {
+        let pricing = super::super::pricing::PricingCatalog::default();
+        for explicit in [false, true] {
+            for source_kind in [
+                InferenceAttemptKind::LocalCredential,
+                InferenceAttemptKind::ExternalPool,
+            ] {
+                for target_kind in [
+                    InferenceAttemptKind::LocalCredential,
+                    InferenceAttemptKind::ExternalPool,
+                ] {
+                    for begin_dispatch in [false, true] {
+                        for finalized_source in [false, true] {
+                            let (budget, fee) = fee_attempt_budget_fixture(4, explicit);
+                            assert_eq!(budget.reserve(source_kind, 0), Ok(1));
+                            assert!(fee.observe_trusted(&content_fee_metadata()));
+                            assert!(fee.chargeable());
+                            assert!(fee.observed_upstream_usage().is_some());
+                            if finalized_source {
+                                assert_eq!(
+                                    fee.charge(&pricing, "claude-sonnet-4-6", 900)
+                                        .unwrap()
+                                        .unwrap()
+                                        .billable_output_tokens,
+                                    2134
+                                );
+                            }
+                            if begin_dispatch {
+                                budget.begin_retry_dispatch();
+                                assert!(
+                                    !fee.chargeable(),
+                                    "explicit={explicit}, source={source_kind:?}, target={target_kind:?}"
+                                );
+                                assert_eq!(
+                                    budget.reschedule_started.load(Ordering::Acquire),
+                                    explicit
+                                );
+                            }
+                            assert_eq!(budget.reserve(target_kind, 0), Ok(2));
+                            assert!(
+                                !fee.chargeable(),
+                                "each real target needs its own evidence; explicit={explicit}"
+                            );
+                            assert!(fee.terminal_public_refusal().is_none());
+                            assert!(fee.observed_upstream_usage().is_none());
+                            assert!(fee.finalized_charge().is_none());
+                            assert_eq!(
+                                fee.assessment().unwrap()["matchedMarkers"],
+                                serde_json::json!(["CYBER"])
+                            );
+                            // A protocol stop_reason=refusal alone is not a new
+                            // allowlisted upstream observation for the target.
+                            let unclassified =
+                                serde_json::from_value(serde_json::json!({"stopReason":"refusal"}))
+                                    .unwrap();
+                            assert!(!fee.observe_trusted(&unclassified));
+                            assert!(
+                                fee.charge(&pricing, "claude-sonnet-4-6", 7)
+                                    .unwrap()
+                                    .is_none()
+                            );
+                            assert!(fee.observe_trusted(&content_fee_metadata()));
+                            let target = fee
+                                .charge(&pricing, "claude-sonnet-4-6", 7)
+                                .unwrap()
+                                .unwrap();
+                            assert_eq!(
+                                (
+                                    target.raw_output_tokens,
+                                    target.added_output_tokens,
+                                    target.billable_output_tokens
+                                ),
+                                (7, 1234, 1241)
+                            );
+                            assert_eq!(
+                                fee.charge(&pricing, "claude-sonnet-4-6", 1241)
+                                    .unwrap()
+                                    .unwrap(),
+                                target
+                            );
+                            assert_eq!(budget.snapshot().consumed, 2);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_pool_mode_zero_send_technical_target_keeps_real_source_usage_without_fee() {
+        use super::super::usage::{
+            ExternalPoolUsageSnapshot, UsageRecordStatus, UsageRouteKind, UsageSource,
+        };
+        let pricing = super::super::pricing::PricingCatalog::default();
+        for explicit in [false, true] {
+            for source_kind in [
+                InferenceAttemptKind::LocalCredential,
+                InferenceAttemptKind::ExternalPool,
+            ] {
+                for status in [401, 429, 500, 504] {
+                    for finalized_source in [false, true] {
+                        let (budget, fee) = fee_attempt_budget_fixture(1, explicit);
+                        assert_eq!(budget.reserve(source_kind, 0), Ok(1));
+                        assert!(fee.observe_trusted(&content_fee_metadata()));
+                        let recorder = Arc::new(super::super::usage::UsageRecorder::new(10));
+                        let mut source = super::super::usage::sampled_request_rejection_usage_record_with_metadata_and_context(
+                        budget.request_id(), "/source/v1/messages", None, "source_fixture", "upstream", http::StatusCode::BAD_GATEWAY, 1, None, None);
+                        source.model = "claude-sonnet-4-6".into();
+                        source.credential_id =
+                            (source_kind == InferenceAttemptKind::LocalCredential).then_some(42);
+                        source.external_pool_id =
+                            (source_kind == InferenceAttemptKind::ExternalPool).then_some(30);
+                        source.route_kind =
+                            Some(if source_kind == InferenceAttemptKind::ExternalPool {
+                                UsageRouteKind::ExternalPool
+                            } else {
+                                UsageRouteKind::LocalCredential
+                            });
+                        source.usage_source = UsageSource::UpstreamMetadata;
+                        source.compat_input_tokens = 1000;
+                        source.output_tokens = 900;
+                        source.billable_input_tokens = 1500;
+                        source.cache_read_input_tokens = 250;
+                        source.cache_creation_input_tokens = 500;
+                        source.cache_creation_5m_input_tokens = 400;
+                        source.cache_creation_1h_input_tokens = 100;
+                        source.estimated_cost_usd = 0.25;
+                        source.original_cost_usd = 0.25;
+                        source.raw_usage = Some(ExternalPoolUsageSnapshot {
+                            total_input_tokens: 1750,
+                            input_tokens: 1000,
+                            billable_input_tokens: 1500,
+                            output_tokens: 900,
+                            cache_read_input_tokens: 250,
+                            cache_creation_input_tokens: 500,
+                            cache_creation_5m_input_tokens: 400,
+                            cache_creation_1h_input_tokens: 100,
+                        });
+                        if finalized_source {
+                            let charge = fee
+                                .charge(&pricing, "claude-sonnet-4-6", 900)
+                                .unwrap()
+                                .unwrap();
+                            source.output_tokens = charge.billable_output_tokens;
+                            source.estimated_cost_usd += f64::from(charge.added_output_tokens)
+                                * charge.output_cost_per_token.unwrap();
+                            source.error_metadata = Some(
+                                serde_json::json!({"upstreamTokenSurcharge":charge.audit_json()}),
+                            );
+                        }
+                        let raw_source = source.raw_usage;
+                        budget.defer_usage(recorder.clone(), source);
+                        budget.begin_retry_dispatch();
+                        assert!(!fee.chargeable());
+                        assert!(fee.finalized_charge().is_none());
+                        assert_eq!(
+                            budget.reserve(InferenceAttemptKind::ExternalPool, 0),
+                            Err(InferenceAttemptRejection::Exhausted)
+                        );
+                        assert_eq!(budget.snapshot().consumed, 1);
+                        for _ in 0..2 {
+                            budget.project_pre_usage_terminal(
+                                status,
+                                Some("api_error"),
+                                Some("target not sent"),
+                                &pricing,
+                            );
+                        }
+                        budget.finish_deferred_usage(false);
+                        let rows = recorder
+                            .query(super::super::usage::UsageRecordQuery::default())
+                            .records;
+                        assert_eq!(rows.len(), 1);
+                        let row = &rows[0];
+                        assert_eq!(row.status, UsageRecordStatus::Error);
+                        assert_eq!(row.error_status_code, Some(status));
+                        assert_eq!(row.public_error_status_code, Some(status));
+                        assert_eq!(row.raw_usage, raw_source);
+                        assert_eq!(
+                            (
+                                row.compat_input_tokens,
+                                row.output_tokens,
+                                row.cache_read_input_tokens,
+                                row.cache_creation_input_tokens
+                            ),
+                            (1000, 900, 250, 500)
+                        );
+                        assert_eq!(
+                            (
+                                row.cache_creation_5m_input_tokens,
+                                row.cache_creation_1h_input_tokens
+                            ),
+                            (400, 100)
+                        );
+                        assert_eq!(
+                            (row.estimated_cost_usd, row.original_cost_usd),
+                            (0.25, 0.25)
+                        );
+                        let metadata = row.error_metadata.as_ref().unwrap();
+                        assert!(metadata.get("upstreamTokenSurcharge").is_none());
+                        let source = &metadata["preDispatchBilling"];
+                        assert_eq!(
+                            source["sourceRawUsage"],
+                            serde_json::to_value(raw_source.unwrap()).unwrap()
+                        );
+                        assert_eq!(source["sourceBaseOutputTokens"], 900);
+                        assert_eq!(source["targetUpstreamSent"], false);
+                        assert!(fee.finalized_charge().is_none());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rejected_reservation_without_dispatch_keeps_the_completed_source_fee_decision() {
+        let pricing = super::super::pricing::PricingCatalog::default();
+        for explicit in [false, true] {
+            let (budget, fee) = fee_attempt_budget_fixture(1, explicit);
+            assert_eq!(
+                budget.reserve(InferenceAttemptKind::LocalCredential, 0),
+                Ok(1)
+            );
+            assert!(fee.observe_trusted(&content_fee_metadata()));
+            let source = fee
+                .charge(&pricing, "claude-sonnet-4-6", 900)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                budget.reserve(InferenceAttemptKind::ExternalPool, 0),
+                Err(InferenceAttemptRejection::Exhausted)
+            );
+            assert_eq!(fee.finalized_charge(), Some(source.clone()));
+            assert_eq!(
+                fee.charge(&pricing, "claude-sonnet-4-6", 7).unwrap(),
+                Some(source)
+            );
+            assert_eq!(budget.snapshot().consumed, 1);
+        }
     }
 
     #[test]

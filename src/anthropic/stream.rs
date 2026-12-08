@@ -2343,11 +2343,10 @@ impl StreamContext {
             Some(filter) => filter.apply(events),
             None => events,
         };
-        let events = match self.stop_sequence_filter.as_mut() {
+        match self.stop_sequence_filter.as_mut() {
             Some(filter) => filter.apply(events),
             None => events,
-        };
-        events
+        }
     }
 
     fn is_refusal_sensitive_tool_event(&mut self, event: &SseEvent) -> bool {
@@ -10703,8 +10702,8 @@ mod tests {
                 event.data.pointer("/content_block/type") != Some(&Value::String("tool_use".into()))
                     && event.data.pointer("/content_block/type")
                         != Some(&Value::String("server_tool_use".into()))
-                    && event.data.to_string().find("toolu_sensitive").is_none()
-                    && event.data.to_string().find("must-not-run").is_none()
+                    && !event.data.to_string().contains("toolu_sensitive")
+                    && !event.data.to_string().contains("must-not-run")
             }));
         }
     }

@@ -1231,13 +1231,8 @@ mod tests {
                 .filter(|event| event["type"] == "message_delta")
                 .map(|event| event["usage"]["output_tokens"].as_i64().unwrap())
                 .collect::<Vec<_>>();
-            if complete {
-                assert_eq!(outputs, vec![3, 5]);
-                assert!(fee.finalized_charge().is_none());
-            } else {
-                assert_eq!(outputs, vec![3, 5]);
-                assert!(fee.finalized_charge().is_none());
-            }
+            assert_eq!(outputs, vec![3, 5]);
+            assert!(fee.finalized_charge().is_none());
         }
     }
 
