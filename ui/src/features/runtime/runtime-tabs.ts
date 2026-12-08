@@ -6,7 +6,6 @@ export const RUNTIME_TABS = [
   { key: "models", label: "模型映射" },
   { key: "proxy", label: "代理与 TLS" },
   { key: "retention", label: "数据与统计" },
-  { key: "features", label: "路由功能默认参数" },
 ] as const;
 export type RuntimeTab = (typeof RUNTIME_TABS)[number]["key"];
 
@@ -34,6 +33,8 @@ export function accountSectionAnchor(key: AccountSectionKey): string {
  */
 export function resolveRuntimeTab(value: string | null | undefined): { tab: RuntimeTab; section: AccountSectionKey | null } {
   const key = (value ?? "").trim();
+  // 旧链接 ?tab=features：“返回请求模型”的全局默认值在模型映射页签里。
+  if (key === "features") return { tab: "models", section: null };
   if (RUNTIME_TABS.some((tab) => tab.key === key)) return { tab: key as RuntimeTab, section: null };
   const section = ACCOUNT_SECTIONS.find((item) => item.key === key);
   if (section) return { tab: "accounts", section: section.key };

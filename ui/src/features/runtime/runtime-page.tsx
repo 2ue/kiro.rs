@@ -32,7 +32,7 @@ import {
 import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
 import { extractErrorMessage } from "@/lib/utils";
 import type { AccountsConfig, RuntimeConfig } from "@/types/api";
-import { FileText, Route as RouteIcon, Save, Users } from "lucide-react";
+import { Route as RouteIcon, Save, Users } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -247,6 +247,26 @@ export function RuntimePage() {
               onChange={(v) => set("modelMapping", v)}
             />
           </SectionCard>
+          <SectionCard>
+            <div className={CONFIG_FIELD_GRID_CLASS} style={CONFIG_FIELD_GRID_STYLE}>
+              <ConfigFieldCell
+                id="route-feature-default-return-request-model"
+                label="返回请求模型"
+                description="开启时返回给调用方的 model 是调用方请求的模型，不暴露映射后或上游实际返回的模型；关闭时透传上游返回的模型。路由选“跟随全局”时用这里的值，用量记录里的上游返回模型不受影响。"
+              >
+                <ConfigSwitchControl
+                  id="route-feature-default-return-request-model"
+                  checked={draft.routeFeatures.defaults.returnRequestModel ?? true}
+                  onChange={(returnRequestModel) =>
+                    setDraft({
+                      ...draft,
+                      routeFeatures: { ...draft.routeFeatures, defaults: { ...draft.routeFeatures.defaults, returnRequestModel } },
+                    })
+                  }
+                />
+              </ConfigFieldCell>
+            </div>
+          </SectionCard>
         </TabsContent>
         <TabsContent value="proxy">
           <SectionCard description="账号默认走这里的代理；单个账号可在编辑弹窗里单独指定。">
@@ -301,46 +321,6 @@ export function RuntimePage() {
               }}
               onChange={(next) => setDraft({ ...draft, ...next })}
             />
-          </SectionCard>
-        </TabsContent>
-        <TabsContent value="features" className="space-y-4">
-          <SectionCard description="请求体保护、参数兼容、图片处理与 max_tokens 补全在各路由的“路由功能”页签里编辑；这里的全局默认值是继承来源，新增的请求处理功能默认关闭。">
-            <div className="space-y-4">
-              <div className={CONFIG_FIELD_GRID_CLASS} style={CONFIG_FIELD_GRID_STYLE}>
-                <ConfigFieldCell
-                  id="route-feature-default-return-request-model"
-                  label="返回请求模型"
-                  description="开启时返回给调用方的 model 是调用方请求的模型，不暴露映射后或上游实际返回的模型；关闭时透传上游返回的模型。路由选“跟随全局”时用这里的值，用量记录里的上游返回模型不受影响。"
-                >
-                  <ConfigSwitchControl
-                    id="route-feature-default-return-request-model"
-                    checked={draft.routeFeatures.defaults.returnRequestModel ?? true}
-                    onChange={(returnRequestModel) =>
-                      setDraft({
-                        ...draft,
-                        routeFeatures: { ...draft.routeFeatures, defaults: { ...draft.routeFeatures.defaults, returnRequestModel } },
-                      })
-                    }
-                  />
-                </ConfigFieldCell>
-              </div>
-              <Button variant="outline" asChild>
-                <Link to={withNavigationPlatform("/routes", searchParams)}>去路由页管理</Link>
-              </Button>
-            </div>
-          </SectionCard>
-          <SectionCard
-            title="提示词注入"
-            description="代理写进上游请求的提示词（任务质量、语言约束、自定义、身份声明）每一项单独设置：默认开关与文本在策略模板页编辑，和路由的关联在路由编辑页的“提示词注入”页签设置。"
-          >
-            <div className="flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" asChild>
-                <Link to={withNavigationPlatform("/policy-templates?tab=injection", searchParams)}><FileText />打开提示词注入</Link>
-              </Button>
-              <Button variant="outline" size="sm" asChild>
-                <Link to={withNavigationPlatform("/policy-templates?tab=matrix", searchParams)}><RouteIcon />路由 × 注入矩阵</Link>
-              </Button>
-            </div>
           </SectionCard>
         </TabsContent>
       </Tabs>

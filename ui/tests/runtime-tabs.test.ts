@@ -16,6 +16,7 @@ test('运行配置 ?tab=：页签名直达，账号池分组名打开账号池�
   assert.deepEqual(resolveRuntimeTab('accounts'), { tab: 'accounts', section: null })
   assert.deepEqual(resolveRuntimeTab('cooldown'), { tab: 'accounts', section: 'cooldown' })
   assert.deepEqual(resolveRuntimeTab('uplift'), { tab: 'accounts', section: 'uplift' })
+  assert.deepEqual(resolveRuntimeTab('features'), { tab: 'models', section: null })
   for (const bad of [null, undefined, '', 'nope']) assert.deepEqual(resolveRuntimeTab(bad), { tab: 'admission', section: null })
   assert.equal(accountSectionAnchor('uplift'), 'runtime-accounts-uplift')
 })
