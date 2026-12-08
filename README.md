@@ -12,7 +12,7 @@
 - **双平台**：每条路由绑定一个平台（Claude 或 Gemini，缺省 Claude），入口协议、模型列表和可调度的账号都按这个平台；账号创建后平台固定。
 - **统一路由**：最长前缀匹配；路由和账号双向放行；路由策略与账号传输覆盖分层配置。
 - **六种 usage 策略**：`no_cache`、`current_high_cache`、`prefix_tool`、`stable_segment_cache`、`prefix_tool_plus`、`bounded_high_cache`；记录 raw / shaped / reported 用量与成本。
-- **模型限制与映射**：目录管理、账号模型发现、路由模型规则、账号映射；模型目录只展示 `listed` 且路由可用的条目。
+- **模型清单与映射**：每个平台一份模型清单，同时是放行名单（为空时不限制）；账号模型发现、路由模型规则、全局与账号两级显式映射。模型名只在映射规则里被改写，没有别名、日期、后缀之类的自动转换。
 - **下游密钥与额度**：独立密钥、允许路由、RPM、并发、排队和用量额度。
 - **管理控制台**：账号、路由、策略模板、模型、用量、风险、运行配置、密钥与审计。
 - **多实例协调**：PostgreSQL 保存配置和记录，Redis 协调 lease、运行态与热加载；运行中协调服务异常时可使用进程内 lease。
@@ -121,7 +121,7 @@ curl --fail-with-body http://127.0.0.1:8990/claude/v1/messages \
   }'
 ```
 
-模型名应与接入账号实际支持的模型一致。Claude Code 的 `ANTHROPIC_BASE_URL` 可设置为 `http://127.0.0.1:8990/claude/cc`，鉴权使用下游密钥。地址必须带平台前缀，不带的返回 404（从旧版本升级见[迁移步骤](docs/platform-refactor/08-平台维度.md#10-平台前缀与上线迁移)）。
+模型名要在模型页的清单里（清单为空时不限制），并且有账号能接；名字按原样比对，不做别名、日期、`-thinking` 之类的自动转换，要换名字就写映射规则。Claude Code 的 `ANTHROPIC_BASE_URL` 可设置为 `http://127.0.0.1:8990/claude/cc`，鉴权使用下游密钥。地址必须带平台前缀，不带的返回 404（从旧版本升级见[迁移步骤](docs/platform-refactor/08-平台维度.md#10-平台前缀与上线迁移)）。
 
 ### Docker
 
@@ -178,6 +178,7 @@ tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Car
 
 一个固定平台的 `baseUrl + apiKey` 上游接入点，账号记录保存在 PostgreSQL。创建后不能修改平台；复制到另一平台时重置认证、Header profile、beta 参数与模型规则。
 账号保存优先级、并发上限、模型白名单或黑名单和允许路由。每个账号只启用一种模型筛选模式，缺省白名单；空列表不限制。
+名单比的是“发给上游的模型名”（经过映射之后），名字要一模一样：账号名单只有 `claude-opus-5-5`、写了映射 `claude-opus-5 → claude-opus-5-5`，就能接 `claude-opus-5` 的请求；没写就不接。规则见[模型清单、放行与映射](docs/platform-refactor/08-平台维度.md#62-模型清单放行与映射)。
 `overrides` 中的超时与 usage 放大参数覆盖全局账号默认值，未设置的字段继承全局。
 
 ### 路由
@@ -245,7 +246,7 @@ Gemini 当前支持 `returnRequestModel`，回写 `modelVersion`；其余 Claude
 | `promptInjection` | 示例四项均关闭 | `custom`、`identityPrompt`、`languageConstraint`、`taskQuality` 的默认开关和文本；`applyToCountTokens` 控制估算时是否应用 |
 | `routeFeatures.defaults` | `{}` | 可选路由功能默认参数；空对象关闭所有功能 |
 | `compatProfile` | `claude-code` | 兼容配置画像 |
-| `modelResolutionMode`、`modelMapping` | `compatible`、默认规则 | 内部模型解析与映射；账号的外发模型映射独立配置 |
+| `modelMapping` | 启用、没有规则 | 全局模型映射：只有显式规则（来源名 → 目标名），没有自动转换；账号的映射规则独立配置。旧配置里的 `modelResolutionMode` 和自动规则开关读入时忽略 |
 | `promptCacheTargetReadRatio`、`promptCacheTokenScale` | `0.98`、`1.6` | 高缓存模拟的读取目标与输入倍率 |
 | `promptCacheMaxSimulatedInputTokens`、`promptCacheScaleMinInputTokens` | `300000`、`20000` | 模拟上限与倍率生效门槛 |
 | `promptCacheCapJitterMinTokens`、`promptCacheCapJitterMaxTokens` | `12000`、`24000` | 模拟上限的确定性浮动 |
@@ -323,8 +324,8 @@ Gemini 当前支持 `returnRequestModel`，回写 `modelVersion`；其余 Claude
 |---|---|---|
 | POST | `{claude}/v1/messages` | Anthropic Messages；支持 SSE、thinking、工具调用和服务端工具透传 |
 | POST | `{claude}/v1/messages/count_tokens` | 本地 token 估算，按该路由的注入项与图片处理配置计算；不占账号额度 |
-| GET | `{claude}/v1/models` | 返回目录与该路由可用账号模型的交集 |
-| GET | `{claude}/v1/models/{model_id}` | 单个模型详情 |
+| GET | `{claude}/v1/models` | 模型清单里“列出”打开、并且该路由有账号能接的模型；清单为空时列出账号声明的模型 |
+| GET | `{claude}/v1/models/{model_id}` | 单个模型详情，按精确名字在上面的结果里查 |
 | POST | `{gemini}/{v1beta\|v1}/models/{model}:generateContent` | Gemini 非流式生成 |
 | POST | `{gemini}/{v1beta\|v1}/models/{model}:streamGenerateContent` | Gemini 流式生成；`alt=sse` 返回 SSE，省略时返回 JSON 数组 |
 | POST | `{gemini}/{v1beta\|v1}/models/{model}:countTokens` | Gemini 本地 token 估算 |
@@ -364,7 +365,7 @@ Gemini 当前支持 `returnRequestModel`，回写 `modelVersion`；其余 Claude
 | 账号 | `GET/POST /accounts`、`PUT/DELETE /accounts/{id}`、测试、模型发现、清冷却与自动禁用 |
 | 路由 | `GET/PUT /routes`、`GET /routes/effective?prefix=%2Fcc` |
 | 生效配置 | `GET /accounts/{id}/effective` |
-| 模型 | `/model-capabilities`、`/model-capabilities/manual`、`PATCH /model-capabilities/{model}/listed`、`POST /accounts/{id}/models/promote` |
+| 模型 | `/model-capabilities`、`/model-capabilities/manual`、`PATCH /model-capabilities/{model}/listed`、`POST /accounts/{id}/models/promote`；清单维护：`GET /model-capabilities/builtin`、`POST /model-capabilities/{restore-builtin,clear,batch-add,remove,sync-accounts}` |
 | 配置包 | `GET /config/export`、`POST /config/import` |
 | 运行配置与密钥 | `GET/PUT /config/runtime`、`/security/request-keys` |
 | 用量与审计 | `/usage-records-paged`、`/usage-dashboard/overview`、`/audit-logs` |
