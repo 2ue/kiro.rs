@@ -1,6 +1,6 @@
 import { withNavigationPlatform } from "@/lib/platform-navigation";
 import { PLATFORM_OPTIONS } from "@/lib/enum-labels";
-import { PlatformFilter } from "@/features/shared/platform-filter";
+import { PlatformMark } from "@/features/shared/platform-filter";
 import type { Platform } from "@/types/routes";
 import {
   clearAccountAutoDisabled,
@@ -28,6 +28,7 @@ import {
   SectionCard,
   StatCard,
   StatGrid,
+  Toolbar,
   useConfirm,
 } from "@/components/patterns";
 import { ProgressRing } from "@/components/charts";
@@ -50,7 +51,7 @@ import { buildAccountTestModelOptions, defaultAccountTestModelForOptions, DEFAUL
 import { cn, extractErrorMessage } from "@/lib/utils";
 import type { Account, AccountStatus } from "@/types/api";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDownWideNarrow, ArrowUpNarrowWide, CheckCircle2, Download, Filter, ListChecks, Plus, Power, RefreshCw, RotateCcw, Search, Trash2, Upload, Users, X } from "lucide-react";
+import { CheckCircle2, Download, Filter, ListChecks, Plus, Power, RefreshCw, RotateCcw, Trash2, Upload, Users, X } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
@@ -81,6 +82,8 @@ import {
   toggleSelectPage,
   type AccountListFilters,
   type AccountSortBy,
+  type DispatchFilter,
+  type EnabledFilter,
   type ProxyFilter,
   type RuntimeFlag,
   type SortOrder,
@@ -116,22 +119,43 @@ type EditorState = {
 const RUNTIME_LINK_CLASS = "mx-0.5 text-link underline-offset-4 hover:underline";
 
 /** 分段选择（与 main 账号页的“启用状态 / 账号状况”一致）：每项带数量。 */
-/** 状态筛选的小按钮：点一下选中，再点一下取消；后面带当前数量。 */
-function FilterChip({ label, count, active, onClick, title }: { label: string; count: number | undefined; active: boolean; onClick: () => void; title?: string }) {
+function Segmented<T extends string>({ label, value, items, onChange }: {
+  label: string;
+  value: T;
+  items: Array<[T, ReactNode, number | undefined]>;
+  onChange: (value: T) => void;
+}) {
   return (
-    <button
-      type="button"
-      aria-pressed={active}
-      title={title}
-      onClick={onClick}
-      className={cn(
-        "flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-        active ? "border-primary/40 bg-primary/10 text-primary" : "border-border text-muted-foreground hover:bg-muted",
-      )}
-    >
-      {label}
-      <span className="tabular-nums">{count ?? "—"}</span>
-    </button>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <span className="w-14 shrink-0 text-xs text-muted-foreground">{label}</span>
+      <div role="radiogroup" aria-label={label} className="inline-flex max-w-full flex-wrap gap-0.5 rounded-lg bg-muted p-0.5">
+        {items.map(([item, text, count]) => (
+          <button
+            key={item}
+            type="button"
+            role="radio"
+            aria-checked={value === item}
+            onClick={() => onChange(item)}
+            className={cn(
+              "flex h-8 items-center gap-2 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+              value === item ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+            )}
+          >
+            {text}
+            <span className="tabular-nums text-muted-foreground">{count ?? "—"}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function FilterField({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <label className={cn("block min-w-0", className)}>
+      <span className="mb-1 block h-4 whitespace-nowrap text-[0.68rem] font-medium leading-4 text-muted-foreground">{label}</span>
+      {children}
+    </label>
   );
 }
 
@@ -593,85 +617,131 @@ export function AccountsPage() {
           </Button>
         }
       >
-        <div className="mb-3 space-y-2.5">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-[14rem] flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-              <Input value={filters.keyword} onChange={(e) => setFilter("keyword", e.target.value)} placeholder="搜索 #ID / 名称 / 地址 / 标签" aria-label="搜索账号" className="h-8 pl-8 text-xs" />
+        <div className="space-y-2 pb-2">
+          <Segmented<'all' | Platform>
+            label="平台"
+            value={platform ?? 'all'}
+            onChange={(value) => {
+              const next = new URLSearchParams(searchParams)
+              if (value === 'all') next.delete('platform')
+              else next.set('platform', value)
+              setSearchParams(next)
+            }}
+            items={[
+              ['all', '全部', allAccounts.data?.accounts.length],
+              ...PLATFORM_OPTIONS.map((item): ['all' | Platform, ReactNode, number | undefined] => [
+                item.value,
+                <span key={item.value} className="flex items-center gap-1.5"><PlatformMark platform={item.value} className="size-3" />{item.label}</span>,
+                allAccounts.data?.accounts.filter((account) => account.platform === item.value).length,
+              ]),
+            ]}
+          />
+          <Segmented<EnabledFilter>
+            label="启用状态"
+            value={filters.enabled}
+            onChange={(v) => setFilter("enabled", v)}
+            items={[["all", "全部", facets.enabled.all], ["enabled", "启用", facets.enabled.enabled], ["disabled", "停用", facets.enabled.disabled]]}
+          />
+          <Segmented<DispatchFilter>
+            label="调度状况"
+            value={filters.dispatch}
+            onChange={(v) => setFilter("dispatch", v)}
+            items={[
+              ["all", "全部", facets.dispatch.all],
+              ["dispatchable", "可调度", statuses.data ? facets.dispatch.dispatchable : undefined],
+              ["blocked", "不可调度", statuses.data ? facets.dispatch.blocked : undefined],
+            ]}
+          />
+          <div role="group" aria-label="运行状态" className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <span className="w-14 shrink-0 text-xs text-muted-foreground">运行状态</span>
+            <div className="flex flex-wrap gap-1.5">
+              {RUNTIME_FLAG_OPTIONS.map(({ value, label, title }) => {
+                const active = filters.runtime.includes(value);
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={active}
+                    title={title}
+                    onClick={() => toggleRuntime(value)}
+                    className={cn(
+                      "flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                      active ? "border-primary/40 bg-primary/10 text-primary" : "border-border text-muted-foreground hover:bg-muted",
+                    )}
+                  >
+                    {label}
+                    <span className="tabular-nums">{facets.runtime[value]}</span>
+                  </button>
+                );
+              })}
+              {filters.runtime.length > 0 && (
+                <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={() => setFilter("runtime", [])}>清除运行状态</Button>
+              )}
             </div>
-            <Select value={filters.model} onValueChange={(v) => setFilter("model", v)}>
-              <SelectTrigger size="sm" className="w-auto min-w-[8.5rem] max-w-[16rem]" aria-label="按可用模型筛选"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value={MODEL_FILTER_ALL}>全部模型</SelectItem>
-                <SelectItem value={MODEL_FILTER_UNRESTRICTED}>未限制模型的账号</SelectItem>
-                {modelOptions.map((model) => <SelectItem key={model} value={model}>{model}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <Select value={filters.tag} onValueChange={(v) => setFilter("tag", v)}>
-              <SelectTrigger size="sm" className="w-auto min-w-[7rem] max-w-[12rem]" aria-label="按标签筛选"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value={TAG_FILTER_ALL}>全部标签</SelectItem>
-                {tags.map((t) => <SelectItem value={t} key={t}>{t}</SelectItem>)}
-              </SelectContent>
-            </Select>
-            <Select value={filters.proxy} onValueChange={(v) => setFilter("proxy", v as ProxyFilter)}>
-              <SelectTrigger size="sm" className="w-auto min-w-[7rem]" aria-label="按代理筛选"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">代理不限</SelectItem>
-                <SelectItem value="with_proxy">配置了代理</SelectItem>
-                <SelectItem value="without_proxy">未配置代理</SelectItem>
-              </SelectContent>
-            </Select>
-            <div className="ml-auto flex items-center gap-1">
+            {filters.runtime.length > 1 && <span className="text-[0.68rem] text-muted-foreground">同时满足所选状态</span>}
+          </div>
+        </div>
+
+        <Toolbar className="mb-3">
+          <div className="grid w-full min-w-0 items-end gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(11rem,1.4fr)_minmax(9rem,1fr)_minmax(7rem,9rem)_minmax(7rem,9rem)_minmax(8rem,10rem)_5.5rem_auto]">
+            <FilterField label="快速定位">
+              <Input value={filters.keyword} onChange={(e) => setFilter("keyword", e.target.value)} placeholder="#ID / 名称 / 地址 / 标签" className="h-8 text-xs" />
+            </FilterField>
+            <FilterField label="可用模型">
+              <Select value={filters.model} onValueChange={(v) => setFilter("model", v)}>
+                <SelectTrigger size="sm" aria-label="按可用模型筛选"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={MODEL_FILTER_ALL}>全部模型</SelectItem>
+                  <SelectItem value={MODEL_FILTER_UNRESTRICTED}>未限制模型的账号</SelectItem>
+                  {modelOptions.map((model) => <SelectItem key={model} value={model}>{model}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </FilterField>
+            <FilterField label="标签">
+              <Select value={filters.tag} onValueChange={(v) => setFilter("tag", v)}>
+                <SelectTrigger size="sm" aria-label="按标签筛选"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={TAG_FILTER_ALL}>全部标签</SelectItem>
+                  {tags.map((t) => <SelectItem value={t} key={t}>{t}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </FilterField>
+            <FilterField label="代理">
+              <Select value={filters.proxy} onValueChange={(v) => setFilter("proxy", v as ProxyFilter)}>
+                <SelectTrigger size="sm" aria-label="按代理筛选"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部</SelectItem>
+                  <SelectItem value="with_proxy">配置了代理</SelectItem>
+                  <SelectItem value="without_proxy">未配置代理</SelectItem>
+                </SelectContent>
+              </Select>
+            </FilterField>
+            <FilterField label="排序">
               <Select value={sortBy} onValueChange={(v) => setSortBy(v as AccountSortBy)}>
-                <SelectTrigger size="sm" className="w-auto min-w-[8rem]" aria-label="排序"><SelectValue /></SelectTrigger>
+                <SelectTrigger size="sm" aria-label="排序"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {SORT_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
                 </SelectContent>
               </Select>
-              <Button
-                variant="outline"
-                size="icon-sm"
-                disabled={sortBy === "default"}
-                onClick={() => setSortOrder(sortOrder === "desc" ? "asc" : "desc")}
-                title={sortBy === "default" ? "默认排序没有方向" : sortOrder === "desc" ? "现在是降序，点击改为升序" : "现在是升序，点击改为降序"}
-                aria-label={sortOrder === "desc" ? "降序" : "升序"}
-              >
-                {sortOrder === "desc" ? <ArrowDownWideNarrow /> : <ArrowUpNarrowWide />}
-              </Button>
+            </FilterField>
+            <FilterField label="方向">
+              <Select value={sortOrder} onValueChange={(v) => setSortOrder(v as SortOrder)} disabled={sortBy === "default"}>
+                <SelectTrigger size="sm" aria-label="排序方向"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="desc">降序</SelectItem>
+                  <SelectItem value="asc">升序</SelectItem>
+                </SelectContent>
+              </Select>
+            </FilterField>
+            <div className="flex min-w-0 items-end">
+              {filteredActive && (
+                <Button variant="ghost" size="sm" onClick={clearFilters} className="h-8 w-full">
+                  <X />清除
+                </Button>
+              )}
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <PlatformFilter
-              value={platform ?? 'all'}
-              counts={{
-                all: allAccounts.data?.accounts.length,
-                claude: allAccounts.data?.accounts.filter((account) => account.platform === 'claude').length,
-                gemini: allAccounts.data?.accounts.filter((account) => account.platform === 'gemini').length,
-              }}
-              onChange={(value) => {
-                const next = new URLSearchParams(searchParams)
-                if (value === 'all') next.delete('platform')
-                else next.set('platform', value)
-                setSearchParams(next)
-              }}
-            />
-            <div role="group" aria-label="按状态筛选" className="flex flex-wrap items-center gap-1.5">
-              <FilterChip label="启用" count={facets.enabled.enabled} active={filters.enabled === "enabled"} onClick={() => setFilter("enabled", filters.enabled === "enabled" ? "all" : "enabled")} />
-              <FilterChip label="停用" count={facets.enabled.disabled} active={filters.enabled === "disabled"} onClick={() => setFilter("enabled", filters.enabled === "disabled" ? "all" : "disabled")} />
-              <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
-              <FilterChip label="可调度" count={statuses.data ? facets.dispatch.dispatchable : undefined} active={filters.dispatch === "dispatchable"} onClick={() => setFilter("dispatch", filters.dispatch === "dispatchable" ? "all" : "dispatchable")} />
-              <FilterChip label="不可调度" count={statuses.data ? facets.dispatch.blocked : undefined} active={filters.dispatch === "blocked"} onClick={() => setFilter("dispatch", filters.dispatch === "blocked" ? "all" : "blocked")} />
-              <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
-              {RUNTIME_FLAG_OPTIONS.map(({ value, label, title }) => (
-                <FilterChip key={value} label={label} title={title} count={facets.runtime[value]} active={filters.runtime.includes(value)} onClick={() => toggleRuntime(value)} />
-              ))}
-            </div>
-            {filteredActive && (
-              <Button variant="ghost" size="xs" className="text-muted-foreground" onClick={clearFilters}><X />清除筛选</Button>
-            )}
-          </div>
-        </div>
+        </Toolbar>
 
         {selected.size > 0 && (
           <div className="mb-3 flex flex-wrap items-center gap-2 border-y border-border/70 py-2 animate-in fade-in slide-in-from-top-2 duration-150">
