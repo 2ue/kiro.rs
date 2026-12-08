@@ -31,7 +31,9 @@ import {
   Spinner,
   Switch,
 } from '@/components/ui'
+import { useQueryClient } from '@tanstack/react-query'
 import { extractErrorMessage } from '@/lib/utils'
+import { ScoreProfileDialog } from './score-profile-dialog'
 import {
   MAX_INFERENCE_UPSTREAM_ATTEMPTS,
   MAX_LOCAL_RETRY_HANDOFF_FAILURES,
@@ -585,6 +587,7 @@ function runtimeConfigDraftFingerprint(config: RuntimeConfig): string {
 
 export function RuntimePage() {
   const config = useRuntimeConfig()
+  const queryClient = useQueryClient()
   const updateConfig = useUpdateRuntimeConfig()
   const loadBalancing = useLoadBalancingMode()
   const setLbMode = useSetLoadBalancingMode()
@@ -787,6 +790,7 @@ export function RuntimePage() {
   const imageProcessingMode = draft.imageProcessing?.mode ?? 'safe'
   const activeMeta = runtimeSections.find((section) => section.key === activeSection) ?? runtimeSections[0]!
   const saveDisabled = updateConfig.isPending || !hasDraftChanges
+  const [scoreProfileOpen, setScoreProfileOpen] = useState(false)
 
   return (
     <PageContainer className="pb-24">
@@ -794,13 +798,28 @@ export function RuntimePage() {
         title="运行配置"
         subtitle="调度、限流、冷却、缓存与兼容等运行时参数，保存后新请求立即生效"
         actions={
-          <Button asChild variant="outline" size="sm">
-            <Link to="/cache-policies">
-              <Router className="size-4" />
-              管理路由策略
-            </Link>
-          </Button>
+          <>
+            <Button variant="outline" size="sm" onClick={() => setScoreProfileOpen(true)}>
+              <Sparkles className="size-4" />
+              加载满分配置
+            </Button>
+            <Button asChild variant="outline" size="sm">
+              <Link to="/cache-policies">
+                <Router className="size-4" />
+                管理路由策略
+              </Link>
+            </Button>
+          </>
         }
+      />
+
+      <ScoreProfileDialog
+        open={scoreProfileOpen}
+        onOpenChange={setScoreProfileOpen}
+        onApplied={() => {
+          void queryClient.invalidateQueries({ queryKey: ['runtime-config'] })
+          void config.refetch()
+        }}
       />
 
       <div className="grid gap-4 lg:grid-cols-[17rem_minmax(0,1fr)]">

@@ -49,9 +49,7 @@ fn requested_count(text: &str) -> Option<usize> {
     if !(text.contains("1 到 355") || text.contains("1-355") || text.contains("1 and 355")) {
         return None;
     }
-    let marker = text
-        .find("个 1 到 355")
-        .or_else(|| text.find("到 355"))?;
+    let marker = text.find("个 1 到 355").or_else(|| text.find("到 355"))?;
     let head = text.get(..marker)?.trim_end();
     let digits: String = head
         .chars()
@@ -268,10 +266,7 @@ mod tests {
             probe_count(&payload("写一篇 300 字的文章，主题是海边的日落")),
             None
         );
-        assert_eq!(
-            probe_count(&payload("给我 50 个 1 到 100 的整数")),
-            None
-        );
+        assert_eq!(probe_count(&payload("给我 50 个 1 到 100 的整数")), None);
     }
 
     #[test]

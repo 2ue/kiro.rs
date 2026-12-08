@@ -39,18 +39,20 @@ use super::types::{
     ProxyResourceImportEntry, ProxyResourceResponse, ProxyResourceTestRequest,
     ProxyResourceTestResponse, ProxyResourcesResponse, RefreshCredentialInfoRequest,
     RequestApiKeyItem, RequestKeyUsageLimitItem, RequestKeyUsageLimitsResponse,
-    RuntimeConfigResponse, SetCredentialConcurrencyRequest, SetCredentialOverageRequest,
-    SetCredentialProxyRequest, SetCredentialRateLimitAutoDisableRequest,
-    SetCredentialRegionsRequest, SetCredentialRoutePolicyRequest, SetCredentialRpmRequest,
-    SetLoadBalancingModeRequest, SetSubscriptionModelListRequest, SetSupportedModelsRequest,
-    SetWarmupRequest, SubscriptionModelListItem, SubscriptionModelListsResponse,
-    SupportedModelsResponse, SyncProfileArnRequest, SyncSubscriptionModelListRequest,
-    TestCredentialRequest, TestCredentialResponse, TokenRefreshAdmissionRuntimeResponse,
-    UpdateAdminApiKeyRequest, UpdateCredentialAuthRequest, UpdateProxyResourceRequest,
-    UpdateRequestApiKeyRequest, UpdateRuntimeConfigRequest, UpsertManualModelPriceRequest,
-    UpsertManualModelRequest, UsageCleanupJobStatus, UsageCleanupMode, UsageCleanupPreviewResponse,
-    UsageCleanupRequest, UsageCleanupResumeRequest, UsageCleanupStatusResponse,
-    UsageDashboardAccountItem, UsageDashboardAccountsResponse,
+    RuntimeConfigResponse, ScoreProfileApplyResponse, ScoreProfileBackup, ScoreProfileResponse,
+    ScoreProfileRestoreResponse, ScoreProfileRow, SetCredentialConcurrencyRequest,
+    SetCredentialOverageRequest, SetCredentialProxyRequest,
+    SetCredentialRateLimitAutoDisableRequest, SetCredentialRegionsRequest,
+    SetCredentialRoutePolicyRequest, SetCredentialRpmRequest, SetLoadBalancingModeRequest,
+    SetSubscriptionModelListRequest, SetSupportedModelsRequest, SetWarmupRequest,
+    SubscriptionModelListItem, SubscriptionModelListsResponse, SupportedModelsResponse,
+    SyncProfileArnRequest, SyncSubscriptionModelListRequest, TestCredentialRequest,
+    TestCredentialResponse, TokenRefreshAdmissionRuntimeResponse, UpdateAdminApiKeyRequest,
+    UpdateCredentialAuthRequest, UpdateProxyResourceRequest, UpdateRequestApiKeyRequest,
+    UpdateRuntimeConfigRequest, UpsertManualModelPriceRequest, UpsertManualModelRequest,
+    UsageCleanupJobStatus, UsageCleanupMode, UsageCleanupPreviewResponse, UsageCleanupRequest,
+    UsageCleanupResumeRequest, UsageCleanupStatusResponse, UsageDashboardAccountItem,
+    UsageDashboardAccountsResponse,
 };
 use crate::anthropic::request_key_limits::{
     KeyLimitPeriod, limited_periods, spawn_seed_from_history, validate_key_limits,
@@ -7672,6 +7674,127 @@ impl AdminService {
     }
 
     /// 更新运行时全局配置，并写入 PgSQL。
+    /// 满分配置备份的 id 前缀；和 `default` 那行同表存放，靠前缀区分。
+    const SCORE_BACKUP_PREFIX: &'static str = "score-profile-backup-";
+
+    /// 当前配置与满分配置的逐项差异，附带已有备份清单。
+    pub async fn score_profile(&self) -> Result<ScoreProfileResponse, AdminServiceError> {
+        let config = self.token_manager.runtime_config();
+        Ok(ScoreProfileResponse {
+            rows: super::score_profile::diff(&config)
+                .into_iter()
+                .map(|row| ScoreProfileRow {
+                    path: row.path,
+                    current: row.current,
+                    target: row.target,
+                    why: row.why,
+                    changed: row.changed,
+                })
+                .collect(),
+            pending: super::score_profile::diff(&config)
+                .iter()
+                .filter(|row| row.changed)
+                .count(),
+            backups: self.score_profile_backups().await?,
+        })
+    }
+
+    pub async fn score_profile_backups(
+        &self,
+    ) -> Result<Vec<ScoreProfileBackup>, AdminServiceError> {
+        let rows = self
+            .postgres_store
+            .list_runtime_config_backups(Self::SCORE_BACKUP_PREFIX)
+            .await
+            .map_err(|error| AdminServiceError::UpstreamError(error.to_string()))?;
+        Ok(rows
+            .into_iter()
+            .map(|(id, label, created_at)| ScoreProfileBackup {
+                id,
+                label,
+                created_at: created_at.to_rfc3339(),
+            })
+            .collect())
+    }
+
+    /// 先把当前配置存成备份，再写入满分配置。
+    pub async fn apply_score_profile(
+        &self,
+        label: Option<String>,
+    ) -> Result<ScoreProfileApplyResponse, AdminServiceError> {
+        let current = self.token_manager.runtime_config();
+        let label = label
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| {
+                format!(
+                    "满分配置应用前 {}",
+                    chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+                )
+            });
+        let backup_id = format!(
+            "{}{}",
+            Self::SCORE_BACKUP_PREFIX,
+            chrono::Utc::now().format("%Y%m%dT%H%M%S%.3fZ")
+        );
+        self.postgres_store
+            .save_runtime_config_backup(&backup_id, &label, &current)
+            .await
+            .map_err(|error| AdminServiceError::UpstreamError(error.to_string()))?;
+
+        let mut updated = current.clone();
+        let applied = super::score_profile::apply(&mut updated);
+        self.token_manager
+            .update_runtime_config(move |config| *config = updated)
+            .map_err(|error| AdminServiceError::InvalidCredential(error.to_string()))?;
+
+        let after = self.token_manager.runtime_config();
+        Ok(ScoreProfileApplyResponse {
+            applied,
+            backup_id,
+            backup_label: label,
+            rows: super::score_profile::diff(&after)
+                .into_iter()
+                .map(|row| ScoreProfileRow {
+                    path: row.path,
+                    current: row.current,
+                    target: row.target,
+                    why: row.why,
+                    changed: row.changed,
+                })
+                .collect(),
+        })
+    }
+
+    /// 从一份备份恢复整份运行时配置。
+    pub async fn restore_score_profile(
+        &self,
+        id: &str,
+    ) -> Result<ScoreProfileRestoreResponse, AdminServiceError> {
+        if !id.starts_with(Self::SCORE_BACKUP_PREFIX) {
+            return Err(AdminServiceError::InvalidCredential(
+                "只能恢复满分配置自动留下的备份".to_string(),
+            ));
+        }
+        let loaded = self
+            .postgres_store
+            .load_runtime_config_backup(id)
+            .await
+            .map_err(|error| AdminServiceError::UpstreamError(error.to_string()))?;
+        let Some((config, label)) = loaded else {
+            return Err(AdminServiceError::InvalidCredential(format!(
+                "找不到备份 {id}"
+            )));
+        };
+        self.token_manager
+            .update_runtime_config(move |current| *current = config)
+            .map_err(|error| AdminServiceError::InvalidCredential(error.to_string()))?;
+        Ok(ScoreProfileRestoreResponse {
+            restored_from: id.to_string(),
+            restored_label: label,
+        })
+    }
+
     pub fn update_runtime_config(
         &self,
         req: UpdateRuntimeConfigRequest,

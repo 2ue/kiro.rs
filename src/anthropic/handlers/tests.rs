@@ -9067,6 +9067,7 @@ fn non_stream_redacted_thinking_keeps_following_visible_text() {
     let redacted = BASE64_STANDARD.encode(b"opaque-redacted-data");
     append_non_stream_reasoning_and_text(
         &mut content,
+        "claude-opus-5-5",
         true,
         true,
         Some(&redacted),
@@ -9101,6 +9102,7 @@ fn non_stream_native_reasoning_is_independent_from_xml_extraction_for_five_round
             >());
         append_non_stream_reasoning_and_text(
             &mut signed,
+            "claude-opus-5-5",
             true,
             false,
             None,
@@ -9124,6 +9126,7 @@ fn non_stream_native_reasoning_is_independent_from_xml_extraction_for_five_round
             >());
         append_non_stream_reasoning_and_text(
             &mut opaque,
+            "claude-opus-5-5",
             true,
             false,
             Some(&redacted),
@@ -9153,6 +9156,7 @@ fn non_stream_unsigned_thinking_blocks_carry_empty_signature_for_five_rounds() {
             >());
         append_non_stream_reasoning_and_text(
             &mut extracted,
+            "claude-opus-5-5",
             false,
             true,
             None,
@@ -9180,6 +9184,7 @@ fn non_stream_unsigned_thinking_blocks_carry_empty_signature_for_five_rounds() {
             >());
         append_non_stream_reasoning_and_text(
             &mut native,
+            "claude-opus-5-5",
             true,
             false,
             None,
@@ -9206,6 +9211,7 @@ fn non_stream_synthetic_thinking_signature_is_non_empty_and_native_is_preserved(
     );
     append_non_stream_reasoning_and_text_with_options(
         &mut synthetic,
+        "claude-opus-5-5",
         false,
         true,
         true,
@@ -9232,6 +9238,7 @@ fn non_stream_synthetic_thinking_signature_is_non_empty_and_native_is_preserved(
     );
     append_non_stream_reasoning_and_text_with_options(
         &mut native,
+        "claude-opus-5-5",
         true,
         false,
         true,
@@ -9260,6 +9267,7 @@ fn non_stream_thinking_policy_sanitizes_unsigned_and_drops_atomic_blocks() {
             super::super::transcript_sanitizer::ToolTranscriptSanitizer::new(known.clone());
         append_non_stream_reasoning_and_text(
             &mut unsigned,
+            "claude-opus-5-5",
             true,
             true,
             None,
@@ -9282,6 +9290,7 @@ fn non_stream_thinking_policy_sanitizes_unsigned_and_drops_atomic_blocks() {
             super::super::transcript_sanitizer::ToolTranscriptSanitizer::new(known.clone());
         append_non_stream_reasoning_and_text(
             &mut signed,
+            "claude-opus-5-5",
             true,
             true,
             None,
@@ -9302,6 +9311,7 @@ fn non_stream_thinking_policy_sanitizes_unsigned_and_drops_atomic_blocks() {
             super::super::transcript_sanitizer::ToolTranscriptSanitizer::new(known.clone());
         append_non_stream_reasoning_and_text(
             &mut redacted,
+            "claude-opus-5-5",
             true,
             true,
             Some(polluted),
@@ -11790,6 +11800,7 @@ fn reported_usage_rewrite_shapes_high_cache_downstream_usage() {
         identity_output_guard: false,
         display_identity: None,
         client_input_tokens: None,
+        cacheable_input_tokens: None,
         forced_too_long_response: None,
         interleaved_text_as_thinking: None,
         downstream_stop_reason: Arc::new(Mutex::new(None)),
@@ -11918,6 +11929,7 @@ fn unreported_kiro_rs_tool_usage_caps_standard_cache_fields_only_for_local_cache
         identity_output_guard: false,
         display_identity: None,
         client_input_tokens: None,
+        cacheable_input_tokens: None,
         forced_too_long_response: None,
         interleaved_text_as_thinking: None,
         downstream_stop_reason: Arc::new(Mutex::new(None)),
@@ -12024,6 +12036,7 @@ fn upstream_metadata_raw_usage_is_shaped_by_high_cache_reported_usage() {
         identity_output_guard: false,
         display_identity: None,
         client_input_tokens: None,
+        cacheable_input_tokens: None,
         forced_too_long_response: None,
         interleaved_text_as_thinking: None,
         downstream_stop_reason: Arc::new(Mutex::new(None)),
@@ -12135,6 +12148,7 @@ fn cc_local_prompt_cache_stream_reported_usage_caps_prod_like_input() {
         identity_output_guard: false,
         display_identity: None,
         client_input_tokens: None,
+        cacheable_input_tokens: None,
         forced_too_long_response: None,
         interleaved_text_as_thinking: None,
         downstream_stop_reason: Arc::new(Mutex::new(None)),
@@ -12281,6 +12295,7 @@ fn success_usage_record_uses_raw_usage_for_actual_input_diagnostic() {
         identity_output_guard: false,
         display_identity: None,
         client_input_tokens: None,
+        cacheable_input_tokens: None,
         forced_too_long_response: None,
         interleaved_text_as_thinking: None,
         downstream_stop_reason: Arc::new(Mutex::new(None)),
@@ -12377,6 +12392,7 @@ fn kiro_rs_tool_local_prompt_cache_uses_strategy_usage_without_legacy_reported_u
         identity_output_guard: false,
         display_identity: None,
         client_input_tokens: None,
+        cacheable_input_tokens: None,
         forced_too_long_response: None,
         interleaved_text_as_thinking: None,
         downstream_stop_reason: Arc::new(Mutex::new(None)),
@@ -12537,6 +12553,7 @@ fn local_latency_trace_records_markers_without_changing_first_output_semantics()
         identity_output_guard: false,
         display_identity: None,
         client_input_tokens: None,
+        cacheable_input_tokens: None,
         forced_too_long_response: None,
         interleaved_text_as_thinking: None,
         downstream_stop_reason: Arc::new(Mutex::new(None)),
@@ -12887,6 +12904,7 @@ fn path_overrides_independently_control_reported_usage_fields() {
         identity_output_guard: false,
         display_identity: None,
         client_input_tokens: None,
+        cacheable_input_tokens: None,
         forced_too_long_response: None,
         interleaved_text_as_thinking: None,
         downstream_stop_reason: Arc::new(Mutex::new(None)),
@@ -13074,6 +13092,7 @@ fn creation_control_preserves_reported_usage_input_policy() {
         identity_output_guard: false,
         display_identity: None,
         client_input_tokens: None,
+        cacheable_input_tokens: None,
         forced_too_long_response: None,
         interleaved_text_as_thinking: None,
         downstream_stop_reason: Arc::new(Mutex::new(None)),
@@ -13196,6 +13215,7 @@ fn provider_error_hint_extracts_credential_for_failure_records() {
         identity_output_guard: false,
         display_identity: None,
         client_input_tokens: None,
+        cacheable_input_tokens: None,
         forced_too_long_response: None,
         interleaved_text_as_thinking: None,
         downstream_stop_reason: Arc::new(Mutex::new(None)),
@@ -13298,6 +13318,7 @@ fn failure_usage_record_keeps_large_request_estimate_out_of_standard_fields() {
         identity_output_guard: false,
         display_identity: None,
         client_input_tokens: None,
+        cacheable_input_tokens: None,
         forced_too_long_response: None,
         interleaved_text_as_thinking: None,
         downstream_stop_reason: Arc::new(Mutex::new(None)),
@@ -14199,6 +14220,7 @@ fn local_prompt_cache_updates_even_when_context_tokens_are_estimated() {
         identity_output_guard: false,
         display_identity: None,
         client_input_tokens: None,
+        cacheable_input_tokens: None,
         forced_too_long_response: None,
         interleaved_text_as_thinking: None,
         downstream_stop_reason: Arc::new(Mutex::new(None)),
@@ -14315,6 +14337,7 @@ fn high_cache_zero_metadata_fallback_updates_local_prompt_cache() {
         identity_output_guard: false,
         display_identity: None,
         client_input_tokens: None,
+        cacheable_input_tokens: None,
         forced_too_long_response: None,
         interleaved_text_as_thinking: None,
         downstream_stop_reason: Arc::new(Mutex::new(None)),
@@ -18677,6 +18700,7 @@ fn stable_segment_usage_context(policy: StableSegmentCachePolicy) -> RequestUsag
         identity_output_guard: false,
         display_identity: None,
         client_input_tokens: None,
+        cacheable_input_tokens: None,
         forced_too_long_response: None,
         interleaved_text_as_thinking: None,
         downstream_stop_reason: Arc::new(Mutex::new(None)),
@@ -21781,6 +21805,7 @@ fn force_hide_thinking_extracts_xml_even_when_extraction_is_off() {
     let mut content = Vec::new();
     append_non_stream_reasoning_and_text_with_options(
         &mut content,
+        "claude-opus-5-5",
         false,
         true,
         true,

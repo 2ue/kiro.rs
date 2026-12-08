@@ -3099,7 +3099,6 @@ impl StreamContext {
         })
     }
 
-
     /// Open, sign and close an empty thinking block the way the official API does.
     fn emit_proactive_thinking_block(&mut self) -> Vec<SseEvent> {
         let index = self.state_manager.next_block_index();
@@ -3887,16 +3886,15 @@ impl StreamContext {
         events
     }
 
-    
-/// Drop the `antml:` namespace prefix the official gateway strips from visible output.
-fn strip_antml_prefix(text: &str) -> String {
-    if !text.contains("antml:") {
-        return text.to_string();
+    /// Drop the `antml:` namespace prefix the official gateway strips from visible output.
+    fn strip_antml_prefix(text: &str) -> String {
+        if !text.contains("antml:") {
+            return text.to_string();
+        }
+        text.replace("<antml:", "<").replace("</antml:", "</")
     }
-    text.replace("<antml:", "<").replace("</antml:", "</")
-}
 
-/// 创建 text_delta 事件（带字面 `<invoke>` 嗅探的统一明文出口）。
+    /// 创建 text_delta 事件（带字面 `<invoke>` 嗅探的统一明文出口）。
     fn create_text_delta_events(&mut self, text: &str) -> Vec<SseEvent> {
         if text.is_empty() {
             return Vec::new();
@@ -4328,7 +4326,10 @@ fn strip_antml_prefix(text: &str) -> String {
         }
         events.push(self.create_sanitized_thinking_delta_event(thinking_index, ""));
         if self.synthetic_thinking_signatures {
-            let signature = synthetic_thinking_signature_for_model(&self.xml_thinking_content, self.signing_model());
+            let signature = synthetic_thinking_signature_for_model(
+                &self.xml_thinking_content,
+                self.signing_model(),
+            );
             events.push(self.create_signature_delta_event(thinking_index, &signature));
         }
         if let Some(stop_event) = self.state_manager.handle_content_block_stop(thinking_index) {
@@ -4482,10 +4483,16 @@ fn strip_antml_prefix(text: &str) -> String {
             // Kiro reasoningContentEvent often has no opaque signature. The downstream
             // thinking block still needs a non-empty signature_delta for Claude clients;
             // sign the exact sanitized text that was emitted.
-            let signature = synthetic_thinking_signature_for_model(&self.native_reasoning_emitted, self.signing_model());
+            let signature = synthetic_thinking_signature_for_model(
+                &self.native_reasoning_emitted,
+                self.signing_model(),
+            );
             events.push(self.create_signature_delta_event(index, &signature));
         } else if self.synthetic_thinking_signatures {
-            let signature = synthetic_thinking_signature_for_model(&self.native_reasoning_emitted, self.signing_model());
+            let signature = synthetic_thinking_signature_for_model(
+                &self.native_reasoning_emitted,
+                self.signing_model(),
+            );
             events.push(self.create_signature_delta_event(index, &signature));
         }
         if let Some(stop_event) = self.state_manager.handle_content_block_stop(index) {

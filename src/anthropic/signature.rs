@@ -332,9 +332,9 @@ fn is_kirogo_synthetic(signature: &str) -> bool {
         .is_some_and(|decoded| {
             decoded.starts_with(KIROGO_SYNTHETIC_PREFIX)
                 || (decoded.starts_with(b"kirogo")
-                    && decoded.windows(KIROGO_SYNTHETIC_PADDING.len()).any(|w| {
-                        w == KIROGO_SYNTHETIC_PADDING
-                    }))
+                    && decoded
+                        .windows(KIROGO_SYNTHETIC_PADDING.len())
+                        .any(|w| w == KIROGO_SYNTHETIC_PADDING))
         })
 }
 

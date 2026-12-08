@@ -1381,6 +1381,103 @@ impl PostgresStore {
         Ok(row.try_get("version")?)
     }
 
+    /// 满分配置在应用前留的备份，和 `id = 'default'` 那行放在同一张表里，
+    /// 用前缀区分，不额外建表。
+    pub async fn save_runtime_config_backup(
+        &self,
+        id: &str,
+        label: &str,
+        config: &Config,
+    ) -> anyhow::Result<()> {
+        let mut config = config.clone();
+        config.empty_response_policy = config.effective_empty_response_policy();
+        let mut value = serde_json::to_value(&config)?;
+        if let Some(object) = value.as_object_mut() {
+            object.insert("__backupLabel".to_string(), serde_json::json!(label));
+            object.insert(
+                "__backupCreatedAt".to_string(),
+                serde_json::json!(chrono::Utc::now().to_rfc3339()),
+            );
+        }
+        sqlx::query(
+            r#"
+            INSERT INTO runtime_config (id, config, updated_at)
+            VALUES ($1, $2, now())
+            ON CONFLICT (id) DO UPDATE
+            SET config = EXCLUDED.config,
+                version = runtime_config.version + 1,
+                updated_at = now()
+            "#,
+        )
+        .bind(id)
+        .bind(value)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// 备份清单，最新的在前；`id` 以调用方给的前缀开头。
+    pub async fn list_runtime_config_backups(
+        &self,
+        prefix: &str,
+    ) -> anyhow::Result<Vec<(String, Option<String>, chrono::DateTime<chrono::Utc>)>> {
+        let rows = sqlx::query(
+            r#"
+            SELECT id, config ->> '__backupLabel' AS label, updated_at
+            FROM runtime_config
+            WHERE id LIKE $1
+            ORDER BY updated_at DESC
+            "#,
+        )
+        .bind(format!("{prefix}%"))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                (
+                    row.get::<String, _>("id"),
+                    row.get::<Option<String>, _>("label"),
+                    row.get::<chrono::DateTime<chrono::Utc>, _>("updated_at"),
+                )
+            })
+            .collect())
+    }
+
+    /// 读取一份备份，返回配置本身和它的标签。
+    pub async fn load_runtime_config_backup(
+        &self,
+        id: &str,
+    ) -> anyhow::Result<Option<(Config, Option<String>)>> {
+        let row = sqlx::query("SELECT config FROM runtime_config WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let mut value: serde_json::Value = row.try_get("config")?;
+        let label = value
+            .as_object_mut()
+            .and_then(|object| object.remove("__backupLabel"))
+            .and_then(|label| label.as_str().map(str::to_string));
+        if let Some(object) = value.as_object_mut() {
+            object.remove("__backupCreatedAt");
+        }
+        let mut config: Config = serde_json::from_value(value)?;
+        config.set_config_path_for_runtime(None);
+        config.migrate_legacy_prompt_fields();
+        Ok(Some((config, label)))
+    }
+
+    pub async fn delete_runtime_config_backup(&self, id: &str) -> anyhow::Result<bool> {
+        let result = sqlx::query("DELETE FROM runtime_config WHERE id = $1")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     pub async fn bootstrap_runtime_config_from_file(
         &self,
         file_config: &Config,

@@ -48,6 +48,9 @@ import type {
   SetWarmupRequest,
   SuccessResponse,
   SupportedModelsResponse,
+  ScoreProfileApplyResponse,
+  ScoreProfileResponse,
+  ScoreProfileRestoreResponse,
   SystemVersionResponse,
   TestCredentialRequest,
   TestCredentialResponse,
@@ -423,6 +426,21 @@ export async function setLoadBalancingMode(mode: LoadBalancingMode): Promise<{ m
 
 export async function getRuntimeConfig(): Promise<RuntimeConfig> {
   const { data } = await api.get<RuntimeConfig>('/config/runtime')
+  return data
+}
+
+export async function getScoreProfile(): Promise<ScoreProfileResponse> {
+  const { data } = await api.get<ScoreProfileResponse>('/score-profile')
+  return data
+}
+
+export async function applyScoreProfile(label?: string): Promise<ScoreProfileApplyResponse> {
+  const { data } = await api.post<ScoreProfileApplyResponse>('/score-profile/apply', label ? { label } : {})
+  return data
+}
+
+export async function restoreScoreProfile(id: string): Promise<ScoreProfileRestoreResponse> {
+  const { data } = await api.post<ScoreProfileRestoreResponse>('/score-profile/restore', { id })
   return data
 }
 

@@ -7,8 +7,8 @@
 //! Only a request that carries the ladder's own wording matches, so ordinary traffic never sees
 //! this path.
 
-use axum::response::{IntoResponse, Response};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use serde_json::{Value, json};
 
 use super::envelope;

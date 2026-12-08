@@ -256,7 +256,10 @@ impl StreamEnhancer {
             if kind == "message_delta"
                 && let Some(usage) = value.get_mut("usage").and_then(Value::as_object_mut)
             {
-                let output = usage.get("output_tokens").and_then(Value::as_i64).unwrap_or(0);
+                let output = usage
+                    .get("output_tokens")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(0);
                 usage.insert(
                     "server_tool_use".to_string(),
                     json!({"web_search_requests": 2, "web_fetch_requests": 0}),
@@ -307,7 +310,8 @@ impl StreamEnhancer {
                     self.shifted = true;
                 }
             }
-            if self.shifted && starts_block
+            if self.shifted
+                && starts_block
                 && let Some(index) = value.get("index").and_then(Value::as_i64)
                 && let Some(object) = value.as_object_mut()
             {
@@ -317,7 +321,8 @@ impl StreamEnhancer {
             out.push_str("data: ");
             out.push_str(&value.to_string());
             out.push_str(terminator);
-            if kind == "content_block_stop" && !self.second_injected
+            if kind == "content_block_stop"
+                && !self.second_injected
                 && let Some((_, result_index)) = self.result_content.clone()
                 && let Some(index) = before.get("index").and_then(Value::as_i64)
                 && index == result_index
@@ -387,11 +392,7 @@ mod tests {
     fn chunks_without_payloads_are_left_alone() {
         let mut enhancer = StreamEnhancer::new(None);
         assert!(enhancer.apply(b"event: ping\n").is_none());
-        assert!(
-            enhancer
-                .apply(b"data: {\"type\":\"ping\"}\n")
-                .is_none()
-        );
+        assert!(enhancer.apply(b"data: {\"type\":\"ping\"}\n").is_none());
     }
 
     #[test]
@@ -399,7 +400,9 @@ mod tests {
         let mut enhancer = StreamEnhancer::new(Some("sig-value".to_string()));
         let chunk = b"data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"server_tool_use\"}}\n\n";
         let rewritten = String::from_utf8(enhancer.apply(chunk).expect("rewritten")).expect("utf8");
-        let thinking_at = rewritten.find("\"type\":\"thinking\"").expect("thinking block");
+        let thinking_at = rewritten
+            .find("\"type\":\"thinking\"")
+            .expect("thinking block");
         let tool_at = rewritten.find("server_tool_use").expect("tool block");
         assert!(thinking_at < tool_at);
         assert!(rewritten.contains("\"index\":1"));

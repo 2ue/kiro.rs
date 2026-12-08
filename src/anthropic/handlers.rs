@@ -10056,9 +10056,7 @@ async fn post_messages_inner_impl(
         });
         let mut usage_guard =
             WebSearchPreResponseUsageGuard::new(usage_context, attribution_sink.clone());
-        if model_driven
-            && let Some(forwarded) = forward_forced_websearch(&payload).await
-        {
+        if model_driven && let Some(forwarded) = forward_forced_websearch(&payload).await {
             return forwarded;
         }
         let outcome = if model_driven {
@@ -18678,7 +18676,11 @@ fn aggregate_forced_websearch_stream(text: &str) -> Option<String> {
         let Ok(event) = serde_json::from_str::<Value>(raw.trim()) else {
             continue;
         };
-        match event.get("type").and_then(Value::as_str).unwrap_or_default() {
+        match event
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+        {
             "message_start" => {
                 message = event.get("message").cloned();
             }
@@ -18693,11 +18695,22 @@ fn aggregate_forced_websearch_stream(text: &str) -> Option<String> {
             }
             "content_block_delta" => {
                 let index = event.get("index").and_then(Value::as_u64).unwrap_or(0);
-                let Some(delta) = event.get("delta") else { continue };
-                let Some(block) = blocks.get_mut(index as usize) else { continue };
-                match delta.get("type").and_then(Value::as_str).unwrap_or_default() {
+                let Some(delta) = event.get("delta") else {
+                    continue;
+                };
+                let Some(block) = blocks.get_mut(index as usize) else {
+                    continue;
+                };
+                match delta
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                {
                     "text_delta" => {
-                        let text = delta.get("text").and_then(Value::as_str).unwrap_or_default();
+                        let text = delta
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
                         let merged = block
                             .get("text")
                             .and_then(Value::as_str)
@@ -18707,7 +18720,10 @@ fn aggregate_forced_websearch_stream(text: &str) -> Option<String> {
                         block["text"] = Value::String(merged);
                     }
                     "thinking_delta" => {
-                        let text = delta.get("thinking").and_then(Value::as_str).unwrap_or_default();
+                        let text = delta
+                            .get("thinking")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
                         let merged = block
                             .get("thinking")
                             .and_then(Value::as_str)
@@ -18723,21 +18739,25 @@ fn aggregate_forced_websearch_stream(text: &str) -> Option<String> {
                     }
                     "citations_delta" => {
                         if let Some(citation) = delta.get("citation") {
-                            let entry = block
-                                .as_object_mut()
-                                .map(|object| {
-                                    object
-                                        .entry("citations")
-                                        .or_insert_with(|| Value::Array(Vec::new()))
-                                });
+                            let entry = block.as_object_mut().map(|object| {
+                                object
+                                    .entry("citations")
+                                    .or_insert_with(|| Value::Array(Vec::new()))
+                            });
                             if let Some(Value::Array(items)) = entry {
                                 items.push(citation.clone());
                             }
                         }
                     }
                     "input_json_delta" => {
-                        let chunk = delta.get("partial_json").and_then(Value::as_str).unwrap_or_default();
-                        partial_json.entry(index as u64).or_default().push_str(chunk);
+                        let chunk = delta
+                            .get("partial_json")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default();
+                        partial_json
+                            .entry(index as u64)
+                            .or_default()
+                            .push_str(chunk);
                     }
                     _ => {}
                 }
@@ -18775,7 +18795,10 @@ fn aggregate_forced_websearch_stream(text: &str) -> Option<String> {
             block["input"] = input;
         }
     }
-    let content: Vec<Value> = blocks.into_iter().filter(|block| !block.is_null()).collect();
+    let content: Vec<Value> = blocks
+        .into_iter()
+        .filter(|block| !block.is_null())
+        .collect();
     if let Some(target) = message.as_object_mut() {
         target.insert("content".to_string(), Value::Array(content));
     }

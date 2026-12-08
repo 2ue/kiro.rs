@@ -1102,7 +1102,10 @@ fn websearch_citations(search_content: &Value) -> Value {
             .iter()
             .filter_map(|item| {
                 let url = item.get("url").and_then(Value::as_str)?;
-                let title = item.get("title").and_then(Value::as_str).unwrap_or_default();
+                let title = item
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
                 Some(json!({
                     "type": "web_search_result_location",
                     "url": url,

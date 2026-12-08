@@ -13,7 +13,7 @@ use super::handlers::{get_model_access_diagnostics, run_model_access_diagnostics
 use super::{
     capture_handlers::{download_capture, get_capture_overview, start_capture, stop_capture},
     handlers::{
-        add_credential, apply_kiro_client_version, batch_create_kiro_api_keys,
+        add_credential, apply_kiro_client_version, apply_score_profile, batch_create_kiro_api_keys,
         batch_delete_credentials, batch_import_credentials, batch_update_credentials,
         cancel_usage_cleanup, check_kiro_client_version, clear_credential_in_flight,
         clear_external_pool_auto_disabled, clear_external_pool_cooldown, clear_usage_records,
@@ -31,7 +31,7 @@ use super::{
         get_external_pool_status, get_external_pools, get_forced_model_catalog,
         get_load_balancing_mode, get_model_capabilities, get_model_pricing,
         get_prompt_injection_catalog, get_proxy_resources, get_request_key_usage_limits,
-        get_runtime_config, get_subscription_model_lists, get_system_version,
+        get_runtime_config, get_score_profile, get_subscription_model_lists, get_system_version,
         get_usage_cleanup_status, get_usage_dashboard, get_usage_dashboard_accounts,
         get_usage_dashboard_breakdown, get_usage_dashboard_external_pool_billing,
         get_usage_dashboard_external_pool_risk, get_usage_dashboard_overview,
@@ -42,14 +42,14 @@ use super::{
         get_usage_writer_stats, import_proxy_resources, list_kiro_api_keys,
         pin_kiro_client_version, preview_prompt_injection, preview_request_screening,
         preview_usage_cleanup, refresh_credentials_info, reset_failure_count,
-        reset_request_key_usage, resume_usage_cleanup, rollback_kiro_client_version,
-        save_kiro_api_key, set_credential_concurrency, set_credential_disabled,
-        set_credential_fast, set_credential_overage, set_credential_priority, set_credential_proxy,
-        set_credential_rate_limit_auto_disable, set_credential_regions,
-        set_credential_route_policy, set_credential_rpm, set_credential_supported_models,
-        set_credential_warmup, set_external_pool_enabled, set_external_pool_supported_models,
-        set_load_balancing_mode, set_subscription_model_list, start_usage_cleanup,
-        sync_credential_supported_models, sync_credentials_profile_arn,
+        reset_request_key_usage, restore_score_profile, resume_usage_cleanup,
+        rollback_kiro_client_version, save_kiro_api_key, set_credential_concurrency,
+        set_credential_disabled, set_credential_fast, set_credential_overage,
+        set_credential_priority, set_credential_proxy, set_credential_rate_limit_auto_disable,
+        set_credential_regions, set_credential_route_policy, set_credential_rpm,
+        set_credential_supported_models, set_credential_warmup, set_external_pool_enabled,
+        set_external_pool_supported_models, set_load_balancing_mode, set_subscription_model_list,
+        start_usage_cleanup, sync_credential_supported_models, sync_credentials_profile_arn,
         sync_external_pool_supported_models, sync_model_capabilities, sync_model_pricing,
         sync_subscription_model_list, test_all_proxy_resources, test_credential,
         test_external_pool, test_proxy_resource, test_proxy_resource_config, update_admin_api_key,
@@ -408,6 +408,9 @@ pub fn create_admin_router(state: AdminState) -> Router {
             post(sync_subscription_model_list),
         )
         .route("/system/version", get(get_system_version))
+        .route("/score-profile", get(get_score_profile))
+        .route("/score-profile/apply", post(apply_score_profile))
+        .route("/score-profile/restore", post(restore_score_profile))
         .route(
             "/public-pool",
             get(get_public_pool_config).put(set_public_pool_config),

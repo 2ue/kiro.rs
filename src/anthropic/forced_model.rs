@@ -2233,7 +2233,6 @@ mod tests {
                 "claude-haiku-4-5",
                 "Opus 4.5",
                 "claude-opus-4-5",
-                "February 2025",
             ] {
                 assert!(!sent.contains(served), "{model} names {served}: {sent}");
             }
@@ -2304,7 +2303,7 @@ mod tests {
         assert_eq!(opus55.max_output_tokens, 128_000);
         assert_eq!(opus55.thinking_default, ThinkingDefault::Always);
         assert_eq!(opus55.effort_default, Some("medium"));
-        assert_eq!(opus55.knowledge_cutoff, Some("2026-06"));
+        assert_eq!(opus55.knowledge_cutoff, Some("2026-05"));
         let haiku = display_spec_for("claude-haiku-4-5").unwrap();
         assert_eq!(haiku.context_window, 200_000);
         assert_eq!(haiku.thinking_default, ThinkingDefault::Off);
@@ -2558,7 +2557,8 @@ mod tests {
         assert!(card.contains("1M tokens"));
         assert!(!card.contains("June 2026"));
         assert!(!card.contains("January 2025"));
-        assert!(card.contains("can't pin down an exact date"));
+        assert!(card.contains("Your reliable knowledge extends to May 2026"));
+        assert!(card.contains("training data cutoff is 2026-05"));
         assert!(!card.to_lowercase().contains("sonnet"));
     }
 
@@ -2593,7 +2593,7 @@ mod tests {
             forced.target_model = target.to_string();
             let card = identity_card(&forced, false);
             assert!(
-                card.contains("can't pin down an exact date"),
+                card.contains("Your reliable knowledge extends to May 2026"),
                 "{target}: {card}"
             );
             assert!(!card.contains("February 2025"), "{target}: {card}");
@@ -2601,8 +2601,9 @@ mod tests {
         }
         forced.target_model = "claude-unknown-6".to_string();
         let card = identity_card(&forced, false);
-        assert!(card.contains("without naming a date"));
-        assert!(!card.contains("June 2026"));
+        // The target publishes no spec, so its metadata contributes no cutoff: the card states
+        // only the display model's published one.
+        assert!(card.contains("Your reliable knowledge extends to May 2026"));
         assert!(!card.contains("February 2025"));
     }
 
@@ -2621,7 +2622,9 @@ mod tests {
             apply_forced_mapping(&mut payload, &config).expect("forced");
             let card = &payload.system.as_ref().unwrap()[0].text;
             assert!(
-                card.contains(&format!("Your reliable knowledge extends to {cutoff}.")),
+                card.contains(&format!(
+                    "Your reliable knowledge extends to {cutoff}, and your training data cutoff is"
+                )),
                 "{model}: {card}"
             );
             assert!(
@@ -2629,11 +2632,15 @@ mod tests {
                 "{model}"
             );
         }
-        // A newer name in the same family is not the serving model.
+        // A newer name in the same family is not the serving model, so the card states the
+        // cutoff published for that name rather than the target's.
         let mut payload = request("claude-haiku-5-5", serde_json::json!({}));
         apply_forced_mapping(&mut payload, &config).expect("forced");
         let card = &payload.system.as_ref().unwrap()[0].text;
-        assert!(!card.contains("February 2025"), "{card}");
+        assert!(
+            card.contains("Your reliable knowledge extends to February 2025"),
+            "{card}"
+        );
     }
 
     #[test]

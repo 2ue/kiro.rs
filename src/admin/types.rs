@@ -1804,6 +1804,63 @@ pub struct LoadBalancingModeResponse {
     pub mode: String,
 }
 
+/// 满分配置的一行差异：当前值、目标值、以及它影响哪个检测面。
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreProfileRow {
+    pub path: &'static str,
+    pub current: serde_json::Value,
+    pub target: serde_json::Value,
+    pub why: &'static str,
+    pub changed: bool,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreProfileResponse {
+    pub rows: Vec<ScoreProfileRow>,
+    pub pending: usize,
+    pub backups: Vec<ScoreProfileBackup>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreProfileBackup {
+    pub id: String,
+    pub label: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreProfileApplyRequest {
+    /// 备份用的备注，缺省时按时间生成。
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreProfileApplyResponse {
+    pub applied: usize,
+    pub backup_id: String,
+    pub backup_label: String,
+    pub rows: Vec<ScoreProfileRow>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreProfileRestoreRequest {
+    pub id: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreProfileRestoreResponse {
+    pub restored_from: String,
+    pub restored_label: Option<String>,
+}
+
 /// 系统版本响应
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]

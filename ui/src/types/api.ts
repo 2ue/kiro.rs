@@ -72,6 +72,38 @@ export interface SystemVersionResponse {
   version: string
 }
 
+export interface ScoreProfileRow {
+  path: string
+  current: unknown
+  target: unknown
+  why: string
+  changed: boolean
+}
+
+export interface ScoreProfileBackup {
+  id: string
+  label: string | null
+  createdAt: string
+}
+
+export interface ScoreProfileResponse {
+  rows: ScoreProfileRow[]
+  pending: number
+  backups: ScoreProfileBackup[]
+}
+
+export interface ScoreProfileApplyResponse {
+  applied: number
+  backupId: string
+  backupLabel: string
+  rows: ScoreProfileRow[]
+}
+
+export interface ScoreProfileRestoreResponse {
+  restoredFrom: string
+  restoredLabel: string | null
+}
+
 export type CredentialSortBy =
   | 'default'
   | 'id'

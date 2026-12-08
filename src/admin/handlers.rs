@@ -21,16 +21,17 @@ use super::{
         ExportCredentialsQuery, ExternalPoolTestRequest, KiroVersionApplyRequest,
         KiroVersionPinRequest, ListKiroApiKeysRequest, PromptInjectionPreviewBody,
         ProxyResourceTestRequest, RefreshCredentialInfoRequest, ResetRequestKeyUsageRequest,
-        SetCredentialConcurrencyRequest, SetCredentialFastRequest, SetCredentialOverageRequest,
-        SetCredentialProxyRequest, SetCredentialRateLimitAutoDisableRequest,
-        SetCredentialRegionsRequest, SetCredentialRoutePolicyRequest, SetCredentialRpmRequest,
-        SetDisabledRequest, SetLoadBalancingModeRequest, SetPriorityRequest,
-        SetSubscriptionModelListRequest, SetSupportedModelsRequest, SetWarmupRequest,
-        SuccessResponse, SyncModelCapabilitiesRequest, SyncProfileArnRequest,
-        SyncSubscriptionModelListRequest, SystemVersionResponse, TestCredentialRequest,
-        UpdateAdminApiKeyRequest, UpdateCredentialAuthRequest, UpdateProxyResourceRequest,
-        UpdateRequestApiKeyRequest, UpdateRuntimeConfigRequest, UpsertManualModelPriceRequest,
-        UpsertManualModelRequest, UsageCleanupRequest, UsageCleanupResumeRequest,
+        ScoreProfileApplyRequest, ScoreProfileRestoreRequest, SetCredentialConcurrencyRequest,
+        SetCredentialFastRequest, SetCredentialOverageRequest, SetCredentialProxyRequest,
+        SetCredentialRateLimitAutoDisableRequest, SetCredentialRegionsRequest,
+        SetCredentialRoutePolicyRequest, SetCredentialRpmRequest, SetDisabledRequest,
+        SetLoadBalancingModeRequest, SetPriorityRequest, SetSubscriptionModelListRequest,
+        SetSupportedModelsRequest, SetWarmupRequest, SuccessResponse, SyncModelCapabilitiesRequest,
+        SyncProfileArnRequest, SyncSubscriptionModelListRequest, SystemVersionResponse,
+        TestCredentialRequest, UpdateAdminApiKeyRequest, UpdateCredentialAuthRequest,
+        UpdateProxyResourceRequest, UpdateRequestApiKeyRequest, UpdateRuntimeConfigRequest,
+        UpsertManualModelPriceRequest, UpsertManualModelRequest, UsageCleanupRequest,
+        UsageCleanupResumeRequest,
     },
 };
 use crate::anthropic::usage::{
@@ -257,6 +258,39 @@ pub struct UsageExternalPoolRiskQueryParams {
     pub model: Option<String>,
     pub stream: Option<bool>,
     pub limit: Option<usize>,
+}
+
+/// GET /api/admin/score-profile
+/// 满分配置的逐项差异，以及已有的备份。
+pub async fn get_score_profile(State(state): State<AdminState>) -> impl IntoResponse {
+    match state.service.score_profile().await {
+        Ok(response) => Json(response).into_response(),
+        Err(error) => (error.status_code(), Json(error.into_response())).into_response(),
+    }
+}
+
+/// POST /api/admin/score-profile/apply
+/// 先备份当前配置，再写入满分配置。
+pub async fn apply_score_profile(
+    State(state): State<AdminState>,
+    Json(req): Json<ScoreProfileApplyRequest>,
+) -> impl IntoResponse {
+    match state.service.apply_score_profile(req.label).await {
+        Ok(response) => Json(response).into_response(),
+        Err(error) => (error.status_code(), Json(error.into_response())).into_response(),
+    }
+}
+
+/// POST /api/admin/score-profile/restore
+/// 从满分配置留下的备份恢复整份运行时配置。
+pub async fn restore_score_profile(
+    State(state): State<AdminState>,
+    Json(req): Json<ScoreProfileRestoreRequest>,
+) -> impl IntoResponse {
+    match state.service.restore_score_profile(&req.id).await {
+        Ok(response) => Json(response).into_response(),
+        Err(error) => (error.status_code(), Json(error.into_response())).into_response(),
+    }
 }
 
 /// GET /api/admin/system/version
