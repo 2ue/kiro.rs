@@ -30,6 +30,93 @@ pub(super) struct PreparedLocalKiroBody {
     pub(super) applied_injections: Vec<crate::model::config::InjectionId>,
 }
 
+/// Forced model mapping: what the server needs to fit the request again with a smaller budget and
+/// convert it once more, after the upstream still rejected the fitted request as too long. Only
+/// kept for requests near their budget.
+pub(super) struct ForcedRefit {
+    /// The fitted request as it was converted.
+    payload: MessagesRequest,
+    converter_options: ConverterOptions,
+    model_resolution: ModelResolution,
+    pub(super) guard_config: PayloadGuardConfig,
+    fit: crate::anthropic::forced_backoff::ForcedFit,
+    backoff: crate::model::forced_model_mapping::ForcedContextBackoffConfig,
+}
+
+impl ForcedRefit {
+    fn for_request(
+        payload: &MessagesRequest,
+        converter_options: &ConverterOptions,
+        model_resolution: &ModelResolution,
+        guard_config: PayloadGuardConfig,
+        runtime_config: &RequestRuntimeConfig,
+        endpoint: &str,
+    ) -> Option<Arc<Self>> {
+        let fit = model_resolution
+            .forced
+            .as_ref()?
+            .fit
+            .as_ref()
+            .filter(|fit| fit.near_budget())?;
+        let backoff = runtime_config
+            .forced_model_mapping_for(endpoint)?
+            .context_backoff
+            .clone();
+        Some(Arc::new(Self {
+            payload: payload.clone(),
+            converter_options: converter_options.clone(),
+            model_resolution: model_resolution.clone(),
+            guard_config,
+            fit: fit.clone(),
+            backoff,
+        }))
+    }
+
+    /// Fits the request into `budget × retryBudgetRatio` and converts it again. The smaller
+    /// scale is remembered for the conversation first, so its next requests start from it even
+    /// when this retry fails.
+    pub(super) fn rebuild(&self, request_id: &str, endpoint: &str) -> Result<KiroRequest, String> {
+        use crate::anthropic::forced_backoff;
+        let budget = forced_backoff::retry_budget(self.fit.budget_tokens, &self.backoff);
+        if let Some(key) = self.fit.conversation_key.clone() {
+            forced_backoff::remember_budget_scale(
+                key,
+                budget as f64 / self.fit.base_budget_tokens.max(1) as f64,
+            );
+        }
+        let mut payload = self.payload.clone();
+        let report = forced_backoff::fit_to_budget(&mut payload, budget, &self.backoff);
+        tracing::warn!(
+            request_id,
+            endpoint,
+            previous_budget_tokens = self.fit.budget_tokens,
+            budget_tokens = budget,
+            original_tokens = report.original_tokens,
+            final_tokens = report.final_tokens,
+            compressed_tools = report.compressed_tools,
+            removed_thinking_blocks = report.removed_thinking_blocks,
+            cleared_tool_results = report.cleared_tool_results,
+            removed_messages = report.removed_messages,
+            truncated_blocks = report.truncated_blocks,
+            remembered_for_conversation = self.fit.conversation_key.is_some(),
+            "forced model mapping: upstream rejected the request as too long, re-fitting it to a smaller budget"
+        );
+        let conversion = convert_request_with_resolved_model(
+            &payload,
+            self.converter_options.clone(),
+            &self.model_resolution,
+        )
+        .map_err(|error| conversion_error_public_message(&error))?;
+        Ok(KiroRequest {
+            conversation_state: conversion.conversation_state,
+            profile_arn: None,
+            additional_model_request_fields: conversion.additional_model_request_fields,
+            tool_cache_point_insert_after: conversion.tool_cache_point_insert_after,
+            cache_point_plan_recording_enabled: conversion.cache_point_plan_recording_enabled,
+        })
+    }
+}
+
 pub(super) struct LocalBodyPrepareError {
     pub(super) response: Response,
     pub(super) error_metadata: serde_json::Value,
@@ -217,11 +304,6 @@ pub(super) fn applied_prompt_injections(
             }
         }
     }
-    if block(crate::anthropic::integer_output::MARKER).is_some()
-        && injections.allows(InjectionId::IntegerOutputConstraint)
-    {
-        applied.push(InjectionId::IntegerOutputConstraint);
-    }
     applied.extend_from_slice(converted);
     applied
 }
@@ -278,8 +360,14 @@ pub(super) fn prepare_with_plan(
     native_reasoning_capability: KiroReasoningCapabilityState,
     plan: LocalKiroBodyPlan,
 ) -> Result<PreparedLocalKiroBody, LocalBodyPrepareError> {
+    let requested_model = model_resolution
+        .forced
+        .as_ref()
+        .map_or(payload.model.as_str(), |forced| {
+            forced.display_model.as_str()
+        });
     if let Err(message) = super::super::thinking_policy::validate_target(
-        &payload.model,
+        requested_model,
         &runtime_config.thinking_policy,
         endpoint,
         model_resolution
@@ -300,35 +388,38 @@ pub(super) fn prepare_with_plan(
     debug_assert_eq!(plan.conversion, BodyStageState::Enabled);
     // Structured output is served through an internal tool, so every later stage (conversion,
     // retries, token counting) sees the request that is actually sent to Kiro.
-    let structured_output = crate::anthropic::structured_output::plan(payload);
+    let structured_output = crate::anthropic::structured_output::plan_with_forced_mode(
+        payload,
+        model_resolution.forced.is_some(),
+    );
     let payload = structured_output
         .as_ref()
         .map(|(request, _)| request)
         .unwrap_or(payload);
-    let injections =
-        runtime_config.injections_for(endpoint, crate::model::config::UpstreamKind::Local);
-    let integer_output_payload = injections
-        .allows(crate::model::config::InjectionId::IntegerOutputConstraint)
-        .then(|| crate::anthropic::integer_output::from_messages_request(payload))
-        .flatten()
-        .and_then(|constraint| {
-            let mut request = payload.clone();
-            crate::anthropic::integer_output::append_to_messages_request(&mut request, constraint)
-                .then_some(request)
-        });
+    let integer_output_payload = integer_output_payload(payload, model_resolution.forced.is_some());
     let payload = integer_output_payload.as_ref().unwrap_or(payload);
     let converter_prompt_cache_mode = prompt_cache_converter_mode_for_policy(&cache_route.policy);
     let discovered_reasoning_capability = matches!(
         &native_reasoning_capability,
         KiroReasoningCapabilityState::Supported(_)
     );
+    let injections =
+        runtime_config.injections_for(endpoint, crate::model::config::UpstreamKind::Local);
     let force_visible_thinking = should_force_visible_thinking(
         payload,
         runtime_config.route_features_for(endpoint).thinking_trigger,
     ) || (payload.thinking.as_ref().is_some_and(|t| t.is_enabled())
         && runtime_config
             .thinking_policy
-            .effective(endpoint, &payload.model)
+            .effective(
+                endpoint,
+                model_resolution
+                    .forced
+                    .as_ref()
+                    .map_or(payload.model.as_str(), |forced| {
+                        forced.display_model.as_str()
+                    }),
+            )
             .1
             .display
             == crate::model::thinking_policy::ThinkingVisibility::ForceShow);
@@ -345,6 +436,7 @@ pub(super) fn prepare_with_plan(
         native_reasoning_capability,
         injections,
         language_turn_reminder: language_turn_reminder.clone(),
+        forced: model_resolution.forced.clone(),
     };
     // Historical thinking is discarded before conversion for every request when the configured
     // shaping allows it, matching the external-pool path. The protected tool-continuation
@@ -438,16 +530,28 @@ pub(super) fn prepare_with_plan(
     let conversation_id = kiro_request.conversation_state.conversation_id.clone();
 
     let too_long_retry = if plan.retry_payloads.is_enabled() {
-        PayloadTooLongRetryRequest::new(
+        PayloadTooLongRetryRequest::new_with_window(
             payload,
             &kiro_request,
             runtime_config,
             endpoint,
             model_resolution.upstream_model.as_deref(),
             &conversation_id,
-            should_expose_proxy_warnings(runtime_config)
+            (should_expose_proxy_warnings(runtime_config) && model_resolution.forced.is_none())
                 .then(|| conversion_result.warnings.encode_header())
                 .flatten(),
+            model_resolution
+                .forced
+                .as_ref()
+                .map(|forced| forced.target_window_tokens),
+            ForcedRefit::for_request(
+                conversion_payload,
+                &converter_options,
+                model_resolution,
+                plan.payload_guard.config,
+                runtime_config,
+                endpoint,
+            ),
         )
     } else {
         None
@@ -540,14 +644,16 @@ pub(super) fn prepare_with_plan(
         0
     };
     let thinking_enabled = should_expose_downstream_thinking(payload, &kiro_request);
-    let warnings_header = if should_expose_proxy_warnings(runtime_config) {
-        merge_warning_headers(
-            conversion_result.warnings.encode_header(),
-            payload_guard_report.as_ref(),
-        )
-    } else {
-        None
-    };
+    // A forced mapping never writes the proxy warnings header: its name alone reveals the channel.
+    let warnings_header =
+        if should_expose_proxy_warnings(runtime_config) && model_resolution.forced.is_none() {
+            merge_warning_headers(
+                conversion_result.warnings.encode_header(),
+                payload_guard_report.as_ref(),
+            )
+        } else {
+            None
+        };
     let extract_xml_thinking = runtime_config.compat_profile.allows_unsigned_thinking();
     let cache_point_retry = if plan.retry_payloads.is_enabled() {
         CachePointRetryRequest::new(
@@ -586,6 +692,19 @@ pub(super) fn prepare_with_plan(
         too_long_retry,
         cache_point_retry,
         applied_injections,
+    })
+}
+
+fn integer_output_payload(payload: &MessagesRequest, forced_mode: bool) -> Option<MessagesRequest> {
+    // A mapped request already carries deployment instructions. Repeating user constraints as
+    // another system policy can trigger instruction-conflict replies instead of the requested data.
+    if forced_mode {
+        return None;
+    }
+    crate::anthropic::integer_output::from_messages_request(payload).and_then(|constraint| {
+        let mut request = payload.clone();
+        crate::anthropic::integer_output::append_to_messages_request(&mut request, constraint)
+            .then_some(request)
     })
 }
 
@@ -655,6 +774,7 @@ mod tests {
             output_format: None,
             metadata: None,
             stop_sequences: None,
+            context_management: None,
         }
     }
 
@@ -677,6 +797,30 @@ mod tests {
             tool_cache_point_insert_after: Vec::new(),
             cache_point_plan_recording_enabled: true,
         }
+    }
+
+    #[test]
+    fn mapped_integer_requests_keep_client_constraints_without_an_extra_system_policy() {
+        let mut payload = messages_request(None, None);
+        payload.messages[0].content = serde_json::json!(
+            "Return 12 integers between 1 and 20. Use spaces, and do not call tools."
+        );
+        let original = serde_json::to_value(&payload).unwrap();
+        assert!(integer_output_payload(&payload, true).is_none());
+        assert_eq!(serde_json::to_value(&payload).unwrap(), original);
+
+        let normal = integer_output_payload(&payload, false).expect("existing normal-mode policy");
+        assert_eq!(
+            serde_json::to_value(&normal.messages).unwrap(),
+            original["messages"]
+        );
+        assert!(
+            normal
+                .system
+                .unwrap()
+                .iter()
+                .any(|block| { block.text.contains("Output exactly 12 integer values") })
+        );
     }
 
     #[test]
@@ -867,6 +1011,79 @@ mod tests {
     }
 
     #[test]
+    fn qwen_tool_contract_pipeline_respects_controls_and_tool_choice() {
+        use crate::model::config::{CompatProfile, InjectionId};
+
+        for (model, steering, prefix, choice) in [
+            ("qwen3-coder-next", true, true, json!({"type":"auto"})),
+            ("qwen3-coder-next", false, true, json!({"type":"auto"})),
+            ("qwen3-coder-next", true, false, json!({"type":"auto"})),
+            ("claude-haiku-4.5", true, true, json!({"type":"auto"})),
+            ("qwen3-coder-next", true, true, json!({"type":"none"})),
+            ("qwen3-coder-next", true, true, json!({"type":"any"})),
+            (
+                "qwen3-coder-next",
+                true,
+                true,
+                json!({"type":"tool","name":"Live"}),
+            ),
+        ] {
+            let payload: MessagesRequest = serde_json::from_value(json!({
+                "model":"claude-haiku-4.5", "max_tokens":128,
+                "system":[{"type":"text","text":"Client system text must survive."}],
+                "tools":[{"name":"Live","description":"Use HistoricalTool if needed.","input_schema":{"type":"object"}}],
+                "tool_choice":choice,
+                "messages":[
+                    {"role":"user","content":"task"},
+                    {"role":"assistant","content":[{"type":"tool_use","id":"old1","name":"HistoricalTool","input":{"data":"full"}}]},
+                    {"role":"user","content":[{"type":"tool_result","tool_use_id":"old1","content":"original tool result"}]}
+                ]
+            })).unwrap();
+            let mut config = Config::default();
+            config.compat_profile = CompatProfile::ClaudeCode;
+            config.body_conversion.tool_choice_steering = steering;
+            config
+                .prompt_injection
+                .defaults
+                .get_mut(&InjectionId::ToolChoicePrefix)
+                .unwrap()
+                .enabled = prefix;
+            let runtime = RequestRuntimeConfig::from_config(&config);
+            let prepared = match prepare(
+                "/v1/messages",
+                &payload,
+                &runtime,
+                &runtime.cache_policy_for_path("/v1/messages"),
+                &ModelResolution::exact(model.into()),
+                KiroReasoningCapabilityState::Unknown,
+            ) {
+                Ok(prepared) => prepared,
+                Err(_) => panic!("valid fixture {model}/{steering}/{prefix}/{choice}"),
+            };
+            let expected = model == "qwen3-coder-next" && steering && prefix;
+            assert_eq!(
+                prepared
+                    .request_body
+                    .contains("Current request tool availability."),
+                expected,
+                "{model}/{steering}/{prefix}/{choice}"
+            );
+            assert!(
+                prepared
+                    .request_body
+                    .contains("Client system text must survive.")
+            );
+            assert!(prepared.request_body.contains("original tool result"));
+            let gate = &mut prepared.response_tool_policy.gate();
+            assert_eq!(
+                gate.admit("new-live", "Live"),
+                !steering || choice["type"] != "none"
+            );
+            assert!(!gate.admit("new-old", "HistoricalTool"));
+        }
+    }
+
+    #[test]
     fn payload_document_detection_only_matches_document_blocks() {
         let mut payload = messages_request(None, None);
         assert!(!payload_has_documents(&payload));
@@ -927,6 +1144,7 @@ mod tests {
             output_format: None,
             metadata: None,
             stop_sequences: None,
+            context_management: None,
         };
 
         let cc = resolve("/cc/v1/messages");
@@ -1060,137 +1278,6 @@ mod tests {
                 ),
                 "round {round}: omitted thinking with explicit effort keeps prior output_config behavior"
             );
-        }
-    }
-    #[test]
-    fn qwen_tool_contract_pipeline_respects_controls_and_tool_choice() {
-        use crate::model::config::{CompatProfile, InjectionId};
-
-        for (model, steering, prefix, choice) in [
-            ("qwen3-coder-next", true, true, json!({"type":"auto"})),
-            ("qwen3-coder-next", false, true, json!({"type":"auto"})),
-            ("qwen3-coder-next", true, false, json!({"type":"auto"})),
-            ("claude-haiku-4.5", true, true, json!({"type":"auto"})),
-            ("qwen3-coder-next", true, true, json!({"type":"none"})),
-            ("qwen3-coder-next", true, true, json!({"type":"any"})),
-            (
-                "qwen3-coder-next",
-                true,
-                true,
-                json!({"type":"tool","name":"Live"}),
-            ),
-        ] {
-            let payload: MessagesRequest = serde_json::from_value(json!({
-                "model":"claude-haiku-4.5", "max_tokens":128,
-                "system":[{"type":"text","text":"Client system text must survive."}],
-                "tools":[{"name":"Live","description":"Use HistoricalTool if needed.","input_schema":{"type":"object"}}],
-                "tool_choice":choice,
-                "messages":[
-                    {"role":"user","content":"task"},
-                    {"role":"assistant","content":[{"type":"tool_use","id":"old1","name":"HistoricalTool","input":{"data":"full"}}]},
-                    {"role":"user","content":[{"type":"tool_result","tool_use_id":"old1","content":"original tool result"}]}
-                ]
-            })).unwrap();
-            let mut config = Config::default();
-            config.compat_profile = CompatProfile::ClaudeCode;
-            config.body_conversion.tool_choice_steering = steering;
-            config
-                .prompt_injection
-                .defaults
-                .get_mut(&InjectionId::ToolChoicePrefix)
-                .unwrap()
-                .enabled = prefix;
-            let runtime = RequestRuntimeConfig::from_config(&config);
-            let prepared = match prepare(
-                "/v1/messages",
-                &payload,
-                &runtime,
-                &runtime.cache_policy_for_path("/v1/messages"),
-                &ModelResolution::exact(model.into()),
-                KiroReasoningCapabilityState::Unknown,
-            ) {
-                Ok(prepared) => prepared,
-                Err(_) => panic!("valid fixture {model}/{steering}/{prefix}/{choice}"),
-            };
-            let expected = model == "qwen3-coder-next" && steering && prefix;
-            assert_eq!(
-                prepared
-                    .request_body
-                    .contains("Current request tool availability."),
-                expected,
-                "{model}/{steering}/{prefix}/{choice}"
-            );
-            assert!(
-                prepared
-                    .request_body
-                    .contains("Client system text must survive.")
-            );
-            assert!(prepared.request_body.contains("original tool result"));
-            let gate = &mut prepared.response_tool_policy.gate();
-            assert_eq!(
-                gate.admit("new-live", "Live"),
-                !steering || choice["type"] != "none"
-            );
-            assert!(!gate.admit("new-old", "HistoricalTool"));
-        }
-    }
-
-    #[test]
-    fn integer_output_constraint_local_preparation_is_default_off_opt_in_and_retry_idempotent() {
-        use crate::model::config::{CompatProfile, InjectionId};
-        for profile in [CompatProfile::ClaudeCode, CompatProfile::AnthropicStrict] {
-            for enabled in [false, true] {
-                for stream in [false, true] {
-                    let mut payload = messages_request(Some("disabled"), None);
-                    payload.model = "claude-opus-5-5".into();
-                    payload.stream = stream;
-                    payload.messages[0].content =
-                        json!("Choose 300 integers from 1 to 355, inclusive.");
-                    let original = serde_json::to_value(&payload).unwrap();
-                    let mut config = Config::default();
-                    config.compat_profile = profile;
-                    config
-                        .prompt_injection
-                        .defaults
-                        .get_mut(&InjectionId::IntegerOutputConstraint)
-                        .unwrap()
-                        .enabled = enabled;
-                    let runtime = RequestRuntimeConfig::from_config(&config);
-                    let expected = enabled && profile != CompatProfile::AnthropicStrict;
-                    for _ in 0..3 {
-                        let prepared = match prepare(
-                            "/v1/messages",
-                            &payload,
-                            &runtime,
-                            &runtime.cache_policy_for_path("/v1/messages"),
-                            &ModelResolution::exact("claude-opus-5-5".into()),
-                            KiroReasoningCapabilityState::Unknown,
-                        ) {
-                            Ok(p) => p,
-                            Err(_) => panic!("integer fixture must prepare"),
-                        };
-                        assert_eq!(
-                            prepared
-                                .request_body
-                                .matches("<integer_output_constraint")
-                                .count(),
-                            usize::from(expected)
-                        );
-                        assert_eq!(
-                            prepared
-                                .applied_injections
-                                .contains(&InjectionId::IntegerOutputConstraint),
-                            expected
-                        );
-                        assert!(
-                            prepared
-                                .request_body
-                                .contains("Choose 300 integers from 1 to 355, inclusive.")
-                        );
-                        assert_eq!(serde_json::to_value(&payload).unwrap(), original);
-                    }
-                }
-            }
         }
     }
 }

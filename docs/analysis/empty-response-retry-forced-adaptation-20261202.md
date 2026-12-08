@@ -1,0 +1,11 @@
+# forced-main 统一空回恢复适配
+
+独立release/forced-empty-response-retry工作树，从已发布forced-v0.0.281/4b518af6准备合入main候选4a978262（目标v0.0.275），后续实际main快进同SHA后再发布forced-v0.0.282。未启动本地Cargo，全量由远端CI执行。
+
+冲突按分支语义合并：Cargo保留forced独立版本；model/mod同时保留forced_model_mapping与empty_response；PG并存forced手工价格迁移测试和新的并发恢复策略迁移测试；运行设置UI同时保留knownRoutes、ForcedModelMappingSection及新场景规则类型/表单。生产handlers/stream自动合并后核对仍保留forced pricing_model()、identity与interleaved过滤和summary边界。
+
+模型访问受限分类在上游原始metadata完成，发生在forced身份输出改写之前；内容安全拒答独立终态。强制换号使用账号硬排除，在fast/sticky/priority选择前生效，仍按resolved upstream model检查资格。可复用main空回场景和计费合同；实际下发thinking计费、hidden/omitted不计，与forced上批结算顺序一致。逐attempt原始成本快照按上游模型定价，最终客户结算保持forced已有pricing_model合同。
+
+PGload旧配置只在缺字段时持锁迁移一次，支持forced旧runtime结构其它字段；UI新旧开关收敛为单一权威，forced既有设置继续保留。新增non_stream_missing_completion场景默认error，保留流式原missing_completion恢复默认与合法工具片段冲洗。
+
+本文件为合并静态审查，不能视为运行通过。远端full gate、镜像两架构和manifest结果在发布后补充。

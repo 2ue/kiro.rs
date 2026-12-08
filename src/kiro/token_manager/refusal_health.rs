@@ -96,6 +96,10 @@ fn catalog_contains_claude(model_ids: &[String]) -> anyhow::Result<bool> {
     Ok(has_claude)
 }
 
+fn non_claude_catalog_remains_servable(forced_enabled: bool, model_ids: &[String]) -> bool {
+    forced_enabled && !model_ids.is_empty()
+}
+
 impl MultiTokenManager {
     pub(crate) fn set_model_access_observer(&self, observer: ModelAccessObserver) {
         let _ = self.model_access_observer.set(observer);
@@ -317,6 +321,13 @@ impl MultiTokenManager {
             .id
             .ok_or_else(|| anyhow::anyhow!("model access review missing credential id"))?;
         let has_claude = catalog_contains_claude(&model_ids)?;
+        let has_servable_models = has_claude
+            || non_claude_catalog_remains_servable(
+                self.runtime_config_snapshot()
+                    .forced_model_mapping
+                    .any_route_enabled(),
+                &model_ids,
+            );
         let Some(store) = self.postgres_store.clone() else {
             return Ok(false);
         };
@@ -333,14 +344,14 @@ impl MultiTokenManager {
         credential.verified_model_catalog = Some(model_ids.clone());
         credential.verified_model_catalog_expires_at_ms =
             Some(Utc::now().timestamp_millis().saturating_add(300_000));
-        credential.disabled = !has_claude;
+        credential.disabled = !has_servable_models;
         let outcome = store
             .update_credential_with_runtime_patch_cas(
                 &credential,
                 uuid::Uuid::new_v4(),
                 &CredentialRuntimeStatePatch {
-                    credential_disabled: (!has_claude).then_some(true),
-                    disabled_reason: if has_claude {
+                    credential_disabled: (!has_servable_models).then_some(true),
+                    disabled_reason: if has_servable_models {
                         CredentialRuntimeDisabledReasonPatch::Preserve
                     } else {
                         CredentialRuntimeDisabledReasonPatch::Set(
@@ -372,13 +383,13 @@ impl MultiTokenManager {
             entry.credentials = credential;
             Self::apply_runtime_mutation_result_to_entry(entry, &runtime);
         }
-        if !has_claude {
+        if !has_servable_models {
             self.clear_disabled_credential_request_state(id);
         }
         self.invalidate_model_capability_cohorts();
         self.publish_credentials_changed("credential_no_claude_models");
         self.notify_dispatch_state_changed();
-        store.record_credential_event(Some(id), "model_access_review", Some(if has_claude { "claude_models_available" } else { "NoClaudeModels" }), serde_json::json!({"models":model_ids,"complete":true,"source":"model_access_restricted_review"})).await?;
+        store.record_credential_event(Some(id), "model_access_review", Some(if has_claude { "claude_models_available" } else if has_servable_models { "non_claude_models_available" } else { "NoClaudeModels" }), serde_json::json!({"models":model_ids,"complete":true,"source":"model_access_restricted_review"})).await?;
         Ok(true)
     }
 }
@@ -400,6 +411,19 @@ mod tests {
             false,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn forced_qcoder_only_catalog_does_not_disable_a_valid_text_account() {
+        assert!(non_claude_catalog_remains_servable(
+            true,
+            &["qwen3-coder-next".into()]
+        ));
+        assert!(!non_claude_catalog_remains_servable(true, &[]));
+        assert!(!non_claude_catalog_remains_servable(
+            false,
+            &["qwen3-coder-next".into()]
+        ));
     }
 
     #[test]

@@ -194,9 +194,11 @@ impl std::fmt::Debug for LocalRetryHandoffPolicy {
 
 #[derive(Debug)]
 pub(crate) struct InferenceAttemptBudget {
+    pub(crate) forced_dispatch: OnceLock<Arc<super::forced_dispatch::ForcedDispatchState>>,
+    pub(crate) usage_recorded: Arc<AtomicBool>,
     /// 请求级发送上限。
     ///
-    /// 常规路径构造后即固定在 `1..=10`；狂暴模式会通过
+    /// 常规路径构造后即固定在 `1..=32`；狂暴模式会通过
     /// [`raise_max_attempts_for_berserk`] 一次性抬高到 `账号×端点×轮数`，
     /// 因此这里必须是原子的。抬高只放宽计数上限，`reserve` 的
     /// 「下游已提交」「为 fallback 预留」两条语义完全不受影响。
@@ -267,6 +269,8 @@ impl InferenceAttemptBudget {
                 MIN_INFERENCE_UPSTREAM_MAX_ATTEMPTS,
                 MAX_INFERENCE_UPSTREAM_MAX_ATTEMPTS,
             )),
+            forced_dispatch: OnceLock::new(),
+            usage_recorded: Arc::new(AtomicBool::new(false)),
             state: AtomicU32::new(0),
             local_attempts: AtomicU32::new(0),
             external_attempts: AtomicU32::new(0),

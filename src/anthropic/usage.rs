@@ -753,6 +753,10 @@ impl RequestRejectionUsageContext {
         payload: &crate::anthropic::types::MessagesRequest,
         resolution: Option<&crate::anthropic::model_capabilities::ModelResolution>,
     ) -> Self {
+        let model = resolution
+            .and_then(|resolution| resolution.forced.as_ref())
+            .map(|forced| forced.display_model.as_str())
+            .unwrap_or(&payload.model);
         Self {
             conversation_id: super::session_protection::explicit_session_id(
                 &http::HeaderMap::new(),
@@ -760,7 +764,7 @@ impl RequestRejectionUsageContext {
             )
             .ok()
             .flatten(),
-            model: non_empty_string(&payload.model),
+            model: non_empty_string(model),
             stream: Some(payload.stream),
             requested_max_tokens: (payload.max_tokens > 0).then_some(payload.max_tokens),
             upstream_model: resolution.and_then(|resolution| {

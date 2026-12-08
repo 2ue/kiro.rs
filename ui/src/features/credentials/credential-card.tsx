@@ -81,7 +81,7 @@ import {
   useSetCredentialRegions,
   useSetCredentialRpm,
   useSetCredentialRateLimitAutoDisable,
-  useSetCredentialSupportedModels,
+  useBatchUpdateCredentials,
   useSetDisabled,
   useDiscoverCredentialSupportedModels,
   useSetPriority,
@@ -410,6 +410,7 @@ export function CredentialCard({
   const [apiRegionValue, setApiRegionValue] = useState(credential.apiRegion || '')
   const [supportedModelsDraft, setSupportedModelsDraft] = useState<string[]>(supportedModels)
   const [modelFilterModeDraft, setModelFilterModeDraft] = useState(credential.modelFilterMode ?? 'allowlist')
+  const [forcedTargetDraft, setForcedTargetDraft] = useState(credential.forcedTargetModel ?? '')
   const [discoveredModelOptions, setDiscoveredModelOptions] = useState<string[]>([])
 
   const setDisabled = useSetDisabled()
@@ -421,7 +422,7 @@ export function CredentialCard({
   const setCredentialRateLimitAutoDisable = useSetCredentialRateLimitAutoDisable()
   const setCredentialOverage = useSetCredentialOverage()
   const setCredentialRegions = useSetCredentialRegions()
-  const setCredentialSupportedModels = useSetCredentialSupportedModels()
+  const setCredentialSupportedModels = useBatchUpdateCredentials()
   const discoverCredentialSupportedModels = useDiscoverCredentialSupportedModels()
   const resetFailure = useResetFailure()
   const deleteCredential = useDeleteCredential()
@@ -482,8 +483,9 @@ export function CredentialCard({
   }, [credential.id, credential.region, credential.authRegion, credential.apiRegion])
   useEffect(() => {
     setSupportedModelsDraft(supportedModels)
+    setForcedTargetDraft(credential.forcedTargetModel ?? '')
     setModelFilterModeDraft(credential.modelFilterMode ?? 'allowlist')
-  }, [credential.id, supportedModels, credential.modelFilterMode])
+  }, [credential.id, supportedModels, credential.modelFilterMode, credential.forcedTargetModel])
   useEffect(() => {
     if (!showDiagnostics || !diagnostics.data) return
     setDiagnosticRecords((current) => diagnosticsPage === 1
@@ -587,10 +589,11 @@ export function CredentialCard({
 
   const saveSupportedModels = () => {
     const supportedModels = mergeSupportedModels([], supportedModelsDraft)
-    setCredentialSupportedModels.mutate({ id: credential.id, request: { supportedModels, modelFilterMode: modelFilterModeDraft } }, {
+    setCredentialSupportedModels.mutate({ ids: [credential.id], modelFilter: { supportedModels, modelFilterMode: modelFilterModeDraft }, forcedTargetModel: { target: forcedTargetDraft.trim() || null } }, {
       onSuccess: (res) => {
-        toast.success(`已保存${res.modelFilterMode === 'denylist' ? '黑名单' : '白名单'}，${res.count} 个模型`)
-        setSupportedModelsDraft(res.supportedModels)
+        if (res.failed > 0) { toast.error(res.items.find((item) => !item.ok)?.error || '模型设置保存失败'); return }
+        toast.success('已保存账号模型设置')
+        setSupportedModelsDraft(supportedModels)
         setEditingSupportedModels(false)
       },
       onError: (e) => toast.error(`支持模型保存失败: ${extractErrorMessage(e)}`),
@@ -1000,6 +1003,7 @@ export function CredentialCard({
               <DetailRow label="路由限制" onEdit={() => { resetRoutePolicyDraft(); setEditingRoutePolicy(true) }} editLabel="修改路由限制">
                 {routeSummary ?? '全部入口'}
               </DetailRow>
+              <DetailRow label="底层目标">{credential.forcedTargetModel || '继承全局映射'}</DetailRow>
               <DetailRow label="模型筛选" onEdit={() => setEditingSupportedModels(true)}>
                 <span title={supportedModels.join('\n') || undefined}>{supportedModelsSummary(supportedModels, credential.modelFilterMode)}</span>
               </DetailRow>
@@ -1270,6 +1274,9 @@ export function CredentialCard({
             </div>
             <div className="mt-1 text-xs text-muted-foreground">白名单只允许列表内模型，空白名单继承订阅等级；黑名单只禁止列表内模型，空黑名单不限制。</div>
           </div>
+          <Field label="底层目标模型" description="仅作用于强制映射路由。留空继承全局；填写后普通请求使用此模型，图片请求遵循视觉策略。">
+            <Input value={forcedTargetDraft} onChange={(event) => setForcedTargetDraft(event.target.value)} placeholder="留空继承全局，例如 qwen3-coder-next" disabled={setCredentialSupportedModels.isPending} />
+          </Field>
           <Field label="模型列表" description="白名单下获取上游模型会填入草稿；黑名单下仅补充候选。模式互斥，切换后当前列表按新模式解释。">
             <SupportedModelTagsEditor
               mode={modelFilterModeDraft}

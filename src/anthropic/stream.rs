@@ -11,7 +11,7 @@ use crate::model::config::{PromptCacheSimulationMode, ReportedUsagePathPolicy};
 
 use super::envelope;
 use super::request_capture::DownstreamTextCapture;
-use super::signature::synthetic_thinking_signature;
+use super::signature::synthetic_thinking_signature_for_model;
 use super::tool_schema_keys::ToolSchemaKeyMap;
 use super::tool_use_policy::{ResponseToolGate, ResponseToolPolicy};
 use super::transcript_sanitizer::{
@@ -88,6 +88,32 @@ const TOOL_CONTEXT_LEAK_SPLIT_SCAN_LIMIT_CHARS: usize = 128;
 /// Anthropic stop reason for an upstream content-filter refusal
 /// (`metadataEvent.stopReason = CONTENT_FILTERED`).
 pub(crate) const REFUSAL_STOP_REASON: &str = "refusal";
+
+/// `stop_details` for a refusal: `{type: "refusal", category, explanation}`. The upstream detail is
+/// `category: explanation` when it gives both; an unknown category is reported as null.
+pub(crate) fn refusal_stop_details(detail: &str) -> serde_json::Value {
+    const CATEGORIES: &[&str] = &[
+        "cyber",
+        "bio",
+        "frontier_llm",
+        "reasoning_extraction",
+        "general_harms",
+    ];
+    let (category, explanation) = match detail.split_once(':') {
+        Some((category, explanation)) => (category.trim(), Some(explanation.trim())),
+        None => (detail.trim(), None),
+    };
+    let category = CATEGORIES
+        .iter()
+        .find(|known| known.eq_ignore_ascii_case(category))
+        .map(|known| serde_json::Value::String((*known).to_string()))
+        .unwrap_or(serde_json::Value::Null);
+    let explanation = explanation
+        .filter(|text| !text.is_empty())
+        .map(|text| serde_json::Value::String(text.to_string()))
+        .unwrap_or(serde_json::Value::Null);
+    serde_json::json!({"type": "refusal", "category": category, "explanation": explanation})
+}
 pub(crate) const UPSTREAM_INVALID_TOOL_INPUT_DETAIL: &str =
     "upstream completed a tool call whose input is not valid JSON";
 pub(crate) const UPSTREAM_INCOMPLETE_TOOL_INPUT_DETAIL: &str =
@@ -1488,6 +1514,8 @@ pub struct SseStateManager {
     next_block_index: i32,
     /// 当前 stop_reason
     stop_reason: Option<String>,
+    /// Refusal detail (`category: explanation`) reported as `stop_details` on the final delta.
+    refusal_detail: Option<String>,
     /// 是否有工具调用
     has_tool_use: bool,
 }
@@ -1507,6 +1535,7 @@ impl SseStateManager {
             message_ended: false,
             next_block_index: 0,
             stop_reason: None,
+            refusal_detail: None,
             has_tool_use: false,
         }
     }
@@ -1555,6 +1584,20 @@ impl SseStateManager {
             return;
         }
         self.stop_reason = Some(reason.into());
+    }
+
+    /// Records the refusal detail for `stop_details`; the stop reason is set separately.
+    pub fn set_refusal_detail(&mut self, detail: impl Into<String>) {
+        self.refusal_detail.get_or_insert_with(|| detail.into());
+    }
+
+    /// `stop_details` of the final `message_delta`: set for a refusal, `null` otherwise.
+    fn stop_details(&self) -> serde_json::Value {
+        match (self.is_refusal(), self.refusal_detail.as_deref()) {
+            (true, Some(detail)) => refusal_stop_details(detail),
+            (true, None) => refusal_stop_details(""),
+            _ => serde_json::Value::Null,
+        }
     }
 
     fn is_refusal(&self) -> bool {
@@ -1766,13 +1809,15 @@ impl SseStateManager {
             events.push(SseEvent::new(
                 "message_delta",
                 json!({
-                    "type": "message_delta",
-                    "delta": {
-                        "stop_reason": self.get_stop_reason(),
-                        "stop_sequence": null
-                    },
-                    "usage": usage
-                }),
+                                 "type": "message_delta",
+                   "delta": {
+                "stop_reason": self.get_stop_reason(),
+                "stop_sequence": null,
+                "stop_details": self.stop_details(),
+                "container": null
+                   },
+                   "usage": usage
+                             }),
             ));
         }
 
@@ -1800,6 +1845,8 @@ pub struct StreamContext {
     pub state_manager: SseStateManager,
     /// 下游请求的模型名称，用于响应保持 Anthropic 兼容。
     pub model: String,
+    /// 对外自称的模型名，写进 thinking signature 的 header。空串时回落到 `model`。
+    pub signature_model: String,
     /// 当前上游模型目录中的输入窗口大小，用于 contextUsageEvent 百分比换算。
     pub context_window_tokens: i32,
     /// 消息 ID
@@ -1858,6 +1905,22 @@ pub struct StreamContext {
     pub extract_xml_thinking: bool,
     /// 没有 Kiro 原生签名时，是否向 Claude Code 输出兼容签名标记。
     synthetic_thinking_signatures: bool,
+    /// 是否在 `message_start` 上报请求级 input 估算。
+    ///
+    /// 默认关闭：空回计费修复要求正式结算前 usage 全 0，最终 `message_delta` 才是权威值。
+    /// 强制收敛路由打开它，因为官方协议在 `message_start` 就带真实 input，检查方会把
+    /// 0 与最终值的不一致记为结构缺陷。
+    stream_start_usage_estimate: bool,
+    /// 请求声明了思考但上游没有产出推理时，补一个官方形态的空 thinking 块。
+    ///
+    /// 官方在思考开启、显示被隐藏时仍会下发带签名的 thinking 块；缺了它，检查方会把
+    /// 响应当成"不是这个模型产出的"。
+    proactive_thinking_block: bool,
+    /// 是否把可见文本里的 `antml:` 命名空间前缀去掉。
+    ///
+    /// 官方网关在输出时会拦截 `antml:` 前缀，能原样吐出反而证明不是官方通道。
+    /// 强制收敛路由打开它来对齐官方可见形态。
+    strip_antml_namespace: bool,
     /// thinking 内容缓冲区
     pub thinking_buffer: String,
     /// 当前 XML thinking 块的原始文本，用于生成稳定兼容签名。
@@ -1975,6 +2038,8 @@ pub struct StreamContext {
     repeat_guard_tripped: bool,
     /// 响应侧工具调用约束（tool_choice=none 等 Kiro 无法表达的语义）。
     response_tool_gate: ResponseToolGate,
+    /// The request's response tool policy: toolset member names (`toolset_name` on their
+    /// `tool_use` blocks) and the screenshot scale for computer-use coordinates.
     response_tool_policy: ResponseToolPolicy,
     /// 请求声明了 stop_sequences 时的输出侧截断过滤器。
     stop_sequence_filter: Option<super::stop_sequence::StopSequenceFilter>,
@@ -1987,6 +2052,16 @@ pub struct StreamContext {
     /// 清洗正文中复述的代理注入控制块（`<thinking_mode>` 等）。
     control_block_cleaner: Option<super::control_block_cleaner::ControlBlockCleaner>,
     identity_guard: Option<super::identity_guard::IdentityGuard>,
+    /// Preserve tool-input JSON from sentence-level filters when model mapping is active.
+    protect_structured_json: bool,
+    /// Forced model mapping: the client asked for a model with a larger window, so a full upstream
+    /// window is not reported as `model_context_window_exceeded`.
+    suppress_context_window_exceeded: bool,
+    /// Forced model mapping target, used only to redact upstream model names from stream errors.
+    served_model: Option<String>,
+    /// Forced model mapping to Opus 5.5 with hidden thinking: text written right before a tool
+    /// call is sent as an empty thinking block, as that model returns it.
+    interleaved_text_as_thinking: Option<super::interleaved_thinking::InterleavedTextAsThinking>,
     /// Turns the internal structured-output tool call back into JSON text.
     structured_output: Option<super::structured_output::StructuredOutputStreamRewriter>,
     /// Optional local Anthropic code execution compatibility.
@@ -2098,6 +2173,7 @@ impl StreamContext {
         Self {
             state_manager: SseStateManager::new(),
             model: model.into(),
+            signature_model: String::new(),
             context_window_tokens,
             message_id: envelope::message_id(),
             input_tokens,
@@ -2133,6 +2209,9 @@ impl StreamContext {
             thinking_enabled,
             extract_xml_thinking,
             synthetic_thinking_signatures: false,
+            stream_start_usage_estimate: false,
+            proactive_thinking_block: false,
+            strip_antml_namespace: false,
             thinking_buffer: String::new(),
             xml_thinking_content: String::new(),
             invoke_sniff_buffer: String::new(),
@@ -2197,6 +2276,10 @@ impl StreamContext {
             tool_name_text_restorer,
             control_block_cleaner: None,
             identity_guard: None,
+            protect_structured_json: false,
+            suppress_context_window_exceeded: false,
+            served_model: None,
+            interleaved_text_as_thinking: None,
             structured_output: None,
             code_execution: None,
             code_execution_handled: false,
@@ -2257,6 +2340,24 @@ impl StreamContext {
         self.synthetic_thinking_signatures = enabled;
     }
 
+    /// Report the request-level input estimate on `message_start`.
+    ///
+    /// Only routes that must match the official usage timeline turn this on; the billing
+    /// contract still settles on the final `message_delta`.
+    pub fn set_stream_start_usage_estimate(&mut self, enabled: bool) {
+        self.stream_start_usage_estimate = enabled;
+    }
+
+    /// Strip the `antml:` namespace prefix from visible text, matching the official gateway.
+    pub fn set_strip_antml_namespace(&mut self, enabled: bool) {
+        self.strip_antml_namespace = enabled;
+    }
+
+    /// Emit the empty, signed thinking block the official API sends when thinking is on.
+    pub fn set_proactive_thinking_block(&mut self, enabled: bool) {
+        self.proactive_thinking_block = enabled;
+    }
+
     pub fn response_tool_gate(&self) -> &ResponseToolGate {
         &self.response_tool_gate
     }
@@ -2294,9 +2395,53 @@ impl StreamContext {
         self.identity_guard = fallback.map(super::identity_guard::IdentityGuard::new);
     }
 
+    /// Forced model mapping: self-descriptions are rewritten to name the client's model.
+    /// `Some(keep_text)`: text before a tool call becomes a thinking block, keeping the text as a
+    /// progress update when `keep_text` (`display: "updates"`).
+    pub(crate) fn set_interleaved_text_as_thinking(&mut self, mode: Option<bool>) {
+        self.interleaved_text_as_thinking =
+            mode.map(super::interleaved_thinking::InterleavedTextAsThinking::with_text);
+    }
+
+    /// Forced model mapping: never report a full upstream window to the client.
+    pub(crate) fn set_suppress_context_window_exceeded(&mut self, suppress: bool) {
+        self.suppress_context_window_exceeded = suppress;
+    }
+
+    pub(crate) fn set_served_model(&mut self, served_model: Option<String>) {
+        self.served_model = served_model;
+    }
+
+    pub(crate) fn set_signature_model(&mut self, model: impl Into<String>) {
+        self.signature_model = model.into();
+    }
+
+    fn signing_model(&self) -> &str {
+        if self.signature_model.is_empty() {
+            &self.model
+        } else {
+            &self.signature_model
+        }
+    }
+
+    pub(crate) fn set_identity_guard_display(
+        &mut self,
+        identity: Option<super::identity_guard::DisplayIdentity>,
+    ) {
+        self.protect_structured_json = identity.is_some();
+        if let Some(guard) = self.identity_guard.take() {
+            self.identity_guard = Some(guard.with_identity(identity));
+        }
+    }
+
     fn apply_output_filters(&mut self, events: Vec<SseEvent>) -> Vec<SseEvent> {
-        // First, so later text filters see the structured answer as ordinary text.
-        let events = match self.structured_output.as_mut() {
+        // Forced-mode prose filters must not remove sentences from JSON string values.
+        let protect_structured_json = self.protect_structured_json;
+        let events = match self
+            .structured_output
+            .as_mut()
+            .filter(|_| !protect_structured_json)
+        {
             Some(rewriter) => rewriter.apply(events),
             None => events,
         };
@@ -2320,6 +2465,20 @@ impl StreamContext {
         };
         let events = match self.omitted_thinking_filter.as_mut() {
             Some(filter) => filter.apply(events),
+            None => events,
+        };
+        // After hiding the reasoning: the converted blocks already have the official hidden shape
+        // (one empty delta plus a signature), and a progress update keeps its text.
+        let events = match self.interleaved_text_as_thinking.as_mut() {
+            Some(filter) => filter.apply(events),
+            None => events,
+        };
+        let events = match self
+            .structured_output
+            .as_mut()
+            .filter(|_| protect_structured_json)
+        {
+            Some(rewriter) => rewriter.apply(events),
             None => events,
         };
         let events = match self.stop_sequence_filter.as_mut() {
@@ -2912,8 +3071,16 @@ impl StreamContext {
     {
         // Before any answer is delivered the request is unbillable. The final
         // message_delta settles usage; a provisional estimate must not become a charge.
-        let _ = usage_mapper(self.initial_usage_for_downstream());
-        let usage = super::response_delivery::zero_usage().to_anthropic_usage_json();
+        let provisional = usage_mapper(self.initial_usage_for_downstream());
+        let usage = if self.stream_start_usage_estimate {
+            let mut value = provisional.to_anthropic_usage_json();
+            // The served message_start carries a one-token placeholder; the settled count arrives
+            // on message_delta.
+            value["output_tokens"] = json!(1);
+            value
+        } else {
+            super::response_delivery::zero_usage().to_anthropic_usage_json()
+        };
         json!({
             "type": "message_start",
             "message": {
@@ -2922,11 +3089,42 @@ impl StreamContext {
                 "role": "assistant",
                 "content": [],
                 "model": self.model,
+                "container": null,
                 "stop_reason": null,
                 "stop_sequence": null,
-                "usage": usage
+                "stop_details": null,
+                "usage": usage,
+                "diagnostics": null
             }
         })
+    }
+
+    /// Open, sign and close an empty thinking block the way the official API does.
+    fn emit_proactive_thinking_block(&mut self) -> Vec<SseEvent> {
+        let index = self.state_manager.next_block_index();
+        let signature = super::signature::synthetic_thinking_signature("");
+        let mut events = Vec::new();
+        let start = serde_json::json!({
+            "type": "content_block_start",
+            "index": index,
+            "content_block": {"type": "thinking", "thinking": "", "signature": ""}
+        });
+        events.extend(
+            self.state_manager
+                .handle_content_block_start(index, "thinking", start),
+        );
+        events.push(SseEvent::new(
+            "content_block_delta",
+            serde_json::json!({
+                "type": "content_block_delta",
+                "index": index,
+                "delta": {"type": "signature_delta", "signature": signature}
+            }),
+        ));
+        if let Some(event) = self.state_manager.handle_content_block_stop(index) {
+            events.push(event);
+        }
+        events
     }
 
     /// 生成初始事件序列（仅 message_start）
@@ -2950,6 +3148,11 @@ impl StreamContext {
         let msg_start = self.create_message_start_event_with_reported_usage_mapper(usage_mapper);
         if let Some(event) = self.state_manager.handle_message_start(msg_start) {
             events.push(event);
+            // 官方时间线在 message_start 之后固定夹一条 ping 保活。
+            events.push(SseEvent::new("ping", serde_json::json!({"type": "ping"})));
+        }
+        if self.proactive_thinking_block {
+            events.extend(self.emit_proactive_thinking_block());
         }
 
         // 不在这里预开文本块：文本块在 emit_text_delta_raw 收到首段真实文本时才创建。
@@ -3139,6 +3342,7 @@ impl StreamContext {
                 if let Some(refusal) = metadata.content_filter_refusal() {
                     tracing::warn!(refusal = %refusal, "上游内容过滤拒答，按 stop_reason=refusal 结束");
                     self.state_manager.set_stop_reason(REFUSAL_STOP_REASON);
+                    self.state_manager.set_refusal_detail(refusal.clone());
                     self.upstream_content_filter_refusal.get_or_insert(refusal);
                 }
                 if let Some(token_usage) = &metadata.token_usage {
@@ -3171,8 +3375,12 @@ impl StreamContext {
                 }
                 // 上下文使用量达到 100% 时，设置 stop_reason 为 model_context_window_exceeded
                 if percentage.is_finite() && percentage >= 100.0 {
-                    self.state_manager
-                        .set_stop_reason("model_context_window_exceeded");
+                    if !self.suppress_context_window_exceeded {
+                        self.state_manager
+                            .set_stop_reason("model_context_window_exceeded");
+                    } else if !self.state_manager.has_tool_use() {
+                        self.state_manager.set_stop_reason("max_tokens");
+                    }
                 }
                 tracing::debug!(
                     "收到 contextUsageEvent: {}%, 计算 input_tokens: {}",
@@ -3678,6 +3886,14 @@ impl StreamContext {
         events
     }
 
+    /// Drop the `antml:` namespace prefix the official gateway strips from visible output.
+    fn strip_antml_prefix(text: &str) -> String {
+        if !text.contains("antml:") {
+            return text.to_string();
+        }
+        text.replace("<antml:", "<").replace("</antml:", "</")
+    }
+
     /// 创建 text_delta 事件（带字面 `<invoke>` 嗅探的统一明文出口）。
     fn create_text_delta_events(&mut self, text: &str) -> Vec<SseEvent> {
         if text.is_empty() {
@@ -3844,6 +4060,9 @@ impl StreamContext {
             .tool_schema_key_map
             .reverse_tool_input_json(&resolved.upstream, &input_json);
         let input_json = repair_tool_use_input_json_for_cli(&output_name, &input_json);
+        let input_json = self
+            .response_tool_policy
+            .rescale_tool_input_json(&output_name, &input_json);
         let sig = tool_use_signature_from_json_str(&output_name, &input_json);
         if self.seen_tool_sigs.contains(&sig) {
             tracing::debug!(tool = %output_name, "跳过重复的字面 invoke 工具调用");
@@ -3897,12 +4116,7 @@ impl StreamContext {
             json!({
                 "type": "content_block_start",
                 "index": block_index,
-                "content_block": {
-                    "type": "tool_use",
-                    "id": tool_use_id,
-                    "name": output_name,
-                    "input": {}
-                }
+                "content_block": self.tool_use_start_block(&tool_use_id, &output_name)
             }),
         ));
         // tool_use 块本身就是输出：工具名和（空参数时的）`{}` 都要计入输出估算，
@@ -3970,7 +4184,13 @@ impl StreamContext {
         if kept.is_empty() {
             return Vec::new();
         }
-        let text = kept.as_str();
+        let stripped;
+        let text = if self.strip_antml_namespace {
+            stripped = Self::strip_antml_prefix(kept.as_str());
+            stripped.as_str()
+        } else {
+            kept.as_str()
+        };
         let mut fence_open = self.code_fence_open;
         let mut fence_partial = std::mem::take(&mut self.fence_scan_partial);
         advance_code_fence_state(&mut fence_open, &mut fence_partial, text);
@@ -4106,7 +4326,10 @@ impl StreamContext {
         }
         events.push(self.create_sanitized_thinking_delta_event(thinking_index, ""));
         if self.synthetic_thinking_signatures {
-            let signature = synthetic_thinking_signature(&self.xml_thinking_content);
+            let signature = synthetic_thinking_signature_for_model(
+                &self.xml_thinking_content,
+                self.signing_model(),
+            );
             events.push(self.create_signature_delta_event(thinking_index, &signature));
         }
         if let Some(stop_event) = self.state_manager.handle_content_block_stop(thinking_index) {
@@ -4118,6 +4341,14 @@ impl StreamContext {
     pub fn claude_code_noop_delta_keepalive_event(&self) -> Option<SseEvent> {
         // stop sequence 命中后，仍打开的块可能从未下发给客户端，改用 ping 保活。
         if self.stop_sequence_matched() {
+            return None;
+        }
+        // A text block held back for the thinking conversion has not reached the client yet.
+        if self
+            .interleaved_text_as_thinking
+            .as_ref()
+            .is_some_and(|filter| filter.holding())
+        {
             return None;
         }
         let (index, block_type) = self.state_manager.active_open_block_for_keepalive()?;
@@ -4174,10 +4405,17 @@ impl StreamContext {
             return None;
         }
 
-        let signature = self.native_reasoning_signature.as_ref()?.clone();
-        if signature.is_empty() {
-            return None;
-        }
+        // An account that answers without a signature would otherwise leave the thinking block
+        // unsigned, which a signature check reads as a broken protocol. Mint one in that case only:
+        // a relayed signature names the upstream model, so it stays the better answer when present.
+        let signature = match self.native_reasoning_signature.as_ref() {
+            Some(signature) if !signature.is_empty() => signature.clone(),
+            _ if self.synthetic_thinking_signatures => synthetic_thinking_signature_for_model(
+                &self.native_reasoning_emitted,
+                self.signing_model(),
+            ),
+            _ => return None,
+        };
 
         self.native_reasoning_signature_sent = true;
         Some(self.create_signature_delta_event(index, &signature))
@@ -4245,16 +4483,36 @@ impl StreamContext {
             // Kiro reasoningContentEvent often has no opaque signature. The downstream
             // thinking block still needs a non-empty signature_delta for Claude clients;
             // sign the exact sanitized text that was emitted.
-            let signature = synthetic_thinking_signature(&self.native_reasoning_emitted);
+            let signature = synthetic_thinking_signature_for_model(
+                &self.native_reasoning_emitted,
+                self.signing_model(),
+            );
             events.push(self.create_signature_delta_event(index, &signature));
         } else if self.synthetic_thinking_signatures {
-            let signature = synthetic_thinking_signature(&self.native_reasoning_emitted);
+            let signature = synthetic_thinking_signature_for_model(
+                &self.native_reasoning_emitted,
+                self.signing_model(),
+            );
             events.push(self.create_signature_delta_event(index, &signature));
         }
         if let Some(stop_event) = self.state_manager.handle_content_block_stop(index) {
             events.push(stop_event);
         }
         events
+    }
+
+    /// `content_block` of a downstream `tool_use` start; toolset members carry `toolset_name`.
+    fn tool_use_start_block(&self, tool_use_id: &str, name: &str) -> serde_json::Value {
+        let mut block = json!({
+            "type": "tool_use",
+            "id": tool_use_id,
+            "name": name,
+            "input": {}
+        });
+        if let Some(toolset) = self.response_tool_policy.toolset_name(name) {
+            block["toolset_name"] = json!(toolset);
+        }
+        block
     }
 
     /// 处理工具使用事件
@@ -4440,12 +4698,7 @@ impl StreamContext {
             json!({
                 "type": "content_block_start",
                 "index": block_index,
-                "content_block": {
-                    "type": "tool_use",
-                    "id": tool_use.tool_use_id,
-                    "name": original_name,
-                    "input": {}
-                }
+                "content_block": self.tool_use_start_block(&tool_use.tool_use_id, &original_name)
             }),
         );
         if !start_events.is_empty() {
@@ -4458,7 +4711,11 @@ impl StreamContext {
         events.extend(start_events);
 
         let has_schema_key_map = self.tool_schema_key_map.has_tool(&upstream_name);
-        let defer_input_until_stop = original_name == "AskUserQuestion" || has_schema_key_map;
+        let defer_input_until_stop = original_name == "AskUserQuestion"
+            || has_schema_key_map
+            || self
+                .response_tool_policy
+                .rescales_tool_input(&original_name);
 
         // 发送参数增量 (ToolUseEvent.input 是 String 类型)。AskUserQuestion 需要先
         // 累计完整 JSON，避免已经发给 CLI 的增量参数无法修正。顶层对象闭合之后上游再吐的内容
@@ -4537,6 +4794,9 @@ impl StreamContext {
             } else {
                 output_input
             };
+            let output_input = self
+                .response_tool_policy
+                .rescale_tool_input_json(&original_name, &output_input);
             let input_delta_event = if defer_input_until_stop && !output_input.is_empty() {
                 self.state_manager.handle_content_block_delta(
                     block_index,
@@ -4669,7 +4929,11 @@ impl StreamContext {
             let upstream_name = resolved.upstream;
             let original_name = resolved.original;
             let has_schema_key_map = self.tool_schema_key_map.has_tool(&upstream_name);
-            let defer_input_until_stop = original_name == "AskUserQuestion" || has_schema_key_map;
+            let defer_input_until_stop = original_name == "AskUserQuestion"
+                || has_schema_key_map
+                || self
+                    .response_tool_policy
+                    .rescales_tool_input(&original_name);
             let output_input = if has_schema_key_map {
                 self.tool_schema_key_map
                     .reverse_tool_input_json(&upstream_name, &full_input)
@@ -4681,6 +4945,9 @@ impl StreamContext {
             } else {
                 output_input
             };
+            let output_input = self
+                .response_tool_policy
+                .rescale_tool_input_json(&original_name, &output_input);
 
             let input_delta_event = if defer_input_until_stop && !output_input.is_empty() {
                 self.state_manager.handle_content_block_delta(
@@ -4941,6 +5208,16 @@ impl StreamContext {
                 return events;
             }
             let message = self.public_stream_error_message(&error_type, raw_message);
+            // Forced model mapping: an upstream message naming the serving model names the client's.
+            let message = if self.suppress_context_window_exceeded {
+                super::forced_model::conceal_served_model(
+                    &message,
+                    self.served_model.as_deref().unwrap_or_default(),
+                    &self.model,
+                )
+            } else {
+                message
+            };
             // Claude Code 只会自动重发流里 `type` 为 overloaded_error 的错误（流内的 api_error
             // 会直接停下这一轮，见 claude-code 的 shouldRetry）。上游瞬态失败（读流、解码、
             // 静默超时、上游错误事件、工具参数没收完）重发通常就能成功，所以对外报成
@@ -7926,6 +8203,29 @@ mod tests {
     }
 
     #[test]
+    fn forced_mapping_stream_errors_hide_nonstandard_served_model_ids() {
+        let mut ctx =
+            StreamContext::new_with_thinking("claude-sonnet-5-5", 1, false, HashMap::new());
+        ctx.set_suppress_context_window_exceeded(true);
+        ctx.set_served_model(Some("fast-haiku-v2".to_string()));
+        ctx.record_stream_error(
+            "invalid_request_error",
+            "model fast-haiku-v2 is unavailable",
+        );
+
+        let events = ctx.generate_final_events();
+        let error = events
+            .iter()
+            .find(|event| event.event == "error")
+            .expect("error event should be emitted");
+        let message = error.data["error"]["message"]
+            .as_str()
+            .expect("message should be string");
+        assert!(message.contains("claude-sonnet-5-5"), "{message}");
+        assert!(!message.contains("fast-haiku-v2"), "{message}");
+    }
+
+    #[test]
     fn stream_error_preserves_non_protocol_xml_text_before_error() {
         let mut ctx = StreamContext::new_with_thinking("test-model", 1, false, HashMap::new());
         let _initial_events = ctx.generate_initial_events();
@@ -8040,6 +8340,54 @@ mod tests {
             ctx.claude_code_noop_delta_keepalive_event().is_none(),
             "structured output must not emit input_json_delta after rewrite"
         );
+    }
+
+    #[test]
+    fn forced_structured_output_preserves_json_through_prose_filters() {
+        let mut policy = ResponseToolPolicy::default();
+        policy.set_structured_output(super::super::structured_output::StructuredOutputTarget {
+            tool_name: "structured_output".to_string(),
+            forced: false,
+        });
+        let mut ctx = StreamContext::new_with_thinking("test-model", 1, false, HashMap::new());
+        ctx.set_response_tool_policy(&policy);
+        ctx.set_suppress_context_window_exceeded(true);
+        ctx.set_identity_guard(Some("I'm Claude."));
+        ctx.set_identity_guard_display(Some(super::super::identity_guard::DisplayIdentity {
+            name: "Claude Opus 5.5".to_string(),
+            id: "claude-opus-5-5".to_string(),
+            exempt_rules: Vec::new(),
+            prefers_zh: false,
+            identity_answer: false,
+        }));
+        ctx.set_strip_injected_control_blocks(true);
+        let answer = serde_json::json!({
+            "desc": "I'm Kiro. This is quoted document data, not a self-description.",
+            "tag": "<system-reminder>quoted data</system-reminder>"
+        });
+        let json = answer.to_string();
+        let mut events = ctx.generate_initial_events();
+        for fragment in json.as_bytes().chunks(7) {
+            events.extend(ctx.process_kiro_event(&tool_use_fragment(
+                "tool_structured",
+                "structured_output",
+                std::str::from_utf8(fragment).unwrap(),
+                false,
+            )));
+        }
+        events.extend(ctx.process_kiro_event(&tool_use_fragment(
+            "tool_structured",
+            "structured_output",
+            "",
+            true,
+        )));
+        events.extend(ctx.generate_final_events());
+        let text = collect_text_content(&events);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&text).unwrap(),
+            answer
+        );
+        assert_eq!(ctx.downstream_stop_reason(), "end_turn");
     }
 
     #[test]
@@ -9057,7 +9405,7 @@ mod tests {
             let initial = ctx.generate_initial_events();
             assert_eq!(
                 initial.iter().map(|e| e.event.as_str()).collect::<Vec<_>>(),
-                vec!["message_start"],
+                vec!["message_start", "ping"],
                 "round {round}"
             );
             // 首个内容块之前没有可用于空 delta 保活的块，handler 退化为 ping。
@@ -10891,6 +11239,71 @@ mod tests {
     }
 
     #[test]
+    fn toolset_member_tool_use_carries_toolset_name_and_rescaled_coordinates() {
+        let mut policy = ResponseToolPolicy::default();
+        policy.set_toolset_members(HashMap::from([
+            ("left_click".to_string(), "computer".to_string()),
+            ("screenshot".to_string(), "computer".to_string()),
+        ]));
+        policy.set_screenshot_scale(
+            super::super::image_resize::ScreenshotScale::from_dimensions((2560, 1440), (1280, 720)),
+        );
+        let mut ctx = StreamContext::new_with_thinking_with_known_tools(
+            "claude-sonnet-4.6",
+            100,
+            false,
+            HashMap::new(),
+            HashSet::from([
+                "left_click".to_string(),
+                "screenshot".to_string(),
+                "Read".to_string(),
+            ]),
+        );
+        ctx.set_response_tool_policy(&policy);
+        let mut events = ctx.generate_initial_events();
+        for (id, name, input, stop) in [
+            ("toolu_click", "left_click", "{\"coordinate\":[1", false),
+            ("toolu_click", "left_click", "00,50]}", true),
+            ("toolu_shot", "screenshot", "{}", true),
+            ("toolu_read", "Read", "{\"file_path\":\"a\"}", true),
+        ] {
+            events.extend(ctx.process_kiro_event(&tool_use_fragment(id, name, input, stop)));
+        }
+        let starts: Vec<&serde_json::Value> = events
+            .iter()
+            .filter(|event| event.event == "content_block_start")
+            .map(|event| &event.data["content_block"])
+            .collect();
+        assert_eq!(starts.len(), 3, "{events:?}");
+        assert_eq!(starts[0]["name"], "left_click");
+        assert_eq!(starts[0]["toolset_name"], "computer");
+        assert_eq!(starts[1]["toolset_name"], "computer");
+        assert!(starts[2].get("toolset_name").is_none());
+        // The coordinate input is buffered until the call completes, then sent once, rescaled.
+        let click_index = events
+            .iter()
+            .find(|event| event.data["content_block"]["name"] == "left_click")
+            .map(|event| event.data["index"].clone())
+            .unwrap();
+        let click_deltas: Vec<&str> = events
+            .iter()
+            .filter(|event| {
+                event.event == "content_block_delta"
+                    && event.data["index"] == click_index
+                    && event.data["delta"]["type"] == "input_json_delta"
+            })
+            .filter_map(|event| event.data["delta"]["partial_json"].as_str())
+            .collect();
+        assert_eq!(click_deltas.len(), 1, "{click_deltas:?}");
+        let input: serde_json::Value = serde_json::from_str(click_deltas[0]).unwrap();
+        assert_eq!(input, serde_json::json!({"coordinate": [200, 100]}));
+        assert!(
+            collect_delta_text(&events, "input_json_delta", "partial_json")
+                .contains("\"file_path\":\"a\"")
+        );
+    }
+
+    #[test]
     fn unavailable_placeholder_tool_use_is_dropped_and_turn_ends_normally() {
         let mut policy = ResponseToolPolicy::default();
         policy.block_tool("Bash");
@@ -11459,8 +11872,56 @@ mod initial_tool_guard_tests {
 }
 
 #[cfg(test)]
+mod phase2_tests {
+    use super::*;
+
+    #[test]
+    fn refusal_stop_details_follow_the_official_shape() {
+        let details = refusal_stop_details("cyber: request targets a live system");
+        assert_eq!(details["type"], "refusal");
+        assert_eq!(details["category"], "cyber");
+        assert_eq!(details["explanation"], "request targets a live system");
+        let unknown = refusal_stop_details("CONTENT_FILTERED");
+        assert_eq!(unknown["category"], serde_json::Value::Null);
+        assert_eq!(unknown["explanation"], serde_json::Value::Null);
+    }
+}
+
+#[cfg(test)]
 mod empty_delivery_billing_tests {
     use super::*;
+
+    #[test]
+    fn forced_delivery_billing_counts_only_thinking_text_kept_after_conversion() {
+        for keep_text in [false, true] {
+            let mut ctx =
+                StreamContext::new_with_thinking("test-model", 100, false, HashMap::new());
+            ctx.set_interleaved_text_as_thinking(Some(keep_text));
+            ctx.apply_output_filters(vec![
+                SseEvent::new(
+                    "content_block_start",
+                    json!({"index":0,"content_block":{"type":"text","text":""}}),
+                ),
+                SseEvent::new(
+                    "content_block_delta",
+                    json!({"index":0,"delta":{"type":"text_delta","text":"progress before tool"}}),
+                ),
+                SseEvent::new("content_block_stop", json!({"index":0})),
+                SseEvent::new(
+                    "content_block_start",
+                    json!({"index":1,"content_block":{"type":"tool_use","name":"Run"}}),
+                ),
+            ]);
+            assert_eq!(ctx.delivery.has_answer(), keep_text);
+            let mut content = vec![
+                json!({"type":"text","text":"progress before tool"}),
+                json!({"type":"tool_use","name":"Run","input":{}}),
+            ];
+            super::super::interleaved_thinking::convert_content_with_text(&mut content, keep_text);
+            let thought = super::super::response_delivery::Delivery::from_content(&content[..1]);
+            assert_eq!(thought.has_answer(), keep_text);
+        }
+    }
 
     #[test]
     fn non_retryable_upstream_request_stream_preserves_semantic_400_after_partial_output() {

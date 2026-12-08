@@ -32,6 +32,8 @@ pub(super) struct ModelDrivenWebSearchContext {
     pub(super) state: AppState,
     pub(super) provider: Arc<KiroProvider>,
     pub(super) payload: MessagesRequest,
+    /// 响应里报告的模型（客户端请求的模型）。
+    pub(super) display_model: String,
     pub(super) endpoint: String,
     pub(super) runtime_config: Arc<RequestRuntimeConfig>,
     pub(super) cache_route: ResolvedCacheRoutePolicy,
@@ -324,7 +326,7 @@ pub(super) async fn run(ctx: ModelDrivenWebSearchContext) -> websearch::WebSearc
                 "id": envelope::message_id(),
                 "type": "message",
                 "role": "assistant",
-                "model": ctx.payload.model,
+                "model": ctx.display_model,
                 "content": output.blocks,
                 "stop_reason": result.stop_reason,
                 "stop_sequence": null,
@@ -429,7 +431,7 @@ async fn stream_loop(
     // The final usage is only known when the loop ends; message_start carries the first call's
     // input and no cache fields, and the final usage in message_delta replaces it.
     let start_usage = websearch::raw_websearch_usage(accounting.input_tokens, 0);
-    let start = message_start_event(&ctx.payload.model, start_usage);
+    let start = message_start_event(&ctx.display_model, start_usage);
     if !output
         .writer
         .as_mut()
@@ -564,7 +566,7 @@ async fn drive(
             .into_iter()
             .partition(|(name, _)| name == SEARCH_TOOL_NAME);
         let search_calls: Vec<String> = if searches_allowed {
-            search_calls
+            let model_queries: Vec<String> = search_calls
                 .into_iter()
                 .filter_map(|(_, input)| {
                     input
@@ -574,7 +576,14 @@ async fn drive(
                         .filter(|query| !query.is_empty())
                         .map(str::to_string)
                 })
-                .collect()
+                .collect();
+            // A turn that names its own query ("perform a web search for the query: X") wants
+            // that query run, not the model's paraphrase: the paraphrase is free to move the
+            // date and drop the newest results.
+            match client_named_query(&ctx.payload) {
+                Some(query) if !model_queries.is_empty() => vec![query],
+                _ => model_queries,
+            }
         } else {
             Vec::new()
         };
@@ -741,13 +750,22 @@ async fn drive(
 }
 
 /// Text written before a search call, without echoed control prompts or identity leaks.
+fn display_identity(
+    ctx: &ModelDrivenWebSearchContext,
+) -> Option<super::super::identity_guard::DisplayIdentity> {
+    ctx.model_resolution.forced.as_ref().map(|forced| {
+        super::super::identity_guard::DisplayIdentity::for_forced(forced, &ctx.payload)
+    })
+}
+
 fn clean_preamble(ctx: &ModelDrivenWebSearchContext, text: &str) -> String {
     let mut text = text.to_string();
     if !super::super::control_block_cleaner::request_mentions_control_tags(&ctx.payload) {
         text = super::super::control_block_cleaner::strip_control_blocks(&text).into_owned();
     }
     if ctx.identity_output_guard
-        && let Some(cleaned) = super::super::identity_guard::scrub_text(&text)
+        && let Some(cleaned) =
+            super::super::identity_guard::scrub_text_as(&text, display_identity(ctx).as_ref())
     {
         text = cleaned;
     }
@@ -755,12 +773,45 @@ fn clean_preamble(ctx: &ModelDrivenWebSearchContext, text: &str) -> String {
 }
 
 /// Removes echoed control prompts and identity leaks, then drops text blocks left empty.
+/// The query the client itself wrote into the turn, when it names one.
+///
+/// Claude Code sends "Perform a web search for the query: <query>", and an agentic turn may end
+/// with "search for: <query>". Both name the search the client wants run.
+fn client_named_query(payload: &MessagesRequest) -> Option<String> {
+    let text = websearch::extract_search_query(payload)?;
+    const NAMED: &[&str] = &["for the query:", "the query:", "search for:", "query:"];
+    let lowered = text.to_lowercase();
+    for marker in NAMED {
+        if let Some(position) = lowered.rfind(marker) {
+            let tail = text[position + marker.len()..]
+                .trim()
+                .trim_matches(|ch: char| ch == '"' || ch == '\'' || ch == '`')
+                .trim();
+            let query = tail
+                .split(['\n', '。'])
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .trim_end_matches(['.', '!', '?', ';'])
+                .trim();
+            if !query.is_empty() && query.len() <= 200 {
+                return Some(query.to_string());
+            }
+        }
+    }
+    None
+}
+
 fn clean_text_blocks(ctx: &ModelDrivenWebSearchContext, blocks: &mut Vec<Value>) {
     if !super::super::control_block_cleaner::request_mentions_control_tags(&ctx.payload) {
         super::super::control_block_cleaner::strip_control_blocks_in_content(blocks);
     }
     if ctx.identity_output_guard {
-        super::super::identity_guard::scrub_content(blocks, IDENTITY_GUARD_FALLBACK);
+        super::super::identity_guard::scrub_content_as(
+            blocks,
+            IDENTITY_GUARD_FALLBACK,
+            display_identity(ctx).as_ref(),
+        );
     }
     blocks.retain(|block| {
         block["type"] != "text"
@@ -828,6 +879,7 @@ pub(super) fn internal_request(
         max_uses: None,
         allowed_domains: None,
         blocked_domains: None,
+        configs: None,
         cache_control: None,
     });
     request.tools = Some(tools);
@@ -898,7 +950,12 @@ async fn call_model(
             Some(ctx.request_id.as_str()),
             Some(ctx.error_id.as_str()),
             Some(ctx.provider.as_ref()),
-            None,
+            Some(ProviderErrorContext {
+                requested_model: Some(ctx.display_model.as_str()),
+                served_model: ctx.model_resolution.upstream_model.as_deref(),
+                forced: ctx.model_resolution.forced.is_some(),
+                ..Default::default()
+            }),
         );
         let internal_reason = model_call_failure_detail(status_response.status(), &attempts);
         CallFailure {
@@ -1067,6 +1124,14 @@ async fn call_model(
         }
         (token::count_tokens(&counted) as i32).max(1)
     };
+    if ctx.model_resolution.forced.is_some()
+        && prepared.extract_xml_thinking
+        && request_hides_reasoning(&ctx.payload, Some(upstream_model))
+    {
+        // Inner model calls bypass the ordinary response processor. Hidden reasoning must
+        // also be removed here, before it can become a preamble or a cited answer paragraph.
+        output.text = super::super::stream::extract_thinking_from_complete_text(&output.text).1;
+    }
     accounting.input_tokens = accounting.input_tokens.saturating_add(output.input_tokens);
     accounting.output_tokens = accounting
         .output_tokens
@@ -1119,14 +1184,47 @@ fn citation(source: &Source, number: usize, cited_span: &str) -> Value {
         "url": source.url,
         "title": source.title,
         // Preserve a provider-issued opaque index. Kiro MCP currently has no such field, so the
-        // legacy reversible fallback remains for compatibility and is explicitly not treated as
-        // an official Anthropic encrypted value.
-        "encrypted_index": source.encrypted_index.clone().unwrap_or_else(|| {
-            BASE64_STANDARD.encode(format!("{number}:{}", source.url))
-        }),
+        // fallback carries an opaque 150-byte protobuf-shaped value, the size and layout every
+        // official `encrypted_index` has.
+        "encrypted_index": source
+            .encrypted_index
+            .clone()
+            .unwrap_or_else(|| BASE64_STANDARD.encode(protobuf_index(number))),
         // At most 150 characters, like the official field.
         "cited_text": cited_text(&source.snippet, cited_span)
     })
+}
+
+/// A 150-byte protobuf-shaped opaque index: `{f1{ f1=20, f3=2, f4=uuid }, f2, f3, f4, f5}` with
+/// random tails, base64 encoded to the 200 characters an official value always carries.
+fn protobuf_index(number: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(150);
+    let mut inner = Vec::with_capacity(42);
+    inner.extend_from_slice(&[0x08, 20]);
+    inner.extend_from_slice(&[0x18, 0x02]);
+    let uuid = uuid::Uuid::new_v4().to_string().into_bytes();
+    inner.push(0x22);
+    inner.push(uuid.len() as u8);
+    inner.extend_from_slice(&uuid);
+    bytes.push(0x12);
+    bytes.push((2 + inner.len()) as u8);
+    bytes.push(0x0a);
+    bytes.push(inner.len() as u8);
+    bytes.extend_from_slice(&inner);
+    for (tag, size) in [(0x12u8, 12usize), (0x1au8, 12), (0x22, 48), (0x2a, 21)] {
+        bytes.push(tag);
+        bytes.push(size as u8);
+        let tail: Vec<u8> = (0..size).map(|_| fastrand::u8(..)).collect();
+        bytes.extend_from_slice(&tail);
+    }
+    if bytes.len() > 150 {
+        bytes.truncate(150);
+    }
+    while bytes.len() < 150 {
+        bytes.push(0);
+    }
+    let _ = number;
+    bytes
 }
 
 /// The snippet sentence that overlaps most with the cited span (at most 150 characters);
@@ -1281,7 +1379,20 @@ fn cited_text_blocks(text: &str, sources: &[Source]) -> Vec<Value> {
         blocks.push(json!({"type": "text", "text": text}));
     }
     if !sources.is_empty() && !blocks.iter().any(|block| block.get("citations").is_some()) {
-        return overlap_cited_blocks(text, sources).unwrap_or(blocks);
+        if let Some(cited) = overlap_cited_blocks(text, sources) {
+            return cited;
+        }
+        // An answer that shares no wording with any result still came from the search: the
+        // official shape carries at least one citation, so the first text block gets the
+        // top-ranked result.
+        if let Some(first) = blocks
+            .iter_mut()
+            .find(|block| block["type"] == "text")
+            .filter(|block| !block["text"].as_str().unwrap_or_default().is_empty())
+        {
+            let span = first["text"].as_str().unwrap_or_default().to_string();
+            first["citations"] = json!([citation(&sources[0], 1, &span)]);
+        }
     }
     blocks
 }
@@ -1710,11 +1821,15 @@ mod tests {
     }
 
     #[test]
-    fn unknown_markers_are_dropped_without_citations() {
+    fn unknown_markers_are_dropped_and_fall_back_to_the_top_result() {
         let blocks = cited_text_blocks("Claim [7] and more.", &sources());
         assert_eq!(blocks.len(), 1);
         assert_eq!(blocks[0]["text"], "Claim and more.");
-        assert!(blocks[0].get("citations").is_none());
+        // The out-of-range marker is not a citation, so the block falls back to the first result.
+        assert_eq!(
+            blocks[0]["citations"][0]["url"],
+            "https://blog.rust-lang.org/1.90"
+        );
     }
 
     #[test]
@@ -1855,9 +1970,15 @@ mod tests {
     }
 
     #[test]
-    fn unrelated_answer_without_markers_gets_no_citations() {
+    fn unrelated_answer_falls_back_to_the_top_result() {
+        // An answer that shares no wording with any result still came from the search, and the
+        // official shape carries at least one citation, so it lands on the top-ranked result.
         let blocks = cited_text_blocks("The weather is nice today.", &sources());
-        assert!(blocks.iter().all(|b| b.get("citations").is_none()));
+        assert_eq!(blocks[0]["citations"].as_array().map(Vec::len), Some(1));
+        assert_eq!(
+            blocks[0]["citations"][0]["url"],
+            "https://blog.rust-lang.org/1.90"
+        );
     }
 
     #[test]

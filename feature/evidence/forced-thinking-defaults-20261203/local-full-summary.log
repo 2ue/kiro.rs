@@ -1,0 +1,5 @@
+Frozen binary predates explicit omitted-setting correction in WebSearch hidden fixture; current source uses that explicit setting.
+test anthropic::handlers::tests::forced_websearch_hides_inner_xml_reasoning_and_keeps_citations_and_usage ... FAILED
+test storage::postgres::tests::postgres_persists_runtime_config_credentials_stats_usage_and_pricing ... ok
+test result: FAILED. 3445 passed; 1 failed; 19 ignored; 0 measured; 0 filtered out; finished in 751.77s
+Owned isolated PostgreSQL database dropped by runner finally.

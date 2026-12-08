@@ -177,6 +177,13 @@ pub struct KiroCredentials {
     /// 凭据支持的模型列表。空列表表示不限制模型调度。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub supported_models: Vec<String>,
+    /// forced 路由中该账号的底层目标；未设置时继承全局映射。
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "forced_target_model"
+    )]
+    pub forced_target_model: Option<String>,
     /// 成功完成全部分页的上游目录；Some([]) 表示确认无模型，不等于未知。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verified_model_catalog: Option<Vec<String>>,
@@ -515,6 +522,7 @@ impl KiroCredentials {
             && self.verified_model_catalog_expires_at_ms
                 == other.verified_model_catalog_expires_at_ms
             && self.model_filter_mode == other.model_filter_mode
+            && self.forced_target_model == other.forced_target_model
             && self.proxy_url == other.proxy_url
             && self.proxy_username == other.proxy_username
             && self.proxy_password == other.proxy_password
@@ -714,6 +722,11 @@ impl KiroCredentials {
     }
 
     pub fn normalize_supported_models(&mut self) {
+        self.forced_target_model = self
+            .forced_target_model
+            .take()
+            .map(|value| crate::model::model_identity::canonical_model_id(&value))
+            .filter(|value| !value.is_empty());
         self.supported_models =
             normalize_supported_models(std::mem::take(&mut self.supported_models));
     }
@@ -900,6 +913,23 @@ mod tests {
     use crate::model::config::Config;
 
     #[test]
+    fn forced_target_model_roundtrips_and_empty_override_inherits_global() {
+        let mut credential: KiroCredentials =
+            serde_json::from_str(r#"{"forcedTargetModel":" Qwen3-Coder-Next "}"#).unwrap();
+        credential.normalize_supported_models();
+        assert_eq!(
+            credential.forced_target_model.as_deref(),
+            Some("qwen3-coder-next")
+        );
+        let encoded = serde_json::to_value(&credential).unwrap();
+        assert_eq!(encoded["forcedTargetModel"], "qwen3-coder-next");
+        credential.forced_target_model = Some(" ".into());
+        credential.normalize_supported_models();
+        assert!(credential.forced_target_model.is_none());
+        assert!(credential.supports_model(&[Some("arbitrary-model")]));
+    }
+
+    #[test]
     fn verified_catalog_expires_and_does_not_overwrite_manual_filters() {
         let now = chrono::Utc::now().timestamp_millis();
         let mut credential = KiroCredentials {
@@ -1007,6 +1037,7 @@ mod tests {
             subscription_title: Some("subscription-sensitive-value".to_string()),
             model_filter_mode: Default::default(),
             supported_models: vec!["model-sensitive-value".to_string()],
+            forced_target_model: None,
             verified_model_catalog: None,
             verified_model_catalog_expires_at_ms: None,
             proxy_url: Some("http://proxy-user:proxy-pass@example.invalid".to_string()),

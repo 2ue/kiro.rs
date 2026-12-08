@@ -63,7 +63,12 @@ function ThinkingInputCompatibility({ value, onChange }: { value: RuntimeConfig;
 
 export function ThinkingPolicySection({ value, onChange }: { value: RuntimeConfig; onChange: (patch: Partial<RuntimeConfig>) => void }) {
   const policy = value.thinkingPolicy ?? { rules: [] }
-  const defaults = { ...officialDefaults, ...policy.defaults }
+  const legacyForcedDefaults: ThinkingDefaults = value.forcedModelMapping?.enabled ? {
+    computation: value.forcedModelMapping.defaultThinkingEnabled ? 'enabled' : 'official',
+    display: value.forcedModelMapping.defaultThinkingDisplay === 'model' ? 'official' : value.forcedModelMapping.defaultThinkingDisplay,
+    budgetTokens: 'official',
+  } : officialDefaults
+  const defaults = { ...legacyForcedDefaults, ...policy.defaults }
   const overrides = { ...follow, ...policy.overrides }
   const rules = policy.rules
   const setRules = (next: ThinkingPolicyRule[]) => onChange({ thinkingPolicy: { ...policy, rules: next } })
@@ -71,7 +76,7 @@ export function ThinkingPolicySection({ value, onChange }: { value: RuntimeConfi
   return <div className="space-y-5">
     <p className="text-sm leading-6 text-muted-foreground">先按“输入参数兼容”处理非法 effort，再沿用强制策略 → 合法用户参数 → 默认值的优先级。保留请求模式会保留合法参数和未传值。推理计算与内容展示独立，强制显示不会开启已关闭的推理。</p>
     <ThinkingInputCompatibility value={value} onChange={onChange} />
-    <section className="space-y-3 rounded-lg border p-4"><h3 className="font-semibold">全局默认值</h3><DefaultsFields value={defaults} onChange={next => onChange({ thinkingPolicy: { ...policy, defaults: next } })} /><p className="text-xs text-muted-foreground">默认值仅补缺失或非法参数。合法的 updates、omitted 不会被“可见摘要”默认值覆盖。固定预算仅用于 enabled；协议未规定通用默认预算时，采用最低合法预算并受输出上限约束。</p></section>
+    <section className="space-y-3 rounded-lg border p-4"><h3 className="font-semibold">全局默认值</h3><DefaultsFields value={defaults} onChange={next => onChange({ thinkingPolicy: { ...policy, defaults: next } })} /><p className="text-xs text-muted-foreground">默认值仅补缺失或非法参数。合法的 updates、omitted 不会被“可见摘要”默认值覆盖。固定预算仅用于 enabled；兼容默认沿用现有预算修复，新增缺省场景采用最低合法预算。未设置新默认时映射已有强制模型默认；显式设置后以这里为准。</p></section>
     <section className="space-y-3 rounded-lg border p-4"><h3 className="font-semibold">全局强制策略</h3><OverrideFields value={overrides} onChange={next => onChange({ thinkingPolicy: { ...policy, overrides: next } })} /></section>
     <label className="flex items-center justify-between gap-4 rounded-lg border p-4"><div><div className="text-sm font-semibold">全局强制隐藏思考文本</div><p className="mt-1 text-xs text-muted-foreground">保留的最高优先隐藏开关，会覆盖上面的强制显示和所有规则；不表示关闭推理计算。</p></div><Switch aria-label="全局强制隐藏思考文本" checked={value.forceHideThinking} onCheckedChange={forceHideThinking => onChange({ forceHideThinking })} /></label>
     <label className="flex items-center justify-between gap-4 rounded-lg border p-4"><div><div className="text-sm font-semibold">整理思考内容</div><p className="mt-1 text-xs text-muted-foreground">将上游提供的思考文本整理成独立内容块；不决定是否启用计算。</p></div><Switch aria-label="整理思考内容" checked={value.extractThinking} onCheckedChange={extractThinking => onChange({ extractThinking })} /></label>

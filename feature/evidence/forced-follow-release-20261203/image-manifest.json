@@ -1,0 +1,25 @@
+{
+  "image": "ghcr.io/2ue/kiro-rs-forced:0.0.288",
+  "digest": "sha256:75f2027305d5e4526c8ade3cfe30c4bd81cc899dc74fd2e0b9cf59ee31908b48",
+  "latestMatches": true,
+  "platforms": [
+    {
+      "platform": {
+        "architecture": "arm64",
+        "os": "linux"
+      },
+      "digest": "sha256:609e1deeda2f6e97a4df72039a78ef1f144198229e66317f1304abfe01ac3ad4",
+      "version": "0.0.288",
+      "revision": "09f9440f0d0c3e70736ee83352186f3d9c876133"
+    },
+    {
+      "platform": {
+        "architecture": "amd64",
+        "os": "linux"
+      },
+      "digest": "sha256:f58dc42375e36138a7bff377a44f02a69183338e8cf4164b8026068add4f865d",
+      "version": "0.0.288",
+      "revision": "09f9440f0d0c3e70736ee83352186f3d9c876133"
+    }
+  ]
+}

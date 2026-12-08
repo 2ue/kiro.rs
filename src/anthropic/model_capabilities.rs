@@ -533,6 +533,8 @@ impl ModelCapabilitiesCatalog {
                     max_tokens,
                     max_input_tokens,
                     context_window: max_input_tokens,
+                    official_max_input_tokens: None,
+                    capabilities: None,
                 },
             );
         }
@@ -606,6 +608,12 @@ impl ModelCapabilitiesCatalog {
         // A pass-through of an unknown name resolves to itself, which is not listed.
         let listing_id = standard_listing_id(resolution.upstream_model.as_deref()?)?;
         models.into_iter().find(|model| model.id == listing_id)
+    }
+
+    /// Whether the catalog lists the upstream model id `model`.
+    pub fn contains_model(&self, model: &str) -> bool {
+        let model = normalize_model_id(model);
+        self.inner.read().models.contains_key(&model)
     }
 
     pub fn set_listed(&self, model: &str, listed: bool) -> ModelCapabilitiesStatus {
@@ -1053,6 +1061,9 @@ pub struct ModelResolution {
     pub source: ModelResolutionSource,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// 强制模型收敛时的外显模型与目标模型；只在请求处理内部使用，不序列化。
+    #[serde(skip)]
+    pub(crate) forced: Option<crate::anthropic::forced_model::ForcedTarget>,
 }
 
 impl ModelResolution {
@@ -1065,6 +1076,7 @@ impl ModelResolution {
             )),
             source: ModelResolutionSource::ExactUpstream,
             note: None,
+            forced: None,
         }
     }
 
@@ -1088,6 +1100,7 @@ impl ModelResolution {
             )),
             source,
             note,
+            forced: None,
         }
     }
 
@@ -1098,6 +1111,7 @@ impl ModelResolution {
             wire_model_id: None,
             source: ModelResolutionSource::Unsupported,
             note: None,
+            forced: None,
         }
     }
 
@@ -1112,6 +1126,7 @@ impl ModelResolution {
             )),
             source: ModelResolutionSource::PassThrough,
             note: Some("no mapping rule matched; passing requested model through".to_string()),
+            forced: None,
         }
     }
 
@@ -2051,6 +2066,8 @@ pub fn static_anthropic_models() -> Vec<Model> {
             max_tokens,
             max_input_tokens: None,
             context_window: None,
+            official_max_input_tokens: None,
+            capabilities: None,
         })
         .collect()
 }

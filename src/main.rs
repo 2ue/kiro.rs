@@ -645,6 +645,7 @@ async fn async_main() {
         let postgres_store = postgres_store.clone();
         let pricing_catalog = pricing_catalog.clone();
         tokio::spawn(async move {
+            let _pricing_guard = pricing_catalog.mutation_guard().await;
             let pricing_status = pricing_catalog.sync().await;
             if let Err(err) = postgres_store.save_pricing_status(&pricing_status).await {
                 tracing::warn!("保存模型价格到 PgSQL 失败，不影响调度: {}", err);
