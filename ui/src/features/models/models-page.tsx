@@ -100,10 +100,6 @@ function addModelKeyAliases(model: string, target: Set<string>) {
   const normalized = model.trim().toLowerCase()
   if (!normalized) return
   target.add(normalized)
-  const slashIndex = normalized.lastIndexOf('/')
-  if (slashIndex >= 0 && slashIndex + 1 < normalized.length) {
-    target.add(normalized.slice(slashIndex + 1))
-  }
   for (const value of Array.from(target)) {
     const dotVersion = value.match(/^(claude-(?:opus|sonnet|haiku)-\d+)-(\d+)(-.+)?$/)
     if (dotVersion) {
@@ -124,7 +120,8 @@ function modelKeyAliases(model: string, platform: Platform): string[] {
 }
 
 function pricingIndex(items: ModelPriceItem[], platform: Platform): Map<string, ModelPriceItem> {
-  const map = new Map<string, ModelPriceItem>()
+  // 名字完全一样的价格条目优先；写法不同的别名只在没有同名条目时才用。
+  const map = new Map<string, ModelPriceItem>(items.map((item) => [item.model.trim().toLowerCase(), item]))
   for (const item of items) {
     for (const alias of modelKeyAliases(item.model, platform)) {
       if (!map.has(alias)) map.set(alias, item)

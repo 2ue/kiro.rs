@@ -535,7 +535,7 @@ export function modelMappingPresetClass(tone: AccountModelMappingPreset['tone'])
 export function accountModelMappingExample(platform: Platform = 'claude'): string {
   return platform === 'gemini'
     ? 'gemini-client-alias -> gemini-upstream-model\ngemini-secondary-alias -> gemini-secondary-model'
-    : 'claude-sonnet-4-5 -> claude-sonnet-4.5\nclaude-opus-4-6 -> claude-opus-4.6'
+    : 'claude-sonnet-4-5-20250929 -> claude-sonnet-4-5\nclaude-opus-4-5-20251101 -> claude-opus-4-5'
 }
 
 export function changeAccountPlatform(draft: AccountFormDraft, platform: Platform): AccountFormDraft {
