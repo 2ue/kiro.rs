@@ -1,17 +1,17 @@
 import * as React from 'react'
 
 type Theme = 'light' | 'dark'
-export type Palette = 'gold' | 'navy' | 'graphite' | 'qinglv' | 'tianqing' | 'zhuqing' | 'zhusha'
+export type Palette = 'gold' | 'dailan' | 'shiqing' | 'zhuqing' | 'zhusha' | 'navy' | 'graphite'
 
 /** 可选配色；变量定义在 styles/globals.css，`gold` 是不带 data-palette 时的默认值。 */
 export const PALETTES: ReadonlyArray<{ value: Palette; label: string; description: string; swatch: readonly [string, string] }> = [
   { value: 'gold', label: '墨金', description: '暖白底，墨色按钮，金色点缀', swatch: ['#1f1d1a', '#c9a24a'] },
-  { value: 'navy', label: '藏蓝', description: '冷白底，宝蓝按钮，深蓝侧栏', swatch: ['#0e1525', '#2f6fe0'] },
+  { value: 'dailan', label: '黛蓝', description: '纸白底，黛蓝按钮', swatch: ['#344660', '#49688d'] },
+  { value: 'shiqing', label: '石青', description: '纸白底，石青按钮', swatch: ['#19556b', '#28798f'] },
+  { value: 'zhuqing', label: '竹青', description: '纸白底，竹青按钮', swatch: ['#3f5936', '#617e4e'] },
+  { value: 'zhusha', label: '朱砂', description: '纸白底，墨色按钮，朱砂只作印记', swatch: ['#24201e', '#c53620'] },
+  { value: 'navy', label: '藏蓝', description: '冷白底，宝蓝按钮', swatch: ['#2054c5', '#2f7cee'] },
   { value: 'graphite', label: '石墨', description: '中性灰，黑白按钮', swatch: ['#111113', '#a1a1aa'] },
-  { value: 'qinglv', label: '青绿', description: '绢黄底，石青按钮，石绿点缀', swatch: ['#15546f', '#3fa888'] },
-  { value: 'tianqing', label: '天青', description: '月白底，黛蓝按钮，天青点缀', swatch: ['#324b5d', '#9bd4d4'] },
-  { value: 'zhuqing', label: '竹青', description: '素白底，竹青按钮，嫩绿点缀', swatch: ['#23573d', '#a1d06c'] },
-  { value: 'zhusha', label: '朱砂', description: '暖白底，绛红按钮，宫墙红侧栏配琉璃黄', swatch: ['#8f2a25', '#e8bc54'] },
 ]
 
 const STORAGE_KEY = 'claude-pool-console:theme'

@@ -50,7 +50,7 @@ function SidebarFrame({
   hiddenKeys?: ReadonlySet<PageKey>
 }) {
   return (
-    <div className="flex h-full w-[15rem] flex-col bg-sidebar text-sidebar-foreground">
+    <div className="flex h-full w-[15rem] flex-col border-r border-sidebar-border bg-sidebar text-sidebar-foreground">
       {/* 品牌 */}
       <div className="flex h-[var(--header-h)] shrink-0 items-center gap-2.5 px-4">
         <div className="flex size-8 items-center justify-center rounded-lg bg-sidebar-accent text-sidebar shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]">

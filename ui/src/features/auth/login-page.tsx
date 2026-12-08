@@ -59,7 +59,7 @@ export function LoginPage({
             <div className="flex h-full flex-col justify-between">
               <div>
                 <div className="flex items-center gap-3">
-                  <div className="flex size-11 items-center justify-center rounded-xl bg-sidebar text-sidebar-accent">
+                  <div className="flex size-11 items-center justify-center rounded-xl bg-sidebar-accent text-sidebar">
                     <ShieldCheck className="size-5" />
                   </div>
                   <div>
@@ -101,7 +101,7 @@ export function LoginPage({
           {/* 右侧表单区 */}
           <section className="p-6 sm:p-8">
             <div className="mb-8 flex items-center gap-3 lg:hidden">
-              <div className="flex size-10 items-center justify-center rounded-xl bg-sidebar text-sidebar-accent">
+              <div className="flex size-10 items-center justify-center rounded-xl bg-sidebar-accent text-sidebar">
                 <ShieldCheck className="size-5" />
               </div>
               <span className="text-xl font-bold">Claude Pool Console</span>
