@@ -4,6 +4,7 @@ import { analysisPlatform, platformQuery, platformSearch, analysisError } from '
 import { PlatformFilter, PlatformBadge } from '@/features/shared/platform-filter'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useRuntimeConfig } from '@/hooks/use-runtime-config'
+import { HighCacheThresholdEditor } from './high-cache-threshold'
 import { useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import {
@@ -1240,9 +1241,7 @@ export function UsagePage() {
           title="缓存命中较高"
           value={formatCompact(data?.highCacheRequests ?? 0)}
           valueTitle={formatNumber(data?.highCacheRequests ?? 0)}
-          desc={typeof highCacheThreshold === 'number'
-            ? `单次缓存读取 ≥ ${formatNumber(highCacheThreshold)} token 的请求（阈值在路由页"统计展示"里设）`
-            : '单次缓存读取达到阈值的请求（阈值在路由页"统计展示"里设）'}
+          desc={<>单次缓存读取 ≥ {typeof highCacheThreshold === 'number' ? formatNumber(highCacheThreshold) : '—'} token · <HighCacheThresholdEditor /></>}
           icon={<Zap />}
           tone="success"
         />

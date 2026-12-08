@@ -9,8 +9,7 @@ import {
   strategiesForPlatform,
   strategyBindingError,
 } from "@/features/cache-policies/platform-strategies";
-import { useUnsavedChangesGuard } from "@/hooks/use-unsaved-changes-guard";
-import { useRuntimeConfig, useUpdateRuntimeConfig } from "@/hooks/use-runtime-config";
+import { useRuntimeConfig } from "@/hooks/use-runtime-config";
 import { useAccounts } from "@/hooks/use-accounts";
 import {
   EmptyState,
@@ -23,12 +22,6 @@ import {
   SectionCard,
   useConfirm,
 } from "@/components/patterns";
-import {
-  CONFIG_FIELD_GRID_CLASS,
-  CONFIG_FIELD_GRID_STYLE,
-  ConfigFieldCell,
-  ConfigNumberControl,
-} from "@/components/patterns/config-fields";
 import {
   Badge,
   Button,
@@ -58,12 +51,11 @@ import {
   downloadRoutePolicyFile,
   routeFromImportedPolicy,
 } from "@/features/cache-policies/route-policy-transfer";
-import { formatNumber } from "@/lib/format";
 import { useCacheStrategyCatalog, useRoutes, useUpdateRoutes } from "@/hooks/use-routes";
 import { extractErrorMessage } from "@/lib/utils";
 import type { Platform, RouteConfig } from "@/types/routes";
 import type { PromptCacheStrategyType, RuntimeConfig } from "@/types/api";
-import { Copy, CopyPlus, Download, Edit3, Info, Link2, Plus, Route as RouteIcon, Save, Trash2, Upload } from "lucide-react";
+import { Copy, CopyPlus, Download, Edit3, Link2, Plus, Route as RouteIcon, Trash2, Upload } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { toast } from "sonner";
@@ -221,11 +213,9 @@ interface CreatorState {
 }
 
 /** 后端阈值是 i32，且不能为负。 */
-const MAX_HIGH_CACHE_THRESHOLD = 2_147_483_647;
 
 export function RoutesPage() {
   const runtime = useRuntimeConfig();
-  const updateRuntime = useUpdateRuntimeConfig();
   const accounts = useAccounts();
   const query = useRoutes();
   const update = useUpdateRoutes();
@@ -235,16 +225,6 @@ export function RoutesPage() {
   const confirm = useConfirm();
   const [creator, setCreator] = useState<CreatorState | null>(null);
   const [importOpen, setImportOpen] = useState(false);
-  /** 阈值输入框的草稿；null 表示未改动，显示已保存的值。 */
-  const [thresholdDraft, setThresholdDraft] = useState<number | null>(null);
-  // hooks 必须在条件 return 之前调用。
-  useUnsavedChangesGuard(
-    thresholdDraft !== null &&
-      runtime.data !== undefined &&
-      thresholdDraft !== runtime.data.highCacheThreshold &&
-      !updateRuntime.isPending,
-    "缓存命中判定阈值还没有保存，离开后会丢失。",
-  );
 
   const save = async (routes: RouteConfig[], message = "路由已保存") => {
     try {
@@ -322,19 +302,6 @@ export function RoutesPage() {
   const exportRoute = (route: RouteConfig) => {
     downloadRoutePolicyFile(buildRoutePolicyFile(route));
     toast.success(`已导出 ${displayRoutePrefix(route.prefix)} 的路由策略`);
-  };
-  const savedThreshold = runtime.data?.highCacheThreshold ?? 0;
-  const threshold = thresholdDraft ?? savedThreshold;
-  const thresholdValid = Number.isInteger(threshold) && threshold >= 0 && threshold <= MAX_HIGH_CACHE_THRESHOLD;
-  const saveThreshold = async () => {
-    if (!thresholdValid) return;
-    try {
-      await updateRuntime.mutateAsync({ highCacheThreshold: threshold });
-      setThresholdDraft(null);
-      toast.success("缓存命中判定阈值已保存");
-    } catch (error) {
-      toast.error(extractErrorMessage(error));
-    }
   };
   const creatorPlatform: Platform = creator?.platform ?? "claude";
   /** 新路由的路由键：`/{平台}/{路由名}`，没填路由名是该平台的默认路由；路由名非法时为 null。 */
@@ -448,45 +415,6 @@ export function RoutesPage() {
             ))}
           </div>
         )}
-      </SectionCard>
-
-      <SectionCard
-        title="统计展示"
-        description="只影响用量页的统计口径，不改变请求处理和返回给客户端的 usage。"
-        icon={<Info />}
-      >
-        <div className="flex flex-wrap items-end gap-x-8 gap-y-4">
-          <div className={`${CONFIG_FIELD_GRID_CLASS} min-w-0 flex-1`} style={CONFIG_FIELD_GRID_STYLE}>
-            <ConfigFieldCell
-              id="high-cache-threshold"
-              label="缓存命中判定阈值"
-              description={
-                thresholdValid
-                  ? "单次请求的缓存读取达到这个 Token 数，用量页把它计入“缓存命中较高”。"
-                  : `请输入 0 到 ${formatNumber(MAX_HIGH_CACHE_THRESHOLD)} 之间的整数。`
-              }
-            >
-              <ConfigNumberControl
-                id="high-cache-threshold"
-                value={threshold}
-                unit="Token"
-                min={0}
-                step={1}
-                disabled={!runtime.data}
-                onChange={setThresholdDraft}
-              />
-            </ConfigFieldCell>
-          </div>
-          <Button
-            variant="outline"
-            disabled={!runtime.data || updateRuntime.isPending || !thresholdValid || threshold === savedThreshold}
-            title={threshold === savedThreshold ? "没有未保存的修改" : undefined}
-            onClick={() => void saveThreshold()}
-          >
-            <Save />
-            保存阈值
-          </Button>
-        </div>
       </SectionCard>
 
       {importOpen && (
