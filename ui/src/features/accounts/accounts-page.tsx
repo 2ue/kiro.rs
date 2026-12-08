@@ -1,6 +1,6 @@
 import { withNavigationPlatform } from "@/lib/platform-navigation";
 import { PLATFORM_OPTIONS } from "@/lib/enum-labels";
-import { PlatformFilter, PlatformMark } from "@/features/shared/platform-filter";
+import { PlatformMark } from "@/features/shared/platform-filter";
 import type { Platform } from "@/types/routes";
 import {
   clearAccountAutoDisabled,
@@ -119,11 +119,13 @@ type EditorState = {
 const RUNTIME_LINK_CLASS = "mx-0.5 text-link underline-offset-4 hover:underline";
 
 /** 分段选择（与 main 账号页的“启用状态 / 账号状况”一致）：每项带数量。 */
-function Segmented<T extends string>({ label, value, items, onChange }: {
+function Segmented<T extends string>({ label, value, items, onChange, extra }: {
   label: string;
   value: T;
-  items: Array<[T, string, number | undefined]>;
+  items: Array<[T, ReactNode, number | undefined]>;
   onChange: (value: T) => void;
+  /** 排在这一行分段按钮后面的补充信息 */
+  extra?: ReactNode;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -146,6 +148,7 @@ function Segmented<T extends string>({ label, value, items, onChange }: {
           </button>
         ))}
       </div>
+      {extra}
     </div>
   );
 }
@@ -619,30 +622,37 @@ export function AccountsPage() {
         }
       >
         <div className="space-y-2 pb-2">
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <PlatformFilter
-              value={platform ?? 'all'}
-              onChange={(value) => {
-                const next = new URLSearchParams(searchParams)
-                if (value === 'all') next.delete('platform')
-                else next.set('platform', value)
-                setSearchParams(next)
-              }}
-            />
-            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
-              {PLATFORM_OPTIONS.map((item) => {
-                const rows = allAccounts.data?.accounts.filter((account) => account.platform === item.value) ?? []
-                const ready = allStatuses.data?.accounts.filter((status) => status.account.platform === item.value && status.dispatchable).length ?? 0
-                return (
-                  <span key={item.value} className="inline-flex items-center gap-1.5 tabular-nums">
-                    <PlatformMark platform={item.value} />
-                    <span className="font-medium text-foreground/75">{item.label}</span>
-                    总数 {rows.length} · 启用 {rows.filter((account) => account.enabled).length} · 可用 {ready}
-                  </span>
-                )
-              })}
-            </div>
-          </div>
+          <Segmented<'all' | Platform>
+            label="平台"
+            value={platform ?? 'all'}
+            onChange={(value) => {
+              const next = new URLSearchParams(searchParams)
+              if (value === 'all') next.delete('platform')
+              else next.set('platform', value)
+              setSearchParams(next)
+            }}
+            items={[
+              ['all', '全部', allAccounts.data?.accounts.length],
+              ...PLATFORM_OPTIONS.map((item): ['all' | Platform, ReactNode, number | undefined] => [
+                item.value,
+                <span key={item.value} className="flex items-center gap-1.5"><PlatformMark platform={item.value} className="size-3" />{item.label}</span>,
+                allAccounts.data?.accounts.filter((account) => account.platform === item.value).length,
+              ]),
+            ]}
+            extra={
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                {PLATFORM_OPTIONS.map((item) => {
+                  const rows = allAccounts.data?.accounts.filter((account) => account.platform === item.value) ?? []
+                  const ready = allStatuses.data?.accounts.filter((status) => status.account.platform === item.value && status.dispatchable).length ?? 0
+                  return (
+                    <span key={item.value} className="tabular-nums">
+                      <span className="font-medium text-foreground/75">{item.label}</span> 启用 {rows.filter((account) => account.enabled).length} · 可用 {ready}
+                    </span>
+                  )
+                })}
+              </div>
+            }
+          />
           <Segmented<EnabledFilter>
             label="启用状态"
             value={filters.enabled}

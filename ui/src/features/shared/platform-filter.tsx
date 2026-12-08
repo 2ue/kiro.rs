@@ -1,4 +1,4 @@
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Badge } from '@/components/ui'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Badge, Segmented } from '@/components/ui'
 import { PLATFORM_FILTER_OPTIONS } from '@/lib/enum-labels'
 import { cn } from '@/lib/utils'
 import type { Platform } from '@/types/routes'
@@ -52,22 +52,48 @@ export function PlatformBadge({
   )
 }
 
-/** 平台筛选。`stacked` 把标签放在控件上方并撑满所在的格子，用在表单网格里。 */
+/**
+ * 平台筛选。默认是一排分段按钮（全部 / Claude / Gemini），`counts` 给了就在每段后面带上数量；
+ * `stacked` 是下拉框，标签放在控件上方并撑满所在的格子，用在表单网格里。
+ */
 export function PlatformFilter({
   value,
   onChange,
   layout = 'inline',
+  counts,
 }: {
   value: AnalysisPlatform
   onChange: (value: AnalysisPlatform) => void
   layout?: 'inline' | 'stacked'
+  counts?: Partial<Record<AnalysisPlatform, number>>
 }) {
-  const stacked = layout === 'stacked'
+  if (layout !== 'stacked') {
+    return (
+      <div className="flex items-center gap-2 text-sm">
+        <span className="text-muted-foreground">平台</span>
+        <Segmented<AnalysisPlatform>
+          aria-label="平台"
+          value={value}
+          onChange={onChange}
+          options={PLATFORM_FILTER_OPTIONS.map((item) => ({
+            value: item.value,
+            label: (
+              <span className="flex items-center gap-1.5">
+                {item.value !== 'all' && <PlatformMark platform={item.value} className="size-3" />}
+                {item.label}
+                {counts?.[item.value] !== undefined && <span className="tabular-nums text-muted-foreground">{counts[item.value]}</span>}
+              </span>
+            ),
+          }))}
+        />
+      </div>
+    )
+  }
   return (
-    <label className={stacked ? 'grid gap-1.5 text-xs font-medium text-muted-foreground' : 'flex items-center gap-2 text-sm'}>
+    <label className="grid gap-1.5 text-xs font-medium text-muted-foreground">
       <span className="text-muted-foreground">平台</span>
       <Select value={value} onValueChange={(next) => onChange(next as AnalysisPlatform)}>
-        <SelectTrigger className={stacked ? 'w-full font-normal' : 'w-32'} aria-label="平台">
+        <SelectTrigger className="w-full font-normal" aria-label="平台">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
