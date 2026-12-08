@@ -1,5 +1,6 @@
 import { withNavigationPlatform } from "@/lib/platform-navigation";
-import { PLATFORM_FILTER_OPTIONS, PLATFORM_OPTIONS } from "@/lib/enum-labels";
+import { PLATFORM_OPTIONS } from "@/lib/enum-labels";
+import { PlatformFilter, PlatformMark } from "@/features/shared/platform-filter";
 import type { Platform } from "@/types/routes";
 import {
   clearAccountAutoDisabled,
@@ -618,8 +619,30 @@ export function AccountsPage() {
         }
       >
         <div className="space-y-2 pb-2">
-          <FilterField label="平台"><Select value={platform ?? 'all'} onValueChange={value => {const next=new URLSearchParams(searchParams); if(value==='all')next.delete('platform');else next.set('platform',value);setSearchParams(next);}}><SelectTrigger size="sm"><SelectValue /></SelectTrigger><SelectContent>{PLATFORM_FILTER_OPTIONS.map(item=><SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select></FilterField>
-          <div className="flex flex-wrap gap-4 text-xs text-muted-foreground">{PLATFORM_OPTIONS.map(item => {const rows=allAccounts.data?.accounts.filter(account=>account.platform===item.value)??[]; const ready=allStatuses.data?.accounts.filter(status=>status.account.platform===item.value&&status.dispatchable).length??0;return <span key={item.value}>{item.label}：总数 {rows.length} / 启用 {rows.filter(account=>account.enabled).length} / 可用 {ready}</span>})}</div>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <PlatformFilter
+              value={platform ?? 'all'}
+              onChange={(value) => {
+                const next = new URLSearchParams(searchParams)
+                if (value === 'all') next.delete('platform')
+                else next.set('platform', value)
+                setSearchParams(next)
+              }}
+            />
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
+              {PLATFORM_OPTIONS.map((item) => {
+                const rows = allAccounts.data?.accounts.filter((account) => account.platform === item.value) ?? []
+                const ready = allStatuses.data?.accounts.filter((status) => status.account.platform === item.value && status.dispatchable).length ?? 0
+                return (
+                  <span key={item.value} className="inline-flex items-center gap-1.5 tabular-nums">
+                    <PlatformMark platform={item.value} />
+                    <span className="font-medium text-foreground/75">{item.label}</span>
+                    总数 {rows.length} · 启用 {rows.filter((account) => account.enabled).length} · 可用 {ready}
+                  </span>
+                )
+              })}
+            </div>
+          </div>
           <Segmented<EnabledFilter>
             label="启用状态"
             value={filters.enabled}

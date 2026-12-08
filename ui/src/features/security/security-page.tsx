@@ -1,7 +1,7 @@
 import { accessRoutePrefix, clientAccessExamples, DEFAULT_ACCESS_PREFIXES } from "./client-access"
 import { routePlatform } from "@/features/routes/route-platforms"
+import { PlatformBadge } from "@/features/shared/platform-filter"
 import { displayRoutePrefix, routeCustomName } from "@/features/routes/route-utils"
-import { PLATFORM_LABELS } from "@/features/cache-policies/platform-strategies"
 import { useAccessKeys, useRequestKeyUsageLimits } from '@/hooks/use-security'
 import { createRequestApiKey,deleteRequestApiKey,resetRequestKeyUsage,updateAdminApiKey,updateRequestApiKey } from '@/api/security'
 import {
@@ -305,7 +305,7 @@ function RequestApiKeyDialog({
               用量在请求结束后计入，并发请求可能让用量略超上限；计数服务不可用时，设置了限额的 Key 会被拒绝。
             </p>
           </div>
-          <section className="space-y-3"><h3 className="text-sm font-medium">允许的路由（未选表示全部）</h3><div className="grid gap-3 sm:grid-cols-2">{routes.data?.map(route => <label key={route.prefix} className="flex items-center gap-2 text-sm"><Checkbox checked={allowedRoutes.includes(route.prefix || '/')} onCheckedChange={checked => setAllowedRoutes(prev => checked ? [...prev, route.prefix || '/'] : prev.filter(prefix => prefix !== (route.prefix || '/')))}/><span className="font-mono">{displayRoutePrefix(route.prefix)}</span> {routeCustomName(route)}<Badge size="xs" className="border bg-transparent text-foreground">{PLATFORM_LABELS[routePlatform(route)]}</Badge></label>)}</div></section>
+          <section className="space-y-3"><h3 className="text-sm font-medium">允许的路由（未选表示全部）</h3><div className="grid gap-3 sm:grid-cols-2">{routes.data?.map(route => <label key={route.prefix} className="flex items-center gap-2 text-sm"><Checkbox checked={allowedRoutes.includes(route.prefix || '/')} onCheckedChange={checked => setAllowedRoutes(prev => checked ? [...prev, route.prefix || '/'] : prev.filter(prefix => prefix !== (route.prefix || '/')))}/><span className="font-mono">{displayRoutePrefix(route.prefix)}</span> {routeCustomName(route)}<PlatformBadge size="xs" platform={routePlatform(route)} /></label>)}</div></section>
         </DialogBody>
         <DialogFooter>
           <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>取消</Button>
@@ -781,14 +781,14 @@ export function SecurityPage() {
           <p>将客户端的 API Base URL 设置为本代理的路由地址，API Key 设置为上方任意一个「请求调用 Key」。一条路由只绑定一个平台：Claude 客户端指向绑定 Claude 的路由，Gemini 客户端指向绑定 Gemini 的路由。</p>
           <div className="grid gap-4 lg:grid-cols-2">
             <section className="space-y-2 rounded-lg border p-3">
-              <div className="font-semibold text-foreground">Claude</div>
+              <div><PlatformBadge platform="claude" /></div>
               {accessPrefixes.claude === null && <p className="text-xs text-warning">还没有启用的 Claude 路由：在路由页启用或新建一条 Claude 路由，再把下面的 &lt;路由名&gt; 换成它。</p>}
               <p className="break-words text-xs">{accessExamples.claude.auth}</p>
               <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs">{accessExamples.claude.env}</pre>
               <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs">{accessExamples.claude.curl}</pre>
             </section>
             <section className="space-y-2 rounded-lg border p-3">
-              <div className="font-semibold text-foreground">Gemini</div>
+              <div><PlatformBadge platform="gemini" /></div>
               {accessPrefixes.gemini === null && <p className="text-xs text-warning">还没有启用的 Gemini 路由：在路由页新建一条并把平台选成 Gemini，再把下面的 &lt;路由名&gt; 换成它。</p>}
               <p className="break-words text-xs">{accessExamples.gemini.auth}</p>
               <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs">{accessExamples.gemini.curl}</pre>

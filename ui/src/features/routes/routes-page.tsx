@@ -1,4 +1,5 @@
 import { navigationPlatform, withNavigationPlatform } from "@/lib/platform-navigation";
+import { PlatformBadge } from "@/features/shared/platform-filter";
 import { ROUTE_PLATFORMS, routeModelsEndpoint, routePlatform, routePlatformEndpoint, setRoutePlatform } from "./route-platforms";
 import {
   CACHE_STRATEGY_LABELS,
@@ -152,7 +153,7 @@ function RouteCard({
           <div className="flex flex-wrap items-center gap-2">
             <CardTitle className="font-mono text-sm">{prefix}</CardTitle>
             {builtIn && <Badge size="xs" tone="secondary">内置</Badge>}
-            <Badge size="xs" className="border bg-transparent text-foreground" title={`这是 ${PLATFORM_LABELS[platform]} 路由：只接 ${PLATFORM_LABELS[platform]} 协议的请求`}>{PLATFORM_LABELS[platform]}</Badge>
+            <PlatformBadge size="xs" platform={platform} title={`这是 ${PLATFORM_LABELS[platform]} 路由：只接 ${PLATFORM_LABELS[platform]} 协议的请求`} />
             {!route.enabled && <Badge size="xs" tone="warning">已停用</Badge>}
           </div>
           <CardDescription className="mt-1 flex flex-wrap items-center gap-x-2">

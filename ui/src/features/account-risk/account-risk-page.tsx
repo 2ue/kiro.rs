@@ -56,6 +56,7 @@ import {
 import {
   Badge,
   Button,
+  DateTimeRangePicker,
   Input,
   Select,
   SelectContent,
@@ -264,7 +265,7 @@ export function AccountRiskPage() {
         }
       >
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
-          <PlatformFilter value={platform} onChange={(next) => setSearchParams(platformSearch(searchParams, next), { replace: true })} />
+          <PlatformFilter layout="stacked" value={platform} onChange={(next) => setSearchParams(platformSearch(searchParams, next), { replace: true })} />
           <Field label="时间">
             <Select value={windowKey} onValueChange={setWindowKey}>
               <SelectTrigger>
@@ -280,14 +281,17 @@ export function AccountRiskPage() {
             </Select>
           </Field>
           {windowKey === 'custom' && (
-            <>
-              <Field label="开始时间">
-                <Input type="datetime-local" value={sinceInput} onChange={(e) => setSinceInput(e.target.value)} />
-              </Field>
-              <Field label="结束时间">
-                <Input type="datetime-local" value={untilInput} onChange={(e) => setUntilInput(e.target.value)} />
-              </Field>
-            </>
+            <Field label="自定义范围" className="md:col-span-2 xl:col-span-2">
+              <DateTimeRangePicker
+                from={sinceInput}
+                to={untilInput}
+                requireBoth
+                clearable={false}
+                aria-label="自定义时间范围"
+                className="font-normal text-foreground"
+                onChange={(range) => { setSinceInput(range.from); setUntilInput(range.to) }}
+              />
+            </Field>
           )}
           <Field label="预警阈值">
             <Input value={warningInput} inputMode="numeric" onChange={(e) => setWarningInput(e.target.value)} />

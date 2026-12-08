@@ -60,6 +60,7 @@ import {
 import {
   Badge,
   Button,
+  DateTimeRangePicker,
   Input,
   Popover,
   PopoverContent,
@@ -268,6 +269,8 @@ function downloadTextFile(content: string, filename: string, type: string) {
   URL.revokeObjectURL(url)
 }
 
+const QUICK_FILTER_CLASS = 'h-6 rounded-full px-2.5 text-[0.72rem] font-normal text-muted-foreground hover:text-foreground'
+
 function FilterField({
   label,
   children,
@@ -470,7 +473,7 @@ function TrendView({ refetchInterval, platform }: { refetchInterval: number | fa
                 xKey="label"
                 series={[
                   { key: 'requests', name: '请求', color: CHART_COLORS[0] },
-                  { key: 'errors', name: '错误', color: CHART_COLORS[4] },
+                  { key: 'errors', name: '错误', color: 'hsl(var(--destructive))' },
                 ]}
                 height={200}
                 valueFormatter={(v) => formatNumber(Number(v))}
@@ -493,8 +496,8 @@ function TrendView({ refetchInterval, platform }: { refetchInterval: number | fa
                 data={dailyData}
                 xKey="label"
                 series={[
-                  { key: 'cost', name: '估算费用', color: CHART_COLORS[2] },
-                  { key: 'originalCost', name: '原始计费', color: CHART_COLORS[4] },
+                  { key: 'cost', name: '估算费用', color: CHART_COLORS[0] },
+                  { key: 'originalCost', name: '原始计费', color: CHART_COLORS[1] },
                 ]}
                 height={200}
                 valueFormatter={(v, key) =>
@@ -708,7 +711,7 @@ function RecordsView({
       >
         <div className="space-y-3 px-4 pt-4 pb-2">
           <div className="rounded-xl bg-card p-3 shadow-sm">
-            {/* 8 个格子：中等宽度（含 1280）排成 4 列两行，保证起止时间框放得下完整的 `YYYY-MM-DD HH:mm`；
+            {/* 8 个格子（时间范围占两格）：中等宽度（含 1280）排成 4 列两行，保证时间范围放得下完整的起止；
                 足够宽时才排成一行，时间列设最小宽度。 */}
             <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4 2xl:grid-cols-[1.2fr_1fr_minmax(10rem,1fr)_minmax(10rem,1fr)_0.9fr_0.95fr_0.95fr_auto]">
               <FilterField label="请求 ID">
@@ -727,20 +730,14 @@ function RecordsView({
                   className="h-9 text-xs"
                 />
               </FilterField>
-              <FilterField label="起始时间">
-                <Input
-                  placeholder="YYYY-MM-DD HH:mm"
-                  value={since}
-                  onChange={(e) => { setSince(e.target.value); setPage(1) }}
-                  className="h-9 font-mono text-xs"
-                />
-              </FilterField>
-              <FilterField label="结束时间">
-                <Input
-                  placeholder="YYYY-MM-DD HH:mm"
-                  value={until}
-                  onChange={(e) => { setUntil(e.target.value); setPage(1) }}
-                  className="h-9 font-mono text-xs"
+              <FilterField label="时间范围" className="md:col-span-2">
+                <DateTimeRangePicker
+                  from={since}
+                  to={until}
+                  separator=" "
+                  placeholder="不限时间"
+                  aria-label="时间范围"
+                  onChange={(range) => { setSince(range.from); setUntil(range.to); setPage(1) }}
                 />
               </FilterField>
               <FilterField label="首字不低于 ms">
@@ -775,12 +772,13 @@ function RecordsView({
                 {records.isFetching && <RefreshCw className="size-3.5 animate-spin text-muted-foreground/60" />}
               </div>
             </div>
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              <Button variant="ghost" size="xs" onClick={() => applyRecentHours(1)}>最近 1h</Button>
-              <Button variant="ghost" size="xs" onClick={() => applyRecentHours(6)}>最近 6h</Button>
-              <Button variant="ghost" size="xs" onClick={applySlowFirstTokenPreset}>慢首字 &gt;10s</Button>
-              <Button variant="ghost" size="xs" onClick={() => { setStatus('error'); setPage(1); setAdvancedOpen(true) }}>错误</Button>
-              <Button variant="ghost" size="xs" onClick={() => { setStatus('client_dropped'); setPage(1); setAdvancedOpen(true) }}>客户端断开</Button>
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[0.68rem] font-medium text-muted-foreground">快捷筛选</span>
+              <Button variant="outline" size="xs" className={QUICK_FILTER_CLASS} onClick={() => applyRecentHours(1)}>最近 1h</Button>
+              <Button variant="outline" size="xs" className={QUICK_FILTER_CLASS} onClick={() => applyRecentHours(6)}>最近 6h</Button>
+              <Button variant="outline" size="xs" className={QUICK_FILTER_CLASS} onClick={applySlowFirstTokenPreset}>慢首字 &gt;10s</Button>
+              <Button variant="outline" size="xs" className={QUICK_FILTER_CLASS} onClick={() => { setStatus('error'); setPage(1); setAdvancedOpen(true) }}>错误</Button>
+              <Button variant="outline" size="xs" className={QUICK_FILTER_CLASS} onClick={() => { setStatus('client_dropped'); setPage(1); setAdvancedOpen(true) }}>客户端断开</Button>
             </div>
 
             {showAdvancedFilters && (
@@ -1196,8 +1194,16 @@ export function UsagePage() {
 
   return (
     <PageContainer>
-      <PageHeader title="用量" subtitle="请求趋势与明细记录" actions={headerActions} />
-      <PlatformFilter value={platform} onChange={(next) => setSearchParams(platformSearch(searchParams, next), { replace: true })} />
+      <PageHeader
+        title="用量"
+        subtitle="请求趋势与明细记录"
+        actions={
+          <div className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-2">
+            <PlatformFilter value={platform} onChange={(next) => setSearchParams(platformSearch(searchParams, next), { replace: true })} />
+            {headerActions}
+          </div>
+        }
+      />
 
       {/* 指标卡 */}
       {summary.error && <Callout tone="error">用量汇总加载失败：{analysisError(summary.error) ?? extractErrorMessage(summary.error)}</Callout>}

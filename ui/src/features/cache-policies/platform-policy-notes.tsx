@@ -1,4 +1,5 @@
 import {Badge} from '@/components/ui'
+import {PlatformBadge} from '@/features/shared/platform-filter'
 import type {CacheStrategyCatalog,Platform} from '@/types/routes'
 import {PLATFORM_LABELS,platformWithoutCacheWrite} from './platform-strategies'
 const CLAUDE_ONLY_PARAMETERS = [
@@ -21,7 +22,7 @@ function ClaudeOnlyList({suffix}:{suffix:string}) {
  */
 export function PlatformPolicyNotes({platform,catalog}:{platform?:Platform;catalog?:CacheStrategyCatalog}) {
   const shell='space-y-2 rounded-lg border p-3 text-xs text-muted-foreground'
-  const badge=<Badge className="border bg-transparent text-foreground">平台适用范围</Badge>
+  const badge=<div className="flex flex-wrap items-center gap-1.5"><Badge className="rounded-md border border-border bg-transparent text-foreground">平台适用范围</Badge>{platform ? <PlatformBadge platform={platform}/> : <><PlatformBadge platform="claude"/><PlatformBadge platform="gemini"/></>}</div>
   if (platform && catalog) {
     if (platformWithoutCacheWrite(catalog,platform)) {
       return <aside className={shell}>{badge}<p>这条路由绑定 {PLATFORM_LABELS[platform]}：没有缓存写入。写入恒为 0 并计入 input；输入、输出、缓存读取整形、命中率、output 放大照常生效；成本下限只补 input、cacheRead。</p><ClaudeOnlyList suffix="不生效"/></aside>

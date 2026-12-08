@@ -1,4 +1,5 @@
-import {Badge,Button} from '@/components/ui'
+import {Button} from '@/components/ui'
+import {PlatformBadge} from '@/features/shared/platform-filter'
 import type {CacheStrategyCatalog,RouteConfig} from '@/types/routes'
 import {PLATFORM_LABELS,routeBindingSummary,strategyBindingError} from '../cache-policies/platform-strategies'
 import {routeModelsEndpoint,routePlatform,routePlatformEndpoint} from './route-platforms'
@@ -27,7 +28,7 @@ export function RoutePlatformEditor({value,catalog}:{value:RouteConfig;catalog?:
       </div>
       <div className="flex shrink-0 items-center gap-2" data-testid="route-platform">
         <span className="text-xs text-muted-foreground">所属平台</span>
-        <Badge className="border bg-transparent text-foreground">{PLATFORM_LABELS[platform]}</Badge>
+        <PlatformBadge platform={platform} />
       </div>
     </div>
     <div className="grid gap-2">{endpoints.map(([label,endpoint])=>

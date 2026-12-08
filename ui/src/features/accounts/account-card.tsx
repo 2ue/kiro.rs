@@ -1,4 +1,5 @@
 import { withNavigationPlatform } from '@/lib/platform-navigation'
+import { PlatformBadge } from '@/features/shared/platform-filter'
 // 账号卡片：勾选、运行状态、可点改的数字、带悬停说明的 usage 摘要，常用操作直接放出，其余在 ⋯ 菜单里。
 import { Fragment, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
@@ -186,7 +187,7 @@ export function AccountCard({
           <div className="min-w-0 space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold">#{account.id} {account.name}</span>
-              <Badge className="border bg-transparent text-foreground">{account.platform === 'gemini' ? 'Gemini' : 'Claude'}</Badge>
+              <PlatformBadge platform={account.platform === 'gemini' ? 'gemini' : 'claude'} />
               <Badge tone={account.enabled ? 'success' : 'neutral'}>{account.enabled ? '启用' : '停用'}</Badge>
               {autoDisabledNow && <Badge tone="error">自动禁用</Badge>}
               {account.autoDisabled && !autoDisabledNow && <Badge tone="neutral" title="自动禁用已到期，可清除标记">自动禁用已到期</Badge>}

@@ -1,4 +1,5 @@
 import { routePlatform } from "@/features/routes/route-platforms";
+import { PlatformBadge } from "@/features/shared/platform-filter";
 import * as React from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Download, Eraser, Pencil, Play, Plus, RotateCcw, Route, Save, Trash2, Upload, X } from "lucide-react";
@@ -365,7 +366,7 @@ function RoutesSnapshot({ routes }: { routes: RouteScenarioContent["routes"] }) 
       {list.map((route) => (
         <div key={route.id || route.prefix} className="flex flex-wrap items-center gap-2 px-3 py-2">
           <span className="font-mono">{displayRoutePrefix(route.prefix)}</span>
-          <Badge size="xs" className="border bg-transparent text-foreground">{routePlatform(route)==='gemini'?'Gemini':'Claude'}</Badge>
+          <PlatformBadge size="xs" platform={routePlatform(route)} />
           {isBuiltinRoute(route.prefix) && <Badge size="xs" tone="secondary">内置</Badge>}
           {!route.enabled && <Badge size="xs" tone="warning">停用</Badge>}
           <span className="text-muted-foreground">{route.name || "未命名"}</span>

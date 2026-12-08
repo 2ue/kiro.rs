@@ -1,5 +1,6 @@
 import { withNavigationPlatform } from "@/lib/platform-navigation";
 import { RoutePlatformEditor } from "./route-platform-editor";
+import { PlatformBadge } from "@/features/shared/platform-filter";
 import { routePlatform, sameRouteConfig } from "./route-platforms";
 import {
   Callout,
@@ -226,8 +227,8 @@ export function RouteEditPage() {
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="truncate font-mono text-lg font-semibold leading-6">{displayRoutePrefix(prefix)}</h2>
-                  <Badge size="xs" className="border bg-transparent text-foreground">{platformLabel}</Badge>
-                  {isBuiltinRoute(prefix) ? <Badge size="xs" tone="secondary">内置</Badge> : <Badge size="xs" tone="info">自定义</Badge>}
+                  <PlatformBadge size="xs" platform={platform} />
+                  {isBuiltinRoute(prefix) ? <Badge size="xs" tone="secondary">内置</Badge> : <Badge size="xs" tone="primary">自定义</Badge>}
                   {!draft.enabled && <Badge size="xs" tone="warning">已停用</Badge>}
                 </div>
                 <p className="text-xs text-muted-foreground">

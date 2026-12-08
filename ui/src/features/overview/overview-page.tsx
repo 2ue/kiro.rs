@@ -1,9 +1,9 @@
 import { withNavigationPlatform } from '@/lib/platform-navigation'
 import type { Platform } from "@/types/routes"
 import { analysisPlatform, platformQuery, platformSearch, analysisError, bucketSetsMatch } from '@/features/shared/analysis-platform'
-import { PlatformFilter, PlatformBadge } from '@/features/shared/platform-filter'
+import { PlatformFilter, PlatformBadge, PlatformMark } from '@/features/shared/platform-filter'
 import { routePlatform } from '@/features/routes/route-platforms'
-import { useMemo, useState, type ComponentProps } from 'react'
+import { useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
@@ -88,7 +88,8 @@ import {
 import {
   Badge,
   Button,
-  Input,
+  DateTimeRangePicker,
+  Segmented,
   Switch,
   Table,
   TableBody,
@@ -218,7 +219,7 @@ function TokenSummaryCard({ metrics, className }: { metrics: UsageOverviewMetric
   const total = totalTokenUsage(metrics)
   const items = [
     { label: '输入', value: metrics.inputTokens, className: 'text-emerald-600 dark:text-emerald-400' },
-    { label: '输出', value: metrics.outputTokens, className: 'text-violet-600 dark:text-violet-400' },
+    { label: '输出', value: metrics.outputTokens, className: 'text-blue-800 dark:text-sky-300' },
     { label: '缓存读', value: metrics.cacheReadInputTokens, className: 'text-sky-600 dark:text-sky-400' },
     { label: '缓存写', value: metrics.cacheCreationInputTokens, className: 'text-amber-600 dark:text-amber-400' },
   ]
@@ -254,6 +255,58 @@ function TokenSummaryCard({ metrics, className }: { metrics: UsageOverviewMetric
 }
 
 // ─── 汇总分区 ───────────────────────────────────────────────────────────────────
+
+/** 统计卡下方的分平台小字：每个平台一段，前面带平台标记。 */
+function PlatformPartsLine({ items }: { items: Array<{ platform: Platform; text: ReactNode }> }) {
+  return (
+    <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 pt-1.5 text-[0.68rem] leading-4 text-muted-foreground">
+      {items.map((item) => (
+        <span key={item.platform} className="inline-flex items-center gap-1">
+          <PlatformMark platform={item.platform} />
+          <span className="font-medium text-foreground/70">{item.platform === 'claude' ? 'Claude' : 'Gemini'}</span>
+          <span className="tabular-nums">{item.text}</span>
+        </span>
+      ))}
+    </div>
+  )
+}
+
+const PLATFORM_PANEL_CLASS: Record<Platform, string> = {
+  claude: 'border-platform-claude/25 bg-platform-claude/5',
+  gemini: 'border-platform-gemini/25 bg-platform-gemini/5',
+}
+
+/** “按平台拆分”里的一块：平台标识加一排指标。 */
+function PlatformSplitPanel({ platform, summary, error }: { platform: Platform; summary?: UsageOverviewSummaryResponse; error?: string }) {
+  const items: Array<[string, string]> = summary ? [
+    ['请求', formatNumber(summary.totals.all.requests)],
+    ['输入', formatCompact(summary.totals.all.inputTokens)],
+    ['输出', formatCompact(summary.totals.all.outputTokens)],
+    ['缓存读', formatCompact(summary.totals.all.cacheReadInputTokens)],
+    ['缓存写', formatCompact(summary.totals.all.cacheCreationInputTokens)],
+    ['原始计费', formatUsdFixed2(summary.external.rawCostUsd)],
+    ['可计费', formatUsdFixed2(summary.external.billableCostUsd)],
+  ] : []
+  return (
+    <div className={cn('rounded-lg border p-3', PLATFORM_PANEL_CLASS[platform])}>
+      <PlatformBadge platform={platform} />
+      {error ? (
+        <p className="mt-2 text-xs text-destructive">{error}</p>
+      ) : items.length === 0 ? (
+        <p className="mt-2 text-xs text-muted-foreground">加载平台汇总...</p>
+      ) : (
+        <dl className="mt-2.5 grid grid-cols-3 gap-x-4 gap-y-2 text-xs sm:grid-cols-4 2xl:grid-cols-7">
+          {items.map(([label, value]) => (
+            <div key={label} className="min-w-0">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="mt-0.5 truncate text-sm font-semibold tabular-nums text-foreground">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </div>
+  )
+}
 
 type BillingTotals = {
   rawCostUsd: number
@@ -306,7 +359,7 @@ function OverallSummarySection({
       default: return undefined
     }
   }
-  const SummaryStatCard = (props: ComponentProps<typeof StatCard>) => <div><StatCard {...props} />{platformParts && <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 pt-1 text-[0.65rem] text-muted-foreground">{platformParts.map((part) => <span key={part.platform}>{part.platform === 'claude' ? 'Claude' : 'Gemini'}：{partValue(String(props.title), part)}</span>)}</div>}</div>
+  const SummaryStatCard = (props: ComponentProps<typeof StatCard>) => <div><StatCard {...props} />{platformParts && <PlatformPartsLine items={platformParts.map((part) => ({ platform: part.platform, text: partValue(String(props.title), part) }))} />}</div>
   return (
     <SectionCard>
       <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -341,7 +394,7 @@ function OverallSummarySection({
           icon={<Layers3 />}
           tone={HIT_RATE_TONE[hitLevel]}
         />
-        <div className="sm:col-span-2"><TokenSummaryCard metrics={metrics} />{platformParts && <div className="flex flex-wrap gap-x-3 gap-y-1 px-3 pt-1 text-[0.65rem] text-muted-foreground">{platformParts.map((part) => <span key={part.platform}>{part.platform === 'claude' ? 'Claude' : 'Gemini'}：{part.failed ? '统计未就绪' : part.summary ? `输入 ${formatCompact(part.summary.totals.all.inputTokens)} · 输出 ${formatCompact(part.summary.totals.all.outputTokens)} · 读 ${formatCompact(part.summary.totals.all.cacheReadInputTokens)} · 写 ${formatCompact(part.summary.totals.all.cacheCreationInputTokens)}` : '加载中'}</span>)}</div>}</div>
+        <div className="sm:col-span-2"><TokenSummaryCard metrics={metrics} />{platformParts && <PlatformPartsLine items={platformParts.map((part) => ({ platform: part.platform, text: part.failed ? '统计未就绪' : part.summary ? `输入 ${formatCompact(part.summary.totals.all.inputTokens)} · 输出 ${formatCompact(part.summary.totals.all.outputTokens)} · 读 ${formatCompact(part.summary.totals.all.cacheReadInputTokens)} · 写 ${formatCompact(part.summary.totals.all.cacheCreationInputTokens)}` : '加载中' }))} />}</div>
         <SummaryStatCard
           title="上游原始量"
           value={formatCompact(rawTokens)}
@@ -1031,9 +1084,7 @@ export function OverviewPage() {
   const rangeKey = (isPreset ? rangeParam : undefined) as PresetRange | undefined
   const fromParam = searchParams.get('from') ?? ''
   const toParam = searchParams.get('to') ?? ''
-  const [customFrom, setCustomFrom] = useState(() => localDateTimeValue(fromParam))
-  const [customTo, setCustomTo] = useState(() => localDateTimeValue(toParam))
-  const [customError, setCustomError] = useState('')
+  const customActive = !rangeKey && Boolean(fromParam && toParam)
 
   const hourlyParam = searchParams.get('granularity') === 'hour'
   const rangeQueryParams = useMemo(() => {
@@ -1099,23 +1150,19 @@ export function OverviewPage() {
     for (const param of ['from', 'to', 'granularity', 'backRange', 'backFrom', 'backTo']) next.delete(param)
     next.set('range', key)
     setSearchParams(next)
-    setCustomError('')
   }
 
-  const applyCustom = () => {
-    const from = localDateTimeToIso(customFrom)
-    const to = localDateTimeToIso(customTo)
-    if (!from || !to || new Date(from) >= new Date(to)) {
-      setCustomError('请输入有效的起止时间，且起点必须早于终点。')
-      return
-    }
+  // 起止是否有效由选择器在提交前检查；两天以内的范围按小时看，更长的按天。
+  const applyCustom = (range: { from: string; to: string }) => {
+    const from = localDateTimeToIso(range.from)
+    const to = localDateTimeToIso(range.to)
+    if (!from || !to || new Date(from) >= new Date(to)) return
     const next = new URLSearchParams(searchParams)
     for (const param of ['range', 'backRange', 'backFrom', 'backTo']) next.delete(param)
     next.set('from', from)
     next.set('to', to)
-    next.set('granularity', 'day')
+    next.set('granularity', Date.parse(to) - Date.parse(from) <= 2 * 86_400_000 ? 'hour' : 'day')
     setSearchParams(next)
-    setCustomError('')
   }
 
   // 只有按天的柱子能下钻到当天的小时；小时已经是最细粒度。
@@ -1219,19 +1266,29 @@ export function OverviewPage() {
   }
 
   const headerActions = (
-    <div className="flex w-full flex-wrap items-center justify-between gap-2">
-      <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex w-full flex-wrap items-center justify-between gap-x-3 gap-y-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
         <PlatformFilter value={platform} onChange={(next) => setSearchParams(platformSearch(searchParams, next), { replace: true })} />
-        {PRESETS.map((item) => (
-          <Button
-            key={item.key}
-            size="sm"
-            variant={rangeKey === item.key || (!rangeKey && !fromParam && item.key === 'today') ? 'default' : 'outline'}
-            onClick={() => applyPreset(item.key)}
-          >
-            {item.label}
-          </Button>
-        ))}
+        <Segmented
+          aria-label="时间范围"
+          className="max-w-full overflow-x-auto"
+          value={customActive ? undefined : (rangeKey ?? 'today')}
+          onChange={applyPreset}
+          options={PRESETS.map((item) => ({ value: item.key, label: item.label }))}
+        />
+        <DateTimeRangePicker
+          size="sm"
+          className="w-[15.5rem] max-w-full"
+          aria-label="自定义时间范围"
+          placeholder="自定义范围"
+          requireBoth
+          clearable={false}
+          active={customActive}
+          from={customActive ? localDateTimeValue(fromParam) : ''}
+          to={customActive ? localDateTimeValue(toParam) : ''}
+          fallback={summary.data ? { from: localDateTimeValue(summary.data.range.from), to: localDateTimeValue(summary.data.range.to) } : undefined}
+          onChange={applyCustom}
+        />
         {isDrilled && (
           <Button size="sm" variant="secondary" onClick={returnFromDrillDown}>
             <ArrowLeft className="size-3.5" />返回整体范围
@@ -1239,13 +1296,6 @@ export function OverviewPage() {
         )}
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span>自定义</span>
-          <Input type="datetime-local" value={customFrom} onChange={(event) => setCustomFrom(event.target.value)} className="h-8 w-[172px] text-xs" />
-          <span>至</span>
-          <Input type="datetime-local" value={customTo} onChange={(event) => setCustomTo(event.target.value)} className="h-8 w-[172px] text-xs" />
-          <Button size="sm" variant="outline" onClick={applyCustom}>应用</Button>
-        </label>
         <label className="flex cursor-pointer select-none items-center gap-2 text-xs text-muted-foreground">
           <Switch checked={autoRefresh.enabled} onCheckedChange={autoRefresh.setEnabled} />
           自动刷新
@@ -1299,7 +1349,6 @@ export function OverviewPage() {
         {refreshInterval && <Badge tone="success">每 {autoRefresh.intervalSeconds} 秒刷新</Badge>}
       </div>
 
-      {customError && <Callout tone="warning">{customError}</Callout>}
       {partialErrors.length > 0 && <Callout tone="warning">部分分区加载失败：{partialErrors.join('；')}</Callout>}
       {summaryData.totals.all.errorRequests > 0 && summaryData.totals.all.errorRate >= 0.05 && (
         <Callout tone={summaryData.totals.all.errorRate >= 0.2 ? 'error' : 'warning'}>
@@ -1309,7 +1358,7 @@ export function OverviewPage() {
       )}
 
       <Tabs value={activeTab} onValueChange={(value) => setOverviewTab(value as OverviewTab)}>
-        <TabsList className="w-full justify-start overflow-x-auto">
+        <TabsList className="max-w-full justify-start overflow-x-auto">
           <TabsTrigger value="summary">汇总</TabsTrigger>
           <TabsTrigger value="accounts">账号</TabsTrigger>
           <TabsTrigger value="routes">路由</TabsTrigger>
@@ -1326,10 +1375,10 @@ export function OverviewPage() {
               realtime={usageSummary.data?.realtime}
               platformParts={platform === 'all' ? [{ platform: 'claude', summary: claudeSummary.data, overview: claudeOverview.data, realtime: claudeRealtime.data?.realtime, failed: claudeSummary.isError || claudeOverview.isError || claudeRealtime.isError }, { platform: 'gemini', summary: geminiSummary.data, overview: geminiOverview.data, realtime: geminiRealtime.data?.realtime, failed: geminiSummary.isError || geminiOverview.isError || geminiRealtime.isError }] : undefined}
             />
-            {platform === 'all' && <section className="rounded-xl border p-4 text-xs">
-              <div className="mb-2 font-medium">按平台拆分</div>
-              <div className="grid gap-2 sm:grid-cols-2">
-                {([['claude', claudeSummary], ['gemini', geminiSummary]] as const).map(([name, query]) => <div key={name} className="flex flex-wrap items-center gap-2"><PlatformBadge platform={name} />{query.error ? <span>{analysisError(query.error) ?? extractErrorMessage(query.error)}</span> : query.data ? <span>请求 {formatNumber(query.data.totals.all.requests)} · 输入 {formatCompact(query.data.totals.all.inputTokens)} · 输出 {formatCompact(query.data.totals.all.outputTokens)} · 缓存读 {formatCompact(query.data.totals.all.cacheReadInputTokens)} · 缓存写 {formatCompact(query.data.totals.all.cacheCreationInputTokens)} · 原始 {formatUsdFixed2(query.data.external.rawCostUsd)} · 可计费 {formatUsdFixed2(query.data.external.billableCostUsd)}</span> : <span>加载平台汇总...</span>}</div>)}
+            {platform === 'all' && <section className="rounded-xl bg-card p-4 shadow-sm">
+              <div className="mb-3 text-[0.95rem] font-semibold leading-tight tracking-tight">按平台拆分</div>
+              <div className="grid gap-3 lg:grid-cols-2">
+                {([['claude', claudeSummary], ['gemini', geminiSummary]] as const).map(([name, query]) => <PlatformSplitPanel key={name} platform={name} summary={query.data} error={query.error ? analysisError(query.error) ?? extractErrorMessage(query.error) : undefined} />)}
               </div>
             </section>}
             {platform === 'all' && claudeSeries.data && geminiSeries.data && bucketSetsMatch(claudeSeries.data.series, geminiSeries.data.series) && !claudeSeries.error && !geminiSeries.error && <PlatformOverviewTrend claude={claudeSeries.data.series} gemini={geminiSeries.data.series} hourly={seriesGranularity === 'hour'} partialFrom={partialFrom} />}
@@ -1425,8 +1474,8 @@ function PlatformOverviewTrend({ claude, gemini, hourly, partialFrom }: { claude
   const geminiIndex = new Map(gemini.map((point) => [point.bucketStart, point.all]))
   const views: TrendView[] = ([['requests', '请求数', 'count'], ['inputTokens', '输入 Token', 'count'], ['outputTokens', '输出 Token', 'count'], ['estimatedCostUsd', '估算计费', 'usd']] as const).map(([key, label, format]) => ({
     key, label, format, bars: [
-      { key: 'claude', name: 'Claude', color: 'var(--trend-1)', value: (point) => point.all[key] },
-      { key: 'gemini', name: 'Gemini', color: 'var(--trend-3)', value: (point) => geminiIndex.get(point.bucketStart)?.[key] ?? 0 },
+      { key: 'claude', name: 'Claude', color: 'hsl(var(--platform-claude))', value: (point) => point.all[key] },
+      { key: 'gemini', name: 'Gemini', color: 'hsl(var(--platform-gemini))', value: (point) => geminiIndex.get(point.bucketStart)?.[key] ?? 0 },
     ],
   }))
   return <OverviewTrendCard title="按平台堆叠趋势" icon={<TrendingUp />} views={views} points={claude} hourly={hourly} partialFrom={partialFrom} />

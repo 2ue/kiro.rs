@@ -1,5 +1,6 @@
 import { PlatformPolicyNotes } from "@/features/cache-policies/platform-policy-notes";
-import { PLATFORM_LABELS, strategyPlatforms } from "@/features/cache-policies/platform-strategies";
+import { PlatformBadge } from "@/features/shared/platform-filter";
+import { strategyPlatforms } from "@/features/cache-policies/platform-strategies";
 import {
   Callout,
   ErrorState,
@@ -112,7 +113,7 @@ function TemplateCard({ type, policy, platforms, onEdit }: { type: PromptCacheSt
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground" title="这种策略绑定的平台：只有绑定了这些平台的路由入口可以选它">
               绑定平台
               {platforms.map((platform) => (
-                <Badge key={platform} size="xs" className="border bg-transparent text-foreground">{PLATFORM_LABELS[platform]}</Badge>
+                <PlatformBadge key={platform} size="xs" platform={platform} />
               ))}
             </div>
           </div>
