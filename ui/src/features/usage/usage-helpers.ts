@@ -1,7 +1,7 @@
 import type { BadgeProps } from '@/components/ui'
 import type { UsageRecord, UsageSource } from '@/types/api'
 import { formatNumber } from '@/lib/format'
-import { routePrefixForEndpoint, UNKNOWN_USAGE_ROUTE } from '@/features/routes/route-utils'
+import { displayUsageRoute, routePrefixForEndpoint, UNKNOWN_USAGE_ROUTE } from '@/features/routes/route-utils'
 import { accountIdentityLabel } from './usage-identity'
 
 export { accountIdentityLabel, usageRecordAccountId, usageRecordAccountIdentity } from './usage-identity'
@@ -65,10 +65,10 @@ export function routeLabel(record: UsageRecord): string {
   return record.routeKind === 'account' ? '账号' : '本地'
 }
 
-/** 请求所属的路由前缀，从入口路径推出，与总览、用量筛选同一口径；推不出时写“未识别入口”。 */
+/** 请求所属的路由（展示为平台开头的地址），从入口路径推出，与总览、用量筛选同一口径；推不出时写“未识别入口”。 */
 export function usageRoutePrefixLabel(record: Pick<UsageRecord, 'endpoint'>): string {
   const route = routePrefixForEndpoint(record.endpoint)
-  return route === UNKNOWN_USAGE_ROUTE ? '未识别入口' : route
+  return route === UNKNOWN_USAGE_ROUTE ? '未识别入口' : displayUsageRoute(route)
 }
 
 export function routeTone(record: UsageRecord): NonNullable<BadgeProps['tone']> {

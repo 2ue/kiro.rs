@@ -69,15 +69,17 @@ import { useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { toast } from "sonner";
 import {
-  CUSTOM_ROUTE_PREFIX,
   displayRoutePrefix,
   isBuiltinRoute,
-  normalizeCustomRoutePrefix,
   normalizeRoutePrefix,
+  PLATFORM_ADDRESS_PREFIX,
   routeBaseUrl,
   routeClaudeCodeEnv,
+  routeCustomName,
   routeEditorPath,
+  routeNameError,
   routePolicySummary,
+  routePrefixForPlatform,
   sortRoutes,
 } from "./route-utils";
 
@@ -150,11 +152,11 @@ function RouteCard({
           <div className="flex flex-wrap items-center gap-2">
             <CardTitle className="font-mono text-sm">{prefix}</CardTitle>
             {builtIn && <Badge size="xs" tone="secondary">内置</Badge>}
-            <Badge size="xs" className="border bg-transparent text-foreground" title={`这条路由绑定 ${PLATFORM_LABELS[platform]}：只接 ${PLATFORM_LABELS[platform]} 协议的请求`}>{PLATFORM_LABELS[platform]}</Badge>
+            <Badge size="xs" className="border bg-transparent text-foreground" title={`这是 ${PLATFORM_LABELS[platform]} 路由：只接 ${PLATFORM_LABELS[platform]} 协议的请求`}>{PLATFORM_LABELS[platform]}</Badge>
             {!route.enabled && <Badge size="xs" tone="warning">已停用</Badge>}
           </div>
           <CardDescription className="mt-1 flex flex-wrap items-center gap-x-2">
-            <span>{route.name || "未命名"}</span>
+            <span>{routeCustomName(route) || "未命名"}</span>
             <span className="text-muted-foreground/50">·</span>
             <span>{strategyLabel(route.cachePolicy.cacheType)}</span>
             {noCacheWrite && (route.cachePolicy.cacheType ?? "current_high_cache") !== "no_cache" && (
@@ -209,10 +211,11 @@ function RouteCard({
 /** 新建路由弹窗：空白新建、复制已有路由或导入策略文件，三者走同一条创建流程。 */
 interface CreatorState {
   source: RouteConfig | null;
+  /** 路由名：地址里平台之后的那一段；留空是平台的默认路由。 */
   name: string;
   routeName: string;
   origin: { kind: "copy" | "import"; route: string | null } | null;
-  /** 路由绑定的平台，一条路由只有一个。 */
+  /** 路由的平台：决定地址前缀（/claude、/gemini），创建后不能改。 */
   platform: Platform;
   /** 从所选平台绑定的策略里选的缓存策略。 */
   strategy: PromptCacheStrategyType;
@@ -301,11 +304,11 @@ export function RoutesPage() {
     setCreator({
       source,
       name: "",
-      routeName: source ? `${source.name || displayRoutePrefix(source.prefix)} 副本` : "",
+      routeName: source ? `${routeCustomName(source) || displayRoutePrefix(source.prefix)} 副本` : "",
       origin: source ? { kind: "copy", route: displayRoutePrefix(source.prefix) } : null,
       ...creatorBinding(source),
     });
-  /** 导入的策略进入同一条新建流程，前缀重新填写。 */
+  /** 导入的策略进入同一条新建流程，路由名重新填写。 */
   const openImportedCreator = (imported: ImportedRoutePolicy) => {
     setImportOpen(false);
     const source = routeFromImportedPolicy(imported.policy);
@@ -334,9 +337,15 @@ export function RoutesPage() {
       toast.error(extractErrorMessage(error));
     }
   };
-  const normalizedNewPrefix = creator ? normalizeCustomRoutePrefix(creator.name) : null;
-  const duplicate = normalizedNewPrefix != null && routes.some((r) => normalizeRoutePrefix(r.prefix) === normalizedNewPrefix);
   const creatorPlatform: Platform = creator?.platform ?? "claude";
+  /** 新路由的路由键：平台 + 路由名。空串是 Claude 的默认路由（已存在），所以下面一律与 null 比较。 */
+  const creatorNameError = creator ? routeNameError(creatorPlatform, creator.name) : null;
+  const normalizedNewPrefix = creator ? routePrefixForPlatform(creatorPlatform, creator.name) : null;
+  const newAddress = normalizedNewPrefix === null ? null : displayRoutePrefix(normalizedNewPrefix);
+  const duplicate = normalizedNewPrefix !== null && routes.some((r) => normalizeRoutePrefix(r.prefix) === normalizedNewPrefix);
+  /** 平台的默认路由（不带路由名）是否已经存在：存在时路由名必填，空着只提示、不算错误。 */
+  const defaultRouteTaken = routes.some((r) => normalizeRoutePrefix(r.prefix) === routePrefixForPlatform(creatorPlatform, ""));
+  const creatorNameEmpty = !creator?.name.trim();
   const creatorStrategies = strategiesForPlatform(strategyCatalog, creatorPlatform);
   const creatorBindingError = creator ? strategyBindingError(strategyCatalog, creatorPlatform, creator.strategy) : null;
   const creatorNoCacheWrite = platformWithoutCacheWrite(strategyCatalog, creatorPlatform);
@@ -349,7 +358,7 @@ export function RoutesPage() {
     setCreator({ ...creator, platform, strategy: strategyFor(platform, creator.strategy) });
   };
   const create = async () => {
-    if (!creator || !normalizedNewPrefix || duplicate || creatorBindingError) return;
+    if (!creator || normalizedNewPrefix === null || newAddress === null || duplicate || creatorBindingError) return;
     const base = creator.source ? structuredClone(creator.source) : emptyRoute();
     const bound = setRoutePlatform(
       creatorPlatformChanged
@@ -360,11 +369,11 @@ export function RoutesPage() {
     // 策略没换就保留来源的策略参数；换了策略（或空白新建）按新策略的模板起步。
     const sourceStrategy = creator.source ? creator.source.cachePolicy.cacheType ?? "current_high_cache" : null;
     const cachePolicy = sourceStrategy === creator.strategy ? bound.cachePolicy : { cacheType: creator.strategy };
-    const next: RouteConfig = { ...bound, cachePolicy, id: 0, prefix: normalizedNewPrefix, name: creator.routeName.trim() || normalizedNewPrefix, enabled: true };
+    const next: RouteConfig = { ...bound, cachePolicy, id: 0, prefix: normalizedNewPrefix, name: creator.routeName.trim() || newAddress, enabled: true };
     try {
       const saved = await update.mutateAsync([...routes, next]);
       const created = saved.find((r) => normalizeRoutePrefix(r.prefix) === normalizedNewPrefix);
-      toast.success(`路由 ${normalizedNewPrefix} 已创建`);
+      toast.success(`路由 ${newAddress} 已创建`);
       setCreator(null);
       if (created) navigate(withNavigationPlatform(routeEditorPath(created.id), search));
     } catch (error) {
@@ -392,13 +401,13 @@ export function RoutesPage() {
       <StatGrid min="12rem">
         <StatCard title="路由" value={routes.length} desc={`内置 ${builtinCount} · 自定义 ${customCount}`} icon={<RouteIcon />} tone="primary" />
         <StatCard title="已停用" value={disabledCount} desc={disabledCount ? "停用的入口返回 404" : "全部入口可用"} icon={<RouteIcon />} tone={disabledCount ? "warning" : "success"} />
-        <StatCard title="自定义前缀" value={CUSTOM_ROUTE_PREFIX.replace(/\/$/, "")} desc="自定义路由统一挂在这个前缀下，与内置入口隔离" icon={<Link2 />} tone="info" />
+        <StatCard title="地址格式" value="/{平台}/{路由名}" desc="地址以平台开头：/claude、/gemini；平台的默认路由不带路由名" icon={<Link2 />} tone="info" />
         <StatCard title="命中判定阈值" value={runtime.data ? `${formatNumber(savedThreshold)} Token` : "—"} desc="用量页“缓存命中较高”的统计阈值" icon={<Info />} tone="warning" />
       </StatGrid>
 
       <SectionCard
         title="路由"
-        description="每个入口独立配置缓存策略、提示词注入、路由功能与账号/模型规则。内置路由不能删除；自定义路由通过 /dfcache/{name} 管理。"
+        description="每个入口独立配置缓存策略、提示词注入、路由功能与账号/模型规则。地址以平台开头：/claude/{路由名}、/gemini/{路由名}，平台的默认路由不带路由名；内置路由不能删除。"
         icon={<RouteIcon />}
       >
         {sorted.length === 0 ? (
@@ -508,15 +517,15 @@ export function RoutesPage() {
         }
         description={
           creator?.origin?.kind === "copy"
-            ? "缓存、注入、功能与规则都会复制；路由前缀需要重新填写。"
+            ? "缓存、注入、功能与规则都会复制；路由名需要重新填写。"
             : creator?.origin?.kind === "import"
-              ? "已填入导入的缓存策略、usage 整形、提示词注入、路由功能与账号/模型规则；路由不会导入，前缀需要重新填写。创建后进入编辑页核对。"
-              : "自定义路由固定挂在 /dfcache/ 下，只填后缀名。创建后进入编辑页配置策略。"
+              ? "已填入导入的缓存策略、usage 整形、提示词注入、路由功能与账号/模型规则；路由不会导入，路由名需要重新填写。创建后进入编辑页核对。"
+              : "先选平台，再填路由名：地址是 /{平台}/{路由名}。创建后进入编辑页配置策略。"
         }
         footer={
           <>
             <Button variant="outline" onClick={() => setCreator(null)} disabled={update.isPending}>取消</Button>
-            <Button disabled={update.isPending || !normalizedNewPrefix || duplicate || creatorBindingError !== null} onClick={create}>
+            <Button disabled={update.isPending || normalizedNewPrefix === null || duplicate || creatorBindingError !== null} onClick={create}>
               <Plus />
               创建并编辑
             </Button>
@@ -526,26 +535,44 @@ export function RoutesPage() {
         {creator && (
           <div className="space-y-5">
             <Field
-              label="路由前缀"
-              htmlFor="route-create-name"
+              label="平台"
+              htmlFor="route-create-platform"
               required
               description={
-                duplicate
-                  ? "这个前缀已存在"
-                  : creator.name.trim() && !normalizedNewPrefix
-                    ? "名字只允许小写字母、数字、点、下划线或短横线，不超过 64 个字符"
-                    : normalizedNewPrefix
-                      ? `完整前缀 ${normalizedNewPrefix}，请求地址 ${routePlatformEndpoint(normalizedNewPrefix, creatorPlatform, "")}`
-                      : "固定前缀用于避开内置路由，只能填后缀名，例如 team-a"
+                creatorPlatformChanged
+                  ? `平台与来源（${PLATFORM_LABELS[creatorSourcePlatform ?? creatorPlatform]}）不同：来源的模型规则和账号规则是按原平台写的，不会带过来，新路由先按“全部允许”创建。`
+                  : "平台决定地址前缀、入口协议、返回的模型列表和可选的缓存策略；创建后不能改，换平台请新建路由。"
               }
-              error={duplicate ? "前缀重复" : undefined}
+            >
+              <Select value={creator.platform} onValueChange={(value) => choosePlatform(value as Platform)}>
+                <SelectTrigger id="route-create-platform"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {ROUTE_PLATFORMS.map((platform) => <SelectItem key={platform.value} value={platform.value}>{platform.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field
+              label="路由名"
+              htmlFor="route-create-name"
+              required={defaultRouteTaken}
+              description={
+                creatorNameEmpty && duplicate
+                  ? `默认路由 ${newAddress} 已存在，请填写路由名，例如 team-a：地址是 ${PLATFORM_ADDRESS_PREFIX[creatorPlatform]}/team-a`
+                  : duplicate
+                    ? `${newAddress} 已存在`
+                    : creatorNameError ??
+                      (normalizedNewPrefix !== null && newAddress !== null
+                        ? `地址 ${newAddress}，请求地址 ${routePlatformEndpoint(normalizedNewPrefix, creatorPlatform, "")}`
+                        : "地址是平台加路由名，例如 team-a")
+              }
+              error={duplicate && !creatorNameEmpty ? "地址重复" : creatorNameError ? "路由名不可用" : undefined}
             >
               <div className="flex items-stretch overflow-hidden rounded-md border border-input bg-card focus-within:ring-2 focus-within:ring-ring">
-                <div className="flex items-center border-r border-input bg-muted/30 px-3 font-mono text-sm text-muted-foreground">{CUSTOM_ROUTE_PREFIX}</div>
+                <div className="flex items-center border-r border-input bg-muted/30 px-3 font-mono text-sm text-muted-foreground" data-testid="route-create-address-prefix">{PLATFORM_ADDRESS_PREFIX[creatorPlatform]}/</div>
                 <Input
                   id="route-create-name"
                   className="min-w-0 border-0 shadow-none focus-visible:ring-0"
-                  placeholder="team-a"
+                  placeholder={defaultRouteTaken ? "team-a" : `team-a（留空为默认路由 ${PLATFORM_ADDRESS_PREFIX[creatorPlatform]}）`}
                   autoFocus
                   value={creator.name}
                   onChange={(e) => setCreator({ ...creator, name: e.target.value })}
@@ -555,25 +582,8 @@ export function RoutesPage() {
                 />
               </div>
             </Field>
-            <Field label="名称" htmlFor="route-create-title" description="显示在列表与用量统计里；留空用前缀">
+            <Field label="名称" htmlFor="route-create-title" description="显示在列表与用量统计里；留空用地址">
               <Input id="route-create-title" value={creator.routeName} onChange={(e) => setCreator({ ...creator, routeName: e.target.value })} />
-            </Field>
-            <Field
-              label="平台"
-              htmlFor="route-create-platform"
-              required
-              description={
-                creatorPlatformChanged
-                  ? `平台与来源（${PLATFORM_LABELS[creatorSourcePlatform ?? creatorPlatform]}）不同：来源的模型规则和账号规则是按原平台写的，不会带过来，新路由先按“全部允许”创建。`
-                  : "一条路由只绑定一个平台：它决定入口协议、返回的模型列表和可选的缓存策略；创建后可以在编辑页改绑。"
-              }
-            >
-              <Select value={creator.platform} onValueChange={(value) => choosePlatform(value as Platform)}>
-                <SelectTrigger id="route-create-platform"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {ROUTE_PLATFORMS.map((platform) => <SelectItem key={platform.value} value={platform.value}>{platform.label}</SelectItem>)}
-                </SelectContent>
-              </Select>
             </Field>
             <Field
               label="缓存策略"

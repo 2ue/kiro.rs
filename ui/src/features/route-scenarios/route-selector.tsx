@@ -2,10 +2,14 @@ import * as React from 'react'
 import { ChevronDown, X } from 'lucide-react'
 import { Badge, Button, Checkbox, Input, Popover, PopoverContent, PopoverTrigger } from '@/components/ui'
 import { cn } from '@/lib/utils'
+import { displayRouteRule } from '@/features/routes/route-utils'
 
 /**
  * Multi-select of routes. Only configured routes can be picked; a selected route that is no
  * longer configured stays visible (marked) so it can be removed.
+ *
+ * Values are route keys (the stored `prefix`); what is shown is the public address, which
+ * starts with the platform (`/claude/cc`, `/gemini/team`).
  */
 export function RouteSelector({
   routes,
@@ -23,7 +27,7 @@ export function RouteSelector({
   const known = new Set(routes)
   const selected = new Set(value)
   const keyword = search.trim().toLowerCase()
-  const visible = routes.filter((route) => !keyword || route.toLowerCase().includes(keyword))
+  const visible = routes.filter((route) => !keyword || route.toLowerCase().includes(keyword) || displayRouteRule(route).toLowerCase().includes(keyword))
 
   const setMany = (items: string[], checked: boolean) => {
     const next = new Set(selected)
@@ -41,10 +45,10 @@ export function RouteSelector({
       {value.length === 0 && <span className="px-1 text-xs text-muted-foreground">{disabled ? '不限制时无需选择' : '未选路由'}</span>}
       {value.map((route) => (
         <Badge key={route} tone={known.has(route) ? 'primary' : 'error'} className="gap-1 font-mono">
-          {route}
+          {displayRouteRule(route)}
           {!known.has(route) && '（已不存在）'}
           {!disabled && (
-            <Button variant="ghost" type="button" className="ml-0.5 rounded hover:bg-black/10" aria-label={`移除 ${route}`} onClick={() => toggle(route, false)}>
+            <Button variant="ghost" type="button" className="ml-0.5 rounded hover:bg-black/10" aria-label={`移除 ${displayRouteRule(route)}`} onClick={() => toggle(route, false)}>
               <X className="size-3" />
             </Button>
           )}
@@ -72,8 +76,8 @@ export function RouteSelector({
             ) : (
               visible.map((route) => (
                 <label key={route} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-muted">
-                  <Checkbox checked={selected.has(route)} onCheckedChange={(checked) => toggle(route, Boolean(checked))} aria-label={route} />
-                  <span className="font-mono">{route}</span>
+                  <Checkbox checked={selected.has(route)} onCheckedChange={(checked) => toggle(route, Boolean(checked))} aria-label={displayRouteRule(route)} />
+                  <span className="font-mono">{displayRouteRule(route)}</span>
                 </label>
               ))
             )}

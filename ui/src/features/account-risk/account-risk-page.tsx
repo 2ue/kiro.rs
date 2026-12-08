@@ -32,6 +32,7 @@ import {
   rowsCrossDays,
 } from './quality-history'
 import { riskInitialFromSearch } from './risk-url-params'
+import { publicEndpointPath } from '@/features/routes/route-utils'
 import { TrendAreaChart } from '@/components/charts'
 import { formatCompact, formatDate, formatNumber, formatPercent, formatUsd } from '@/lib/format'
 import { cn, extractErrorMessage } from '@/lib/utils'
@@ -587,7 +588,7 @@ function SamplesTable({ samples, onOpenRecord }: { samples: UsageAccountRiskSamp
                 <div className="text-xs text-muted-foreground">{sample.stream ? 'stream' : 'non-stream'}</div>
               </TableCell>
               <TableCell>
-                <div className="max-w-[12rem] truncate" title={sample.endpoint}>{sample.endpoint}</div>
+                <div className="max-w-[12rem] truncate" title={publicEndpointPath(sample.endpoint)}>{publicEndpointPath(sample.endpoint)}</div>
                 <div className="max-w-[12rem] truncate text-xs text-muted-foreground" title={sample.pricingModel || sample.model}>
                   {sample.pricingModel || sample.model}
                 </div>

@@ -118,7 +118,8 @@ test('路由矩阵：显式设置、跟随默认、strict 拦截与空文本都�
     config(),
     false,
   )
-  assert.deepEqual(rows.map((row) => [row.id, row.prefix, row.enabled]), [[1, '/', true], [2, '/cc', false]])
+  // 矩阵里的 prefix 是展示用的地址（平台开头）。
+  assert.deepEqual(rows.map((row) => [row.id, row.prefix, row.enabled]), [[1, '/claude', true], [2, '/claude/cc', false]])
   const cells = (index: number) => rows[index]!.cells.map((cell) => `${cell.id}:${cell.state}${cell.explicit ? '·' : ''}`)
   assert.deepEqual(cells(0), ['taskQuality:on', 'languageConstraint:off', 'custom:blocked', 'identityPrompt:off'])
   assert.deepEqual(cells(1), ['taskQuality:off·', 'languageConstraint:off', 'custom:blocked', 'identityPrompt:on·'])
@@ -137,15 +138,15 @@ test('缓存前缀变化：文本改动只影响开着这一项的路由', () =>
     { config: config({ texts: { taskQuality: '新规则' } }), routes },
     false,
   )
-  assert.deepEqual(changes, [{ id: 'taskQuality', name: '任务质量', routes: ['/'] }])
-  assert.equal(describePrefixChanges(changes), '任务质量（/）')
+  assert.deepEqual(changes, [{ id: 'taskQuality', name: '任务质量', routes: ['/claude'] }])
+  assert.equal(describePrefixChanges(changes), '任务质量（/claude）')
 })
 
 test('缓存前缀变化：默认开关只影响跟随默认的路由，显式设置的路由不受影响', () => {
   const routes = [route(1, ''), route(2, '/cc', { identityPrompt: { enabled: false } }), route(3, '/ha')]
   const next = config({ defaults: { ...config().defaults, identityPrompt: { enabled: true } } })
   const changes = injectionPrefixChanges(catalog, { config: config(), routes }, { config: next, routes }, false)
-  assert.deepEqual(changes, [{ id: 'identityPrompt', name: '身份声明', routes: ['/', '/ha'] }])
+  assert.deepEqual(changes, [{ id: 'identityPrompt', name: '身份声明', routes: ['/claude', '/claude/ha'] }])
 })
 
 test('缓存前缀变化：不会注入的改动、空自定义文本、新路由都不算', () => {
@@ -170,5 +171,5 @@ test('缓存前缀变化：单条路由的开关改动', () => {
   const after = [route(5, '/dfcache/a', { taskQuality: { enabled: false }, languageConstraint: { enabled: false } })]
   const changes = injectionPrefixChanges(catalog, { config: config(), routes: before }, { config: config(), routes: after }, false)
   // 语言约束本来就关，显式写关不改变内容。
-  assert.deepEqual(changes, [{ id: 'taskQuality', name: '任务质量', routes: ['/dfcache/a'] }])
+  assert.deepEqual(changes, [{ id: 'taskQuality', name: '任务质量', routes: ['/claude/a'] }])
 })

@@ -1,5 +1,6 @@
 import { accessRoutePrefix, clientAccessExamples, DEFAULT_ACCESS_PREFIXES } from "./client-access"
 import { routePlatform } from "@/features/routes/route-platforms"
+import { displayRoutePrefix, routeCustomName } from "@/features/routes/route-utils"
 import { PLATFORM_LABELS } from "@/features/cache-policies/platform-strategies"
 import { useAccessKeys, useRequestKeyUsageLimits } from '@/hooks/use-security'
 import { createRequestApiKey,deleteRequestApiKey,resetRequestKeyUsage,updateAdminApiKey,updateRequestApiKey } from '@/api/security'
@@ -304,7 +305,7 @@ function RequestApiKeyDialog({
               用量在请求结束后计入，并发请求可能让用量略超上限；计数服务不可用时，设置了限额的 Key 会被拒绝。
             </p>
           </div>
-          <section className="space-y-3"><h3 className="text-sm font-medium">允许的路由（未选表示全部）</h3><div className="grid gap-3 sm:grid-cols-2">{routes.data?.map(route => <label key={route.prefix} className="flex items-center gap-2 text-sm"><Checkbox checked={allowedRoutes.includes(route.prefix || '/')} onCheckedChange={checked => setAllowedRoutes(prev => checked ? [...prev, route.prefix || '/'] : prev.filter(prefix => prefix !== (route.prefix || '/')))}/>{route.prefix || '/'} {route.name}<Badge size="xs" className="border bg-transparent text-foreground">{PLATFORM_LABELS[routePlatform(route)]}</Badge></label>)}</div></section>
+          <section className="space-y-3"><h3 className="text-sm font-medium">允许的路由（未选表示全部）</h3><div className="grid gap-3 sm:grid-cols-2">{routes.data?.map(route => <label key={route.prefix} className="flex items-center gap-2 text-sm"><Checkbox checked={allowedRoutes.includes(route.prefix || '/')} onCheckedChange={checked => setAllowedRoutes(prev => checked ? [...prev, route.prefix || '/'] : prev.filter(prefix => prefix !== (route.prefix || '/')))}/><span className="font-mono">{displayRoutePrefix(route.prefix)}</span> {routeCustomName(route)}<Badge size="xs" className="border bg-transparent text-foreground">{PLATFORM_LABELS[routePlatform(route)]}</Badge></label>)}</div></section>
         </DialogBody>
         <DialogFooter>
           <Button type="button" variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>取消</Button>
@@ -781,17 +782,17 @@ export function SecurityPage() {
           <div className="grid gap-4 lg:grid-cols-2">
             <section className="space-y-2 rounded-lg border p-3">
               <div className="font-semibold text-foreground">Claude</div>
-              {accessPrefixes.claude === null && <p className="text-xs text-warning">还没有启用的 Claude 路由：在路由页启用或新建一条绑定 Claude 的路由。</p>}
+              {accessPrefixes.claude === null && <p className="text-xs text-warning">还没有启用的 Claude 路由：在路由页启用或新建一条 Claude 路由，再把下面的 &lt;路由名&gt; 换成它。</p>}
               <p className="break-words text-xs">{accessExamples.claude.auth}</p>
               <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs">{accessExamples.claude.env}</pre>
               <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs">{accessExamples.claude.curl}</pre>
             </section>
             <section className="space-y-2 rounded-lg border p-3">
               <div className="font-semibold text-foreground">Gemini</div>
-              {accessPrefixes.gemini === null && <p className="text-xs text-warning">还没有绑定 Gemini 的路由：在路由页新建一条并把平台选成 Gemini，再把下面的前缀换成它。</p>}
+              {accessPrefixes.gemini === null && <p className="text-xs text-warning">还没有启用的 Gemini 路由：在路由页新建一条并把平台选成 Gemini，再把下面的 &lt;路由名&gt; 换成它。</p>}
               <p className="break-words text-xs">{accessExamples.gemini.auth}</p>
               <pre className="overflow-x-auto rounded-lg bg-muted px-3 py-2 font-mono text-xs">{accessExamples.gemini.curl}</pre>
-              <p className="break-words text-xs">生成内容使用 {accessExamples.gemini.generate}；流式使用 :streamGenerateContent?alt=sse。其他 Gemini 路由的前缀见路由页。</p>
+              <p className="break-words text-xs">生成内容使用 {accessExamples.gemini.generate}；流式使用 :streamGenerateContent?alt=sse。其他 Gemini 路由的地址见路由页。</p>
             </section>
           </div>
           <p>每个请求 Key 可独立分发给不同客户端，删除后对应客户端立即无法访问。</p>

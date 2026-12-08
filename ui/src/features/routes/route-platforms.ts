@@ -1,14 +1,17 @@
 import type {Platform,RouteConfig} from '../../types/routes.ts'
-import {routeBaseUrl} from './route-utils.ts'
+import {platformForRoutePrefix,routeBaseUrl} from './route-utils.ts'
 
-/** 一条路由只绑定一个平台：入口协议、模型列表、模型规则和可选的缓存策略都跟着它走。 */
+/** 一条路由只属于一个平台：地址前缀、入口协议、模型列表、模型规则和可选的缓存策略都跟着它走。 */
 export const ROUTE_PLATFORMS: ReadonlyArray<{value:Platform;label:string}> = [{value:'claude',label:'Claude'},{value:'gemini',label:'Gemini'}]
 
-/** 路由绑定的平台；没写就是 Claude（后端对 Claude 路由不输出 platform 字段）。 */
-export function routePlatform(route: Pick<RouteConfig,'platform'>): Platform {
-  return route.platform==='gemini' ? 'gemini' : 'claude'
+/**
+ * 路由的平台。已保存的路由由路由键决定（`/gemini` 下的是 Gemini，其余是 Claude），后端输出的 platform 字段与它一致；
+ * 还没有路由键的草稿（导入的策略文件）看 platform 字段。
+ */
+export function routePlatform(route: Pick<RouteConfig,'platform'>&{prefix?:string}): Platform {
+  return route.platform==='gemini'||platformForRoutePrefix(route.prefix??'')==='gemini' ? 'gemini' : 'claude'
 }
-/** 把路由改绑到另一个平台。Claude 不写 platform 字段，与后端输出同形。 */
+/** 给路由草稿写上平台字段（新建时用）。Claude 不写 platform 字段，与后端输出同形。 */
 export function setRoutePlatform<T extends Pick<RouteConfig,'platform'>>(route:T,platform:Platform):T {
   const {platform:_previous,...rest}=route
   return (platform==='claude' ? rest : {...rest,platform}) as T

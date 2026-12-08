@@ -127,10 +127,9 @@ export function RouteEditPage() {
     );
   const set = <K extends keyof RouteConfig>(key: K, value: RouteConfig[K]) =>
     setDraft({ ...draft, [key]: value });
-  // 路由 → 平台 → 策略：一条路由只绑定一个平台，策略必须绑定了这个平台，否则后端也会拒绝保存。
+  // 路由 → 平台 → 策略：路由的平台由地址前缀决定、不能改，策略必须绑定了这个平台，否则后端也会拒绝保存。
   const platform = routePlatform(draft);
   const platformLabel = PLATFORM_LABELS[platform];
-  const savedPlatform = saved ? routePlatform(saved) : undefined;
   const bindingError = strategyBindingError(
     strategyCatalog,
     platform,
@@ -177,18 +176,7 @@ export function RouteEditPage() {
       confirmText: "保存",
     });
   };
-  /** 改绑平台会让原协议的客户端立刻收到 404，先确认。 */
-  const confirmPlatformChange = async (): Promise<boolean> => {
-    if (savedPlatform === undefined || savedPlatform === platform) return true;
-    return confirm({
-      title: "改绑平台",
-      message: `${displayRoutePrefix(prefix)} 从 ${PLATFORM_LABELS[savedPlatform]} 改绑到 ${platformLabel}。保存后这条路由只接 ${platformLabel} 协议的请求，原来按 ${PLATFORM_LABELS[savedPlatform]} 协议接入的客户端会收到 404；模型列表、模型规则和可调度的账号也随之换成 ${platformLabel} 的。`,
-      confirmText: "保存",
-      tone: "danger",
-    });
-  };
   const saveRoute = async () => {
-    if (!(await confirmPlatformChange())) return;
     if (!(await confirmInjectionChange())) return;
     try {
       await update.mutateAsync((routes.data ?? []).map((r) => (r.id === routeId ? draft : r)));
@@ -238,6 +226,7 @@ export function RouteEditPage() {
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="truncate font-mono text-lg font-semibold leading-6">{displayRoutePrefix(prefix)}</h2>
+                  <Badge size="xs" className="border bg-transparent text-foreground">{platformLabel}</Badge>
                   {isBuiltinRoute(prefix) ? <Badge size="xs" tone="secondary">内置</Badge> : <Badge size="xs" tone="info">自定义</Badge>}
                   {!draft.enabled && <Badge size="xs" tone="warning">已停用</Badge>}
                 </div>
@@ -277,7 +266,7 @@ export function RouteEditPage() {
           </div>
         </div>
       </div>
-      <RoutePlatformEditor value={draft} savedPlatform={savedPlatform} onChange={setDraft} catalog={strategyCatalog} />
+      <RoutePlatformEditor value={draft} catalog={strategyCatalog} />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           {ROUTE_EDIT_TABS.map((value) => (

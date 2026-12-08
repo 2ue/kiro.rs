@@ -15,7 +15,7 @@ import type {
   RouteRuleMode,
   ThinkingTriggerMode,
 } from '@/types/api'
-import { displayRoutePrefix } from '../routes/route-utils.ts'
+import { displayRoutePrefix, platformForRoutePrefix } from '../routes/route-utils.ts'
 
 /** 本项目导出文件的标记，用来拒绝无关 JSON。 */
 export const ROUTE_POLICY_FORMAT = 'claude-pool-route-policy'
@@ -203,12 +203,13 @@ export function buildRoutePolicyFile(route: RouteConfig, now: Date = new Date())
     features: clone(route.features ?? {}),
     accountRule: clone(route.accountRule ?? { mode: 'allow_all', rules: [] }),
     modelRule: clone(route.modelRule ?? { mode: 'allow_all', rules: [] }),
+    // 文件不带路由键，所以把平台写进文件（路由的平台由路由键决定）。
     // Claude 路由不写 platform：文件与单平台时期导出的一样，旧版本控制台也能导入。
-    ...(route.platform === 'gemini' ? { platform: 'gemini' as const } : {}),
+    ...(route.platform === 'gemini' || platformForRoutePrefix(route.prefix ?? '') === 'gemini' ? { platform: 'gemini' as const } : {}),
   }
 }
 
-/** 导出文件名，例如 `/dfcache/team-a` -> `route-policy-dfcache-team-a.json`，根路由为 `root`。 */
+/** 导出文件名，按路由的地址取：`/claude/team-a` -> `route-policy-claude-team-a.json`。 */
 export function routePolicyFileName(sourceRoute: string): string {
   const slug = sourceRoute.replace(/^\/+|\/+$/g, '').replace(/[^a-zA-Z0-9._-]+/g, '-') || 'root'
   return `route-policy-${slug}.json`

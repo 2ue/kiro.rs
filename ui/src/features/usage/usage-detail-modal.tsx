@@ -14,6 +14,7 @@ import { cn } from '@/lib/utils'
 import type { UsageRecord } from '@/types/api'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import { publicEndpointPath } from '@/features/routes/route-utils'
 import { RequestApiKeyIdDisplay } from './request-api-key-id'
 import { UsageCostBreakdown,UsageCostTiles,usageRecordCostModel } from './usage-billing'
 import {
@@ -346,7 +347,7 @@ export function UsageDetailModal({
               <div className="text-xs text-muted-foreground">请求渠道 ID</div>
               <RequestApiKeyIdDisplay value={record.requestApiKeyId} />
             </div>
-            <DetailField label="入口" value={record.endpoint} mono />
+            <DetailField label="入口" value={publicEndpointPath(record.endpoint)} mono />
             <DetailField label="会话 ID" value={record.conversationId || '-'} mono />
             <DetailField label="模型（请求）" value={record.model} />
             <DetailField label="模型（上游）" value={upstreamModelLabel(record)} />

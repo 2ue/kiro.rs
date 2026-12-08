@@ -52,7 +52,7 @@ import type {
   RouteScenarioItemKey,
   RouteScenarioPreview,
 } from "@/types/api";
-import { displayRoutePrefix, isBuiltinRoute, normalizeRoutePrefix, sortRoutes } from "@/features/routes/route-utils";
+import { displayRoutePrefix, displayRouteRule, isBuiltinRoute, normalizeRoutePrefix, sortRoutes } from "@/features/routes/route-utils";
 import { CACHE_STRATEGIES } from "@/features/cache-policies/route-cache-editor";
 import { RouteSelector } from "./route-selector";
 import {
@@ -423,7 +423,7 @@ function ScenarioEditor({
         </FieldGrid>
         {unknownRoutes.length > 0 && (
           <Callout tone="warning" className="mt-3">
-            这些路由已不在路由列表里：{unknownRoutes.join("、")}。请在下面移除，或先到路由页补回。
+            这些路由已不在路由列表里：{unknownRoutes.map(displayRouteRule).join("、")}。请在下面移除，或先到路由页补回。
           </Callout>
         )}
       </SectionCard>
@@ -493,11 +493,11 @@ function PreviewDialog({
       ) : (
         <div className="space-y-3">
           {'availableAccountsByPlatform' in preview && typeof preview.availableAccountsByPlatform === 'object' && preview.availableAccountsByPlatform !== null && <div className="rounded-lg border p-3 text-xs"><div className="mb-1 font-medium">后端可用账号预览（按平台）</div><pre className="overflow-x-auto whitespace-pre-wrap">{JSON.stringify(preview.availableAccountsByPlatform,null,2)}</pre></div>}
-          {preview.uncoveredExternalRoutesByPlatform && Object.entries(preview.uncoveredExternalRoutesByPlatform).map(([platform,routes])=>routes.length>0&&<Callout key={platform} tone="error">{platform==='gemini'?'Gemini':'Claude'} 应用后无可用账号的入口：{routes.join('、')}</Callout>)}
+          {preview.uncoveredExternalRoutesByPlatform && Object.entries(preview.uncoveredExternalRoutesByPlatform).map(([platform,routes])=>routes.length>0&&<Callout key={platform} tone="error">{platform==='gemini'?'Gemini':'Claude'} 应用后无可用账号的入口：{routes.map(displayRouteRule).join('、')}</Callout>)}
           {!preview.uncoveredExternalRoutesByPlatform && preview.uncoveredExternalRoutes.length > 0 && (
-            <Callout tone="error">这些路由在应用后没有任何可用账号，请求会失败：{preview.uncoveredExternalRoutes.join("、")}</Callout>
+            <Callout tone="error">这些路由在应用后没有任何可用账号，请求会失败：{preview.uncoveredExternalRoutes.map(displayRouteRule).join("、")}</Callout>
           )}
-          {preview.unknownRoutes.length > 0 && <Callout tone="warning">场景里有已不存在的路由：{preview.unknownRoutes.join("、")}</Callout>}
+          {preview.unknownRoutes.length > 0 && <Callout tone="warning">场景里有已不存在的路由：{preview.unknownRoutes.map(displayRouteRule).join("、")}</Callout>}
           {preview.missingAccounts.length > 0 && (
             <Callout tone="warning">场景里有已删除的账号，应用时跳过：{preview.missingAccounts.map((item) => `#${item.id}`).join("、")}</Callout>
           )}

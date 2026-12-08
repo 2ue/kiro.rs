@@ -90,6 +90,9 @@ test('三态规则文案准确解释空列表', () => {
   assert.equal(policySummary({ routeMode: 'allow_all', routeRules: ['/cc'] }), '不限制')
   assert.equal(policySummary(allow()), '不允许任何路由')
   assert.equal(policySummary(deny()), '不限制')
-  assert.equal(policySummary(allow('/cc')), '仅允许 /cc')
-  assert.equal(policySummary(deny('/cc')), '禁止 /cc')
+  // 规则里存的是路由键，文案里写的是平台开头的地址。
+  assert.equal(policySummary(allow('/cc')), '仅允许 /claude/cc')
+  assert.equal(policySummary(deny('/cc')), '禁止 /claude/cc')
+  assert.equal(policySummary(allow('/', '/dfcache/team', '/gemini', '/gemini/team')), '仅允许 /claude、/claude/team、/gemini、/gemini/team')
+  assert.equal(policySummary(deny('*')), '禁止 *')
 })

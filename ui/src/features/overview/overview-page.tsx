@@ -22,7 +22,7 @@ import {
 import { getAccounts, getAccountsStatus } from '@/api/accounts'
 import { getRoutes } from '@/api/routes'
 import { CACHE_STRATEGIES } from '@/features/cache-policies/route-cache-editor'
-import { routeEditorPath } from '@/features/routes/route-utils'
+import { displayUsageRoute, publicEndpointPath, routeEditorPath } from '@/features/routes/route-utils'
 import {
   useUsageAccountLatency,
   useUsageOverview,
@@ -780,7 +780,7 @@ function RoutesSection({
                             variant="link"
                             size="xs"
                             className="h-auto max-w-[220px] justify-start truncate px-0 text-left text-xs font-semibold"
-                            title={`路由 ${key} · 查看用量明细`}
+                            title={`路由 ${displayUsageRoute(key)} · 查看用量明细`}
                             onClick={() => usageLink(navigate, { platform, route: key, since: range.from, until: range.to })}
                           >
                             {name}
@@ -793,7 +793,7 @@ function RoutesSection({
                             variant="ghost"
                             size="icon-xs"
                             title="编辑路由"
-                            aria-label={`编辑路由 ${key}`}
+                            aria-label={`编辑路由 ${displayUsageRoute(key)}`}
                             onClick={() => navigate(withNavigationPlatform(routeEditorPath(route.id), `platform=${platform}`))}
                           >
                             <Edit3 className="size-3" />
@@ -802,9 +802,10 @@ function RoutesSection({
                       </div>
                       <div
                         className="mt-0.5 font-mono text-[0.62rem] text-muted-foreground"
-                        title={endpoints.length > 0 ? `入口：${endpoints.join('、')}` : undefined}
+                        title={endpoints.length > 0 ? `入口：${endpoints.map(publicEndpointPath).join('、')}` : undefined}
                       >
-                        {key}{strategy && <span className="font-sans"> · {strategy}</span>}
+                        {/* key 是用量里的路由键（筛选用），显示的是平台开头的地址。 */}
+                        {displayUsageRoute(key)}{strategy && <span className="font-sans"> · {strategy}</span>}
                       </div>
                     </TableCell>
                     <TableCell className="text-right font-mono" title={formatNumber(metrics.requests)}>{formatNumber(metrics.requests)}</TableCell>
@@ -905,6 +906,9 @@ function RankPanel({
               const accountCostUsd = row.accountCostUsd ?? 0
               const delta = accountCostDelta(row.estimatedCostUsd, accountCostUsd)
               const filter = onOpen ? rankUsageFilter(dimension, row.key) : null
+              // 路由页签的行是入口路径（内部路径），展示成平台开头的地址；筛选仍用原值。
+              const label = dimension === 'paths' ? publicEndpointPath(row.label) : row.label
+              const keyText = dimension === 'paths' ? publicEndpointPath(row.key) : row.key
               return (
                 <TableRow
                   key={row.key}
@@ -914,13 +918,13 @@ function RankPanel({
                 >
                   <TableCell className="font-mono text-xs text-muted-foreground">{index + 1}</TableCell>
                   <TableCell>
-                    <div className="max-w-[260px] truncate text-xs font-semibold" title={row.label}>{row.label}</div>
+                    <div className="max-w-[260px] truncate text-xs font-semibold" title={label}>{label}</div>
                     {isKeys && normalizeRequestApiKeyId(row.key) ? (
                       <div className="mt-0.5 text-muted-foreground/70" onClick={(event) => event.stopPropagation()}>
                         <RequestApiKeyIdDisplay value={row.key} />
                       </div>
                     ) : (
-                      row.label !== row.key && <div className="max-w-[260px] truncate font-mono text-[0.62rem] text-muted-foreground/60">{row.key}</div>
+                      label !== keyText && <div className="max-w-[260px] truncate font-mono text-[0.62rem] text-muted-foreground/60">{keyText}</div>
                     )}
                   </TableCell>
                   <TableCell className="text-right font-mono text-xs" title={formatNumber(errorRank ? row.errorRequests : row.requests)}>

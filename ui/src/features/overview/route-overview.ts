@@ -1,24 +1,24 @@
 import type { RouteConfig, UsageOverviewRouteRow, UsageRouteLatencyRow } from '@/types/api'
 import { cacheHitRate } from './cache-hit-rate.ts'
-import { displayRoutePrefix, sortRoutes, UNKNOWN_USAGE_ROUTE } from '../routes/route-utils.ts'
+import { displayRoutePrefix, displayUsageRoute, routeCustomName, sortRoutes, UNKNOWN_USAGE_ROUTE, usageRouteKey } from '../routes/route-utils.ts'
 
 /** 后端用量里无法解析出路由前缀的入口。 */
 export const UNKNOWN_ROUTE_KEY = UNKNOWN_USAGE_ROUTE
 
-/** 用量与筛选里的路由键：默认路由为 "/"，其它为归一化前缀（与后端口径一致）。 */
+/** 用量与筛选里的路由键：Claude 默认路由为 "/"，其它为归一化的路由键（与后端口径一致）。展示时换成对外地址。 */
 export function routeUsageKey(prefix: string): string {
-  return displayRoutePrefix(prefix)
+  return usageRouteKey(prefix)
 }
 
 /** `unverified`：路由配置还没加载成功，无法判断该前缀是否已删除。 */
 export type RouteRowStatus = 'enabled' | 'disabled' | 'deleted' | 'unknown' | 'unverified'
 
 export type RouteOverviewRow = {
-  /** 路由键："/"、"/cc"、"/dfcache/x"，或 `unknown` */
+  /** 路由键："/"、"/cc"、"/dfcache/x"、"/gemini/x"，或 `unknown` */
   key: string
   /** 已配置的路由；用量里出现但配置里已不存在时为空 */
   route?: RouteConfig
-  /** 显示名：路由配置的名称，找不到时为前缀 */
+  /** 显示名：路由配置的名称，找不到时为地址 */
   name: string
   status: RouteRowStatus
   usage?: UsageOverviewRouteRow
@@ -26,22 +26,22 @@ export type RouteOverviewRow = {
 }
 
 function routeName(route: RouteConfig): string {
-  const name = route.name.trim()
-  return name || routeUsageKey(route.prefix)
+  return routeCustomName(route) || displayRoutePrefix(route.prefix)
 }
 
 /**
- * 路由显示名解析：配置里的名称与前缀不同时写成"名称 前缀"，相同或找不到时只写前缀。
+ * 路由显示名解析：配置里的名称与地址不同时写成"名称 地址"，相同或找不到时只写地址（平台开头的对外前缀）。
  * 图例和统计卡都用它，保证同一个路由在页面上只有一种叫法。
  */
 export function routeLabelResolver(configs: RouteConfig[]): (routeKey: string) => string {
   const byKey = new Map(configs.map((route) => [routeUsageKey(route.prefix), route]))
   return (routeKey) => {
     if (routeKey === UNKNOWN_ROUTE_KEY) return '未识别入口'
+    const address = displayUsageRoute(routeKey)
     const route = byKey.get(routeKey)
-    if (!route) return routeKey
+    if (!route) return address
     const name = routeName(route)
-    return name === routeKey ? routeKey : `${name} ${routeKey}`
+    return name === address ? address : `${name} ${address}`
   }
 }
 
@@ -78,7 +78,7 @@ export function buildRouteOverviewRows(
       .map((item) => ({
         key: item.route,
         route: undefined,
-        name: item.route === UNKNOWN_ROUTE_KEY ? '未识别入口' : item.route,
+        name: item.route === UNKNOWN_ROUTE_KEY ? '未识别入口' : displayUsageRoute(item.route),
         status: (item.route === UNKNOWN_ROUTE_KEY ? 'unknown' : configsLoaded ? 'deleted' : 'unverified') as RouteRowStatus,
         usage: item,
         latency: latencyByKey.get(item.route),

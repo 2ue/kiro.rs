@@ -14,6 +14,7 @@ import type {
   RouteFeaturesConfig,
 } from '@/types/api'
 import { BLOCK_REASON_LABEL, THINKING_TRIGGER_LABEL } from './injection-model'
+import { publicEndpointPath } from '@/features/routes/route-utils'
 
 const STATUS_LABEL = { applied: '已注入', not_triggered: '未触发', blocked: '不注入' } as const
 const STATUS_TONE = { applied: 'success', not_triggered: 'neutral', blocked: 'neutral' } as const
@@ -160,7 +161,7 @@ export function InjectionPreviewPanel({
         )}
         {result && (
           <>
-            <div className="text-xs text-muted-foreground">入口：<code>{result.endpoint}</code></div>
+            <div className="text-xs text-muted-foreground">入口：<code>{publicEndpointPath(result.endpoint)}</code></div>
             {result.error && <Callout tone="error">这个请求会被拒绝：{result.error}</Callout>}
             <div className="flex flex-wrap gap-2 text-xs">
               <Badge tone="neutral">-thinking 模型名：{result.features.thinkingModelName ? '开' : '关'}</Badge>

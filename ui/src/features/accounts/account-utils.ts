@@ -2,6 +2,7 @@ import type { Platform } from "@/types/routes"
 import type { Account,AccountModelMappingRule,AccountOverrides,AccountsConfig,CreateAccountRequest,StreamResponseMode,StreamRetryMode,UpdateAccountRequest } from '@/types/api'
 import { STREAM_RETRY_MODE_OPTIONS, type EnumOption } from '../../lib/enum-labels.ts'
 import { cleanTags } from '../../components/patterns/tag-utils.ts'
+import { displayRouteRule } from '../routes/route-utils.ts'
 
 export const splitRules = (value: string) => value.split('\n').map((item) => item.trim()).filter(Boolean)
 export const joinRules = (value: string[] = []) => value.join('\n')
@@ -410,7 +411,8 @@ export function accountSupportedModelsSummary(account: Account): string {
 }
 
 export function accountRouteSummary(account: Account): string {
-  const rules = account.routeRules || []
+  // 规则里存的是路由键，展示成平台开头的地址。
+  const rules = (account.routeRules || []).map(displayRouteRule)
   if (!account.routeMode || account.routeMode === 'allow_all') return '入口：不限制'
   if (account.routeMode === 'allow_list') {
     if (rules.length === 0) return '入口：不允许'

@@ -1,11 +1,13 @@
 // Pure helpers behind the scenario account editor. Kept free of runtime imports so they can be
 // unit tested with `node --test` (see ui/tests/).
 import type { AccountRoutePolicy,RoutePolicy,RouteScenarioAccountOption } from '@/types/api'
+import { displayRouteRule } from '../routes/route-utils.ts'
 
+/** Rules store route keys; the summary shows public addresses (`/claude/cc`, `/gemini/team`). */
 export function policySummary(policy: RoutePolicy): string {
   if (policy.routeMode === 'allow_all') return '不限制'
   if (!(policy.routeRules ?? []).length) return policy.routeMode === 'allow_list' ? '不允许任何路由' : '不限制'
-  const routes = (policy.routeRules ?? []).join('、')
+  const routes = (policy.routeRules ?? []).map(displayRouteRule).join('、')
   return policy.routeMode === 'allow_list' ? `仅允许 ${routes}` : `禁止 ${routes}`
 }
 

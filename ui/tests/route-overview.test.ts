@@ -111,12 +111,21 @@ test('统计卡只看有流量的路由：可计费最高、命中率最低、�
   assert.equal(quiet.topBillable, undefined)
 })
 
-test('路由显示名：名称与前缀不同写成"名称 前缀"，找不到配置时用前缀', () => {
-  const labelOf = routeLabelResolver([route(1, '', 'default'), route(2, '/cc', '/cc'), route(3, '/dfcache/team', ' ')])
-  assert.equal(labelOf('/'), 'default /')
-  assert.equal(labelOf('/cc'), '/cc')
-  assert.equal(labelOf('/dfcache/team'), '/dfcache/team')
-  assert.equal(labelOf('/dfcache/gone'), '/dfcache/gone')
+test('路由显示名：名称与地址不同写成"名称 地址"，找不到配置时用地址；地址以平台开头', () => {
+  // 入参是用量里的路由键（"/"、"/cc"、"/dfcache/team"、"/gemini/team"），显示的是对外地址。
+  const labelOf = routeLabelResolver([
+    route(1, '', 'default'), route(2, '/cc', '/cc'), route(3, '/dfcache/team', ' '),
+    route(4, '/gemini', '/gemini'), route(5, '/gemini/team', 'G 团队'), route(6, '/ha', '/claude/ha'),
+  ])
+  assert.equal(labelOf('/'), 'default /claude')
+  // 名称只是照抄路由键或地址时按未命名处理，只写地址。
+  assert.equal(labelOf('/cc'), '/claude/cc')
+  assert.equal(labelOf('/ha'), '/claude/ha')
+  assert.equal(labelOf('/dfcache/team'), '/claude/team')
+  assert.equal(labelOf('/dfcache/gone'), '/claude/gone')
+  assert.equal(labelOf('/gemini'), '/gemini')
+  assert.equal(labelOf('/gemini/team'), 'G 团队 /gemini/team')
+  assert.equal(labelOf('/gemini/gone'), '/gemini/gone')
   assert.equal(labelOf('unknown'), '未识别入口')
 })
 

@@ -49,20 +49,26 @@ test('导出只含策略字段和版本号，不含 id、前缀与启用状态',
   assert.equal(exported.format, ROUTE_POLICY_FORMAT)
   assert.equal(exported.version, ROUTE_POLICY_VERSION)
   assert.equal(exported.exportedAt, '2026-01-02T03:04:05.000Z')
-  assert.equal(exported.sourceRoute, '/dfcache/team-a')
+  // 来源路由写的是它的地址（平台开头），不是路由键。
+  assert.equal(exported.sourceRoute, '/claude/team-a')
   for (const key of ['id', 'prefix', 'enabled']) assert.equal(key in exported, false, key)
   assert.equal(exported.reportedUsage, null)
   // 空设置不导出。
   assert.deepEqual(exported.promptInjection, { taskQuality: { enabled: true } })
   assert.deepEqual(exported.features, { thinkingTrigger: 'always', payloadGuard: null, historySanitize: true })
-  assert.equal(buildRoutePolicyFile(route({ prefix: '' })).sourceRoute, '/')
+  assert.equal(buildRoutePolicyFile(route({ prefix: '' })).sourceRoute, '/claude')
+  // Gemini 路由：平台由路由键决定，导出文件里写明 platform。
+  const gemini = buildRoutePolicyFile(route({ prefix: '/gemini/team-a' }))
+  assert.equal(gemini.sourceRoute, '/gemini/team-a')
+  assert.equal(gemini.platform, 'gemini')
+  assert.equal('platform' in exported, false)
 })
 
 test('导出再导入得到同样的策略，导入不带路由本身', () => {
   const source = route({ reportedUsage: { enabled: true } as RouteConfig['reportedUsage'] })
   const imported = ok(JSON.stringify(buildRoutePolicyFile(source)))
   assert.equal(imported.origin, 'claude-pool')
-  assert.equal(imported.sourceRoute, '/dfcache/team-a')
+  assert.equal(imported.sourceRoute, '/claude/team-a')
   assert.equal(imported.name, '团队 A')
   assert.deepEqual(imported.ignored, [])
   assert.deepEqual(imported.policy, {
