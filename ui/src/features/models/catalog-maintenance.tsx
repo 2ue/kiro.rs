@@ -42,8 +42,11 @@ export function AdmissionBadge({ models }: { models: ReadonlyArray<unknown> }) {
     : <Badge tone="info" title="只放行清单里的名字，按请求里的原名精确比对">只放行清单内的模型</Badge>
 }
 
-/** 某个平台清单的维护按钮：快捷添加、同步号池上游、恢复内置、清空。每个操作确认后直接保存。 */
-export function CatalogMaintenance({ platform, models }: { platform: Platform; models: ModelCapabilityItem[] }) {
+/**
+ * 某个平台清单的维护按钮：快捷添加、同步号池上游、恢复内置、清空，每个操作确认后直接保存。
+ * `extra` 是页面自己的清单操作（手动添加、从来源同步），排在“快捷添加”后面。
+ */
+export function CatalogMaintenance({ platform, models, extra }: { platform: Platform; models: ModelCapabilityItem[]; extra?: ReactNode }) {
   const builtin = useBuiltinModels()
   const restore = useRestoreBuiltinModels()
   const clear = useClearModelCatalog()
@@ -92,6 +95,7 @@ export function CatalogMaintenance({ platform, models }: { platform: Platform; m
           <ListPlus />
           快捷添加
         </Button>
+        {extra}
         <Button size="xs" variant="outline" onClick={() => setSyncing(true)}>
           <RefreshCcw />
           同步号池上游

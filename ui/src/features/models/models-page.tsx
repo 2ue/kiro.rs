@@ -16,11 +16,6 @@ import {
 Badge,
 Button,
 Checkbox,
-DropdownMenu,
-DropdownMenuContent,
-DropdownMenuItem,
-DropdownMenuLabel,
-DropdownMenuTrigger,
 Input,
 Spinner,
 Switch,
@@ -46,14 +41,13 @@ import { formatDate, formatNumber } from '@/lib/format'
 import { extractErrorMessage } from '@/lib/utils'
 import type { ModelCapabilityItem,ModelCatalogCandidate,ModelCatalogDiscoverResponse,ModelPriceItem,ModelPricing,UpsertManualModelRequest } from '@/types/api'
 import {
-ChevronDown,
 CloudDownload,
 Pencil,
 Plus,
 RefreshCw,
 Trash2,
 } from 'lucide-react'
-import { useEffect,useMemo,useState,type ComponentProps,type ReactNode } from 'react'
+import { useEffect,useMemo,useState,type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { useSearchParams } from 'react-router-dom'
 import type { Platform } from '@/types/routes'
@@ -161,39 +155,9 @@ export function ModelsPage() {
   }} />
 }
 
-/** 平台相关的操作按钮：页签是某个平台时直接执行；在“全部”页签里先选平台。 */
-function PlatformActionButton({
-  tab,
-  onRun,
-  children,
-  ...button
-}: {
-  tab: ModelTab
-  onRun: (platform: Platform) => void
-  children: ReactNode
-} & Pick<ComponentProps<typeof Button>, 'variant' | 'size' | 'disabled'>) {
-  if (tab !== 'all') return <Button {...button} onClick={() => onRun(tab)}>{children}</Button>
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button {...button}>{children}<ChevronDown className="opacity-60" /></Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        <DropdownMenuLabel>选择平台</DropdownMenuLabel>
-        {MODEL_PLATFORMS.map((platform) => (
-          <DropdownMenuItem key={platform} onSelect={() => onRun(platform)}>
-            <PlatformMark platform={platform} />
-            {PLATFORM_NAME[platform]}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  )
-}
-
 /**
  * 目录状态的一行：状态徽标、数量；“全部”页签里每个平台一行，前面带平台标识，来源和同步时间跟在后面。
- * `badge` 不传时显示“可用 / 不可用”；`children` 是这一行下面的操作按钮。
+ * `badge` 不传时显示“可用 / 不可用”；`action` 是这一行末尾的按钮，`children` 是这一行下面的操作按钮。
  */
 function CatalogStatusLine({
   platform,
@@ -201,6 +165,7 @@ function CatalogStatusLine({
   status,
   summary,
   badge,
+  action,
   children,
   withSource,
 }: {
@@ -209,6 +174,7 @@ function CatalogStatusLine({
   status?: { available: boolean; source: string; lastSyncedAt?: string; lastError?: string }
   summary?: string
   badge?: ReactNode
+  action?: ReactNode
   children?: ReactNode
   /** 是否带上“来源 · 最后同步”；默认只在同时显示多个平台时带 */
   withSource?: boolean
@@ -224,6 +190,7 @@ function CatalogStatusLine({
             来源: {sourceLabel(status?.source)} · 最后同步: {status?.lastSyncedAt ? formatDate(status.lastSyncedAt) : '—'}
           </span>
         )}
+        {action && <span className="ml-auto">{action}</span>}
       </div>
       {status?.lastError && (
         <div className="whitespace-pre-wrap break-words border-l-2 border-destructive/60 pl-3 text-xs text-destructive">{status.lastError}</div>
@@ -269,7 +236,6 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
   const visiblePrices = prices.filter((item) => !priceKeyword || item.model.toLowerCase().includes(priceKeyword))
   // 缓存写入价只有 Claude 有；“全部”页签里保留这两列，Gemini 的行显示为空。
   const showCacheWrite = platforms.includes('claude')
-  const syncingPrice = syncClaudePrice.isPending || syncGeminiPrice.isPending
 
   const handleDelete = async (item: ModelCapabilityItem) => {
     const platformName = PLATFORM_NAME[item.platform]
@@ -328,20 +294,6 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
             ))}
           </TabsList>
         </Tabs>
-        <div className="flex flex-wrap items-center gap-2">
-          <PlatformActionButton tab={tab} variant="outline" disabled={syncingPrice} onRun={syncPrice}>
-            {syncingPrice ? <Spinner size="sm" /> : <RefreshCw />}
-            同步价格
-          </PlatformActionButton>
-          <PlatformActionButton tab={tab} variant="outline" disabled={discover.isPending} onRun={startDiscover}>
-            {discover.isPending ? <Spinner size="sm" /> : <CloudDownload />}
-            从来源同步模型
-          </PlatformActionButton>
-          <PlatformActionButton tab={tab} onRun={setAddPlatform}>
-            <Plus />
-            手动添加
-          </PlatformActionButton>
-        </div>
       </div>
 
       <div>
@@ -360,7 +312,22 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
                   status={capabilityStatusFor(capabilities.data, platform)}
                   badge={<AdmissionBadge models={items} />}
                 >
-                  <CatalogMaintenance platform={platform} models={items} />
+                  <CatalogMaintenance
+                    platform={platform}
+                    models={items}
+                    extra={
+                      <>
+                        <Button size="xs" variant="outline" onClick={() => setAddPlatform(platform)}>
+                          <Plus />
+                          手动添加
+                        </Button>
+                        <Button size="xs" variant="outline" disabled={discover.isPending} onClick={() => startDiscover(platform)}>
+                          {discover.isPending && discover.variables === platform ? <Spinner size="sm" /> : <CloudDownload />}
+                          从来源同步模型
+                        </Button>
+                      </>
+                    }
+                  />
                 </CatalogStatusLine>
               )
             })}
@@ -392,8 +359,7 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
         ) : models.length === 0 ? (
           <EmptyState
             title="清单为空：不限制模型"
-            description="任何模型名都会放行，由账号自己的名单和映射决定能不能接。要限制放行范围，用上面的“恢复内置”“快捷添加”“同步号池上游”，或从来源同步、手动添加。"
-            action={<PlatformActionButton tab={tab} size="sm" onRun={startDiscover}><CloudDownload />从来源同步模型</PlatformActionButton>}
+            description="任何模型名都会放行，由账号自己的名单和映射决定能不能接。要限制放行范围，用上面“清单与放行”里的按钮往清单里加模型。"
           />
         ) : visible.length === 0 ? (
           <EmptyState title="没有匹配的模型" description="换个关键字或取消筛选。" />
@@ -470,9 +436,24 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
         noPadding
       >
         <div className="space-y-2 border-b px-4 py-3">
-          {platforms.map((platform) => (
-            <CatalogStatusLine key={platform} platform={platform} showPlatform={showPlatform} withSource status={pricingStatusFor(pricing.data, platform)} />
-          ))}
+          {platforms.map((platform) => {
+            const syncing = (platform === 'gemini' ? syncGeminiPrice : syncClaudePrice).isPending
+            return (
+              <CatalogStatusLine
+                key={platform}
+                platform={platform}
+                showPlatform={showPlatform}
+                withSource
+                status={pricingStatusFor(pricing.data, platform)}
+                action={
+                  <Button size="xs" variant="outline" disabled={syncing} onClick={() => syncPrice(platform)}>
+                    {syncing ? <Spinner size="sm" /> : <RefreshCw />}
+                    同步价格
+                  </Button>
+                }
+              />
+            )
+          })}
         </div>
         {pricing.isLoading ? (
           <LoadingState text="加载价格目录..." className="py-8" />
