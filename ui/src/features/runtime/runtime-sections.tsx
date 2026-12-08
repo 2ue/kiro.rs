@@ -21,6 +21,9 @@ ZeroUsageSidePolicyPatch,
 } from '@/types/api'
 import { ZERO_USAGE_FALLBACK_OPTIONS, resolveZeroUsageSide, zeroUsageSideError } from './zero-usage-repair'
 import { globalMappingSourcesOutsideEveryCatalog } from '@/features/models/model-catalog'
+import { tabModels } from '@/features/models/model-tabs'
+import { mergeNames } from '@/features/shared/filter-options'
+import { OptionSelect } from '@/features/shared/option-select'
 import type { Platform } from '@/types/routes'
 import { Check,Trash2 } from 'lucide-react'
 import { useEffect,useMemo,useState,type ReactNode } from 'react'
@@ -2843,6 +2846,8 @@ export function ModelMappingSection({
 }) {
   const [text, setText] = useState(() => JSON.stringify(mapping.rules, null, 2))
   const [error, setError] = useState<string | null>(null)
+  // 来源和目标都从模型清单里选；清单里没有的名字（比如上游自己的模型名）可以直接输入。
+  const modelNames = useMemo(() => mergeNames(tabModels(capabilities, 'all').map((item) => item.model)), [capabilities])
 
   useEffect(() => {
     setText(JSON.stringify(mapping.rules, null, 2))
@@ -2933,10 +2938,10 @@ export function ModelMappingSection({
                   <span className="lg:hidden">启用</span>
                   <Switch checked={rule.enabled !== false} onCheckedChange={(enabled) => updateRule(index, { enabled })} />
                 </label>
-                <Input className="font-mono text-xs" value={rule.source} placeholder="claude-opus-5" aria-label="来源模型名"
-                  onChange={(e) => updateRule(index, { source: e.target.value })} />
-                <Input className="font-mono text-xs" value={rule.target} placeholder="claude-opus-5-5" aria-label="目标模型名"
-                  onChange={(e) => updateRule(index, { target: e.target.value })} />
+                <OptionSelect value={rule.source} onChange={(source) => updateRule(index, { source })} options={modelNames}
+                  placeholder="claude-opus-5" searchPlaceholder="搜索模型" size="default" mono aria-label="来源模型名" />
+                <OptionSelect value={rule.target} onChange={(target) => updateRule(index, { target })} options={modelNames}
+                  placeholder="claude-opus-5-5" searchPlaceholder="搜索模型" size="default" mono aria-label="目标模型名" />
                 <Input value={rule.note ?? ''} placeholder="备注" aria-label="备注" onChange={(e) => updateRule(index, { note: e.target.value })} />
                 <Button variant="ghost" size="icon-sm" className="text-destructive hover:text-destructive"
                   onClick={() => removeRule(index)} title="删除规则">
