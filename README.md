@@ -121,7 +121,7 @@ curl --fail-with-body http://127.0.0.1:8990/claude/v1/messages \
   }'
 ```
 
-模型名应与接入账号实际支持的模型一致。Claude Code 的 `ANTHROPIC_BASE_URL` 可设置为 `http://127.0.0.1:8990/claude/cc`，鉴权使用下游密钥。地址必须带平台前缀，不带的返回 404（从旧版本升级见[升级注意](docs/platform-refactor/08-平台维度.md#10-平台前缀与上线迁移)）。
+模型名应与接入账号实际支持的模型一致。Claude Code 的 `ANTHROPIC_BASE_URL` 可设置为 `http://127.0.0.1:8990/claude/cc`，鉴权使用下游密钥。地址必须带平台前缀，不带的返回 404（从旧版本升级见[迁移步骤](docs/platform-refactor/08-平台维度.md#10-平台前缀与上线迁移)）。
 
 ### Docker
 
@@ -186,17 +186,17 @@ tag 推送后 `Publish Claude Pool Docker Images` 工作流会校验 tag 与 Car
 路由 `accountRule` 和账号 `routeRules` 都放行，账号才进入候选；模型限制同时生效。
 平台决定这条路由的一切协议行为：只接该平台的入口协议，`/v1/models` 返回该平台的模型，`modelRule` 按该平台的模型名写，缓存策略从该平台绑定的策略里选。路由创建后不能换平台。
 
-配置里的 `prefix` 是路由键，与地址一一对应；密钥的 `allowedRoutes`、账号的 `routeRules`、用量统计都用路由键：
+配置里的 `prefix` 是路由键，也就是地址前缀；密钥的 `allowedRoutes`、账号的 `routeRules`、用量统计都用它：
 
-| 地址 | 路由键 `prefix` | 说明 |
-|---|---|---|
-| `/claude` | `""` | Claude 默认路由，内置 |
-| `/claude/cc`、`/claude/ha`、`/claude/na` | `/cc`、`/ha`、`/na` | 内置 |
-| `/claude/{name}` | `/dfcache/{name}` | Claude 自定义路由 |
-| `/gemini` | `/gemini` | Gemini 默认路由，需要自己建 |
-| `/gemini/{name}` | `/gemini/{name}` | Gemini 自定义路由 |
+| 路由键（地址前缀） | 说明 |
+|---|---|
+| `/claude` | Claude 默认路由，内置 |
+| `/claude/cc`、`/claude/ha`、`/claude/na` | 内置 |
+| `/claude/{name}` | Claude 命名路由 |
+| `/gemini` | Gemini 默认路由，需要自己建 |
+| `/gemini/{name}` | Gemini 命名路由 |
 
-Claude 路由的键沿用引入 Gemini 之前的写法，所以已有的配置、密钥和历史用量不需要迁移；变的只是客户端访问的地址。上线迁移见[平台维度第 10 节](docs/platform-refactor/08-平台维度.md#10-平台前缀与上线迁移)。
+路由名是 1–64 个小写字母、数字、`.`、`_`、`-`，不能是 `v1`、`v1beta`、`api`。账号的 `routeRules` 写路由键，与请求所在的路由完全一致才匹配（`/claude` 不包含 `/claude/cc`）。从不带平台前缀的旧版本升级要迁移数据并更换客户端地址，步骤见[平台维度第 10 节](docs/platform-refactor/08-平台维度.md#10-平台前缀与上线迁移)。
 
 ### 策略
 
@@ -293,7 +293,6 @@ Gemini 当前支持 `returnRequestModel`，回写 `modelVersion`；其余 Claude
 | `CLAUDE_POOL_NEW_UI_*` | 对应 UI 变量的优先读取形式 |
 | `CLAUDE_POOL_CAPTURE_DIR` | 诊断采集目录，默认 `logs/llm-capture` |
 | `CLAUDE_POOL_HTTP_DRAIN_SECS` | 优雅退出时 HTTP 排空等待，默认 `45s` |
-| `CLAUDE_POOL_LEGACY_ROUTE_PATHS` | 升级过渡开关，默认关闭。设为 `1` 时没有平台前缀的旧地址（`/v1/...`、`/cc/...`、`/dfcache/{name}/...`）仍然可用；客户端换完地址后去掉 |
 | `CLAUDE_POOL_IMAGE`、`CLAUDE_POOL_VERSION` | Compose 镜像仓库与 tag，默认 `ghcr.io/2ue/claude-pool:latest` |
 | `CLAUDE_POOL_POSTGRES_DB`、`CLAUDE_POOL_POSTGRES_USER`、`CLAUDE_POOL_POSTGRES_PASSWORD` | Compose 数据库名、用户、密码 |
 | `CLAUDE_POOL_POSTGRES_PORT`、`CLAUDE_POOL_REDIS_PORT` | 本地依赖宿主端口，默认 `25432`、`26379` |
@@ -304,7 +303,7 @@ Gemini 当前支持 `returnRequestModel`，回写 `modelVersion`；其余 Claude
 
 ```json
 {
-  "prefix": "/dfcache/team",
+  "prefix": "/claude/team",
   "name": "团队严格边界策略",
   "enabled": true,
   "cachePolicy": { "cacheType": "bounded_high_cache", "routeNamespace": true },
@@ -336,12 +335,12 @@ Gemini 当前支持 `returnRequestModel`，回写 `modelVersion`；其余 Claude
 
 `count_tokens` 的完整路径在 `/messages` 下。自定义路由必须先定义；没有平台前缀、路由没配或协议与平台不符的地址返回 404，错误体按请求所用协议的格式。
 
-| 内置路由的地址 | 路由键 | 默认 `cacheType` | 默认 reportedUsage |
-|---|---|---|---|
-| `/claude` | `""` | `current_high_cache` | 继承默认字段策略 |
-| `/claude/cc` | `/cc` | `current_high_cache` | input `sample-max=96`；creation `sample-target=3000`，倍率 `1.2` |
-| `/claude/ha` | `/ha` | `current_high_cache` | input `sample-max=96` |
-| `/claude/na` | `/na` | `no_cache` | 继承默认字段策略 |
+| 内置路由 | 默认 `cacheType` | 默认 reportedUsage |
+|---|---|---|
+| `/claude` | `current_high_cache` | 继承默认字段策略 |
+| `/claude/cc` | `current_high_cache` | input `sample-max=96`；creation `sample-target=3000`，倍率 `1.2` |
+| `/claude/ha` | `current_high_cache` | input `sample-max=96` |
+| `/claude/na` | `no_cache` | 继承默认字段策略 |
 
 这些差异来自路由定义，修改路由策略即可改变。Claude 流保活由适配器生成 SSE `event: ping` 帧，详见[流式保活与代理超时](docs/streaming-keepalive.md)。
 

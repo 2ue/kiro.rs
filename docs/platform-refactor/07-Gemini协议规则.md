@@ -24,7 +24,7 @@
 
 ## 1. 入口
 
-Gemini 路由的地址是 `/gemini`（默认路由）或 `/gemini/{路由名}`，路由键与地址相同（[08 第 6.3 节](08-平台维度.md#63-路由)）；路由名不能是 `v1`、`v1beta`。Gemini 适配器的 `ingress_routes()` 声明以下路径（相对路由的地址 `P`）：
+Gemini 路由的地址是 `/gemini`（默认路由）或 `/gemini/{路由名}`，路由键就是地址（[08 第 6.3 节](08-平台维度.md#63-路由)）；路由名不能是 `v1`、`v1beta`、`api`。Gemini 适配器的 `ingress_routes()` 声明以下路径（相对路由的地址 `P`）：
 
 | 方法 | 路径 | 动作 |
 |---|---|---|
@@ -53,7 +53,7 @@ Gemini 路由的地址是 `/gemini`（默认路由）或 `/gemini/{路由名}`�
 
 不按请求头或查询参数猜协议：同一条路由上这两条路径只有一种应答格式，两个平台有同名模型时返回的也只是路由平台的那一个。
 
-实现：网关入口先把地址换成内部路径（`/claude/…` → Claude 的路由键 + 接口路径，`/gemini/…` 不变）。`gateway::protocol_router::dispatch` 按内部路径定平台：`/gemini` 下的归 Gemini，其余看匹配到的路由（都是 Claude 路由）；结果传给 `DownstreamProtocol::owns_request(method, uri, route_platform)`，Gemini 的实现对共用路径只在平台是 Gemini 时接手。其余接口路径只属于一个协议：`…/v1beta/models…` 与 `POST …/v1/models/{model_action}` 属于 Gemini；`…/v1/messages…` 属于 Claude。协议与地址的平台不符时返回 404，错误体用请求所用协议的格式。
+实现：`gateway::protocol_router::dispatch` 按地址的第一段定平台（`/claude` 下的归 Claude，`/gemini` 下的归 Gemini，都不是时没有平台、按通用的 404 处理）；结果传给 `DownstreamProtocol::owns_request(method, uri, route_platform)`，Gemini 的实现对共用路径只在平台是 Gemini 时接手。其余接口路径只属于一个协议：`…/v1beta/models…` 与 `POST …/v1/models/{model_action}` 属于 Gemini；`…/v1/messages…` 属于 Claude。协议与地址的平台不符时返回 404，错误体用请求所用协议的格式。
 
 ### 1.3 不挂载
 
