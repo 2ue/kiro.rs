@@ -194,7 +194,7 @@ export function injectionPrefixChanges(
   return changes
 }
 
-/** 确认弹窗里的一句话：`任务质量（/cc、/dfcache/a）；身份声明（/）`。 */
+/** 确认弹窗里的一句话：`任务质量（/claude/cc、/claude/a）；身份声明（/claude）`。 */
 export function describePrefixChanges(changes: InjectionPrefixChange[]): string {
   return changes.map((change) => `${change.name}（${change.routes.join('、')}）`).join('；')
 }

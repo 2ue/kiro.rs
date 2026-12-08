@@ -15,7 +15,7 @@ import type { RouteConfig } from '../src/types/routes.ts'
 
 const route = (patch: Partial<RouteConfig> = {}): RouteConfig => ({
   id: 7,
-  prefix: '/dfcache/team-a',
+  prefix: '/claude/team-a',
   name: '团队 A',
   enabled: false,
   cachePolicy: { cacheType: 'prefix_tool', routeNamespace: true, prefixTool: { coverageRatio: 0.8 }, cacheTtl: { account: 'force_1h' } },
@@ -49,14 +49,14 @@ test('导出只含策略字段和版本号，不含 id、前缀与启用状态',
   assert.equal(exported.format, ROUTE_POLICY_FORMAT)
   assert.equal(exported.version, ROUTE_POLICY_VERSION)
   assert.equal(exported.exportedAt, '2026-01-02T03:04:05.000Z')
-  // 来源路由写的是它的地址（平台开头），不是路由键。
+  // 来源路由写的是路由键，也就是它的地址（平台开头）。
   assert.equal(exported.sourceRoute, '/claude/team-a')
   for (const key of ['id', 'prefix', 'enabled']) assert.equal(key in exported, false, key)
   assert.equal(exported.reportedUsage, null)
   // 空设置不导出。
   assert.deepEqual(exported.promptInjection, { taskQuality: { enabled: true } })
   assert.deepEqual(exported.features, { thinkingTrigger: 'always', payloadGuard: null, historySanitize: true })
-  assert.equal(buildRoutePolicyFile(route({ prefix: '' })).sourceRoute, '/claude')
+  assert.equal(buildRoutePolicyFile(route({ prefix: '/claude' })).sourceRoute, '/claude')
   // Gemini 路由：平台由路由键决定，导出文件里写明 platform。
   const gemini = buildRoutePolicyFile(route({ prefix: '/gemini/team-a' }))
   assert.equal(gemini.sourceRoute, '/gemini/team-a')
@@ -127,7 +127,7 @@ test('不认识的字段和非法取值逐项报错', () => {
 })
 
 test('文件里带 id、前缀或启用状态时忽略它们并列出，前缀不会被导入', () => {
-  const imported = ok(JSON.stringify(file({ id: 3, prefix: '/cc', enabled: false })))
+  const imported = ok(JSON.stringify(file({ id: 3, prefix: '/claude/cc', enabled: false })))
   assert.equal(imported.ignored.length, 3)
   assert.ok(imported.ignored.every((item) => item.includes('路由本身不随策略导入')))
   assert.equal(routeFromImportedPolicy(imported.policy).prefix, '')
@@ -144,7 +144,7 @@ test('兼容 main 版本 2：字段名映射，Kiro 专属字段忽略并列出'
     format: MAIN_ROUTE_POLICY_FORMAT,
     version: 2,
     exportedAt: '2026-01-01T00:00:00.000Z',
-    sourceRoute: '/cc',
+    sourceRoute: '/claude/cc',
     cachePolicy: {
       cacheType: 'kiro_rs_tool_plus',
       routeNamespace: false,
@@ -162,7 +162,7 @@ test('兼容 main 版本 2：字段名映射，Kiro 专属字段忽略并列出'
     features: { thinkingModelName: true, thinkingTrigger: 'real_request', channelLeakGuard: true, modelDrivenWebSearch: false },
   }))
   assert.equal(imported.origin, 'main')
-  assert.equal(imported.sourceRoute, '/cc')
+  assert.equal(imported.sourceRoute, '/claude/cc')
   assert.equal(imported.name, null)
   assert.deepEqual(imported.policy.cachePolicy, {
     cacheType: 'prefix_tool_plus',
@@ -232,7 +232,9 @@ test('账号规则里当前实例没有的账号 ID', () => {
 })
 
 test('导出文件名', () => {
-  assert.equal(routePolicyFileName('/dfcache/team-a'), 'route-policy-dfcache-team-a.json')
+  assert.equal(routePolicyFileName('/claude/team-a'), 'route-policy-claude-team-a.json')
+  assert.equal(routePolicyFileName('/claude'), 'route-policy-claude.json')
+  assert.equal(routePolicyFileName('/gemini/team'), 'route-policy-gemini-team.json')
   assert.equal(routePolicyFileName('/'), 'route-policy-root.json')
 })
 

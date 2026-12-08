@@ -2,21 +2,23 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { rankUsageFilter } from '../src/features/overview/rank-links.ts'
-import { previewRoutePrefix, routePrefixForEndpoint } from '../src/features/routes/route-utils.ts'
+import { routePrefixForEndpoint } from '../src/features/routes/route-utils.ts'
 
 const KEY_ID = 'A'.repeat(64)
 
 test('入口推路由前缀与后端 usage_route_prefix_for_endpoint 同一口径', () => {
   for (const [endpoint, expected] of [
+    ['/claude/v1/messages', '/claude'],
+    ['/claude/v1/messages/count_tokens', '/claude'],
+    // 没有平台前缀的历史入口：版本段之前为空，归到 "/"。
     ['/v1/messages', '/'],
-    ['/v1/messages/count_tokens', '/'],
-    ['/cc/v1/messages', '/cc'],
-    ['/cc/v1/messages/count_tokens', '/cc'],
-    ['/dfcache/team-a/v1/messages', '/dfcache/team-a'],
-    // 自定义路由名本身含 v1：取最后一个 /v1/ 之前的部分。
-    ['/dfcache/v1/v1/messages', '/dfcache/v1'],
-    ['/cc/v1', '/cc'],
-    ['  /ha/v1/messages  ', '/ha'],
+    ['/claude/cc/v1/messages', '/claude/cc'],
+    ['/claude/cc/v1/messages/count_tokens', '/claude/cc'],
+    ['/claude/team-a/v1/messages', '/claude/team-a'],
+    // 路径里有两个版本段：取最后一个 /v1/ 之前的部分。
+    ['/claude/v1/v1/messages', '/claude/v1'],
+    ['/claude/cc/v1', '/claude/cc'],
+    ['  /claude/ha/v1/messages  ', '/claude/ha'],
     ['', 'unknown'],
     ['unknown', 'unknown'],
     ['/healthz', '/healthz'],
@@ -27,18 +29,11 @@ test('入口推路由前缀与后端 usage_route_prefix_for_endpoint 同一口�
   assert.equal(routePrefixForEndpoint(null), 'unknown')
 })
 
-test('注入预览的默认路由写成 /v1，其余为归一化前缀', () => {
-  assert.equal(previewRoutePrefix(''), '/v1')
-  assert.equal(previewRoutePrefix('/v1'), '/v1')
-  assert.equal(previewRoutePrefix('/'), '/v1')
-  assert.equal(previewRoutePrefix('/cc/'), '/cc')
-  assert.equal(previewRoutePrefix('/dfcache/team'), '/dfcache/team')
-})
-
 test('路由页签按路径所属的路由前缀筛，不再只按路径子串（会混进其它路由）', () => {
-  assert.deepEqual(rankUsageFilter('paths', '/v1/messages'), { route: '/', endpoint: '/v1/messages' })
-  assert.deepEqual(rankUsageFilter('paths', '/cc/v1/messages/count_tokens'), { route: '/cc', endpoint: '/cc/v1/messages/count_tokens' })
-  assert.deepEqual(rankUsageFilter('paths', '/dfcache/v1/v1/messages'), { route: '/dfcache/v1', endpoint: '/dfcache/v1/v1/messages' })
+  assert.deepEqual(rankUsageFilter('paths', '/claude/v1/messages'), { route: '/claude', endpoint: '/claude/v1/messages' })
+  assert.deepEqual(rankUsageFilter('paths', '/gemini/team/v1beta/models/{model}:generateContent'), { route: '/gemini/team', endpoint: '/gemini/team/v1beta/models/{model}:generateContent' })
+  assert.deepEqual(rankUsageFilter('paths', '/claude/cc/v1/messages/count_tokens'), { route: '/claude/cc', endpoint: '/claude/cc/v1/messages/count_tokens' })
+  assert.deepEqual(rankUsageFilter('paths', '/claude/v1/v1/messages'), { route: '/claude/v1', endpoint: '/claude/v1/v1/messages' })
   // 推不出路由的路径只按路径筛。
   assert.deepEqual(rankUsageFilter('paths', '/healthz'), { endpoint: '/healthz' })
 })

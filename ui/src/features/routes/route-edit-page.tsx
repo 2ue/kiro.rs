@@ -54,7 +54,7 @@ import {
   accountAllowsRoute,
   displayRoutePrefix,
   isBuiltinRoute,
-  previewRoutePrefix,
+  normalizeRoutePrefix,
   resolveRouteEditTab,
   routeBaseUrl,
   ROUTE_EDIT_TABS,
@@ -306,8 +306,8 @@ export function RouteEditPage() {
             desc="按已保存的配置（全局注入模板、各路由已保存的注入开关和路由功能）模拟一次请求，看最终会注入哪些提示词；本页未保存的改动保存后才会体现。预览不改配置，也不发到上游。"
           >
             <InjectionPreviewPanel
-              routes={(routes.data ?? []).map((r) => previewRoutePrefix(r.prefix))}
-              initialRoute={previewRoutePrefix(prefix)}
+              routes={(routes.data ?? []).map((r) => normalizeRoutePrefix(r.prefix))}
+              initialRoute={normalizeRoutePrefix(prefix)}
               catalog={catalog.data?.items ?? []}
               draft={{ promptInjection: runtime.data.promptInjection, routeFeatures: runtime.data.routeFeatures }}
               note={dirty

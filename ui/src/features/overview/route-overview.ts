@@ -1,20 +1,20 @@
 import type { RouteConfig, UsageOverviewRouteRow, UsageRouteLatencyRow } from '@/types/api'
 import { cacheHitRate } from './cache-hit-rate.ts'
-import { displayRoutePrefix, displayUsageRoute, routeCustomName, sortRoutes, UNKNOWN_USAGE_ROUTE, usageRouteKey } from '../routes/route-utils.ts'
+import { displayRoutePrefix, normalizeRoutePrefix, routeCustomName, sortRoutes, UNKNOWN_USAGE_ROUTE } from '../routes/route-utils.ts'
 
 /** 后端用量里无法解析出路由前缀的入口。 */
 export const UNKNOWN_ROUTE_KEY = UNKNOWN_USAGE_ROUTE
 
-/** 用量与筛选里的路由键：Claude 默认路由为 "/"，其它为归一化的路由键（与后端口径一致）。展示时换成对外地址。 */
+/** 用量与筛选里的路由键：就是归一化的路由键（地址前缀），与后端口径一致。 */
 export function routeUsageKey(prefix: string): string {
-  return usageRouteKey(prefix)
+  return normalizeRoutePrefix(prefix)
 }
 
 /** `unverified`：路由配置还没加载成功，无法判断该前缀是否已删除。 */
 export type RouteRowStatus = 'enabled' | 'disabled' | 'deleted' | 'unknown' | 'unverified'
 
 export type RouteOverviewRow = {
-  /** 路由键："/"、"/cc"、"/dfcache/x"、"/gemini/x"，或 `unknown` */
+  /** 路由键："/claude"、"/claude/cc"、"/gemini/x"；没有平台前缀的历史入口是 "/"、"/cc" 这样的旧写法；推不出时为 `unknown` */
   key: string
   /** 已配置的路由；用量里出现但配置里已不存在时为空 */
   route?: RouteConfig
@@ -30,14 +30,14 @@ function routeName(route: RouteConfig): string {
 }
 
 /**
- * 路由显示名解析：配置里的名称与地址不同时写成"名称 地址"，相同或找不到时只写地址（平台开头的对外前缀）。
+ * 路由显示名解析：配置里的名称与地址不同时写成"名称 地址"，相同或找不到时只写地址（路由键）。
  * 图例和统计卡都用它，保证同一个路由在页面上只有一种叫法。
  */
 export function routeLabelResolver(configs: RouteConfig[]): (routeKey: string) => string {
   const byKey = new Map(configs.map((route) => [routeUsageKey(route.prefix), route]))
   return (routeKey) => {
     if (routeKey === UNKNOWN_ROUTE_KEY) return '未识别入口'
-    const address = displayUsageRoute(routeKey)
+    const address = routeKey
     const route = byKey.get(routeKey)
     if (!route) return address
     const name = routeName(route)
@@ -78,7 +78,7 @@ export function buildRouteOverviewRows(
       .map((item) => ({
         key: item.route,
         route: undefined,
-        name: item.route === UNKNOWN_ROUTE_KEY ? '未识别入口' : displayUsageRoute(item.route),
+        name: item.route === UNKNOWN_ROUTE_KEY ? '未识别入口' : item.route,
         status: (item.route === UNKNOWN_ROUTE_KEY ? 'unknown' : configsLoaded ? 'deleted' : 'unverified') as RouteRowStatus,
         usage: item,
         latency: latencyByKey.get(item.route),

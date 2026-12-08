@@ -102,31 +102,33 @@ test('接入说明使用真实代理路由和本地 origin，两平台认证保�
 })
 
 test('接入说明按平台指向该平台的路由，地址以平台开头，不会把 Gemini 客户端指到 Claude 路由', () => {
-  // 路由的平台由路由键决定：/gemini 下的是 Gemini 路由，其余是 Claude 路由。
+  // 路由的平台由路由键决定：/claude 下的是 Claude 路由，/gemini 下的是 Gemini 路由。
   const routes = [
-    { prefix: '', enabled: true },
-    { prefix: '/cc', enabled: true },
+    { prefix: '/claude', enabled: true },
+    { prefix: '/claude/cc', enabled: true },
     { prefix: '/gemini/zz', enabled: true, platform: 'gemini' as const },
     { prefix: '/gemini/aa', enabled: true },
     { prefix: '/gemini/off', enabled: false, platform: 'gemini' as const },
   ]
-  assert.equal(accessRoutePrefix(routes, 'claude'), '/cc')
+  assert.equal(accessRoutePrefix(routes, 'claude'), '/claude/cc')
   // 只在已启用的 Gemini 路由里选，按路由页的顺序取第一条。
   assert.equal(accessRoutePrefix(routes, 'gemini'), '/gemini/aa')
   assert.equal(accessRoutePrefix(routes.slice(0, 2), 'gemini'), null)
-  // 有默认路由 /gemini 时它排在最前；Claude 的 /cc 停用后示例退到默认路由（路由键为空串）。
-  const withDefaults = [{ prefix: '', enabled: true }, { prefix: '/cc', enabled: false }, { prefix: '/gemini/aa', enabled: true }, { prefix: '/gemini', enabled: true }]
+  // 有默认路由 /gemini 时它排在最前；Claude 的 /claude/cc 停用后示例退到默认路由 /claude。
+  const withDefaults = [{ prefix: '/claude', enabled: true }, { prefix: '/claude/cc', enabled: false }, { prefix: '/gemini/aa', enabled: true }, { prefix: '/gemini', enabled: true }]
   assert.equal(accessRoutePrefix(withDefaults, 'gemini'), '/gemini')
-  assert.equal(accessRoutePrefix(withDefaults, 'claude'), '')
-  assert.equal(accessRoutePrefix([{ prefix: '/cc', enabled: false }], 'claude'), null)
+  assert.equal(accessRoutePrefix(withDefaults, 'claude'), '/claude')
+  // Gemini 也优先取名为 cc 的路由。
+  assert.equal(accessRoutePrefix([...withDefaults, { prefix: '/gemini/cc', enabled: true }], 'gemini'), '/gemini/cc')
+  assert.equal(accessRoutePrefix([{ prefix: '/claude/cc', enabled: false }], 'claude'), null)
 
-  const value = clientAccessExamples('http://127.0.0.1:9023/', { claude: '', gemini: '/gemini/aa' })
+  const value = clientAccessExamples('http://127.0.0.1:9023/', { claude: '/claude', gemini: '/gemini/aa' })
   assert.equal(value.claude.env, 'ANTHROPIC_API_KEY=<请求 Key>\nANTHROPIC_BASE_URL=http://127.0.0.1:9023/claude')
   assert.equal(value.claude.curl, "curl 'http://127.0.0.1:9023/claude/v1/models' -H 'x-api-key: <请求 Key>'")
   assert.equal(value.gemini.curl, "curl 'http://127.0.0.1:9023/gemini/aa/v1beta/models' -H 'x-goog-api-key: <请求 Key>'")
   assert.equal(value.gemini.generate, 'http://127.0.0.1:9023/gemini/aa/v1beta/models/<真实模型 ID>:generateContent')
-  // Claude 自定义路由的路由键是 /dfcache/{name}，地址是 /claude/{name}；Gemini 默认路由的地址就是 /gemini。
-  const custom = clientAccessExamples('http://h', { claude: '/dfcache/team', gemini: '/gemini' })
+  // 路由键就是地址：Claude 命名路由 /claude/{name}，Gemini 默认路由 /gemini。
+  const custom = clientAccessExamples('http://h', { claude: '/claude/team', gemini: '/gemini' })
   assert.equal(custom.claude.env, 'ANTHROPIC_API_KEY=<请求 Key>\nANTHROPIC_BASE_URL=http://h/claude/team')
   assert.equal(custom.gemini.generate, 'http://h/gemini/v1beta/models/<真实模型 ID>:generateContent')
   const none = clientAccessExamples('http://h', { claude: null, gemini: null })

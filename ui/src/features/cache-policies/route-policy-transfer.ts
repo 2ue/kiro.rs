@@ -205,7 +205,7 @@ export function buildRoutePolicyFile(route: RouteConfig, now: Date = new Date())
     modelRule: clone(route.modelRule ?? { mode: 'allow_all', rules: [] }),
     // 文件不带路由键，所以把平台写进文件（路由的平台由路由键决定）。
     // Claude 路由不写 platform：文件与单平台时期导出的一样，旧版本控制台也能导入。
-    ...(route.platform === 'gemini' || platformForRoutePrefix(route.prefix ?? '') === 'gemini' ? { platform: 'gemini' as const } : {}),
+    ...((platformForRoutePrefix(route.prefix ?? '') ?? route.platform) === 'gemini' ? { platform: 'gemini' as const } : {}),
   }
 }
 

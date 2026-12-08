@@ -14,7 +14,6 @@ import type {
   RouteFeaturesConfig,
 } from '@/types/api'
 import { BLOCK_REASON_LABEL, THINKING_TRIGGER_LABEL } from './injection-model'
-import { publicEndpointPath } from '@/features/routes/route-utils'
 
 const STATUS_LABEL = { applied: '已注入', not_triggered: '未触发', blocked: '不注入' } as const
 const STATUS_TONE = { applied: 'success', not_triggered: 'neutral', blocked: 'neutral' } as const
@@ -40,10 +39,10 @@ function BoolField({ id, label, checked, onChange }: { id: string; label: string
   )
 }
 
-/** 默认选中的路由：调用方指定且在列表里时用它，否则沿用 /cc → 第一个 → /v1。 */
+/** 默认选中的路由：调用方指定且在列表里时用它，否则 /claude/cc → 第一个 → 默认路由 /claude。 */
 function defaultPreviewRoute(routes: string[], initialRoute?: string): string {
   if (initialRoute && routes.includes(initialRoute)) return initialRoute
-  return routes.includes('/cc') ? '/cc' : routes[0] ?? '/v1'
+  return routes.includes('/claude/cc') ? '/claude/cc' : routes[0] ?? '/claude'
 }
 
 export function InjectionPreviewPanel({
@@ -53,7 +52,7 @@ export function InjectionPreviewPanel({
   draft,
   note = '使用页面上还没保存的设置。后端走和真实请求相同的注入与转换代码，不访问上游，也不会保存任何东西。',
 }: {
-  /** 预览接口认的路由写法：默认路由为 `/v1`，其余为前缀 */
+  /** 路由键（地址前缀），例如 `/claude`、`/claude/cc` */
   routes: string[]
   /** 默认选中的路由（例如正在编辑的路由）；不在列表里时忽略 */
   initialRoute?: string
@@ -161,7 +160,7 @@ export function InjectionPreviewPanel({
         )}
         {result && (
           <>
-            <div className="text-xs text-muted-foreground">入口：<code>{publicEndpointPath(result.endpoint)}</code></div>
+            <div className="text-xs text-muted-foreground">入口：<code>{result.endpoint}</code></div>
             {result.error && <Callout tone="error">这个请求会被拒绝：{result.error}</Callout>}
             <div className="flex flex-wrap gap-2 text-xs">
               <Badge tone="neutral">-thinking 模型名：{result.features.thinkingModelName ? '开' : '关'}</Badge>

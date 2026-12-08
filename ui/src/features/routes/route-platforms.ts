@@ -5,11 +5,11 @@ import {platformForRoutePrefix,routeBaseUrl} from './route-utils.ts'
 export const ROUTE_PLATFORMS: ReadonlyArray<{value:Platform;label:string}> = [{value:'claude',label:'Claude'},{value:'gemini',label:'Gemini'}]
 
 /**
- * 路由的平台。已保存的路由由路由键决定（`/gemini` 下的是 Gemini，其余是 Claude），后端输出的 platform 字段与它一致；
- * 还没有路由键的草稿（导入的策略文件）看 platform 字段。
+ * 路由的平台。由路由键决定（`/claude` 下的是 Claude，`/gemini` 下的是 Gemini），后端输出的 platform 字段与它一致；
+ * 还没有路由键的草稿（导入的策略文件）看 platform 字段，没写时是 Claude。
  */
 export function routePlatform(route: Pick<RouteConfig,'platform'>&{prefix?:string}): Platform {
-  return route.platform==='gemini'||platformForRoutePrefix(route.prefix??'')==='gemini' ? 'gemini' : 'claude'
+  return platformForRoutePrefix(route.prefix??'') ?? (route.platform==='gemini' ? 'gemini' : 'claude')
 }
 /** 给路由草稿写上平台字段（新建时用）。Claude 不写 platform 字段，与后端输出同形。 */
 export function setRoutePlatform<T extends Pick<RouteConfig,'platform'>>(route:T,platform:Platform):T {

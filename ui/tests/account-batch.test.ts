@@ -120,7 +120,7 @@ test('代理：清空发 null（没有代理的账号跳过），设置只在地
 })
 
 test('路由：不限制时清空规则；支持模型四种操作，比较忽略大小写', () => {
-  assert.deepEqual(buildBatchUpdate(base, { route: { routeMode: 'deny_list', routeRules: ['/cc'] } }).update, { routeMode: 'deny_list', routeRules: ['/cc'] })
+  assert.deepEqual(buildBatchUpdate(base, { route: { routeMode: 'deny_list', routeRules: ['/claude/cc'] } }).update, { routeMode: 'deny_list', routeRules: ['/claude/cc'] })
   assert.deepEqual(applySupportedModelsEdit(['a', 'B'], { mode: 'append', models: ['b', 'c'] }), ['a', 'B', 'c'])
   assert.deepEqual(applySupportedModelsEdit(['a', 'B'], { mode: 'remove', models: ['b'] }), ['a'])
   assert.deepEqual(applySupportedModelsEdit(['a'], { mode: 'replace', models: ['x', 'X'] }), ['x'])

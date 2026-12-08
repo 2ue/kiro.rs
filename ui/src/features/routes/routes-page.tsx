@@ -338,8 +338,8 @@ export function RoutesPage() {
     }
   };
   const creatorPlatform: Platform = creator?.platform ?? "claude";
-  /** 新路由的路由键：平台 + 路由名。空串是 Claude 的默认路由（已存在），所以下面一律与 null 比较。 */
-  const creatorNameError = creator ? routeNameError(creatorPlatform, creator.name) : null;
+  /** 新路由的路由键：`/{平台}/{路由名}`，没填路由名是该平台的默认路由；路由名非法时为 null。 */
+  const creatorNameError = creator ? routeNameError(creator.name) : null;
   const normalizedNewPrefix = creator ? routePrefixForPlatform(creatorPlatform, creator.name) : null;
   const newAddress = normalizedNewPrefix === null ? null : displayRoutePrefix(normalizedNewPrefix);
   const duplicate = normalizedNewPrefix !== null && routes.some((r) => normalizeRoutePrefix(r.prefix) === normalizedNewPrefix);

@@ -39,7 +39,7 @@ import { useModelPricing, useSyncModelPricing } from '@/hooks/use-models'
 import { getUsageRecords } from '@/api/usage-dashboard'
 import { getAccounts } from '@/api/accounts'
 import { getRoutes } from '@/api/routes'
-import { displayRoutePrefix, displayUsageRoute, internalRoutePath, publicEndpointPath, routeCustomName, sortRoutes, usageRouteKey } from '@/features/routes/route-utils'
+import { displayRoutePrefix, routeCustomName, sortRoutes } from '@/features/routes/route-utils'
 import { cacheWriteTtlMarker, cacheWriteTtlTitle } from './cache-ttl-label'
 import { formatDate, formatCompact, formatNumber, formatPercent, formatUsdCsv, formatUsdFixed2, ratio } from '@/lib/format'
 import { normalizeRequestApiKeyId } from '@/lib/request-api-key-id'
@@ -300,9 +300,9 @@ function RouteTargetSelect({
   const routes = useQuery({ queryKey: ['routes'], queryFn: getRoutes, staleTime: 30_000 })
   const options = useMemo(
     () => sortRoutes((routes.data ?? []).filter((route) => !platform || routePlatform(route) === platform)).map((route) => {
-      // 筛选值是用量里的路由键，选项显示的是平台开头的地址。
-      const key = usageRouteKey(route.prefix)
-      const address = displayRoutePrefix(route.prefix)
+      // 筛选值与显示的地址都是路由键。
+      const key = displayRoutePrefix(route.prefix)
+      const address = key
       const name = routeCustomName(route)
       return { key, label: name ? `${name} · ${address}` : address, enabled: route.enabled }
     }),
@@ -311,7 +311,7 @@ function RouteTargetSelect({
   // 从总览带过来的前缀可能已在路由页删除：保留为一个选项，否则下拉显示不出当前条件。
   // 只有路由配置读取成功后才判断“已删除”；加载中或读取失败时只显示前缀本身。
   const missing = value !== ALL_ROUTES && !options.some((option) => option.key === value)
-  const missingLabel = routes.isSuccess ? `${displayUsageRoute(value)}（已删除）` : displayUsageRoute(value)
+  const missingLabel = routes.isSuccess ? `${value}（已删除）` : value
   return (
     <Select value={value} onValueChange={onChange}>
       <SelectTrigger size="sm" className="w-full">
@@ -526,8 +526,7 @@ function RecordsView({
   const [requestId, setRequestId] = useState(() => searchParams.get('requestId') ?? '')
   const [requestApiKeyId, setRequestApiKeyId] = useState(() => searchParams.get('requestApiKeyId') ?? '')
   const [model, setModel] = useState(() => searchParams.get('model') ?? '')
-  // 用量记录里的入口是内部路径；输入框显示平台开头的地址，查询时再换算回去。
-  const [endpoint, setEndpoint] = useState(() => publicEndpointPath(searchParams.get('endpoint') ?? ''))
+  const [endpoint, setEndpoint] = useState(() => searchParams.get('endpoint') ?? '')
   const [conversationId, setConversationId] = useState(() => searchParams.get('conversationId') ?? '')
   // 总览账号表、账号卡跳过来时带 accountId；老链接的 externalPoolId 也认。
   const initialAccountId = Number(searchParams.get('accountId') ?? searchParams.get('externalPoolId'))
@@ -586,7 +585,7 @@ function RecordsView({
     }
     if (qValue) next.q = qValue
     if (modelD.trim()) next.model = modelD.trim()
-    if (endpointD.trim()) next.endpoint = internalRoutePath(endpointD.trim()) ?? endpointD.trim()
+    if (endpointD.trim()) next.endpoint = endpointD.trim()
     if (conversationIdD.trim()) next.conversationId = conversationIdD.trim()
     if (selectedAccountId !== undefined) next.accountId = selectedAccountId
     if (route !== ALL_ROUTES) next.route = route
@@ -797,7 +796,7 @@ function RecordsView({
                   </FilterField>
                   <FilterField label="入口路径">
                     <Input
-                      placeholder="/cc/v1/messages"
+                      placeholder="/claude/cc/v1/messages"
                       value={endpoint}
                       onChange={(e) => { setEndpoint(e.target.value); setPage(1) }}
                       className="h-8 text-xs"
@@ -986,7 +985,7 @@ function RecordsView({
                                 上游模型不一致
                               </Badge>
                             )}
-                            <Badge title={publicEndpointPath(record.endpoint) || '-'}>{publicEndpointPath(record.endpoint) || '-'}</Badge>
+                            <Badge title={record.endpoint || '-'}>{record.endpoint || '-'}</Badge>
                             {record.simulated && <Badge tone="warning">{sourceLabel(record.usageSource)}</Badge>}
                             {!record.simulated && <Badge tone="neutral">{sourceLabel(record.usageSource)}</Badge>}
                           </div>

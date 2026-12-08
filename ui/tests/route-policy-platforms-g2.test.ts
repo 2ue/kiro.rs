@@ -11,7 +11,7 @@ import { routePlatform } from '../src/features/routes/route-platforms.ts'
 import type { Platform, RouteConfig } from '../src/types/routes.ts'
 
 const route = (platform?: Platform): RouteConfig => ({
-  id: 4, prefix: '/cc', name: 'test', enabled: true,
+  id: 4, prefix: platform === 'gemini' ? '/gemini/cc' : '/claude/cc', name: 'test', enabled: true,
   cachePolicy: {}, features: {}, promptInjection: {},
   accountRule: { mode: 'allow_all', rules: [] },
   modelRule: { mode: 'allow_list', rules: ['shared-model'] },

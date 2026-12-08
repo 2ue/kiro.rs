@@ -113,12 +113,12 @@ test('全部默认值设为关 / 全部恢复新装默认只改全局默认', ()
 
 test('路由矩阵：显式设置、跟随默认、strict 拦截与空文本都标出来，顺序跟传入一致', () => {
   const rows = routeInjectionMatrix(
-    [route(1, ''), route(2, '/cc', { taskQuality: { enabled: false }, identityPrompt: { enabled: true } }, false)],
+    [route(1, '/claude'), route(2, '/claude/cc', { taskQuality: { enabled: false }, identityPrompt: { enabled: true } }, false)],
     catalog,
     config(),
     false,
   )
-  // 矩阵里的 prefix 是展示用的地址（平台开头）。
+  // 矩阵里的 prefix 就是路由键。
   assert.deepEqual(rows.map((row) => [row.id, row.prefix, row.enabled]), [[1, '/claude', true], [2, '/claude/cc', false]])
   const cells = (index: number) => rows[index]!.cells.map((cell) => `${cell.id}:${cell.state}${cell.explicit ? '·' : ''}`)
   assert.deepEqual(cells(0), ['taskQuality:on', 'languageConstraint:off', 'custom:blocked', 'identityPrompt:off'])
@@ -131,7 +131,7 @@ test('路由矩阵：显式设置、跟随默认、strict 拦截与空文本都�
 })
 
 test('缓存前缀变化：文本改动只影响开着这一项的路由', () => {
-  const routes = [route(1, ''), route(2, '/cc', { taskQuality: { enabled: false } })]
+  const routes = [route(1, '/claude'), route(2, '/claude/cc', { taskQuality: { enabled: false } })]
   const changes = injectionPrefixChanges(
     catalog,
     { config: config(), routes },
@@ -143,14 +143,14 @@ test('缓存前缀变化：文本改动只影响开着这一项的路由', () =>
 })
 
 test('缓存前缀变化：默认开关只影响跟随默认的路由，显式设置的路由不受影响', () => {
-  const routes = [route(1, ''), route(2, '/cc', { identityPrompt: { enabled: false } }), route(3, '/ha')]
+  const routes = [route(1, '/claude'), route(2, '/claude/cc', { identityPrompt: { enabled: false } }), route(3, '/claude/ha')]
   const next = config({ defaults: { ...config().defaults, identityPrompt: { enabled: true } } })
   const changes = injectionPrefixChanges(catalog, { config: config(), routes }, { config: next, routes }, false)
   assert.deepEqual(changes, [{ id: 'identityPrompt', name: '身份声明', routes: ['/claude', '/claude/ha'] }])
 })
 
 test('缓存前缀变化：不会注入的改动、空自定义文本、新路由都不算', () => {
-  const routes = [route(1, '/cc')]
+  const routes = [route(1, '/claude/cc')]
   // 语言约束关着，改它的文本不改变请求内容。
   assert.deepEqual(injectionPrefixChanges(catalog, { config: config(), routes }, { config: config({ texts: { languageConstraint: 'x' } }), routes }, false), [])
   // strict 模式下任务质量不注入，改文本不影响。
@@ -167,8 +167,8 @@ test('缓存前缀变化：不会注入的改动、空自定义文本、新路�
 })
 
 test('缓存前缀变化：单条路由的开关改动', () => {
-  const before = [route(5, '/dfcache/a')]
-  const after = [route(5, '/dfcache/a', { taskQuality: { enabled: false }, languageConstraint: { enabled: false } })]
+  const before = [route(5, '/claude/a')]
+  const after = [route(5, '/claude/a', { taskQuality: { enabled: false }, languageConstraint: { enabled: false } })]
   const changes = injectionPrefixChanges(catalog, { config: config(), routes: before }, { config: config(), routes: after }, false)
   // 语言约束本来就关，显式写关不改变内容。
   assert.deepEqual(changes, [{ id: 'taskQuality', name: '任务质量', routes: ['/claude/a'] }])
