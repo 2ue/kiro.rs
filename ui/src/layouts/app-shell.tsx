@@ -3,6 +3,7 @@ import { Outlet } from 'react-router-dom'
 import { Sidebar } from './sidebar'
 import { Topbar } from './topbar'
 import { Dialog, DialogContent } from '@/components/ui'
+import { useUiUpdatePrompt } from '@/app/ui-update'
 
 /**
  * 应用外壳:左侧域导航(自适应宽度:域条 + 可选二级条) + 右侧主区域。
@@ -13,6 +14,7 @@ import { Dialog, DialogContent } from '@/components/ui'
  */
 export function AppShell({ onLogout }: { onLogout: () => void }) {
   const [mobileOpen, setMobileOpen] = React.useState(false)
+  useUiUpdatePrompt()
 
   return (
     <div className="flex h-dvh overflow-hidden bg-background">
