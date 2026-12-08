@@ -25692,6 +25692,208 @@ fn global_pool_screening_explicit_off_fee_rescue_zero_send_queue_and_cancel_sett
     });
 }
 
+// The native313 fixture exposed a gap in the existing zero-send test: a local
+// UsageGuard already exists when dispatch rejects its full queue. That guard
+// must not claim final usage from request estimates before the deferred real
+// external429 source can be projected onto the target's public429 terminal.
+fn run_external429_local_queue_full_source_owner_regression(stream: bool) {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread(
+        "external429-zero-local-send-owner",
+        move || async move {
+            for fee_enabled in [false, true] {
+                let external = ExternalMessagesUpstream::start().await;
+                *external.state.failure.lock().unwrap() = Some((
+                    429,
+                    json!({"error":{"type":"rate_limit_error","message":"fixture_rate_marker"}}),
+                ));
+                let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                    &external.base_url,
+                    ExternalPoolRequestBodyMode::RawPassthrough,
+                )
+                .await
+                .expect("isolated PostgreSQL and Redis required");
+                let pool = store.list_external_pools(false).await.unwrap().remove(0);
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::NonStreamSmallBody,
+                )
+                .await;
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                    &local.base_url,
+                    1,
+                    1,
+                    |config| {
+                        config.external_pools.external_pools_enabled = true;
+                        config.external_pools.local_pool_preflight_enabled = true;
+                        config.external_pools.external_pool_retry_max_attempts = 1;
+                        config.external_pools.external_pool_same_pool_retry_count = 0;
+                        config.external_pools.external_pool_local_rescue_enabled = true;
+                        config
+                            .external_pools
+                            .external_pool_local_rescue_on_rate_limit = true;
+                        config
+                            .external_pools
+                            .external_pool_local_rescue_max_wait_secs = 30;
+                        config.credential_max_concurrent_requests = 1;
+                        config.dispatch_max_queued_requests = 1;
+                        config.credential_dispatch_max_wait_secs = 30;
+                        config.request_screening.global_policy =
+                            Some(GlobalScreeningPolicy::default());
+                        config.request_screening.session_protection.enabled = false;
+                        config
+                            .request_screening
+                            .session_protection
+                            .upstream_error_markers = vec!["fixture_rate_marker".into()];
+                        config.request_screening.session_protection.handling_fee =
+                            UpstreamHandlingFeeConfig {
+                                enabled: fee_enabled,
+                                mode: UpstreamHandlingFeeMode::OutputTokens,
+                                output_tokens: 1234,
+                                ..Default::default()
+                            };
+                    },
+                    Some(external_manager.clone()),
+                    Some(store.clone()),
+                );
+                let (limiter, key) = global_fee_test_limiter(&recorder).await;
+                let held = manager.acquire_in_flight_lease_for_test(1).unwrap();
+                // Deterministically fill the real scheduler's queue counter only
+                // after the real source HTTP request. This tests the actual local
+                // dispatch/UsageGuard path, without a timing-sensitive sleep.
+                let target = manager.clone();
+                *external.state.on_first_hit.lock().unwrap() =
+                    Some(Arc::new(move || target.set_queued_requests_for_test(1)));
+                let response = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    app.oneshot(handler_eventstream_fault_request_for_path(
+                        "/v1/messages",
+                        stream,
+                    )),
+                )
+                .await
+                .expect("full local queue rejects immediately")
+                .unwrap();
+                assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+                let id = response_request_id(&response);
+                let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let public: Value = serde_json::from_slice(&bytes).unwrap();
+                manager.set_queued_requests_for_test(0);
+                assert_eq!(external.state.hits(), 1);
+                assert_eq!(
+                    local.hits(),
+                    0,
+                    "a rejected target must never reach the local upstream"
+                );
+                let records = recorder.query(UsageRecordQuery::default()).records;
+                assert_eq!(
+                    records.len(),
+                    1,
+                    "stream={stream}, fee={fee_enabled}: {records:?}"
+                );
+                let record = &records[0];
+                assert_eq!(record.id, id);
+                let sends = record
+                    .latency_trace
+                    .as_ref()
+                    .unwrap()
+                    .inference_attempts
+                    .as_ref()
+                    .unwrap();
+                assert_eq!(
+                    (
+                        sends.consumed,
+                        sends.local_attempts,
+                        sends.external_attempts
+                    ),
+                    (1, 0, 1)
+                );
+                assert!(record.credential_id.is_none());
+                assert!(record.external_attempts.iter().any(|attempt| {
+                    attempt.pool_id == pool.id
+                        && attempt.status == Some(429)
+                        && attempt.raw_upstream_error.is_some()
+                }));
+                assert_eq!(record.status, UsageRecordStatus::Error);
+                assert_eq!(
+                    record.error_status_code,
+                    Some(429),
+                    "missing zero-send target attribution: {record:?}"
+                );
+                assert_eq!(record.public_error_status_code, Some(429));
+                assert_eq!(record.error_source.as_deref(), Some("local_pre_dispatch"));
+                assert_eq!(
+                    record.public_error_type.as_deref(),
+                    public["error"]["type"].as_str()
+                );
+                assert_eq!(
+                    record.public_error_message.as_deref(),
+                    public["error"]["message"].as_str()
+                );
+                assert_eq!(public["request_id"], id);
+                assert!(
+                    !String::from_utf8_lossy(&bytes).contains("Request refused by the upstream")
+                );
+                let metadata = record.error_metadata.as_ref().unwrap();
+                let source = &metadata["preDispatchBilling"];
+                assert_eq!(source["billingOwner"], "prior_attempt");
+                assert_eq!(source["targetUpstreamSent"], false);
+                assert_eq!(source["sourceExternalPoolId"], pool.id);
+                assert_eq!(source["sourceRouteKind"], "external_pool");
+                assert_eq!(source["sourceRawUsage"], Value::Null);
+                assert_eq!(source["sourceBaseOutputTokens"], 0);
+                assert_eq!(source["sourceBaseCostUsd"], 0.0);
+                assert!(
+                    record.raw_usage.is_none(),
+                    "zero-send request estimate cannot replace source raw usage"
+                );
+                assert_eq!(record.original_cost_usd, 0.0);
+                assert_eq!(record.compat_input_tokens, 0);
+                assert_eq!(record.billable_input_tokens, 0);
+                assert_eq!(record.cache_read_input_tokens, 0);
+                assert_eq!(record.cache_creation_input_tokens, 0);
+                assert_eq!(record.output_tokens, if fee_enabled { 1234 } else { 0 });
+                if fee_enabled {
+                    assert_eq!(metadata["upstreamTokenSurcharge"]["rawOutputTokens"], 0);
+                    assert_eq!(
+                        metadata["upstreamTokenSurcharge"]["addedOutputTokens"],
+                        1234
+                    );
+                    assert_eq!(metadata["upstreamTokenSurcharge"]["oncePerRequest"], true);
+                } else {
+                    assert!(metadata.get("upstreamTokenSurcharge").is_none());
+                    assert_eq!(record.estimated_cost_usd, 0.0);
+                }
+                assert_global_fee_key_delta(&limiter, &key, record).await;
+                // A late guard drop must neither replace this row nor bill twice.
+                assert_eq!(recorder.query(UsageRecordQuery::default()).records.len(), 1);
+                assert_eq!(
+                    usage_record_for_request(&recorder, &id).error_source,
+                    record.error_source
+                );
+                drop(held);
+                assert_eq!(manager.base_snapshot().queued_requests, 0);
+                drop(manager);
+                drop(external_manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        },
+    );
+}
+
+#[test]
+fn global_pool_screening_external429_local_queue_full_preserves_source_owner_json() {
+    run_external429_local_queue_full_source_owner_regression(false);
+}
+
+#[test]
+fn global_pool_screening_external429_local_queue_full_preserves_source_owner_stream() {
+    run_external429_local_queue_full_source_owner_regression(true);
+}
+
 #[test]
 fn global_pool_screening_external_risk_target_header_cancel_has_one_exact_owner() {
     use crate::model::request_screening::{

@@ -241,6 +241,7 @@ pub(crate) struct InferenceAttemptBudget {
 struct DeferredUsage {
     recorder: Arc<super::usage::UsageRecorder>,
     record: Box<super::usage::UsageRecord>,
+    consumed_at_defer: u32,
 }
 
 impl std::fmt::Debug for DeferredUsage {
@@ -321,6 +322,7 @@ impl InferenceAttemptBudget {
         *self.deferred_usage.lock() = Some(DeferredUsage {
             recorder,
             record: Box::new(record),
+            consumed_at_defer: self.snapshot().consumed,
         });
     }
     /// Entry/media/conversion rejects after a real source send are business
@@ -333,6 +335,10 @@ impl InferenceAttemptBudget {
         record.id = self.request_id.clone();
         record.external_attempts = self.merge_deferred_external_attempts(record.external_attempts);
         let previous = self.deferred_usage.lock().take();
+        let consumed_at_defer = previous
+            .as_ref()
+            .map(|pending| pending.consumed_at_defer)
+            .unwrap_or_else(|| self.snapshot().consumed);
         if let Some(previous) = previous {
             let mut source = *previous.record;
             let mut metadata = source
@@ -441,13 +447,19 @@ impl InferenceAttemptBudget {
         *self.deferred_usage.lock() = Some(DeferredUsage {
             recorder,
             record: Box::new(record),
+            consumed_at_defer,
         });
         self.reschedule_started.store(true, Ordering::Release);
     }
     pub(crate) fn needs_pre_usage_terminal_projection(&self) -> bool {
         !self.has_final_usage()
             && self.reschedule_started.load(Ordering::Acquire)
-            && self.deferred_usage.lock().is_some()
+            && self.deferred_usage.lock().as_ref().is_some_and(|pending| {
+                // A later local retry can start dispatch again after its first
+                // real send. That must not revive a still-pending older source
+                // bill as though the target had never been sent.
+                pending.consumed_at_defer == self.snapshot().consumed
+            })
     }
     /// The actual proxy-generated early response owns status/type/message.
     /// This covers every pre-dispatch exit, even one without attributed usage.
@@ -1087,6 +1099,11 @@ impl InferenceAttemptBudget {
                 }
             })?;
 
+        // A replacement attempt now owns a real inference-send reservation.
+        // Queue/selection/refresh failures before this point must retain the
+        // deferred source bill; a dispatched target settles its own usage.
+        self.reschedule_started.store(false, Ordering::Release);
+
         if self.pool_screening().is_some()
             && next > 1
             && let Some(fee) = self.handling_fee()
@@ -1189,6 +1206,287 @@ fn nonzero_ms(target: &AtomicU64) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    // This is a candidate snippet only, applied by the parent after the current
+    // running targeted source snapshot has completed. It tests the consumed-
+    // send boundary rather than exposing or asserting a new private field.
+    fn deferred_source_watermark_fixture(
+        max_attempts: u32,
+    ) -> (
+        InferenceAttemptBudget,
+        Arc<super::super::usage::UsageRecorder>,
+    ) {
+        use crate::anthropic::pool_screening::RequestPoolScreening;
+        use crate::model::request_screening::{GlobalScreeningPolicy, RequestScreeningConfig};
+        let budget = InferenceAttemptBudget::new(max_attempts);
+        let policy = RequestPoolScreening::new(
+            RequestScreeningConfig {
+                global_policy: Some(GlobalScreeningPolicy::default()),
+                ..Default::default()
+            },
+            bytes::Bytes::from_static(b"{}"),
+            Default::default(),
+            "/v1/messages".into(),
+            None,
+            budget.request_id().into(),
+            true,
+            true,
+        );
+        budget.set_pool_screening(policy);
+        assert_eq!(budget.reserve(InferenceAttemptKind::ExternalPool, 0), Ok(1));
+        let recorder = Arc::new(super::super::usage::UsageRecorder::new(10));
+        let mut source =
+            super::super::usage::sampled_request_rejection_usage_record_with_metadata_and_context(
+                budget.request_id(),
+                "/source/v1/messages",
+                None,
+                "source_fixture",
+                "external_dispatch",
+                http::StatusCode::TOO_MANY_REQUESTS,
+                1,
+                None,
+                None,
+            );
+        source.model = "claude-sonnet-4-6".into();
+        source.external_pool_id = Some(30);
+        source.route_kind = Some(super::super::usage::UsageRouteKind::ExternalPool);
+        source.usage_source = super::super::usage::UsageSource::UpstreamMetadata;
+        source.raw_usage = Some(super::super::usage::ExternalPoolUsageSnapshot {
+            total_input_tokens: 1750,
+            input_tokens: 1000,
+            billable_input_tokens: 1500,
+            output_tokens: 900,
+            cache_read_input_tokens: 250,
+            cache_creation_input_tokens: 500,
+            cache_creation_5m_input_tokens: 400,
+            cache_creation_1h_input_tokens: 100,
+        });
+        source.compat_input_tokens = 1000;
+        source.output_tokens = 900;
+        source.cache_read_input_tokens = 250;
+        source.cache_creation_input_tokens = 500;
+        source.cache_creation_5m_input_tokens = 400;
+        source.cache_creation_1h_input_tokens = 100;
+        source.estimated_cost_usd = 0.25;
+        source.original_cost_usd = 0.25;
+        budget.defer_usage(recorder.clone(), source);
+        budget.begin_retry_dispatch();
+        assert!(budget.needs_pre_usage_terminal_projection());
+        (budget, recorder)
+    }
+
+    fn assert_rejected_target_retains_deferred_source(
+        budget: &InferenceAttemptBudget,
+        recorder: &super::super::usage::UsageRecorder,
+    ) {
+        assert_eq!(budget.snapshot().consumed, 1);
+        assert!(budget.needs_pre_usage_terminal_projection());
+        budget.project_pre_usage_terminal(
+            429,
+            Some("rate_limit_error"),
+            Some("target not sent"),
+            &super::super::pricing::PricingCatalog::default(),
+        );
+        budget.finish_deferred_usage(false);
+        let rows = recorder
+            .query(super::super::usage::UsageRecordQuery::default())
+            .records;
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.output_tokens, 900);
+        assert_eq!(row.compat_input_tokens, 1000);
+        assert_eq!(row.cache_read_input_tokens, 250);
+        assert_eq!(row.cache_creation_5m_input_tokens, 400);
+        assert_eq!(row.cache_creation_1h_input_tokens, 100);
+        assert_eq!(row.original_cost_usd, 0.25);
+        assert_eq!(row.error_source.as_deref(), Some("local_pre_dispatch"));
+        let provenance = &row.error_metadata.as_ref().unwrap()["preDispatchBilling"];
+        assert_eq!(provenance["sourceExternalPoolId"], 30);
+        assert_eq!(provenance["sourceBaseOutputTokens"], 900);
+        assert_eq!(provenance["targetUpstreamSent"], false);
+    }
+
+    #[test]
+    fn pre_usage_defer_watermark_policy_blocked_reserve_retains_source() {
+        let (budget, recorder) = deferred_source_watermark_fixture(4);
+        budget.stop_for_policy();
+        assert_eq!(
+            budget.reserve(InferenceAttemptKind::LocalCredential, 0),
+            Err(InferenceAttemptRejection::PolicyBlocked)
+        );
+        assert_rejected_target_retains_deferred_source(&budget, &recorder);
+    }
+
+    #[test]
+    fn pre_usage_defer_watermark_reserved_fallback_reserve_retains_source() {
+        let (budget, recorder) = deferred_source_watermark_fixture(2);
+        assert_eq!(
+            budget.reserve(InferenceAttemptKind::LocalCredential, 1),
+            Err(InferenceAttemptRejection::ReservedForFallback)
+        );
+        assert_rejected_target_retains_deferred_source(&budget, &recorder);
+    }
+
+    #[test]
+    fn pre_usage_defer_watermark_exhausted_reserve_retains_source() {
+        let (budget, recorder) = deferred_source_watermark_fixture(1);
+        assert_eq!(
+            budget.reserve(InferenceAttemptKind::LocalCredential, 0),
+            Err(InferenceAttemptRejection::Exhausted)
+        );
+        assert_rejected_target_retains_deferred_source(&budget, &recorder);
+    }
+
+    #[test]
+    fn pre_usage_defer_watermark_downstream_committed_reserve_retains_source() {
+        let (budget, recorder) = deferred_source_watermark_fixture(4);
+        budget.mark_downstream_committed();
+        assert_eq!(
+            budget.reserve(InferenceAttemptKind::LocalCredential, 0),
+            Err(InferenceAttemptRejection::DownstreamCommitted)
+        );
+        assert_rejected_target_retains_deferred_source(&budget, &recorder);
+    }
+
+    #[test]
+    fn pre_usage_defer_watermark_real_target_send_then_retry_does_not_revive_old_source() {
+        for kind in [
+            InferenceAttemptKind::LocalCredential,
+            InferenceAttemptKind::ExternalPool,
+        ] {
+            for status in [
+                super::super::usage::UsageRecordStatus::Success,
+                super::super::usage::UsageRecordStatus::Error,
+                super::super::usage::UsageRecordStatus::ClientDropped,
+            ] {
+                let (budget, recorder) = deferred_source_watermark_fixture(2);
+                assert_eq!(budget.reserve(kind, 0), Ok(2));
+                assert!(!budget.needs_pre_usage_terminal_projection());
+                // Actual provider loops reenter begin_retry_dispatch before
+                // capacity/refresh/selection, even after this target has sent.
+                budget.begin_retry_dispatch();
+                assert_eq!(
+                    budget.reserve(kind, 0),
+                    Err(InferenceAttemptRejection::Exhausted)
+                );
+                assert!(
+                    !budget.needs_pre_usage_terminal_projection(),
+                    "a later zero-send retry cannot resurrect the older external bill"
+                );
+                let mut target = super::super::usage::sampled_request_rejection_usage_record_with_metadata_and_context(
+                        budget.request_id(), "/target/v1/messages", None, "target_fixture", "local_account",
+                        http::StatusCode::BAD_GATEWAY, 1, None, None,
+                    );
+                target.status = status;
+                target.output_tokens = 7;
+                target.compat_input_tokens = 11;
+                target.original_cost_usd = 0.005;
+                target.estimated_cost_usd = 0.006;
+                assert!(budget.claim_final_usage());
+                recorder.record(target);
+                budget.finish_deferred_usage(false);
+                drop(budget);
+                let rows = recorder
+                    .query(super::super::usage::UsageRecordQuery::default())
+                    .records;
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0].status, status);
+                assert_eq!(rows[0].output_tokens, 7);
+                assert_eq!(rows[0].compat_input_tokens, 11);
+                assert_eq!(rows[0].original_cost_usd, 0.005);
+                assert!(
+                    rows[0]
+                        .error_metadata
+                        .as_ref()
+                        .and_then(|v| v.get("preDispatchBilling"))
+                        .is_none()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pre_usage_defer_watermark_repeated_zero_send_projection_keeps_source_anchor() {
+        let (budget, recorder) = deferred_source_watermark_fixture(2);
+        for _ in 0..2 {
+            let target =
+                super::super::usage::sampled_request_rejection_usage_record_with_metadata_and_context(
+                    budget.request_id(),
+                    "/target/v1/messages",
+                    None,
+                    "target_fixture",
+                    "local_account",
+                    http::StatusCode::TOO_MANY_REQUESTS,
+                    1,
+                    None,
+                    None,
+                );
+            budget.defer_pre_usage_rejection(recorder.clone(), target);
+            assert!(budget.needs_pre_usage_terminal_projection());
+        }
+        assert_eq!(
+            budget.reserve(InferenceAttemptKind::LocalCredential, 0),
+            Ok(2)
+        );
+        budget.begin_retry_dispatch();
+        assert!(!budget.needs_pre_usage_terminal_projection());
+        // Target cancellation after a real reservation belongs to the target's
+        // existing cancellation owner; do not emit the stale source on Drop.
+        assert!(budget.claim_final_usage());
+        drop(budget);
+        assert!(
+            recorder
+                .query(super::super::usage::UsageRecordQuery::default())
+                .records
+                .is_empty()
+        );
+
+        // A later real source may legitimately replace the earlier deferred bill.
+        // Its fresh watermark must again allow a genuinely zero-send target.
+        let (budget, recorder) = deferred_source_watermark_fixture(4);
+        assert_eq!(
+            budget.reserve(InferenceAttemptKind::LocalCredential, 0),
+            Ok(2)
+        );
+        assert_eq!(budget.reserve(InferenceAttemptKind::ExternalPool, 0), Ok(3));
+        let mut latest =
+            super::super::usage::sampled_request_rejection_usage_record_with_metadata_and_context(
+                budget.request_id(),
+                "/latest-source/v1/messages",
+                None,
+                "latest_source",
+                "external_dispatch",
+                http::StatusCode::TOO_MANY_REQUESTS,
+                1,
+                None,
+                None,
+            );
+        latest.model = "claude-sonnet-4-6".into();
+        latest.external_pool_id = Some(44);
+        latest.route_kind = Some(super::super::usage::UsageRouteKind::ExternalPool);
+        latest.output_tokens = 77;
+        latest.original_cost_usd = 0.08;
+        latest.estimated_cost_usd = 0.08;
+        budget.defer_usage(recorder.clone(), latest);
+        budget.begin_retry_dispatch();
+        assert!(budget.needs_pre_usage_terminal_projection());
+        budget.project_pre_usage_terminal(
+            429,
+            Some("rate_limit_error"),
+            Some("latest target not sent"),
+            &super::super::pricing::PricingCatalog::default(),
+        );
+        budget.finish_deferred_usage(false);
+        let rows = recorder
+            .query(super::super::usage::UsageRecordQuery::default())
+            .records;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].output_tokens, 77);
+        assert_eq!(rows[0].original_cost_usd, 0.08);
+        let source = &rows[0].error_metadata.as_ref().unwrap()["preDispatchBilling"];
+        assert_eq!(source["sourceExternalPoolId"], 44);
+        assert_eq!(source["sourceBaseOutputTokens"], 77);
+    }
+
     #[test]
     fn pre_usage_rejection_retains_complete_source_bill_before_idempotent_projection() {
         use super::super::usage::{ExternalPoolUsageSnapshot, UsageRouteKind, UsageSource};

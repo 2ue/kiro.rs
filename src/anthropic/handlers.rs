@@ -6037,6 +6037,12 @@ impl CredentialUsageContext {
         } else {
             status
         };
+        let defer_to_source = status != UsageRecordStatus::Success
+            && self
+                .request
+                .latency
+                .inference_attempt_budget
+                .needs_pre_usage_terminal_projection();
         let error_type = error_type.or_else(|| empty_success.then(|| "empty_response".to_string()));
         let error_message = error_message.or_else(|| {
             empty_success.then(|| {
@@ -6051,7 +6057,9 @@ impl CredentialUsageContext {
                 standard_usage_for_status(status, usage)
             }
         });
-        if let Some(fee) = self.request.latency.inference_attempt_budget.handling_fee() {
+        if !defer_to_source
+            && let Some(fee) = self.request.latency.inference_attempt_budget.handling_fee()
+        {
             if status != UsageRecordStatus::Success && fee.terminal_public_refusal().is_some() {
                 // A trusted upstream risk refusal can consume real input and
                 // cache tokens even when no answer is delivered. Keep that
@@ -6150,16 +6158,7 @@ impl CredentialUsageContext {
                 self.error_metadata.clone(),
                 self.request.error_metadata.lock().clone(),
             ));
-        if !self
-            .request
-            .latency
-            .inference_attempt_budget
-            .claim_final_usage()
-        {
-            return;
-        }
-        self.request.recorded.store(true, Ordering::Release);
-        self.request.recorder.record(UsageRecord {
+        let record = UsageRecord {
             id: self.request.request_id.clone(),
             created_at: Utc::now().to_rfc3339(),
             endpoint: self.request.endpoint.to_string(),
@@ -6244,7 +6243,29 @@ impl CredentialUsageContext {
             public_error_message: public_error.map(|error| error.message),
             payload_breakdown,
             payload_guard_report,
-        });
+        };
+        if defer_to_source {
+            // This guard exists even when local scheduling never sends. Keep
+            // its terminal diagnostics, but let request entry project the real
+            // response over the consumed source's complete bill. In particular
+            // do not finalize a fee from this unsent target's estimated usage.
+            self.request
+                .latency
+                .inference_attempt_budget
+                .defer_pre_usage_rejection(self.request.recorder.clone(), record);
+            self.request.recorded.store(true, Ordering::Release);
+            return;
+        }
+        if !self
+            .request
+            .latency
+            .inference_attempt_budget
+            .claim_final_usage()
+        {
+            return;
+        }
+        self.request.recorded.store(true, Ordering::Release);
+        self.request.recorder.record(record);
     }
 }
 
