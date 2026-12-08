@@ -149,7 +149,6 @@ function findPricing(index: Map<string, ModelPriceItem>, model: string, platform
 // ─── ModelsPage ───────────────────────────────────────────────────────────────
 
 const PLATFORM_NAME: Record<Platform, string> = { claude: 'Claude', gemini: 'Gemini' }
-const MODELS_ENDPOINT: Record<Platform, string> = { claude: '/v1/models', gemini: '/v1beta/models' }
 
 export function ModelsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -203,21 +202,24 @@ function CatalogStatusLine({
   summary,
   badge,
   children,
+  withSource,
 }: {
   platform: Platform
   showPlatform: boolean
   status?: { available: boolean; source: string; lastSyncedAt?: string; lastError?: string }
-  summary: string
+  summary?: string
   badge?: ReactNode
   children?: ReactNode
+  /** 是否带上“来源 · 最后同步”；默认只在同时显示多个平台时带 */
+  withSource?: boolean
 }) {
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         {showPlatform && <PlatformBadge platform={platform} />}
         {badge ?? <Badge tone={status?.available ? 'success' : 'error'}>{status?.available ? '可用' : '不可用'}</Badge>}
-        <span className="text-sm text-muted-foreground">{summary}</span>
-        {showPlatform && (
+        {summary && <span className="text-sm text-muted-foreground">{summary}</span>}
+        {(withSource ?? showPlatform) && (
           <span className="text-xs text-muted-foreground/80">
             来源: {sourceLabel(status?.source)} · 最后同步: {status?.lastSyncedAt ? formatDate(status.lastSyncedAt) : '—'}
           </span>
@@ -307,8 +309,6 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
     })
 
   const singlePricing = showPlatform ? undefined : pricingStatusFor(pricing.data, tab)
-  const sourceLine = (status?: { source: string; lastSyncedAt?: string }) =>
-    `来源: ${sourceLabel(status?.source)} · 最后同步: ${status?.lastSyncedAt ? formatDate(status.lastSyncedAt) : '—'}`
 
   return (
     <PageContainer>
@@ -344,12 +344,10 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div>
         <SectionCard
           title="清单与放行"
-          description={showPlatform
-            ? '每个平台各有一份清单，互不影响。清单同时是放行名单：有内容时只放行清单里的名字，为空时不限制模型。'
-            : '清单同时是放行名单：有内容时只放行清单里的名字（按请求里的原名精确比对），为空时不限制模型。'}
+          description="清单里有模型时只放行这些模型，清空后不限制。"
         >
           <div className="space-y-3">
             {platforms.map((platform) => {
@@ -361,9 +359,6 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
                   showPlatform={showPlatform}
                   status={capabilityStatusFor(capabilities.data, platform)}
                   badge={<AdmissionBadge models={items} />}
-                  summary={items.length === 0
-                    ? '清单为空'
-                    : `共 ${formatNumber(items.length)} 个模型，对外列出 ${formatNumber(items.filter((m) => m.listed).length)} 个`}
                 >
                   <CatalogMaintenance platform={platform} models={items} />
                 </CatalogStatusLine>
@@ -371,26 +366,11 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
             })}
           </div>
         </SectionCard>
-        <SectionCard title="价格目录" description={showPlatform ? '价格只在各自平台内匹配。' : sourceLine(singlePricing)}>
-          <div className="space-y-2.5">
-            {platforms.map((platform) => (
-              <CatalogStatusLine
-                key={platform}
-                platform={platform}
-                showPlatform={showPlatform}
-                status={pricingStatusFor(pricing.data, platform)}
-                summary={`共 ${formatNumber(tabPrices(pricing.data, platform).length)} 个模型有价格`}
-              />
-            ))}
-          </div>
-        </SectionCard>
       </div>
 
       <SectionCard
         title="模型清单"
-        description={showPlatform
-          ? '两个平台的模型合在一起看。对外的模型列表按路由所在的平台分别返回：“列出”打开、并且有账号能接的模型。任何条目都可以删除，手动添加的还可以编辑。'
-          : `对外 ${MODELS_ENDPOINT[tab]} 返回“列出”打开、并且有账号能接的模型；关掉“列出”的模型仍然放行。任何条目都可以删除，手动添加的还可以编辑；价格只在当前平台内匹配。`}
+        description="关掉“列出”的模型不出现在对外的模型列表里，仍然可以调用。"
         noPadding
       >
         <div className="border-b px-4 py-3">
@@ -486,9 +466,14 @@ function ModelsCatalogPage({ tab, onTabChange }: { tab: ModelTab; onTabChange: (
 
       <SectionCard
         title="价格目录"
-        description={singlePricing?.sourceUrl || '同步后展示用于计费和成本估算的模型价格'}
+        description={singlePricing?.sourceUrl || '用于计费和成本估算，价格只在各自平台内匹配。'}
         noPadding
       >
+        <div className="space-y-2 border-b px-4 py-3">
+          {platforms.map((platform) => (
+            <CatalogStatusLine key={platform} platform={platform} showPlatform={showPlatform} withSource status={pricingStatusFor(pricing.data, platform)} />
+          ))}
+        </div>
         {pricing.isLoading ? (
           <LoadingState text="加载价格目录..." className="py-8" />
         ) : pricing.error ? (

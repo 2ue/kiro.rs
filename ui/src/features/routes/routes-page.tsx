@@ -21,8 +21,6 @@ import {
   PageContainer,
   PageHeader,
   SectionCard,
-  StatCard,
-  StatGrid,
   useConfirm,
 } from "@/components/patterns";
 import {
@@ -399,16 +397,9 @@ export function RoutesPage() {
         }
       />
 
-      <StatGrid min="12rem">
-        <StatCard title="路由" value={routes.length} desc={`内置 ${builtinCount} · 自定义 ${customCount}`} icon={<RouteIcon />} tone="primary" />
-        <StatCard title="已停用" value={disabledCount} desc={disabledCount ? "停用的入口返回 404" : "全部入口可用"} icon={<RouteIcon />} tone={disabledCount ? "warning" : "success"} />
-        <StatCard title="地址格式" value="/{平台}/{路由名}" desc="地址以平台开头：/claude、/gemini；平台的默认路由不带路由名" icon={<Link2 />} tone="info" />
-        <StatCard title="命中判定阈值" value={runtime.data ? `${formatNumber(savedThreshold)} Token` : "—"} desc="用量页“缓存命中较高”的统计阈值" icon={<Info />} tone="default" />
-      </StatGrid>
-
       <SectionCard
         plain title="路由"
-        description="每个入口独立配置缓存策略、提示词注入、路由功能与账号/模型规则。地址以平台开头：/claude/{路由名}、/gemini/{路由名}，平台的默认路由不带路由名；内置路由不能删除。"
+        description={`共 ${routes.length} 条：内置 ${builtinCount}、自定义 ${customCount}${disabledCount ? `，其中 ${disabledCount} 条已停用（停用的入口返回 404）` : ""}。地址是 /{平台}/{路由名}，平台的默认路由不带路由名。`}
         icon={<RouteIcon />}
       >
         {sorted.length === 0 ? (

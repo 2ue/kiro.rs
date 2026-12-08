@@ -179,7 +179,7 @@ export function RuntimePage() {
           ))}
         </TabsList>
         <TabsContent value="admission">
-          <SectionCard title="请求准入" description="进入系统的请求先过这里：每实例、每 Key 的速率与并发限制，以及单请求的上游调用硬上限。">
+          <SectionCard description="进入系统的请求先过这里：每实例、每 Key 的速率与并发限制，以及单请求的上游调用硬上限。">
             <ConfigFields
               value={{
                 inferenceUpstreamMaxAttempts: draft.inferenceUpstreamMaxAttempts,
@@ -240,7 +240,7 @@ export function RuntimePage() {
           ))}
         </TabsContent>
         <TabsContent value="models" className="space-y-4">
-          <SectionCard title="全局模型映射" description="只有这里写明的规则会改写模型名，两个平台通用。没有任何自动转换：短别名、带日期与不带日期、-thinking、[1m] 都是不同的名字，按请求里的原名处理。">
+          <SectionCard description="把请求里的模型名换成另一个名字再交给账号，两个平台通用。">
             <ModelMappingSection
               mapping={draft.modelMapping}
               capabilities={models.data}
@@ -249,7 +249,7 @@ export function RuntimePage() {
           </SectionCard>
         </TabsContent>
         <TabsContent value="proxy">
-          <SectionCard title="出站代理与 TLS" description="账号默认走这里的代理；单个账号可在编辑弹窗里单独指定。">
+          <SectionCard description="账号默认走这里的代理；单个账号可在编辑弹窗里单独指定。">
             <FieldGrid min="16rem">
               <Field label="代理地址" htmlFor="runtime-proxy-url" description="留空直连">
                 <Input id="runtime-proxy-url" placeholder="http://127.0.0.1:7890" value={draft.proxyUrl ?? ""} onChange={(e) => set("proxyUrl", e.target.value || null)} />
@@ -289,7 +289,7 @@ export function RuntimePage() {
           </SectionCard>
         </TabsContent>
         <TabsContent value="retention">
-          <SectionCard title="数据保留" description="审计日志、用量明细与内存用量记录保留多少。两个自动清理默认关闭，开启前请确认已有备份。">
+          <SectionCard description="审计日志、用量明细与内存用量记录保留多少。两个自动清理默认关闭，开启前请确认已有备份。">
             <ConfigFields
               value={{
                 auditLogRetentionEnabled: draft.auditLogRetentionEnabled,
@@ -303,7 +303,7 @@ export function RuntimePage() {
           </SectionCard>
         </TabsContent>
         <TabsContent value="features" className="space-y-4">
-          <SectionCard title="路由功能默认参数" description="请求体保护、参数兼容、图片处理与 max_tokens 补全在各路由的“路由功能”页签里编辑；这里的全局默认值是继承来源，新增的请求处理功能默认关闭。">
+          <SectionCard description="请求体保护、参数兼容、图片处理与 max_tokens 补全在各路由的“路由功能”页签里编辑；这里的全局默认值是继承来源，新增的请求处理功能默认关闭。">
             <div className="space-y-4">
               <div className={CONFIG_FIELD_GRID_CLASS} style={CONFIG_FIELD_GRID_STYLE}>
                 <ConfigFieldCell

@@ -3,7 +3,7 @@
 export const RUNTIME_TABS = [
   { key: "admission", label: "请求准入" },
   { key: "accounts", label: "账号池" },
-  { key: "models", label: "模型解析" },
+  { key: "models", label: "模型映射" },
   { key: "proxy", label: "代理与 TLS" },
   { key: "retention", label: "数据保留" },
   { key: "features", label: "路由功能默认参数" },

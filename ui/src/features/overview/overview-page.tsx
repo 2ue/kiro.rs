@@ -1,7 +1,7 @@
 import { withNavigationPlatform } from '@/lib/platform-navigation'
 import type { Platform } from "@/types/routes"
 import { analysisPlatform, platformQuery, platformSearch, analysisError, bucketSetsMatch } from '@/features/shared/analysis-platform'
-import { PlatformFilter, PlatformBadge, PlatformMark } from '@/features/shared/platform-filter'
+import { PlatformFilter, PlatformMark } from '@/features/shared/platform-filter'
 import { routePlatform } from '@/features/routes/route-platforms'
 import { useMemo, useState, type ComponentProps, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -274,38 +274,6 @@ function PlatformPartsLine({ items }: { items: Array<{ platform: Platform; text:
   )
 }
 
-/** “按平台拆分”里的一栏：平台标识加一排指标。不带底色和边框，两栏靠留白分开。 */
-function PlatformSplitPanel({ platform, summary, error }: { platform: Platform; summary?: UsageOverviewSummaryResponse; error?: string }) {
-  const items: Array<[string, string]> = summary ? [
-    ['请求', formatNumber(summary.totals.all.requests)],
-    ['输入', formatCompact(summary.totals.all.inputTokens)],
-    ['输出', formatCompact(summary.totals.all.outputTokens)],
-    ['缓存读', formatCompact(summary.totals.all.cacheReadInputTokens)],
-    ['缓存写', formatCompact(summary.totals.all.cacheCreationInputTokens)],
-    ['原始计费', formatUsdFixed2(summary.external.rawCostUsd)],
-    ['可计费', formatUsdFixed2(summary.external.billableCostUsd)],
-  ] : []
-  return (
-    <div className={"min-w-0"}>
-      <PlatformBadge platform={platform} />
-      {error ? (
-        <p className="mt-2 text-xs text-destructive">{error}</p>
-      ) : items.length === 0 ? (
-        <p className="mt-2 text-xs text-muted-foreground">加载平台汇总...</p>
-      ) : (
-        <dl className="mt-2.5 grid grid-cols-3 gap-x-4 gap-y-2 text-xs sm:grid-cols-4 2xl:grid-cols-7">
-          {items.map(([label, value]) => (
-            <div key={label} className="min-w-0">
-              <dt className="text-muted-foreground">{label}</dt>
-              <dd className="mt-0.5 truncate text-sm font-semibold tabular-nums text-foreground">{value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
-    </div>
-  )
-}
-
 type BillingTotals = {
   rawCostUsd: number
   shapedCostUsd: number
@@ -443,12 +411,6 @@ function OverallSummarySection({
           icon={<DollarSign />}
           tone={profitUsd < 0 ? 'error' : 'success'}
         />
-      </div>
-      <div className="mt-3 px-1 text-xs leading-5 text-muted-foreground">
-        <span className="font-medium text-foreground/75">估算计费</span> 按最终上报给下游的 usage 计价，是对下游收的钱；
-        <span className="ml-1 font-medium text-foreground/75">原始计费</span> 按上游返回的原始 usage 计价；
-        <span className="ml-1 font-medium text-foreground/75">账号成本</span> 是上游原始成本乘以各账号的成本倍率，差额即估算计费减账号成本。
-        <span className="ml-1 font-medium text-foreground/75">可计费</span> 是补偿与成本底线修复后的最终金额，毛利按它减上游原始成本。
       </div>
     </SectionCard>
   )
@@ -1373,12 +1335,6 @@ export function OverviewPage() {
               realtime={usageSummary.data?.realtime}
               platformParts={platform === 'all' ? [{ platform: 'claude', summary: claudeSummary.data, overview: claudeOverview.data, realtime: claudeRealtime.data?.realtime, failed: claudeSummary.isError || claudeOverview.isError || claudeRealtime.isError }, { platform: 'gemini', summary: geminiSummary.data, overview: geminiOverview.data, realtime: geminiRealtime.data?.realtime, failed: geminiSummary.isError || geminiOverview.isError || geminiRealtime.isError }] : undefined}
             />
-            {platform === 'all' && <section className="rounded-xl bg-card p-4 shadow-sm">
-              <div className="mb-3 text-[0.95rem] font-semibold leading-tight tracking-tight">按平台拆分</div>
-              <div className="grid gap-x-10 gap-y-5 lg:grid-cols-2">
-                {([['claude', claudeSummary], ['gemini', geminiSummary]] as const).map(([name, query]) => <PlatformSplitPanel key={name} platform={name} summary={query.data} error={query.error ? analysisError(query.error) ?? extractErrorMessage(query.error) : undefined} />)}
-              </div>
-            </section>}
             {platform === 'all' && claudeSeries.data && geminiSeries.data && bucketSetsMatch(claudeSeries.data.series, geminiSeries.data.series) && !claudeSeries.error && !geminiSeries.error && <PlatformOverviewTrend claude={claudeSeries.data.series} gemini={geminiSeries.data.series} hourly={seriesGranularity === 'hour'} partialFrom={partialFrom} />}
             <OverviewTrendCard
               title="分时趋势"

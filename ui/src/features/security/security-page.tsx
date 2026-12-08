@@ -776,7 +776,7 @@ export function SecurityPage() {
 
 
       {/* 接入说明 */}
-      <SectionCard title="客户端接入说明" description="如何配置客户端使用本代理">
+      <SectionCard title="客户端接入说明">
         <div className="space-y-3 text-sm text-muted-foreground">
           <p>将客户端的 API Base URL 设置为本代理的路由地址，API Key 设置为上方任意一个「请求调用 Key」。一条路由只绑定一个平台：Claude 客户端指向绑定 Claude 的路由，Gemini 客户端指向绑定 Gemini 的路由。</p>
           <div className="grid gap-4 lg:grid-cols-2">
@@ -795,7 +795,6 @@ export function SecurityPage() {
               <p className="break-words text-xs">生成内容使用 {accessExamples.gemini.generate}；流式使用 :streamGenerateContent?alt=sse。其他 Gemini 路由的地址见路由页。</p>
             </section>
           </div>
-          <p>每个请求 Key 可独立分发给不同客户端，删除后对应客户端立即无法访问。</p>
         </div>
       </SectionCard>
     </PageContainer>

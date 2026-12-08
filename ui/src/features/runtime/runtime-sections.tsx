@@ -2898,13 +2898,12 @@ export function ModelMappingSection({
     <div className="space-y-4">
       <TogField
         label="启用全局映射"
-        desc="关闭后下面的规则都不生效，请求里的模型名原样交给账号。"
+        desc="关闭后下面的规则都不生效。"
         checked={mapping.enabled}
         onChange={(v) => onChange({ ...mapping, enabled: v })}
       />
       <div className="space-y-1 text-xs leading-5 text-muted-foreground">
-        <p>顺序：请求先过模型页的清单（按请求里的原名比），再过这里的规则，最后是账号自己的映射规则。</p>
-        <p>账号的映射模式决定它用不用这里的结果：“先全局映射，再账号规则”和“账号规则优先，其次全局映射”会用；“直接使用请求模型”和“请求模型优先映射”不看全局映射，仍按请求里的原名发给上游。</p>
+        <p>请求先过模型页的清单，再过这里的规则，最后是账号自己的映射。映射模式是“直接使用请求模型”或“请求模型优先映射”的账号不使用这里的规则。</p>
       </div>
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
@@ -2915,7 +2914,7 @@ export function ModelMappingSection({
           </div>
         </div>
         <div className="text-xs leading-5 text-muted-foreground">
-          来源是请求里的模型名，要和它一模一样才算命中（只忽略大小写和首尾空格）；目标是换成的模型名，按这里写的原样往下传。
+          来源要和请求里的模型名完全一致，不区分大小写。
         </div>
         <div className="overflow-hidden border-y">
           <div className="hidden grid-cols-[72px_1fr_1fr_1fr_48px] gap-2 border-b px-3 py-2 text-xs font-medium text-muted-foreground lg:grid">
@@ -2927,7 +2926,7 @@ export function ModelMappingSection({
           </div>
           <div className="divide-y">
             {mapping.rules.length === 0 ? (
-              <div className="px-3 py-6 text-center text-sm text-muted-foreground">还没有规则：所有模型名都按请求里的原名处理。</div>
+              <div className="px-3 py-6 text-center text-sm text-muted-foreground">还没有规则</div>
             ) : mapping.rules.map((rule, index) => (
               <div key={index} className="grid gap-2 px-3 py-3 lg:grid-cols-[72px_1fr_1fr_1fr_48px] lg:items-center">
                 <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground lg:block">

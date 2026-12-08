@@ -119,13 +119,11 @@ type EditorState = {
 const RUNTIME_LINK_CLASS = "mx-0.5 text-link underline-offset-4 hover:underline";
 
 /** 分段选择（与 main 账号页的“启用状态 / 账号状况”一致）：每项带数量。 */
-function Segmented<T extends string>({ label, value, items, onChange, extra }: {
+function Segmented<T extends string>({ label, value, items, onChange }: {
   label: string;
   value: T;
   items: Array<[T, ReactNode, number | undefined]>;
   onChange: (value: T) => void;
-  /** 排在这一行分段按钮后面的补充信息 */
-  extra?: ReactNode;
 }) {
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
@@ -148,7 +146,6 @@ function Segmented<T extends string>({ label, value, items, onChange, extra }: {
           </button>
         ))}
       </div>
-      {extra}
     </div>
   );
 }
@@ -170,7 +167,6 @@ export function AccountsPage() {
   const allAccounts = useAccounts();
   const runtimeConfig = useRuntimeConfig();
   const statuses = useAccountsStatus(platform);
-  const allStatuses = useAccountsStatus();
   const modelCapabilities = useQuery({queryKey:["account-model-catalog",platform ?? "all"],queryFn:async()=>({models:(await Promise.all((platform ? [platform] : ["claude","gemini"] as Platform[]).map(getAccountModelCatalog))).flatMap(status=>status.models)})});
   const client = useQueryClient();
   const confirm = useConfirm();
@@ -607,11 +603,11 @@ export function AccountsPage() {
         title="账号列表"
         description={
           <>
-            单个账号的配置只影响自身；全局
+            全局的
             <Link to={withNavigationPlatform(RUNTIME_LINKS.capacity, searchParams)} className={RUNTIME_LINK_CLASS}>调度</Link>、
             <Link to={withNavigationPlatform(RUNTIME_LINKS.cooldown, searchParams)} className={RUNTIME_LINK_CLASS}>冷却</Link>、
             <Link to={withNavigationPlatform(RUNTIME_LINKS.uplift, searchParams)} className={RUNTIME_LINK_CLASS}>补偿策略</Link>
-            在运行配置页统一保存。{filteredActive ? `筛选后 ${filtered.length} / 共 ${total} 个。` : `共 ${total} 个账号。`}
+            在运行配置页设置。
           </>
         }
         actions={
@@ -639,19 +635,6 @@ export function AccountsPage() {
                 allAccounts.data?.accounts.filter((account) => account.platform === item.value).length,
               ]),
             ]}
-            extra={
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                {PLATFORM_OPTIONS.map((item) => {
-                  const rows = allAccounts.data?.accounts.filter((account) => account.platform === item.value) ?? []
-                  const ready = allStatuses.data?.accounts.filter((status) => status.account.platform === item.value && status.dispatchable).length ?? 0
-                  return (
-                    <span key={item.value} className="tabular-nums">
-                      <span className="font-medium text-foreground/75">{item.label}</span> 启用 {rows.filter((account) => account.enabled).length} · 可用 {ready}
-                    </span>
-                  )
-                })}
-              </div>
-            }
           />
           <Segmented<EnabledFilter>
             label="启用状态"
