@@ -11586,7 +11586,9 @@ impl ExternalStreamUsageGuard {
             return;
         };
         let mut usage = external_usage_cache_snapshot(billing.raw_usage);
-        usage.output_tokens = usage.output_tokens.max(billing.reported_usage.output_tokens);
+        usage.output_tokens = usage
+            .output_tokens
+            .max(billing.reported_usage.output_tokens);
         fee.set_observed_upstream_usage(usage);
     }
 
