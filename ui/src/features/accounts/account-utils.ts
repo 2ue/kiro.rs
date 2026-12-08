@@ -145,6 +145,38 @@ export const PROCESSED_MODEL_MAPPING_PRESETS: AccountModelMappingPreset[] = [
   { label: '3.5 Haiku→3-5', source: 'claude-3-5-haiku', target: 'claude-3-5-haiku', tone: 'emerald' },
 ]
 
+/** Gemini 已弃用的旧模型名 → 官方现在把请求转去的模型（官方弃用页上的对应关系）。 */
+export const GEMINI_LEGACY_MODEL_MAPPING_PRESETS: AccountModelMappingPreset[] = [
+  { label: '4 Argon→4 Carbon', source: 'gemini-4-argon', target: 'gemini-4-carbon', tone: 'amber' },
+  { label: '3.7 Flash→3.8 Flash', source: 'gemini-3.7-flash', target: 'gemini-3.8-flash', tone: 'amber' },
+  { label: '3.5 Flash→3.6 Flash', source: 'gemini-3.5-flash', target: 'gemini-3.6-flash', tone: 'amber' },
+  { label: '2.5 Pro→3.8 Flash', source: 'gemini-2.5-pro', target: 'gemini-3.8-flash', tone: 'amber' },
+  { label: '2.5 Flash→3.5 Flash-Lite', source: 'gemini-2.5-flash', target: 'gemini-3.5-flash-lite', tone: 'amber' },
+]
+
+/** Gemini 在列文本模型的“原样”规则：给打开了“必须命中映射”的账号用，点过的模型才接。 */
+export const GEMINI_IDENTITY_MODEL_MAPPING_PRESETS: AccountModelMappingPreset[] = [
+  { label: '4 Hydrogen 原样', source: 'gemini-4-hydrogen', target: 'gemini-4-hydrogen', tone: 'blue' },
+  { label: '4 Neon 原样', source: 'gemini-4-neon', target: 'gemini-4-neon', tone: 'blue' },
+  { label: '4 Carbon 原样', source: 'gemini-4-carbon', target: 'gemini-4-carbon', tone: 'blue' },
+  { label: '3.8 Flash 原样', source: 'gemini-3.8-flash', target: 'gemini-3.8-flash', tone: 'cyan' },
+  { label: '3.6 Flash 原样', source: 'gemini-3.6-flash', target: 'gemini-3.6-flash', tone: 'cyan' },
+  { label: '3.5 Flash-Lite 原样', source: 'gemini-3.5-flash-lite', target: 'gemini-3.5-flash-lite', tone: 'cyan' },
+  { label: '3.1 Flash-Lite 原样', source: 'gemini-3.1-flash-lite', target: 'gemini-3.1-flash-lite', tone: 'emerald' },
+  { label: '3.1 Pro Preview 原样', source: 'gemini-3.1-pro-preview', target: 'gemini-3.1-pro-preview', tone: 'emerald' },
+  { label: '3 Flash Preview 原样', source: 'gemini-3-flash-preview', target: 'gemini-3-flash-preview', tone: 'emerald' },
+  { label: '2.5 Flash-Lite 原样', source: 'gemini-2.5-flash-lite', target: 'gemini-2.5-flash-lite', tone: 'slate' },
+]
+
+/**
+ * 全局映射的快捷规则：只收“把一个名字换成另一个名字”的——Claude 带日期的完整 ID 换成不带日期的，
+ * Gemini 已弃用的旧名字换成官方现在转去的模型。“原样”规则对全局映射没有意义，不收。
+ */
+export const GLOBAL_MODEL_MAPPING_PRESETS: AccountModelMappingPreset[] = [
+  ...DIRECT_MODEL_MAPPING_PRESETS.filter((preset) => preset.source !== preset.target),
+  ...GEMINI_LEGACY_MODEL_MAPPING_PRESETS,
+]
+
 /** 单账号可覆盖的全局参数：键、名称、单位；账号表单和批量修改共用。 */
 export const ACCOUNT_OVERRIDE_FIELDS: Array<[keyof AccountOverrides, string, string]> = [
   ['requestTimeoutSecs', '请求超时', '秒'],
@@ -309,7 +341,12 @@ export function diffAccountRequest(initial: CreateAccountRequest, current: Creat
 }
 
 export function modelMappingPresetsForMode(mode: AccountFormDraft['modelMappingMode'], platform: Platform = 'claude'): AccountModelMappingPreset[] {
-  if (platform === 'gemini') return []
+  if (platform === 'gemini') {
+    // 和 Claude 同一个口径：按请求原名匹配的模式带“旧名 → 新名”，先过全局映射的模式只给原样规则。
+    if (mode === 'passthrough_mapping' || mode === 'direct_mapping') return [...GEMINI_LEGACY_MODEL_MAPPING_PRESETS, ...GEMINI_IDENTITY_MODEL_MAPPING_PRESETS]
+    if (mode === 'processed_mapping') return GEMINI_IDENTITY_MODEL_MAPPING_PRESETS
+    return []
+  }
   if (mode === 'passthrough_mapping') return DIRECT_MODEL_MAPPING_PRESETS
   if (mode === 'direct_mapping') return DIRECT_MODEL_MAPPING_PRESETS
   if (mode === 'processed_mapping') return PROCESSED_MODEL_MAPPING_PRESETS

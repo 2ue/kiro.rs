@@ -41,7 +41,12 @@ test('创建切平台重置专属字段，Gemini不提供Claude预设',()=>{
   assert.equal(request.appendBetaQuery,false)
   assert.deepEqual(request.supportedModels,[])
   assert.deepEqual(request.modelMappingRules,[])
-  assert.deepEqual(modelMappingPresetsForMode('processed_mapping','gemini'),[])
+  // Gemini 也有快捷预设：先过全局映射的模式只给原样规则，按请求原名匹配的模式再带上“旧名 → 新名”，直通没有规则。
+  assert.ok(modelMappingPresetsForMode('processed_mapping','gemini').every(preset=>preset.source===preset.target&&preset.source.startsWith('gemini-')))
+  assert.equal(modelMappingPresetsForMode('processed_mapping','gemini').length,10)
+  assert.equal(modelMappingPresetsForMode('direct_mapping','gemini').length,15)
+  assert.deepEqual(modelMappingPresetsForMode('direct_mapping','gemini'),modelMappingPresetsForMode('passthrough_mapping','gemini'))
+  assert.deepEqual(modelMappingPresetsForMode('passthrough','gemini'),[])
 })
 test('Gemini测试模型精确归一且无Claude兜底',()=>{
   const options=buildAccountTestModelOptions([{model:'models/Gemini-2.5-Pro'},{model:'claude-sonnet-4-5'}],['models/GEMINI-2.5-Pro'],'gemini')

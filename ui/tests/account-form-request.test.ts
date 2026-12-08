@@ -112,6 +112,22 @@ test('模型映射预设只生成标准横杠 ID', async () => {
 })
 
 
+test('Gemini 和全局映射的快捷预设：来源不重复；旧名 → 新名的目标都是在列模型；全局预设里没有原样规则', async () => {
+  const { DIRECT_MODEL_MAPPING_PRESETS, GEMINI_IDENTITY_MODEL_MAPPING_PRESETS, GEMINI_LEGACY_MODEL_MAPPING_PRESETS, GLOBAL_MODEL_MAPPING_PRESETS } = await import('../src/features/accounts/account-utils.ts')
+  for (const rules of [GEMINI_IDENTITY_MODEL_MAPPING_PRESETS, GEMINI_LEGACY_MODEL_MAPPING_PRESETS, GLOBAL_MODEL_MAPPING_PRESETS]) {
+    assert.equal(new Set(rules.map((r) => r.source)).size, rules.length)
+  }
+  const current = new Set(GEMINI_IDENTITY_MODEL_MAPPING_PRESETS.map((r) => r.source))
+  assert.deepEqual(
+    GEMINI_LEGACY_MODEL_MAPPING_PRESETS.map((r) => `${r.source} -> ${r.target}`),
+    ['gemini-4-argon -> gemini-4-carbon', 'gemini-3.7-flash -> gemini-3.8-flash', 'gemini-3.5-flash -> gemini-3.6-flash', 'gemini-2.5-pro -> gemini-3.8-flash', 'gemini-2.5-flash -> gemini-3.5-flash-lite'],
+  )
+  assert.ok(GEMINI_LEGACY_MODEL_MAPPING_PRESETS.every((r) => current.has(r.target) && !current.has(r.source)))
+  assert.ok(GLOBAL_MODEL_MAPPING_PRESETS.every((r) => r.source !== r.target))
+  assert.equal(GLOBAL_MODEL_MAPPING_PRESETS.length, DIRECT_MODEL_MAPPING_PRESETS.filter((r) => r.source !== r.target).length + 5)
+  assert.ok(GLOBAL_MODEL_MAPPING_PRESETS.some((r) => r.source === 'claude-sonnet-4-5-20250929' && r.target === 'claude-sonnet-4-5'))
+})
+
 test('测试模型选项不再把点号 ID 转成横杠', async () => {
   const { toAccountTestModelName } = await import('../src/lib/test-models.ts')
   assert.equal(toAccountTestModelName('claude-opus-4.6'), null)

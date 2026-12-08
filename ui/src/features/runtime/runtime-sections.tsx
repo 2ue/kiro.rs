@@ -24,8 +24,12 @@ import { globalMappingSourcesOutsideEveryCatalog } from '@/features/models/model
 import { tabModels } from '@/features/models/model-tabs'
 import { mergeNames } from '@/features/shared/filter-options'
 import { OptionSelect } from '@/features/shared/option-select'
+import { GLOBAL_MODEL_MAPPING_PRESETS, accountModelMappingExample, type AccountModelMappingPreset } from '@/features/accounts/account-utils'
+import { textFromRows, type MappingRow } from '@/features/accounts/model-mapping-rows'
+import { MappingPasteBox, ModelMappingPresetTags } from '@/features/accounts/model-mapping-widgets'
+import { toast } from 'sonner'
 import type { Platform } from '@/types/routes'
-import { Check,Trash2 } from 'lucide-react'
+import { Check,Copy,ListPlus,Trash2 } from 'lucide-react'
 import { useEffect,useMemo,useState,type ReactNode } from 'react'
 
 // ─── 共用原子 ─────────────────────────────────────────────────────────────────
@@ -2877,6 +2881,32 @@ export function ModelMappingSection({
     ])
   }
 
+  /** 追加一批“来源 → 目标”：来源已经有规则的跳过（来源不区分大小写），返回加了几条。 */
+  const addMappings = (incoming: MappingRow[]) => {
+    const seen = new Set(mapping.rules.map((rule) => rule.source.trim().toLowerCase()))
+    const additions: ModelMappingRule[] = []
+    for (const row of incoming) {
+      const key = row.source.trim().toLowerCase()
+      if (!key || !row.target.trim() || seen.has(key)) continue
+      seen.add(key)
+      additions.push({ enabled: true, source: row.source.trim(), target: row.target.trim(), kind: 'alias', note: '' })
+    }
+    if (additions.length > 0) commitRules([...mapping.rules, ...additions])
+    const skipped = incoming.length - additions.length
+    if (additions.length > 0) toast.success(`已添加 ${additions.length} 条映射规则${skipped ? `，${skipped} 条的来源已经有了，跳过` : ''}`)
+    else toast.info('这些规则的来源都已经有了')
+  }
+  const addPresets = (presets: AccountModelMappingPreset[]) => addMappings(presets.map((preset) => ({ source: preset.source, target: preset.target })))
+  const copyAsText = async () => {
+    const text = textFromRows(mapping.rules.map((rule) => ({ source: rule.source, target: rule.target })))
+    try {
+      await navigator.clipboard.writeText(text)
+      toast.success(`已复制 ${text ? text.split('\n').length : 0} 条映射规则`)
+    } catch {
+      toast.error('复制失败：浏览器没有给剪贴板权限')
+    }
+  }
+
   const commitText = (value: string) => {
     setText(value)
     try {
@@ -2913,8 +2943,9 @@ export function ModelMappingSection({
       <div className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-sm font-semibold">映射规则</span>
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span>当前 {mapping.rules.length} 条</span>
+            <Button size="xs" variant="ghost" disabled={mapping.rules.length === 0} title="复制成每行一条 来源 -> 目标 的文本" onClick={() => void copyAsText()}><Copy />复制为文本</Button>
             <Button size="sm" variant="outline" onClick={appendRule}>添加规则</Button>
           </div>
         </div>
@@ -2959,6 +2990,17 @@ export function ModelMappingSection({
           </div>
         )}
       </div>
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-semibold">快捷规则</span>
+          <Button size="xs" variant="ghost" onClick={() => addPresets(GLOBAL_MODEL_MAPPING_PRESETS)}><ListPlus />全部添加</Button>
+        </div>
+        <ModelMappingPresetTags presets={GLOBAL_MODEL_MAPPING_PRESETS} onSelect={(preset) => addPresets([preset])} />
+        <div className="text-xs leading-5 text-muted-foreground">
+          点一下加一条：Claude 带日期的完整 ID 换成不带日期的名字，Gemini 已弃用的旧名字换成官方现在转去的模型。
+        </div>
+      </div>
+      <MappingPasteBox example={accountModelMappingExample('claude')} onRules={addMappings} />
       <div className="space-y-2">
         <span className="text-sm font-semibold">批量编辑 JSON</span>
         <Textarea value={text} rows={10} className="font-mono text-xs"

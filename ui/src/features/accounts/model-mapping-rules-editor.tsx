@@ -1,14 +1,14 @@
 // 账号表单的“映射规则”：逐行用下拉选来源和目标，也可以点预设、把多行文本粘贴进来自动拆成规则，或一键复制成文本。
 // 草稿里存的仍是每行一条 `来源 -> 目标` 的文本；没填完的行只留在界面上。
 import { useConfirm } from '@/components/patterns'
-import { Button, Textarea } from '@/components/ui'
+import { Button } from '@/components/ui'
 import { OptionSelect } from '@/features/shared/option-select'
-import { cn } from '@/lib/utils'
-import { ArrowRight, Copy, Eraser, ListPlus, Plus, Upload, X } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type ClipboardEvent } from 'react'
+import { ArrowRight, Copy, Eraser, ListPlus, Plus, X } from 'lucide-react'
+import { useEffect, useRef, useState, type ClipboardEvent } from 'react'
 import { toast } from 'sonner'
-import { modelMappingPresetClass, type AccountModelMappingPreset } from './account-utils'
+import type { AccountModelMappingPreset } from './account-utils'
 import { appendRows, completeRowCount, duplicateSources, rowsFromText, textFromRows, type MappingRow } from './model-mapping-rows.ts'
+import { MappingPasteBox, ModelMappingPresetTags } from './model-mapping-widgets'
 
 export function ModelMappingRulesEditor({
   value,
@@ -31,9 +31,7 @@ export function ModelMappingRulesEditor({
   disabled?: boolean
 }) {
   const confirm = useConfirm()
-  const pasteId = useId()
   const [rows, setRows] = useState<MappingRow[]>(() => rowsFromText(value))
-  const [pasteText, setPasteText] = useState('')
   // 自己写出去的文本记下来：外面的文本和它不一样，才说明是别处改的（切平台、换账号），行跟着重读。
   const emitted = useRef(value)
   useEffect(() => {
@@ -65,13 +63,6 @@ export function ModelMappingRulesEditor({
     if (addRules([{ source: preset.source, target: preset.target }], true) > 0) toast.success('模型映射规则已添加')
     else toast.info('该模型映射规则已存在')
   }
-  /** 把一段文本当规则解析；一条都解析不出来时返回 false，交给调用方按普通文本处理。 */
-  const addFromText = (text: string) => {
-    const parsed = rowsFromText(text)
-    if (parsed.length === 0) return false
-    addRules(parsed)
-    return true
-  }
   const clear = async () => {
     const count = completeRowCount(rows)
     const ok = count === 0 || (await confirm({ title: '清空映射规则？', message: `会清空当前表单里的 ${count} 条映射规则，保存后才生效。`, confirmText: '清空', tone: 'danger' }))
@@ -89,7 +80,10 @@ export function ModelMappingRulesEditor({
   const pasteAnywhere = (event: ClipboardEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement
     if (disabled || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return
-    if (addFromText(event.clipboardData.getData('text'))) event.preventDefault()
+    const parsed = rowsFromText(event.clipboardData.getData('text'))
+    if (parsed.length === 0) return
+    event.preventDefault()
+    addRules(parsed)
   }
 
   const complete = completeRowCount(rows)
@@ -162,61 +156,8 @@ export function ModelMappingRulesEditor({
         添加规则
       </Button>
 
-      {presets.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {presets.map((preset) => (
-            <button
-              key={`${preset.source}->${preset.target}`}
-              type="button"
-              className={cn('rounded-lg px-3 py-1 text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50', modelMappingPresetClass(preset.tone))}
-              title={`${preset.source} -> ${preset.target}`}
-              disabled={disabled}
-              onClick={() => addPreset(preset)}
-            >
-              + {preset.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div className="space-y-1.5">
-        <label htmlFor={pasteId} className="block text-xs font-medium text-foreground">粘贴多行文本</label>
-        <Textarea
-          id={pasteId}
-          rows={2}
-          className="font-mono text-xs"
-          value={pasteText}
-          placeholder={example}
-          disabled={disabled}
-          onChange={(event) => setPasteText(event.target.value)}
-          onPaste={(event) => {
-            // 粘贴的内容能解析成规则就直接拆成行，不留在框里；解析不出来才当普通文字贴进去。
-            if (addFromText(event.clipboardData.getData('text'))) {
-              event.preventDefault()
-              event.stopPropagation()
-              setPasteText('')
-            }
-          }}
-        />
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs text-muted-foreground">每行一条 来源 -&gt; 目标（也认 =&gt;、→、=）；粘贴进来自动拆成上面的规则，来源已经有的跳过。</p>
-          {pasteText.trim() !== '' && (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              disabled={disabled}
-              onClick={() => {
-                if (addFromText(pasteText)) setPasteText('')
-                else toast.error('没有解析出映射规则')
-              }}
-            >
-              <Upload />
-              解析
-            </Button>
-          )}
-        </div>
-      </div>
+      <ModelMappingPresetTags presets={presets} disabled={disabled} onSelect={addPreset} />
+      <MappingPasteBox example={example} disabled={disabled} onRules={(parsed) => addRules(parsed)} />
     </div>
   )
 }
