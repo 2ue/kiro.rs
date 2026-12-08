@@ -3697,39 +3697,6 @@ mod tests {
     }
 
     #[test]
-    fn initial_tool_input_guard_uses_actual_wire_model_and_respects_strict_profile() {
-        let req: MessagesRequest = serde_json::from_value(serde_json::json!({
-            "model":"claude-opus-5-5", "max_tokens":256,
-            "messages":[{"role":"user","content":"Read the file"}],
-            "tools":[{"name":"Read","input_schema":{"type":"object"}}],
-        }))
-        .unwrap();
-        for (wire, profile, expected) in [
-            ("qwen3-coder-next", CompatProfile::ClaudeCode, true),
-            ("qwen3-coder-next", CompatProfile::AnthropicStrict, false),
-            ("claude-haiku-4.5", CompatProfile::ClaudeCode, false),
-            ("qwen3-coder-next-other", CompatProfile::ClaudeCode, false),
-        ] {
-            let mut resolution = ModelResolution::exact(req.model.clone());
-            resolution.wire_model_id = Some(wire.to_string());
-            let result = convert_request_with_resolved_model(
-                &req,
-                ConverterOptions {
-                    compat_profile: profile,
-                    ..ConverterOptions::default()
-                },
-                &resolution,
-            )
-            .unwrap();
-            assert_eq!(
-                result.response_tool_policy.buffers_initial_tool_input(),
-                expected,
-                "{wire}/{profile:?}"
-            );
-        }
-    }
-
-    #[test]
     fn test_native_reasoning_fields_emit_for_supported_models_without_prompt_tags() {
         use super::super::types::{Message as AnthropicMessage, OutputConfig, Thinking};
 

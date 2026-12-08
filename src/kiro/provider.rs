@@ -992,12 +992,7 @@ impl KiroApiCompletion {
         raw: serde_json::Value,
         model_access_restricted: bool,
     ) {
-        self.report_refusal_with_content_policy(
-            request_id,
-            raw,
-            model_access_restricted,
-            None,
-        );
+        self.report_refusal_with_content_policy(request_id, raw, model_access_restricted, None);
     }
 
     pub(crate) fn report_refusal_with_content_policy(

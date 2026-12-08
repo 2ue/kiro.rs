@@ -17199,19 +17199,19 @@ async fn handle_non_stream_request(
                 usage_context.mark_stream_retry_dispatch_failure(StreamRetryReason::UsageOnly);
             }
             match retry_dispatch {
-                    Ok(response) => {
-                        api_response = response;
-                        effective_retry_request = Some((retry_body, retry_request));
-                        non_stream_status_retry_attempt = next_attempt;
-                        continue;
-                    }
-                    // 重试没能发出时，继续走下面的 usage-only fail-closed 分支。
-                    Err(retry_error) => {
-                        tracing::warn!(
-                            request_id = %request_id,
-                            error = %retry_error,
-                            "非流式空轮次的续写重试未能发出"
-                        );
+                Ok(response) => {
+                    api_response = response;
+                    effective_retry_request = Some((retry_body, retry_request));
+                    non_stream_status_retry_attempt = next_attempt;
+                    continue;
+                }
+                // 重试没能发出时，继续走下面的 usage-only fail-closed 分支。
+                Err(retry_error) => {
+                    tracing::warn!(
+                        request_id = %request_id,
+                        error = %retry_error,
+                        "非流式空轮次的续写重试未能发出"
+                    );
                 }
             }
         }
