@@ -227,16 +227,6 @@ impl StreamEnhancer {
                 ""
             };
             if trimmed.starts_with("event: ") {
-                // The preamble belongs before the upstream's first event header, not between
-                // that header and its data line.
-                if !self.injected
-                    && let Some(preamble) = self.preamble()
-                {
-                    out.push_str(&preamble);
-                    self.injected = true;
-                    self.shifted = true;
-                    changed = true;
-                }
                 out.push_str(line);
                 continue;
             }
@@ -327,6 +317,17 @@ impl StreamEnhancer {
             out.push_str("data: ");
             out.push_str(&value.to_string());
             out.push_str(terminator);
+            // The injected thinking block opens the content, which means it goes after the
+            // upstream's own message_start, never before it.
+            if kind == "message_start"
+                && !self.injected
+                && let Some(preamble) = self.preamble()
+            {
+                out.push_str(&preamble);
+                self.injected = true;
+                self.shifted = true;
+                changed = true;
+            }
             if kind == "content_block_stop"
                 && !self.second_injected
                 && let Some((_, result_index)) = self.result_content.clone()
