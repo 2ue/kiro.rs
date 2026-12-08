@@ -1470,14 +1470,6 @@ impl PostgresStore {
         Ok(Some((config, label)))
     }
 
-    pub async fn delete_runtime_config_backup(&self, id: &str) -> anyhow::Result<bool> {
-        let result = sqlx::query("DELETE FROM runtime_config WHERE id = $1")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
-        Ok(result.rows_affected() > 0)
-    }
-
     pub async fn bootstrap_runtime_config_from_file(
         &self,
         file_config: &Config,

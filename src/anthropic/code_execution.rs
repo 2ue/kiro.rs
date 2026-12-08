@@ -316,6 +316,7 @@ fn read_limited<R: Read>(mut reader: R, max_output: usize) -> Vec<u8> {
 ///
 /// Unix hosts get a fixed minimal path. Windows has no such convention and its interpreters live
 /// anywhere on the user's PATH, so the inherited value is the only usable one.
+#[cfg(not(windows))]
 fn sandbox_path() -> std::ffi::OsString {
     #[cfg(windows)]
     {

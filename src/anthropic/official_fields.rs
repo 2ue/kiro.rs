@@ -344,12 +344,6 @@ impl StreamEnhancer {
     }
 }
 
-/// Rewrite one captured SSE chunk without injecting a thinking block.
-pub(crate) fn official_chunk(chunk: &[u8]) -> Option<Vec<u8>> {
-    let mut enhancer = StreamEnhancer::new(None);
-    enhancer.apply(chunk)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

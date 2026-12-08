@@ -777,14 +777,6 @@ mod tests {
         );
     }
 
-    fn empty_thinking() -> Value {
-        json!({
-            "type": "thinking",
-            "thinking": "",
-            "signature": synthetic_thinking_signature("")
-        })
-    }
-
     #[test]
     fn progress_updates_keep_their_text_with_a_matching_signature() {
         let mut content = vec![

@@ -35,8 +35,6 @@ const SALT_LEN: usize = 16;
 const DIGEST_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 const MAC_LEN: usize = 48;
-const HEADER_FIELD: u64 = 8;
-const TIMESTAMP_FIELD: u64 = 21;
 
 /// Upstream ciphertexts are several hundred bytes of opaque data. Keeping the payload in that
 /// range stops a decoder from spotting the proxy by length alone.
@@ -214,7 +212,7 @@ pub(crate) fn synthetic_thinking_signature_for_model(thinking: &str, model: &str
     push_bytes_field(&mut envelope, 5, &cipher);
 
     let mut outer = Vec::new();
-    push_bytes_field(&mut outer, 2, &envelope);
+    push_bytes_field(&mut outer, ENVELOPE_VERSION, &envelope);
     push_varint_field(&mut outer, 3, ENVELOPE_TRAILER);
 
     STANDARD.encode(outer)
