@@ -340,13 +340,11 @@ async fn handle_messages_endpoint_inner(
             .configured_positive()
             && !explicit_global)
         && (!explicit_global
-            || state.kiro_provider.as_ref().is_some_and(|provider| {
-                provider
-                    .runtime_config_snapshot()
-                    .request_screening
-                    .global_policy
-                    .is_some()
-            }))
+            || state
+                .kiro_provider
+                .as_ref()
+                .and_then(|p| p.screening_pool())
+                .is_some())
     {
         let Some(pool) = state
             .kiro_provider
@@ -399,39 +397,41 @@ async fn handle_messages_endpoint_inner(
                 );
             }
         };
-        match context.existing_block().await {
-            Ok(Some(incident)) => {
-                let risk = super::super::risk_error::RiskError::blocked_session()
-                    .with_non_retryable_request(
-                        runtime_config
-                            .request_screening
-                            .session_protection
-                            .non_retryable_upstream_refusal,
+        if !explicit_global {
+            match context.existing_block().await {
+                Ok(Some(incident)) => {
+                    let risk = super::super::risk_error::RiskError::blocked_session()
+                        .with_non_retryable_request(
+                            runtime_config
+                                .request_screening
+                                .session_protection
+                                .non_retryable_upstream_refusal,
+                        );
+                    let response = risk.response(StatusCode::FORBIDDEN, &envelope::request_id());
+                    let mut usage_context =
+                        request_rejection_usage_context_from_probe(&raw_probe).unwrap_or_default();
+                    usage_context.conversation_id = context.session_id.clone();
+                    record_pre_usage_rejection_with_metadata_and_context(
+                        attribution.as_ref(),
+                        RequestRejectionReason::RequestScreeningBlocked,
+                        &endpoint,
+                        &response,
+                        Some(
+                            json!({"riskError":risk,"requestScreening":{"action":"block","sessionBlocked":true,"incidentId":incident}}),
+                        ),
+                        Some(usage_context),
                     );
-                let response = risk.response(StatusCode::FORBIDDEN, &envelope::request_id());
-                let mut usage_context =
-                    request_rejection_usage_context_from_probe(&raw_probe).unwrap_or_default();
-                usage_context.conversation_id = context.session_id.clone();
-                record_pre_usage_rejection_with_metadata_and_context(
-                    attribution.as_ref(),
-                    RequestRejectionReason::RequestScreeningBlocked,
-                    &endpoint,
-                    &response,
-                    Some(
-                        json!({"riskError":risk,"requestScreening":{"action":"block","sessionBlocked":true,"incidentId":incident}}),
-                    ),
-                    Some(usage_context),
-                );
-                return response;
-            }
-            Ok(None) => {}
-            Err(error) => {
-                tracing::error!(%error,"session protection lookup failed; no upstream dispatch");
-                return envelope::error_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "api_error",
-                    "Session protection storage unavailable; request was not sent upstream.",
-                );
+                    return response;
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::error!(%error,"session protection lookup failed; no upstream dispatch");
+                    return envelope::error_response(
+                        StatusCode::SERVICE_UNAVAILABLE,
+                        "api_error",
+                        "Session protection storage unavailable; request was not sent upstream.",
+                    );
+                }
             }
         }
         inference_attempt_budget.set_protection(context.clone());

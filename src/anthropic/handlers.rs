@@ -9875,7 +9875,9 @@ async fn post_messages_inner_impl(
     let local_route_allowed = runtime_config
         .external_pools
         .local_pool_route_allowed(&endpoint)
-        && !provider.route_rejected_by_all_credentials(&endpoint);
+        && !provider.route_rejected_by_all_credentials(&endpoint)
+        // 风险 handoff 已把请求指向外部池后，本地侧不再承接。
+        && inference_attempt_budget.permits_pool(super::pool_screening::PoolSide::Local);
     if !local_route_allowed {
         if let Some(external) = external_fallback.as_mut() {
             let mut external_payload = payload.clone();
