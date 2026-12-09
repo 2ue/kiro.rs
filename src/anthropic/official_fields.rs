@@ -292,6 +292,19 @@ impl StreamEnhancer {
                     }
                 }
             }
+            // 上游只给 data 行、首个事件就是内容块时，注入的 thinking 块同样要在它前面。
+            if kind == "content_block_start"
+                && !self.injected
+                && let Some(preamble) = self.preamble()
+            {
+                if !out.ends_with("\n\n") {
+                    out.push('\n');
+                }
+                out.push_str(&preamble);
+                self.injected = true;
+                self.shifted = true;
+                changed = true;
+            }
             let starts_block = matches!(
                 kind.as_str(),
                 "content_block_start" | "content_block_delta" | "content_block_stop"
@@ -306,6 +319,12 @@ impl StreamEnhancer {
             if before != value {
                 changed = true;
             }
+            // 上游只给 data 行时不带 event 名；补齐后客户端才能按事件名分块解析。
+            let event_line = format!("event: {kind}");
+            if !kind.is_empty() && !out.ends_with(&format!("{event_line}\n")) {
+                out.push_str(&event_line);
+                out.push('\n');
+            }
             out.push_str("data: ");
             out.push_str(&value.to_string());
             out.push_str(terminator);
@@ -315,6 +334,10 @@ impl StreamEnhancer {
                 && !self.injected
                 && let Some(preamble) = self.preamble()
             {
+                // 注入块必须是独立 SSE 事件：补上块分隔的空行。
+                if !out.ends_with("\n\n") {
+                    out.push('\n');
+                }
                 out.push_str(&preamble);
                 self.injected = true;
                 self.shifted = true;

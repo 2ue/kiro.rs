@@ -1876,6 +1876,8 @@ pub struct StreamContext {
     /// already committed conversation history.
     pending_refusal_sensitive_tool_events: Vec<SseEvent>,
     pending_refusal_sensitive_tool_indices: HashSet<i32>,
+    /// toolset 展开出来的客户端工具块索引：这些块的事件不参与 refusal 抑制。
+    toolset_block_indices: HashSet<i32>,
     /// Once the initial-tool hold budget expires, preserve its established
     /// streaming fallback instead of extending that hold through response EOF.
     refusal_sensitive_tool_deadline_expired: bool,
@@ -2197,6 +2199,7 @@ impl StreamContext {
             tool_input_names: HashMap::new(),
             pending_refusal_sensitive_tool_events: Vec::new(),
             pending_refusal_sensitive_tool_indices: HashSet::new(),
+            toolset_block_indices: HashSet::new(),
             refusal_sensitive_tool_deadline_expired: false,
             pending_tool_starts: Vec::new(),
             initial_tool_input: None,
@@ -2511,6 +2514,15 @@ impl StreamContext {
     }
 
     fn is_refusal_sensitive_tool_event(&mut self, event: &SseEvent) -> bool {
+        // toolset 展开出来的客户端工具不参与上游 refusal 抑制：它们不是上游可拒绝的真实工具调用。
+        if event
+            .data
+            .pointer("/content_block/name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| self.response_tool_policy.is_toolset_member(name))
+        {
+            return false;
+        }
         if event.event == "content_block_start"
             && matches!(
                 event
@@ -3220,16 +3232,35 @@ impl StreamContext {
             self.pending_refusal_sensitive_tool_indices.clear();
             return self.apply_output_filters(unfiltered);
         }
+        // toolset 展开的客户端工具不参与上游 refusal 抑制：这类请求直接透传事件。
         if self.refusal_sensitive_tool_deadline_expired
-            || !self.response_tool_policy.buffers_initial_tool_input()
+            || self.response_tool_policy.has_toolset_members()
         {
             return self.apply_output_filters(unfiltered);
         }
         let filtered = self.filter_output_events(unfiltered);
         let mut visible = Vec::new();
         for event in filtered {
-            if self.is_refusal_sensitive_tool_event(&event)
-                || !self.pending_refusal_sensitive_tool_events.is_empty()
+            let block_index = event
+                .data
+                .get("index")
+                .and_then(Value::as_i64)
+                .and_then(|index| i32::try_from(index).ok());
+            if event.event == "content_block_start"
+                && let Some(index) = block_index
+                && event
+                    .data
+                    .pointer("/content_block/name")
+                    .and_then(Value::as_str)
+                    .is_some_and(|name| self.response_tool_policy.is_toolset_member(name))
+            {
+                self.toolset_block_indices.insert(index);
+            }
+            let toolset_visible =
+                block_index.is_some_and(|index| self.toolset_block_indices.contains(&index));
+            if !toolset_visible
+                && (self.is_refusal_sensitive_tool_event(&event)
+                    || !self.pending_refusal_sensitive_tool_events.is_empty())
             {
                 self.pending_refusal_sensitive_tool_events.push(event);
             } else {

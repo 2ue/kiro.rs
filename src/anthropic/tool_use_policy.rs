@@ -421,6 +421,14 @@ impl ResponseToolPolicy {
         self.toolset_members = members;
     }
 
+    pub(crate) fn is_toolset_member(&self, name: &str) -> bool {
+        self.toolset_members.contains_key(name)
+    }
+
+    pub(crate) fn has_toolset_members(&self) -> bool {
+        !self.toolset_members.is_empty()
+    }
+
     pub(crate) fn set_single_computer_tool(&mut self, declared: bool) {
         self.single_computer_tool = declared;
     }
