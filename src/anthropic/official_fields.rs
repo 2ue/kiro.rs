@@ -296,14 +296,6 @@ impl StreamEnhancer {
                 kind.as_str(),
                 "content_block_start" | "content_block_delta" | "content_block_stop"
             ) && value.get("index").and_then(Value::as_i64).is_some();
-            if kind == "content_block_start"
-                && !self.injected
-                && let Some(preamble) = self.preamble()
-            {
-                out.push_str(&preamble);
-                self.injected = true;
-                self.shifted = true;
-            }
             if self.shifted
                 && starts_block
                 && let Some(index) = value.get("index").and_then(Value::as_i64)
