@@ -21975,8 +21975,8 @@ fn configure_filtered_tool_fixture(config: &mut Config, rule: EmptyResponseRule,
     config.inference_upstream_max_attempts = budget;
     config.credential_warmup_requests = 0;
     config.credential_transient_cooldown_secs = 0;
-    // Exercise visible-thinking policy with the main branch's ordinary
-    // Claude route; the fake upstream remains localhost only.
+    // Exercise visible-thinking policy with the ordinary Claude route; the fake
+    // upstream remains localhost only.
     config.thinking_policy = serde_json::from_value(json!({
         "defaults":{"computation":"preserve","display":"preserve","budgetTokens":"preserve"},
         "overrides":{"mode":"follow_user","display":"force_show"},"rules":[]
@@ -27843,7 +27843,12 @@ fn qwen_tool_contract_corrects_filtered_retries_without_extra_attempts_or_accoun
                 &upstream.base_url,
                 3,
                 1,
-                |config| configure_filtered_tool_fixture(config, EmptyResponseRule::retry(1), 2),
+                |config| {
+                    configure_filtered_tool_fixture(config, EmptyResponseRule::retry(1), 2);
+                    // 这条用例验证的是强制收敛到 qwen3-coder-next 之后的工具契约修正。
+                    config.forced_model_mapping.enabled = true;
+                    config.forced_model_mapping.default_target = "qwen3-coder-next".into();
+                },
                 None,
             );
             let input = json!({
