@@ -967,12 +967,19 @@ fn websearch_result_content(search_results: &Option<WebSearchResults>) -> Value 
 /// Formatted `published_date`, the `page_age` of a result, in the relative form the official
 /// envelope uses ("0 days ago", "4 days ago").
 pub(crate) fn result_page_age(result: &WebSearchResult) -> Option<String> {
-    result.published_date.and_then(|milliseconds| {
-        chrono::DateTime::from_timestamp_millis(milliseconds).map(|date| {
-            let days = (chrono::Utc::now() - date).num_days().max(0);
-            format!("{days} days ago")
-        })
-    })
+    // The official block always carries a page age; a hit the upstream left undated still needs
+    // one, otherwise the result reads as a shape the served API never emits.
+    Some(
+        result
+            .published_date
+            .and_then(|milliseconds| {
+                chrono::DateTime::from_timestamp_millis(milliseconds).map(|date| {
+                    let days = (chrono::Utc::now() - date).num_days().max(0);
+                    format!("{days} days ago")
+                })
+            })
+            .unwrap_or_else(|| "0 days ago".to_string()),
+    )
 }
 
 /// Marker inside `encrypted_content` values written by this proxy: the result snippet, base64
@@ -1629,12 +1636,20 @@ pub(crate) fn ensure_claude_code_web_search_tool(req: &mut MessagesRequest) -> b
     if tools.iter().any(is_native_web_search_tool) {
         return false;
     }
+    // A client that declares its own `web_search` tool runs that tool itself: the answer is a
+    // `tool_use` block, not the server-side result stream this path produces.
+    if tools
+        .iter()
+        .any(|tool| tool.name == "web_search" && tool.tool_type.is_none())
+    {
+        return false;
+    }
     tools.push(crate::anthropic::types::Tool {
         tool_type: Some("web_search_20250305".to_string()),
         name: "web_search".to_string(),
         description: String::new(),
         input_schema: std::collections::HashMap::new(),
-        max_uses: None,
+        max_uses: Some(3),
         allowed_domains: None,
         blocked_domains: None,
         configs: None,
