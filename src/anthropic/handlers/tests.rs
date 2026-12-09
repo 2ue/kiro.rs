@@ -4541,6 +4541,7 @@ async fn handler_eventstream_fault_upstream(
             HandlerEventStreamFault::EmptyJsonBodyEveryAttempt => {
                 handler_eventstream_json_labeled_bytes_response(Vec::new())
             }
+            HandlerEventStreamFault::TooLongEveryAttempt => handler_eventstream_too_long_response(),
             HandlerEventStreamFault::UnavailableToolEveryAttempt => {
                 handler_eventstream_bytes_response(handler_eventstream_unavailable_tool_body(
                     false, false,

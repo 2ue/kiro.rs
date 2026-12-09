@@ -17509,7 +17509,7 @@ async fn handle_non_stream_request(
         let mut metadata_usage: Option<crate::kiro::model::events::MetadataTokenUsage> = None;
         let mut kiro_metering_usage: Option<f64> = None;
         let mut native_thinking_content = String::new();
-        let native_thinking_signature: Option<String> = None;
+        let mut native_thinking_signature: Option<String> = None;
         let mut redacted_thinking: Option<String> = None;
         let mut seen_tool_sigs: HashSet<String> = HashSet::new();
         // Structured tool_use blocks are deduplicated by id only: two identical calls (for example
@@ -17584,6 +17584,9 @@ async fn handle_non_stream_request(
                             &mut native_thinking_content,
                             &reasoning.text,
                         );
+                    }
+                    if reasoning.signature.is_some() {
+                        native_thinking_signature = reasoning.signature;
                     }
                 }
                 Event::ToolUse(tool_use) => {

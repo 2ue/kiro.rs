@@ -3220,7 +3220,9 @@ impl StreamContext {
             self.pending_refusal_sensitive_tool_indices.clear();
             return self.apply_output_filters(unfiltered);
         }
-        if self.refusal_sensitive_tool_deadline_expired {
+        if self.refusal_sensitive_tool_deadline_expired
+            || !self.response_tool_policy.buffers_initial_tool_input()
+        {
             return self.apply_output_filters(unfiltered);
         }
         let filtered = self.filter_output_events(unfiltered);
