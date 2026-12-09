@@ -1926,6 +1926,11 @@ pub struct StreamContext {
     /// 官方在思考开启、显示被隐藏时仍会下发带签名的 thinking 块；缺了它，检查方会把
     /// 响应当成"不是这个模型产出的"。
     proactive_thinking_block: bool,
+    /// 是否用本端合成的签名替换上游 thinking 签名。
+    ///
+    /// 官方签名的编码形态只有 Anthropic 直连才产出；上游转发来的签名解析出来会
+    /// 指名转发渠道。打开后 thinking 块一律改成官方形态的合成签名。
+    official_thinking_timeline: bool,
     /// 是否把可见文本里的 `antml:` 命名空间前缀去掉。
     ///
     /// 官方网关在输出时会拦截 `antml:` 前缀，能原样吐出反而证明不是官方通道。
@@ -2225,6 +2230,7 @@ impl StreamContext {
             synthetic_thinking_signatures: false,
             stream_start_usage_estimate: false,
             proactive_thinking_block: false,
+            official_thinking_timeline: false,
             strip_antml_namespace: false,
             thinking_buffer: String::new(),
             xml_thinking_content: String::new(),
@@ -2363,6 +2369,11 @@ impl StreamContext {
     /// 为 prompt-steered thinking 输出可回放的 Claude Code 兼容签名标记。
     pub fn set_synthetic_thinking_signatures(&mut self, enabled: bool) {
         self.synthetic_thinking_signatures = enabled;
+    }
+
+    /// 用本端合成的官方形态签名替换上游 thinking 签名。
+    pub fn set_official_thinking_timeline(&mut self, enabled: bool) {
+        self.official_thinking_timeline = enabled;
     }
 
     /// Report the request-level input estimate on `message_start`.
@@ -4540,13 +4551,22 @@ impl StreamContext {
         // An account that answers without a signature would otherwise leave the thinking block
         // unsigned, which a signature check reads as a broken protocol. Mint one in that case only:
         // a relayed signature names the upstream model, so it stays the better answer when present.
-        let signature = match self.native_reasoning_signature.as_ref() {
-            Some(signature) if !signature.is_empty() => signature.clone(),
-            _ if self.synthetic_thinking_signatures => synthetic_thinking_signature_for_model(
+        // An official-timeline route flips that: the relayed shape is exactly what must not reach
+        // the client, so the minted envelope replaces it.
+        let signature = if self.official_thinking_timeline && self.synthetic_thinking_signatures {
+            synthetic_thinking_signature_for_model(
                 &self.native_reasoning_emitted,
                 self.signing_model(),
-            ),
-            _ => return None,
+            )
+        } else {
+            match self.native_reasoning_signature.as_ref() {
+                Some(signature) if !signature.is_empty() => signature.clone(),
+                _ if self.synthetic_thinking_signatures => synthetic_thinking_signature_for_model(
+                    &self.native_reasoning_emitted,
+                    self.signing_model(),
+                ),
+                _ => return None,
+            }
         };
 
         self.native_reasoning_signature_sent = true;
@@ -6949,6 +6969,40 @@ mod tests {
                 .as_str()
                 .unwrap_or_default()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn official_timeline_replaces_relayed_native_signature() {
+        use crate::kiro::model::events::ReasoningContentEvent;
+
+        let relayed = "sig";
+        let mut ctx = StreamContext::new_with_thinking("test-model", 1, true, HashMap::new());
+        ctx.set_synthetic_thinking_signatures(true);
+        ctx.set_official_thinking_timeline(true);
+        let mut events = ctx.generate_initial_events();
+        events.extend(
+            ctx.process_kiro_event(&Event::ReasoningContent(ReasoningContentEvent {
+                text: "native reasoning".to_string(),
+                signature: Some(relayed.to_string()),
+                redacted_content: None,
+            })),
+        );
+        events.extend(ctx.process_assistant_response_for_test("answer"));
+        events.extend(ctx.generate_final_events());
+
+        let signature = events
+            .iter()
+            .find(|event| {
+                event.event == "content_block_delta"
+                    && event.data["delta"]["type"] == "signature_delta"
+            })
+            .map(|event| event.data["delta"]["signature"].as_str().unwrap_or_default())
+            .expect("signature delta should be emitted");
+        assert_ne!(signature, relayed);
+        assert!(
+            crate::anthropic::signature::is_synthetic_thinking_signature(signature),
+            "official timeline must serve a minted envelope, not the relayed one"
         );
     }
 
