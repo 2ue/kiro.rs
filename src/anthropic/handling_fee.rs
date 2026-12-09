@@ -1,13 +1,17 @@
-//! Optional risk handling charge expressed as additional billable output tokens.
-//! Trusted upstream metadata is the only trigger; raw tokens and the one-request
-//! additive projection are retained in a private audit, never in refusal text.
+//! Optional, capped upstream refusal charge expressed as additional billable output tokens.
+//! Charge eligibility is an explicit content-reason allowlist, separate from session risk
+//! markers; only the final attempt can produce the immutable request decision.
 use super::{envelope, middleware::AppState, pricing::PricingCatalog};
 use crate::{
     common::auth::RequestApiKeyIdentity,
     kiro::model::events::{
-        MetadataEvent, MetadataRefusal, MetadataStopDetails, MetadataUpstreamError,
+        CONTENT_FILTERED_STOP_REASON, MetadataEvent, MetadataRefusal, MetadataStopDetails,
+        MetadataUpstreamError,
     },
-    model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode},
+    model::request_screening::{
+        MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+        UpstreamHandlingFeeReason,
+    },
 };
 use axum::{
     Extension, Json,
@@ -36,10 +40,73 @@ fn invalid(code: &'static str, message: &'static str) -> HandlingFeeError {
     HandlingFeeError { code, message }
 }
 
+pub(crate) fn chargeable_http_status(status: Option<u16>) -> bool {
+    match status {
+        // An unknown status does not prove that the final outcome is billable.
+        None => false,
+        // Successful responses need their own terminal refusal contract; a
+        // pre-commit HTTP refusal is chargeable only for the explicit 403 path.
+        Some(200 | 403) => true,
+        _ => false,
+    }
+}
+
+/// Technical/account failures take precedence over overlapping content codes.
+/// Check structured type and code independently; marker text never overrides it.
+pub(crate) fn non_chargeable_error_kind(kind: &str) -> bool {
+    matches!(
+        kind.trim().to_ascii_lowercase().as_str(),
+        "authentication_error"
+            | "auth_error"
+            | "unauthorized"
+            | "permission_error"
+            | "invalid_request_error"
+            | "model_access_restricted"
+            | "rate_limit_error"
+            | "rate_limit"
+            | "overloaded_error"
+            | "timeout"
+            | "timeout_error"
+            | "network_error"
+            | "api_error"
+            | "internal_error"
+            | "server_error"
+            | "invalidstate"
+            | "invalid_state"
+    ) || kind.trim().to_ascii_lowercase().ends_with("exception")
+}
+
+fn merge_positive_usage(
+    mut current: super::cache::CacheUsage,
+    incoming: super::cache::CacheUsage,
+) -> super::cache::CacheUsage {
+    if incoming.input_tokens > 0 {
+        current.input_tokens = incoming.input_tokens;
+    }
+    if incoming.output_tokens > 0 {
+        current.output_tokens = incoming.output_tokens;
+    }
+    if incoming.cache_read_input_tokens > 0 {
+        current.cache_read_input_tokens = incoming.cache_read_input_tokens;
+    }
+    if incoming.cache_creation_input_tokens > 0 {
+        current.cache_creation_input_tokens = incoming.cache_creation_input_tokens;
+        current.cache_creation_5m_input_tokens = incoming.cache_creation_5m_input_tokens;
+        current.cache_creation_1h_input_tokens = incoming.cache_creation_1h_input_tokens;
+    }
+    current.total_input_tokens = current
+        .input_tokens
+        .saturating_add(current.cache_read_input_tokens)
+        .saturating_add(current.cache_creation_input_tokens);
+    current
+}
+
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HandlingFeeCharge {
     pub raw_output_tokens: i32,
+    pub requested_added_output_tokens: u64,
+    pub max_added_output_tokens: u64,
     pub added_output_tokens: i32,
     pub billable_output_tokens: i32,
     pub pricing_model: String,
@@ -48,15 +115,22 @@ pub(crate) struct HandlingFeeCharge {
     pub reason_code: String,
     pub configured_amount_units: u64,
     pub mode: UpstreamHandlingFeeMode,
+    pub chargeable_reason: UpstreamHandlingFeeReason,
 }
 impl HandlingFeeCharge {
     /// Internal diagnostics only; the normal usage contains just billable tokens.
     pub(crate) fn audit_json(&self) -> Value {
-        json!({"version":2,"settlement":"billable_output_tokens","mode":self.mode,
+        json!({"version":3,"settlement":"billable_output_tokens","mode":self.mode,
             "configuredAmountUnits":self.configured_amount_units,"currency":"USD","scale":8,
             "pricingModel":self.pricing_model,"outputCostPerToken":self.output_cost_per_token,
             "matchedMarkers":self.matched_markers,"reasonCode":self.reason_code,
-            "rawOutputTokens":self.raw_output_tokens,"addedOutputTokens":self.added_output_tokens,
+            "chargeableReason":self.chargeable_reason,
+            "rawOutputTokens":self.raw_output_tokens,
+            "requestedAddedOutputTokens":self.requested_added_output_tokens,
+            "requestedAddedOutputTokensSaturated":self.requested_added_output_tokens == u64::MAX,
+            "maxAddedOutputTokens":self.max_added_output_tokens,
+            "addedOutputTokens":self.added_output_tokens,
+            "appliedAddedOutputTokens":self.added_output_tokens,
             "billableOutputTokens":self.billable_output_tokens,"rawTokenUsageUnchanged":true,
             "oncePerRequest":true,"applied":true})
     }
@@ -64,8 +138,14 @@ impl HandlingFeeCharge {
 
 #[derive(Debug, Default)]
 struct FeeObservation {
+    /// Current-attempt evidence. Historical markers are retained separately for
+    /// audit and never authorize a later physical attempt.
     matched_markers: BTreeSet<String>,
+    historical_markers: BTreeSet<String>,
     reason_code: Option<String>,
+    chargeable_reason: Option<UpstreamHandlingFeeReason>,
+    observed_upstream_refusal: bool,
+    upstream_usage: Option<super::cache::CacheUsage>,
     public_refusal: Option<super::risk_error::RiskError>,
     terminal_public_refusal: Option<super::risk_error::RiskError>,
     charge: Option<HandlingFeeCharge>,
@@ -77,6 +157,7 @@ struct FeeObservation {
 pub(crate) struct HandlingFeeState {
     config: UpstreamHandlingFeeConfig,
     markers: Vec<String>,
+    trusted_internal_probe: bool,
     inner: Mutex<FeeObservation>,
 }
 impl HandlingFeeState {
@@ -84,8 +165,12 @@ impl HandlingFeeState {
         Self {
             config,
             markers,
+            trusted_internal_probe: false,
             inner: Mutex::new(FeeObservation::default()),
         }
+    }
+    pub(crate) fn set_trusted_internal_probe(&mut self, trusted: bool) {
+        self.trusted_internal_probe = trusted;
     }
     /// Call only for a parsed authoritative upstream error/metadata event. Neither
     /// prompt text nor locally generated session/rule refusals enter this API.
@@ -102,20 +187,52 @@ impl HandlingFeeState {
             return false;
         }
         let matched = metadata.matching_error_markers(&self.markers);
-        if matched.is_empty() {
+        let fee_reason = (!self.trusted_internal_probe)
+            .then(|| chargeable_reason(metadata))
+            .flatten();
+        if matched.is_empty() && fee_reason.is_none() {
+            if metadata.upstream_error.is_some()
+                || metadata.model_access_restricted()
+                || metadata.selected_model_cannot_continue()
+            {
+                // A later authoritative failure supersedes a content candidate
+                // even when the operator's independent risk markers omit it.
+                self.clear_current_charge_eligibility();
+            }
             return false;
         }
         let mut effective = metadata.clone();
         effective.matched_error_markers = matched.clone();
         let mut state = self.inner.lock();
+        state.historical_markers.extend(matched.iter().cloned());
         state.matched_markers.extend(matched);
+        // A new trusted observation supersedes any result finalized against an
+        // earlier event in the same attempt. The response adapter can then
+        // freeze a decision only after the attempt's terminal result is known.
+        state.charge = None;
+        state.error = None;
+        state.observed_upstream_refusal = true;
+        // The latest trusted refusal in this physical attempt owns fee eligibility.
+        // A later permission/technical refusal clears an earlier content candidate.
+        state.chargeable_reason = fee_reason;
+        if let Some(token_usage) = metadata
+            .token_usage
+            .as_ref()
+            .filter(|usage| super::cache::metadata_usage_has_signal(usage))
+        {
+            let incoming = super::cache::usage_from_metadata_or_estimate(Some(token_usage), 0, 0);
+            state.upstream_usage = Some(match state.upstream_usage {
+                Some(previous) => merge_positive_usage(previous, incoming),
+                None => incoming,
+            });
+        }
         let risk = public_refusal
             .unwrap_or_else(|| super::risk_error::RiskError::from_metadata(&effective));
         state.reason_code.get_or_insert_with(|| risk.code.clone());
         let risk = risk.with_policy_stop(true);
-        state
-            .terminal_public_refusal
-            .get_or_insert_with(|| risk.clone());
+        // Keep the public policy decision first-observation stable, but bind
+        // billing to the latest trusted terminal refusal in this attempt.
+        state.terminal_public_refusal = Some(risk.clone());
         state.public_refusal.get_or_insert(risk);
         true
     }
@@ -123,13 +240,22 @@ impl HandlingFeeState {
     pub(crate) fn public_refusal(&self) -> Option<super::risk_error::RiskError> {
         self.inner.lock().public_refusal.clone()
     }
-    /// Source risk evidence can add the configured fee, but cannot replace a
-    /// target channel's independent result. A later trusted target refusal
-    /// creates a new terminal projection without adding a second charge.
+    /// A source attempt's marker remains in audit history but cannot charge a
+    /// replacement attempt. The target must produce its own allowlisted refusal.
+    /// The source's risk evidence can still add the configured fee, but never
+    /// replaces the target channel's independent result.
     #[allow(dead_code)]
     pub(crate) fn begin_risk_handoff(&self) {
         let mut state = self.inner.lock();
+        state.matched_markers.clear();
+        state.reason_code = None;
+        state.chargeable_reason = None;
+        state.observed_upstream_refusal = false;
         state.terminal_public_refusal = None;
+        state.public_refusal = None;
+        state.upstream_usage = None;
+        state.charge = None;
+        state.error = None;
     }
     /// A replacement attempt is an explicit final-owner handoff. Intermediate
     /// usage may have provisionally selected raw=0; the eventual target owns its
@@ -137,12 +263,27 @@ impl HandlingFeeState {
     /// additive amount, never accumulated across attempts.
     pub(crate) fn begin_new_attempt(&self) {
         let mut state = self.inner.lock();
+        state.matched_markers.clear();
+        state.reason_code = None;
+        state.chargeable_reason = None;
+        state.observed_upstream_refusal = false;
         state.terminal_public_refusal = None;
+        state.public_refusal = None;
+        state.upstream_usage = None;
         state.charge = None;
         state.error = None;
     }
     pub(crate) fn terminal_public_refusal(&self) -> Option<super::risk_error::RiskError> {
         self.inner.lock().terminal_public_refusal.clone()
+    }
+    pub(crate) fn set_observed_upstream_usage(&self, usage: super::cache::CacheUsage) {
+        self.inner.lock().upstream_usage = Some(usage);
+    }
+    /// Token usage from the matched authoritative upstream event. A risk fee is
+    /// additive: refusal adapters use this snapshot to retain input and cache
+    /// usage instead of publishing only the extra output-token charge.
+    pub(crate) fn observed_upstream_usage(&self) -> Option<super::cache::CacheUsage> {
+        self.inner.lock().upstream_usage
     }
     /// Inspect only an actual upstream HTTP-error body or SSE `error` frame.
     /// The caller establishes transport provenance; this parser never visits
@@ -192,6 +333,24 @@ impl HandlingFeeState {
             .and_then(Value::as_str)
             .or_else(|| error.get("type").and_then(Value::as_str))
             .unwrap_or_default();
+        let error_type = error
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if matches!(error_type, "permission_error" | "invalid_request_error")
+            || error.get("status").and_then(Value::as_u64).is_some()
+        {
+            // Refusal objects produced by this service or a gateway are a
+            // projection of earlier evidence, not a second upstream decision.
+            return false;
+        }
+        if non_chargeable_error_kind(error_type)
+            || (non_chargeable_error_kind(code)
+                && !code.eq_ignore_ascii_case("model_access_restricted"))
+        {
+            self.clear_current_charge_eligibility();
+            return false;
+        }
         if code.to_ascii_lowercase().starts_with("local_") {
             return false;
         }
@@ -242,9 +401,12 @@ impl HandlingFeeState {
                 message: "The upstream rejected this conversation due to content filtering. The conversation cannot continue (session_cannot_continue).".into(),
                 rule_ids: vec![],
             });
+        let content_filtered_stop = public_refusal.is_some();
         self.observe_trusted_with_public_refusal(
             &MetadataEvent {
-                stop_reason: string("stopReason", "stop_reason"),
+                stop_reason: string("stopReason", "stop_reason").or_else(|| {
+                    content_filtered_stop.then(|| CONTENT_FILTERED_STOP_REASON.to_string())
+                }),
                 stop_details,
                 upstream_error: Some(MetadataUpstreamError {
                     event_type: "error".into(),
@@ -257,53 +419,50 @@ impl HandlingFeeState {
         )
     }
     pub(crate) fn matched(&self) -> bool {
-        self.config.configured_positive() && !self.inner.lock().matched_markers.is_empty()
+        self.config.configured_positive() && self.inner.lock().observed_upstream_refusal
+    }
+    pub(crate) fn chargeable(&self) -> bool {
+        let state = self.inner.lock();
+        self.config.configured_positive()
+            && state.observed_upstream_refusal
+            && state.terminal_public_refusal.is_some()
+            && state
+                .chargeable_reason
+                .is_some_and(|reason| self.config.chargeable_reasons.contains(&reason))
+    }
+    pub(crate) fn clear_current_charge_eligibility(&self) {
+        let mut state = self.inner.lock();
+        state.chargeable_reason = None;
+        state.observed_upstream_refusal = false;
+        state.terminal_public_refusal = None;
+        state.charge = None;
+        state.error = None;
+    }
+    /// The immutable decision selected by the response finalizer, if one exists.
+    /// Usage recorders consume this value; they never run a second calculation.
+    pub(crate) fn finalized_charge(&self) -> Option<HandlingFeeCharge> {
+        self.inner.lock().charge.clone()
     }
     pub(crate) fn assessment(&self) -> Option<Value> {
         let state = self.inner.lock();
-        if state.matched_markers.is_empty() {
+        if state.historical_markers.is_empty() && !state.observed_upstream_refusal {
             return None;
         }
         Some(
-            json!({"version":2,"settlement":"billable_output_tokens","mode":self.config.mode,
+            json!({"version":3,"settlement":"billable_output_tokens","mode":self.config.mode,
             "configuredAmountUnits":self.config.amount_units().unwrap_or(0),"scale":8,"currency":"USD",
-            "configuredOutputTokens":self.config.output_tokens,"matchedMarkers":state.matched_markers,
+            "configuredOutputTokens":self.config.output_tokens,
+            "maxAddedOutputTokens":self.config.max_added_output_tokens.min(MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS),
+            "chargeableReasons":self.config.chargeable_reasons,
+            "chargeableReason":state.chargeable_reason,
+            "observedUpstreamRefusal":state.observed_upstream_refusal,
+            "chargeEligible":state.terminal_public_refusal.is_some() && state.chargeable_reason.is_some_and(|reason| self.config.chargeable_reasons.contains(&reason)),
+            "matchedMarkers":state.historical_markers,
+            "currentAttemptMatchedMarkers":state.matched_markers,
             "reasonCode":state.reason_code,"rawTokenUsageUnchanged":true,"oncePerRequest":true,
             "applied":state.charge.is_some(),"calculationError":state.error.as_ref().map(|e|e.code)}),
         )
     }
-    /// Progress usage is a projection, not settlement. Reuse the selected fee
-    /// amount when available, while leaving final raw usage to the terminal owner.
-    pub(crate) fn preview_charge(
-        &self,
-        pricing: &PricingCatalog,
-        model: &str,
-        raw_output_tokens: i32,
-    ) -> Result<Option<HandlingFeeCharge>, HandlingFeeError> {
-        let state = self.inner.lock();
-        if let Some(charge) = state.charge.as_ref() {
-            let mut projection = charge.clone();
-            projection.raw_output_tokens = raw_output_tokens;
-            projection.billable_output_tokens = raw_output_tokens
-                .checked_add(charge.added_output_tokens)
-                .ok_or_else(|| {
-                    invalid(
-                        "handling_fee_output_overflow",
-                        "Billable output tokens exceed the supported signed 32-bit range.",
-                    )
-                })?;
-            return Ok(Some(projection));
-        }
-        let copy = HandlingFeeState::new(self.config.clone(), self.markers.clone());
-        {
-            let mut observation = copy.inner.lock();
-            observation.matched_markers = state.matched_markers.clone();
-            observation.reason_code = state.reason_code.clone();
-        }
-        drop(state);
-        copy.charge(pricing, model, raw_output_tokens)
-    }
-
     /// Select the additive amount once at the final public model's output price.
     /// The first terminal caller supplies canonical unadjusted raw tokens. That
     /// finalization is immutable: all later protocol/record projections receive
@@ -319,7 +478,12 @@ impl HandlingFeeState {
             return Ok(None);
         }
         let mut state = self.inner.lock();
-        if state.matched_markers.is_empty() {
+        if !state.observed_upstream_refusal
+            || state.terminal_public_refusal.is_none()
+            || !state
+                .chargeable_reason
+                .is_some_and(|reason| self.config.chargeable_reasons.contains(&reason))
+        {
             return Ok(None);
         }
         if let Some(previous) = state.charge.as_ref() {
@@ -347,10 +511,16 @@ impl HandlingFeeState {
         let price = pricing
             .model_pricing(model)
             .map(|p| p.output_cost_per_token);
-        let added = match self.config.mode {
+        let requested_added = match self.config.mode {
             UpstreamHandlingFeeMode::OutputTokens => self.config.output_tokens,
             UpstreamHandlingFeeMode::Usd => match price {
-                Some(price) => match usd_units_to_output_tokens(amount, price) {
+                Some(price) => match usd_units_to_output_tokens_capped(
+                    amount,
+                    price,
+                    self.config
+                        .max_added_output_tokens
+                        .min(MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS),
+                ) {
                     Ok(value) => value,
                     Err(error) => {
                         state.error = Some(error.clone());
@@ -367,6 +537,11 @@ impl HandlingFeeState {
                 }
             },
         };
+        let max_added = self
+            .config
+            .max_added_output_tokens
+            .min(MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS);
+        let added = requested_added.min(max_added);
         let added = match i32::try_from(added) {
             Ok(tokens) => tokens,
             Err(_) => {
@@ -391,14 +566,22 @@ impl HandlingFeeState {
         };
         let charge = HandlingFeeCharge {
             raw_output_tokens,
+            requested_added_output_tokens: requested_added,
+            max_added_output_tokens: max_added,
             added_output_tokens: added,
             billable_output_tokens: billable,
             pricing_model: model.to_string(),
             output_cost_per_token: price.filter(|p| p.is_finite() && *p > 0.0),
             matched_markers: state.matched_markers.iter().cloned().collect(),
-            reason_code: state.reason_code.clone().unwrap_or_default(),
+            reason_code: state
+                .terminal_public_refusal
+                .as_ref()
+                .map(|risk| risk.code.clone())
+                .or_else(|| state.reason_code.clone())
+                .unwrap_or_default(),
             configured_amount_units: amount,
             mode: self.config.mode,
+            chargeable_reason: state.chargeable_reason.expect("charge reason was checked"),
         };
         state.error = None;
         state.charge = Some(charge.clone());
@@ -413,6 +596,40 @@ impl HandlingFeeState {
         drop(state);
         self.assessment()
     }
+}
+
+fn chargeable_reason(metadata: &MetadataEvent) -> Option<UpstreamHandlingFeeReason> {
+    // Model-access and selected-model continuation failures are account/session
+    // state, not billable content risk. This exclusion wins even if another
+    // marker or stop reason overlaps. A content_filtered envelope can still
+    // qualify when its authoritative type is explicitly mapped to CONTENT_FILTERED.
+    if metadata.model_access_restricted()
+        || metadata.selected_model_cannot_continue()
+        || metadata.upstream_error.as_ref().is_some_and(|error| {
+            non_chargeable_error_kind(&error.event_type) || non_chargeable_error_kind(&error.code)
+        })
+    {
+        return None;
+    }
+    if metadata.cyber_refusal() {
+        return Some(UpstreamHandlingFeeReason::Cyber);
+    }
+    if metadata
+        .stop_reason
+        .as_deref()
+        .is_some_and(|reason| reason.eq_ignore_ascii_case(CONTENT_FILTERED_STOP_REASON))
+        || metadata.upstream_error.as_ref().is_some_and(|error| {
+            error.code.eq_ignore_ascii_case("content_filtered")
+                || error.code.eq_ignore_ascii_case("content_filter")
+                || error
+                    .message
+                    .trim()
+                    .eq_ignore_ascii_case(CONTENT_FILTERED_STOP_REASON)
+        })
+    {
+        return Some(UpstreamHandlingFeeReason::ContentFiltered);
+    }
+    None
 }
 
 /// Ceiling of configured decimal USD / configured decimal output price. Parsing
@@ -501,6 +718,35 @@ fn usd_units_to_output_tokens(
     })
 }
 
+/// Avoid converting an enormous USD/token ratio before applying the hard cap.
+/// The guard is deliberately a little above the cap; values near the boundary
+/// still use the exact decimal implementation so ceil behavior stays exact.
+fn usd_units_to_output_tokens_capped(
+    amount_units: u64,
+    output_price: f64,
+    cap: u64,
+) -> Result<u64, HandlingFeeError> {
+    if !output_price.is_finite() || output_price <= 0.0 {
+        return usd_units_to_output_tokens(amount_units, output_price);
+    }
+    let approximate = (amount_units as f64 / 100_000_000.0) / output_price;
+    if !approximate.is_finite() {
+        return Ok(u64::MAX);
+    }
+    if approximate > cap as f64 + 1.0 {
+        return Ok(if approximate >= u64::MAX as f64 {
+            u64::MAX
+        } else {
+            approximate.ceil() as u64
+        });
+    }
+    match usd_units_to_output_tokens(amount_units, output_price) {
+        Ok(value) => Ok(value),
+        Err(_error) if approximate > cap as f64 => Ok(cap.saturating_add(1)),
+        Err(error) => Err(error),
+    }
+}
+
 async fn receipt(
     pool: &sqlx::PgPool,
     request_id: &str,
@@ -584,7 +830,7 @@ pub(crate) async fn receipt_hint(
 mod tests {
     use super::super::pricing::ModelPricing;
     use super::*;
-    use crate::kiro::model::events::{MetadataRefusal, MetadataStopDetails};
+    use crate::kiro::model::events::{MetadataRefusal, MetadataStopDetails, MetadataTokenUsage};
     use std::sync::Arc;
 
     fn configuration(mode: UpstreamHandlingFeeMode) -> UpstreamHandlingFeeConfig {
@@ -593,6 +839,11 @@ mod tests {
             amount_usd: "0.05".into(),
             mode,
             output_tokens: 19,
+            max_added_output_tokens: MAX_HANDLING_FEE_ADDED_OUTPUT_TOKENS,
+            chargeable_reasons: vec![
+                UpstreamHandlingFeeReason::ContentFiltered,
+                UpstreamHandlingFeeReason::Cyber,
+            ],
         }
     }
     fn metadata() -> MetadataEvent {
@@ -601,9 +852,7 @@ mod tests {
             stop_details: Some(MetadataStopDetails {
                 refusal: Some(MetadataRefusal {
                     category: Some("CYBER".into()),
-                    explanation: Some(
-                        "The selected model cannot continue this conversation.".into(),
-                    ),
+                    explanation: Some("The upstream refused a cyber-risk request.".into()),
                 }),
             }),
             ..Default::default()
@@ -611,6 +860,75 @@ mod tests {
     }
     fn state(config: UpstreamHandlingFeeConfig) -> HandlingFeeState {
         HandlingFeeState::new(config, vec!["CONTENT_FILTERED".into(), "CYBER".into()])
+    }
+
+    #[test]
+    fn trusted_refusal_keeps_upstream_input_cache_and_output_as_fee_base() {
+        let mut event = metadata();
+        event.token_usage = Some(MetadataTokenUsage {
+            uncached_input_tokens: 1_000,
+            output_tokens: 900,
+            cache_read_input_tokens: 250,
+            cache_write_input_tokens: 500,
+            ..Default::default()
+        });
+        let fee = state(configuration(UpstreamHandlingFeeMode::OutputTokens));
+        assert!(fee.observe_trusted(&event));
+        let upstream = fee.observed_upstream_usage().unwrap();
+        assert_eq!(upstream.input_tokens, 1_000);
+        assert_eq!(upstream.cache_read_input_tokens, 250);
+        assert_eq!(upstream.cache_creation_input_tokens, 500);
+        assert_eq!(upstream.output_tokens, 900);
+
+        let charge = fee
+            .charge(
+                &PricingCatalog::default(),
+                "claude-sonnet-5",
+                upstream.output_tokens,
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(charge.raw_output_tokens, 900);
+        assert_eq!(charge.billable_output_tokens, 919);
+    }
+
+    #[test]
+    fn risk_retry_clears_attempt_fee_candidate_and_does_not_charge_fallback_success() {
+        for handoff in [false, true] {
+            let fee = state(configuration(UpstreamHandlingFeeMode::OutputTokens));
+            let mut event = metadata();
+            event.token_usage = Some(MetadataTokenUsage {
+                uncached_input_tokens: 1_000,
+                output_tokens: 900,
+                cache_read_input_tokens: 250,
+                cache_write_input_tokens: 500,
+                ..Default::default()
+            });
+            assert!(fee.observe_trusted(&event));
+            assert!(fee.observed_upstream_usage().is_some());
+            if handoff {
+                fee.begin_risk_handoff();
+            } else {
+                fee.begin_new_attempt();
+            }
+            assert!(!fee.matched());
+            assert!(fee.terminal_public_refusal().is_none());
+            assert!(fee.observed_upstream_usage().is_none());
+            assert!(!fee.chargeable());
+            assert!(
+                fee.charge(&PricingCatalog::default(), "claude-sonnet-5", 0)
+                    .unwrap()
+                    .is_none()
+            );
+            let assessment = fee.assessment().unwrap();
+            assert_eq!(assessment["matchedMarkers"].as_array().unwrap().len(), 2);
+            assert!(
+                assessment["currentAttemptMatchedMarkers"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
     }
 
     #[test]
@@ -639,6 +957,24 @@ mod tests {
             ..Default::default()
         };
         assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn handling_fee_http_status_must_be_known_and_excludes_technical_failures() {
+        for status in [
+            None,
+            Some(400),
+            Some(401),
+            Some(408),
+            Some(404),
+            Some(429),
+            Some(500),
+            Some(503),
+        ] {
+            assert!(!chargeable_http_status(status), "status={status:?}");
+        }
+        assert!(chargeable_http_status(Some(200)));
+        assert!(chargeable_http_status(Some(403)));
     }
 
     #[test]
@@ -808,6 +1144,119 @@ mod tests {
     }
 
     #[test]
+    fn configured_amount_and_direct_tokens_are_both_clamped_by_the_hard_cap() {
+        let pricing = PricingCatalog::new();
+        pricing
+            .upsert_manual_price(
+                "cheap-model",
+                ModelPricing {
+                    input_cost_per_token: 0.0,
+                    output_cost_per_token: 0.0000005,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let mut usd_config = configuration(UpstreamHandlingFeeMode::Usd);
+        usd_config.amount_usd = "10".into();
+        let usd = state(usd_config);
+        assert!(usd.observe_trusted(&metadata()));
+        let charge = usd.charge(&pricing, "cheap-model", 1).unwrap().unwrap();
+        assert_eq!(charge.requested_added_output_tokens, 20_000_000);
+        assert_eq!(charge.max_added_output_tokens, 100_000);
+        assert_eq!(charge.added_output_tokens, 100_000);
+        assert_eq!(charge.billable_output_tokens, 100_001);
+        assert_eq!(charge.audit_json()["appliedAddedOutputTokens"], 100_000);
+
+        let mut token_config = configuration(UpstreamHandlingFeeMode::OutputTokens);
+        token_config.output_tokens = 500_000;
+        token_config.max_added_output_tokens = 123;
+        let direct = state(token_config);
+        assert!(direct.observe_trusted(&metadata()));
+        let charge = direct
+            .charge(&PricingCatalog::new(), "unpriced", 7)
+            .unwrap()
+            .unwrap();
+        assert_eq!(charge.requested_added_output_tokens, 500_000);
+        assert_eq!(charge.added_output_tokens, 123);
+        assert_eq!(charge.billable_output_tokens, 130);
+    }
+
+    #[test]
+    fn zero_cap_means_zero_addition_and_old_config_gets_finite_default() {
+        let old: UpstreamHandlingFeeConfig =
+            serde_json::from_value(json!({"enabled":true,"amountUsd":"10"})).unwrap();
+        assert_eq!(old.max_added_output_tokens, 100_000);
+        assert_eq!(
+            old.chargeable_reasons,
+            vec![
+                UpstreamHandlingFeeReason::ContentFiltered,
+                UpstreamHandlingFeeReason::Cyber
+            ]
+        );
+        assert!(old.validate().is_ok());
+
+        let mut config = configuration(UpstreamHandlingFeeMode::OutputTokens);
+        config.max_added_output_tokens = 0;
+        assert!(!config.configured_positive());
+        let fee = state(config);
+        assert!(!fee.observe_trusted(&metadata()));
+        assert!(
+            fee.charge(&PricingCatalog::new(), "unpriced", 1)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn permission_and_selected_model_errors_are_not_chargeable_even_if_markers_match() {
+        for metadata in [
+            MetadataEvent {
+                stop_reason: Some("CONTENT_FILTERED".into()),
+                upstream_error: Some(MetadataUpstreamError {
+                    event_type: "error".into(),
+                    code: "model_access_restricted".into(),
+                    message: "Your access to this model is restricted.".into(),
+                }),
+                ..Default::default()
+            },
+            MetadataEvent {
+                stop_reason: Some("CONTENT_FILTERED".into()),
+                stop_details: Some(MetadataStopDetails {
+                    refusal: Some(MetadataRefusal {
+                        category: Some("CYBER".into()),
+                        explanation: Some(
+                            "The selected model cannot continue this conversation.".into(),
+                        ),
+                    }),
+                }),
+                ..Default::default()
+            },
+        ] {
+            let fee = state(configuration(UpstreamHandlingFeeMode::OutputTokens));
+            assert!(fee.observe_trusted(&metadata));
+            assert!(!fee.chargeable());
+            assert!(
+                fee.charge(&PricingCatalog::default(), "claude-sonnet-5", 7)
+                    .unwrap()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn explicitly_trusted_internal_probe_is_never_chargeable() {
+        let mut fee = state(configuration(UpstreamHandlingFeeMode::OutputTokens));
+        fee.set_trusted_internal_probe(true);
+        assert!(fee.observe_trusted(&metadata()));
+        assert!(!fee.chargeable());
+        assert!(
+            fee.charge(&PricingCatalog::default(), "claude-sonnet-5", 7)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn handling_fee_once_state_coalesces_multiple_markers_retries_and_concurrent_finalizers() {
         let state = Arc::new(state(configuration(UpstreamHandlingFeeMode::OutputTokens)));
         let pricing = Arc::new(PricingCatalog::new());
@@ -885,12 +1334,15 @@ mod tests {
     #[test]
     fn handling_fee_error_envelope_parser_only_uses_trusted_public_error_fields() {
         let pricing = PricingCatalog::new();
-        for envelope in [
+        for (index, envelope) in [
             json!({"error":{"code":"model_access_restricted","message":"Your access to this model is restricted."}}),
             json!({"type":"error","error":{"type":"permission_error","message":"model_access_restricted"}}),
             json!({"type":"error","code":"model_access_restricted","message":"not allowed"}),
-            json!({"type":"error","error":{"type":"api_error","message":"stop","stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER"}}}}),
-        ] {
+            json!({"type":"error","error":{"type":"content_filtered","message":"stop","stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER"}}}}),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let state = HandlingFeeState::new(
                 configuration(UpstreamHandlingFeeMode::OutputTokens),
                 vec![
@@ -899,7 +1351,13 @@ mod tests {
                     "CYBER".into(),
                 ],
             );
-            assert!(state.observe_upstream_error_json(&envelope), "{envelope}");
+            let observed = state.observe_upstream_error_json(&envelope);
+            assert_eq!(observed, index != 1, "{envelope}");
+            if index == 1 {
+                assert!(state.public_refusal().is_none());
+                assert!(state.audit().is_none());
+                continue;
+            }
             assert!(
                 state
                     .public_refusal()
@@ -908,14 +1366,12 @@ mod tests {
                     .iter()
                     .any(|tag| tag == "policy:request_stopped")
             );
-            assert_eq!(
-                state
-                    .charge(&pricing, "unknown", 0)
-                    .unwrap()
-                    .unwrap()
-                    .added_output_tokens,
-                19
-            );
+            let charge = state.charge(&pricing, "unknown", 0).unwrap();
+            if index == 3 {
+                assert_eq!(charge.unwrap().added_output_tokens, 19);
+            } else {
+                assert!(charge.is_none(), "account permission errors are not billable");
+            }
         }
         for body in [
             json!({"type":"message","content":[{"type":"text","text":"model_access_restricted"}]}),
@@ -937,6 +1393,66 @@ mod tests {
     }
 
     #[test]
+    fn unconfigured_failure_markers_clear_an_earlier_content_candidate() {
+        let pricing = PricingCatalog::new();
+        for markers in [vec![], vec!["operator_specific_marker".into()]] {
+            for failure in [
+                json!({"upstreamError":{"eventType":"error","code":"model_access_restricted","message":"not allowed"}}),
+                json!({"upstreamError":{"eventType":"Exception","code":"api_error","message":"network fault"}}),
+                json!({"stopDetails":{"refusal":{"explanation":"The selected model cannot continue this conversation."}}}),
+            ] {
+                let fee = HandlingFeeState::new(
+                    configuration(UpstreamHandlingFeeMode::OutputTokens),
+                    markers.clone(),
+                );
+                assert!(fee.observe_trusted(&metadata()));
+                assert!(fee.charge(&pricing, "unknown", 7).unwrap().is_some());
+                let failure: MetadataEvent = serde_json::from_value(failure).unwrap();
+                assert!(!fee.observe_trusted(&failure));
+                assert!(!fee.chargeable());
+                assert!(fee.finalized_charge().is_none());
+                assert!(fee.charge(&pricing, "unknown", 7).unwrap().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn structured_technical_error_type_wins_over_a_content_code() {
+        let pricing = PricingCatalog::new();
+        for kind in [
+            "authentication_error",
+            "rate_limit_error",
+            "timeout",
+            "network_error",
+            "api_error",
+            "internal_error",
+            "server_error",
+            "overloaded_error",
+        ] {
+            let fee =
+                HandlingFeeState::new(configuration(UpstreamHandlingFeeMode::OutputTokens), vec![]);
+            assert!(fee.observe_trusted(&metadata()));
+            assert!(fee.charge(&pricing, "unknown", 7).unwrap().is_some());
+            let envelope = json!({"type":"error","error":{
+                "type":kind,"code":"content_filtered","message":"CONTENT_FILTERED",
+                "stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER"}}
+            }});
+            assert!(!fee.observe_upstream_error_json(&envelope), "{kind}");
+            assert!(!fee.chargeable(), "{kind}");
+            assert!(fee.finalized_charge().is_none(), "{kind}");
+            assert!(
+                fee.charge(&pricing, "unknown", 7).unwrap().is_none(),
+                "{kind}"
+            );
+        }
+        // A usage-only metadata update must keep a genuine content candidate.
+        let fee = state(configuration(UpstreamHandlingFeeMode::OutputTokens));
+        fee.observe_trusted(&metadata());
+        assert!(!fee.observe_trusted(&MetadataEvent::default()));
+        assert!(fee.charge(&pricing, "unknown", 7).unwrap().is_some());
+    }
+
+    #[test]
     fn handling_fee_authoritative_session_reason_keeps_original_markers_and_first_observation() {
         let original = json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue","message":"上游拒绝此会话 PRIVATE_ACCOUNT_291"}});
         for (enabled, tokens, marker) in [
@@ -949,7 +1465,7 @@ mod tests {
             config.enabled = enabled;
             config.output_tokens = tokens;
             let fee = HandlingFeeState::new(config, vec![marker.into()]);
-            let matched = enabled && tokens > 0 && marker == "session_cannot_continue";
+            let matched = enabled && tokens > 0;
             assert_eq!(fee.observe_upstream_error_json(&original), matched);
             if matched {
                 let risk = fee.public_refusal().unwrap();
@@ -959,19 +1475,19 @@ mod tests {
                 assert!(!risk.message.contains("PRIVATE_ACCOUNT_291"));
                 assert!(fee.observe_upstream_error_json(&original));
                 let pricing = PricingCatalog::new();
-                let charge = fee.charge(&pricing, "unknown", 0).unwrap().unwrap();
-                assert_eq!(charge.added_output_tokens, 19);
+                assert_eq!(
+                    fee.charge(&pricing, "unknown", 0)
+                        .unwrap()
+                        .unwrap()
+                        .added_output_tokens,
+                    19,
+                    "the explicit content-filter reason is independent of marker configuration"
+                );
                 assert_eq!(
                     fee.audit().unwrap()["reasonCode"],
                     "session_cannot_continue"
                 );
-                assert_eq!(
-                    fee.charge(&pricing, "unknown", 19)
-                        .unwrap()
-                        .unwrap()
-                        .billable_output_tokens,
-                    19
-                );
+                assert_eq!(fee.audit().unwrap()["applied"], true);
             } else {
                 assert!(fee.public_refusal().is_none());
                 assert!(fee.audit().is_none());
@@ -987,7 +1503,7 @@ mod tests {
         );
         assert!(fee.observe_upstream_error_json(&json!({"type":"error","error":{"code":"model_access_restricted","message":"Your access to this model is restricted."}})));
         let pricing = PricingCatalog::new();
-        let before = fee.charge(&pricing, "unknown", 0).unwrap().unwrap();
+        let before = fee.charge(&pricing, "unknown", 0).unwrap();
         assert!(fee.observe_upstream_error_json(&original));
         assert_eq!(
             fee.public_refusal().unwrap().code,
@@ -997,12 +1513,13 @@ mod tests {
             fee.audit().unwrap()["reasonCode"],
             "model_access_restricted"
         );
+        assert!(before.is_none());
+        let charge = fee.charge(&pricing, "unknown", 19).unwrap().unwrap();
+        assert_eq!(charge.raw_output_tokens, 19);
+        assert_eq!(charge.added_output_tokens, 19);
         assert_eq!(
-            fee.charge(&pricing, "unknown", 19)
-                .unwrap()
-                .unwrap()
-                .billable_output_tokens,
-            before.billable_output_tokens
+            charge.chargeable_reason,
+            UpstreamHandlingFeeReason::ContentFiltered
         );
 
         // A public projection retains the existing generic error parser contract;
@@ -1012,10 +1529,7 @@ mod tests {
             configuration(UpstreamHandlingFeeMode::OutputTokens),
             vec!["session_cannot_continue".into()],
         );
-        assert!(fee.observe_upstream_error_json(&projected));
-        assert_eq!(
-            fee.public_refusal().unwrap().code,
-            "configured_upstream_risk_marker"
-        );
+        assert!(!fee.observe_upstream_error_json(&projected));
+        assert!(fee.public_refusal().is_none());
     }
 }

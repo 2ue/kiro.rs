@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react'
 import { toast } from 'sonner'
-import { Button, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '@/components/ui'
+import { Button, Checkbox, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '@/components/ui'
 import { api } from '@/api/http'
 import { ScreeningIncidents } from './screening-incidents'
 import { emptyRuntimeConfig } from '@/lib/runtime-config-defaults'
-import type { RequestScreeningConfig, ScreeningRule, ScreeningScope } from '@/types/api'
+import { canFallbackOnScreeningRisk, changeGlobalScreeningPolicy, defaultGlobalScreeningPolicy, screeningMode } from '@/lib/request-screening-policy'
+import type { GlobalScreeningPolicy, RequestScreeningConfig, ScreeningRule, ScreeningScope, UpstreamHandlingFeeReason } from '@/types/api'
 
 const lines = (text: string) => text.split('\n').map(s => s.trim()).filter(Boolean)
 function fullRule(rule: Partial<ScreeningRule>): ScreeningRule {
@@ -17,7 +18,31 @@ function Field({ label, value, onChange, hint }: { label: string; value: string;
 }
 export function RequestScreeningSection({ value, onChange }: { value: RequestScreeningConfig; onChange: (v: RequestScreeningConfig) => void }) {
   const rules = (value?.rules ?? emptyRuntimeConfig.requestScreening.rules).map(fullRule)
-  const protection = { enabled: false, blockOnLocalRule: true, blockContentFilteredSession: true, blockCyberSession: true, disableSelectedModelAccount: false, blockModelAccessRestrictedSession: false, disableModelAccessRestrictedAccount: false, upstreamErrorMarkers: ['CONTENT_FILTERED', 'CYBER', 'The selected model cannot continue this conversation', 'Your access to this model is restricted.', 'model_access_restricted'], blockMatchedErrorSession: false, handlingFee: { enabled: false, amountUsd: '0' }, ...value.sessionProtection }
+  const global = value.globalPolicy
+  const mode = screeningMode(global)
+  const modeLabels = { legacy: '沿用原策略，尚未配置全局范围', off: '本机内容审查已关闭', local_only: '仅检查本地账号', external_only: '仅检查外部池', both: '本地账号和外部池均检查' }
+  const setGlobal = (patch: Partial<GlobalScreeningPolicy>) => global && onChange({ ...value, globalPolicy: changeGlobalScreeningPolicy(global, patch) })
+  const protection = {
+    enabled: false, blockOnLocalRule: true, blockContentFilteredSession: true, blockCyberSession: true,
+    disableSelectedModelAccount: false, blockModelAccessRestrictedSession: false,
+    disableModelAccessRestrictedAccount: false,
+    upstreamErrorMarkers: ['CONTENT_FILTERED', 'CYBER', 'The selected model cannot continue this conversation', 'Your access to this model is restricted.', 'model_access_restricted'],
+    blockMatchedErrorSession: false,
+    ...value.sessionProtection,
+    handlingFee: {
+      enabled: false, amountUsd: '0', mode: 'usd' as const, outputTokens: 0,
+      maxAddedOutputTokens: 100000,
+      chargeableReasons: ['content_filtered', 'cyber'] as UpstreamHandlingFeeReason[],
+      ...value.sessionProtection?.handlingFee,
+    },
+  }
+  const toggleFeeReason = (reason: UpstreamHandlingFeeReason, enabled: boolean) => {
+    const current = protection.handlingFee.chargeableReasons ?? []
+    const chargeableReasons = enabled
+      ? Array.from(new Set([...current, reason]))
+      : current.filter(item => item !== reason)
+    onChange({ ...value, rules, sessionProtection: { ...protection, handlingFee: { ...protection.handlingFee, chargeableReasons } } })
+  }
   const [selected, select] = useState(rules[0]?.id ?? '')
   const [sample, setSample] = useState('{"model":"claude-sonnet-4-6","max_tokens":32,"messages":[{"role":"user","content":"你好"}]}')
   const [endpoint, setEndpoint] = useState('/cc/v1/messages')
@@ -61,7 +86,17 @@ export function RequestScreeningSection({ value, onChange }: { value: RequestScr
         <label className="flex items-center justify-between gap-3 text-sm"><span>上游标识命中：附加计费输出 Token</span><Switch checked={protection.handlingFee.enabled} onCheckedChange={enabled => onChange({ ...value, rules, sessionProtection: { ...protection, handlingFee: { ...protection.handlingFee, enabled } } })} /></label>
         <div className="space-y-1 text-sm"><span>附加用量计算方式</span><Select value={protection.handlingFee.mode ?? 'usd'} onValueChange={mode => onChange({ ...value, rules, sessionProtection: { ...protection, handlingFee: { ...protection.handlingFee, mode: mode as 'usd' | 'output_tokens' } } })}><SelectTrigger aria-label="附加用量计算方式"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="usd">按美元折算为输出 Token</SelectItem><SelectItem value="output_tokens">直接指定输出 Token</SelectItem></SelectContent></Select></div>
         {(protection.handlingFee.mode ?? 'usd') === 'usd' ? <label className="block space-y-1 text-sm"><span>每次请求的附加计费金额（美元）</span><Input aria-label="上游处理费美元金额" inputMode="decimal" value={protection.handlingFee.amountUsd} onChange={event => onChange({ ...value, rules, sessionProtection: { ...protection, handlingFee: { ...protection.handlingFee, amountUsd: event.target.value } } })} /></label> : <label className="block space-y-1 text-sm"><span>每次请求附加的输出 Token</span><Input aria-label="上游附加输出Token" type="number" min="0" max="2147483647" step="1" value={protection.handlingFee.outputTokens ?? 0} onChange={event => onChange({ ...value, rules, sessionProtection: { ...protection, handlingFee: { ...protection.handlingFee, outputTokens: Number(event.target.value) } } })} /></label>}
-        <p className="text-xs leading-5 text-muted-foreground">独立开关，默认关闭、金额和附加用量均为0。仅匹配下方配置的上游错误标识，同一请求多次命中只计一次。美元模式按当前响应模型的输出单价向上取整，接入系统自己的倍率仍会影响最终扣费；缺少有效单价时不附加。命中后停止本次继续重试，以普通消息明确告知拒答原因并在usage中附加计费输出用量，便于现有接入系统结算；回复不展示附加金额。后台分别保留真实上游用量、附加用量、原始错误和规则版本。开启会改变命中请求的响应交付方式及计费，请按运营要求配置。</p>
+        <label className="block space-y-1 text-sm"><span>单次附加输出 Token 上限（服务硬上限 100,000）</span><Input aria-label="单次附加输出Token上限" type="number" min="0" max="100000" step="1" value={protection.handlingFee.maxAddedOutputTokens ?? 100000} onChange={event => onChange({ ...value, rules, sessionProtection: { ...protection, handlingFee: { ...protection.handlingFee, maxAddedOutputTokens: Number(event.target.value) } } })} /></label>
+        <div className="space-y-1.5 text-sm">
+          <span className="font-medium">允许附加计费的终态内容风险原因</span>
+          {([['content_filtered', 'CONTENT_FILTERED'], ['cyber', 'CYBER']] as const).map(([reason, label]) => (
+            <label key={reason} className="flex items-center gap-2 text-sm">
+              <Checkbox checked={(protection.handlingFee.chargeableReasons ?? []).includes(reason)} onCheckedChange={checked => toggleFeeReason(reason, checked === true)} />
+              <span>{label}</span>
+            </label>
+          ))}
+        </div>
+        <p className="text-xs leading-5 text-muted-foreground">独立开关，默认关闭；缺失上限时使用 100,000，不能配置得更高。美元金额或直接 token 先计算目标附加量，再按上限封顶，不会截断真实上游输出；0 表示不附加。风险标识仍用于风控/会话保护，不代表有收费资格。旧配置默认仅允许 CONTENT_FILTERED/CYBER；可以清空白名单关闭所有附加收费。账号模型权限、认证、限流、网络、超时、5xx、本地拦截和未知原因不收费；可信内部探针 Key 豁免。fallback 后的新尝试会清除前次收费候选，最终成功不追收。SSE 只在终态决定确定后附加，流中预览不会提前增加 token；内部 usage 与响应共用一份决定。</p>
       </div>
       <Field label="上游错误匹配标识（一行一个）" value={protection.upstreamErrorMarkers.join('\n')} onChange={v => onChange({ ...value, rules, sessionProtection: { ...protection, upstreamErrorMarkers: lines(v) } })} hint="只匹配上游返回的stopReason、拒答类别、说明和错误字段；不区分大小写，任一包含即命中。用户请求、助手正文、工具结果不参与匹配。最多64行，每行最多256字符；标识列表与会话保护集中配置，供后续接入扩展。" />
       <label className="flex items-center justify-between gap-3 text-sm"><span>上游错误匹配标识命中：封禁会话</span><Switch checked={protection.blockMatchedErrorSession} onCheckedChange={v => onChange({ ...value, rules, sessionProtection: { ...protection, blockMatchedErrorSession: v } })} /></label>

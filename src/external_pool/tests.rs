@@ -793,6 +793,7 @@ impl Drop for ExternalMessagesFakeServer {
 enum ExternalStreamFakeStep {
     Chunk(Vec<u8>),
     Delay(Duration),
+    Wait(Arc<tokio::sync::Semaphore>),
     Error(String),
 }
 
@@ -848,6 +849,9 @@ impl ExternalStreamFakeServer {
                             }
                             ExternalStreamFakeStep::Delay(duration) => {
                                 tokio::time::sleep(duration).await;
+                            }
+                            ExternalStreamFakeStep::Wait(gate) => {
+                                gate.acquire().await.unwrap().forget();
                             }
                             ExternalStreamFakeStep::Error(message) => {
                                 return Some((Err(std::io::Error::other(message)), (steps, index)));
@@ -1322,6 +1326,22 @@ fn external_sse_error(message: &str) -> String {
         serde_json::json!({
             "type": "error",
             "error": {"type": "api_error", "message": message}
+        }),
+    )
+}
+
+fn external_sse_content_filtered_error() -> String {
+    external_sse_event(
+        "error",
+        serde_json::json!({
+            "type":"error",
+            "error":{
+                "type":"content_filtered",
+                "code":"session_cannot_continue",
+                "message":"The upstream refused this content-filtered request.",
+                "stopReason":"CONTENT_FILTERED",
+                "stopDetails":{"refusal":{"category":"CYBER"}}
+            }
         }),
     )
 }
@@ -11715,6 +11735,57 @@ fn external_failure_standard_usage_keeps_diagnostic_input_and_zeroes_billable_fi
     let success_reported_usage =
         external_standard_usage_for_status(UsageRecordStatus::Success, 2_648_439, Some(huge_usage));
     assert_eq!(success_reported_usage, huge_usage);
+}
+
+#[test]
+fn external_risk_usage_projection_retains_input_cache_and_raw_output_for_additive_fee() {
+    let raw = ExternalPoolUsageSnapshot {
+        total_input_tokens: 1_750,
+        input_tokens: 1_000,
+        billable_input_tokens: 1_500,
+        output_tokens: 900,
+        cache_read_input_tokens: 250,
+        cache_creation_input_tokens: 500,
+        cache_creation_5m_input_tokens: 400,
+        cache_creation_1h_input_tokens: 100,
+    };
+    let usage = external_usage_cache_snapshot(raw);
+    assert_eq!(usage.total_input_tokens, 1_750);
+    assert_eq!(usage.input_tokens, 1_000);
+    assert_eq!(usage.output_tokens, 900);
+    assert_eq!(usage.cache_read_input_tokens, 250);
+    assert_eq!(usage.cache_creation_input_tokens, 500);
+    assert_eq!(usage.cache_creation_5m_input_tokens, 400);
+    assert_eq!(usage.cache_creation_1h_input_tokens, 100);
+    let fee = crate::anthropic::handling_fee::HandlingFeeState::new(
+        crate::model::request_screening::UpstreamHandlingFeeConfig {
+            enabled: true,
+            mode: crate::model::request_screening::UpstreamHandlingFeeMode::OutputTokens,
+            output_tokens: 1_234,
+            ..Default::default()
+        },
+        vec!["model_access_restricted".into()],
+    );
+    let metadata = serde_json::from_value(
+        serde_json::json!({
+            "stopReason":"CONTENT_FILTERED",
+            "stopDetails":{"refusal":{"category":"CYBER"}},
+            "tokenUsage":{"uncachedInputTokens":1000,"outputTokens":900,"cacheReadInputTokens":250,"cacheWriteInputTokens":500}
+        }),
+    )
+    .unwrap();
+    assert!(fee.observe_trusted(&metadata));
+    fee.set_observed_upstream_usage(usage);
+    let charge = fee
+        .charge(
+            &crate::anthropic::pricing::PricingCatalog::default(),
+            "claude-sonnet-5",
+            fee.observed_upstream_usage().unwrap().output_tokens,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(charge.raw_output_tokens, 900);
+    assert_eq!(charge.billable_output_tokens, 2_134);
 }
 
 #[test]
@@ -24085,7 +24156,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
         ExternalStreamFakeStep::chunk(external_sse_message_start("msg_fee_external", 111)),
         ExternalStreamFakeStep::chunk(external_sse_text_start()),
         ExternalStreamFakeStep::chunk(external_sse_text_delta("abcd")),
-        ExternalStreamFakeStep::chunk(external_sse_error("model_access_restricted")),
+        ExternalStreamFakeStep::chunk(external_sse_content_filtered_error()),
     ])
     .await;
     let unused = ExternalStreamFakeServer::start(external_stream_success_steps(
@@ -24106,7 +24177,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
             output_tokens: 1234,
             ..Default::default()
         },
-        vec!["model_access_restricted".into()],
+        vec!["session_cannot_continue".into()],
     ));
     route.inference_attempt_budget.set_handling_fee(fee.clone());
     let pricing = route.pricing_catalog.clone();
@@ -24128,7 +24199,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
     let response = crate::anthropic::handling_fee_delivery::deliver(
         response,
         fee.clone(),
-        pricing,
+        pricing.clone(),
         "claude-sonnet-4-6".into(),
         true,
     )
@@ -24141,7 +24212,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
         "previously delivered content remains: {body}"
     );
     assert!(
-        body.contains("model_access_restricted") && body.contains("refused"),
+        body.contains("session_cannot_continue") && body.contains("refused"),
         "actual risk survives generic masking: {body}"
     );
     assert!(!body.contains("event: error"));
@@ -24158,7 +24229,7 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
         .unwrap();
     assert_eq!(
         output, 1235,
-        "abcd estimates one real output token plus one surcharge"
+        "one delivered token plus capped additive usage"
     );
     assert_eq!(failing.snapshot(), 1);
     assert_eq!(unused.snapshot(), 0);
@@ -24169,16 +24240,31 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
         "a consumed upstream risk is not a client disconnect"
     );
     assert_eq!(record.output_tokens, 1235);
-    let audit = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
-    assert_eq!(audit["rawOutputTokens"], 1);
-    assert_eq!(audit["addedOutputTokens"], 1234);
-    assert_eq!(audit["billableOutputTokens"], 1235);
+    assert_eq!(record.compat_input_tokens, 111);
+    let expected_cost = pricing.estimate(
+        "claude-sonnet-4-6",
+        crate::anthropic::cache::CacheUsage {
+            total_input_tokens: 111,
+            input_tokens: 111,
+            output_tokens: 1235,
+            cache_read_input_tokens: 0,
+            cache_creation_input_tokens: 0,
+            cache_creation_5m_input_tokens: 0,
+            cache_creation_1h_input_tokens: 0,
+        },
+    );
+    assert!(expected_cost.available);
+    assert!((record.estimated_cost_usd - expected_cost.cost_usd).abs() < 1e-12);
+    assert_eq!(
+        record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"]["billableOutputTokens"],
+        1235
+    );
     assert_eq!(fee.audit().unwrap()["billableOutputTokens"], 1235);
     let raw = record
         .raw_upstream_error
         .as_ref()
         .expect("raw upstream error survives terminal delivery and usage recording");
-    assert!(raw.body.contains("model_access_restricted"));
+    assert!(raw.body.contains("content_filtered"));
     assert_eq!(raw.source, "external_pool_stream");
     assert!(
         record
@@ -24187,6 +24273,573 @@ async fn handling_fee_external_sse_risk_survives_mask_and_matches_public_settlem
             .is_some_and(|billing| billing.raw_usage.output_tokens < 1234),
         "raw upstream usage must not contain the additional tokens"
     );
+    drop(manager);
+    postgres.drop_test_schema().await.unwrap();
+}
+
+// Regression for the real formal-image failure: the official usage says 900
+// output tokens while only "abcd" (one estimated token) has reached the client.
+// The outer fee adapter and the inner external recorder must finalize the same
+// current-attempt base even when a complete usage event arrives before an error.
+async fn run_external_authoritative_fee_raw_base_regression(
+    segmentation: &str,
+    fee_enabled: bool,
+    risk_error: bool,
+    raw_output: i32,
+) {
+    use crate::anthropic::cache::CacheUsage;
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::anthropic::usage::UsageRecorder;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+    use crate::storage::postgres::PostgresUsageStore;
+
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let reported = |output| {
+        json!({
+            "input_tokens":1000,"output_tokens":output,
+            "cache_read_input_tokens":250,"cache_creation_input_tokens":500,
+            "cache_creation":{"ephemeral_5m_input_tokens":400,"ephemeral_1h_input_tokens":100}
+        })
+    };
+    let mut start: serde_json::Value = serde_json::from_str(
+        external_sse_message_start("msg_fee_raw_base", 1000)
+            .lines()
+            .find_map(|line| line.strip_prefix("data: "))
+            .unwrap(),
+    )
+    .unwrap();
+    start["message"]["usage"] = reported(0);
+    let prefix = format!(
+        "{}{}{}",
+        external_sse_event("message_start", start),
+        external_sse_text_start(),
+        external_sse_text_delta("abcd")
+    );
+    let usage_event = external_sse_event(
+        "message_delta",
+        json!({"type":"message_delta","delta":{"stop_reason":null},"usage":reported(raw_output)}),
+    );
+    let error = if risk_error {
+        external_sse_content_filtered_error()
+    } else {
+        external_sse_error("ordinary fixture transport error")
+    };
+    let gate = Arc::new(tokio::sync::Semaphore::new(0));
+    let steps = match segmentation {
+        "same_chunk" => vec![ExternalStreamFakeStep::chunk(format!(
+            "{prefix}{usage_event}{error}"
+        ))],
+        "split" => vec![
+            ExternalStreamFakeStep::chunk(prefix),
+            ExternalStreamFakeStep::chunk(usage_event),
+            ExternalStreamFakeStep::chunk(error),
+        ],
+        "late_usage" => vec![
+            ExternalStreamFakeStep::chunk(prefix),
+            ExternalStreamFakeStep::Wait(gate.clone()),
+            ExternalStreamFakeStep::chunk(usage_event),
+            ExternalStreamFakeStep::chunk(error),
+        ],
+        _ => panic!("unknown regression segmentation"),
+    };
+    let upstream = ExternalStreamFakeServer::start(steps).await;
+    create_messages_pool(&postgres, "fee-raw-base", 1, &upstream.base_url).await;
+    let request_id = format!("req_fee_raw_base_{}", uuid::Uuid::new_v4());
+    let (mut route, _) = external_stream_route(&request_id, "err_fee_raw_base");
+    let recorder = Arc::new(UsageRecorder::with_postgres(
+        16,
+        Arc::new(PostgresUsageStore::new(postgres.clone())),
+    ));
+    route.recorder = recorder.clone();
+    let fee = Arc::new(HandlingFeeState::new(
+        UpstreamHandlingFeeConfig {
+            enabled: fee_enabled,
+            mode: UpstreamHandlingFeeMode::OutputTokens,
+            output_tokens: 1234,
+            ..Default::default()
+        },
+        vec!["session_cannot_continue".into()],
+    ));
+    route.inference_attempt_budget.set_handling_fee(fee.clone());
+    let pricing = route.pricing_catalog.clone();
+    let response = match timeout(
+        Duration::from_secs(5),
+        manager.forward_with_failover_result(external_stream_config_for_test(), route),
+    )
+    .await
+    .expect("real external route must commit the text prefix")
+    {
+        ExternalPoolForwardOutcome::Response(response) => response,
+        ExternalPoolForwardOutcome::Control(control) => {
+            panic!("unexpected risk control: {control:?}")
+        }
+        ExternalPoolForwardOutcome::FinalError(error) => panic!("unexpected failover: {error:?}"),
+    };
+    let response = crate::anthropic::handling_fee_delivery::deliver(
+        response,
+        fee.clone(),
+        pricing.clone(),
+        "claude-sonnet-4-6".into(),
+        true,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut chunks = response.into_body().into_data_stream();
+    let mut bytes = Vec::new();
+    if segmentation == "late_usage" {
+        timeout(Duration::from_secs(3), async {
+            while !String::from_utf8_lossy(&bytes).contains("abcd") {
+                bytes.extend_from_slice(&chunks.next().await.unwrap().unwrap());
+            }
+        })
+        .await
+        .expect("the client consumes output before releasing final usage");
+        let prefix = String::from_utf8_lossy(&bytes);
+        assert!(!prefix.contains("message_delta") && !prefix.contains("refused"));
+        gate.add_permits(1);
+    }
+    timeout(Duration::from_secs(5), async {
+        while let Some(chunk) = chunks.next().await {
+            bytes.extend_from_slice(&chunk.unwrap());
+        }
+    })
+    .await
+    .expect("terminal error completes the same response");
+    let body = String::from_utf8(bytes).unwrap();
+    assert!(body.contains("abcd"));
+    let record = wait_for_usage_record(&recorder, &request_id).await;
+    assert_eq!(upstream.snapshot(), 1);
+    assert_eq!(record.status, UsageRecordStatus::StreamError);
+    let raw = record.raw_usage.expect("actual raw snapshot is retained");
+    assert_eq!((raw.input_tokens, raw.output_tokens), (1000, raw_output));
+    assert_eq!(raw.cache_read_input_tokens, 250);
+    assert_eq!(raw.cache_creation_input_tokens, 500);
+    assert_eq!(raw.cache_creation_5m_input_tokens, 400);
+    assert_eq!(raw.cache_creation_1h_input_tokens, 100);
+    // This fixture is an explicit content-filter refusal; it is eligible only
+    // when this request's fee switch is enabled.
+    let charged_risk = fee_enabled && risk_error;
+    let base_output = raw_output.max(1);
+    let expected = if charged_risk {
+        CacheUsage {
+            total_input_tokens: 1750,
+            input_tokens: 1000,
+            output_tokens: base_output + 1234,
+            cache_read_input_tokens: 250,
+            cache_creation_input_tokens: 500,
+            cache_creation_5m_input_tokens: 400,
+            cache_creation_1h_input_tokens: 100,
+        }
+    } else {
+        // Ordinary abnormal delivery remains billed from what was delivered.
+        let mut partial = crate::anthropic::response_delivery::zero_usage();
+        partial.output_tokens = 1;
+        partial
+    };
+    assert_eq!(record.compat_input_tokens, expected.input_tokens);
+    assert_eq!(
+        record.cache_read_input_tokens,
+        expected.cache_read_input_tokens
+    );
+    assert_eq!(
+        record.cache_creation_input_tokens,
+        expected.cache_creation_input_tokens
+    );
+    assert_eq!(
+        record.cache_creation_5m_input_tokens,
+        expected.cache_creation_5m_input_tokens
+    );
+    assert_eq!(
+        record.cache_creation_1h_input_tokens,
+        expected.cache_creation_1h_input_tokens
+    );
+    assert_eq!(
+        record.output_tokens, expected.output_tokens,
+        "raw metadata and delivered estimate differ: {segmentation}, fee={fee_enabled}, risk={risk_error}"
+    );
+    let expected_cost = pricing.estimate("claude-sonnet-4-6", expected);
+    assert!(expected_cost.available);
+    assert!(
+        (record.estimated_cost_usd - expected_cost.cost_usd).abs() < 1e-12,
+        "final cost must price the exact final usage: {record:?}"
+    );
+    let expected_original =
+        pricing.estimate("claude-sonnet-4-6", external_usage_cache_snapshot(raw));
+    assert!((record.original_cost_usd - expected_original.cost_usd).abs() < 1e-12);
+    let events = parse_downstream_sse(&body);
+    let final_usage = events
+        .iter()
+        .rev()
+        .find_map(|(_, value)| (value["type"] == "message_delta").then(|| value["usage"].clone()))
+        .expect("final public settlement usage");
+    assert_eq!(final_usage["output_tokens"], expected.output_tokens);
+    assert_eq!(final_usage["input_tokens"], expected.input_tokens);
+    assert_eq!(
+        final_usage["cache_read_input_tokens"],
+        expected.cache_read_input_tokens
+    );
+    assert_eq!(
+        final_usage["cache_creation_input_tokens"],
+        expected.cache_creation_input_tokens
+    );
+    if charged_risk {
+        assert!(!body.contains("event: error"));
+        assert_eq!(body.matches("event: message_stop").count(), 1);
+        let audit = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
+        assert_eq!(audit["rawOutputTokens"], base_output);
+        assert_eq!(audit["addedOutputTokens"], 1234);
+        assert_eq!(audit["billableOutputTokens"], expected.output_tokens);
+        assert_eq!(audit["oncePerRequest"], true);
+        assert_eq!(
+            fee.audit().unwrap()["billableOutputTokens"],
+            expected.output_tokens
+        );
+        assert_eq!(
+            final_usage["cache_creation"]["ephemeral_5m_input_tokens"],
+            400
+        );
+        assert_eq!(
+            final_usage["cache_creation"]["ephemeral_1h_input_tokens"],
+            100
+        );
+    } else {
+        assert!(body.contains("event: error"));
+        assert!(fee.audit().is_none());
+        assert!(
+            record
+                .error_metadata
+                .as_ref()
+                .and_then(|v| v.get("upstreamTokenSurcharge"))
+                .is_none()
+        );
+    }
+    let persisted = timeout(Duration::from_secs(5), async {
+        loop {
+            let value: Option<serde_json::Value> = sqlx::query_scalar(
+                "SELECT data FROM usage_records WHERE id=$1 AND deleted_at IS NULL",
+            )
+            .bind(&request_id)
+            .fetch_optional(postgres.pool())
+            .await
+            .unwrap();
+            if let Some(value) = value {
+                break value;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("real PostgreSQL terminal usage is persisted");
+    assert_eq!(persisted["outputTokens"], expected.output_tokens);
+    assert_eq!(persisted["compatInputTokens"], expected.input_tokens);
+    assert_eq!(
+        persisted["cacheReadInputTokens"],
+        expected.cache_read_input_tokens
+    );
+    assert_eq!(
+        persisted["cacheCreationInputTokens"],
+        expected.cache_creation_input_tokens
+    );
+    assert!(
+        (persisted["estimatedCostUsd"].as_f64().unwrap() - expected_cost.cost_usd).abs() < 1e-12
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM usage_records WHERE id=$1")
+        .bind(&request_id)
+        .fetch_one(postgres.pool())
+        .await
+        .unwrap();
+    assert_eq!(count, 1, "one physical request has one final PG row");
+    drop(recorder);
+    drop(manager);
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_same_chunk() {
+    run_external_authoritative_fee_raw_base_regression("same_chunk", true, true, 900).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_split_events() {
+    run_external_authoritative_fee_raw_base_regression("split", true, true, 900).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_late_usage_after_consumed_prefix() {
+    run_external_authoritative_fee_raw_base_regression("late_usage", true, true, 900).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_zero_output_falls_back_to_delivered() {
+    run_external_authoritative_fee_raw_base_regression("split", true, true, 0).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_fee_off_keeps_partial_contract() {
+    run_external_authoritative_fee_raw_base_regression("split", false, true, 900).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_technical_error_keeps_partial_contract() {
+    run_external_authoritative_fee_raw_base_regression("split", true, false, 900).await;
+}
+
+fn external_fee_publication_guard_for_test(
+    manager: ExternalPoolManager,
+    source: RawUsageSource,
+    mut capture: ExternalUsageCapture,
+) -> (
+    ExternalStreamUsageGuard,
+    Arc<crate::anthropic::handling_fee::HandlingFeeState>,
+) {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+
+    let (route, _) = external_stream_route(
+        format!("req_fee_publish_{}", uuid::Uuid::new_v4()),
+        "err_fee_publish",
+    );
+    let fee = Arc::new(HandlingFeeState::new(
+        UpstreamHandlingFeeConfig {
+            enabled: true,
+            mode: UpstreamHandlingFeeMode::OutputTokens,
+            output_tokens: 1234,
+            ..Default::default()
+        },
+        vec!["model_access_restricted".into()],
+    ));
+    route.inference_attempt_budget.set_handling_fee(fee.clone());
+    let mut pool = test_pool("https://example.test", true);
+    pool.raw_usage_source = source;
+    capture.delivery_tracked = true;
+    capture.delivery.observe_value(&json!({
+        "type":"content_block_delta","index":0,
+        "delta":{"type":"text_delta","text":"abcd"}
+    }));
+    capture.stream_error_message = Some("model_access_restricted".into());
+    (
+        ExternalStreamUsageGuard {
+            manager,
+            config: external_stream_config_for_test(),
+            route,
+            pool,
+            attempts: Vec::new(),
+            outbound_model: None,
+            outbound_body: Bytes::new(),
+            usage_capture: Some(Arc::new(SyncMutex::new(capture))),
+            usage_projection: None,
+            response_status: StatusCode::OK,
+            response_content_type: Some("text/event-stream".into()),
+            chunks_before_first_output: 0,
+            events_before_first_output: 0,
+            downstream_chunks_forwarded: 1,
+            downstream_bytes_forwarded: 4,
+            estimated_output_tokens: 1,
+            terminal_event_forwarded: false,
+            // These tests invoke the snapshot publisher directly and must not
+            // create a usage record when the synthetic guard is dropped.
+            completed: true,
+        },
+        fee,
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_selector_explicit_zero_ttl() {
+    use crate::anthropic::cache::CacheUsage;
+
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let legacy = CacheUsage {
+        total_input_tokens: 1750,
+        input_tokens: 1000,
+        output_tokens: 900,
+        cache_read_input_tokens: 250,
+        cache_creation_input_tokens: 500,
+        cache_creation_5m_input_tokens: 400,
+        cache_creation_1h_input_tokens: 100,
+    };
+    let mut upstream = UpstreamUsage::default();
+    upstream.observe(&json!({
+        "input_tokens":1000,"output_tokens":900,"cache_read_input_tokens":250,
+        "cache_creation_input_tokens":500,
+        "cache_creation":{"ephemeral_5m_input_tokens":400,"ephemeral_1h_input_tokens":100}
+    }));
+    // A revised total invalidates the old 5m/1h split. Explicit zero values
+    // replace positive historical input/read/output, rather than meaning absent.
+    upstream.observe(&json!({
+        "input_tokens":0,"output_tokens":0,"cache_read_input_tokens":0,
+        "cache_creation_input_tokens":180,
+        "cache_creation":{"ephemeral_1h_input_tokens":180}
+    }));
+    let latest = CacheUsage {
+        total_input_tokens: 180,
+        input_tokens: 0,
+        output_tokens: 0,
+        cache_read_input_tokens: 0,
+        cache_creation_input_tokens: 180,
+        cache_creation_5m_input_tokens: 0,
+        cache_creation_1h_input_tokens: 180,
+    };
+    assert_eq!(upstream.snapshot(), Some(latest));
+    let metadata = serde_json::from_value(json!({
+        "upstreamError":{"eventType":"error","code":"model_access_restricted","message":"restricted"}
+    }))
+    .unwrap();
+    for source in [
+        RawUsageSource::LegacyMax,
+        RawUsageSource::UpstreamLast,
+        RawUsageSource::UpstreamLastMaxCost,
+    ] {
+        let (guard, fee) = external_fee_publication_guard_for_test(
+            manager.clone(),
+            source,
+            ExternalUsageCapture {
+                raw: Some(legacy),
+                upstream_usage: upstream.clone(),
+                ..Default::default()
+            },
+        );
+        assert!(fee.observe_trusted(&metadata));
+        assert!(fee.observed_upstream_usage().is_none());
+        let expected_raw = if source == RawUsageSource::LegacyMax {
+            legacy
+        } else {
+            latest
+        };
+        let expected_cost_raw = if source == RawUsageSource::UpstreamLast {
+            latest
+        } else {
+            legacy
+        };
+        let billing = guard.partial_billing().unwrap();
+        assert_eq!(
+            external_usage_cache_snapshot(billing.raw_usage),
+            expected_raw
+        );
+        assert_eq!(
+            external_usage_cache_snapshot(billing.raw_cost_usage),
+            expected_cost_raw
+        );
+        assert_eq!(billing.reported_usage.output_tokens, 1);
+        let mut expected_published = expected_raw;
+        expected_published.output_tokens = expected_raw.output_tokens.max(1);
+        guard.publish_terminal_refusal_usage();
+        assert_eq!(fee.observed_upstream_usage(), Some(expected_published));
+        guard.publish_terminal_refusal_usage();
+        assert_eq!(
+            fee.observed_upstream_usage(),
+            Some(expected_published),
+            "publishing again must not accumulate output or revert TTLs: {source:?}"
+        );
+        assert!(
+            fee.charge(
+                &guard.route.pricing_catalog,
+                "claude-sonnet-4-6",
+                expected_published.output_tokens,
+            )
+            .unwrap()
+            .is_none(),
+            "model_access_restricted is never a billable reason"
+        );
+    }
+    drop(manager);
+    postgres.drop_test_schema().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_authoritative_raw_base_attempt_cleanup() {
+    use crate::anthropic::cache::CacheUsage;
+
+    let Some((manager, postgres)) = test_external_pool_manager().await else {
+        return;
+    };
+    let original = CacheUsage {
+        total_input_tokens: 1750,
+        input_tokens: 1000,
+        output_tokens: 900,
+        cache_read_input_tokens: 250,
+        cache_creation_input_tokens: 500,
+        cache_creation_5m_input_tokens: 400,
+        cache_creation_1h_input_tokens: 100,
+    };
+    let risk_metadata = serde_json::from_value(json!({
+        "upstreamError":{"eventType":"error","code":"model_access_restricted","message":"restricted"}
+    }))
+    .unwrap();
+    let technical_metadata = serde_json::from_value(json!({
+        "upstreamError":{"eventType":"error","code":"fixture_transport_failure","message":"transport failed"}
+    }))
+    .unwrap();
+    for risk_handoff in [false, true] {
+        let (guard, fee) = external_fee_publication_guard_for_test(
+            manager.clone(),
+            RawUsageSource::UpstreamLastMaxCost,
+            ExternalUsageCapture {
+                raw: Some(original),
+                ..Default::default()
+            },
+        );
+        assert!(fee.observe_trusted(&risk_metadata));
+        guard.publish_terminal_refusal_usage();
+        assert_eq!(fee.observed_upstream_usage(), Some(original));
+        if risk_handoff {
+            fee.begin_risk_handoff();
+        } else {
+            fee.begin_new_attempt();
+        }
+        assert!(
+            !fee.matched(),
+            "a replacement attempt starts without fee eligibility"
+        );
+        assert!(fee.terminal_public_refusal().is_none());
+        assert!(fee.observed_upstream_usage().is_none());
+
+        let target = CacheUsage {
+            total_input_tokens: 19,
+            input_tokens: 11,
+            output_tokens: 7,
+            cache_read_input_tokens: 3,
+            cache_creation_input_tokens: 5,
+            cache_creation_5m_input_tokens: 0,
+            cache_creation_1h_input_tokens: 5,
+        };
+        {
+            let mut capture = guard.usage_capture.as_ref().unwrap().lock();
+            // The target's legacy cost snapshot is deliberately different from
+            // its final usage, and both differ from the source attempt.
+            let mut target_cost = original;
+            target_cost.output_tokens = 700;
+            capture.raw = Some(target_cost);
+            capture.upstream_usage.observe(&json!({
+                "input_tokens":11,"output_tokens":7,"cache_read_input_tokens":3,
+                "cache_creation_input_tokens":5,
+                "cache_creation":{"ephemeral_5m_input_tokens":0,"ephemeral_1h_input_tokens":5}
+            }));
+            capture.stream_error_message = Some("fixture_transport_failure".into());
+        }
+        assert!(!fee.observe_trusted(&technical_metadata));
+        guard.publish_terminal_refusal_usage();
+        assert!(
+            fee.observed_upstream_usage().is_none(),
+            "historical matched markers cannot turn a target technical error into a risk terminal"
+        );
+        assert!(fee.terminal_public_refusal().is_none());
+
+        assert!(fee.observe_trusted(&risk_metadata));
+        assert!(fee.observed_upstream_usage().is_none());
+        guard.publish_terminal_refusal_usage();
+        assert_eq!(
+            fee.observed_upstream_usage(),
+            Some(target),
+            "a new target risk must publish only target final usage; handoff={risk_handoff}"
+        );
+        guard.publish_terminal_refusal_usage();
+        assert_eq!(fee.observed_upstream_usage(), Some(target));
+    }
     drop(manager);
     postgres.drop_test_schema().await.unwrap();
 }
@@ -24562,20 +25215,9 @@ async fn external_pool_transport_read_error_after_terminal_preserves_error_fee_a
             assert_eq!(raw.source, "external_pool_stream");
         }
         if prior_error && fee_enabled {
-            assert_eq!(
-                metadata["upstreamTokenSurcharge"]["addedOutputTokens"],
-                1234
-            );
-            assert_eq!(fee.audit().unwrap()["addedOutputTokens"], 1234);
-            assert_eq!(
-                fee.audit().unwrap()["reasonCode"],
-                "model_access_restricted"
-            );
-            assert_eq!(budget.risk_error().unwrap().code, "model_access_restricted");
-            assert_eq!(
-                fee.public_refusal().unwrap().code,
-                "model_access_restricted"
-            );
+            assert!(metadata.get("upstreamTokenSurcharge").is_none());
+            assert!(fee.finalized_charge().is_none());
+            assert!(fee.audit().is_none_or(|audit| audit["applied"] != true));
             assert_eq!(
                 *downstream_events_named(&events, "error")[0],
                 json!({
@@ -25145,6 +25787,239 @@ async fn authoritative_session_refusal_http_error_and_success_json_keep_original
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_precommit_json400_projects_the_same_final_fee_for_json_and_sse() {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::anthropic::usage::UsageRecorder;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+    use crate::storage::postgres::PostgresUsageStore;
+    for upstream_status in [StatusCode::BAD_REQUEST, StatusCode::OK] {
+        for requested_stream in [false, true] {
+            let Some((manager, postgres)) = test_external_pool_manager().await else {
+                return;
+            };
+            let upstream = ExternalMessagesFakeServer::start(
+                upstream_status,
+                authoritative_session_refusal_fixture(),
+            )
+            .await;
+            create_messages_pool(&postgres, "fee-precommit-json400", 1, &upstream.base_url).await;
+            let request_id = format!(
+                "req_fee_precommit_json400_{}_{}",
+                upstream_status.as_u16(),
+                requested_stream
+            );
+            let (mut route, _) = external_stream_route(&request_id, "err_fee_precommit_json400");
+            payload_mut(&mut route).stream = requested_stream;
+            refresh_test_route_derived_state(&mut route);
+            let recorder = Arc::new(UsageRecorder::with_postgres(
+                16,
+                Arc::new(PostgresUsageStore::new(postgres.clone())),
+            ));
+            route.recorder = recorder.clone();
+            let fee = Arc::new(HandlingFeeState::new(
+                UpstreamHandlingFeeConfig {
+                    enabled: true,
+                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                    output_tokens: 1234,
+                    ..Default::default()
+                },
+                vec!["session_cannot_continue".into()],
+            ));
+            route.inference_attempt_budget.set_handling_fee(fee.clone());
+            let pricing = route.pricing_catalog.clone();
+            let error = match manager
+                .forward_with_failover_result(external_stream_config_for_test(), route)
+                .await
+            {
+                ExternalPoolForwardOutcome::FinalError(error) => error,
+                ExternalPoolForwardOutcome::Control(control) => {
+                    panic!("unexpected screening control: {control:?}")
+                }
+                ExternalPoolForwardOutcome::Response(_) => {
+                    panic!("actual authoritative precommit JSON must be a final error")
+                }
+            };
+            assert!(error.is_authoritative_request_refusal());
+            let before = wait_for_usage_record(&recorder, &request_id).await;
+            assert_eq!(
+                before.output_tokens, 1234,
+                "the internal terminal already selected the content refusal fee"
+            );
+            let response = error.into_response(&request_id);
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let response = crate::anthropic::handling_fee_delivery::deliver(
+                response,
+                fee.clone(),
+                pricing.clone(),
+                "claude-sonnet-4-6".into(),
+                requested_stream,
+            )
+            .await;
+            assert_eq!(
+                response.status(),
+                StatusCode::OK,
+                "the same verified final decision must be exposed as a billable refusal"
+            );
+            let (body, read_error) = read_response_body_text_allow_error(response).await;
+            assert_eq!(read_error, None);
+            assert!(
+                body.contains("session_cannot_continue") && body.contains("refused"),
+                "{body}"
+            );
+            assert!(
+                !body.contains("PRIVATE_ACCOUNT_291") && !body.contains("/private/upstream/path"),
+                "{body}"
+            );
+            let public = if requested_stream {
+                let events = parse_downstream_sse(&body);
+                assert_eq!(downstream_events_named(&events, "message_stop").len(), 1);
+                assert!(downstream_events_named(&events, "error").is_empty());
+                downstream_events_named(&events, "message_delta")
+                    .last()
+                    .unwrap()["usage"]
+                    .clone()
+            } else {
+                serde_json::from_str::<serde_json::Value>(&body).unwrap()["usage"].clone()
+            };
+            assert_eq!(public["output_tokens"], 1234);
+            assert_eq!(public["input_tokens"], 0);
+            assert_eq!(public["cache_read_input_tokens"], 0);
+            assert_eq!(public["cache_creation_input_tokens"], 0);
+            let after = wait_for_usage_record(&recorder, &request_id).await;
+            assert_eq!(after.output_tokens, before.output_tokens);
+            assert_eq!(after.estimated_cost_usd, before.estimated_cost_usd);
+            let expected = pricing.estimate(
+                "claude-sonnet-4-6",
+                crate::anthropic::cache::CacheUsage {
+                    output_tokens: 1234,
+                    ..crate::anthropic::response_delivery::zero_usage()
+                },
+            );
+            assert!((after.estimated_cost_usd - expected.cost_usd).abs() < 1e-12);
+            assert_eq!(fee.finalized_charge().unwrap().billable_output_tokens, 1234);
+            let persisted = timeout(Duration::from_secs(5), async {
+                loop {
+                    let row: Option<serde_json::Value> = sqlx::query_scalar(
+                        "SELECT data FROM usage_records WHERE id=$1 AND deleted_at IS NULL",
+                    )
+                    .bind(&request_id)
+                    .fetch_optional(postgres.pool())
+                    .await
+                    .unwrap();
+                    if let Some(row) = row {
+                        break row;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(persisted["outputTokens"], public["output_tokens"]);
+            assert_eq!(
+                persisted["errorMetadata"]["upstreamTokenSurcharge"]["billableOutputTokens"],
+                1234
+            );
+            assert_eq!(upstream.snapshot(), 1);
+            drop(recorder);
+            drop(manager);
+            postgres.drop_test_schema().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn handling_fee_external_precommit_technical400_and_permission_errors_stay_unbilled() {
+    use crate::anthropic::handling_fee::HandlingFeeState;
+    use crate::model::request_screening::{UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode};
+    for (upstream_status, technical) in [
+        (StatusCode::BAD_REQUEST, "invalid_request_error"),
+        (StatusCode::BAD_REQUEST, "permission_error"),
+        (StatusCode::BAD_REQUEST, "unknown_error"),
+        (StatusCode::UNAUTHORIZED, "content_filtered"),
+        (StatusCode::TOO_MANY_REQUESTS, "content_filtered"),
+        (StatusCode::INTERNAL_SERVER_ERROR, "content_filtered"),
+    ] {
+        for requested_stream in [false, true] {
+            let Some((manager, postgres)) = test_external_pool_manager().await else {
+                return;
+            };
+            let code = if technical == "permission_error" {
+                "model_access_restricted"
+            } else if technical == "content_filtered" {
+                "session_cannot_continue"
+            } else {
+                technical
+            };
+            let upstream=ExternalMessagesFakeServer::start(upstream_status,json!({"type":"error","error":{"type":technical,"code":code,"message":"ordinary request failure"}})).await;
+            create_messages_pool(
+                &postgres,
+                "fee-precommit-technical400",
+                1,
+                &upstream.base_url,
+            )
+            .await;
+            let request_id = format!(
+                "req_fee_precommit_technical400_{}_{technical}_{requested_stream}",
+                upstream_status.as_u16()
+            );
+            let (mut route, recorder) =
+                external_stream_route(&request_id, "err_fee_precommit_technical400");
+            payload_mut(&mut route).stream = requested_stream;
+            refresh_test_route_derived_state(&mut route);
+            let fee = Arc::new(HandlingFeeState::new(
+                UpstreamHandlingFeeConfig {
+                    enabled: true,
+                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                    output_tokens: 1234,
+                    ..Default::default()
+                },
+                vec!["ordinary".into()],
+            ));
+            route.inference_attempt_budget.set_handling_fee(fee.clone());
+            let pricing = route.pricing_catalog.clone();
+            let response = match manager
+                .forward_with_failover_result(external_stream_config_for_test(), route)
+                .await
+            {
+                ExternalPoolForwardOutcome::FinalError(error) => error.into_response(&request_id),
+                ExternalPoolForwardOutcome::Response(response) => response,
+                ExternalPoolForwardOutcome::Control(control) => {
+                    panic!("unexpected content action: {control:?}")
+                }
+            };
+            let status = response.status();
+            assert!(!status.is_success());
+            let response = crate::anthropic::handling_fee_delivery::deliver(
+                response,
+                fee.clone(),
+                pricing,
+                "claude-sonnet-4-6".into(),
+                requested_stream,
+            )
+            .await;
+            assert_eq!(response.status(), status);
+            let (body, error) = read_response_body_text_allow_error(response).await;
+            assert_eq!(error, None);
+            assert!(!body.contains("Request refused by the upstream"), "{body}");
+            assert!(fee.finalized_charge().is_none());
+            let record = wait_for_usage_record(&recorder, &request_id).await;
+            assert_eq!(record.output_tokens, 0);
+            assert_eq!(record.estimated_cost_usd, 0.0);
+            assert!(
+                record
+                    .error_metadata
+                    .as_ref()
+                    .and_then(|metadata| metadata.get("upstreamTokenSurcharge"))
+                    .is_none()
+            );
+            assert_eq!(upstream.snapshot(), 1);
+            drop(manager);
+            postgres.drop_test_schema().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn authoritative_session_refusal_survives_late_transport_failure_or_client_terminal_drop() {
     for drop_at_terminal in [false, true] {
         let Some((manager, postgres)) = test_external_pool_manager().await else {
@@ -25282,10 +26157,13 @@ async fn authoritative_session_refusal_fee_uses_only_original_enabled_positive_m
         .await;
         let (body, raw_error) = read_response_body_text_allow_error(response).await;
         assert_eq!(raw_error, None);
-        let matched = enabled && tokens > 0 && marker == "session_cannot_continue";
+        let matched = enabled && tokens > 0;
         let record = wait_for_usage_record(&recorder, "req_authoritative_fee").await;
         assert_eq!(upstream.snapshot(), 1);
-        assert_eq!(budget.policy_stopped(), matched);
+        assert!(
+            !budget.policy_stopped(),
+            "fee configuration cannot stop routing"
+        );
         assert_eq!(fee.matched(), matched);
         if matched {
             assert!(!body.contains("event: error"));

@@ -59,6 +59,7 @@ pub struct CredentialsPageQueryParams {
     pub rpm: Option<u32>,
     pub concurrency: Option<u32>,
     pub status: Option<String>,
+    pub disabled_reason: Option<String>,
     pub enabled: Option<bool>,
     pub runtime_status: Option<String>,
     pub auth_method: Option<String>,
@@ -81,6 +82,7 @@ impl From<CredentialsPageQueryParams> for super::service::CredentialListQuery {
             rpm: params.rpm,
             concurrency: params.concurrency,
             status: non_blank(params.status),
+            disabled_reason: non_blank(params.disabled_reason),
             enabled: params.enabled,
             runtime_status: non_blank(params.runtime_status),
             auth_method: non_blank(params.auth_method),
@@ -1838,6 +1840,7 @@ fn export_credentials_filter(
         rpm: query.rpm,
         concurrency: query.concurrency,
         status,
+        disabled_reason: non_blank(query.disabled_reason.clone()),
         enabled: query.enabled,
         runtime_status: non_blank(query.runtime_status.clone()),
         auth_method: non_blank(query.auth_method.clone()),
@@ -1851,6 +1854,7 @@ fn export_credentials_filter(
         || filter.q.is_some()
         || filter.credential_id.is_some()
         || filter.account.is_some()
+        || filter.disabled_reason.is_some()
         || filter.region.is_some()
         || filter.model.is_some()
         || filter.endpoint.is_some()

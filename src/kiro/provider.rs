@@ -1427,7 +1427,8 @@ mod tests {
         KIRO_CLIENT_CACHE_MAX_ENTRIES, KiroAvailableModel, KiroProvider, KiroStreamCompletion,
         MODEL_DISCOVERY_MAX_CREDENTIAL_ATTEMPTS, MODEL_DISCOVERY_MAX_HTTP_SENDS, McpCallCompletion,
         McpCallFailureKind, PROVIDER_DIAGNOSTIC_BODY_MAX_BYTES, ProfileArnDiscoveryPolicy,
-        ProviderClientCacheEntry, client_version_from_headers, upstream_capture_route,
+        ProviderClientCacheEntry, client_version_from_headers, is_claude_model_request,
+        preserve_explicit_default_claude_model, upstream_capture_route,
     };
     use crate::anthropic::inference_attempt_budget::{
         AuxiliaryAttemptBudget, AuxiliaryAttemptKind, InferenceAttemptBudget, InferenceAttemptKind,
@@ -4496,6 +4497,313 @@ mod tests {
         ))
     }
 
+    #[derive(Clone)]
+    struct ModelAccessReviewStormState {
+        hits: Arc<AtomicUsize>,
+        active: Arc<AtomicUsize>,
+        max_active: Arc<AtomicUsize>,
+        fail: Arc<std::sync::atomic::AtomicBool>,
+        release: Arc<tokio::sync::Semaphore>,
+    }
+
+    impl Default for ModelAccessReviewStormState {
+        fn default() -> Self {
+            Self {
+                hits: Arc::new(AtomicUsize::new(0)),
+                active: Arc::new(AtomicUsize::new(0)),
+                max_active: Arc::new(AtomicUsize::new(0)),
+                fail: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                release: Arc::new(tokio::sync::Semaphore::new(0)),
+            }
+        }
+    }
+
+    async fn model_access_review_storm_response(
+        State(state): State<ModelAccessReviewStormState>,
+        Query(query): Query<HashMap<String, String>>,
+    ) -> axum::response::Response {
+        state.hits.fetch_add(1, Ordering::SeqCst);
+        let active = state.active.fetch_add(1, Ordering::SeqCst) + 1;
+        state.max_active.fetch_max(active, Ordering::SeqCst);
+        state.release.acquire().await.unwrap().forget();
+        state.active.fetch_sub(1, Ordering::SeqCst);
+        if state.fail.load(Ordering::SeqCst) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"message":"controlled catalog query failure"})),
+            )
+                .into_response();
+        }
+        let last_page = query.get("nextToken").map(String::as_str) == Some("last-page");
+        Json(serde_json::json!({
+            "models":[{"modelId":if last_page {"qwen3-coder"} else {"claude-sonnet-5.5"}}],
+            "nextToken":(!last_page).then_some("last-page"),
+        }))
+        .into_response()
+    }
+
+    struct ModelAccessReviewStormServer {
+        base_url: String,
+        state: ModelAccessReviewStormState,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl ModelAccessReviewStormServer {
+        async fn start() -> Self {
+            let state = ModelAccessReviewStormState::default();
+            let app = Router::new()
+                .route(
+                    "/ListAvailableModels",
+                    get(model_access_review_storm_response),
+                )
+                .with_state(state.clone());
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base_url = format!("http://{}", listener.local_addr().unwrap());
+            let task = tokio::spawn(async move {
+                axum::serve(listener, app).await.unwrap();
+            });
+            Self {
+                base_url,
+                state,
+                task,
+            }
+        }
+    }
+
+    impl Drop for ModelAccessReviewStormServer {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    async fn await_model_access_review_storm_idle(providers: &[Arc<KiroProvider>]) {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            while providers
+                .iter()
+                .any(|provider| provider.model_access_review_slots.available_permits() != 2)
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("all admitted catalog review tasks must complete");
+    }
+
+    async fn burst_model_access_reviews(providers: &[Arc<KiroProvider>], id: u64) {
+        const TASKS: usize = 128;
+        let barrier = Arc::new(tokio::sync::Barrier::new(TASKS + 1));
+        let tasks = (0..TASKS)
+            .map(|index| {
+                let provider = providers[index % providers.len()].clone();
+                let barrier = barrier.clone();
+                tokio::spawn(async move {
+                    barrier.wait().await;
+                    provider.token_manager.request_model_access_review(id);
+                })
+            })
+            .collect::<Vec<_>>();
+        barrier.wait().await;
+        for task in tasks {
+            task.await.unwrap();
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn model_access_review_storm_coalesces_real_redis_claims_and_positive_catalog_cache() {
+        use crate::storage::{postgres::PostgresStore, redis_cache::RedisStore};
+
+        let Some(pg_url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+            return;
+        };
+        let Some(redis_url) = crate::storage::integration_test_url("KIRO_RS_TEST_REDIS_URL") else {
+            return;
+        };
+        let server = ModelAccessReviewStormServer::start().await;
+        let mut config = Config::default();
+        config.postgres.url = Some(pg_url);
+        config.postgres.max_connections = 4;
+        config.redis.url = Some(redis_url);
+        config.redis.key_prefix = format!("kiro_rs:test:catalog-storm:{}", uuid::Uuid::new_v4());
+        config.kiro_upstream_base_url = Some(server.base_url.clone());
+        config.kiro_upstream_response_timeout_secs = 3;
+        config.kiro_upstream_region_rotation_enabled = false;
+        config.kiro_endpoint_fallback_enabled = false;
+        config.refusal_protection.discovery_timeout_seconds = 5;
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+        let redis = Arc::new(RedisStore::connect(&config).await.unwrap());
+        let mut credentials = Vec::new();
+        for index in 0..4 {
+            credentials.push(
+                store
+                    .insert_credential(&KiroCredentials {
+                        access_token: Some(format!("catalog-storm-test-token-{index}")),
+                        refresh_token: Some(format!("catalog-storm-test-refresh-{index}")),
+                        expires_at: Some((Utc::now() + Duration::hours(1)).to_rfc3339()),
+                        auth_method: Some("social".into()),
+                        profile_arn: Some(
+                            "arn:aws:codewhisperer:us-east-1:123456789012:profile/MODELTEST".into(),
+                        ),
+                        ..Default::default()
+                    })
+                    .await
+                    .unwrap(),
+            );
+        }
+        let id = credentials[0].id.unwrap();
+        let failure_id = credentials[1].id.unwrap();
+        let concurrent_ids = [credentials[2].id.unwrap(), credentials[3].id.unwrap()];
+        let providers = (0..2)
+            .map(|_| {
+                let manager = Arc::new(
+                    MultiTokenManager::new_with_stores(
+                        config.clone(),
+                        credentials.clone(),
+                        None,
+                        None,
+                        false,
+                        Some(store.clone()),
+                        Some(redis.clone()),
+                    )
+                    .unwrap(),
+                );
+                let endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::from([(
+                    "ide".to_string(),
+                    Arc::new(IdeEndpoint) as Arc<dyn KiroEndpoint>,
+                )]);
+                let provider = Arc::new(KiroProvider::with_proxy(
+                    manager,
+                    None,
+                    endpoints,
+                    "ide".into(),
+                ));
+                provider.attach_runtime();
+                provider
+            })
+            .collect::<Vec<_>>();
+
+        // Both providers have independent local maps and share only real Redis
+        // admission. A 128-way burst must create one complete two-page query.
+        burst_model_access_reviews(&providers, id).await;
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while server.state.hits.load(Ordering::SeqCst) == 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(server.state.hits.load(Ordering::SeqCst), 1);
+        server.state.release.add_permits(2);
+        await_model_access_review_storm_idle(&providers).await;
+        assert_eq!(server.state.hits.load(Ordering::SeqCst), 2);
+        assert_eq!(server.state.max_active.load(Ordering::SeqCst), 1);
+        let persisted = store.load_credential(id).await.unwrap().unwrap();
+        assert!(!persisted.disabled);
+        assert_eq!(persisted.verified_model_catalog.as_ref().unwrap().len(), 2);
+        let owner = providers
+            .iter()
+            .find(|provider| {
+                provider
+                    .token_manager
+                    .export_credentials()
+                    .iter()
+                    .any(|credential| {
+                        credential.id == Some(id) && credential.verified_model_catalog.is_some()
+                    })
+            })
+            .unwrap()
+            .clone();
+
+        // Remove interval claims to prove the fresh positive catalog itself
+        // suppresses another query, independently of the five-minute lock.
+        owner.model_access_reviews.lock().clear();
+        redis
+            .del(format!("model_access_review:{id}"))
+            .await
+            .unwrap();
+        redis.del("model_access_review:rate").await.unwrap();
+        burst_model_access_reviews(std::slice::from_ref(&owner), id).await;
+        await_model_access_review_storm_idle(std::slice::from_ref(&owner)).await;
+        assert_eq!(server.state.hits.load(Ordering::SeqCst), 2);
+
+        // A distributed global-rate claim also blocks a different account.
+        assert!(
+            redis
+                .set_nx_ex("model_access_review:rate", "held-test-rate", 30)
+                .await
+                .unwrap()
+        );
+        burst_model_access_reviews(&providers, failure_id).await;
+        await_model_access_review_storm_idle(&providers).await;
+        assert_eq!(server.state.hits.load(Ordering::SeqCst), 2);
+        redis.del("model_access_review:rate").await.unwrap();
+        redis
+            .del(format!("model_access_review:{failure_id}"))
+            .await
+            .unwrap();
+        for provider in &providers {
+            provider.model_access_reviews.lock().remove(&failure_id);
+        }
+
+        // A real HTTP query failure is neither Claude absence nor permission
+        // to disable. Its claim still coalesces a later concurrent burst.
+        server.state.fail.store(true, Ordering::SeqCst);
+        server.state.release.add_permits(1);
+        burst_model_access_reviews(&providers, failure_id).await;
+        await_model_access_review_storm_idle(&providers).await;
+        assert_eq!(server.state.hits.load(Ordering::SeqCst), 3);
+        let persisted = store.load_credential(failure_id).await.unwrap().unwrap();
+        assert!(!persisted.disabled);
+        assert!(persisted.verified_model_catalog.is_none());
+        assert!(providers.iter().all(|provider| {
+            provider
+                .token_manager
+                .export_credentials()
+                .iter()
+                .find(|credential| credential.id == Some(failure_id))
+                .is_some_and(|credential| !credential.disabled)
+        }));
+        burst_model_access_reviews(&providers, failure_id).await;
+        await_model_access_review_storm_idle(&providers).await;
+        assert_eq!(server.state.hits.load(Ordering::SeqCst), 3);
+
+        // Let the global 2-second request rate window elapse while account A's
+        // catalog request remains blocked on the fake server. A second account
+        // can then enter the other distributed slot, but the active query fanout
+        // must remain bounded by the two Redis-backed permits.
+        server.state.fail.store(false, Ordering::SeqCst);
+        // The previous failure query claimed the same global rate key. Wait for
+        // that claim to expire before admitting A; A then remains blocked long
+        // enough for the next window to expire before B is admitted below.
+        tokio::time::sleep(std::time::Duration::from_millis(2_100)).await;
+        burst_model_access_reviews(&providers, concurrent_ids[0]).await;
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while server.state.hits.load(Ordering::SeqCst) < 4 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(2_100)).await;
+        burst_model_access_reviews(&providers, concurrent_ids[1]).await;
+        tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            while server.state.active.load(Ordering::SeqCst) < 2 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(server.state.max_active.load(Ordering::SeqCst), 2);
+        server.state.release.add_permits(4);
+        await_model_access_review_storm_idle(&providers).await;
+        // Two successful catalog reviews contribute two pages each; the
+        // earlier controlled failure contributes one HTTP hit.
+        assert_eq!(server.state.hits.load(Ordering::SeqCst), 7);
+        assert!(server.state.max_active.load(Ordering::SeqCst) <= 2);
+        drop(providers);
+        drop(owner);
+        store.drop_test_schema().await.unwrap();
+    }
+
     fn fake_body_capture_provider(
         base_url: &str,
         endpoint_name: &str,
@@ -7000,6 +7308,36 @@ mod tests {
             "bad_request",
             Some("claude-opus-4-8"),
         ));
+    }
+
+    #[test]
+    fn model_access_catalog_review_only_runs_for_claude_model_rejections() {
+        assert!(is_claude_model_request(Some("claude-opus-5-5")));
+        assert!(is_claude_model_request(Some(" CLAUDE-SONNET-5-5 ")));
+        assert!(!is_claude_model_request(Some("gpt-5.6")));
+        assert!(!is_claude_model_request(Some("auto")));
+        assert!(!is_claude_model_request(None));
+    }
+
+    #[test]
+    fn catalog_absence_review_retains_an_explicit_claude_default_but_not_auto() {
+        let model = |id: &str| KiroAvailableModel {
+            model_id: id.into(),
+            ..Default::default()
+        };
+        let mut models = vec![model("grok-4.7")];
+        preserve_explicit_default_claude_model(&mut models, Some(model("auto")));
+        assert_eq!(models.len(), 1);
+        preserve_explicit_default_claude_model(&mut models, Some(model("claude-sonnet-5.5")));
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[1].model_id, "claude-sonnet-5.5");
+        preserve_explicit_default_claude_model(&mut models, Some(model("claude-sonnet-5.5")));
+        assert_eq!(models.len(), 2);
+        preserve_explicit_default_claude_model(
+            &mut models,
+            Some(model("future-claude-generation")),
+        );
+        assert_eq!(models.len(), 3);
     }
 
     #[test]
@@ -11523,6 +11861,42 @@ mod tests {
     }
 }
 
+fn model_access_review_error_class(error: &anyhow::Error) -> &'static str {
+    if error.downcast_ref::<sqlx::Error>().is_some() {
+        "database"
+    } else if error.downcast_ref::<reqwest::Error>().is_some() {
+        "http"
+    } else {
+        "other"
+    }
+}
+
+fn is_claude_model_request(model: Option<&str>) -> bool {
+    model
+        .map(str::trim)
+        .is_some_and(|model| model.to_ascii_lowercase().starts_with("claude-"))
+}
+
+fn preserve_explicit_default_claude_model(
+    models: &mut Vec<KiroAvailableModel>,
+    default_model: Option<KiroAvailableModel>,
+) {
+    if let Some(default_model) = default_model
+        && default_model
+            .model_id
+            .to_ascii_lowercase()
+            .contains("claude")
+        && !models
+            .iter()
+            .any(|model| model.model_id == default_model.model_id)
+    {
+        // The default model can be listed separately from the selectable
+        // catalog. An explicit Claude default is evidence against absence;
+        // `auto` by itself is not evidence that Claude remains available.
+        models.push(default_model);
+    }
+}
+
 impl KiroProvider {
     /// 创建带代理配置和端点注册表的 KiroProvider 实例
     ///
@@ -14147,7 +14521,13 @@ impl KiroProvider {
 
     /// Refreshes the rejecting account's info in the background. A changed subscription goes
     /// through [`Self::watch_subscription_changes`].
-    fn refresh_account_after_model_rejection(&self, id: u64) {
+    fn refresh_account_after_model_rejection(&self, id: u64, model: Option<&str>) {
+        // A 400/404 can be account-specific (for example, a subscription that
+        // lost Claude access). Reuse the bounded model-catalog review path;
+        // never disable from the rejection text alone.
+        if is_claude_model_request(model) {
+            self.token_manager.request_model_access_review(id);
+        }
         if let Some(provider) = self.self_handle() {
             provider
                 .token_manager
@@ -14310,6 +14690,7 @@ impl KiroProvider {
                 .await;
             match result {
                 Ok(Ok(models)) => {
+                    let model_count = models.len();
                     let model_ids = models.into_iter().map(|model| model.model_id).collect();
                     let applied = tokio::time::timeout(
                         Duration::from_secs(10),
@@ -14318,16 +14699,45 @@ impl KiroProvider {
                             .apply_model_access_review(review, model_ids),
                     )
                     .await;
-                    if !matches!(applied, Ok(Ok(_))) {
-                        tracing::warn!(
+                    match applied {
+                        Ok(Ok(true)) => tracing::debug!(
                             credential_id = id,
-                            "model access review application failed or timed out"
-                        );
+                            model_count,
+                            "model access review completed"
+                        ),
+                        Ok(Ok(false)) => tracing::debug!(
+                            credential_id = id,
+                            model_count,
+                            outcome = "stale_or_unavailable",
+                            "model access review result was not applied"
+                        ),
+                        Ok(Err(error)) => tracing::warn!(
+                            credential_id = id,
+                            model_count,
+                            failure_stage = "apply",
+                            error_class = model_access_review_error_class(&error),
+                            "model access review application failed; committed state may require reconciliation"
+                        ),
+                        Err(_) => tracing::warn!(
+                            credential_id = id,
+                            model_count,
+                            failure_stage = "apply",
+                            outcome = "timeout",
+                            "model access review application timed out; account state may require reconciliation"
+                        ),
                     }
                 }
-                _ => tracing::warn!(
+                Ok(Err(error)) => tracing::warn!(
                     credential_id = id,
-                    "model access review failed or timed out; account not disabled"
+                    failure_stage = "catalog_query",
+                    error_class = model_access_review_error_class(&error),
+                    "model access review catalog query failed; account state was left unchanged"
+                ),
+                Err(_) => tracing::warn!(
+                    credential_id = id,
+                    failure_stage = "catalog_query",
+                    outcome = "timeout",
+                    "model access review catalog query timed out; account state was left unchanged"
                 ),
             }
         });
@@ -14539,6 +14949,7 @@ impl KiroProvider {
                     );
                 }
                 all_models.extend(parsed.models);
+                preserve_explicit_default_claude_model(&mut all_models, parsed.default_model);
                 next_token = parsed
                     .next_token
                     .map(|token| token.trim().to_string())
@@ -18356,7 +18767,7 @@ impl KiroProvider {
                 let retry_model_rejection =
                     Self::should_retry_model_rejection(bad_request_reason, model.as_deref());
                 if retry_model_rejection {
-                    self.refresh_account_after_model_rejection(ctx.id);
+                    self.refresh_account_after_model_rejection(ctx.id, model.as_deref());
                     // Model rejections move on through the request's attempt budget, like any
                     // other account-specific failure.
                     max_retries = Self::model_unavailable_retry_limit(
@@ -18535,7 +18946,7 @@ impl KiroProvider {
                 let retry_model_rejection =
                     Self::should_retry_model_rejection(bad_request_reason, model.as_deref());
                 if retry_model_rejection {
-                    self.refresh_account_after_model_rejection(ctx.id);
+                    self.refresh_account_after_model_rejection(ctx.id, model.as_deref());
                     max_retries = Self::model_unavailable_retry_limit(
                         max_retries,
                         attempt,

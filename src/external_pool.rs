@@ -2080,12 +2080,12 @@ fn external_stream_read_error_sse(request_id: &str) -> Bytes {
     Bytes::from(format!("event: error\ndata: {payload}\n\n"))
 }
 
-fn observe_external_policy_fee(budget: &InferenceAttemptBudget, value: &serde_json::Value) -> bool {
+fn observe_external_policy_fee(budget: &InferenceAttemptBudget, value: &serde_json::Value) {
     // Fee observation and content policy are independent. Only trusted error
     // envelopes arrive here; assistant text is never a risk-marker source.
-    let charged = budget
-        .handling_fee()
-        .is_some_and(|fee| fee.observe_upstream_error_json(value));
+    if let Some(fee) = budget.handling_fee() {
+        fee.observe_upstream_error_json(value);
+    }
     let event = crate::kiro::model::events::Event::Exception {
         exception_type: "external_error".into(),
         message: value.to_string(),
@@ -2101,9 +2101,8 @@ fn observe_external_policy_fee(budget: &InferenceAttemptBudget, value: &serde_js
         budget.refusal_metadata(&event)
     };
     if let Some(metadata) = metadata {
-        budget.observe_classified_external_refusal(&metadata, charged);
+        budget.observe_classified_external_refusal(&metadata);
     }
-    charged
 }
 
 pub enum ExternalPoolForwardOutcome {
@@ -11095,6 +11094,7 @@ impl ExternalPoolManager {
                 match data_stream.next().await {
                     Some(Ok(chunk)) => {
                         if let Some(guard_ref) = guard.as_mut() {
+                            guard_ref.publish_terminal_refusal_usage();
                             guard_ref.persist_content_policy_incident().await;
                             guard_ref.record_downstream_chunk(&chunk);
                             if !chunk.is_empty() {
@@ -11223,16 +11223,63 @@ impl ExternalPoolManager {
                 .unwrap_or_else(|| estimated_external_request_input_tokens(route, None))
         };
         let usage = billing.as_ref().map(|billing| billing.reported_usage);
+        let mut raw_usage = billing.as_ref().map(|billing| billing.raw_usage);
+        let final_content_refusal = downstream_stop_reason.as_deref() == Some("refusal");
+        // A recorded upstream marker is only a candidate. A stream that later
+        // fails with a transport/protocol error is a technical failure, so it
+        // must not turn that earlier candidate into a billable refusal. The
+        // structured content-filter refusal remains eligible because the
+        // upstream error adapter validated its exact error envelope.
+        let final_http_refusal = status == UsageRecordStatus::Error
+            && error_type.as_deref() == Some(ExternalAuthoritativeRefusal::ROUTE_ERROR)
+            && error_diagnostics
+                .status_code
+                .is_some_and(|status| matches!(status, 200 | 400 | 403))
+            && error_diagnostics.metadata.as_ref().is_some_and(|metadata| {
+                metadata
+                    .pointer("/upstreamRequestRefusal/type")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("content_filtered")
+                    && metadata.get("streamTransportError") != Some(&serde_json::Value::Bool(true))
+                    && metadata.get("terminalAlreadyForwarded")
+                        != Some(&serde_json::Value::Bool(true))
+            });
+        let current_refusal_usage = route
+            .inference_attempt_budget
+            .handling_fee()
+            .filter(|fee| {
+                fee.terminal_public_refusal().is_some()
+                    && (fee.finalized_charge().is_some()
+                        || (status == UsageRecordStatus::Success && final_content_refusal)
+                        || final_http_refusal)
+            })
+            .and_then(|fee| {
+                raw_usage
+                    .map(|raw| {
+                        let mut raw = external_usage_cache_snapshot(raw);
+                        // A start-only upstream snapshot has no final output
+                        // count. Keep the delivered estimate in that case.
+                        raw.output_tokens = raw
+                            .output_tokens
+                            .max(usage.map(|usage| usage.output_tokens).unwrap_or_default());
+                        raw
+                    })
+                    .or_else(|| fee.observed_upstream_usage())
+            });
         let input_tokens = request_input_tokens;
-        let standard_usage = external_standard_usage_for_status(
-            if billing.is_some() {
-                UsageRecordStatus::Success
-            } else {
-                status
-            },
-            request_input_tokens,
-            usage,
-        );
+        let standard_usage = current_refusal_usage
+            .map(external_usage_snapshot)
+            .unwrap_or_else(|| {
+                external_standard_usage_for_status(
+                    if billing.is_some() {
+                        UsageRecordStatus::Success
+                    } else {
+                        status
+                    },
+                    request_input_tokens,
+                    usage,
+                )
+            });
         let compat_input_tokens = standard_usage.input_tokens;
         let billable_input_tokens = standard_usage.billable_input_tokens;
         let mut output_tokens = standard_usage.output_tokens;
@@ -11248,10 +11295,30 @@ impl ExternalPoolManager {
             .filter(|billing| billing.pricing_available)
             .map(|billing| billing.billable_cost_usd)
             .unwrap_or(0.0);
+        let mut original_cost_usd = billing
+            .as_ref()
+            .map(|billing| billing.raw_cost_usd)
+            .unwrap_or(0.0);
         let mut pricing_model = billing
             .as_ref()
             .and_then(|billing| billing.pricing_model.clone());
-        let usage_source = external_record_usage_source(billing.as_ref(), usage.is_some());
+        let mut usage_source = external_record_usage_source(billing.as_ref(), usage.is_some());
+        if let Some(refusal_usage) = current_refusal_usage {
+            let model = billing
+                .as_ref()
+                .and_then(|billing| billing.pricing_model.clone())
+                .or_else(|| route.upstream_model.clone())
+                .unwrap_or_else(|| route.requested_model());
+            let estimate = route.pricing_catalog.estimate(&model, refusal_usage);
+            estimated_cost_usd = estimate.cost_usd;
+            pricing_available = estimate.available;
+            pricing_model = Some(estimate.model);
+            if billing.is_none() {
+                raw_usage = Some(external_usage_snapshot(refusal_usage));
+                original_cost_usd = estimated_cost_usd;
+                usage_source = UsageSource::UpstreamMetadata;
+            }
+        }
         let duration_ms = route.started_at.elapsed().as_millis() as u64;
         let external_outbound_model = attempts
             .iter()
@@ -11259,27 +11326,45 @@ impl ExternalPoolManager {
             .find_map(|attempt| attempt.outbound_model.clone());
         let latency_trace = external_usage_latency_trace(route);
         let mut error_metadata = error_diagnostics.metadata;
+        let mut handling_fee_cost_applied = false;
         if let Some(fee) = route.inference_attempt_budget.handling_fee() {
-            match fee.charge(
-                &route.pricing_catalog,
-                &route.requested_model(),
-                output_tokens,
-            ) {
-                Ok(Some(charge)) => {
-                    output_tokens = charge.billable_output_tokens;
-                    if let Some(price) = charge.output_cost_per_token {
-                        estimated_cost_usd += f64::from(charge.added_output_tokens) * price;
-                        pricing_available = true;
-                        pricing_model = Some(charge.pricing_model.clone());
-                    }
-                    error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
-                        charge.audit_json();
+            if fee.matched() {
+                fee.set_observed_upstream_usage(external_usage_cache_snapshot(standard_usage));
+            }
+            if fee.chargeable()
+                && ((status == UsageRecordStatus::Success && final_content_refusal)
+                    || final_http_refusal)
+                && (crate::anthropic::handling_fee::chargeable_http_status(
+                    error_diagnostics.status_code,
+                ) || final_http_refusal)
+                && let Ok(Some(charge)) = fee.charge(
+                    &route.pricing_catalog,
+                    &route.requested_model(),
+                    output_tokens,
+                )
+            {
+                output_tokens = charge.billable_output_tokens;
+                if let Some(price) = charge.output_cost_per_token {
+                    estimated_cost_usd += f64::from(charge.added_output_tokens) * price;
+                    pricing_available = true;
+                    pricing_model = Some(charge.pricing_model.clone());
+                    handling_fee_cost_applied = true;
                 }
-                Err(error) => {
-                    error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
-                        json!({"applied":false,"reason":error.to_string()});
+                error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
+                    charge.audit_json();
+            }
+            if let Some(charge) = fee.finalized_charge() {
+                // The public response adapter may have finalized before this
+                // recorder runs. Consume its exact output decision and include
+                // the additive cost once even when this code did not finalize it.
+                output_tokens = charge.billable_output_tokens;
+                if !handling_fee_cost_applied && let Some(price) = charge.output_cost_per_token {
+                    estimated_cost_usd += f64::from(charge.added_output_tokens) * price;
+                    pricing_available = true;
+                    pricing_model = Some(charge.pricing_model.clone());
                 }
-                Ok(None) => {}
+                error_metadata.get_or_insert_with(|| json!({}))["upstreamTokenSurcharge"] =
+                    charge.audit_json();
             }
         }
         let defer_intermediate = status != UsageRecordStatus::Success
@@ -11313,7 +11398,7 @@ impl ExternalPoolManager {
             credential_label: None,
             status,
             usage_source,
-            raw_usage: billing.as_ref().map(|billing| billing.raw_usage),
+            raw_usage,
             total_input_tokens: input_tokens,
             compat_input_tokens,
             billable_input_tokens,
@@ -11329,10 +11414,7 @@ impl ExternalPoolManager {
             // unavailable raw price with the shaped/billable estimate: that
             // would make the generic "original cost" field silently change
             // meaning.
-            original_cost_usd: billing
-                .as_ref()
-                .map(|billing| billing.raw_cost_usd)
-                .unwrap_or(0.0),
+            original_cost_usd,
             kiro_metering_usage: 0.0,
             pricing_available,
             pricing_model,
@@ -11430,6 +11512,20 @@ fn external_standard_usage_for_status(
     }
 }
 
+fn external_usage_cache_snapshot(
+    usage: ExternalPoolUsageSnapshot,
+) -> crate::anthropic::cache::CacheUsage {
+    crate::anthropic::cache::CacheUsage {
+        total_input_tokens: usage.total_input_tokens,
+        input_tokens: usage.input_tokens,
+        output_tokens: usage.output_tokens,
+        cache_creation_input_tokens: usage.cache_creation_input_tokens,
+        cache_read_input_tokens: usage.cache_read_input_tokens,
+        cache_creation_5m_input_tokens: usage.cache_creation_5m_input_tokens,
+        cache_creation_1h_input_tokens: usage.cache_creation_1h_input_tokens,
+    }
+}
+
 fn external_record_usage_source(
     billing: Option<&ExternalPoolBilling>,
     usage_present: bool,
@@ -11510,6 +11606,30 @@ fn record_external_stream_end(
 }
 
 impl ExternalStreamUsageGuard {
+    fn publish_terminal_refusal_usage(&self) {
+        let Some(fee) = self
+            .route
+            .inference_attempt_budget
+            .handling_fee()
+            .filter(|fee| fee.terminal_public_refusal().is_some())
+        else {
+            return;
+        };
+        // The outer fee adapter may finish and drop this stream as soon as it
+        // sees the refusal. Publish this attempt's usage before yielding that
+        // frame, rather than waiting for the guard's final usage record. Reuse
+        // the recorder's snapshot so pool raw-source selection, cache TTLs and
+        // the start-only delivered-output fallback use the same charge base.
+        let Some(billing) = self.partial_billing() else {
+            return;
+        };
+        let mut usage = external_usage_cache_snapshot(billing.raw_usage);
+        usage.output_tokens = usage
+            .output_tokens
+            .max(billing.reported_usage.output_tokens);
+        fee.set_observed_upstream_usage(usage);
+    }
+
     async fn persist_content_policy_incident(&self) {
         let budget = &self.route.inference_attempt_budget;
         let Some(control) = budget.pool_control().filter(|control| {

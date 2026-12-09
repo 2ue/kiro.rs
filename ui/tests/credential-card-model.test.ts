@@ -5,6 +5,7 @@ import {
   credentialFlags,
   credentialRouteSummary,
   credentialStatusMeta,
+  credentialSystemTagLabels,
   displayProxyUrl,
   formatRemaining,
   loadTone,
@@ -232,10 +233,36 @@ test('proxy choice resolves in the backend order and flags resources that block 
 
 
 test('server health classification wins over card capacity badges', () => {
-  assert.equal(credentialStatusMeta({ ...healthy, healthStatus: 'account_error', cooledDown: true }).label, '账号异常')
+  assert.equal(credentialStatusMeta({ ...healthy, healthStatus: 'account_error', cooledDown: true }).label, '账号异常（原因待核）')
   assert.equal(credentialStatusMeta({ ...healthy, healthStatus: 'quota_exhausted', disabled: true }).label, '额度用尽')
   assert.equal(credentialStatusMeta({ ...healthy, healthStatus: 'unknown', disabled: true }).label, '待确认')
   assert.equal(credentialStatusMeta({ ...healthy, healthStatus: 'normal', rateLimited: true }).label, '限流')
+})
+
+test('account error cards lead with structured reasons and approved system risk tags', () => {
+  assert.equal(credentialStatusMeta({
+    ...healthy,
+    healthStatus: 'account_error',
+    disabled: true,
+    disabledReason: 'NoClaudeModels',
+  }).label, '无 Claude 模型')
+  assert.equal(credentialStatusMeta({
+    ...healthy,
+    healthStatus: 'account_error',
+    disabled: true,
+    disabledReason: 'ModelAccessRestricted',
+  }).label, '模型权限受限')
+  assert.equal(credentialStatusMeta({
+    ...healthy,
+    healthStatus: 'account_error',
+    lastErrorKind: 'auth',
+    transientFailureStreak: 3,
+  }).label, '持续认证失败')
+  assert.deepEqual(credentialSystemTagLabels([
+    '上游模型访问受限',
+    '上游selected-model拒答',
+    '用户自定义库存标签',
+  ]), ['模型权限受限', 'selected-model 拒答'])
 })
 
 test('a later success removes the stale error marker without changing scheduler counters', () => {

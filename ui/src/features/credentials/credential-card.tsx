@@ -98,6 +98,7 @@ import {
   credentialLabel,
   credentialRouteSummary,
   credentialStatusMeta,
+  credentialSystemTagLabels,
   formatRemaining,
   endpointLabel,
   loadTone,
@@ -627,6 +628,7 @@ export function CredentialCard({
   const stateStyle = STATE_STYLE[status.kind]
   const remaining = useCountdown(status.remainingSecs)
   const flags = credentialFlags(credential)
+  const systemTagLabels = credentialSystemTagLabels(credential.tags)
   const attentionFlags = flags.filter((flag) => flag.kind === 'attention')
   const configFlags = flags.filter((flag) => flag.kind === 'config')
   const routeSummary = credentialRouteSummary(credential.routeMode, credential.routeRules)
@@ -759,6 +761,15 @@ export function CredentialCard({
             </span>
           )}
         </div>
+        {systemTagLabels.length > 0 && (
+          <div className="mt-1.5 flex flex-wrap gap-1" aria-label="系统账号风险标签">
+            {systemTagLabels.map((tag) => (
+              <span key={tag} className="inline-flex h-5 items-center rounded-full bg-warning/10 px-2 text-[0.68rem] font-medium text-warning">
+                {tag}
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* ── Quota: used / limit with the share beside it; overage spelled out when it happens ── */}

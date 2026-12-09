@@ -112,6 +112,7 @@ import { CredentialMoveToInventoryModal } from './credential-move-to-inventory-d
 import {
   CREDENTIAL_SUBSCRIPTION_OPTIONS,
   credentialCreditStatus,
+  disabledReasonLabel,
   effectiveCreditRemaining,
   credentialSubscriptionLabel,
   mapById,
@@ -128,6 +129,21 @@ import {
 
 const CREDIT_INFO_DETAIL_BATCH_SIZE = 500
 const EMAIL_SUFFIX_VISIBILITY_STORAGE_KEY = 'kiro-console:credentials:show-email-suffix'
+const DISABLED_REASON_FILTER_ORDER = [
+  'NoClaudeModels', 'ModelAccessRestricted', 'SelectedModelRefusal',
+  'InvalidRefreshToken', 'InvalidConfig', 'TemporarilySuspended',
+  'AccountSuspended', 'AccountLocked', 'TooManyRefreshFailures', 'TooManyFailures',
+  'QuotaExceeded', 'Manual',
+] as const
+
+function disabledReasonFilterOptions(counts: Record<string, number> | undefined, selected: string): string[] {
+  const known = DISABLED_REASON_FILTER_ORDER.filter((reason) => (counts?.[reason] ?? 0) > 0 || selected === reason)
+  const knownSet = new Set<string>(DISABLED_REASON_FILTER_ORDER)
+  const unknown = Object.keys(counts ?? {})
+    .filter((reason) => !knownSet.has(reason) && ((counts?.[reason] ?? 0) > 0 || selected === reason))
+    .sort((a, b) => a.localeCompare(b))
+  return [...known, ...unknown]
+}
 
 function isUsageQuotaExhausted(info?: { currentUsage: number; usageLimit: number } | null): boolean {
   if (!info) return false
@@ -244,6 +260,7 @@ export function CredentialsPage() {
   const [regionFilter, setRegionFilter] = useState('__all__')
   const [enabledFilter, setEnabledFilter] = useState('__all__')
   const [statusFilter, setStatusFilter] = useState('__all__')
+  const [disabledReasonFilter, setDisabledReasonFilter] = useState('__all__')
   const [runtimeFilters, setRuntimeFilters] = useState<string[]>([])
   const [subscriptionFilter, setSubscriptionFilter] = useState('__all__')
   const [proxyFilter, setProxyFilter] = useState('__all__')
@@ -298,6 +315,7 @@ export function CredentialsPage() {
     region: regionFilter !== '__all__' ? regionFilter : undefined,
     enabled: enabledFilter === '__all__' ? undefined : enabledFilter === 'enabled',
     status: statusFilter !== '__all__' ? statusFilter : undefined,
+    disabledReason: disabledReasonFilter !== '__all__' ? disabledReasonFilter : undefined,
     runtimeStatus: runtimeFilters.length ? runtimeFilters.join(',') : undefined,
     subscription: subscriptionFilter !== '__all__' ? subscriptionFilter : undefined,
     proxyResourceId: proxyFilter !== '__all__' ? Number(proxyFilter) : undefined,
@@ -312,6 +330,7 @@ export function CredentialsPage() {
     regionFilter,
     enabledFilter,
     statusFilter,
+    disabledReasonFilter,
     runtimeFilters,
     subscriptionFilter,
     proxyFilter,
@@ -412,7 +431,7 @@ export function CredentialsPage() {
     quickQuery.trim() ||
     modelQuery.trim(),
   )
-  const hasActiveFilters = enabledFilter !== '__all__' || runtimeFilters.length > 0 || regionFilter !== '__all__' || statusFilter !== '__all__' || subscriptionFilter !== '__all__' || proxyFilter !== '__all__'
+  const hasActiveFilters = enabledFilter !== '__all__' || runtimeFilters.length > 0 || regionFilter !== '__all__' || statusFilter !== '__all__' || disabledReasonFilter !== '__all__' || subscriptionFilter !== '__all__' || proxyFilter !== '__all__'
   const hasAnyFilters = hasTextFilters || hasActiveFilters
   // The list's filters minus paging and sorting; undefined when nothing is filtered.
   const exportFilter = useMemo<CredentialExportFilter | undefined>(() => {
@@ -423,6 +442,7 @@ export function CredentialsPage() {
       model: listQuery.model,
       region: listQuery.region,
       status: listQuery.status,
+      disabledReason: listQuery.disabledReason,
       enabled: listQuery.enabled,
       runtimeStatus: listQuery.runtimeStatus,
       subscription: listQuery.subscription,
@@ -461,6 +481,7 @@ export function CredentialsPage() {
     regionFilter,
     enabledFilter,
     statusFilter,
+    disabledReasonFilter,
     runtimeFilters,
     subscriptionFilter,
     proxyFilter,
@@ -1124,6 +1145,26 @@ export function CredentialsPage() {
               </div>
             </div>
           ))}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <span className="w-14 shrink-0 text-xs text-muted-foreground">异常原因</span>
+            <Select value={disabledReasonFilter} onValueChange={setDisabledReasonFilter}>
+              <SelectTrigger aria-label="按禁用原因筛选" className="h-8 w-64 text-xs">
+                <SelectValue placeholder="全部原因" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__all__">全部原因</SelectItem>
+                {disabledReasonFilterOptions(credentialFacets.data?.disabledReasonCounts, disabledReasonFilter)
+                  .map((reason) => (
+                    <SelectItem key={reason} value={reason}>
+                      {disabledReasonLabel(reason)}（{credentialFacets.data?.disabledReasonCounts?.[reason] ?? 0}）
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+            {disabledReasonFilter !== '__all__' && (
+              <button type="button" onClick={() => setDisabledReasonFilter('__all__')} className="px-1 text-xs text-muted-foreground hover:text-foreground">清除异常原因</button>
+            )}
+          </div>
           <div role="group" aria-label="运行状态" className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
             <span className="w-14 shrink-0 text-xs text-muted-foreground">运行状态</span>
             <div className="flex flex-wrap gap-1.5">

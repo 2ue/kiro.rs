@@ -442,6 +442,8 @@ pub struct CredentialFacetsResponse {
     pub account_error: usize,
     pub unknown: usize,
     pub health_by_id: std::collections::HashMap<u64, &'static str>,
+    /// Exact structured disable reason counts under the other active filters.
+    pub disabled_reason_counts: std::collections::HashMap<String, usize>,
     pub updated_at: String,
 }
 
@@ -683,6 +685,8 @@ pub struct ExportCredentialsQuery {
     pub rpm: Option<u32>,
     pub concurrency: Option<u32>,
     pub status: Option<String>,
+    /// Exact structured disable reason, e.g. `NoClaudeModels`.
+    pub disabled_reason: Option<String>,
     pub enabled: Option<bool>,
     pub runtime_status: Option<String>,
     pub auth_method: Option<String>,
@@ -1914,6 +1918,7 @@ pub struct RequestApiKeyItem {
     pub primary: bool,
     pub name: String,
     pub enabled: bool,
+    pub trusted_internal_probe: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub request_admission: Option<RequestAdmissionConfig>,
     pub usage_limits: Vec<crate::anthropic::request_key_limits::KeyUsageLimit>,
@@ -1959,6 +1964,8 @@ pub struct CreateRequestApiKeyRequest {
     /// Replaces the key's usage limits; an empty list removes them.
     #[serde(default)]
     pub usage_limits: Option<Vec<crate::anthropic::request_key_limits::KeyUsageLimit>>,
+    #[serde(default)]
+    pub trusted_internal_probe: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1975,6 +1982,8 @@ pub struct UpdateRequestApiKeyRequest {
     /// Replaces the key's usage limits; an empty list removes them.
     #[serde(default)]
     pub usage_limits: Option<Vec<crate::anthropic::request_key_limits::KeyUsageLimit>>,
+    #[serde(default)]
+    pub trusted_internal_probe: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

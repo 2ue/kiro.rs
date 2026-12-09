@@ -17917,6 +17917,13 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
                 .credentials
                 .supports_model(&[Some("claude-opus-4.8")])
         );
+        assert!(manager.model_access_review_snapshot(id).is_none());
+        // Only an expired positive catalog can launch another review. Capture
+        // that generation before an explicit admin reset, then prove its
+        // completed result cannot disable the newly enabled account.
+        manager.entries.lock()[0]
+            .credentials
+            .verified_model_catalog_expires_at_ms = Some(Utc::now().timestamp_millis() - 1);
         let review = manager.model_access_review_snapshot(id).unwrap();
         manager.set_disabled(id, false).unwrap();
         assert!(
@@ -17942,7 +17949,10 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
         let review = manager.model_access_review_snapshot(id).unwrap();
         assert!(
             manager
-                .apply_model_access_review(review, vec!["unrecognized.provider/novel".to_string()])
+                .apply_model_access_review(
+                    review,
+                    vec!["unrecognized.provider/claude-novel".to_string()]
+                )
                 .await
                 .is_err()
         );
@@ -17950,7 +17960,13 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
         let review = manager.model_access_review_snapshot(id).unwrap();
         assert!(
             manager
-                .apply_model_access_review(review, vec!["qwen3-coder".to_string()])
+                .apply_model_access_review(
+                    review,
+                    vec![
+                        "unrecognized.provider/novel".to_string(),
+                        "qwen3-coder".to_string()
+                    ]
+                )
                 .await
                 .unwrap()
         );
@@ -17971,6 +17987,71 @@ async fn model_access_review_catalog_fences_missing_models_and_stale_admin_reset
                 .is_none()
         );
         assert!(!manager.entries.lock()[0].disabled);
+
+        // A successful explicit empty catalog is distinct from a missing,
+        // malformed, or incomplete transport result. It confirms no models
+        // and uses the same persisted reason as a nonempty no-Claude catalog.
+        let review = manager.model_access_review_snapshot(id).unwrap();
+        assert!(
+            manager
+                .apply_model_access_review(review, Vec::new())
+                .await
+                .unwrap()
+        );
+        assert!(manager.entries.lock()[0].disabled);
+        assert_eq!(
+            manager.entries.lock()[0].disabled_reason,
+            Some(DisabledReason::NoClaudeModels)
+        );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn model_access_review_does_not_overwrite_a_newer_admin_priority_or_disable() {
+    run_isolated_postgres_fixture(|store| async move {
+        let credential = store
+            .insert_credential(&api_key_credential("model-access-review-admin-race"))
+            .await
+            .unwrap();
+        let id = credential.id.unwrap();
+        let manager = MultiTokenManager::new_with_stores(
+            Config::default(),
+            vec![credential],
+            None,
+            None,
+            false,
+            Some(store.clone()),
+            None,
+        )
+        .unwrap();
+
+        let stale = manager.model_access_review_snapshot(id).unwrap();
+        manager.set_priority(id, 9).unwrap();
+        assert!(
+            !manager
+                .apply_model_access_review(stale, vec!["amazon-ergo".into()])
+                .await
+                .unwrap()
+        );
+        let persisted = store.load_credential(id).await.unwrap().unwrap();
+        assert_eq!(persisted.priority, 9);
+        assert!(!persisted.disabled);
+
+        let stale = manager.model_access_review_snapshot(id).unwrap();
+        manager.set_disabled(id, true).unwrap();
+        assert!(
+            !manager
+                .apply_model_access_review(stale, vec!["claude-sonnet-5.5".into()])
+                .await
+                .unwrap()
+        );
+        let persisted = store.load_credential(id).await.unwrap().unwrap();
+        assert!(persisted.disabled);
+        assert_eq!(
+            manager.entries.lock()[0].disabled_reason,
+            Some(DisabledReason::Manual)
+        );
     })
     .await;
 }

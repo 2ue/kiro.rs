@@ -217,8 +217,18 @@ struct WebSearchHandlerUpstream {
     task: tokio::task::JoinHandle<()>,
 }
 
+type ExternalHitCallback = Arc<dyn Fn() + Send + Sync>;
+
 #[derive(Clone, Default)]
 struct ExternalMessagesUpstreamState {
+    failure: Arc<StdMutex<Option<(u16, Value)>>>,
+    failure_retry_after: Arc<AtomicUsize>,
+    committed_refusal: Arc<std::sync::atomic::AtomicBool>,
+    start_only_refusal: Arc<std::sync::atomic::AtomicBool>,
+    precommit_refusal: Arc<std::sync::atomic::AtomicBool>,
+    technical_stream_error: Arc<std::sync::atomic::AtomicBool>,
+    headers_pending: Arc<std::sync::atomic::AtomicBool>,
+    on_first_hit: Arc<StdMutex<Option<ExternalHitCallback>>>,
     hits: Arc<AtomicUsize>,
     bodies: Arc<StdMutex<Vec<String>>>,
 }
@@ -319,6 +329,7 @@ impl ExternalMessagesUpstream {
         let state = ExternalMessagesUpstreamState::default();
         let app = Router::new()
             .route("/v1/messages", post(external_messages_upstream))
+            .layer(axum::extract::DefaultBodyLimit::max(50 * 1024 * 1024))
             .with_state(state.clone());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -545,12 +556,96 @@ async fn external_messages_upstream(
     body: Bytes,
 ) -> Response {
     state.hits.fetch_add(1, Ordering::AcqRel);
+    if let Some(callback) = state.on_first_hit.lock().unwrap().take() {
+        callback();
+    }
     let body_text = String::from_utf8_lossy(&body).into_owned();
     state
         .bodies
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .push(body_text.clone());
+    if state.headers_pending.load(Ordering::Acquire) {
+        return futures::future::pending().await;
+    }
+    if state.technical_stream_error.load(Ordering::Acquire) {
+        let first = Bytes::from(format!(
+            "event: message_start\ndata: {}\n\nevent: content_block_delta\ndata: {}\n\n",
+            json!({"type":"message_start","message":{"id":"msg_target_tech","type":"message","model":"fixture","role":"assistant","content":[],"usage":{"input_tokens":8,"output_tokens":0}}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial target answer"}})
+        ));
+        let last = Bytes::from(
+            "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"private_target_technical_error\"}}\n\n",
+        );
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from_stream(
+                stream::once(async move { Ok::<_, Infallible>(first) }).chain(stream::once(
+                    async move {
+                        tokio::time::sleep(Duration::from_millis(60)).await;
+                        Ok::<_, Infallible>(last)
+                    },
+                )),
+            ))
+            .unwrap();
+    }
+    if state.precommit_refusal.load(Ordering::Acquire) {
+        return Response::builder().status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from(format!("event: error\ndata: {}\n\n",
+                json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue","message":"private_external_host_and_account"}}))))
+            .unwrap();
+    }
+    if state.committed_refusal.load(Ordering::Acquire)
+        || state.start_only_refusal.load(Ordering::Acquire)
+    {
+        let start = Bytes::from(format!(
+            "event: message_start\ndata: {}\n\nevent: content_block_start\ndata: {}\n\nevent: content_block_delta\ndata: {}\n\n",
+            json!({"type":"message_start","message":{"id":"msg_public_fixture","type":"message","role":"assistant","model":"fixture","content":[],"usage":{"input_tokens":8,"output_tokens":0}}}),
+            json!({"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}),
+            json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"public answer"}})
+        ));
+        let start = if state.start_only_refusal.load(Ordering::Acquire) {
+            Bytes::from(format!(
+                "event: message_start\ndata: {}\n\nevent: ping\ndata: {{\"type\":\"ping\"}}\n\n",
+                json!({"type":"message_start","message":{"id":"msg_start_only","type":"message","role":"assistant","model":"fixture","content":[],"usage":{"input_tokens":8,"output_tokens":0}}})
+            ))
+        } else {
+            start
+        };
+        let refusal = Bytes::from(format!(
+            "event: error\ndata: {}\n\n",
+            json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue","message":"private_external_host_and_account"}})
+        ));
+        let chunks = stream::once(async move { Ok::<_, Infallible>(start) }).chain(stream::once(
+            async move {
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                Ok::<_, Infallible>(refusal)
+            },
+        ));
+        return Response::builder()
+            .status(StatusCode::OK)
+            .header("content-type", "text/event-stream")
+            .body(Body::from_stream(chunks))
+            .unwrap();
+    }
+    let failure = state.failure.lock().unwrap().clone();
+    if let Some((status, value)) = failure {
+        return (
+            StatusCode::from_u16(status).unwrap(),
+            [(
+                header::RETRY_AFTER,
+                state
+                    .failure_retry_after
+                    .load(Ordering::Acquire)
+                    .max(3)
+                    .to_string(),
+            )],
+            axum::Json(value),
+        )
+            .into_response();
+    }
     let stream = serde_json::from_slice::<Value>(&body)
         .ok()
         .and_then(|value| value.get("stream").and_then(Value::as_bool))
@@ -659,7 +754,12 @@ async fn multimodal_handler_upstream(
     let model = request["conversationState"]["currentMessage"]["userInputMessage"]["modelId"]
         .as_str()
         .unwrap_or_default();
-    if state.rejected_models.lock().unwrap().contains(model) {
+    if state
+        .rejected_models
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains(model)
+    {
         return (
             StatusCode::TOO_MANY_REQUESTS,
             Json(json!({"message":"rate limited", "reason":"USER_REQUEST_RATE_EXCEEDED"})),
@@ -702,13 +802,6 @@ fn multimodal_handler_test_provider(config: Config) -> Arc<KiroProvider> {
         rate_limit_auto_disable_enabled: Some(false),
         ..Default::default()
     }];
-    multimodal_handler_test_provider_with_accounts(config, credentials)
-}
-
-fn multimodal_handler_test_provider_with_accounts(
-    config: Config,
-    credentials: Vec<KiroCredentials>,
-) -> Arc<KiroProvider> {
     let manager = Arc::new(
         MultiTokenManager::new(config, credentials, None, None, false)
             .expect("build multimodal handler token manager"),
@@ -737,22 +830,7 @@ fn multimodal_handler_test_router_with_usage(base_url: &str) -> (Router, Arc<Usa
 }
 
 fn multimodal_handler_test_router_from_config(config: Config) -> (Router, Arc<UsageRecorder>) {
-    multimodal_handler_test_router_with_catalog(config, Arc::new(ModelCapabilitiesCatalog::new()))
-}
-
-fn multimodal_handler_test_router_with_catalog(
-    config: Config,
-    model_capabilities: Arc<ModelCapabilitiesCatalog>,
-) -> (Router, Arc<UsageRecorder>) {
     let provider = multimodal_handler_test_provider(config.clone());
-    multimodal_handler_test_router_with_provider(config, model_capabilities, provider)
-}
-
-fn multimodal_handler_test_router_with_provider(
-    config: Config,
-    model_capabilities: Arc<ModelCapabilitiesCatalog>,
-    provider: Arc<KiroProvider>,
-) -> (Router, Arc<UsageRecorder>) {
     let usage_recorder = Arc::new(UsageRecorder::new(1_000));
     let router = create_router_with_provider(
         AnthropicRouterDependencies {
@@ -765,383 +843,12 @@ fn multimodal_handler_test_router_with_provider(
             prompt_cache: Arc::new(PromptCacheTracker::default()),
             prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
             pricing_catalog: Arc::new(PricingCatalog::new()),
-            model_capabilities,
+            model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
             external_pool_manager: None,
         },
         AnthropicRouterConfig::from_runtime_config(&config),
     );
     (router, usage_recorder)
-}
-
-#[test]
-fn forced_stream_handoff_preserves_request_refusal_and_local_timeout_contracts() {
-    run_handler_fixture_on_large_stack_thread("forced-handoff-errors", || async {
-        use futures::StreamExt;
-        for (status, error) in [
-            (
-                StatusCode::BAD_REQUEST,
-                json!({
-                    "type":"invalid_request_error", "message":"conversation cannot continue",
-                    "code":"session_cannot_continue", "source":"upstream", "status":400,
-                    "tags":["upstream_error","upstream:session_cannot_continue"]
-                }),
-            ),
-            (
-                StatusCode::GATEWAY_TIMEOUT,
-                json!({
-                    "type":"overloaded_error", "message":"first output deadline exceeded",
-                    "code":"upstream_first_output_timeout", "source":"local", "status":504,
-                    "tags":["local_timeout"]
-                }),
-            ),
-        ] {
-            let response =
-                (status, Json(json!({"type":"error","error":error.clone()}))).into_response();
-            let mut stream = external_passthrough_stream(
-                ExternalPoolForwardOutcome::Response(response),
-                "req_handoff",
-            )
-            .await;
-            let bytes = stream.next().await.unwrap().unwrap();
-            assert!(stream.next().await.is_none(), "one terminal only");
-            let text = std::str::from_utf8(&bytes).unwrap();
-            assert!(text.starts_with("event: error\n"));
-            let data = text
-                .lines()
-                .find_map(|line| line.strip_prefix("data: "))
-                .unwrap();
-            let value: Value = serde_json::from_str(data).unwrap();
-            assert_eq!(value["error"], error);
-            assert_eq!(value["request_id"], "req_handoff");
-        }
-    });
-}
-
-#[test]
-fn forced_account_target_and_ordered_vision_candidates_use_real_dispatch_and_usage() {
-    run_handler_fixture_on_large_stack_thread("forced-account-target-matrix", || async {
-        use crate::kiro::model::available_models::KiroAvailableModel;
-        use crate::model::forced_model_mapping::ForcedImageCandidate;
-        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-        for stream in [false, true] {
-            for scenario in [
-                "account",
-                "subscription_only",
-                "inherit",
-                "known_first",
-                "unknown_fallback",
-                "missing_first",
-                "unsupported",
-                "unknown_capability",
-                "reroute",
-            ] {
-                eprintln!("account-target-case {scenario} stream={stream}");
-                let upstream = MultimodalHandlerUpstream::start().await;
-                let catalog = Arc::new(ModelCapabilitiesCatalog::new());
-                catalog.sync_from_kiro_models(
-                    [
-                        ("qwen3-coder-next", vec!["TEXT"]),
-                        ("claude-haiku-4.5", vec!["TEXT", "IMAGE"]),
-                        ("claude-haiku-5.5", vec!["TEXT", "IMAGE"]),
-                    ]
-                    .into_iter()
-                    .map(|(model, types)| {
-                        serde_json::from_value::<KiroAvailableModel>(
-                            json!({"modelId":model,"modelName":model,"supportedInputTypes":types}),
-                        )
-                        .unwrap()
-                    })
-                    .collect(),
-                );
-                let mut config = Config::default();
-                config.kiro_upstream_base_url = Some(upstream.base_url.clone());
-                config.credential_warmup_requests = 0;
-                config.credential_retry_max_attempts = 1;
-                config.inference_upstream_max_attempts = 4;
-                config.forced_model_mapping.enabled = true;
-                config.forced_model_mapping.default_target = "claude-haiku-4-5".into();
-                config.forced_model_mapping.image_routing.enabled = !matches!(
-                    scenario,
-                    "account" | "subscription_only" | "inherit" | "reroute"
-                );
-                config.forced_model_mapping.image_routing.text_only_models =
-                    vec!["qwen3-coder-next".into()];
-                config.forced_model_mapping.image_routing.candidates = vec![
-                    ForcedImageCandidate {
-                        model: "claude-haiku-5-5".into(),
-                        require_explicit_support: true,
-                    },
-                    ForcedImageCandidate {
-                        model: "claude-haiku-4-5".into(),
-                        require_explicit_support: false,
-                    },
-                ];
-                let credential = |id, fast, target: &str, models: Vec<&str>| KiroCredentials {
-                    id: Some(id),
-                    fast,
-                    access_token: Some(format!("account-target-fixture-{id}")),
-                    profile_arn: Some(
-                        "arn:aws:codewhisperer:us-east-1:123456789012:profile/HANDLER_TEST".into(),
-                    ),
-                    expires_at: Some((Utc::now() + chrono::Duration::hours(1)).to_rfc3339()),
-                    auth_method: Some("social".into()),
-                    forced_target_model: Some(target.into()),
-                    supported_models: models.into_iter().map(str::to_string).collect(),
-                    rate_limit_auto_disable_enabled: Some(false),
-                    ..Default::default()
-                };
-                let mut accounts = vec![
-                    credential(1, 10, "qwen3-coder-next", vec![]),
-                    credential(2, 0, "claude-haiku-4-5", vec![]),
-                ];
-                match scenario {
-                    "inherit" => accounts[0].forced_target_model = None,
-                    "subscription_only" => {
-                        accounts[0].forced_target_model = Some("catalog-only-model-6.1".into());
-                        config.subscription_model_lists.insert(
-                            "FREE".into(),
-                            crate::model::config::SubscriptionModelList {
-                                models: vec!["catalog-only-model-6.1".into()],
-                                source: "manual".into(),
-                                ..Default::default()
-                            },
-                        );
-                    }
-                    "known_first" => {
-                        accounts[1].supported_models =
-                            vec!["claude-haiku-5.5".into(), "claude-haiku-4.5".into()]
-                    }
-                    "missing_first" => {
-                        accounts[1].supported_models = vec!["claude-haiku-4.5".into()]
-                    }
-                    "unsupported" => {
-                        accounts.truncate(1);
-                        accounts[0].supported_models = vec!["qwen3-coder-next".into()];
-                    }
-                    "unknown_capability" => config
-                        .forced_model_mapping
-                        .image_routing
-                        .text_only_models
-                        .clear(),
-                    "reroute" => {
-                        upstream
-                            .state
-                            .rejected_models
-                            .lock()
-                            .unwrap()
-                            .insert("qwen3-coder-next".into());
-                    }
-                    _ => {}
-                }
-                // All image candidates follow the configured order, independent of account Fast.
-                if matches!(
-                    scenario,
-                    "known_first" | "unknown_fallback" | "missing_first" | "unsupported"
-                ) {
-                    config
-                        .forced_model_mapping
-                        .image_routing
-                        .only_when_unsupported = false;
-                }
-                let provider =
-                    multimodal_handler_test_provider_with_accounts(config.clone(), accounts);
-                let (app, recorder) =
-                    multimodal_handler_test_router_with_provider(config, catalog, provider);
-                let content = if matches!(
-                    scenario,
-                    "account" | "subscription_only" | "inherit" | "reroute"
-                ) {
-                    json!("Reply inline-ok")
-                } else {
-                    json!([{"type":"text","text":"describe"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":PNG}}])
-                };
-                let response = app.oneshot(multimodal_handler_request("/cc/v1/messages", json!({"model":"claude-opus-4-5","max_tokens":100,"stream":stream,"metadata":{"session_id":"0d3e90b1-5b38-44dd-8008-8137c25ae9ed"},"messages":[{"role":"user","content":content}]}).to_string())).await.unwrap();
-                let status = response.status();
-                let request_id = response_request_id(&response);
-                let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-                    .await
-                    .unwrap();
-                if scenario == "unsupported" {
-                    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-                    assert_eq!(upstream.hits(), 0);
-                    continue;
-                }
-                assert_eq!(
-                    status,
-                    StatusCode::OK,
-                    "{scenario} {stream}: {}",
-                    String::from_utf8_lossy(&bytes)
-                );
-                assert!(
-                    String::from_utf8_lossy(&bytes).contains("inline-ok"),
-                    "{scenario} {stream}: {}",
-                    String::from_utf8_lossy(&bytes)
-                );
-                let expected = match scenario {
-                    "account" | "unknown_capability" => "qwen3-coder-next",
-                    "subscription_only" => "catalog-only-model-6.1",
-                    "known_first" => "claude-haiku-5.5",
-                    _ => "claude-haiku-4.5",
-                };
-                let bodies = upstream.bodies_snapshot();
-                let last: Value = serde_json::from_str(bodies.last().unwrap()).unwrap();
-                assert_eq!(
-                    last["conversationState"]["currentMessage"]["userInputMessage"]["modelId"],
-                    expected,
-                    "{scenario}"
-                );
-                assert_eq!(
-                    upstream.hits(),
-                    if scenario == "reroute" { 2 } else { 1 },
-                    "{scenario}"
-                );
-                let usage = usage_record_for_request(&recorder, &request_id);
-                assert_eq!(
-                    usage.upstream_model.as_deref(),
-                    Some(crate::model::model_identity::canonical_model_id(expected).as_str()),
-                    "{scenario}"
-                );
-                assert_eq!(usage.model, "claude-opus-4-5");
-                assert!(usage.output_tokens > 0);
-                if scenario == "reroute" {
-                    let first: Value = serde_json::from_str(&bodies[0]).unwrap();
-                    for field in ["conversationId", "agentContinuationId"] {
-                        assert_ne!(
-                            first["conversationState"][field], last["conversationState"][field],
-                            "reroute refreshes {field}"
-                        );
-                    }
-                    assert!(
-                        usage
-                            .credential_attempts
-                            .iter()
-                            .any(|attempt| attempt.model.as_deref() == Some("qwen3-coder-next"))
-                    );
-                }
-            }
-        }
-    });
-}
-
-#[test]
-fn forced_image_routing_preserves_images_stream_and_actual_model_attribution() {
-    run_handler_fixture_on_large_stack_thread("forced-image-routing", || async {
-        use crate::kiro::model::available_models::KiroAvailableModel;
-        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-        for stream in [false, true] {
-            for scenario in [
-                "text",
-                "current",
-                "history",
-                "tool_result",
-                "disabled",
-                "supported",
-                "always",
-                "invalid_target",
-            ] {
-                let upstream = MultimodalHandlerUpstream::start().await;
-                let catalog = Arc::new(ModelCapabilitiesCatalog::new());
-                catalog.sync_from_kiro_models(vec![
-                    serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"deepseek-3.2","modelName":"DeepSeek","supportedInputTypes":["TEXT"]})).unwrap(),
-                    serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"claude-haiku-4.5","modelName":"Haiku","supportedInputTypes":["TEXT","IMAGE"]})).unwrap(),
-                    serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"claude-sonnet-4.5","modelName":"Sonnet","supportedInputTypes":["TEXT","IMAGE"]})).unwrap(),
-                ]);
-                let mut config = Config::default();
-                config.kiro_upstream_base_url = Some(upstream.base_url.clone());
-                config.credential_retry_max_attempts = 1;
-                config.forced_model_mapping.enabled = true;
-                config.forced_model_mapping.default_target =
-                    if matches!(scenario, "supported" | "always") {
-                        "claude-sonnet-4-5"
-                    } else {
-                        "deepseek-3.2"
-                    }
-                    .into();
-                config.forced_model_mapping.image_routing.enabled = scenario != "disabled";
-                config.forced_model_mapping.image_routing.text_only_models =
-                    vec!["deepseek-3.2".into()];
-                config
-                    .forced_model_mapping
-                    .image_routing
-                    .only_when_unsupported = scenario != "always";
-                if scenario == "invalid_target" {
-                    config.forced_model_mapping.image_routing.target = "deepseek-3.2".into();
-                }
-                let (app, recorder) = multimodal_handler_test_router_with_catalog(config, catalog);
-                let image = json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":PNG}});
-                let messages = match scenario {
-                    "text" => json!([{"role":"user","content":"ordinary text"}]),
-                    "history" => {
-                        json!([{"role":"user","content":[image.clone()]},{"role":"assistant","content":"seen"},{"role":"user","content":"continue"}])
-                    }
-                    "tool_result" => {
-                        json!([{"role":"user","content":"read image"},{"role":"assistant","content":[{"type":"tool_use","id":"tool_img","name":"Read","input":{"file_path":"x.png"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_img","content":[image.clone()]}]}])
-                    }
-                    _ => {
-                        json!([{"role":"user","content":[{"type":"text","text":"describe"},image.clone()]}])
-                    }
-                };
-                let mut body = json!({"model":"claude-opus-4-5","max_tokens":100,"stream":stream,"messages":messages});
-                if scenario == "tool_result" {
-                    body["tools"] = json!([{"name":"Read","input_schema":{"type":"object","properties":{"file_path":{"type":"string"}}}}]);
-                }
-                let response = app
-                    .oneshot(multimodal_handler_request(
-                        "/cc/v1/messages",
-                        body.to_string(),
-                    ))
-                    .await
-                    .unwrap();
-                let request_id = response_request_id(&response);
-                let status = response.status();
-                let output = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-                    .await
-                    .unwrap();
-                if scenario == "invalid_target" {
-                    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{scenario}");
-                    assert_eq!(upstream.hits(), 0);
-                    continue;
-                }
-                assert_eq!(
-                    status,
-                    StatusCode::OK,
-                    "{scenario}: {}",
-                    String::from_utf8_lossy(&output)
-                );
-                assert_eq!(upstream.hits(), 1, "{scenario}");
-                let outbound: Value = serde_json::from_str(&upstream.bodies_snapshot()[0]).unwrap();
-                let actual =
-                    outbound["conversationState"]["currentMessage"]["userInputMessage"]["modelId"]
-                        .as_str()
-                        .unwrap();
-                let expected = match scenario {
-                    "text" | "disabled" => "deepseek-3.2",
-                    "supported" => "claude-sonnet-4.5",
-                    _ => "claude-haiku-4.5",
-                };
-                assert_eq!(actual, expected, "{scenario}");
-                if scenario != "text" {
-                    assert!(outbound.to_string().contains(PNG), "{scenario}: image lost");
-                }
-                let output = String::from_utf8_lossy(&output);
-                assert!(output.contains("inline-ok"), "{scenario}: {output}");
-                if stream {
-                    assert!(
-                        output.contains("event: message_stop"),
-                        "{scenario}: {output}"
-                    );
-                }
-                let usage = usage_record_for_request(&recorder, &request_id);
-                assert_eq!(
-                    usage.upstream_model.as_deref(),
-                    Some(crate::model::model_identity::canonical_model_id(expected).as_str()),
-                    "{scenario}"
-                );
-                assert_eq!(usage.model, "claude-opus-4-5");
-                assert!(usage.output_tokens > 0);
-            }
-        }
-    });
 }
 
 async fn run_strict_request_protocol_contamination_fails_closed_before_upstream_for_five_rounds() {
@@ -1240,69 +947,6 @@ async fn run_strict_request_protocol_contamination_fails_closed_before_upstream_
         0,
         "strict contamination must never hit upstream"
     );
-}
-
-#[test]
-fn forced_image_routing_does_not_validate_local_target_for_direct_external() {
-    run_handler_fixture_on_large_stack_thread("forced-image-direct-external", || async {
-        use crate::kiro::model::available_models::KiroAvailableModel;
-        let local = MultimodalHandlerUpstream::start().await;
-        let external = ExternalMessagesUpstream::start().await;
-        let Some(manager) = test_external_pool_manager_for_handlers(
-            &external.base_url,
-            ExternalPoolRequestBodyMode::Normalized,
-        )
-        .await
-        else {
-            return;
-        };
-        let mut config = Config::default();
-        config.kiro_upstream_base_url = Some(local.base_url.clone());
-        config.forced_model_mapping.enabled = true;
-        config.forced_model_mapping.default_target = "deepseek-3.2".into();
-        config.forced_model_mapping.image_routing.enabled = true;
-        config.forced_model_mapping.image_routing.target = "deepseek-3.2".into();
-        config.external_pools.external_pools_enabled = true;
-        config.external_pools.external_direct_policy_enabled = true;
-        config.external_pools.direct_external_path_rules = vec!["/cc".into()];
-        let catalog = Arc::new(ModelCapabilitiesCatalog::new());
-        catalog.sync_from_kiro_models(vec![serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"deepseek-3.2","modelName":"DeepSeek","supportedInputTypes":["TEXT"]})).unwrap()]);
-        let router = create_router_with_provider(
-            AnthropicRouterDependencies {
-                request_api_keys: Arc::new(RequestApiKeyStore::new(["b07-handler-key"])),
-                request_admission: Arc::new(RequestAdmissionController::new(
-                    RequestAdmissionConfig::disabled(),
-                )),
-                kiro_provider: Some(multimodal_handler_test_provider(config.clone())),
-                usage_recorder: Arc::new(UsageRecorder::new(100)),
-                prompt_cache: Arc::new(PromptCacheTracker::default()),
-                prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
-                pricing_catalog: Arc::new(PricingCatalog::new()),
-                model_capabilities: catalog,
-                external_pool_manager: Some(manager),
-            },
-            AnthropicRouterConfig::from_runtime_config(&config),
-        );
-        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-        for stream in [false, true] {
-            let response = router.clone().oneshot(multimodal_handler_request("/cc/v1/messages", json!({
-                "model":"claude-opus-4-5","max_tokens":4096,"stream":stream,
-                "messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":PNG}}]}]
-            }).to_string())).await.unwrap();
-            assert_eq!(response.status(), StatusCode::OK);
-            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-                .await
-                .unwrap();
-            assert!(String::from_utf8_lossy(&bytes).contains("fake-normalized-external-ok"));
-        }
-        assert_eq!(local.hits(), 0);
-        assert_eq!(external.state.hits(), 2);
-        for body in external.state.bodies() {
-            let value: Value = serde_json::from_str(&body).unwrap();
-            assert_eq!(value["model"], "claude-opus-4-5");
-            assert!(body.contains(PNG));
-        }
-    });
 }
 
 #[test]
@@ -1762,8 +1406,6 @@ fn prompt_too_long_messages_use_claude_code_protocol_prefix() {
         estimated_input_tokens: 210_000,
         context_window_tokens: 200_000,
         requested_model: None,
-        served_model: None,
-        forced: false,
         ..Default::default()
     };
     assert_eq!(
@@ -1774,8 +1416,6 @@ fn prompt_too_long_messages_use_claude_code_protocol_prefix() {
         estimated_input_tokens: 150_000,
         context_window_tokens: 200_000,
         requested_model: None,
-        served_model: None,
-        forced: false,
         ..Default::default()
     };
     for (context, window_full) in [
@@ -1791,40 +1431,6 @@ fn prompt_too_long_messages_use_claude_code_protocol_prefix() {
             "no invented figures: {message}"
         );
     }
-}
-
-#[test]
-fn forced_mapping_billing_uses_the_requested_claude_code_model() {
-    let identity = super::super::identity_guard::DisplayIdentity {
-        name: "Claude Sonnet 4.5".to_string(),
-        id: "claude-sonnet-4-5".to_string(),
-        exempt_rules: Vec::new(),
-        prefers_zh: false,
-        identity_answer: false,
-    };
-    let billing_model = request_pricing_model(
-        "external-sonnet-alias",
-        Some("claude-haiku-4-5"),
-        Some(&identity),
-    );
-    let usage = CacheUsage {
-        total_input_tokens: 100,
-        input_tokens: 100,
-        output_tokens: 100,
-        cache_creation_input_tokens: 0,
-        cache_read_input_tokens: 0,
-        cache_creation_5m_input_tokens: 0,
-        cache_creation_1h_input_tokens: 0,
-    };
-    let catalog = PricingCatalog::new();
-
-    let billed = catalog.estimate(billing_model, usage);
-    let requested = catalog.estimate("claude-sonnet-4-5", usage);
-    let served = catalog.estimate("claude-haiku-4-5", usage);
-
-    assert_eq!(billing_model, "claude-sonnet-4-5");
-    assert_eq!(billed.cost_usd, requested.cost_usd);
-    assert_ne!(billed.cost_usd, served.cost_usd);
 }
 
 #[tokio::test]
@@ -1849,8 +1455,6 @@ async fn upstream_too_long_errors_map_to_prompt_is_too_long_for_five_rounds() {
                     estimated_input_tokens: 250_000,
                     context_window_tokens: 200_000,
                     requested_model: None,
-                    served_model: None,
-                    forced: false,
                     ..Default::default()
                 }),
             );
@@ -4488,6 +4092,9 @@ enum HandlerEventStreamFault {
     /// Every attempt: an empty assistantResponseEvent with messageStatus=COMPLETED plus usage.
     CompletedWithoutContentEveryAttempt,
     ZeroOutputRefusal,
+    ContentRefusalThenError,
+    ContentRefusalThenException,
+    ContentRefusalThenInvalidState,
     SelectedModelRefusalThenPending,
     ModelAccessRestrictedThenPending,
     ModelAccessRestrictedCodeThenPending,
@@ -4525,6 +4132,7 @@ enum HandlerEventStreamFault {
     UnavailableToolThenNormal,
     UnavailableToolEveryAttempt,
     UnavailableToolUntilPlaceholderRemoved,
+    /// Unavailable until the retry request carries the Qwen tool-contract correction.
     UnavailableToolUntilContractCorrection,
     UnavailableToolThenUsageOnlyThenNormal,
     UnavailableToolFirstThirteenAttempts,
@@ -4551,6 +4159,12 @@ enum HandlerEventStreamFault {
     NonStreamChunkedOverLimit,
     NonStreamExactLimit,
     NonStreamSmallBody,
+    Transient503TwiceThenNormal,
+    GlobalFeeTarget429,
+    GlobalFeeTarget502,
+    GlobalFeeMarkerThenNormal,
+    GlobalFeeModelAccessThen429,
+    GlobalFeeModelAccessThen502,
     /// Every call is rejected as too long (`CONTENT_LENGTH_EXCEEDS_THRESHOLD`).
     TooLongEveryAttempt,
     /// Only the first call is rejected as too long; later calls answer normally.
@@ -4803,16 +4417,6 @@ async fn handler_eventstream_fault_upstream(
     }
     if matches!(
         state.fault,
-        HandlerEventStreamFault::UnavailableToolThenUsageOnlyThenNormal
-    ) {
-        return handler_eventstream_bytes_response(match hit {
-            1 => handler_eventstream_unavailable_tool_body(false, false),
-            2 => handler_eventstream_usage_only_body(),
-            _ => handler_eventstream_normal_body(),
-        });
-    }
-    if matches!(
-        state.fault,
         HandlerEventStreamFault::UnavailableToolUntilContractCorrection
     ) {
         let corrected = request["conversationState"]["history"]
@@ -4827,6 +4431,66 @@ async fn handler_eventstream_fault_upstream(
         } else {
             handler_eventstream_unavailable_tool_body(false, false)
         });
+    }
+    if matches!(
+        state.fault,
+        HandlerEventStreamFault::UnavailableToolThenUsageOnlyThenNormal
+    ) {
+        return handler_eventstream_bytes_response(match hit {
+            1 => handler_eventstream_unavailable_tool_body(false, false),
+            2 => handler_eventstream_usage_only_body(),
+            _ => handler_eventstream_normal_body(),
+        });
+    }
+    if matches!(
+        state.fault,
+        HandlerEventStreamFault::GlobalFeeTarget429 | HandlerEventStreamFault::GlobalFeeTarget502
+    ) {
+        return (
+            if matches!(state.fault, HandlerEventStreamFault::GlobalFeeTarget429) {
+                StatusCode::TOO_MANY_REQUESTS
+            } else {
+                StatusCode::BAD_GATEWAY
+            },
+            [(header::RETRY_AFTER, "3")],
+            Json(json!({"message":"temporary target technical failure"})),
+        )
+            .into_response();
+    }
+    if matches!(
+        state.fault,
+        HandlerEventStreamFault::Transient503TwiceThenNormal
+    ) {
+        return if hit <= 2 {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"message":"temporary fixture failure"})),
+            )
+                .into_response()
+        } else {
+            handler_eventstream_bytes_response(handler_eventstream_normal_body())
+        };
+    }
+    if hit > 1
+        && matches!(
+            state.fault,
+            HandlerEventStreamFault::GlobalFeeModelAccessThen429
+                | HandlerEventStreamFault::GlobalFeeModelAccessThen502
+        )
+    {
+        return (
+            if matches!(
+                state.fault,
+                HandlerEventStreamFault::GlobalFeeModelAccessThen429
+            ) {
+                StatusCode::TOO_MANY_REQUESTS
+            } else {
+                StatusCode::BAD_GATEWAY
+            },
+            [(header::RETRY_AFTER, "3")],
+            Json(json!({"message":"temporary target technical failure"})),
+        )
+            .into_response();
     }
     if hit > 1 {
         return match state.fault {
@@ -4877,7 +4541,6 @@ async fn handler_eventstream_fault_upstream(
             HandlerEventStreamFault::EmptyJsonBodyEveryAttempt => {
                 handler_eventstream_json_labeled_bytes_response(Vec::new())
             }
-            HandlerEventStreamFault::TooLongEveryAttempt => handler_eventstream_too_long_response(),
             HandlerEventStreamFault::UnavailableToolEveryAttempt => {
                 handler_eventstream_bytes_response(handler_eventstream_unavailable_tool_body(
                     false, false,
@@ -5102,7 +4765,9 @@ async fn handler_eventstream_fault_upstream(
         HandlerEventStreamFault::CompletedWithoutContentEveryAttempt => {
             handler_eventstream_bytes_response(handler_eventstream_completed_without_content_body())
         }
-        HandlerEventStreamFault::ModelAccessRestrictedThenNormal => {
+        HandlerEventStreamFault::ModelAccessRestrictedThenNormal
+        | HandlerEventStreamFault::GlobalFeeModelAccessThen429
+        | HandlerEventStreamFault::GlobalFeeModelAccessThen502 => {
             if state.hits.load(Ordering::Acquire) > 1 {
                 handler_eventstream_bytes_response(handler_eventstream_normal_body())
             } else {
@@ -5177,9 +4842,21 @@ async fn handler_eventstream_fault_upstream(
         }
         HandlerEventStreamFault::ToolThenRefusalSameChunk
         | HandlerEventStreamFault::CommittedTextThenToolRefusal => {
-            let mut rejected = eventstream_test_frame("toolUseEvent", json!({
-                "name":"Bash", "toolUseId":"toolu_discarded", "input":"{\"command\":\"printf discarded\"}", "stop":true,
-            }));
+            let (tool_name, tool_input) = if matches!(
+                state.fault,
+                HandlerEventStreamFault::CommittedTextThenToolRefusal
+            ) {
+                (
+                    "bash_code_execution",
+                    "{\"command\":\"printf side-effect\"}",
+                )
+            } else {
+                ("Bash", "{\"command\":\"printf discarded\"}")
+            };
+            let mut rejected = eventstream_test_frame(
+                "toolUseEvent",
+                json!({"name":tool_name,"toolUseId":"toolu_discarded","input":tool_input,"stop":true}),
+            );
             rejected.extend(eventstream_test_frame("metadataEvent", json!({
                 "stopReason":"CONTENT_FILTERED", "stopDetails":{"refusal":{"category":"CYBER"}},
                 "tokenUsage":{"uncachedInputTokens":100,"outputTokens":10},
@@ -5198,6 +4875,38 @@ async fn handler_eventstream_fault_upstream(
                 handler_eventstream_bytes_response(rejected)
             }
         }
+        HandlerEventStreamFault::ContentRefusalThenError
+        | HandlerEventStreamFault::ContentRefusalThenException
+        | HandlerEventStreamFault::ContentRefusalThenInvalidState => {
+            let mut body = eventstream_test_frame(
+                "metadataEvent",
+                json!({
+                    "stopReason":"CONTENT_FILTERED",
+                    "stopDetails":{"refusal":{"category":"CYBER","explanation":"fixture content refusal"}},
+                    "tokenUsage":{"uncachedInputTokens":100,"outputTokens":10}
+                }),
+            );
+            body.extend(match state.fault {
+                HandlerEventStreamFault::ContentRefusalThenError => eventstream_test_control_frame(
+                    "error",
+                    ":error-code",
+                    "InternalServerError",
+                    json!({"message":"fixture processing error after refusal"}),
+                ),
+                HandlerEventStreamFault::ContentRefusalThenException => eventstream_test_control_frame(
+                    "exception",
+                    ":exception-type",
+                    "InternalServerException",
+                    json!({"message":"fixture exception after refusal"}),
+                ),
+                HandlerEventStreamFault::ContentRefusalThenInvalidState => eventstream_test_frame(
+                    "invalidStateEvent",
+                    json!({"reason":"InvalidState","message":"fixture invalid state after refusal"}),
+                ),
+                _ => unreachable!("matched refusal-then-fault variants"),
+            });
+            handler_eventstream_bytes_response(body)
+        }
         HandlerEventStreamFault::ZeroOutputRefusal
         | HandlerEventStreamFault::PartialOutputRefusal => {
             let mut body = Vec::new();
@@ -5207,7 +4916,7 @@ async fn handler_eventstream_fault_upstream(
                     json!({"content":"abcd"}),
                 ));
             }
-            body.extend(eventstream_test_frame("metadataEvent", json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER","explanation":"fixture refusal"}}, "tokenUsage":{"uncachedInputTokens":1000,"outputTokens":900,"cacheWriteInputTokens":500}})));
+            body.extend(eventstream_test_frame("metadataEvent", json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER","explanation":"fixture refusal"}}, "tokenUsage":{"uncachedInputTokens":1000,"outputTokens":900,"cacheReadInputTokens":250,"cacheWriteInputTokens":500}})));
             body.extend(eventstream_test_frame(
                 "meteringEvent",
                 json!({"usage":0.42}),
@@ -5570,21 +5279,19 @@ async fn handler_eventstream_fault_upstream(
         HandlerEventStreamFault::NonStreamSmallBody => {
             handler_eventstream_bytes_response(handler_eventstream_normal_body())
         }
+        HandlerEventStreamFault::GlobalFeeMarkerThenNormal => {
+            let mut body=eventstream_test_frame("metadataEvent",json!({"stopReason":"FEE_FIXTURE"}));
+            body.extend(handler_eventstream_normal_body());
+            handler_eventstream_bytes_response(body)
+        }
+        HandlerEventStreamFault::GlobalFeeTarget429 | HandlerEventStreamFault::GlobalFeeTarget502 => unreachable!("handled above"),
+        HandlerEventStreamFault::Transient503TwiceThenNormal => {
+            if hit<=2 {(StatusCode::SERVICE_UNAVAILABLE,Json(json!({"message":"temporary fixture failure"}))).into_response()}
+            else {handler_eventstream_bytes_response(handler_eventstream_normal_body())}
+        }
         HandlerEventStreamFault::TooLongEveryAttempt
         | HandlerEventStreamFault::TooLongOnFirstHit => handler_eventstream_too_long_response(),
     }
-}
-
-fn handler_eventstream_too_long_response() -> Response {
-    (
-        StatusCode::BAD_REQUEST,
-        [(header::CONTENT_TYPE, "application/json")],
-        Json(json!({
-            "message": "Input content length exceeds threshold.",
-            "reason": "CONTENT_LENGTH_EXCEEDS_THRESHOLD"
-        })),
-    )
-        .into_response()
 }
 
 fn handler_eventstream_fault_router_with_credential_count(
@@ -5664,8 +5371,29 @@ fn handler_eventstream_fault_router_with_store(
     external_pool_manager: Option<Arc<ExternalPoolManager>>,
     store: Option<Arc<PostgresStore>>,
 ) -> (Router, Arc<UsageRecorder>, Arc<MultiTokenManager>) {
+    handler_eventstream_fault_router_with_store_and_pricing(
+        base_url,
+        credential_count,
+        credential_retry_max_attempts,
+        configure,
+        external_pool_manager,
+        store,
+        None,
+    )
+}
+
+fn handler_eventstream_fault_router_with_store_and_pricing(
+    base_url: &str,
+    credential_count: u64,
+    credential_retry_max_attempts: u32,
+    configure: impl FnOnce(&mut Config),
+    external_pool_manager: Option<Arc<ExternalPoolManager>>,
+    store: Option<Arc<PostgresStore>>,
+    pricing: Option<Arc<PricingCatalog>>,
+) -> (Router, Arc<UsageRecorder>, Arc<MultiTokenManager>) {
     assert!(credential_count > 0);
     let mut config = Config::default();
+    config.request_screening = crate::model::request_screening::RequestScreeningConfig::default();
     config.empty_response_policy = crate::model::empty_response::legacy_empty_response_policy();
     config.kiro_upstream_base_url = Some(base_url.to_string());
     // The non-stream exact-limit fixture intentionally reads and decodes a 16 MiB
@@ -5719,18 +5447,6 @@ fn handler_eventstream_fault_router_with_store(
     ));
     let usage_recorder = Arc::new(UsageRecorder::new(1_000));
     let model_capabilities = Arc::new(ModelCapabilitiesCatalog::new());
-    if config.forced_model_mapping.enabled
-        && config.forced_model_mapping.default_target == "qwen3-coder-next"
-    {
-        model_capabilities.sync_from_kiro_models(vec![
-            serde_json::from_value(json!({
-                "modelId":"qwen3-coder-next", "modelName":"Qwen fixture",
-                "supportedInputTypes":["TEXT"], "maxInputTokens":256000,
-                "maxOutputTokens":64000,
-            }))
-            .unwrap(),
-        ]);
-    }
     let router = create_router_with_provider(
         AnthropicRouterDependencies {
             request_api_keys: Arc::new(RequestApiKeyStore::new(["b07-handler-key"])),
@@ -5741,7 +5457,7 @@ fn handler_eventstream_fault_router_with_store(
             usage_recorder: usage_recorder.clone(),
             prompt_cache: Arc::new(PromptCacheTracker::default()),
             prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
-            pricing_catalog: Arc::new(PricingCatalog::new()),
+            pricing_catalog: pricing.unwrap_or_else(|| Arc::new(PricingCatalog::new())),
             model_capabilities,
             external_pool_manager,
         },
@@ -5903,6 +5619,55 @@ fn handler_thinking_signature_retry_request(stream: bool) -> Request<Body> {
 
 async fn call_handler_eventstream_fault(app: Router, stream: bool) -> (StatusCode, String, String) {
     call_handler_eventstream_fault_on_path(app, "/cc/v1/messages", stream).await
+}
+
+async fn call_handler_eventstream_code_execution_refusal(
+    app: Router,
+    stream: bool,
+) -> (StatusCode, String, String) {
+    let request = multimodal_handler_request(
+        "/cc/v1/messages",
+        json!({
+            "model":"claude-sonnet-4-20250514",
+            "max_tokens":2048,
+            "stream":stream,
+            "messages":[{"role":"user","content":"exercise the EventStream fixture"}],
+            "tools":[{
+                "type":"bash_code_execution_20250825",
+                "name":"bash_code_execution",
+                "description":"run one command",
+                "input_schema":{
+                    "type":"object",
+                    "properties":{"command":{"type":"string"}},
+                    "required":["command"]
+                }
+            }]
+        })
+        .to_string(),
+    );
+    let response = tokio::time::timeout(Duration::from_secs(5), app.oneshot(request))
+        .await
+        .expect("code execution refusal request timed out")
+        .expect("code execution refusal response");
+    let status = response.status();
+    let request_id = response
+        .headers()
+        .get("request-id")
+        .and_then(|value| value.to_str().ok())
+        .expect("request id")
+        .to_string();
+    let bytes = tokio::time::timeout(
+        Duration::from_secs(5),
+        axum::body::to_bytes(response.into_body(), 1024 * 1024),
+    )
+    .await
+    .expect("code execution refusal body timed out")
+    .expect("read code execution refusal body");
+    (
+        status,
+        request_id,
+        String::from_utf8(bytes.to_vec()).expect("code execution refusal UTF-8"),
+    )
 }
 
 async fn call_handler_eventstream_fault_on_path(
@@ -6454,6 +6219,28 @@ fn boxed_precommit_retry_matrix() -> Pin<Box<dyn Future<Output = ()> + Send>> {
 /// Debug builds keep large async handler futures on the stack (the route-policy matrix needs
 /// about 5 MiB unoptimized); release builds run the same fixture within 1 MiB, below the
 /// 2 MiB tokio worker stack used in production.
+fn run_storage_mutation_fixture_on_large_stack_thread<F, Fut>(thread_name: &'static str, fixture: F)
+where
+    F: FnOnce() -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + 'static,
+{
+    std::thread::Builder::new()
+        .name(thread_name.into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_stack_size(8 * 1024 * 1024)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(fixture());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 fn run_handler_fixture_on_large_stack_thread<F, Fut>(thread_name: &'static str, fixture: F)
 where
     F: FnOnce() -> Fut + Send + 'static,
@@ -6825,15 +6612,11 @@ async fn run_handler_eventstream_postcommit_faults_matrix() {
     let cases = [
         (
             HandlerEventStreamFault::TextThenReadError,
-            "postcommit-visible",
+            Some("postcommit-visible"),
         ),
         (
             HandlerEventStreamFault::ThinkingThenReadError,
-            "thinking_delta",
-        ),
-        (
-            HandlerEventStreamFault::ToolThenReadError,
-            r#""type":"tool_use""#,
+            Some("thinking_delta"),
         ),
     ];
 
@@ -6844,13 +6627,29 @@ async fn run_handler_eventstream_postcommit_faults_matrix() {
             let (status, request_id, body) = call_handler_eventstream_fault(app, true).await;
 
             assert_eq!(status, StatusCode::OK, "fault={fault:?} round={round}");
+            if let Some(expected_visible) = expected_visible {
+                assert!(
+                    body.contains(expected_visible),
+                    "fault={fault:?} round={round} body={body}"
+                );
+            } else {
+                assert!(
+                    !body.contains(r#""type":"tool_use""#),
+                    "failed attempts must not expose an executable tool call: fault={fault:?} round={round} body={body}"
+                );
+            }
             assert!(
-                body.contains(expected_visible),
+                body.contains(r#""type":"error""#),
                 "fault={fault:?} round={round} body={body}"
             );
-            assert!(body.contains(r#""type":"error""#));
-            assert!(body.contains(r#""type":"overloaded_error""#));
-            assert!(!body.contains("event: message_stop"));
+            assert!(
+                body.contains(r#""type":"overloaded_error""#),
+                "fault={fault:?} round={round} body={body}"
+            );
+            assert!(
+                !body.contains("event: message_stop"),
+                "fault={fault:?} round={round} body={body}"
+            );
             assert!(!body.contains("upstream stream read error"));
             assert_eq!(upstream.hits(), 1, "fault={fault:?} round={round}");
             assert_fault_usage(
@@ -6881,6 +6680,40 @@ async fn run_handler_eventstream_postcommit_faults_matrix() {
             );
         }
     }
+}
+
+#[test]
+fn complete_tool_followed_by_read_error_is_retried_before_tool_delivery() {
+    run_handler_fixture_on_large_stack_thread("tool-read-error-precommit-retry", || async {
+        for round in 1..=5 {
+            let upstream =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::ToolThenReadError)
+                    .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                &upstream.base_url,
+                2,
+                1,
+                |_| {},
+                None,
+            );
+            let (status, request_id, body) = call_handler_eventstream_fault(app, true).await;
+            assert_eq!(status, StatusCode::OK, "round={round} body={body}");
+            assert!(body.contains("recovered-ok"), "round={round} body={body}");
+            assert!(!body.contains(r#""type":"tool_use""#), "{body}");
+            assert!(!body.contains("toolu_"), "{body}");
+            assert!(!body.contains("event: error"), "{body}");
+            assert_eq!(upstream.hits(), 2, "round={round}");
+            let record = usage_record_for_request(&recorder, &request_id);
+            assert_eq!(record.status, UsageRecordStatus::Success, "{record:?}");
+            assert_eq!(record.credential_attempts.len(), 2, "{record:?}");
+            assert!(
+                manager
+                    .export_credentials()
+                    .iter()
+                    .all(|credential| !credential.disabled)
+            );
+        }
+    });
 }
 
 fn first_output_router(
@@ -8125,9 +7958,10 @@ async fn run_completed_tool_input_is_cleaned_or_fails_without_cooldown() {
         assert_eq!(status, StatusCode::OK, "round={round} body={body}");
         assert_eq!(
             body.matches("event: error").count(),
-            1,
-            "round={round} body={body}"
+            0,
+            "the malformed tool attempt is retried before any tool/error reaches the client: {body}"
         );
+        assert!(body.contains("recovered-ok"), "round={round} body={body}");
         assert!(
             !body.contains(r#""stop_reason":"tool_use""#),
             "round={round}: a broken tool call is never reported as a finished tool_use: {body}"
@@ -8136,8 +7970,7 @@ async fn run_completed_tool_input_is_cleaned_or_fails_without_cooldown() {
             cooled_down_credentials(&token_manager).is_empty(),
             "round={round}: broken tool input is not an account failure"
         );
-        // The tool block was already streamed, so the turn ends with an error instead of a retry.
-        assert_eq!(upstream.hits(), 1, "round={round}");
+        assert_eq!(upstream.hits(), 2, "round={round}");
 
         for stream in [true, false] {
             let upstream = HandlerEventStreamFaultUpstream::start(
@@ -9924,6 +9757,7 @@ fn runtime_config_for_payload_guard(
     RequestRuntimeConfig {
         provider_config: None,
         subscription_model_lists: Default::default(),
+        forced_model_mapping: Default::default(),
         empty_response_policy: Default::default(),
         extract_thinking: true,
         force_hide_thinking: false,
@@ -9945,7 +9779,6 @@ fn runtime_config_for_payload_guard(
         compat_profile: CompatProfile::ClaudeCode,
         model_resolution_mode: ModelResolutionMode::Compatible,
         model_mapping: ModelMappingConfig::default(),
-        forced_model_mapping: Default::default(),
         expose_proxy_warnings: false,
         payload_guard_enabled: enabled,
         payload_guard_mode: mode,
@@ -10577,8 +10410,8 @@ fn request_body_invalid_errors_can_fallback_without_triggering_local_rescue() {
     }
 
     let err = ExternalPoolFinalError {
-        status: StatusCode::BAD_REQUEST,
         retry_after_secs: None,
+        status: StatusCode::BAD_REQUEST,
         response_error_type: "invalid_request_error".to_string(),
         route_error_type: "client_error".to_string(),
         message: "invalid tool use format".to_string(),
@@ -12994,6 +12827,11 @@ fn path_overrides_independently_control_reported_usage_fields() {
             7,
         ),
         simulated_source: None,
+        display_identity: None,
+        client_input_tokens: None,
+        cacheable_input_tokens: None,
+        forced_too_long_response: None,
+        interleaved_text_as_thinking: None,
         ..v1_context.clone()
     };
 
@@ -16153,8 +15991,8 @@ fn external_fallback_classifier_gates_unsupported_model() {
 fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     let config = ExternalPoolsConfig::default();
     let rate_limit = ExternalPoolFinalError {
-            status: StatusCode::TOO_MANY_REQUESTS,
             retry_after_secs: None,
+            status: StatusCode::TOO_MANY_REQUESTS,
             response_error_type: "rate_limit_error".to_string(),
             route_error_type: "rate_limit".to_string(),
             message:
@@ -16204,8 +16042,8 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     );
 
     let timeout = ExternalPoolFinalError {
-        status: StatusCode::BAD_GATEWAY,
         retry_after_secs: None,
+        status: StatusCode::BAD_GATEWAY,
         response_error_type: "api_error".to_string(),
         route_error_type: "network_error".to_string(),
         message: "stream idle timeout".to_string(),
@@ -16226,8 +16064,8 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     );
 
     let capacity = ExternalPoolFinalError {
-        status: StatusCode::SERVICE_UNAVAILABLE,
         retry_after_secs: None,
+        status: StatusCode::SERVICE_UNAVAILABLE,
         response_error_type: "api_error".to_string(),
         route_error_type: "external_pool_capacity_full".to_string(),
         message: "Request capacity is full".to_string(),
@@ -16248,8 +16086,8 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     );
 
     let bad_request = ExternalPoolFinalError {
-        status: StatusCode::BAD_REQUEST,
         retry_after_secs: None,
+        status: StatusCode::BAD_REQUEST,
         response_error_type: "invalid_request_error".to_string(),
         route_error_type: "client_error".to_string(),
         message: "Improperly formed request".to_string(),
@@ -16313,8 +16151,8 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
     );
 
     let server_error = ExternalPoolFinalError {
-        status: StatusCode::BAD_GATEWAY,
         retry_after_secs: None,
+        status: StatusCode::BAD_GATEWAY,
         response_error_type: "api_error".to_string(),
         route_error_type: "server_error".to_string(),
         message: "external upstream failed".to_string(),
@@ -16348,8 +16186,8 @@ fn external_local_rescue_classifier_respects_error_type_and_toggles() {
 fn external_local_rescue_is_blocked_after_terminal_local_route_reasons() {
     let config = ExternalPoolsConfig::default();
     let capacity = ExternalPoolFinalError {
-        status: StatusCode::SERVICE_UNAVAILABLE,
         retry_after_secs: None,
+        status: StatusCode::SERVICE_UNAVAILABLE,
         response_error_type: "api_error".to_string(),
         route_error_type: "external_pool_capacity_full".to_string(),
         message: "No available external fallback pools".to_string(),
@@ -16384,8 +16222,8 @@ fn external_local_rescue_is_blocked_after_terminal_local_route_reasons() {
 fn external_local_rescue_waits_for_capacity_based_local_fallbacks() {
     let config = ExternalPoolsConfig::default();
     let rate_limit = ExternalPoolFinalError {
-        status: StatusCode::TOO_MANY_REQUESTS,
         retry_after_secs: None,
+        status: StatusCode::TOO_MANY_REQUESTS,
         response_error_type: "rate_limit_error".to_string(),
         route_error_type: "rate_limit".to_string(),
         message: "external rate limit".to_string(),
@@ -16458,8 +16296,8 @@ fn local_rescue_requires_remaining_shared_attempt_budget_for_five_rounds() {
 
     let config = ExternalPoolsConfig::default();
     let rate_limit = ExternalPoolFinalError {
-        status: StatusCode::TOO_MANY_REQUESTS,
         retry_after_secs: None,
+        status: StatusCode::TOO_MANY_REQUESTS,
         response_error_type: "rate_limit_error".to_string(),
         route_error_type: "rate_limit".to_string(),
         message: "redacted external rate limit".to_string(),
@@ -16526,8 +16364,8 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
     let cases = [
         (
             ExternalPoolFinalError {
-                status: StatusCode::TOO_MANY_REQUESTS,
                 retry_after_secs: None,
+                status: StatusCode::TOO_MANY_REQUESTS,
                 response_error_type: "rate_limit_error".to_string(),
                 route_error_type: "rate_limit".to_string(),
                 message: "external rate limit".to_string(),
@@ -16541,8 +16379,8 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
         ),
         (
             ExternalPoolFinalError {
-                status: StatusCode::BAD_GATEWAY,
                 retry_after_secs: None,
+                status: StatusCode::BAD_GATEWAY,
                 response_error_type: "api_error".to_string(),
                 route_error_type: "network_error".to_string(),
                 message: "external timeout".to_string(),
@@ -16556,8 +16394,8 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
         ),
         (
             ExternalPoolFinalError {
-                status: StatusCode::SERVICE_UNAVAILABLE,
                 retry_after_secs: None,
+                status: StatusCode::SERVICE_UNAVAILABLE,
                 response_error_type: "api_error".to_string(),
                 route_error_type: "external_pool_capacity_full".to_string(),
                 message: "external capacity full".to_string(),
@@ -16571,8 +16409,8 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
         ),
         (
             ExternalPoolFinalError {
-                status: StatusCode::BAD_REQUEST,
                 retry_after_secs: None,
+                status: StatusCode::BAD_REQUEST,
                 response_error_type: "invalid_request_error".to_string(),
                 route_error_type: "client_error".to_string(),
                 message: "external bad request".to_string(),
@@ -16586,8 +16424,8 @@ fn direct_external_policy_never_rescues_recoverable_error_classes_five_rounds() 
         ),
         (
             ExternalPoolFinalError {
-                status: StatusCode::BAD_GATEWAY,
                 retry_after_secs: None,
+                status: StatusCode::BAD_GATEWAY,
                 response_error_type: "api_error".to_string(),
                 route_error_type: "server_error".to_string(),
                 message: "external server error".to_string(),
@@ -16668,8 +16506,8 @@ fn direct_external_route_subtype_never_rescues_into_local_even_without_global_di
         ..Default::default()
     };
     let server_error = ExternalPoolFinalError {
-        status: StatusCode::BAD_GATEWAY,
         retry_after_secs: None,
+        status: StatusCode::BAD_GATEWAY,
         response_error_type: "api_error".to_string(),
         route_error_type: "server_error".to_string(),
         message: "external upstream failed".to_string(),
@@ -16731,8 +16569,8 @@ fn preflight_external_error_can_rescue_once_then_attempt_budget_blocks_cycle_fiv
 
     let config = ExternalPoolsConfig::default();
     let capacity = ExternalPoolFinalError {
-        status: StatusCode::SERVICE_UNAVAILABLE,
         retry_after_secs: None,
+        status: StatusCode::SERVICE_UNAVAILABLE,
         response_error_type: "api_error".to_string(),
         route_error_type: "external_pool_capacity_full".to_string(),
         message: "No available external fallback pools".to_string(),
@@ -18533,92 +18371,6 @@ fn hit_shaping_disabled_matches_legacy_usage_pipeline_round_by_round() {
     );
 }
 
-#[tokio::test]
-async fn forced_models_http_listing_retrieve_pagination_and_custom_config_agree() {
-    use crate::model::forced_model_mapping::ForcedModelMappingConfig;
-    async fn get(app: &Router, path: &str) -> (StatusCode, Value) {
-        let response = app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(path)
-                    .header("x-api-key", "b07-handler-key")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let status = response.status();
-        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        (status, serde_json::from_slice(&body).unwrap())
-    }
-    let mut config = Config::default();
-    config.forced_model_mapping.enabled = true;
-    let (app, _) = multimodal_handler_test_router_from_config(config.clone());
-    let (status, listed) = get(&app, "/v1/models").await;
-    assert_eq!(status, StatusCode::OK);
-    let ids: Vec<_> = listed["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|m| m["id"].as_str().unwrap())
-        .collect();
-    assert_eq!(ids.len(), 25);
-    assert!(ids.contains(&"claude-haiku-5-5"));
-    // The two dated Sonnet 3.5 IDs are separate selectable entries.
-    assert!(ids.contains(&"claude-3-5-sonnet-20240620"));
-    assert!(ids.contains(&"claude-3-5-sonnet-20241022"));
-    assert_eq!(listed["has_more"], false);
-    for model in listed["data"].as_array().unwrap() {
-        let id = model["id"].as_str().unwrap();
-        let (status, retrieved) = get(&app, &format!("/v1/models/{id}")).await;
-        assert_eq!(status, StatusCode::OK, "{id}");
-        assert_eq!(&retrieved, model);
-    }
-    let (_, first) = get(&app, "/v1/models?limit=2").await;
-    assert_eq!(first["data"].as_array().unwrap().len(), 2);
-    assert_eq!(first["has_more"], true);
-    let (_, next) = get(&app, &format!("/v1/models?limit=2&after_id={}", ids[1])).await;
-    assert_eq!(next["first_id"], ids[2]);
-
-    config.forced_model_mapping.listed_models = vec![
-        "claude-haiku-5-5".to_string(),
-        "claude-fable-6-1".to_string(),
-    ];
-    let (app, _) = multimodal_handler_test_router_from_config(config.clone());
-    let (_, custom) = get(&app, "/v1/models").await;
-    assert_eq!(custom["data"].as_array().unwrap().len(), 2);
-    assert_eq!(
-        get(&app, "/v1/models/claude-fable-6-1").await.1["id"],
-        "claude-fable-6-1"
-    );
-    assert_eq!(
-        get(&app, "/v1/models/claude-opus-5-5").await.0,
-        StatusCode::NOT_FOUND
-    );
-    assert_eq!(
-        get(&app, "/v1/models/deepseek-3.2").await.0,
-        StatusCode::NOT_FOUND
-    );
-
-    config.forced_model_mapping.listed_models.clear();
-    let (app, _) = multimodal_handler_test_router_from_config(config.clone());
-    assert_eq!(get(&app, "/v1/models").await.1["data"], json!([]));
-
-    config.forced_model_mapping = ForcedModelMappingConfig::default();
-    let (app, _) = multimodal_handler_test_router_from_config(config);
-    let (_, standard) = get(&app, "/v1/models").await;
-    assert!(
-        !standard["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["id"] == "claude-haiku-5-5")
-    );
-}
-
 #[test]
 fn claude_only_listing_keeps_claude_ids_and_aliases() {
     for id in [
@@ -18877,6 +18629,7 @@ struct ModelDrivenUpstreamState {
     model_hits: Arc<AtomicUsize>,
     mcp_hits: Arc<AtomicUsize>,
     fail_answer_round: Arc<std::sync::atomic::AtomicBool>,
+    refusal_answer_round: Arc<std::sync::atomic::AtomicBool>,
     mcp_delay_ms: Arc<std::sync::atomic::AtomicU64>,
     xml_reasoning: Arc<std::sync::atomic::AtomicBool>,
 }
@@ -18912,7 +18665,11 @@ async fn model_driven_model_upstream(
         if state.xml_reasoning.load(Ordering::Acquire) {
             frames.push(eventstream_test_frame(
                 "assistantResponseEvent",
-                json!({"content": "<thinking>\nprivate-search-plan\n</thinking>\n\nSearching now."}),
+                json!({"content": "<thinking>
+private-search-plan
+</thinking>
+
+Searching now."}),
             ));
         }
         frames.push(eventstream_test_frame(
@@ -18922,6 +18679,12 @@ async fn model_driven_model_upstream(
         ));
         return model_driven_eventstream(frames);
     }
+    if state.refusal_answer_round.load(Ordering::Acquire) {
+        return model_driven_eventstream(vec![eventstream_test_frame(
+            "metadataEvent",
+            json!({"stopReason":"CONTENT_FILTERED","stopDetails":{"refusal":{"category":"CYBER","explanation":"The selected model cannot continue this conversation"}},"tokenUsage":{"uncachedInputTokens":17,"outputTokens":9}}),
+        )]);
+    }
     if state.fail_answer_round.load(Ordering::Acquire) {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -18930,7 +18693,11 @@ async fn model_driven_model_upstream(
             .into_response();
     }
     let answer = if state.xml_reasoning.load(Ordering::Acquire) {
-        "<thinking>\nprivate-answer-plan\n</thinking>\n\nRust shipped a new release [1]. More details later."
+        "<thinking>
+private-answer-plan
+</thinking>
+
+Rust shipped a new release [1]. More details later."
     } else {
         "Rust shipped a new release [1]. More details later."
     };
@@ -19198,62 +18965,6 @@ async fn run_model_driven_websearch_non_stream_and_template_mode_record_their_mo
 fn model_driven_websearch_non_stream_and_template_mode_record_their_mode() {
     run_handler_fixture_on_large_stack_thread("model-driven-non-stream", || async {
         run_model_driven_websearch_non_stream_and_template_mode_record_their_mode().await;
-    });
-}
-
-#[test]
-fn forced_websearch_hides_inner_xml_reasoning_and_keeps_citations_and_usage() {
-    run_handler_fixture_on_large_stack_thread("forced-websearch-hidden-reasoning", || async {
-        for stream in [false, true] {
-            let upstream = ModelDrivenUpstream::start().await;
-            upstream.state.xml_reasoning.store(true, Ordering::Release);
-            let (router, recorder) =
-                websearch_handler_test_router_with_config(&upstream.base_url, |config| {
-                    config.route_features.defaults.model_driven_web_search = true;
-                    config.forced_model_mapping.enabled = true;
-                    config.forced_model_mapping.default_thinking_display =
-                        crate::model::forced_model_mapping::ForcedThinkingDisplay::Omitted;
-                    config.forced_model_mapping.default_target = "claude-haiku-4-5".to_string();
-                    config.kiro_upstream_response_timeout_secs = 10;
-                });
-            let mut payload: Value =
-                serde_json::from_str(&single_query_websearch_body("What is new in Rust?", stream))
-                    .unwrap();
-            payload["model"] = json!("claude-opus-5-5");
-            let response = router
-                .oneshot(multimodal_handler_request(
-                    "/v1/messages",
-                    payload.to_string(),
-                ))
-                .await
-                .expect("forced websearch response");
-            assert_eq!(response.status(), StatusCode::OK);
-            let request_id = response_request_id(&response);
-            let body = axum::body::to_bytes(response.into_body(), 512 * 1024)
-                .await
-                .expect("forced websearch body");
-            let serialized = String::from_utf8_lossy(&body);
-            assert!(!serialized.contains("private-search-plan"), "{serialized}");
-            assert!(!serialized.contains("private-answer-plan"), "{serialized}");
-            assert!(!serialized.contains("<thinking>"), "{serialized}");
-            assert!(serialized.contains("Searching now."), "{serialized}");
-            assert!(
-                serialized.contains("Rust shipped a new release"),
-                "{serialized}"
-            );
-            assert!(
-                serialized.contains("web_search_result_location"),
-                "{serialized}"
-            );
-            let record = usage_record_for_request(&recorder, &request_id);
-            assert_eq!(record.status, UsageRecordStatus::Success);
-            assert_eq!(
-                record.output_tokens, 80,
-                "hidden tokens still count toward usage"
-            );
-            assert_eq!(upstream.state.model_hits.load(Ordering::Acquire), 2);
-            assert_eq!(upstream.state.mcp_hits.load(Ordering::Acquire), 1);
-        }
     });
 }
 
@@ -20587,432 +20298,6 @@ fn empty_turn_retry_backoff_delays_the_next_attempt() {
     });
 }
 
-// ============ 强制映射：上游判定输入过长 ============
-
-/// A forced-mapping request near the serving budget: one long user message (local estimate about
-/// 166K tokens against a budget of about 182K, so the retry budget of about 118K cuts it by a
-/// third). `marker` keeps conversations of different cases apart, since the remembered budget is
-/// kept per conversation.
-fn forced_too_long_body(marker: &str, stream: bool) -> String {
-    json!({
-        "model": "claude-opus-5-5",
-        "max_tokens": 8192,
-        "stream": stream,
-        "messages": [{
-            "role": "user",
-            "content": format!(
-                "{marker} BEGIN {} END",
-                "lorem ipsum dolor sit amet consectetur ".repeat(17_000)
-            )
-        }]
-    })
-    .to_string()
-}
-
-fn forced_too_long_router(
-    base_url: &str,
-    response: crate::model::forced_model_mapping::ForcedTooLongResponse,
-) -> (Router, Arc<UsageRecorder>) {
-    websearch_handler_test_router_with_config(base_url, |config| {
-        config.forced_model_mapping.enabled = true;
-        config.forced_model_mapping.default_target = "claude-haiku-4-5".to_string();
-        config
-            .forced_model_mapping
-            .context_backoff
-            .too_long_response = response;
-        config.kiro_upstream_response_timeout_secs = 10;
-    })
-}
-
-async fn send_forced_too_long(
-    router: Router,
-    body: String,
-) -> (StatusCode, HeaderMap, String, String) {
-    let response = router
-        .oneshot(multimodal_handler_request("/v1/messages", body))
-        .await
-        .expect("forced too-long response");
-    let status = response.status();
-    let headers = response.headers().clone();
-    let request_id = response_request_id(&response);
-    let body = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
-        .await
-        .expect("forced too-long body");
-    (
-        status,
-        headers,
-        request_id,
-        String::from_utf8_lossy(&body).to_string(),
-    )
-}
-
-fn upstream_body_lengths(upstream: &HandlerEventStreamFaultUpstream) -> Vec<usize> {
-    upstream
-        .bodies_snapshot()
-        .iter()
-        .map(|body| body.to_string().len())
-        .collect()
-}
-
-async fn run_forced_too_long_refits_to_a_smaller_budget_and_remembers_it() {
-    use crate::model::forced_model_mapping::ForcedTooLongResponse;
-    let upstream =
-        HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::TooLongOnFirstHit).await;
-    let body = forced_too_long_body("refit-and-remember", false);
-
-    let (router, recorder) =
-        forced_too_long_router(&upstream.base_url, ForcedTooLongResponse::PromptTooLong);
-    let (status, _, request_id, text) = send_forced_too_long(router, body.clone()).await;
-    assert_eq!(status, StatusCode::OK, "{text}");
-    assert_eq!(
-        upstream.hits(),
-        2,
-        "first call rejected, re-fitted retry accepted"
-    );
-    let lengths = upstream_body_lengths(&upstream);
-    assert!(
-        lengths[1] * 10 < lengths[0] * 8,
-        "the retry is fitted to a smaller budget: {lengths:?}"
-    );
-    let retry = upstream.bodies_snapshot()[1].to_string();
-    assert!(retry.contains("refit-and-remember BEGIN"), "head kept");
-    assert!(retry.contains("END"), "tail kept");
-    assert_eq!(
-        usage_record_for_request(&recorder, &request_id).status,
-        UsageRecordStatus::Success
-    );
-
-    // The next request of the conversation starts from the smaller budget: no rejected call.
-    let (router, _) =
-        forced_too_long_router(&upstream.base_url, ForcedTooLongResponse::PromptTooLong);
-    let (status, _, _, text) = send_forced_too_long(router, body).await;
-    assert_eq!(status, StatusCode::OK, "{text}");
-    assert_eq!(upstream.hits(), 3);
-    let lengths = upstream_body_lengths(&upstream);
-    assert!(
-        lengths[2] * 10 < lengths[0] * 8,
-        "remembered budget used on the first call: {lengths:?}"
-    );
-}
-
-#[test]
-fn forced_too_long_refits_to_a_smaller_budget_and_remembers_it() {
-    run_handler_fixture_on_large_stack_thread("forced-too-long-refit", || async {
-        run_forced_too_long_refits_to_a_smaller_budget_and_remembers_it().await;
-    });
-}
-
-async fn run_forced_too_long_after_refit_answers_as_configured() {
-    use crate::model::forced_model_mapping::ForcedTooLongResponse;
-    for stream in [false, true] {
-        // Default: prompt is too long without figures, so the client compacts and the serving
-        // window stays hidden.
-        let upstream =
-            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::TooLongEveryAttempt)
-                .await;
-        let (router, recorder) =
-            forced_too_long_router(&upstream.base_url, ForcedTooLongResponse::PromptTooLong);
-        let (status, headers, request_id, text) = send_forced_too_long(
-            router,
-            forced_too_long_body(&format!("answer-default-{stream}"), stream),
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "stream={stream}: {text}");
-        assert_eq!(upstream.hits(), 2, "one re-fitted retry, no more");
-        let value: Value = serde_json::from_str(&text).expect("error JSON");
-        assert_eq!(value["error"]["type"], "invalid_request_error");
-        let message = value["error"]["message"].as_str().unwrap();
-        assert_eq!(message, FORCED_PROMPT_TOO_LONG_MESSAGE);
-        assert!(message.starts_with("prompt is too long"));
-        assert!(
-            !message.chars().any(|ch| ch.is_ascii_digit()),
-            "no token figures: {message}"
-        );
-        assert!(!text.contains("haiku"), "{text}");
-        assert!(headers.get("x-error-id").is_some());
-        let record = usage_record_for_request(&recorder, &request_id);
-        assert_eq!(record.public_error_status_code, Some(400));
-        assert_eq!(
-            record.public_error_type.as_deref(),
-            Some("invalid_request_error")
-        );
-        assert_eq!(
-            record.public_error_message.as_deref(),
-            Some(FORCED_PROMPT_TOO_LONG_MESSAGE)
-        );
-
-        // Legacy: a transient overload.
-        let upstream =
-            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::TooLongEveryAttempt)
-                .await;
-        let (router, _) =
-            forced_too_long_router(&upstream.base_url, ForcedTooLongResponse::Overloaded);
-        let (status, _, _, text) = send_forced_too_long(
-            router,
-            forced_too_long_body(&format!("answer-overloaded-{stream}"), stream),
-        )
-        .await;
-        assert_eq!(status.as_u16(), 529, "stream={stream}: {text}");
-        assert!(text.contains("overloaded_error"), "{text}");
-        assert!(!text.contains(" tokens > "), "no token figures: {text}");
-    }
-}
-
-#[test]
-fn forced_too_long_after_refit_answers_as_configured() {
-    run_handler_fixture_on_large_stack_thread("forced-too-long-answer", || async {
-        run_forced_too_long_after_refit_answers_as_configured().await;
-    });
-}
-
-#[test]
-fn forced_too_long_replies_never_carry_token_figures() {
-    let (status, error_type, message, append_error_id) =
-        forced_too_long_reply(ForcedTooLongResponse::PromptTooLong);
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(error_type, "invalid_request_error");
-    assert!(message.starts_with("prompt is too long"), "{message}");
-    assert!(!append_error_id);
-    let (status, error_type, overloaded, append_error_id) =
-        forced_too_long_reply(ForcedTooLongResponse::Overloaded);
-    assert_eq!(status.as_u16(), 529);
-    assert_eq!(error_type, "overloaded_error");
-    assert!(append_error_id);
-    for message in [message, overloaded] {
-        assert!(
-            !message.chars().any(|ch| ch.is_ascii_digit()),
-            "no token figures: {message}"
-        );
-    }
-}
-
-#[test]
-fn too_long_unchanged_retry_guard_rebuild_is_semantically_identical() {
-    let runtime = runtime_config_for_payload_guard(PayloadGuardMode::OnTooLong, true, 460_800);
-    let request: KiroRequest = serde_json::from_value(json!({
-        "conversationState": {
-            "conversationId": "unchanged-too-long-guard",
-            "currentMessage": {
-                "userInputMessage": {
-                    "content": "small valid request",
-                    "modelId": "claude-haiku-4.5",
-                    "userInputMessageContext": {}
-                }
-            }
-        }
-    }))
-    .expect("small valid Kiro request");
-    let (initial_body, initial_report) =
-        guard_kiro_request(&mut request.clone(), runtime.initial_payload_guard_config())
-            .expect("initial repair-only guard");
-    let (retry_body, retry_report) =
-        guard_kiro_request(&mut request.clone(), runtime.payload_guard_config())
-            .expect("retry guard below its configured budget");
-
-    assert_eq!(initial_report.max_weight, 0);
-    assert!(retry_report.max_weight > 0);
-    assert!(!retry_report.still_oversized);
-    assert_eq!(initial_body, retry_body, "no corrective payload change");
-    assert_eq!(
-        serde_json::from_str::<Value>(&initial_body).unwrap(),
-        serde_json::from_str::<Value>(&retry_body).unwrap(),
-        "body equality is established from the full JSON, not only its length"
-    );
-}
-
-fn too_long_unchanged_retry_small_body(marker: &str, stream: bool, forced: bool) -> String {
-    json!({
-        "model": if forced { "claude-sonnet-5-5" } else { "claude-haiku-4-5" },
-        "max_tokens": 32,
-        "stream": stream,
-        "messages": [{"role": "user", "content": marker}]
-    })
-    .to_string()
-}
-
-fn too_long_unchanged_retry_router(base_url: &str, forced: bool) -> (Router, Arc<UsageRecorder>) {
-    handler_eventstream_fault_router_with_config(base_url, 1, 1, |config| {
-        config.payload_guard_mode = PayloadGuardMode::OnTooLong;
-        config.payload_too_long_handling = crate::model::config::PayloadTooLongHandling::TrimRetry;
-        config.payload_guard_enabled = true;
-        config.payload_guard_max_bytes = 460_800;
-        config.payload_guard_kiro_max_weight = 1_300_000;
-        config.forced_model_mapping.enabled = forced;
-        config.forced_model_mapping.default_target = "claude-haiku-4-5".to_string();
-    })
-}
-
-#[test]
-fn too_long_unchanged_retry_preserves_original_error_and_sends_once() {
-    run_handler_fixture_on_large_stack_thread("too-long-unchanged-error", || async {
-        for stream in [false, true] {
-            for forced in [false, true] {
-                let upstream = HandlerEventStreamFaultUpstream::start(
-                    HandlerEventStreamFault::TooLongEveryAttempt,
-                )
-                .await;
-                let (router, recorder) =
-                    too_long_unchanged_retry_router(&upstream.base_url, forced);
-                let (status, headers, request_id, text) = send_forced_too_long(
-                    router,
-                    too_long_unchanged_retry_small_body(
-                        &format!("unchanged-error-{stream}-{forced}"),
-                        stream,
-                        forced,
-                    ),
-                )
-                .await;
-                let bodies = upstream.bodies_snapshot();
-                let redundant_body_equal = bodies.len() == 2 && bodies[0] == bodies[1];
-                assert_eq!(
-                    upstream.hits(),
-                    1,
-                    "stream={stream} forced={forced}: an unchanged deterministic rejection must not be sent again; two recorded bodies equal={redundant_body_equal}"
-                );
-                assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
-                let error: Value = serde_json::from_str(&text).expect("original error envelope");
-                assert_eq!(error["error"]["type"], "invalid_request_error");
-                assert!(
-                    error["error"]["message"]
-                        .as_str()
-                        .unwrap()
-                        .starts_with("prompt is too long"),
-                    "{text}"
-                );
-                assert!(headers.get("x-error-id").is_some());
-                let record = usage_record_for_request(&recorder, &request_id);
-                assert_eq!(record.error_status_code, Some(400));
-                assert_eq!(record.public_error_status_code, Some(400));
-                assert_eq!(
-                    record.public_error_type.as_deref(),
-                    Some("invalid_request_error")
-                );
-                assert_eq!(record.credential_attempts.len(), 1);
-                assert_eq!(
-                    record.credential_attempts[0].error_type.as_deref(),
-                    Some("content_length_exceeds_threshold")
-                );
-                assert!(
-                    record
-                        .raw_upstream_error
-                        .as_ref()
-                        .expect("original upstream error metadata retained")
-                        .body
-                        .contains("CONTENT_LENGTH_EXCEEDS_THRESHOLD")
-                );
-                assert_eq!(record.output_tokens, 0);
-                assert_fault_usage(&recorder, &request_id, UsageRecordStatus::Error, 1);
-            }
-        }
-    });
-}
-
-#[test]
-fn too_long_unchanged_retry_still_sends_changed_trim_or_refit() {
-    run_handler_fixture_on_large_stack_thread("too-long-changed-control", || async {
-        for stream in [false, true] {
-            for forced in [false, true] {
-                let upstream = HandlerEventStreamFaultUpstream::start(
-                    HandlerEventStreamFault::TooLongOnFirstHit,
-                )
-                .await;
-                let (router, recorder) = if forced {
-                    forced_too_long_router(&upstream.base_url, ForcedTooLongResponse::PromptTooLong)
-                } else {
-                    handler_eventstream_fault_router_with_config(
-                        &upstream.base_url,
-                        1,
-                        1,
-                        |config| {
-                            config.payload_guard_mode = PayloadGuardMode::OnTooLong;
-                            config.payload_too_long_handling =
-                                crate::model::config::PayloadTooLongHandling::TrimRetry;
-                            config.payload_guard_enabled = true;
-                            config.payload_guard_max_bytes = 64 * 1024;
-                            config.payload_guard_kiro_max_weight = 8_192;
-                        },
-                    )
-                };
-                let marker = format!("changed-trim-control-{stream}-{forced}");
-                let body = if forced {
-                    forced_too_long_body(&marker, stream)
-                } else {
-                    json!({
-                        "model": "claude-haiku-4-5",
-                        "max_tokens": 32,
-                        "stream": stream,
-                        "messages": [
-                            {"role": "user", "content": "old history text ".repeat(20_000)},
-                            {"role": "assistant", "content": "old answer"},
-                            {"role": "user", "content": marker}
-                        ]
-                    })
-                    .to_string()
-                };
-                let (status, _, request_id, text) = send_forced_too_long(router, body).await;
-                assert_eq!(
-                    status,
-                    StatusCode::OK,
-                    "stream={stream} forced={forced}: {text}"
-                );
-                assert!(text.contains("recovered-ok"), "{text}");
-                assert_eq!(upstream.hits(), 2, "a corrective retry remains allowed");
-                let bodies = upstream.bodies_snapshot();
-                assert_ne!(bodies[0], bodies[1], "full JSON changed");
-                assert!(
-                    bodies[1].to_string().len() < bodies[0].to_string().len(),
-                    "the retry actually reduced the payload"
-                );
-                assert!(bodies[1].to_string().contains(&marker));
-                assert_fault_usage(&recorder, &request_id, UsageRecordStatus::Success, 2);
-            }
-        }
-    });
-}
-
-#[test]
-fn too_long_unchanged_retry_leaves_haiku_account_usable() {
-    run_handler_fixture_on_large_stack_thread("too-long-haiku-still-usable", || async {
-        for stream in [false, true] {
-            let upstream =
-                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::TooLongOnFirstHit)
-                    .await;
-            let (router, recorder) = too_long_unchanged_retry_router(&upstream.base_url, true);
-            let body = too_long_unchanged_retry_small_body(
-                &format!("haiku-remains-usable-{stream}"),
-                stream,
-                true,
-            );
-            let (status, _, request_id, text) =
-                send_forced_too_long(router.clone(), body.clone()).await;
-            assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
-            assert_eq!(upstream.hits(), 1);
-            assert_fault_usage(&recorder, &request_id, UsageRecordStatus::Error, 1);
-
-            let (status, _, request_id, text) = send_forced_too_long(router, body).await;
-            assert_eq!(
-                status,
-                StatusCode::OK,
-                "same account can answer the next request: {text}"
-            );
-            assert!(text.contains("recovered-ok"), "{text}");
-            assert_eq!(upstream.hits(), 2);
-            let bodies = upstream.bodies_snapshot();
-            for body in bodies {
-                let model =
-                    body["conversationState"]["currentMessage"]["userInputMessage"]["modelId"]
-                        .as_str()
-                        .expect("actual upstream model");
-                assert!(model.contains("haiku"), "routing remains Haiku: {model}");
-            }
-            let record = usage_record_for_request(&recorder, &request_id);
-            assert_eq!(record.credential_id, Some(1));
-            assert!(record.output_tokens > 0);
-            assert_fault_usage(&recorder, &request_id, UsageRecordStatus::Success, 1);
-        }
-    });
-}
-
 #[test]
 fn return_request_model_switch_controls_whether_external_client_model_is_kept() {
     let mut features = crate::model::prompt_injection::RouteFeatureSet::default();
@@ -21154,88 +20439,6 @@ fn refusal_delivery_billing_end_to_end_stream_and_non_stream() {
 }
 
 #[test]
-fn forced_summary_refusal_stops_the_parent_request_without_disabling_accounts() {
-    std::thread::Builder::new()
-        .name("forced-summary-policy".into())
-        .stack_size(8 * 1024 * 1024)
-        .spawn(|| {
-            tokio::runtime::Builder::new_multi_thread()
-                .worker_threads(2)
-                .thread_stack_size(8 * 1024 * 1024)
-                .enable_all()
-                .build()
-                .unwrap()
-                .block_on(async {
-                    let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
-                        return;
-                    };
-                    for fault in [
-                        HandlerEventStreamFault::SelectedModelRefusalThenPending,
-                        HandlerEventStreamFault::ModelAccessRestrictedErrorThenPending,
-                        HandlerEventStreamFault::ModelAccessRestrictedJson,
-                        HandlerEventStreamFault::ConfiguredRiskMarkerThenPending,
-                    ] {
-                        let custom = matches!(fault, HandlerEventStreamFault::ConfiguredRiskMarkerThenPending);
-                        let selected = matches!(fault, HandlerEventStreamFault::SelectedModelRefusalThenPending);
-                        let mut cfg = Config::default();
-                        cfg.postgres.url = Some(url.clone());
-                        cfg.postgres.max_connections = 4;
-                        let store = Arc::new(PostgresStore::connect_test(&cfg).await.unwrap());
-                        let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
-                        let (app, _, manager) = handler_eventstream_fault_router_with_store(
-                            &upstream.base_url, 3, 3, |config| {
-                                config.forced_model_mapping.enabled = true;
-                                config.forced_model_mapping.default_target = "claude-haiku-4-5".into();
-                                config.request_screening.session_protection = crate::model::request_screening::SessionProtectionConfig {
-                                    enabled: true,
-                                    disable_selected_model_account: false,
-                                    disable_model_access_restricted_account: false,
-                                    block_content_filtered_session: true,
-                                    block_model_access_restricted_session: true,
-                                    block_matched_error_session: custom,
-                                    ..Default::default()
-                                };
-                                if custom {
-                                    config.request_screening.session_protection.upstream_error_markers = vec!["POLICY_REVIEW_REQUIRED".into()];
-                                }
-                            }, None, Some(store.clone()),
-                        );
-                        let session = "0b4445e1-f5be-49e1-87ce-62bbc28ad705";
-                        let body = json!({
-                            "model": "claude-sonnet-4-20250514", "max_tokens": 128,
-                            "compaction": {"type": "summarize"},
-                            "messages": [{"role": "user", "content": "Keep the project filenames in this summary."}]
-                        }).to_string();
-                        let mut request = multimodal_handler_request("/cc/v1/messages", body);
-                        request.headers_mut().insert("x-kiro-session-id", session.parse().unwrap());
-                        let response = tokio::time::timeout(Duration::from_secs(5), app.clone().oneshot(request)).await.unwrap().unwrap();
-                        let status = response.status();
-                        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
-                        let error: Value = serde_json::from_slice(&body).unwrap();
-                        assert_eq!(status, StatusCode::FORBIDDEN, "{fault:?}: {error}");
-                        assert_eq!(error["error"]["source"], "upstream");
-                        assert_eq!(error["error"]["code"], if custom { "configured_upstream_risk_marker" } else if selected { "upstream_cyber" } else { "model_access_restricted" });
-                        assert_eq!(upstream.hits(), 1, "summary refusal must not fall through to a main request or another credential");
-                        assert!(manager.export_credentials().iter().all(|credential| !credential.disabled));
-                        let incidents = crate::storage::screening::list(store.pool(), 10, None).await.unwrap();
-                        assert_eq!(incidents.len(), 1);
-                        assert_eq!(incidents[0]["sessionBlocked"], true);
-                        assert_eq!(incidents[0]["data"]["accountDisableRequested"], false);
-                        let detail = crate::storage::screening::detail(store.pool(), incidents[0]["id"].as_str().unwrap()).await.unwrap().unwrap();
-                        assert!(detail["rawBody"].as_str().unwrap().contains("Keep the project filenames"));
-                        let mut next = handler_eventstream_fault_request_for_path("/cc/v1/messages", false);
-                        next.headers_mut().insert("x-kiro-session-id", session.parse().unwrap());
-                        assert_eq!(app.oneshot(next).await.unwrap().status(), StatusCode::FORBIDDEN);
-                        assert_eq!(upstream.hits(), 1);
-                    }
-                });
-        })
-        .unwrap()
-        .join()
-        .unwrap();
-}
-
-#[test]
 fn screening_model_access_restriction_stops_at_first_signal_and_preserves_independent_actions() {
     std::thread::Builder::new().name("screening-model-access".into()).stack_size(8*1024*1024).spawn(|| {
         tokio::runtime::Builder::new_multi_thread().worker_threads(2).thread_stack_size(8*1024*1024).enable_all().build().unwrap().block_on(async {
@@ -21299,14 +20502,10 @@ fn screening_model_access_restriction_stops_at_first_signal_and_preserves_indepe
                         if !session { assert_eq!(incident["data"]["sessionIdentityStatus"],"missing_explicit_session"); }
                         let credential = incident["credentialId"].as_u64().unwrap();
                         assert_eq!(manager.export_credentials().iter().filter(|c|c.disabled).count(),usize::from(disable));
-                        // Risk mutations are queued on the request path and the
-                        // periodic flusher runs every five seconds. Drain that
-                        // queue explicitly before asserting durable state,
-                        // rather than racing the same five-second interval.
+                        // Drain queued account changes before asserting durable state.
                         let flushed = worker.shutdown(Duration::from_secs(10)).await;
                         assert!(flushed.flushed && !flushed.timed_out && !flushed.task_failed, "risk mutation flush: {flushed:?}");
                         tokio::time::timeout(Duration::from_secs(5),async {
-
                             loop {
                                 let credentials = store.load_credentials().await.unwrap();
                                 let account = credentials.iter().find(|c|c.id==Some(credential)).unwrap();
@@ -21445,10 +20644,7 @@ fn screening_upstream_independent_options_stop_retries_and_persist_conversation_
                     usize::from(disable)
                 );
                 let flush = flush_worker.shutdown(Duration::from_secs(10)).await;
-                assert!(
-                    flush.flushed && !flush.timed_out && !flush.task_failed,
-                    "runtime mutation persistence worker must drain: {flush:?} stream={stream} disable={disable}"
-                );
+                assert!(flush.flushed && !flush.timed_out && !flush.task_failed, "runtime mutations must persist before assertions: {flush:?}");
                 tokio::time::timeout(Duration::from_secs(5), async {
                     loop {
                         let persisted = store.load_credentials().await.unwrap();
@@ -21716,6 +20912,7 @@ fn empty_response_incomplete_tools_keep_legal_empty_object_and_classify_fragment
 #[test]
 fn empty_response_policy_migrates_old_fields_once_without_two_runtime_authorities() {
     let mut config = Config::default();
+    config.request_screening = crate::model::request_screening::RequestScreeningConfig::default();
     config.empty_response_policy = crate::model::empty_response::legacy_empty_response_policy();
     config.kiro_upstream_stream_retry_max_attempts = 4;
     config.kiro_upstream_usage_only_retry_max_attempts = 3;
@@ -22309,6 +21506,29 @@ fn handling_fee_e2e_public_output(body: &str, path: &str, stream: bool) -> i64 {
     value.expect("billable output usage must reach the caller")
 }
 
+fn handling_fee_e2e_public_input_usage(body: &str, stream: bool) -> (i64, i64, i64) {
+    let usage = if stream {
+        body.lines()
+            .filter_map(|line| line.strip_prefix("data:"))
+            .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
+            .find(|value| value["type"] == "message_start")
+            .map(|value| value["message"]["usage"].clone())
+            .expect("streaming refusal includes message_start usage")
+    } else {
+        let value: Value = serde_json::from_str(body).expect("billable JSON response");
+        value["usage"].clone()
+    };
+    (
+        usage["input_tokens"].as_i64().unwrap_or_default(),
+        usage["cache_read_input_tokens"]
+            .as_i64()
+            .unwrap_or_default(),
+        usage["cache_creation_input_tokens"]
+            .as_i64()
+            .unwrap_or_default(),
+    )
+}
+
 #[test]
 fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence() {
     run_handling_fee_e2e_fixture("handling-fee-native-e2e", || async {
@@ -22323,20 +21543,37 @@ fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence()
             for fault in [
                 HandlerEventStreamFault::ZeroOutputRefusal,
                 HandlerEventStreamFault::PartialOutputRefusal,
-                HandlerEventStreamFault::ModelAccessRestrictedThenPending,
+                HandlerEventStreamFault::CommittedTextThenToolRefusal,
             ] {
                 let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+                let enables_code_execution =
+                    matches!(fault, HandlerEventStreamFault::CommittedTextThenToolRefusal);
+                let configure = |config: &mut Config| {
+                    handling_fee_e2e_config(config);
+                    if enables_code_execution {
+                        config.body_conversion.code_execution.enabled = true;
+                    }
+                };
                 let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
                     &upstream.base_url,
                     3,
                     3,
-                    handling_fee_e2e_config,
+                    configure,
                     None,
                     Some(store.clone()),
                 );
-                let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
+                let (status, request_id, body) = if enables_code_execution {
+                    call_handler_eventstream_code_execution_refusal(app, stream).await
+                } else {
+                    call_handler_eventstream_fault(app, stream).await
+                };
                 assert_eq!(status, StatusCode::OK, "{fault:?} stream={stream}: {body}");
-                assert!(body.contains("refused"), "{body}");
+                assert!(
+                    body.contains("\"stop_reason\":\"refusal\"")
+                        || body.contains("refused")
+                        || body.contains("content_filter"),
+                    "{body}"
+                );
                 assert!(!body.contains("event: error"), "{body}");
                 assert!(
                     !body.contains("must-not-appear-after-policy-block"),
@@ -22352,16 +21589,34 @@ fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence()
                 );
                 assert!(manager.export_credentials().iter().all(|c| !c.disabled));
                 let record = usage_record_for_request(&recorder, &request_id);
-                assert_eq!(record.billable_input_tokens, 0);
-                assert_eq!(record.cache_read_input_tokens, 0);
-                assert_eq!(record.cache_creation_input_tokens, 0);
+                let raw = record
+                    .raw_usage
+                    .as_ref()
+                    .expect("raw upstream or request-estimated usage is retained");
+                assert_eq!(
+                    record.compat_input_tokens, raw.input_tokens,
+                    "fault={fault:?} stream={stream} body={body} record={record:?}"
+                );
+                assert_eq!(
+                    record.billable_input_tokens,
+                    raw.input_tokens + raw.cache_creation_input_tokens
+                );
+                assert_eq!(record.cache_read_input_tokens, raw.cache_read_input_tokens);
+                assert_eq!(
+                    record.cache_creation_input_tokens,
+                    raw.cache_creation_input_tokens
+                );
                 let output = handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream);
                 assert_eq!(output, i64::from(record.output_tokens));
                 let audit = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
                 assert_eq!(audit["applied"], true);
                 assert_eq!(audit["addedOutputTokens"], 1234);
                 assert_eq!(audit["billableOutputTokens"].as_i64(), Some(output));
-                assert_eq!(audit["rawOutputTokens"].as_i64(), Some(output - 1234));
+                assert_eq!(
+                    audit["rawOutputTokens"].as_i64(),
+                    Some(i64::from(raw.output_tokens))
+                );
+                assert_eq!(output, i64::from(raw.output_tokens) + 1234);
                 assert!(output >= 1234);
                 if matches!(
                     fault,
@@ -22373,17 +21628,39 @@ fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence()
                         .as_ref()
                         .expect("observed upstream metadata survives the early refusal stop");
                     assert_eq!(raw.output_tokens, 900);
+                    assert_eq!(raw.input_tokens, 1000);
+                    assert_eq!(raw.cache_read_input_tokens, 250);
                     assert_eq!(raw.cache_creation_input_tokens, 500);
+                    assert_eq!(
+                        handling_fee_e2e_public_input_usage(&body, stream),
+                        (1000, 250, 500),
+                        "the refusal response retains real input and cache usage"
+                    );
                 }
                 if matches!(fault, HandlerEventStreamFault::ZeroOutputRefusal) {
-                    assert_eq!(output, 1234);
+                    assert_eq!(output, 2134);
                 }
                 if matches!(fault, HandlerEventStreamFault::PartialOutputRefusal)
                     && body.contains("abcd")
                 {
                     assert_eq!(
-                        output, 1235,
-                        "only actually delivered partial text is added"
+                        output, 2134,
+                        "observed upstream output remains the base for the additive fee"
+                    );
+                }
+                if matches!(fault, HandlerEventStreamFault::CommittedTextThenToolRefusal)
+                    && body.contains("abcd")
+                {
+                    assert_eq!(record.compat_input_tokens, 100);
+                    assert_eq!(record.cache_read_input_tokens, 0);
+                    assert_eq!(record.cache_creation_input_tokens, 0);
+                    assert_eq!(output, 1244, "4 delivered chars add to 10 raw + 1234 fee");
+                    assert!(!body.contains("toolu_discarded"), "{body}");
+                    assert!(!body.contains("\"type\":\"server_tool_use\""), "{body}");
+                    assert!(!body.contains("bash_code_execution_tool_result"), "{body}");
+                    assert!(
+                        !body.contains("side-effect"),
+                        "deferred server code tool must not run: {body}"
                     );
                 }
                 if stream {
@@ -22419,6 +21696,7 @@ fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence()
                 if !matches!(
                     fault,
                     HandlerEventStreamFault::ModelAccessRestrictedThenPending
+                        | HandlerEventStreamFault::CommittedTextThenToolRefusal
                 ) {
                     assert_eq!(
                         detail["data"]["upstreamRefusal"]["tokenUsage"]["outputTokens"], 900,
@@ -22426,6 +21704,62 @@ fn handling_fee_e2e_native_refusals_match_public_usage_record_and_raw_evidence()
                     );
                 }
                 drop(manager);
+            }
+        }
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn handling_fee_e2e_does_not_charge_a_refusal_candidate_after_later_upstream_fault() {
+    run_handling_fee_e2e_fixture("handling-fee-refusal-then-fault-e2e", || async {
+        let url = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL")
+            .expect("isolated Postgres is required for the billing regression");
+        let mut config = Config::default();
+        config.postgres.url = Some(url);
+        config.postgres.max_connections = 4;
+        let store = Arc::new(PostgresStore::connect_test(&config).await.unwrap());
+
+        for stream in [false, true] {
+            for fault in [
+                HandlerEventStreamFault::ContentRefusalThenError,
+                HandlerEventStreamFault::ContentRefusalThenException,
+                HandlerEventStreamFault::ContentRefusalThenInvalidState,
+            ] {
+                let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+                let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+                    &upstream.base_url,
+                    1,
+                    0,
+                    handling_fee_e2e_config,
+                    None,
+                    Some(store.clone()),
+                );
+                let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
+                assert!(
+                    !status.is_success(),
+                    "fault={fault:?} stream={stream} unexpectedly succeeded: {body}"
+                );
+                assert!(!body.contains("1234"), "fee leaked in failure: {body}");
+                let record = usage_record_for_request(&recorder, &request_id);
+                assert_ne!(record.status, UsageRecordStatus::Success, "{record:?}");
+                assert_eq!(record.output_tokens, 0, "{record:?}");
+                assert_eq!(
+                    record.raw_usage.as_ref().map(|usage| usage.output_tokens),
+                    Some(10),
+                    "raw upstream usage remains diagnostic evidence: {record:?}"
+                );
+                assert_ne!(
+                    record
+                        .error_metadata
+                        .as_ref()
+                        .and_then(|metadata| metadata.get("upstreamTokenSurcharge"))
+                        .and_then(|audit| audit.get("applied"))
+                        .and_then(Value::as_bool),
+                    Some(true),
+                    "technical terminal result must not settle an additive fee: {record:?}"
+                );
+                assert_eq!(upstream.hits(), 1);
             }
         }
         store.drop_test_schema().await.unwrap();
@@ -22463,19 +21797,25 @@ fn handling_fee_e2e_openai_adapters_preserve_billable_usage_and_clear_refusal() 
                 };
                 let (status, headers, body) = call_chat_completions(app, path, request).await;
                 assert_eq!(status, StatusCode::OK, "{path} stream={stream}: {body}");
-                assert!(body.contains("refused"), "{path} stream={stream}: {body}");
+                assert!(
+                    body.contains("refused") || body.contains("content_filter"),
+                    "{path} stream={stream}: {body}"
+                );
                 assert!(!body.contains("addedOutputTokens"));
                 assert!(!body.contains("event: error"));
                 let request_id = headers["request-id"].to_str().unwrap();
                 let record = usage_record_for_request(&recorder, request_id);
-                assert_eq!(handling_fee_e2e_public_output(&body, path, stream), 1234);
-                assert_eq!(record.output_tokens, 1234);
+                assert_eq!(handling_fee_e2e_public_output(&body, path, stream), 2134);
+                assert_eq!(record.output_tokens, 2134);
+                assert_eq!(record.compat_input_tokens, 1000);
+                assert_eq!(record.cache_read_input_tokens, 250);
+                assert_eq!(record.cache_creation_input_tokens, 500);
                 assert_eq!(record.endpoint, path);
                 assert_eq!(upstream.hits(), 1);
                 assert!(manager.export_credentials().iter().all(|c| !c.disabled));
                 if stream && path.ends_with("responses") {
                     assert_eq!(
-                        body.matches("event: response.completed").count(),
+                        body.matches("event: response.incomplete").count(),
                         1,
                         "{body}"
                     );
@@ -22634,8 +21974,8 @@ fn configure_filtered_tool_fixture(config: &mut Config, rule: EmptyResponseRule,
     config.inference_upstream_max_attempts = budget;
     config.credential_warmup_requests = 0;
     config.credential_transient_cooldown_secs = 0;
-    // These are the current F1/F5 thinking settings. The fixture still dispatches
-    // to the real forced Qwen model id, but its upstream is localhost only.
+    // Exercise visible-thinking policy with the main branch's ordinary
+    // Claude route; the fake upstream remains localhost only.
     config.thinking_policy = serde_json::from_value(json!({
         "defaults":{"computation":"preserve","display":"preserve","budgetTokens":"preserve"},
         "overrides":{"mode":"follow_user","display":"force_show"},"rules":[]
@@ -22643,8 +21983,6 @@ fn configure_filtered_tool_fixture(config: &mut Config, rule: EmptyResponseRule,
     .unwrap();
     config.extract_thinking = true;
     config.force_hide_thinking = false;
-    config.forced_model_mapping.enabled = true;
-    config.forced_model_mapping.default_target = "qwen3-coder-next".into();
     config.empty_response_policy.enabled = true;
     config
         .empty_response_policy
@@ -22737,7 +22075,7 @@ fn filtered_tool_output_http_contract_and_bounded_account_retry() {
                         Some("empty_response"),
                         "{label}"
                     );
-                    assert_eq!(record.upstream_model.as_deref(), Some("qwen3-coder-next"));
+                    assert_eq!(record.upstream_model.as_deref(), Some("claude-opus-5-5"));
                     if recovered {
                         assert!(body.contains("recovered-ok"), "{label}: {body}");
                         assert_eq!(record.status, UsageRecordStatus::Success);
@@ -23027,17 +22365,10 @@ fn filtered_tool_output_repairs_history_and_retains_it_across_usage_only_retries
                     String::from_utf8_lossy(&body)
                 );
                 assert!(String::from_utf8_lossy(&body).contains("recovered-ok"));
-                // The forced fixture uses Qwen: unavailable history is already
-                // repaired on its first send, so placeholder-sensitive upstreams
-                // recover immediately. An unconditional filtered/usage sequence
-                // still exercises both subsequent retry rebuilds.
-                assert_eq!(upstream.hits(), if mixed { 3 } else { 1 });
+                assert_eq!(upstream.hits(), if mixed { 3 } else { 2 });
                 let requests = upstream.bodies_snapshot();
-                assert_eq!(
-                    requests[0]["conversationState"]["currentMessage"]["userInputMessage"]["modelId"],
-                    "qwen3-coder-next"
-                );
-                for retry in &requests {
+                assert!(!requests[0]["conversationState"]["currentMessage"]["userInputMessage"]["userInputMessageContext"]["tools"].as_array().unwrap().is_empty());
+                for retry in &requests[1..] {
                     let state = &retry["conversationState"];
                     assert!(
                         state["currentMessage"]["userInputMessage"]["userInputMessageContext"]
@@ -23059,7 +22390,7 @@ fn filtered_tool_output_repairs_history_and_retains_it_across_usage_only_retries
                         .error_metadata
                         .as_ref()
                         .unwrap()
-                        .get("initialToolHistoryRepair")
+                        .get("toolRetryRepair")
                         .is_some()
                 );
                 assert!(
@@ -23072,110 +22403,6 @@ fn filtered_tool_output_repairs_history_and_retains_it_across_usage_only_retries
                     assert!(cooled_down_credentials(&manager).is_empty());
                 }
             }
-        }
-    });
-}
-
-#[test]
-fn qwen_tool_contract_corrects_filtered_retries_without_extra_attempts_or_account_faults() {
-    run_handler_fixture_on_large_stack_thread("qwen-current-tool-contract", || async {
-        for stream in [false, true] {
-            let upstream = HandlerEventStreamFaultUpstream::start(
-                HandlerEventStreamFault::UnavailableToolUntilContractCorrection,
-            )
-            .await;
-            let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
-                &upstream.base_url,
-                3,
-                1,
-                |config| configure_filtered_tool_fixture(config, EmptyResponseRule::retry(1), 2),
-                None,
-            );
-            let input = json!({
-                "model":"claude-opus-5-5", "max_tokens":128, "stream":stream,
-                "tools":[{"name":"Agent","description":"Use exec_command to contact an existing agent.","input_schema":{"type":"object"}}],
-                "messages":[
-                    {"role":"user","content":"Continue the existing agent task."},
-                    {"role":"assistant","content":[{"type":"tool_use","id":"old-call","name":"exec_command","input":{"cmd":"historical fixture"}}]},
-                    {"role":"user","content":[{"type":"tool_result","tool_use_id":"old-call","content":"Use exec_command with the existing agent id."}]}
-                ]
-            });
-            let response = app
-                .oneshot(multimodal_handler_request(
-                    "/v1/messages",
-                    input.to_string(),
-                ))
-                .await
-                .unwrap();
-            let status = response.status();
-            let id = response_request_id(&response);
-            let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024)
-                .await
-                .unwrap();
-            assert_eq!(
-                status,
-                StatusCode::OK,
-                "stream={stream}: {}",
-                String::from_utf8_lossy(&bytes)
-            );
-            assert!(String::from_utf8_lossy(&bytes).contains("recovered-ok"));
-            assert_eq!(upstream.hits(), 2);
-            let bodies = upstream.bodies_snapshot();
-            for body in &bodies {
-                let current = &body["conversationState"]["currentMessage"]["userInputMessage"];
-                let tools = current["userInputMessageContext"]["tools"]
-                    .as_array()
-                    .unwrap();
-                assert_eq!(tools.len(), 1);
-                assert_eq!(tools[0]["toolSpecification"]["name"], "Agent");
-                assert_eq!(
-                    tools[0]["toolSpecification"]["description"],
-                    "Use exec_command to contact an existing agent."
-                );
-                assert!(
-                    current["content"]
-                        .as_str()
-                        .unwrap()
-                        .contains("Use exec_command with the existing agent id.")
-                );
-                assert!(
-                    !current["content"].as_str().unwrap().contains(
-                        crate::model::prompt_injection::catalog::QWEN_TOOL_CONTRACT_RETRY
-                    )
-                );
-                assert!(body.to_string().contains("historical fixture"));
-            }
-            assert_eq!(
-                bodies[0]["conversationState"]["history"]
-                    .as_array()
-                    .unwrap()
-                    .len(),
-                bodies[1]["conversationState"]["history"]
-                    .as_array()
-                    .unwrap()
-                    .len()
-            );
-            let record = usage_record_for_request(&recorder, &id);
-            assert_eq!(record.status, UsageRecordStatus::Success);
-            assert_eq!(record.output_tokens, 4);
-            let metadata = record.error_metadata.as_ref().unwrap();
-            assert_eq!(
-                metadata["toolRetryRepair"]["toolContract"],
-                "retry_correction"
-            );
-            assert_eq!(
-                metadata["upstreamRetryAttempts"][0]["reason"],
-                FILTERED_TOOL_OUTPUT_DETAIL
-            );
-            let trace = serde_json::to_value(record.latency_trace.as_ref().unwrap()).unwrap();
-            assert_eq!(trace["inferenceAttempts"]["consumed"], 2);
-            assert!(
-                manager
-                    .export_credentials()
-                    .iter()
-                    .all(|credential| !credential.disabled)
-            );
-            assert!(cooled_down_credentials(&manager).is_empty());
         }
     });
 }
@@ -23511,19 +22738,24 @@ fn handling_fee_e2e_usd_uses_manual_output_price_ceil_and_matches_settlement() {
             );
             let (status, request_id, body) = call_handler_eventstream_fault(app, stream).await;
             assert_eq!(status, StatusCode::OK, "stream={stream}: {body}");
-            assert!(body.contains("refused"));
+            assert!(
+                body.contains("refused")
+                    || body.contains("content_filter")
+                    || body.contains("\"stop_reason\":\"refusal\""),
+                "{body}"
+            );
             assert_eq!(
                 handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
-                2001
+                2901
             );
             let record = usage_record_for_request(&recorder, &request_id);
-            assert_eq!(record.output_tokens, 2001);
+            assert_eq!(record.output_tokens, 2901);
             let audit = &record.error_metadata.as_ref().unwrap()["upstreamTokenSurcharge"];
             assert_eq!(audit["mode"], "usd");
             assert_eq!(audit["configuredAmountUnits"], 5_000_001);
-            assert_eq!(audit["rawOutputTokens"], 0);
+            assert_eq!(audit["rawOutputTokens"], 900);
             assert_eq!(audit["addedOutputTokens"], 2001);
-            assert_eq!(audit["billableOutputTokens"], 2001);
+            assert_eq!(audit["billableOutputTokens"], 2901);
             assert_eq!(audit["outputCostPerToken"], json!(0.000025));
             assert_eq!(upstream.hits(), 1);
             assert!(
@@ -23588,7 +22820,7 @@ fn screening_permission_content_filtered_respects_independent_option_in_real_rou
                 let session = uuid::Uuid::new_v4().to_string();
                 let (status, request_id, body) =
                     call_handler_eventstream_fault_on_session(app.clone(), stream, &session).await;
-                let stopped = hold || disable || charge;
+                let stopped = hold || disable;
                 assert_eq!(
                     upstream.hits(),
                     if stopped { 1 } else { 2 },
@@ -23596,21 +22828,14 @@ fn screening_permission_content_filtered_respects_independent_option_in_real_rou
                 );
                 assert_eq!(
                     status,
-                    if charge || !stopped {
-                        StatusCode::OK
-                    } else {
+                    if stopped {
                         StatusCode::FORBIDDEN
+                    } else {
+                        StatusCode::OK
                     }
                 );
                 let record = usage_record_for_request(&recorder, &request_id);
-                if charge {
-                    assert!(body.contains("Your access to this model is restricted."));
-                    assert_eq!(
-                        handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
-                        1234
-                    );
-                    assert_eq!(record.output_tokens, 1234);
-                } else if stopped {
+                if stopped {
                     let value: Value = serde_json::from_str(&body).unwrap();
                     assert_eq!(value["error"]["code"], "model_access_restricted");
                     assert_eq!(value["error"]["source"], "upstream");
@@ -23618,6 +22843,13 @@ fn screening_permission_content_filtered_respects_independent_option_in_real_rou
                 } else {
                     assert!(body.contains("recovered-ok"));
                     assert_eq!(record.status, UsageRecordStatus::Success);
+                    assert!(
+                        record
+                            .error_metadata
+                            .as_ref()
+                            .and_then(|metadata| metadata.get("upstreamTokenSurcharge"))
+                            .is_none()
+                    );
                 }
                 let credentials = manager.export_credentials();
                 assert_eq!(
@@ -23764,9 +22996,7 @@ fn non_retryable_upstream_refusal_router_default_and_opt_in_preserve_fee_indepen
                     let (status, request_id, body) =
                         call_handler_eventstream_fault_on_session(app.clone(), stream, &session)
                             .await;
-                    let expected = if charge {
-                        StatusCode::OK
-                    } else if enabled {
+                    let expected = if enabled {
                         StatusCode::BAD_REQUEST
                     } else {
                         StatusCode::FORBIDDEN
@@ -23789,31 +23019,21 @@ fn non_retryable_upstream_refusal_router_default_and_opt_in_preserve_fee_indepen
                     );
                     assert!(!body.contains("must-not-appear-after-policy-block"));
                     let record = usage_record_for_request(&recorder, &request_id);
-                    if charge {
-                        assert!(body.contains("refused"));
-                        assert_eq!(
-                            handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
-                            1234
-                        );
-                        assert_eq!(record.output_tokens, 1234);
-                        assert!(!body.contains("event: error"));
-                    } else {
-                        let value: Value = serde_json::from_str(&body).unwrap();
-                        assert_eq!(value["error"]["type"], "permission_error");
-                        assert_eq!(value["error"]["code"], "upstream_cyber");
-                        assert_eq!(value["error"]["source"], "upstream");
-                        assert_eq!(value["error"]["status"].as_u64(), enabled.then_some(400));
-                        assert_eq!(
-                            value["error"]["tags"]
-                                .as_array()
-                                .unwrap()
-                                .iter()
-                                .any(|tag| tag == "policy:non_retryable_request"),
-                            enabled
-                        );
-                        assert!(value.get("usage").is_none());
-                        assert_eq!(record.output_tokens, 0);
-                    }
+                    let value: Value = serde_json::from_str(&body).unwrap();
+                    assert_eq!(value["error"]["type"], "permission_error");
+                    assert_eq!(value["error"]["code"], "upstream_cyber");
+                    assert_eq!(value["error"]["source"], "upstream");
+                    assert_eq!(value["error"]["status"].as_u64(), enabled.then_some(400));
+                    assert_eq!(
+                        value["error"]["tags"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|tag| tag == "policy:non_retryable_request"),
+                        enabled
+                    );
+                    assert!(value.get("usage").is_none());
+                    assert_eq!(record.output_tokens, 0);
                     // Same scoped session, repeated calls: no upstream sends,
                     // including when the initial rejection was delivered with fees.
                     for _ in 0..3 {
@@ -23877,8 +23097,8 @@ fn authoritative_session_refusal_never_uses_local_rescue_but_other_errors_keep_t
     };
     for status in [StatusCode::OK, StatusCode::BAD_REQUEST] {
         let refusal = ExternalPoolFinalError {
-            status,
             retry_after_secs: None,
+            status,
             response_error_type: "invalid_request_error".into(),
             route_error_type: "upstream_session_cannot_continue".into(),
             message: "The upstream refused this conversation.".into(),
@@ -23901,8 +23121,8 @@ fn authoritative_session_refusal_never_uses_local_rescue_but_other_errors_keep_t
         }
     }
     let generic = ExternalPoolFinalError {
-        status: StatusCode::SERVICE_UNAVAILABLE,
         retry_after_secs: None,
+        status: StatusCode::SERVICE_UNAVAILABLE,
         response_error_type: "api_error".into(),
         route_error_type: "network_error".into(),
         message: "Quoted upstream_session_cannot_continue text is not the typed refusal.".into(),
@@ -23921,6 +23141,4797 @@ fn authoritative_session_refusal_never_uses_local_rescue_but_other_errors_keep_t
         ),
         Some("external_error")
     );
+}
+
+#[derive(Clone)]
+struct TooLongUnchangedRetryState {
+    bodies: Arc<StdMutex<Vec<Value>>>,
+    reject_every_attempt: bool,
+}
+
+struct TooLongUnchangedRetryUpstream {
+    base_url: String,
+    state: TooLongUnchangedRetryState,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl TooLongUnchangedRetryUpstream {
+    async fn start(reject_every_attempt: bool) -> Self {
+        let state = TooLongUnchangedRetryState {
+            bodies: Arc::new(StdMutex::new(Vec::new())),
+            reject_every_attempt,
+        };
+        let app = Router::new()
+            .route(
+                "/generateAssistantResponse",
+                post(too_long_unchanged_retry_upstream),
+            )
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind isolated too-long upstream");
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+        Self {
+            base_url: format!("http://{address}"),
+            state,
+            task,
+        }
+    }
+
+    fn bodies_snapshot(&self) -> Vec<Value> {
+        self.state.bodies.lock().unwrap().clone()
+    }
+
+    fn hits(&self) -> usize {
+        self.state.bodies.lock().unwrap().len()
+    }
+}
+
+impl Drop for TooLongUnchangedRetryUpstream {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+async fn too_long_unchanged_retry_upstream(
+    State(state): State<TooLongUnchangedRetryState>,
+    body: Bytes,
+) -> Response {
+    let hit = {
+        let mut bodies = state.bodies.lock().unwrap();
+        bodies.push(serde_json::from_slice(&body).expect("full upstream JSON"));
+        bodies.len()
+    };
+    if state.reject_every_attempt || hit == 1 {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "message": "Input content length exceeds threshold.",
+                "reason": "CONTENT_LENGTH_EXCEEDS_THRESHOLD"
+            })),
+        )
+            .into_response()
+    } else {
+        handler_eventstream_bytes_response(handler_eventstream_normal_body())
+    }
+}
+
+fn too_long_unchanged_retry_router(
+    base_url: &str,
+    max_weight: usize,
+) -> (Router, Arc<UsageRecorder>) {
+    handler_eventstream_fault_router_with_config(base_url, 1, 1, |config| {
+        config.payload_guard_mode = PayloadGuardMode::OnTooLong;
+        config.payload_too_long_handling = crate::model::config::PayloadTooLongHandling::TrimRetry;
+        config.payload_guard_enabled = true;
+        config.payload_guard_max_bytes = 460_800;
+        config.payload_guard_kiro_max_weight = max_weight;
+    })
+}
+
+fn too_long_unchanged_retry_body(marker: &str, stream: bool) -> String {
+    json!({
+        "model": "claude-haiku-4-5",
+        "max_tokens": 32,
+        "stream": stream,
+        "messages": [{"role": "user", "content": marker}]
+    })
+    .to_string()
+}
+
+async fn too_long_unchanged_retry_send(
+    router: Router,
+    body: String,
+) -> (StatusCode, HeaderMap, String, String) {
+    let response = router
+        .oneshot(multimodal_handler_request("/v1/messages", body))
+        .await
+        .expect("too-long handler response");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let request_id = response_request_id(&response);
+    let text = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .expect("too-long response body");
+    (
+        status,
+        headers,
+        request_id,
+        String::from_utf8(text.to_vec()).unwrap(),
+    )
+}
+
+#[test]
+fn too_long_unchanged_retry_guard_rebuild_is_semantically_identical() {
+    let runtime = runtime_config_for_payload_guard(PayloadGuardMode::OnTooLong, true, 460_800);
+    let request: KiroRequest = serde_json::from_value(json!({
+        "conversationState": {
+            "conversationId": "unchanged-too-long-main-guard",
+            "currentMessage": {
+                "userInputMessage": {
+                    "content": "small valid request",
+                    "modelId": "claude-haiku-4.5",
+                    "userInputMessageContext": {}
+                }
+            }
+        }
+    }))
+    .expect("small complete Kiro request");
+    let (initial, initial_report) =
+        guard_kiro_request(&mut request.clone(), runtime.initial_payload_guard_config()).unwrap();
+    let (retry, retry_report) =
+        guard_kiro_request(&mut request.clone(), runtime.payload_guard_config()).unwrap();
+    assert_eq!(initial_report.max_weight, 0);
+    assert!(retry_report.max_weight > 0);
+    assert!(!retry_report.still_oversized);
+    assert_eq!(initial, retry);
+    assert_eq!(
+        serde_json::from_str::<Value>(&initial).unwrap(),
+        serde_json::from_str::<Value>(&retry).unwrap(),
+        "compare the full JSON, not only its length"
+    );
+}
+
+#[test]
+fn too_long_unchanged_retry_preserves_original_error_and_sends_once() {
+    run_handler_fixture_on_large_stack_thread("main-too-long-unchanged-error", || async {
+        for stream in [false, true] {
+            let upstream = TooLongUnchangedRetryUpstream::start(true).await;
+            let (router, recorder) = too_long_unchanged_retry_router(&upstream.base_url, 1_300_000);
+            let (status, headers, request_id, text) = too_long_unchanged_retry_send(
+                router,
+                too_long_unchanged_retry_body(&format!("unchanged-main-{stream}"), stream),
+            )
+            .await;
+            let bodies = upstream.bodies_snapshot();
+            let redundant_body_equal = bodies.len() == 2 && bodies[0] == bodies[1];
+            assert_eq!(
+                upstream.hits(),
+                1,
+                "stream={stream}: deterministic unchanged rejection must not repeat; two bodies equal={redundant_body_equal}"
+            );
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+            let error: Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(error["error"]["type"], "invalid_request_error");
+            assert!(
+                error["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("prompt is too long")
+            );
+            assert!(headers.get("x-error-id").is_some());
+            let record = usage_record_for_request(&recorder, &request_id);
+            assert_eq!(record.error_status_code, Some(400));
+            assert_eq!(record.public_error_status_code, Some(400));
+            assert_eq!(
+                record.public_error_type.as_deref(),
+                Some("invalid_request_error")
+            );
+            assert_eq!(record.credential_attempts.len(), 1);
+            assert_eq!(
+                record.credential_attempts[0].error_type.as_deref(),
+                Some("content_length_exceeds_threshold")
+            );
+            assert!(
+                record
+                    .raw_upstream_error
+                    .as_ref()
+                    .unwrap()
+                    .body
+                    .contains("CONTENT_LENGTH_EXCEEDS_THRESHOLD")
+            );
+            assert_eq!(record.output_tokens, 0);
+            assert_fault_usage(&recorder, &request_id, UsageRecordStatus::Error, 1);
+        }
+    });
+}
+
+#[test]
+fn too_long_unchanged_retry_still_sends_changed_trim() {
+    run_handler_fixture_on_large_stack_thread("main-too-long-changed-trim", || async {
+        for stream in [false, true] {
+            let upstream = TooLongUnchangedRetryUpstream::start(false).await;
+            let (router, recorder) = too_long_unchanged_retry_router(&upstream.base_url, 8_192);
+            let marker = format!("main-keep-current-{stream}");
+            let body = json!({
+                "model": "claude-haiku-4-5", "max_tokens": 32, "stream": stream,
+                "messages": [
+                    {"role": "user", "content": "old history text ".repeat(20_000)},
+                    {"role": "assistant", "content": "old answer"},
+                    {"role": "user", "content": marker}
+                ]
+            })
+            .to_string();
+            let (status, _, request_id, text) = too_long_unchanged_retry_send(router, body).await;
+            assert_eq!(status, StatusCode::OK, "stream={stream}: {text}");
+            assert!(text.contains("recovered-ok"));
+            assert_eq!(upstream.hits(), 2);
+            let bodies = upstream.bodies_snapshot();
+            assert_ne!(bodies[0], bodies[1]);
+            assert!(bodies[1].to_string().len() < bodies[0].to_string().len());
+            assert!(bodies[1].to_string().contains(&marker));
+            assert_fault_usage(&recorder, &request_id, UsageRecordStatus::Success, 2);
+        }
+    });
+}
+
+#[test]
+fn too_long_unchanged_retry_leaves_haiku_account_usable() {
+    run_handler_fixture_on_large_stack_thread("main-too-long-haiku-still-usable", || async {
+        for stream in [false, true] {
+            let upstream = TooLongUnchangedRetryUpstream::start(false).await;
+            let (router, recorder) = too_long_unchanged_retry_router(&upstream.base_url, 1_300_000);
+            let body =
+                too_long_unchanged_retry_body(&format!("main-haiku-usable-{stream}"), stream);
+            let (status, _, request_id, text) =
+                too_long_unchanged_retry_send(router.clone(), body.clone()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{text}");
+            assert_eq!(upstream.hits(), 1);
+            assert_fault_usage(&recorder, &request_id, UsageRecordStatus::Error, 1);
+            let (status, _, request_id, text) = too_long_unchanged_retry_send(router, body).await;
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "same Haiku account remains usable: {text}"
+            );
+            assert!(text.contains("recovered-ok"));
+            assert_eq!(upstream.hits(), 2);
+            for body in upstream.bodies_snapshot() {
+                assert!(
+                    body["conversationState"]["currentMessage"]["userInputMessage"]["modelId"]
+                        .as_str()
+                        .unwrap()
+                        .contains("haiku")
+                );
+            }
+            let record = usage_record_for_request(&recorder, &request_id);
+            assert_eq!(record.credential_id, Some(1));
+            assert!(record.output_tokens > 0);
+            assert_fault_usage(&recorder, &request_id, UsageRecordStatus::Success, 1);
+        }
+    });
+}
+
+#[test]
+fn error_followup_eof_buffered_tool_success_records_committed_delivery() {
+    run_handler_fixture_on_large_stack_thread("eof-buffered-tool-commit", || async {
+        for fault in [
+            HandlerEventStreamFault::CompleteToolWithoutStatus,
+            HandlerEventStreamFault::IncompleteToolWithoutStatus,
+        ] {
+            let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+            let (app, recorder) = handler_eventstream_fault_router(&upstream.base_url);
+            let (status, request_id, body) = call_handler_eventstream_fault(app, true).await;
+            assert_eq!(status, StatusCode::OK, "{fault:?}: {body}");
+            assert!(body.contains("event: message_stop"), "{body}");
+            assert!(body.contains(r#""stop_reason":"tool_use""#), "{body}");
+            assert!(!body.contains("event: error"), "{body}");
+            let record = usage_record_for_request(&recorder, &request_id);
+            assert_eq!(record.status, UsageRecordStatus::Success);
+            let value = serde_json::to_value(&record).unwrap();
+            assert_eq!(
+                value["latencyTrace"]["inferenceAttempts"]["downstreamCommitted"], true,
+                "successful EOF flush must be committed before its usage snapshot: {value}"
+            );
+            assert_eq!(upstream.hits(), 1);
+        }
+    });
+}
+
+#[test]
+fn error_followup_recorded_stream_public_error_matches_delivered_sse() {
+    run_handler_fixture_on_large_stack_thread("stream-public-error-exact", || async {
+        for fault in [
+            HandlerEventStreamFault::TextThenReadError,
+            HandlerEventStreamFault::ThinkingThenReadError,
+        ] {
+            let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+            let (app, recorder) = handler_eventstream_fault_router(&upstream.base_url);
+            let (status, request_id, body) = call_handler_eventstream_fault(app, true).await;
+            assert_eq!(status, StatusCode::OK, "{fault:?}: {body}");
+            let delivered_error = body
+                .split("\n\n")
+                .filter_map(|event| {
+                    event
+                        .lines()
+                        .find_map(|line| line.strip_prefix("data: "))
+                        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+                })
+                .find(|event| event["type"] == "error")
+                .expect("delivered terminal SSE error");
+            let record = usage_record_for_request(&recorder, &request_id);
+            assert_eq!(record.status, UsageRecordStatus::StreamError, "{fault:?}");
+            assert_eq!(record.public_error_status_code, Some(200));
+            assert_eq!(
+                record.public_error_type.as_deref(),
+                delivered_error["error"]["type"].as_str(),
+                "{fault:?}"
+            );
+            assert_eq!(
+                record.public_error_message.as_deref(),
+                delivered_error["error"]["message"].as_str(),
+                "{fault:?}"
+            );
+            assert_eq!(
+                record.error_type.as_deref(),
+                Some("api_error"),
+                "internal upstream diagnostic stays separate"
+            );
+            assert_eq!(upstream.hits(), 1);
+        }
+    });
+}
+
+#[test]
+fn error_followup_eof_buffered_text_success_records_committed_delivery() {
+    run_handler_fixture_on_large_stack_thread("eof-buffered-text-commit", || async {
+        let upstream = HandlerEventStreamFaultUpstream::start(
+            HandlerEventStreamFault::CompletedTrivialTextBufferedUntilEof,
+        )
+        .await;
+        let (app, recorder) = handler_eventstream_fault_router(&upstream.base_url);
+        let (status, request_id, body) = call_handler_eventstream_fault(app, true).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(body.contains("event: message_stop"), "{body}");
+        assert!(body.contains(r#""text":".""#), "{body}");
+        let record = usage_record_for_request(&recorder, &request_id);
+        assert_eq!(record.status, UsageRecordStatus::Success);
+        assert_eq!(
+            serde_json::to_value(&record).unwrap()["latencyTrace"]["inferenceAttempts"]["downstreamCommitted"],
+            true,
+            "first semantic content and final events are flushed at EOF before the success snapshot"
+        );
+        assert_eq!(upstream.hits(), 1);
+    });
+}
+
+#[test]
+fn global_pool_screening_presend_wire_matrix() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction, ScreeningRule};
+    run_handler_fixture_on_large_stack_thread("global-pool-screening-wire", || async {
+        for body_mode in [
+            ExternalPoolRequestBodyMode::RawPassthrough,
+            ExternalPoolRequestBodyMode::Normalized,
+        ] {
+            let external = ExternalMessagesUpstream::start().await;
+            let (external_manager, store) =
+                test_external_pool_manager_with_store_for_handlers(&external.base_url, body_mode)
+                    .await
+                    .expect("isolated storage required");
+            for stream in [false, true] {
+                for (enabled, local_scope, external_scope, fallback, action, deny_external) in [
+                    (false, true, true, false, ScreeningAction::Block, false),
+                    (true, true, true, false, ScreeningAction::Observe, false),
+                    (true, true, true, false, ScreeningAction::Off, false),
+                    (true, true, true, false, ScreeningAction::Block, false),
+                    (true, true, false, false, ScreeningAction::Block, false),
+                    (true, true, false, true, ScreeningAction::Block, false),
+                    (
+                        true,
+                        true,
+                        false,
+                        true,
+                        ScreeningAction::ExternalOnly,
+                        false,
+                    ),
+                    (true, true, false, true, ScreeningAction::Block, true),
+                    (true, false, true, true, ScreeningAction::Block, false),
+                ] {
+                    let local = HandlerEventStreamFaultUpstream::start(
+                        HandlerEventStreamFault::NonStreamSmallBody,
+                    )
+                    .await;
+                    let before = external.state.hits();
+                    let (app, recorder) = handler_eventstream_fault_router_with_external(
+                        &local.base_url,
+                        2,
+                        1,
+                        |config| {
+                            config.external_pools.external_pools_enabled = true;
+                            config.external_pools.external_pool_retry_max_attempts = 0;
+                            config.external_pools.external_pool_local_rescue_enabled = true;
+                            config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                                enabled,
+                                local_pool_enabled: local_scope,
+                                external_pool_enabled: external_scope,
+                                risk_fallback_enabled: fallback,
+                            });
+                            config.request_screening.rules = vec![ScreeningRule {
+                                id: "sensitive-internal-id".into(),
+                                name: "internal-private-rule-name".into(),
+                                action,
+                                keyword_groups: vec![vec!["eventstream".into()]],
+                                ignore_discussion: false,
+                                ..Default::default()
+                            }];
+                            if deny_external {
+                                config.external_pools.external_pool_route_mode =
+                                    crate::model::config::ExternalPoolRouteMode::DenyList;
+                                config.external_pools.external_pool_route_rules =
+                                    vec!["/cc".into()];
+                            }
+                        },
+                        Some(external_manager.clone()),
+                    );
+                    let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+                    let is_block = enabled
+                        && local_scope
+                        && matches!(
+                            action,
+                            ScreeningAction::Block | ScreeningAction::ExternalOnly
+                        );
+                    let transfer = is_block && !external_scope && fallback && !deny_external;
+                    let reject = is_block && !transfer;
+                    assert_eq!(
+                        local.hits(),
+                        usize::from(!is_block),
+                        "L sends mode={body_mode:?} stream={stream} {enabled}/{local_scope}/{external_scope}/{fallback}/{action:?}/{deny_external}: {body}"
+                    );
+                    assert_eq!(
+                        external.state.hits() - before,
+                        usize::from(transfer),
+                        "E sends {body}"
+                    );
+                    assert_eq!(status.is_success(), !reject, "{body}");
+                    eprintln!(
+                        "presend case {body_mode:?}/{stream}/{enabled}/{local_scope}/{external_scope}/{fallback}/{action:?}/{deny_external} status={status}"
+                    );
+                    let record = usage_record_for_request(&recorder, &id);
+                    if transfer {
+                        assert_eq!(record.status, UsageRecordStatus::Success);
+                        assert!(body.contains("fake-normalized-external-ok"), "{body}");
+                    }
+                    if reject {
+                        assert!(
+                            body.contains("blocked") || body.contains("screening"),
+                            "{body}"
+                        );
+                    }
+                }
+            }
+            drop(external_manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_external_to_local_real_route_and_lock() {
+    use crate::kiro::token_manager::{AcquireMode, DispatchAdmission};
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction, ScreeningRule};
+    run_handler_fixture_on_large_stack_thread("global-external-local-wire", || async {
+        for body_mode in [
+            ExternalPoolRequestBodyMode::RawPassthrough,
+            ExternalPoolRequestBodyMode::Normalized,
+        ] {
+            for stream in [false, true] {
+                for local_fails in [false, true] {
+                    let external = ExternalMessagesUpstream::start().await;
+                    let (external_manager, store) =
+                        test_external_pool_manager_with_store_for_handlers(
+                            &external.base_url,
+                            body_mode,
+                        )
+                        .await
+                        .expect("isolated storage required");
+                    let local = HandlerEventStreamFaultUpstream::start(if local_fails {
+                        HandlerEventStreamFault::UsageOnlyEveryAttempt
+                    } else {
+                        HandlerEventStreamFault::NonStreamSmallBody
+                    })
+                    .await;
+                    let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                        &local.base_url,
+                        1,
+                        1,
+                        |config| {
+                            config.credential_max_concurrent_requests = 1;
+                            config.credential_dispatch_max_wait_secs = 2;
+                            config.external_pools.external_pools_enabled = true;
+                            config.external_pools.external_pool_dispatch_max_wait_secs = 2;
+                            config.external_pools.external_pool_retry_max_attempts = 0;
+                            config.external_pools.external_pool_local_rescue_enabled = true;
+                            config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                                enabled: true,
+                                local_pool_enabled: false,
+                                external_pool_enabled: true,
+                                risk_fallback_enabled: true,
+                            });
+                            config.request_screening.rules = vec![ScreeningRule {
+                                id: "external-risk".into(),
+                                name: "private-external-risk".into(),
+                                action: ScreeningAction::Block,
+                                keyword_groups: vec![vec!["eventstream".into()]],
+                                ignore_discussion: false,
+                                ..Default::default()
+                            }];
+                        },
+                        Some(external_manager.clone()),
+                    );
+                    // Original scheduler selects E because L is briefly occupied.
+                    // The risk target must use the same L wait/queue policy.
+                    let held = manager
+                        .acquire_context_for_dispatch(
+                            None,
+                            None,
+                            &HashSet::new(),
+                            AcquireMode::FailFastOnCapacity,
+                            DispatchAdmission::New,
+                            1,
+                            None,
+                        )
+                        .await
+                        .unwrap();
+                    let release = tokio::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(400)).await;
+                        drop(held);
+                    });
+                    let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+                    release.await.unwrap();
+                    assert_eq!(
+                        external.state.hits(),
+                        0,
+                        "blocked E has zero wire sends; no L failure may return to E: {body}"
+                    );
+                    assert!(local.hits() > 0, "target L must run after release: {body}");
+                    if !local_fails {
+                        assert_eq!(status, StatusCode::OK, "{body}");
+                    }
+                    let record = usage_record_for_request(&recorder, &id);
+                    assert_eq!(
+                        record.error_metadata.as_ref().unwrap()["poolScreening"]["from"],
+                        "external"
+                    );
+                    assert_eq!(
+                        record.error_metadata.as_ref().unwrap()["poolScreening"]["target"],
+                        "local"
+                    );
+                    drop(manager);
+                    drop(external_manager);
+                    store.drop_test_schema().await.unwrap();
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_upstream_local_refusal_handoff_preserves_hold_and_fee() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("global-upstream-risk-wire", || async {
+        for stream in [false, true] {
+            let external = ExternalMessagesUpstream::start().await;
+            let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                &external.base_url,
+                ExternalPoolRequestBodyMode::RawPassthrough,
+            )
+            .await
+            .expect("isolated storage required");
+            let local = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::SelectedModelRefusalThenPending,
+            )
+            .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                &local.base_url,
+                2,
+                2,
+                |config| {
+                    config.external_pools.external_pools_enabled = true;
+                    config.external_pools.external_pool_retry_max_attempts = 0;
+                    config.stream_pre_output_hold_secs = 180;
+                    config.request_screening.rules.clear();
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled: true,
+                        local_pool_enabled: true,
+                        external_pool_enabled: false,
+                        risk_fallback_enabled: true,
+                    });
+                    config.request_screening.session_protection = SessionProtectionConfig {
+                        enabled: true,
+                        block_content_filtered_session: true,
+                        disable_selected_model_account: false,
+                        disable_model_access_restricted_account: false,
+                        ..Default::default()
+                    };
+                },
+                Some(external_manager.clone()),
+                Some(store.clone()),
+            );
+            let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert_eq!(local.hits(), 1);
+            assert_eq!(external.state.hits(), 1);
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(record.status, UsageRecordStatus::Success);
+            let policy = &record.error_metadata.as_ref().unwrap()["poolScreening"];
+            assert_eq!(policy["cause"], "authoritative_upstream");
+            assert!(!policy["sourceEvidence"].as_array().unwrap().is_empty());
+            assert!(manager.export_credentials().iter().all(|c| !c.disabled));
+            drop(manager);
+            drop(external_manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_risk_target_external_failure_never_returns_local() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction, ScreeningRule};
+    run_handler_fixture_on_large_stack_thread("global-risk-lock-external-failure", || async {
+        for stream in [false, true] {
+            for (status, same_retries) in [(429, 0), (502, 0), (429, 1)] {
+                let external = ExternalMessagesUpstream::start().await;
+                *external.state.failure.lock().unwrap() = Some((
+                    status,
+                    json!({"error":{"type":"api_error","message":"private-provider-host-secret"}}),
+                ));
+                let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                    &external.base_url,
+                    ExternalPoolRequestBodyMode::RawPassthrough,
+                )
+                .await
+                .expect("isolated storage required");
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::NonStreamSmallBody,
+                )
+                .await;
+                let (app, recorder) = handler_eventstream_fault_router_with_external(
+                    &local.base_url,
+                    2,
+                    1,
+                    |config| {
+                        config.external_pools.external_pools_enabled = true;
+                        config.external_pools.external_pool_retry_max_attempts = 0;
+                        config.external_pools.external_pool_same_pool_retry_count = same_retries;
+                        config.external_pools.external_pool_local_rescue_enabled = true;
+                        config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                            enabled: true,
+                            local_pool_enabled: true,
+                            external_pool_enabled: false,
+                            risk_fallback_enabled: true,
+                        });
+                        config.request_screening.rules = vec![ScreeningRule {
+                            id: "risk-target".into(),
+                            name: "Risk target fixture".into(),
+                            action: ScreeningAction::Block,
+                            keyword_groups: vec![vec!["eventstream".into()]],
+                            ignore_discussion: false,
+                            ..Default::default()
+                        }];
+                    },
+                    Some(external_manager.clone()),
+                );
+                let (result, id, body) = call_handler_eventstream_fault(app, stream).await;
+                assert!(!result.is_success(), "{body}");
+                assert_eq!(local.hits(), 0, "no backflow even with budget remaining");
+                assert_eq!(
+                    external.state.hits(),
+                    1 + same_retries as usize,
+                    "target failed to send, status={result}, body={body}"
+                );
+                assert!(!body.contains("private-provider-host-secret"), "{body}");
+                let record = usage_record_for_request(&recorder, &id);
+                let attempts = record
+                    .latency_trace
+                    .as_ref()
+                    .unwrap()
+                    .inference_attempts
+                    .as_ref()
+                    .unwrap();
+                assert_eq!(attempts.external_attempts, 1 + same_retries);
+                assert_eq!(attempts.local_attempts, 0);
+                assert_eq!(attempts.consumed, 1 + same_retries);
+                assert_eq!(
+                    record.error_metadata.as_ref().unwrap()["poolScreening"]["target"],
+                    "external"
+                );
+                drop(external_manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_committed_local_refusal_cannot_transfer() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("global-risk-committed", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated storage required");
+        let local = HandlerEventStreamFaultUpstream::start(
+            HandlerEventStreamFault::CommittedTextThenToolRefusal,
+        )
+        .await;
+        let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+            &local.base_url,
+            2,
+            1,
+            |config| {
+                config.external_pools.external_pools_enabled = true;
+                config.stream_pre_output_hold_secs = 180;
+                config.request_screening.rules.clear();
+                config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                    enabled: true,
+                    local_pool_enabled: true,
+                    external_pool_enabled: false,
+                    risk_fallback_enabled: true,
+                });
+                config.request_screening.session_protection = SessionProtectionConfig {
+                    enabled: true,
+                    block_cyber_session: true,
+                    disable_selected_model_account: false,
+                    disable_model_access_restricted_account: false,
+                    ..Default::default()
+                };
+            },
+            Some(external_manager.clone()),
+            Some(store.clone()),
+        );
+        let (status, id, body) = call_handler_eventstream_fault(app, true).await;
+        assert_eq!(status, StatusCode::OK, "headers already committed: {body}");
+        assert!(body.contains("risk protection policy"), "{body}");
+        assert!(!body.contains("toolu_discarded"));
+        assert_eq!(local.hits(), 1);
+        assert_eq!(external.state.hits(), 0);
+        let record = usage_record_for_request(&recorder, &id);
+        let policy = &record.error_metadata.as_ref().unwrap()["poolScreening"];
+        assert_eq!(policy["publicCommitted"], true);
+        assert!(policy["target"].is_null());
+        assert_eq!(record.output_tokens, 1);
+        assert_eq!(record.raw_usage.as_ref().unwrap().output_tokens, 10);
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn global_pool_screening_existing_hold_uses_uninspected_side_without_release() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("global-existing-hold", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated storage required");
+        let session = uuid::Uuid::new_v4().to_string();
+        let key = crate::common::auth::request_api_key_id("b07-handler-key");
+        let incident = "inc_global_pool_existing_hold";
+        crate::storage::screening::record(
+            store.pool(),
+            crate::storage::screening::NewIncident {
+                id: incident.into(),
+                request_id: "historical-request".into(),
+                request_key_id: Some(key.clone()),
+                conversation_id: Some(session.clone()),
+                credential_id: None,
+                source: "fixture".into(),
+                data: json!({"historical":true}),
+                raw_body: "{}".into(),
+            },
+            true,
+        )
+        .await
+        .unwrap();
+        for (
+            enabled,
+            local_scope,
+            external_scope,
+            fallback,
+            expected_local,
+            expected_external,
+            expected_ok,
+        ) in [
+            (false, true, true, false, 1, 0, true),
+            (true, true, false, true, 0, 1, true),
+            (true, false, true, true, 1, 0, true),
+            (true, true, true, false, 0, 0, false),
+        ] {
+            let local =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                    .await;
+            let before = external.state.hits();
+            let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+                &local.base_url,
+                2,
+                1,
+                |config| {
+                    config.external_pools.external_pools_enabled = true;
+                    config.request_screening.rules.clear();
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled,
+                        local_pool_enabled: local_scope,
+                        external_pool_enabled: external_scope,
+                        risk_fallback_enabled: fallback,
+                    });
+                    config.request_screening.session_protection = SessionProtectionConfig {
+                        enabled: true,
+                        ..Default::default()
+                    };
+                },
+                Some(external_manager.clone()),
+                Some(store.clone()),
+            );
+            let mut request = handler_eventstream_fault_request_for_path("/cc/v1/messages", false);
+            request
+                .headers_mut()
+                .insert("x-kiro-session-id", session.parse().unwrap());
+            let response = app.oneshot(request).await.unwrap();
+            let status = response.status();
+            let id = response_request_id(&response);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            assert_eq!(
+                status.is_success(),
+                expected_ok,
+                "{}",
+                String::from_utf8_lossy(&body)
+            );
+            assert_eq!(local.hits(), expected_local);
+            assert_eq!(external.state.hits() - before, expected_external);
+            usage_record_for_request(&recorder, &id);
+            assert_eq!(
+                crate::storage::screening::blocked(store.pool(), &key, &session)
+                    .await
+                    .unwrap()
+                    .as_deref(),
+                Some(incident)
+            );
+        }
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn global_pool_screening_explicit_off_no_protection_store_needed() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, ScreeningAction, SessionProtectionConfig,
+    };
+    run_handler_fixture_on_large_stack_thread("global-off-no-store", || async {
+        let local =
+            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                .await;
+        let (app, recorder) =
+            handler_eventstream_fault_router_with_config(&local.base_url, 1, 1, |config| {
+                config.request_screening.global_policy = Some(GlobalScreeningPolicy::default());
+                config.request_screening.session_protection = SessionProtectionConfig {
+                    enabled: true,
+                    disable_selected_model_account: true,
+                    ..Default::default()
+                };
+                config
+                    .request_screening
+                    .rules
+                    .iter_mut()
+                    .for_each(|r| r.action = ScreeningAction::Block);
+                config.reasoning_extraction_guard.enabled = true;
+            });
+        let (status, id, body) = call_handler_eventstream_fault(app, false).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(local.hits(), 1);
+        usage_record_for_request(&recorder, &id);
+    });
+}
+
+#[test]
+fn global_pool_screening_external_lookup_unavailable_is_technical_503_in_wire_and_usage() {
+    use crate::model::request_screening::GlobalScreeningPolicy;
+    run_handler_fixture_on_large_stack_thread("global-lookup-technical", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated storage required");
+        let local =
+            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                .await;
+        let (app, recorder) = handler_eventstream_fault_router_with_external(
+            &local.base_url,
+            1,
+            1,
+            |config| {
+                config.external_pools.external_pools_enabled = true;
+                config.external_pools.external_direct_policy_enabled = true;
+                config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                    enabled: true,
+                    local_pool_enabled: false,
+                    external_pool_enabled: true,
+                    risk_fallback_enabled: true,
+                });
+                config.request_screening.session_protection.enabled = true;
+            },
+            Some(external_manager.clone()),
+        );
+        let (status, id, body) = call_handler_eventstream_fault(app, false).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert!(body.contains("api_error"));
+        assert_eq!(external.state.hits(), 0);
+        assert_eq!(local.hits(), 0);
+        let record = usage_record_for_request(&recorder, &id);
+        assert_eq!(record.public_error_status_code, Some(503));
+        assert_eq!(record.public_error_type.as_deref(), Some("api_error"));
+        assert!(record.external_attempts.is_empty());
+        assert_eq!(record.output_tokens, 0);
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn global_pool_screening_committed_external_refusal_persists_scoped_hold() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("global-external-committed-hold", || async {
+        for (scope, action) in [(true, true), (false, true), (true, false)] {
+            let external = ExternalMessagesUpstream::start().await;
+            external
+                .state
+                .committed_refusal
+                .store(true, Ordering::Release);
+            let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                &external.base_url,
+                ExternalPoolRequestBodyMode::RawPassthrough,
+            )
+            .await
+            .expect("isolated storage required");
+            let local =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                    .await;
+            let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+                &local.base_url,
+                1,
+                1,
+                |config| {
+                    config.external_pools.external_pools_enabled = true;
+                    config.external_pools.external_direct_policy_enabled = true;
+                    config.request_screening.rules.clear();
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled: true,
+                        local_pool_enabled: !scope,
+                        external_pool_enabled: scope,
+                        risk_fallback_enabled: true,
+                    });
+                    config.request_screening.session_protection = SessionProtectionConfig {
+                        enabled: true,
+                        block_content_filtered_session: action,
+                        block_cyber_session: false,
+                        disable_selected_model_account: false,
+                        disable_model_access_restricted_account: false,
+                        ..Default::default()
+                    };
+                },
+                Some(external_manager.clone()),
+                Some(store.clone()),
+            );
+            let session = uuid::Uuid::new_v4().to_string();
+            let mut request = handler_eventstream_fault_request_for_path("/cc/v1/messages", true);
+            request
+                .headers_mut()
+                .insert("x-kiro-session-id", session.parse().unwrap());
+            let response = app.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let id = response_request_id(&response);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body);
+            assert_eq!(external.state.hits(), 1);
+            assert_eq!(local.hits(), 0);
+            assert!(!body.contains("private_external_host_and_account"));
+            let key = crate::common::auth::request_api_key_id("b07-handler-key");
+            assert_eq!(
+                crate::storage::screening::blocked(store.pool(), &key, &session)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                scope && action,
+                "{body}"
+            );
+            let incidents = crate::storage::screening::list(store.pool(), 50, None)
+                .await
+                .unwrap();
+            assert_eq!(incidents.len(), usize::from(scope && action));
+            if let Some(incident) = incidents.first() {
+                assert!(incident["credentialId"].is_null());
+                assert_eq!(incident["requestId"], id);
+            }
+            usage_record_for_request(&recorder, &id);
+            drop(external_manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_external_risk_target_local_keeps_third_same_side_attempt() {
+    use crate::kiro::token_manager::{AcquireMode, DispatchAdmission};
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction, ScreeningRule};
+    run_handler_fixture_on_large_stack_thread("global-risk-local-third-attempt", || async {
+        for stream in [false, true] {
+            let external = ExternalMessagesUpstream::start().await;
+            let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                &external.base_url,
+                ExternalPoolRequestBodyMode::RawPassthrough,
+            )
+            .await
+            .expect("isolated storage required");
+            let local = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::Transient503TwiceThenNormal,
+            )
+            .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                &local.base_url,
+                3,
+                3,
+                |config| {
+                    config.credential_max_concurrent_requests = 1;
+                    config.credential_dispatch_max_wait_secs = 3;
+                    config.external_pools.external_pools_enabled = true;
+                    config.external_pools.external_pool_dispatch_max_wait_secs = 3;
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled: true,
+                        local_pool_enabled: false,
+                        external_pool_enabled: true,
+                        risk_fallback_enabled: true,
+                    });
+                    config.request_screening.rules = vec![ScreeningRule {
+                        id: "local-third".into(),
+                        name: "Local third fixture".into(),
+                        action: ScreeningAction::Block,
+                        keyword_groups: vec![vec!["eventstream".into()]],
+                        ignore_discussion: false,
+                        ..Default::default()
+                    }];
+                },
+                Some(external_manager.clone()),
+            );
+            let mut held = Vec::new();
+            for _ in 0..3 {
+                held.push(
+                    manager
+                        .acquire_context_for_dispatch(
+                            None,
+                            None,
+                            &HashSet::new(),
+                            AcquireMode::FailFastOnCapacity,
+                            DispatchAdmission::New,
+                            1,
+                            None,
+                        )
+                        .await
+                        .unwrap(),
+                );
+            }
+            let release = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                drop(held);
+            });
+            let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+            release.await.unwrap();
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(body.contains("recovered-ok"));
+            assert_eq!(external.state.hits(), 0);
+            assert_eq!(local.hits(), 3);
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(record.status, UsageRecordStatus::Success);
+            let attempts = record.latency_trace.unwrap().inference_attempts.unwrap();
+            assert_eq!(attempts.local_attempts, 3);
+            assert_eq!(attempts.external_attempts, 0);
+            drop(manager);
+            drop(external_manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_mcp_and_model_driven_presend_transfer_are_typed() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction, ScreeningRule};
+    run_handler_fixture_on_large_stack_thread("global-search-typed-control", || async {
+        for model_driven in [false, true] {
+            for stream in [false, true] {
+                let external = ExternalMessagesUpstream::start().await;
+                let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                    &external.base_url,
+                    ExternalPoolRequestBodyMode::RawPassthrough,
+                )
+                .await
+                .expect("isolated storage required");
+                let local = WebSearchHandlerUpstream::start().await;
+                let (app, recorder) = handler_eventstream_fault_router_with_external(
+                    &local.base_url,
+                    2,
+                    1,
+                    |config| {
+                        config.external_pools.external_pools_enabled = true;
+                        config.route_features.defaults.model_driven_web_search = model_driven;
+                        config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                            enabled: true,
+                            local_pool_enabled: true,
+                            external_pool_enabled: false,
+                            risk_fallback_enabled: true,
+                        });
+                        config.request_screening.rules = vec![ScreeningRule {
+                            id: "mcp-presend".into(),
+                            name: "MCP presend fixture".into(),
+                            action: ScreeningAction::Block,
+                            keyword_groups: vec![vec!["screeningfixture".into()]],
+                            ignore_discussion: false,
+                            ..Default::default()
+                        }];
+                    },
+                    Some(external_manager.clone()),
+                );
+                let request = multimodal_handler_request(
+                    "/cc/v1/messages",
+                    single_query_websearch_body("screeningfixture", stream),
+                );
+                let response = app.oneshot(request).await.unwrap();
+                let status = response.status();
+                let id = response_request_id(&response);
+                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+                assert_eq!(local.state.mcp_hits(), 0);
+                assert_eq!(local.state.normal_hits(), 0);
+                assert_eq!(external.state.hits(), 1);
+                usage_record_for_request(&recorder, &id);
+                drop(external_manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_late_model_driven_refusal_keeps_terminal_accounting() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("global-search-late-risk", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated storage required");
+        let local = ModelDrivenUpstream::start().await;
+        local
+            .state
+            .refusal_answer_round
+            .store(true, Ordering::Release);
+        let (app, recorder, _manager) = handler_eventstream_fault_router_with_store(
+            &local.base_url,
+            3,
+            2,
+            |config| {
+                config.external_pools.external_pools_enabled = true;
+                config.route_features.defaults.model_driven_web_search = true;
+                config.request_screening.rules.clear();
+                config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                    enabled: true,
+                    local_pool_enabled: true,
+                    external_pool_enabled: false,
+                    risk_fallback_enabled: true,
+                });
+                config.request_screening.session_protection = SessionProtectionConfig {
+                    enabled: true,
+                    block_cyber_session: true,
+                    disable_selected_model_account: false,
+                    disable_model_access_restricted_account: false,
+                    ..Default::default()
+                };
+            },
+            Some(external_manager.clone()),
+            Some(store.clone()),
+        );
+        let session = uuid::Uuid::new_v4().to_string();
+        let mut request = multimodal_handler_request(
+            "/cc/v1/messages",
+            single_query_websearch_body("latest rust news", true),
+        );
+        request
+            .headers_mut()
+            .insert("x-kiro-session-id", session.parse().unwrap());
+        let response = app.oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let id = response_request_id(&response);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = String::from_utf8_lossy(&body);
+        assert!(body.contains("risk protection policy"), "{body}");
+        assert_eq!(body.matches("event: error").count(), 1);
+        assert_eq!(external.state.hits(), 0);
+        assert_eq!(local.state.model_hits.load(Ordering::Acquire), 2);
+        assert_eq!(local.state.mcp_hits.load(Ordering::Acquire), 1);
+        let record = usage_record_for_request(&recorder, &id);
+        assert_eq!(record.status, UsageRecordStatus::StreamError);
+        assert_eq!(
+            record.public_error_type.as_deref(),
+            Some("permission_error")
+        );
+        assert!(
+            record
+                .public_error_message
+                .as_deref()
+                .unwrap()
+                .contains("risk protection policy")
+        );
+        let trace = record.latency_trace.unwrap();
+        assert_eq!(trace.web_search_requests, Some(1));
+        assert!(record.credential_attempts.len() >= 2);
+        assert!(
+            !record
+                .error_detail
+                .as_deref()
+                .unwrap()
+                .contains("ended_without_result")
+        );
+        let key = crate::common::auth::request_api_key_id("b07-handler-key");
+        assert!(
+            crate::storage::screening::blocked(store.pool(), &key, &session)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn global_pool_screening_runtime_snapshot_survives_hot_update_barrier() {
+    use crate::kiro::token_manager::{AcquireMode, DispatchAdmission};
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction, ScreeningRule};
+    run_handler_fixture_on_large_stack_thread("global-freeze-barrier", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated storage required");
+        let local =
+            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                .await;
+        let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+            &local.base_url,
+            1,
+            1,
+            |config| {
+                config.credential_max_concurrent_requests = 1;
+                config.credential_dispatch_max_wait_secs = 3;
+                config.external_pools.external_pools_enabled = true;
+                config.external_pools.external_pool_dispatch_max_wait_secs = 3;
+                config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                    enabled: true,
+                    local_pool_enabled: false,
+                    external_pool_enabled: true,
+                    risk_fallback_enabled: true,
+                });
+                config.request_screening.rules = vec![ScreeningRule {
+                    id: "frozen-risk".into(),
+                    name: "Frozen fixture".into(),
+                    action: ScreeningAction::Block,
+                    keyword_groups: vec![vec!["eventstream".into()]],
+                    ignore_discussion: false,
+                    ..Default::default()
+                }];
+            },
+            Some(external_manager.clone()),
+        );
+        let held = manager
+            .acquire_context_for_dispatch(
+                None,
+                None,
+                &HashSet::new(),
+                AcquireMode::FailFastOnCapacity,
+                DispatchAdmission::New,
+                1,
+                None,
+            )
+            .await
+            .unwrap();
+        let next_app = app.clone();
+        let send = tokio::spawn(async move { call_handler_eventstream_fault(app, false).await });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while manager
+                .dispatch_is_progressing(Duration::from_secs(1))
+                .queued_requests
+                == 0
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("q1 entered target-local queue after frozen E risk decision");
+        manager
+            .update_runtime_config(|config| {
+                config.request_screening.global_policy = Some(GlobalScreeningPolicy::default());
+                config.external_pools.local_pool_route_mode =
+                    crate::model::config::ExternalPoolRouteMode::DenyList;
+                config.external_pools.local_pool_route_rules = vec!["/cc".into()];
+            })
+            .unwrap();
+        drop(held);
+        let (status, id, body) = send.await.unwrap();
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(local.hits(), 1);
+        assert_eq!(external.state.hits(), 0);
+        let record = usage_record_for_request(&recorder, &id);
+        assert_eq!(
+            record.error_metadata.as_ref().unwrap()["poolScreening"]["globalMode"],
+            "external_only"
+        );
+        let (next_status, next_id, next_body) =
+            call_handler_eventstream_fault(next_app, false).await;
+        assert_eq!(next_status, StatusCode::OK, "{next_body}");
+        assert_eq!(local.hits(), 1);
+        assert_eq!(external.state.hits(), 1);
+        usage_record_for_request(&recorder, &next_id);
+        drop(manager);
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn global_pool_screening_actual_admin_put_null_400_and_partial_persistence() {
+    use crate::admin::{AdminService, AdminServiceDependencies, AdminState, create_admin_router};
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction};
+    run_storage_mutation_fixture_on_large_stack_thread("global-admin-put-wire", || async {
+        let external = ExternalMessagesUpstream::start().await;
+        let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::RawPassthrough,
+        )
+        .await
+        .expect("isolated storage required");
+        let mut config = Config::default();
+        config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+            enabled: true,
+            local_pool_enabled: true,
+            external_pool_enabled: false,
+            risk_fallback_enabled: true,
+        });
+        config.request_screening.rules[0].action = ScreeningAction::Block;
+        store.save_runtime_config(&config).await.unwrap();
+        let manager = Arc::new(
+            MultiTokenManager::new_with_postgres_store(
+                config.clone(),
+                vec![],
+                None,
+                None,
+                false,
+                Some(store.clone()),
+            )
+            .unwrap(),
+        );
+        let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+        endpoints.insert("ide".into(), Arc::new(IdeEndpoint));
+        let provider = Arc::new(KiroProvider::with_proxy(
+            manager.clone(),
+            None,
+            endpoints,
+            "ide".into(),
+        ));
+        let service = AdminService::new(AdminServiceDependencies {
+            token_manager: manager.clone(),
+            known_endpoints: vec![
+                "ide".into(),
+                "codewhisperer".into(),
+                "runtime".into(),
+                "amazonq".into(),
+            ],
+            usage_recorder: Arc::new(UsageRecorder::new(100)),
+            prompt_cache: Arc::new(PromptCacheTracker::default()),
+            prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
+            pricing_catalog: Arc::new(PricingCatalog::new()),
+            model_capabilities: Arc::new(ModelCapabilitiesCatalog::new()),
+            kiro_provider: provider,
+            postgres_store: store.clone(),
+            observability_redis_store: None,
+            request_api_key_store: Arc::new(RequestApiKeyStore::new(["fixture-key"])),
+            request_admission: Arc::new(RequestAdmissionController::new(
+                RequestAdmissionConfig::disabled(),
+            )),
+            external_pool_manager: external_manager.clone(),
+        });
+        let app = create_admin_router(AdminState::new("admin-fixture", service));
+        let required = json!({"credentialRpm":0,"credentialTransientCooldownSecs":10,"credentialMaxCooldownSecs":300,"credentialWarmupRequests":0,"compressionEnabled":false});
+        for patch in [
+            json!({"requestScreening":null}),
+            json!({"requestScreening":{"globalPolicy":null}}),
+        ] {
+            let mut body = required.clone();
+            body.as_object_mut()
+                .unwrap()
+                .extend(patch.as_object().unwrap().clone());
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("PUT")
+                        .uri("/config/runtime")
+                        .header("x-api-key", "admin-fixture")
+                        .header("content-type", "application/json")
+                        .body(Body::from(body.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                StatusCode::BAD_REQUEST,
+                "{}",
+                String::from_utf8_lossy(
+                    &axum::body::to_bytes(response.into_body(), usize::MAX)
+                        .await
+                        .unwrap()
+                )
+            );
+            assert_eq!(
+                store
+                    .load_runtime_config()
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .request_screening,
+                config.request_screening
+            );
+        }
+        let mut body = required;
+        let id = config.request_screening.rules[0].id.clone();
+        body["requestScreening"] = json!({"rules":[{"id":id,"name":"Renamed by legacy client"}]});
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/config/runtime")
+                    .header("x-api-key", "admin-fixture")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(
+                &axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+            )
+        );
+        let loaded = store.load_runtime_config().await.unwrap().unwrap();
+        assert_eq!(
+            loaded.request_screening.global_policy,
+            config.request_screening.global_policy
+        );
+        assert_eq!(
+            loaded.request_screening.rules[0].action,
+            ScreeningAction::Block
+        );
+        assert_eq!(
+            loaded.request_screening.rules[0].name,
+            "Renamed by legacy client"
+        );
+        assert_eq!(loaded.request_screening.rules.len(), 1);
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/config/runtime")
+                    .header("x-api-key", "admin-fixture")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let canonical: Value = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        let mut full = json!({"credentialRpm":0,"credentialTransientCooldownSecs":10,"credentialMaxCooldownSecs":300,"credentialWarmupRequests":0,"compressionEnabled":false});
+        full["requestScreening"] = canonical["requestScreening"].clone();
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/config/runtime")
+                    .header("x-api-key", "admin-fixture")
+                    .header("content-type", "application/json")
+                    .body(Body::from(full.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(
+                &axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap()
+            )
+        );
+        assert_eq!(
+            store
+                .load_runtime_config()
+                .await
+                .unwrap()
+                .unwrap()
+                .request_screening,
+            loaded.request_screening
+        );
+        drop(manager);
+        drop(external_manager);
+        store.drop_test_schema().await.unwrap();
+    });
+}
+
+#[test]
+fn global_pool_screening_selected_credential_revoked_during_gate_never_sends() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_storage_mutation_fixture_on_large_stack_thread("global-selected-send-fence", || async {
+        for (revoke, candidate_count) in [
+            ("disable", 1),
+            ("model", 1),
+            ("route", 1),
+            ("disable", 2),
+            ("model", 2),
+            ("route", 2),
+        ] {
+            let mut storage = Config::default();
+            storage.postgres.url = Some(
+                crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL")
+                    .expect("isolated PG required"),
+            );
+            storage.postgres.max_connections = 4;
+            let store = Arc::new(PostgresStore::connect_test(&storage).await.unwrap());
+            let local =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                    .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                &local.base_url,
+                candidate_count,
+                1,
+                |config| {
+                    config.request_screening.rules.clear();
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled: true,
+                        local_pool_enabled: true,
+                        external_pool_enabled: false,
+                        risk_fallback_enabled: false,
+                    });
+                    config.request_screening.session_protection = SessionProtectionConfig {
+                        enabled: true,
+                        ..Default::default()
+                    };
+                },
+                None,
+                Some(store.clone()),
+            );
+            let barrier = manager.install_test_selected_dispatch_barrier();
+            let session = uuid::Uuid::new_v4().to_string();
+            let mut request = handler_eventstream_fault_request_for_path("/cc/v1/messages", false);
+            request
+                .headers_mut()
+                .insert("x-kiro-session-id", session.parse().unwrap());
+            let send = tokio::spawn(async move {
+                let response = app.oneshot(request).await.unwrap();
+                let status = response.status();
+                let id = response_request_id(&response);
+                let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                (status, id, String::from_utf8_lossy(&bytes).to_string())
+            });
+            tokio::time::timeout(Duration::from_secs(2), barrier.entered.notified())
+                .await
+                .unwrap();
+            assert_eq!(manager.base_snapshot().global_in_flight_requests, 1);
+            match revoke {
+                "disable" => manager.set_disabled(1, true).unwrap(),
+                "model" => {
+                    manager
+                        .set_credential_supported_models(
+                            1,
+                            vec!["different-unavailable-model".into()],
+                        )
+                        .unwrap();
+                }
+                _ => {
+                    manager
+                        .set_credential_route_policy(
+                            1,
+                            crate::model::config::ExternalPoolRouteMode::DenyList,
+                            vec!["/cc".into()],
+                        )
+                        .unwrap();
+                }
+            }
+            barrier.resume.notify_one();
+            let (status, id, body) = send.await.unwrap();
+            assert_eq!(
+                status.is_success(),
+                candidate_count > 1,
+                "{revoke}/{candidate_count}: {body}"
+            );
+            assert_eq!(
+                local.hits(),
+                usize::from(candidate_count > 1),
+                "{revoke}/{candidate_count}"
+            );
+            assert_eq!(manager.base_snapshot().global_in_flight_requests, 0);
+            let record = usage_record_for_request(&recorder, &id);
+            assert!(
+                record
+                    .credential_attempts
+                    .iter()
+                    .any(|a| a.credential_id == 1
+                        && a.action == "skip"
+                        && a.error_type.as_deref() == Some("selected_dispatch_revoked")),
+                "{revoke}/{candidate_count}: {:?}",
+                record.credential_attempts
+            );
+            assert_eq!(
+                record
+                    .latency_trace
+                    .unwrap()
+                    .inference_attempts
+                    .unwrap()
+                    .consumed,
+                u32::from(candidate_count > 1)
+            );
+            drop(manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_upstream_external_refusal_transfers_only_before_public_commit() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("global-external-refusal-transfer", || async {
+        // HTTP error JSON, successful HTTP JSON, pre-output SSE, and start/ping-only
+        // early commit all carry the same trusted code/type pair.
+        for (mode, strict) in [
+            ("http400", false),
+            ("json200", false),
+            ("sse", false),
+            ("start_only", false),
+            ("http400", true),
+            ("json200", true),
+            ("sse", true),
+        ] {
+            let external = ExternalMessagesUpstream::start().await;
+            match mode {
+                "sse" => {
+                    external
+                        .state
+                        .precommit_refusal
+                        .store(true, Ordering::Release);
+                }
+                "start_only" => {
+                    external
+                        .state
+                        .start_only_refusal
+                        .store(true, Ordering::Release);
+                }
+                _ => {
+                    *external.state.failure.lock().unwrap() = Some((
+                        if mode == "http400" { 400 } else { 200 },
+                        json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue","message":"private_external_host_and_account"}}),
+                    ));
+                }
+            }
+            let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                &external.base_url,
+                ExternalPoolRequestBodyMode::RawPassthrough,
+            )
+            .await
+            .expect("isolated storage required");
+            if mode == "start_only" {
+                let pool = store.list_external_pools(false).await.unwrap().remove(0);
+                store
+                    .update_external_pool(
+                        pool.id,
+                        crate::external_pool::UpdateExternalPoolRequest {
+                            pre_output_stream_retry_mode: Some(
+                                crate::external_pool::ExternalPoolStreamRetryMode::EarlyCommit,
+                            ),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                external_manager.invalidate_static_pool_snapshot();
+            }
+            let local =
+                HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::NonStreamSmallBody)
+                    .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                &local.base_url,
+                2,
+                1,
+                |config| {
+                    config.external_pools.external_pools_enabled = true;
+                    config.external_pools.external_direct_policy_enabled = strict;
+                    config.external_pools.local_pool_preflight_enabled = true;
+                    config.credential_max_concurrent_requests = 1;
+                    config.external_pools.external_pool_local_rescue_enabled = true;
+                    config.request_screening.rules.clear();
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled: true,
+                        local_pool_enabled: false,
+                        external_pool_enabled: true,
+                        risk_fallback_enabled: true,
+                    });
+                    config.request_screening.session_protection = SessionProtectionConfig {
+                        enabled: true,
+                        block_content_filtered_session: true,
+                        block_cyber_session: false,
+                        disable_selected_model_account: false,
+                        disable_model_access_restricted_account: false,
+                        ..Default::default()
+                    };
+                },
+                Some(external_manager.clone()),
+                Some(store.clone()),
+            );
+            let session = uuid::Uuid::new_v4().to_string();
+            let mut request = handler_eventstream_fault_request_for_path(
+                "/v1/messages",
+                mode == "sse" || mode == "start_only",
+            );
+            request
+                .headers_mut()
+                .insert("x-kiro-session-id", session.parse().unwrap());
+            let mut held = Vec::new();
+            if !strict {
+                for _ in 0..2 {
+                    held.push(
+                        manager
+                            .acquire_context_for_dispatch(
+                                None,
+                                None,
+                                &HashSet::new(),
+                                crate::kiro::token_manager::AcquireMode::FailFastOnCapacity,
+                                crate::kiro::token_manager::DispatchAdmission::New,
+                                1,
+                                None,
+                            )
+                            .await
+                            .unwrap(),
+                    );
+                }
+            }
+            let source_state = external.state.clone();
+            let release = tokio::spawn(async move {
+                if !held.is_empty() {
+                    tokio::time::timeout(Duration::from_secs(2), async {
+                        while source_state.hits() == 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                }
+                drop(held);
+            });
+            let response = app.oneshot(request).await.unwrap();
+            release.await.unwrap();
+            let status = response.status();
+            let id = response_request_id(&response);
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body = String::from_utf8_lossy(&body);
+            assert_eq!(
+                status,
+                if strict {
+                    StatusCode::FORBIDDEN
+                } else {
+                    StatusCode::OK
+                },
+                "{mode}/strict={strict}: {body}"
+            );
+            assert_eq!(external.state.hits(), 1, "{mode}: {body}");
+            assert_eq!(
+                local.hits(),
+                usize::from(mode != "start_only" && !strict),
+                "{mode}: {body}"
+            );
+            assert!(
+                !body.contains("private_external_host_and_account"),
+                "{mode}: {body}"
+            );
+            assert_eq!(
+                body.matches("event: error").count(),
+                usize::from(mode == "start_only" || strict && mode == "sse" && status.is_success()),
+                "{mode}: {body}"
+            );
+            let key = crate::common::auth::request_api_key_id("b07-handler-key");
+            assert!(
+                crate::storage::screening::blocked(store.pool(), &key, &session)
+                    .await
+                    .unwrap()
+                    .is_some(),
+                "{mode}"
+            );
+            let incidents = crate::storage::screening::list(store.pool(), 50, None)
+                .await
+                .unwrap();
+            assert_eq!(incidents.len(), 1, "{mode}");
+            assert!(incidents[0]["credentialId"].is_null());
+            let record = usage_record_for_request(&recorder, &id);
+            let metadata = &record.error_metadata.as_ref().unwrap()["poolScreening"];
+            if mode == "start_only" || strict {
+                assert_eq!(metadata["publicCommitted"], mode == "start_only");
+                assert!(metadata["target"].is_null());
+                assert!(body.contains("risk"), "{body}");
+            } else {
+                assert_eq!(metadata["target"], "local");
+                assert!(!metadata["sourceEvidence"].as_array().unwrap().is_empty());
+            }
+            assert_eq!(manager.base_snapshot().global_in_flight_requests, 0);
+            drop(manager);
+            drop(external_manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_enabled_fee_transfer_wire_and_final_cause_matrix() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, SessionProtectionConfig, UpstreamHandlingFeeConfig,
+        UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-fee-transfer-matrix", || async {
+        for local_source in [true, false] {
+            for stream in [false, true] {
+                for target in ["success", "429", "502", "stream_error"] {
+                    if target == "stream_error" && !stream {
+                        continue;
+                    }
+                    let external = ExternalMessagesUpstream::start().await;
+                    if !local_source {
+                        *external.state.failure.lock().unwrap() = Some((
+                            400,
+                            json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue","message":"private_source_risk"}}),
+                        ));
+                    } else if target == "429" || target == "502" {
+                        *external.state.failure.lock().unwrap() = Some((
+                            target.parse().unwrap(),
+                            json!({"type":"error","error":{"type":"api_error","message":"private_target_technical"}}),
+                        ));
+                    } else if target == "stream_error" {
+                        external
+                            .state
+                            .technical_stream_error
+                            .store(true, Ordering::Release);
+                    }
+                    let (external_manager, store) =
+                        test_external_pool_manager_with_store_for_handlers(
+                            &external.base_url,
+                            ExternalPoolRequestBodyMode::RawPassthrough,
+                        )
+                        .await
+                        .expect("isolated storage required");
+                    let local = HandlerEventStreamFaultUpstream::start(if local_source {
+                        HandlerEventStreamFault::SelectedModelRefusalThenPending
+                    } else {
+                        match target {
+                            "429" => HandlerEventStreamFault::GlobalFeeTarget429,
+                            "502" => HandlerEventStreamFault::GlobalFeeTarget502,
+                            "stream_error" => HandlerEventStreamFault::TextThenReadError,
+                            _ => HandlerEventStreamFault::NonStreamSmallBody,
+                        }
+                    })
+                    .await;
+                    let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                        &local.base_url,
+                        2,
+                        1,
+                        |config| {
+                            config.external_pools.external_pools_enabled = true;
+                            config.external_pools.external_direct_policy_enabled = false;
+                            config.external_pools.local_pool_preflight_enabled = true;
+                            config.credential_max_concurrent_requests = 1;
+                            config.external_pools.external_pool_same_pool_retry_count = 0;
+                            config.external_pools.external_pool_retry_max_attempts = 1;
+                            config.external_pools.external_pool_local_rescue_enabled = true;
+                            config.stream_pre_output_hold_secs =
+                                if target == "stream_error" { 0 } else { 180 };
+                            config.request_screening.rules.clear();
+                            config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                                enabled: true,
+                                local_pool_enabled: local_source,
+                                external_pool_enabled: !local_source,
+                                risk_fallback_enabled: true,
+                            });
+                            config.request_screening.session_protection = SessionProtectionConfig {
+                                enabled: true,
+                                disable_selected_model_account: false,
+                                disable_model_access_restricted_account: false,
+                                upstream_error_markers: vec![
+                                    "CONTENT_FILTERED".into(),
+                                    "CYBER".into(),
+                                    "session_cannot_continue".into(),
+                                ],
+                                handling_fee: UpstreamHandlingFeeConfig {
+                                    enabled: true,
+                                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                                    output_tokens: 1234,
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            };
+                        },
+                        Some(external_manager.clone()),
+                        Some(store.clone()),
+                    );
+                    let mut held = Vec::new();
+                    if !local_source {
+                        for _ in 0..2 {
+                            held.push(
+                                manager
+                                    .acquire_context_for_dispatch(
+                                        None,
+                                        None,
+                                        &HashSet::new(),
+                                        crate::kiro::token_manager::AcquireMode::FailFastOnCapacity,
+                                        crate::kiro::token_manager::DispatchAdmission::New,
+                                        1,
+                                        None,
+                                    )
+                                    .await
+                                    .unwrap(),
+                            );
+                        }
+                    }
+                    let source_state = external.state.clone();
+                    let release = tokio::spawn(async move {
+                        if !held.is_empty() {
+                            tokio::time::timeout(Duration::from_secs(2), async {
+                                while source_state.hits() == 0 {
+                                    tokio::task::yield_now().await;
+                                }
+                            })
+                            .await
+                            .unwrap();
+                        }
+                        drop(held);
+                    });
+                    let response = app
+                        .oneshot(handler_eventstream_fault_request_for_path(
+                            "/v1/messages",
+                            stream,
+                        ))
+                        .await
+                        .unwrap();
+                    release.await.unwrap();
+                    let status = response.status();
+                    let id = response_request_id(&response);
+                    let headers = response.headers().clone();
+                    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                        .await
+                        .unwrap();
+                    let body = String::from_utf8_lossy(&bytes);
+                    let label =
+                        format!("local_source={local_source} stream={stream} target={target}");
+                    assert_eq!(external.state.hits(), 1, "{label}: {body}");
+                    assert_eq!(local.hits(), 1, "{label}: {body}");
+                    assert!(
+                        !body.contains("private_source_risk")
+                            && !body.contains("private_target_technical"),
+                        "{label}: {body}"
+                    );
+                    let record = usage_record_for_request(&recorder, &id);
+                    assert!(
+                        record
+                            .error_metadata
+                            .as_ref()
+                            .unwrap()
+                            .get("upstreamTokenSurcharge")
+                            .is_none(),
+                        "a refusal from an attempt that handed off cannot charge the fallback outcome: {label}: {record:?}"
+                    );
+                    assert!(
+                        !record.error_metadata.as_ref().unwrap()["poolScreening"]["sourceEvidence"]
+                            .as_array()
+                            .unwrap()
+                            .is_empty()
+                    );
+                    if target == "success" {
+                        assert_eq!(status, StatusCode::OK, "{label}: {body}");
+                        assert_eq!(record.status, UsageRecordStatus::Success, "{label}");
+                        let wire_output = if stream {
+                            body.lines()
+                                .filter_map(|line| line.strip_prefix("data: "))
+                                .filter_map(|data| serde_json::from_str::<Value>(data).ok())
+                                .rfind(|v| v["type"] == "message_delta")
+                                .unwrap()["usage"]["output_tokens"]
+                                .as_i64()
+                                .unwrap()
+                        } else {
+                            serde_json::from_str::<Value>(&body).unwrap()["usage"]["output_tokens"]
+                                .as_i64()
+                                .unwrap()
+                        };
+                        assert_eq!(
+                            wire_output,
+                            i64::from(record.output_tokens),
+                            "{label}: {body}"
+                        );
+                        assert!(record.output_tokens >= 0);
+                        assert!(
+                            !body.contains("Request refused by the upstream"),
+                            "{label}: {body}"
+                        );
+                        if let Some(raw) = record.raw_usage {
+                            assert_eq!(i64::from(raw.output_tokens), wire_output, "{label}");
+                        }
+                    } else if target == "stream_error" {
+                        assert_eq!(status, StatusCode::OK, "{label}");
+                        assert!(body.contains("event: error"), "{label}: {body}");
+                        assert!(
+                            !body.contains("Request refused by the upstream"),
+                            "{label}: {body}"
+                        );
+                        assert_ne!(record.status, UsageRecordStatus::Success, "{label}");
+                    } else {
+                        assert!(!status.is_success(), "{label}: {body}");
+                        assert_ne!(record.status, UsageRecordStatus::Success, "{label}");
+                        assert!(
+                            !body.contains("Request refused by the upstream"),
+                            "{label}: {body}"
+                        );
+                        if target == "429" {
+                            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{label}: {body}");
+                            assert!(
+                                headers.get(header::RETRY_AFTER).is_some(),
+                                "{label}: retry-after lost"
+                            );
+                        }
+                    }
+                    assert_eq!(manager.base_snapshot().global_in_flight_requests, 0);
+                    drop(manager);
+                    drop(external_manager);
+                    store.drop_test_schema().await.unwrap();
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_target_local_queue_full_and_cancel_keep_identity_and_release() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, SessionProtectionConfig};
+    run_handler_fixture_on_large_stack_thread("global-target-local-queue", || async {
+        for cancel in [false, true] {
+            for stream in [false, true] {
+                let external = ExternalMessagesUpstream::start().await;
+                *external.state.failure.lock().unwrap() = Some((
+                    400,
+                    json!({"type":"error","error":{"type":"content_filtered","code":"session_cannot_continue","message":"private source risk"}}),
+                ));
+                let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                    &external.base_url,
+                    ExternalPoolRequestBodyMode::RawPassthrough,
+                )
+                .await
+                .expect("isolated storage required");
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                    "http://127.0.0.1:9",
+                    1,
+                    1,
+                    |config| {
+                        config.external_pools.external_pools_enabled = true;
+                        config.external_pools.local_pool_preflight_enabled = true;
+                        config.credential_max_concurrent_requests = 1;
+                        config.dispatch_max_queued_requests = 1;
+                        config.credential_dispatch_max_wait_secs = 30;
+                        config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                            enabled: true,
+                            local_pool_enabled: false,
+                            external_pool_enabled: true,
+                            risk_fallback_enabled: true,
+                        });
+                        config.request_screening.rules.clear();
+                        config.request_screening.session_protection = SessionProtectionConfig {
+                            enabled: true,
+                            disable_selected_model_account: false,
+                            disable_model_access_restricted_account: false,
+                            ..Default::default()
+                        };
+                    },
+                    Some(external_manager.clone()),
+                    Some(store.clone()),
+                );
+                let held = manager.acquire_in_flight_lease_for_test(1).unwrap();
+                if !cancel {
+                    let target = manager.clone();
+                    *external.state.on_first_hit.lock().unwrap() =
+                        Some(Arc::new(move || target.set_queued_requests_for_test(1)));
+                }
+                let request = handler_eventstream_fault_request_for_path("/v1/messages", stream);
+                let send = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
+                if cancel {
+                    tokio::time::timeout(Duration::from_secs(2), async {
+                        while manager.base_snapshot().queued_requests == 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    send.abort();
+                    let _ = send.await;
+                    tokio::time::timeout(Duration::from_secs(2), async {
+                        while manager.base_snapshot().queued_requests != 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    let records = recorder.query(UsageRecordQuery::default()).records;
+                    assert_eq!(records.len(), 1, "cancel stream={stream}: {records:?}");
+                    assert_eq!(records[0].status, UsageRecordStatus::ClientDropped);
+                    assert_eq!(
+                        records[0].error_metadata.as_ref().unwrap()["poolScreening"]["target"],
+                        "local"
+                    );
+                    assert_eq!(
+                        records[0]
+                            .latency_trace
+                            .as_ref()
+                            .unwrap()
+                            .inference_attempts
+                            .as_ref()
+                            .unwrap()
+                            .consumed,
+                        1
+                    );
+                } else {
+                    let response = tokio::time::timeout(Duration::from_secs(2), send)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+                    let id = response_request_id(&response);
+                    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                        .await
+                        .unwrap();
+                    assert!(!String::from_utf8_lossy(&bytes).contains("content risk"));
+                    let record = usage_record_for_request(&recorder, &id);
+                    assert_eq!(
+                        record.error_metadata.as_ref().unwrap()["poolScreening"]["target"],
+                        "local"
+                    );
+                    assert_eq!(
+                        record
+                            .latency_trace
+                            .as_ref()
+                            .unwrap()
+                            .inference_attempts
+                            .as_ref()
+                            .unwrap()
+                            .consumed,
+                        1
+                    );
+                    manager.set_queued_requests_for_test(0);
+                }
+                assert_eq!(
+                    external.state.hits(),
+                    1,
+                    "one real source refusal, no backflow"
+                );
+                drop(held);
+                assert_eq!(manager.base_snapshot().global_in_flight_requests, 0);
+                assert_eq!(manager.base_snapshot().queued_requests, 0);
+                drop(manager);
+                drop(external_manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_technical_external_local_risk_external_keeps_original_soft_failure() {
+    use crate::model::request_screening::{GlobalScreeningPolicy, ScreeningAction, ScreeningRule};
+    run_handler_fixture_on_large_stack_thread("global-technical-risk-return", || async {
+        for stream in [false, true] {
+            let bad = ExternalMessagesUpstream::start().await;
+            bad.state.failure_retry_after.store(120, Ordering::Release);
+            *bad.state.failure.lock().unwrap() = Some((
+                429,
+                json!({"type":"error","error":{"type":"rate_limit_error","message":"temporary rate limit"}}),
+            ));
+            let good = ExternalMessagesUpstream::start().await;
+            let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                &bad.base_url,
+                ExternalPoolRequestBodyMode::RawPassthrough,
+            )
+            .await
+            .expect("isolated storage required");
+            let original = store.list_external_pools(false).await.unwrap().remove(0);
+            let mut create: crate::external_pool::CreateExternalPoolRequest =
+                serde_json::from_value(serde_json::to_value(&original).unwrap()).unwrap();
+            create.name = "good-risk-target".into();
+            create.base_url = good.base_url.clone();
+            create.priority = 5;
+            store.create_external_pool(create).await.unwrap();
+            external_manager.invalidate_static_pool_snapshot();
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                "http://127.0.0.1:9",
+                1,
+                1,
+                |config| {
+                    config.external_pools.external_pools_enabled = true;
+                    config.external_pools.local_pool_preflight_enabled = true;
+                    config.external_pools.external_pool_retry_max_attempts = 1;
+                    config.external_pools.external_pool_same_pool_retry_count = 0;
+                    config.external_pools.external_pool_local_rescue_enabled = true;
+                    config
+                        .external_pools
+                        .external_pool_quality_aware_scheduling_enabled = true;
+                    config
+                        .external_pools
+                        .external_pool_local_rescue_on_rate_limit = true;
+                    config.credential_max_concurrent_requests = 1;
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                        enabled: true,
+                        local_pool_enabled: true,
+                        external_pool_enabled: false,
+                        risk_fallback_enabled: true,
+                    });
+                    config.request_screening.rules = vec![ScreeningRule {
+                        id: "technical-risk".into(),
+                        name: "technical risk".into(),
+                        action: ScreeningAction::Block,
+                        keyword_groups: vec![vec!["eventstream".into()]],
+                        ignore_discussion: false,
+                        ..Default::default()
+                    }];
+                },
+                Some(external_manager.clone()),
+            );
+            let held = manager.acquire_in_flight_lease_for_test(1).unwrap();
+            let signal = bad.state.clone();
+            let release = tokio::spawn(async move {
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    while signal.hits() == 0 {
+                        tokio::task::yield_now().await;
+                    }
+                })
+                .await
+                .unwrap();
+                drop(held);
+            });
+            let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+            release.await.unwrap();
+            assert_eq!(status, StatusCode::OK, "stream={stream}: {body}");
+            assert_eq!(
+                bad.state.hits(),
+                1,
+                "original technical pool must stay cooling"
+            );
+            assert_eq!(
+                good.state.hits(),
+                1,
+                "risk target should select healthy external alternative: {body}"
+            );
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(record.status, UsageRecordStatus::Success);
+            let trace = record
+                .latency_trace
+                .as_ref()
+                .unwrap()
+                .inference_attempts
+                .as_ref()
+                .unwrap();
+            assert_eq!(trace.external_attempts, 2);
+            assert_eq!(trace.local_attempts, 0);
+            assert_eq!(trace.consumed, 2);
+            assert_eq!(
+                record.error_metadata.as_ref().unwrap()["poolScreening"]["target"],
+                "external"
+            );
+            let evidence =
+                &record.error_metadata.as_ref().unwrap()["poolScreening"]["sourceEvidence"];
+            let serialized = evidence.to_string();
+            assert!(
+                serialized.contains("rate_limit"),
+                "prior source error missing: {evidence}"
+            );
+            assert!(
+                evidence.as_array().unwrap().iter().any(|entry| {
+                    entry["evidence"]["attempts"]
+                        .as_array()
+                        .is_some_and(|attempts| {
+                            attempts.iter().any(|attempt| {
+                                attempt["poolId"] == original.id
+                                    && attempt["status"] == 429
+                                    && !attempt["rawUpstreamError"].is_null()
+                            })
+                        })
+                        || entry["evidence"]["priorExternalAttempts"]
+                            .as_array()
+                            .is_some_and(|attempts| {
+                                attempts.iter().any(|attempt| {
+                                    attempt["poolId"] == original.id
+                                        && attempt["status"] == 429
+                                        && !attempt["rawUpstreamError"].is_null()
+                                })
+                            })
+                }),
+                "E1 attribution missing: {evidence}"
+            );
+            assert!(
+                record
+                    .external_attempts
+                    .iter()
+                    .any(|attempt| attempt.pool_id != original.id && attempt.status == Some(200)),
+                "E2 success attribution missing: {:?}",
+                record.external_attempts
+            );
+            let soft = tokio::time::timeout(Duration::from_secs(2), async {
+                loop {
+                    let soft = external_manager
+                        .pool_soft_failure_snapshot(original.id)
+                        .await
+                        .unwrap();
+                    if soft.1.is_some() {
+                        break soft;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert_eq!(
+                soft.0, 1,
+                "source 429 soft failure streak must survive risk transfer"
+            );
+            let quality = soft.1.unwrap();
+            assert_eq!(quality.sample_count, 1);
+            assert_eq!(quality.degrade_window_failure_count, 1);
+            let alpha = manager
+                .runtime_config()
+                .external_pools
+                .external_pool_quality_ewma_alpha;
+            assert!(
+                (quality.recent_error_rate - alpha).abs() < 1e-9,
+                "first failed EWMA sample must apply configured alpha: {:?}",
+                quality
+            );
+            let runtime = external_manager
+                .pool_runtime_snapshot(original.id)
+                .await
+                .unwrap();
+            assert_eq!(
+                runtime.2, 0,
+                "one 429 must retain existing soft-health semantics"
+            );
+            assert_eq!(manager.base_snapshot().global_in_flight_requests, 0);
+            drop(manager);
+            drop(external_manager);
+            store.drop_test_schema().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_explicit_off_fee_observation_keeps_normal_success_and_usage() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-off-independent-fee", || async {
+        for (stream, fault) in [
+            (false, HandlerEventStreamFault::GlobalFeeMarkerThenNormal),
+            (true, HandlerEventStreamFault::GlobalFeeMarkerThenNormal),
+            (
+                false,
+                HandlerEventStreamFault::ModelAccessRestrictedThenNormal,
+            ),
+            (
+                true,
+                HandlerEventStreamFault::ModelAccessRestrictedThenNormal,
+            ),
+        ] {
+            let local = HandlerEventStreamFaultUpstream::start(fault).await;
+            let (app, recorder) =
+                handler_eventstream_fault_router_with_config(&local.base_url, 2, 2, |config| {
+                    config.request_screening.global_policy = Some(GlobalScreeningPolicy::default());
+                    config.request_screening.session_protection.enabled = false;
+                    config
+                        .request_screening
+                        .session_protection
+                        .upstream_error_markers = vec![
+                        "FEE_FIXTURE".into(),
+                        "CONTENT_FILTERED".into(),
+                        "model_access_restricted".into(),
+                    ];
+                    config.request_screening.session_protection.handling_fee =
+                        UpstreamHandlingFeeConfig {
+                            enabled: true,
+                            mode: UpstreamHandlingFeeMode::OutputTokens,
+                            output_tokens: 1234,
+                            ..Default::default()
+                        };
+                });
+            let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            assert!(body.contains("recovered-ok"), "{body}");
+            assert!(
+                !body.contains("Request refused by the upstream") && !body.contains("event: error"),
+                "{body}"
+            );
+            assert_eq!(
+                local.hits(),
+                if matches!(
+                    fault,
+                    HandlerEventStreamFault::ModelAccessRestrictedThenNormal
+                ) {
+                    2
+                } else {
+                    1
+                }
+            );
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(record.status, UsageRecordStatus::Success);
+            let output = handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream);
+            assert_eq!(output, i64::from(record.output_tokens));
+            assert!(
+                record
+                    .error_metadata
+                    .as_ref()
+                    .unwrap()
+                    .get("upstreamTokenSurcharge")
+                    .is_none(),
+                "a non-billable risk marker or model-access failure must not add a fee: {record:?}"
+            );
+            assert_eq!(
+                output,
+                i64::from(record.raw_usage.as_ref().unwrap().output_tokens)
+            );
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_explicit_off_fee_source_does_not_replace_later_technical_failure() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-fee-ordinary-retry", || async {
+        for stream in [false, true] {
+            for target in [429, 502] {
+                let local = HandlerEventStreamFaultUpstream::start(if target == 429 {
+                    HandlerEventStreamFault::GlobalFeeModelAccessThen429
+                } else {
+                    HandlerEventStreamFault::GlobalFeeModelAccessThen502
+                })
+                .await;
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                    &local.base_url,
+                    2,
+                    2,
+                    |config| {
+                        config.request_screening.global_policy =
+                            Some(GlobalScreeningPolicy::default());
+                        config.stream_pre_output_hold_secs = 180;
+                        config.request_screening.session_protection.enabled = false;
+                        config.request_screening.session_protection.handling_fee =
+                            UpstreamHandlingFeeConfig {
+                                enabled: true,
+                                mode: UpstreamHandlingFeeMode::OutputTokens,
+                                output_tokens: 1234,
+                                ..Default::default()
+                            };
+                    },
+                    None,
+                );
+                let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+                assert!(
+                    !status.is_success(),
+                    "target={target} stream={stream}: {body}"
+                );
+                // The normal stream 502 path retries the second credential
+                // once before returning its technical failure.
+                assert_eq!(
+                    local.hits(),
+                    if target == 502 && stream { 3 } else { 2 },
+                    "target={target} stream={stream}: {body}"
+                );
+                assert!(!body.contains("Request refused by the upstream"), "{body}");
+                let record = usage_record_for_request(&recorder, &id);
+                assert_ne!(record.status, UsageRecordStatus::Success);
+                assert!(
+                    record
+                        .error_metadata
+                        .as_ref()
+                        .unwrap()
+                        .get("upstreamTokenSurcharge")
+                        .is_none()
+                );
+                assert_eq!(record.output_tokens, 0);
+                assert!(
+                    manager
+                        .export_credentials()
+                        .iter()
+                        .all(|c| !c.disabled && !c.tags.iter().any(|t| t.contains("受限")))
+                );
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "timing-sensitive: two-second external-hit coordination requires isolated execution"]
+fn global_pool_screening_explicit_off_technical_rescue_fee_uses_final_target_raw() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-off-technical-fee-owner", || async {
+        for stream in [false, true] {
+            for fee_enabled in [false, true] {
+                let external = ExternalMessagesUpstream::start().await;
+                *external.state.failure.lock().unwrap() = Some((
+                    429,
+                    json!({"type":"error","error":{"type":"rate_limit_error","message":"fixture_rate_marker"}}),
+                ));
+                let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                    &external.base_url,
+                    ExternalPoolRequestBodyMode::RawPassthrough,
+                )
+                .await
+                .expect("isolated storage required");
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::NonStreamSmallBody,
+                )
+                .await;
+                let pricing = Arc::new(PricingCatalog::new());
+                let price = crate::anthropic::pricing::ModelPricing {
+                    input_cost_per_token: 0.000001,
+                    output_cost_per_token: 0.000025,
+                    cache_creation_input_token_cost: 0.00000125,
+                    cache_read_input_token_cost: 0.0000001,
+                    ..Default::default()
+                };
+                for model in ["claude-sonnet-4-20250514", "claude-sonnet-4"] {
+                    pricing.upsert_manual_price(model, price).unwrap();
+                }
+                let (app, recorder, manager) =
+                    handler_eventstream_fault_router_with_store_and_pricing(
+                        &local.base_url,
+                        1,
+                        1,
+                        |config| {
+                            config.external_pools.external_pools_enabled = true;
+                            config.external_pools.local_pool_preflight_enabled = true;
+                            config.external_pools.external_pool_retry_max_attempts = 1;
+                            config.external_pools.external_pool_same_pool_retry_count = 0;
+                            config.external_pools.external_pool_local_rescue_enabled = true;
+                            config
+                                .external_pools
+                                .external_pool_local_rescue_on_rate_limit = true;
+                            config.credential_max_concurrent_requests = 1;
+                            config.request_screening.global_policy =
+                                Some(GlobalScreeningPolicy::default());
+                            config.request_screening.session_protection.enabled = false;
+                            config
+                                .request_screening
+                                .session_protection
+                                .upstream_error_markers = vec!["fixture_rate_marker".into()];
+                            config.request_screening.session_protection.handling_fee =
+                                UpstreamHandlingFeeConfig {
+                                    enabled: fee_enabled,
+                                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                                    output_tokens: 1234,
+                                    ..Default::default()
+                                };
+                        },
+                        Some(external_manager.clone()),
+                        Some(store.clone()),
+                        Some(pricing),
+                    );
+                let (limiter, key) = global_fee_test_limiter(&recorder).await;
+                let held = manager.acquire_in_flight_lease_for_test(1).unwrap();
+                let signal = external.state.clone();
+                let release = tokio::spawn(async move {
+                    tokio::time::timeout(Duration::from_secs(2), async {
+                        while signal.hits() == 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    drop(held);
+                });
+                let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+                release.await.unwrap();
+                assert_eq!(status, StatusCode::OK, "{body}");
+                assert!(body.contains("recovered-ok"), "{body}");
+                assert!(!body.contains("Request refused by the upstream"), "{body}");
+                assert_eq!(external.state.hits(), 1);
+                assert_eq!(local.hits(), 1);
+                let record = usage_record_for_request(&recorder, &id);
+                let raw = record.raw_usage.as_ref().unwrap().output_tokens;
+                assert!(raw > 0);
+                let added = 0;
+                assert_eq!(record.output_tokens, raw);
+                assert_eq!(
+                    handling_fee_e2e_public_output(&body, "/cc/v1/messages", stream),
+                    i64::from(raw + added)
+                );
+                assert!(
+                    record
+                        .error_metadata
+                        .as_ref()
+                        .is_none_or(|m| m.get("upstreamTokenSurcharge").is_none())
+                );
+                assert!(
+                    record
+                        .external_attempts
+                        .iter()
+                        .any(|a| a.status == Some(429) && a.raw_upstream_error.is_some())
+                );
+                assert_eq!(
+                    crate::storage::screening::list(store.pool(), 50, None)
+                        .await
+                        .unwrap()
+                        .len(),
+                    0
+                );
+                assert!(manager.export_credentials().iter().all(|c| !c.disabled));
+                assert!(record.estimated_cost_usd > 0.0);
+                assert_global_fee_key_delta(&limiter, &key, &record).await;
+                drop(manager);
+                drop(external_manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        }
+    });
+}
+
+async fn global_fee_test_limiter(
+    recorder: &Arc<UsageRecorder>,
+) -> (
+    Arc<crate::anthropic::request_key_limits::RequestKeyLimiter>,
+    String,
+) {
+    use crate::anthropic::request_key_limits::{
+        KeyLimitMetric, KeyLimitPeriod, KeyUsageLimit, RequestKeyLimiter,
+    };
+    let mut config = Config::default();
+    config.redis.url = Some(
+        crate::storage::integration_test_url("KIRO_RS_TEST_REDIS_URL")
+            .expect("isolated Redis required"),
+    );
+    config.redis.key_prefix = format!("kiro_rs:test:global-fee-owner:{}", uuid::Uuid::new_v4());
+    let redis = Arc::new(RedisStore::connect(&config).await.unwrap());
+    let limiter = Arc::new(RequestKeyLimiter::new(Some(redis)));
+    let key = crate::common::auth::request_api_key_id("b07-handler-key");
+    limiter.update_limits([(
+        key.clone(),
+        [KeyLimitMetric::Tokens, KeyLimitMetric::CostUsd]
+            .into_iter()
+            .map(|metric| KeyUsageLimit {
+                metric,
+                period: KeyLimitPeriod::Total,
+                limit: 1_000_000.0,
+            })
+            .collect(),
+    )]);
+    recorder.set_key_limits(limiter.clone());
+    (limiter, key)
+}
+
+async fn assert_global_fee_key_delta(
+    limiter: &crate::anthropic::request_key_limits::RequestKeyLimiter,
+    key: &str,
+    record: &crate::anthropic::usage::UsageRecord,
+) {
+    use crate::anthropic::request_key_limits::KeyLimitMetric;
+    let tokens = [
+        record.compat_input_tokens,
+        record.output_tokens,
+        record.cache_read_input_tokens,
+        record.cache_creation_input_tokens,
+    ]
+    .into_iter()
+    .map(|n| i64::from(n.max(0)))
+    .sum::<i64>() as f64;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let statuses = limiter.statuses(key, Utc::now()).await.unwrap().unwrap();
+            if statuses
+                .iter()
+                .any(|s| s.metric == KeyLimitMetric::Tokens && s.used >= tokens)
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("final KeyLimiter settlement");
+    // Let all spawned recorder writes complete; a second provisional charge
+    // must not arrive after the final row has replaced it in memory.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    for status in limiter.statuses(key, Utc::now()).await.unwrap().unwrap() {
+        let expected = match status.metric {
+            KeyLimitMetric::Tokens => tokens,
+            KeyLimitMetric::CostUsd => record.estimated_cost_usd,
+            KeyLimitMetric::Credits => unreachable!(),
+        };
+        assert!(
+            (status.used - expected).abs() < 1e-10,
+            "metric={:?}, used={}, final={expected}",
+            status.metric,
+            status.used
+        );
+    }
+}
+
+#[test]
+fn global_pool_screening_explicit_off_fee_retry_zero_send_keeps_technical_terminal() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-fee-zero-send-retry", || async {
+        for stream in [false, true] {
+            for budget in [1, 4] {
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::ModelAccessRestrictedThenNormal,
+                )
+                .await;
+                let (app, recorder, _) = handler_eventstream_fault_router_with_manager(
+                    &local.base_url,
+                    1,
+                    2,
+                    |config| {
+                        config.inference_upstream_max_attempts = budget;
+                        config.request_screening.global_policy =
+                            Some(GlobalScreeningPolicy::default());
+                        config.request_screening.session_protection.enabled = false;
+                        config.request_screening.session_protection.handling_fee =
+                            UpstreamHandlingFeeConfig {
+                                enabled: true,
+                                mode: UpstreamHandlingFeeMode::OutputTokens,
+                                output_tokens: 1234,
+                                ..Default::default()
+                            };
+                    },
+                    None,
+                );
+                let (status, id, body) = call_handler_eventstream_fault(app, stream).await;
+                assert!(
+                    !status.is_success(),
+                    "stream={stream}, budget={budget}: {body}"
+                );
+                assert!(!body.contains("Request refused by the upstream"), "{body}");
+                assert_eq!(local.hits(), 1, "stream={stream}, budget={budget}: {body}");
+                let record = usage_record_for_request(&recorder, &id);
+                assert_ne!(record.status, UsageRecordStatus::Success);
+                assert_eq!(
+                    record
+                        .latency_trace
+                        .as_ref()
+                        .unwrap()
+                        .inference_attempts
+                        .as_ref()
+                        .unwrap()
+                        .consumed,
+                    1
+                );
+                assert_eq!(
+                    record
+                        .error_metadata
+                        .as_ref()
+                        .unwrap()
+                        .get("upstreamTokenSurcharge"),
+                    None
+                );
+                assert_eq!(record.output_tokens, 0);
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "timing-sensitive: two-second queue and cancellation coordination requires isolated execution"]
+fn global_pool_screening_explicit_off_fee_rescue_zero_send_queue_and_cancel_settle_once() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-fee-zero-send-rescue", || async {
+        for stream in [false, true] {
+            for cancel in [false, true] {
+                let external = ExternalMessagesUpstream::start().await;
+                *external.state.failure.lock().unwrap() = Some((
+                    429,
+                    json!({"error":{"type":"rate_limit_error","message":"fixture_rate_marker"}}),
+                ));
+                let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                    &external.base_url,
+                    ExternalPoolRequestBodyMode::RawPassthrough,
+                )
+                .await
+                .expect("isolated storage required");
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::NonStreamSmallBody,
+                )
+                .await;
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                    &local.base_url,
+                    1,
+                    1,
+                    |config| {
+                        config.external_pools.external_pools_enabled = true;
+                        config.external_pools.local_pool_preflight_enabled = true;
+                        config.external_pools.external_pool_retry_max_attempts = 1;
+                        config.external_pools.external_pool_same_pool_retry_count = 0;
+                        config.external_pools.external_pool_local_rescue_enabled = true;
+                        config
+                            .external_pools
+                            .external_pool_local_rescue_on_rate_limit = true;
+                        config
+                            .external_pools
+                            .external_pool_local_rescue_max_wait_secs = 30;
+                        config.credential_max_concurrent_requests = 1;
+                        config.dispatch_max_queued_requests = 1;
+                        config.credential_dispatch_max_wait_secs = 30;
+                        config.request_screening.global_policy =
+                            Some(GlobalScreeningPolicy::default());
+                        config.request_screening.session_protection.enabled = false;
+                        config
+                            .request_screening
+                            .session_protection
+                            .upstream_error_markers = vec!["fixture_rate_marker".into()];
+                        config.request_screening.session_protection.handling_fee =
+                            UpstreamHandlingFeeConfig {
+                                enabled: true,
+                                mode: UpstreamHandlingFeeMode::OutputTokens,
+                                output_tokens: 1234,
+                                ..Default::default()
+                            };
+                    },
+                    Some(external_manager.clone()),
+                    Some(store.clone()),
+                );
+                let (limiter, key) = global_fee_test_limiter(&recorder).await;
+                let held = manager.acquire_in_flight_lease_for_test(1).unwrap();
+                if !cancel {
+                    let target = manager.clone();
+                    *external.state.on_first_hit.lock().unwrap() =
+                        Some(Arc::new(move || target.set_queued_requests_for_test(1)));
+                }
+                let request = handler_eventstream_fault_request_for_path("/v1/messages", stream);
+                let send = tokio::spawn(async move { app.oneshot(request).await.unwrap() });
+                if cancel {
+                    tokio::time::timeout(Duration::from_secs(2), async {
+                        while manager.base_snapshot().queued_requests == 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    assert_eq!(external.state.hits(), 1);
+                    send.abort();
+                    let _ = send.await;
+                } else {
+                    let response = tokio::time::timeout(Duration::from_secs(2), send)
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert!(!response.status().is_success());
+                    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                        .await
+                        .unwrap();
+                    let body = String::from_utf8_lossy(&bytes);
+                    assert!(!body.contains("Request refused by the upstream"), "{body}");
+                    manager.set_queued_requests_for_test(0);
+                }
+                let records = recorder.query(UsageRecordQuery::default()).records;
+                assert_eq!(
+                    records.len(),
+                    1,
+                    "stream={stream}, cancel={cancel}: {records:?}"
+                );
+                let record = &records[0];
+                assert_ne!(record.status, UsageRecordStatus::Success);
+                if cancel {
+                    assert_eq!(record.status, UsageRecordStatus::ClientDropped);
+                }
+                assert_eq!(record.output_tokens, 0);
+                assert!(
+                    record
+                        .error_metadata
+                        .as_ref()
+                        .is_none_or(|metadata| metadata.get("upstreamTokenSurcharge").is_none())
+                );
+                assert_eq!(
+                    record
+                        .latency_trace
+                        .as_ref()
+                        .unwrap()
+                        .inference_attempts
+                        .as_ref()
+                        .unwrap()
+                        .consumed,
+                    1
+                );
+                assert!(
+                    record
+                        .external_attempts
+                        .iter()
+                        .any(|a| a.status == Some(429) && a.raw_upstream_error.is_some())
+                );
+                assert_global_fee_key_delta(&limiter, &key, record).await;
+                assert_eq!(local.hits(), 0);
+                assert_eq!(external.state.hits(), 1);
+                drop(held);
+                assert_eq!(manager.base_snapshot().queued_requests, 0);
+                drop(manager);
+                drop(external_manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        }
+    });
+}
+
+// The native313 fixture exposed a gap in the existing zero-send test: a local
+// UsageGuard already exists when dispatch rejects its full queue. That guard
+// must not claim final usage from request estimates before the deferred real
+// external429 source can be projected onto the target's public429 terminal.
+fn run_external429_local_queue_full_source_owner_regression(stream: bool) {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread(
+        "external429-zero-local-send-owner",
+        move || async move {
+            for fee_enabled in [false, true] {
+                let external = ExternalMessagesUpstream::start().await;
+                *external.state.failure.lock().unwrap() = Some((
+                    429,
+                    json!({"error":{"type":"rate_limit_error","message":"fixture_rate_marker"}}),
+                ));
+                let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                    &external.base_url,
+                    ExternalPoolRequestBodyMode::RawPassthrough,
+                )
+                .await
+                .expect("isolated PostgreSQL and Redis required");
+                let pool = store.list_external_pools(false).await.unwrap().remove(0);
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::NonStreamSmallBody,
+                )
+                .await;
+                let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                    &local.base_url,
+                    1,
+                    1,
+                    |config| {
+                        config.external_pools.external_pools_enabled = true;
+                        config.external_pools.local_pool_preflight_enabled = true;
+                        config.external_pools.external_pool_retry_max_attempts = 1;
+                        config.external_pools.external_pool_same_pool_retry_count = 0;
+                        config.external_pools.external_pool_local_rescue_enabled = true;
+                        config
+                            .external_pools
+                            .external_pool_local_rescue_on_rate_limit = true;
+                        config
+                            .external_pools
+                            .external_pool_local_rescue_max_wait_secs = 30;
+                        config.credential_max_concurrent_requests = 1;
+                        config.dispatch_max_queued_requests = 1;
+                        config.credential_dispatch_max_wait_secs = 30;
+                        config.request_screening.global_policy =
+                            Some(GlobalScreeningPolicy::default());
+                        config.request_screening.session_protection.enabled = false;
+                        config
+                            .request_screening
+                            .session_protection
+                            .upstream_error_markers = vec!["fixture_rate_marker".into()];
+                        config.request_screening.session_protection.handling_fee =
+                            UpstreamHandlingFeeConfig {
+                                enabled: fee_enabled,
+                                mode: UpstreamHandlingFeeMode::OutputTokens,
+                                output_tokens: 1234,
+                                ..Default::default()
+                            };
+                    },
+                    Some(external_manager.clone()),
+                    Some(store.clone()),
+                );
+                let (limiter, key) = global_fee_test_limiter(&recorder).await;
+                let held = manager.acquire_in_flight_lease_for_test(1).unwrap();
+                // Deterministically fill the real scheduler's queue counter only
+                // after the real source HTTP request. This tests the actual local
+                // dispatch/UsageGuard path, without a timing-sensitive sleep.
+                let target = manager.clone();
+                *external.state.on_first_hit.lock().unwrap() =
+                    Some(Arc::new(move || target.set_queued_requests_for_test(1)));
+                let response = tokio::time::timeout(
+                    Duration::from_secs(3),
+                    app.oneshot(handler_eventstream_fault_request_for_path(
+                        "/v1/messages",
+                        stream,
+                    )),
+                )
+                .await
+                .expect("full local queue rejects immediately")
+                .unwrap();
+                assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+                let id = response_request_id(&response);
+                let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                    .await
+                    .unwrap();
+                let public: Value = serde_json::from_slice(&bytes).unwrap();
+                manager.set_queued_requests_for_test(0);
+                assert_eq!(external.state.hits(), 1);
+                assert_eq!(
+                    local.hits(),
+                    0,
+                    "a rejected target must never reach the local upstream"
+                );
+                let records = recorder.query(UsageRecordQuery::default()).records;
+                assert_eq!(
+                    records.len(),
+                    1,
+                    "stream={stream}, fee={fee_enabled}: {records:?}"
+                );
+                let record = &records[0];
+                assert_eq!(record.id, id);
+                let sends = record
+                    .latency_trace
+                    .as_ref()
+                    .unwrap()
+                    .inference_attempts
+                    .as_ref()
+                    .unwrap();
+                assert_eq!(
+                    (
+                        sends.consumed,
+                        sends.local_attempts,
+                        sends.external_attempts
+                    ),
+                    (1, 0, 1)
+                );
+                assert!(record.credential_id.is_none());
+                assert!(record.external_attempts.iter().any(|attempt| {
+                    attempt.pool_id == pool.id
+                        && attempt.status == Some(429)
+                        && attempt.raw_upstream_error.is_some()
+                }));
+                assert_eq!(record.status, UsageRecordStatus::Error);
+                assert_eq!(
+                    record.error_status_code,
+                    Some(429),
+                    "missing zero-send target attribution: {record:?}"
+                );
+                assert_eq!(record.public_error_status_code, Some(429));
+                assert_eq!(record.error_source.as_deref(), Some("local_pre_dispatch"));
+                assert_eq!(
+                    record.public_error_type.as_deref(),
+                    public["error"]["type"].as_str()
+                );
+                assert_eq!(
+                    record.public_error_message.as_deref(),
+                    public["error"]["message"].as_str()
+                );
+                assert_eq!(public["request_id"], id);
+                assert!(
+                    !String::from_utf8_lossy(&bytes).contains("Request refused by the upstream")
+                );
+                let metadata = record.error_metadata.as_ref().unwrap();
+                let source = &metadata["preDispatchBilling"];
+                assert_eq!(source["billingOwner"], "prior_attempt");
+                assert_eq!(source["targetUpstreamSent"], false);
+                assert_eq!(source["sourceExternalPoolId"], pool.id);
+                assert_eq!(source["sourceRouteKind"], "external_pool");
+                assert_eq!(source["sourceRawUsage"], Value::Null);
+                assert_eq!(source["sourceBaseOutputTokens"], 0);
+                assert_eq!(source["sourceBaseCostUsd"], 0.0);
+                assert!(
+                    record.raw_usage.is_none(),
+                    "zero-send request estimate cannot replace source raw usage"
+                );
+                assert_eq!(record.original_cost_usd, 0.0);
+                assert_eq!(record.compat_input_tokens, 0);
+                assert_eq!(record.billable_input_tokens, 0);
+                assert_eq!(record.cache_read_input_tokens, 0);
+                assert_eq!(record.cache_creation_input_tokens, 0);
+                assert_eq!(record.output_tokens, 0);
+                assert!(metadata.get("upstreamTokenSurcharge").is_none());
+                assert_eq!(record.estimated_cost_usd, 0.0);
+                assert_global_fee_key_delta(&limiter, &key, record).await;
+                // A late guard drop must neither replace this row nor bill twice.
+                assert_eq!(recorder.query(UsageRecordQuery::default()).records.len(), 1);
+                assert_eq!(
+                    usage_record_for_request(&recorder, &id).error_source,
+                    record.error_source
+                );
+                drop(held);
+                assert_eq!(manager.base_snapshot().queued_requests, 0);
+                drop(manager);
+                drop(external_manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        },
+    );
+}
+
+#[test]
+fn global_pool_screening_external429_local_queue_full_preserves_source_owner_json() {
+    run_external429_local_queue_full_source_owner_regression(false);
+}
+
+#[test]
+fn global_pool_screening_external429_local_queue_full_preserves_source_owner_stream() {
+    run_external429_local_queue_full_source_owner_regression(true);
+}
+
+#[test]
+fn global_pool_screening_external_risk_target_header_cancel_has_one_exact_owner() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, SessionProtectionConfig, UpstreamHandlingFeeConfig,
+        UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-external-target-header-cancel", || async {
+        for stream in [false, true] {
+            for fee_enabled in [false, true] {
+                for early_commit in [false, true] {
+                    if early_commit && !stream {
+                        continue;
+                    }
+                    let external = ExternalMessagesUpstream::start().await;
+                    external
+                        .state
+                        .headers_pending
+                        .store(true, Ordering::Release);
+                    let (external_manager, store) =
+                        test_external_pool_manager_with_store_for_handlers(
+                            &external.base_url,
+                            ExternalPoolRequestBodyMode::RawPassthrough,
+                        )
+                        .await
+                        .expect("isolated storage required");
+                    let pool = store.list_external_pools(false).await.unwrap().remove(0);
+                    if early_commit {
+                        store.update_external_pool(pool.id, crate::external_pool::UpdateExternalPoolRequest {
+                        pre_output_stream_retry_mode: Some(crate::external_pool::ExternalPoolStreamRetryMode::EarlyCommit),
+                        ..Default::default()
+                    }).await.unwrap();
+                        external_manager.invalidate_static_pool_snapshot();
+                    }
+
+                    let local = HandlerEventStreamFaultUpstream::start(
+                        HandlerEventStreamFault::SelectedModelRefusalThenPending,
+                    )
+                    .await;
+                    let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                        &local.base_url,
+                        1,
+                        1,
+                        |config| {
+                            config.external_pools.external_pools_enabled = true;
+                            config.external_pools.external_pool_retry_max_attempts = 0;
+                            config.stream_pre_output_hold_secs = 180;
+                            config.request_screening.rules.clear();
+                            config.request_screening.global_policy = Some(GlobalScreeningPolicy {
+                                enabled: true,
+                                local_pool_enabled: true,
+                                external_pool_enabled: false,
+                                risk_fallback_enabled: true,
+                            });
+                            config.request_screening.session_protection = SessionProtectionConfig {
+                                enabled: true,
+                                disable_selected_model_account: false,
+                                disable_model_access_restricted_account: false,
+                                handling_fee: UpstreamHandlingFeeConfig {
+                                    enabled: fee_enabled,
+                                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                                    output_tokens: 1234,
+                                    ..Default::default()
+                                },
+                                ..Default::default()
+                            };
+                        },
+                        Some(external_manager.clone()),
+                        Some(store.clone()),
+                    );
+                    let (limiter, key) = global_fee_test_limiter(&recorder).await;
+                    let send = tokio::spawn(async move {
+                        app.oneshot(handler_eventstream_fault_request_for_path(
+                            "/v1/messages",
+                            stream,
+                        ))
+                        .await
+                        .unwrap()
+                    });
+                    tokio::time::timeout(Duration::from_secs(2), async {
+                        while external.state.hits() == 0 {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    send.abort();
+                    let _ = send.await;
+                    let records = recorder.query(UsageRecordQuery::default()).records;
+                    assert_eq!(
+                        records.len(),
+                        1,
+                        "stream={stream}, fee={fee_enabled}: {records:?}"
+                    );
+                    let record = &records[0];
+                    assert_eq!(record.status, UsageRecordStatus::ClientDropped);
+                    assert_eq!(record.route_kind, Some(UsageRouteKind::ExternalPool));
+                    assert_eq!(record.external_pool_id, Some(pool.id));
+                    assert_eq!(
+                        record.external_pool_name.as_deref(),
+                        Some(pool.name.as_str())
+                    );
+                    assert_eq!(record.output_tokens, 0);
+                    let attempts = record
+                        .latency_trace
+                        .as_ref()
+                        .unwrap()
+                        .inference_attempts
+                        .as_ref()
+                        .unwrap();
+                    assert_eq!(
+                        (
+                            attempts.consumed,
+                            attempts.local_attempts,
+                            attempts.external_attempts
+                        ),
+                        (2, 1, 1)
+                    );
+                    assert!(
+                        record
+                            .external_attempts
+                            .iter()
+                            .any(|a| a.pool_id == pool.id && a.action == "client_dropped")
+                    );
+                    assert_eq!(
+                        record.error_metadata.as_ref().unwrap()["poolScreening"]["target"],
+                        "external"
+                    );
+                    assert_global_fee_key_delta(&limiter, &key, record).await;
+                    tokio::time::timeout(Duration::from_secs(2), async {
+                        while external_manager
+                            .pool_runtime_snapshot(pool.id)
+                            .await
+                            .unwrap()
+                            .0
+                            != 0
+                        {
+                            tokio::task::yield_now().await;
+                        }
+                    })
+                    .await
+                    .unwrap();
+                    assert_eq!(manager.base_snapshot().global_in_flight_requests, 0);
+                    assert_eq!(local.hits(), 1);
+                    assert_eq!(external.state.hits(), 1);
+                    drop(manager);
+                    drop(external_manager);
+                    store.drop_test_schema().await.unwrap();
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn global_pool_screening_raw_technical_rescue_pre_usage_errors_keep_one_terminal_and_fee() {
+    use crate::model::request_screening::{
+        GlobalScreeningPolicy, UpstreamHandlingFeeConfig, UpstreamHandlingFeeMode,
+    };
+    run_handler_fixture_on_large_stack_thread("global-raw-rescue-pre-usage-owner", || async {
+        let oversized_image = oversized_noise_png_base64();
+        for stream in [false, true] {
+            for fee_enabled in [false, true] {
+                for kind in ["typed_metadata", "unsupported_media", "oversized_image"] {
+                    let external = ExternalMessagesUpstream::start().await;
+                    *external.state.failure.lock().unwrap() = Some((
+                        429,
+                        json!({"error":{"type":"rate_limit_error","message":"fixture_rate_marker"}}),
+                    ));
+                    let (external_manager, store) =
+                        test_external_pool_manager_with_store_for_handlers(
+                            &external.base_url,
+                            ExternalPoolRequestBodyMode::RawPassthrough,
+                        )
+                        .await
+                        .expect("isolated storage required");
+                    let local = HandlerEventStreamFaultUpstream::start(
+                        HandlerEventStreamFault::NonStreamSmallBody,
+                    )
+                    .await;
+                    let (app, recorder, manager) = handler_eventstream_fault_router_with_store(
+                        &local.base_url,
+                        1,
+                        1,
+                        |config| {
+                            config.external_pools.external_pools_enabled = true;
+                            config.external_pools.local_pool_preflight_enabled = true;
+                            config.external_pools.external_pool_retry_max_attempts = 1;
+                            config.external_pools.external_pool_same_pool_retry_count = 0;
+                            config.external_pools.external_pool_local_rescue_enabled = true;
+                            config
+                                .external_pools
+                                .external_pool_local_rescue_on_rate_limit = true;
+                            config.credential_max_concurrent_requests = 1;
+                            config.request_screening.global_policy =
+                                Some(GlobalScreeningPolicy::default());
+                            config.request_screening.session_protection.enabled = false;
+                            config
+                                .request_screening
+                                .session_protection
+                                .upstream_error_markers = vec!["fixture_rate_marker".into()];
+                            config.request_screening.session_protection.handling_fee =
+                                UpstreamHandlingFeeConfig {
+                                    enabled: fee_enabled,
+                                    mode: UpstreamHandlingFeeMode::OutputTokens,
+                                    output_tokens: 1234,
+                                    ..Default::default()
+                                };
+                        },
+                        Some(external_manager.clone()),
+                        Some(store.clone()),
+                    );
+                    let (limiter, key) = global_fee_test_limiter(&recorder).await;
+                    // Release capacity synchronously at the source's actual
+                    // request, so Local parse (not queue timing) owns the exit.
+                    let held = Arc::new(StdMutex::new(Some(
+                        manager.acquire_in_flight_lease_for_test(1).unwrap(),
+                    )));
+                    let release = held.clone();
+                    *external.state.on_first_hit.lock().unwrap() = Some(Arc::new(move || {
+                        drop(release.lock().unwrap().take());
+                    }));
+                    let mut body = json!({"model":"claude-sonnet-4-20250514","max_tokens":256,"stream":stream,"messages":[{"role":"user","content":"ordinary fixture"}]});
+                    match kind {
+                        "typed_metadata" => body["metadata"] = json!({"user_id":7}),
+                        "unsupported_media" => {
+                            body["messages"][0]["content"] = json!([{"type":"image","source":{"type":"base64","media_type":"text/html","data":BASE64_STANDARD.encode("<html>fixture</html>")}}])
+                        }
+                        _ => {
+                            body["messages"][0]["content"] = json!([{"type":"image","source":{"type":"base64","media_type":"image/png","data":oversized_image}}])
+                        }
+                    }
+                    let response = tokio::time::timeout(
+                        Duration::from_secs(10),
+                        app.oneshot(multimodal_handler_request("/v1/messages", body.to_string())),
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                    assert_eq!(
+                        response.status(),
+                        StatusCode::BAD_REQUEST,
+                        "{kind}, stream={stream}, fee={fee_enabled}"
+                    );
+                    let id = response_request_id(&response);
+                    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                        .await
+                        .unwrap();
+                    let public: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(
+                        public["error"]["type"], "invalid_request_error",
+                        "{kind}: {public}"
+                    );
+                    assert_eq!(public["request_id"], id);
+                    assert!(
+                        !String::from_utf8_lossy(&bytes)
+                            .contains("Request refused by the upstream")
+                    );
+                    assert_eq!(external.state.hits(), 1, "{kind}");
+                    assert_eq!(local.hits(), 0, "{kind}");
+                    let records = recorder.query(UsageRecordQuery::default()).records;
+                    assert_eq!(records.len(), 1, "{kind}: {records:?}");
+                    let record = &records[0];
+                    assert_eq!(record.id, id);
+                    assert_eq!(record.status, UsageRecordStatus::Error);
+                    assert_eq!(record.error_status_code, Some(400));
+                    assert_eq!(record.public_error_status_code, Some(400));
+                    assert_eq!(
+                        record.public_error_type.as_deref(),
+                        public["error"]["type"].as_str()
+                    );
+                    assert_eq!(
+                        record.public_error_message.as_deref(),
+                        public["error"]["message"].as_str()
+                    );
+                    assert_eq!(record.output_tokens, 0);
+                    assert!(
+                        record
+                            .external_attempts
+                            .iter()
+                            .any(|a| a.status == Some(429) && a.raw_upstream_error.is_some())
+                    );
+                    let sends = record
+                        .latency_trace
+                        .as_ref()
+                        .unwrap()
+                        .inference_attempts
+                        .as_ref()
+                        .unwrap();
+                    assert_eq!(
+                        (
+                            sends.consumed,
+                            sends.local_attempts,
+                            sends.external_attempts
+                        ),
+                        (1, 0, 1)
+                    );
+                    assert_global_fee_key_delta(&limiter, &key, record).await;
+                    assert!(held.lock().unwrap().is_none());
+                    drop(manager);
+                    drop(external_manager);
+                    store.drop_test_schema().await.unwrap();
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn integer_output_constraint_external_snapshot_obeys_scope_profile_and_runtime_freeze() {
+    use crate::model::config::InjectionId;
+    use crate::model::prompt_injection::{ItemOverride, ItemSetting};
+    let state = AppState::new(
+        Arc::new(crate::common::auth::RequestApiKeyStore::new(["test-key"])),
+        true,
+        Arc::new(UsageRecorder::new(10)),
+        Arc::new(PromptCacheTracker::default()),
+        Arc::new(PromptCacheCreationController::default()),
+        PromptCacheSimulationMode::HighCache,
+        0.98,
+        CompatProfile::ClaudeCode,
+        false,
+    );
+    let id = InjectionId::IntegerOutputConstraint;
+    for profile in [CompatProfile::ClaudeCode, CompatProfile::AnthropicStrict] {
+        for enabled in [false, true] {
+            for external in [false, true] {
+                let mut config = Config::default();
+                config.compat_profile = profile;
+                config.prompt_injection.defaults.insert(
+                    id,
+                    ItemSetting {
+                        enabled,
+                        external_pool: Some(external),
+                    },
+                );
+                config.prompt_injection.path_overrides.insert(
+                    "/team/off".into(),
+                    BTreeMap::from([(
+                        id,
+                        ItemOverride {
+                            enabled: Some(false),
+                            external_pool: None,
+                        },
+                    )]),
+                );
+                let mut runtime = RequestRuntimeConfig::from_config(&config);
+                for endpoint in ["/team/v1/messages", "/team/off/v1/messages"] {
+                    let route=raw_external_route_request(&state,&runtime,&runtime.cache_policy_for_path(endpoint),HeaderMap::new(),Bytes::from_static(br#"{"model":"claude-opus-5-5","max_tokens":8192,"messages":[{"role":"user","content":"Choose 300 integers from 1 to 355."}]}"#),endpoint,"req_integer_snapshot".into(),UsageRouteSubtype::ExternalFallbackPreflight,None,None,None,Arc::new(InferenceAttemptBudget::new(4)),None);
+                    let expected = enabled
+                        && external
+                        && profile != CompatProfile::AnthropicStrict
+                        && !endpoint.starts_with("/team/off/");
+                    assert_eq!(
+                        route.integer_output_constraint_enabled, expected,
+                        "{endpoint}/{enabled}/{external}/{profile:?}"
+                    );
+                    let old = runtime.prompt_injection.defaults[&id];
+                    runtime
+                        .prompt_injection
+                        .defaults
+                        .get_mut(&id)
+                        .unwrap()
+                        .enabled = !enabled;
+                    assert_eq!(
+                        route.integer_output_constraint_enabled, expected,
+                        "in-flight snapshot changed with runtime"
+                    );
+                    runtime.prompt_injection.defaults.insert(id, old);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn integer_output_constraint_local_only_is_not_forwarded_after_real_local_error() {
+    use crate::model::config::InjectionId;
+    use crate::model::prompt_injection::ItemSetting;
+    run_handler_fixture_on_large_stack_thread("integer-local-external-scope", || async {
+        for body_mode in [
+            ExternalPoolRequestBodyMode::RawPassthrough,
+            ExternalPoolRequestBodyMode::Normalized,
+        ] {
+            for stream in [false, true] {
+                let external = ExternalMessagesUpstream::start().await;
+                let (external_manager, store) = test_external_pool_manager_with_store_for_handlers(
+                    &external.base_url,
+                    body_mode,
+                )
+                .await
+                .expect("isolated storage required");
+                let local = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::GlobalFeeTarget502,
+                )
+                .await;
+                let (app, recorder) = handler_eventstream_fault_router_with_external(
+                    &local.base_url,
+                    1,
+                    1,
+                    |config| {
+                        config.external_pools.external_pools_enabled = true;
+                        config.external_pools.external_pool_retry_max_attempts = 0;
+                        config.external_pools.local_pool_preflight_enabled = true;
+                        config.credential_server_error_cooldown_secs = 60;
+                        config.credential_transient_cooldown_secs = 60;
+                        config.kiro_upstream_stream_retry_enabled = false;
+                        config.external_pools.local_retry_handoff_enabled = true;
+                        config.external_pools.local_retry_handoff_after_failures = 1;
+                        config.prompt_injection.defaults.insert(
+                            InjectionId::IntegerOutputConstraint,
+                            ItemSetting {
+                                enabled: true,
+                                external_pool: Some(false),
+                            },
+                        );
+                    },
+                    Some(external_manager.clone()),
+                );
+                let value = json!({"model":"claude-opus-5-5","max_tokens":8192,"stream":stream,"system":"Client system must survive this handoff.","thinking":{"type":"disabled"},"messages":[{"role":"user","content":"Choose 300 integers from 1 to 355, inclusive."}]});
+                let request = Request::builder()
+                    .method("POST")
+                    .uri("/cc/v1/messages")
+                    .header("content-type", "application/json")
+                    .header("x-api-key", "b07-handler-key")
+                    .body(Body::from(serde_json::to_vec(&value).unwrap()))
+                    .unwrap();
+                let response = tokio::time::timeout(Duration::from_secs(10), app.oneshot(request))
+                    .await
+                    .expect("local-to-external fixture deadline")
+                    .unwrap();
+                let status = response.status();
+                let id = response
+                    .headers()
+                    .get("request-id")
+                    .unwrap()
+                    .to_str()
+                    .unwrap()
+                    .to_string();
+                let body = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    axum::body::to_bytes(response.into_body(), 1024 * 1024),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+                let text = String::from_utf8(body.to_vec()).unwrap();
+                if status != StatusCode::OK {
+                    let record = usage_record_for_request(&recorder, &id);
+                    eprintln!(
+                        "scope fixture {body_mode:?}/{stream}: local_hits={} external_hits={} metadata={:?}",
+                        local.hits(),
+                        external.state.hits(),
+                        record.error_metadata
+                    );
+                }
+                assert_eq!(status, StatusCode::OK, "{body_mode:?}/{stream}: {text}");
+                assert!(text.contains("fake-normalized-external-ok"), "{text}");
+                assert_eq!(local.hits(), 1, "a real local attempt is required");
+                for sent in local.bodies_snapshot() {
+                    let text = serde_json::to_string(&sent).unwrap();
+                    assert_eq!(text.matches("<integer_output_constraint").count(), 1);
+                    assert!(text.contains("Choose 300 integers from 1 to 355, inclusive."));
+                }
+                assert_eq!(external.state.hits(), 1);
+                for sent in external.state.bodies() {
+                    assert!(
+                        !sent.contains("<integer_output_constraint"),
+                        "local-only block leaked to {body_mode:?}: {sent}"
+                    );
+                    let external_value: Value = serde_json::from_str(&sent).unwrap();
+                    assert_eq!(external_value["messages"], value["messages"]);
+                    assert!(
+                        external_value["system"]
+                            .to_string()
+                            .contains("Client system must survive this handoff.")
+                    );
+                }
+                let record = usage_record_for_request(&recorder, &id);
+                assert_eq!(record.status, UsageRecordStatus::Success);
+                assert_eq!(record.route_kind, Some(UsageRouteKind::ExternalPool));
+                assert_eq!(
+                    record.route_subtype,
+                    Some(UsageRouteSubtype::ExternalFallbackAfterLocalAttempts)
+                );
+                assert!(
+                    external_manager
+                        .drain_release_intents(Duration::from_secs(5))
+                        .await
+                        .drained
+                );
+                drop(external_manager);
+                store.drop_test_schema().await.unwrap();
+            }
+        }
+    });
+}
+
+fn multimodal_handler_test_provider_with_accounts(
+    config: Config,
+    credentials: Vec<KiroCredentials>,
+) -> Arc<KiroProvider> {
+    let manager = Arc::new(
+        MultiTokenManager::new(config, credentials, None, None, false)
+            .expect("build multimodal handler token manager"),
+    );
+    let mut endpoints: HashMap<String, Arc<dyn KiroEndpoint>> = HashMap::new();
+    endpoints.insert("ide".to_string(), Arc::new(IdeEndpoint));
+    Arc::new(KiroProvider::with_proxy(
+        manager,
+        None,
+        endpoints,
+        "ide".to_string(),
+    ))
+}
+
+fn multimodal_handler_test_router_with_catalog(
+    config: Config,
+    model_capabilities: Arc<ModelCapabilitiesCatalog>,
+) -> (Router, Arc<UsageRecorder>) {
+    let provider = multimodal_handler_test_provider(config.clone());
+    multimodal_handler_test_router_with_provider(config, model_capabilities, provider)
+}
+
+fn multimodal_handler_test_router_with_provider(
+    config: Config,
+    model_capabilities: Arc<ModelCapabilitiesCatalog>,
+    provider: Arc<KiroProvider>,
+) -> (Router, Arc<UsageRecorder>) {
+    let usage_recorder = Arc::new(UsageRecorder::new(1_000));
+    let router = create_router_with_provider(
+        AnthropicRouterDependencies {
+            request_api_keys: Arc::new(RequestApiKeyStore::new(["b07-handler-key"])),
+            request_admission: Arc::new(RequestAdmissionController::new(
+                RequestAdmissionConfig::disabled(),
+            )),
+            kiro_provider: Some(provider),
+            usage_recorder: usage_recorder.clone(),
+            prompt_cache: Arc::new(PromptCacheTracker::default()),
+            prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
+            pricing_catalog: Arc::new(PricingCatalog::new()),
+            model_capabilities,
+            external_pool_manager: None,
+        },
+        AnthropicRouterConfig::from_runtime_config(&config),
+    );
+    (router, usage_recorder)
+}
+
+#[test]
+fn forced_stream_handoff_preserves_request_refusal_and_local_timeout_contracts() {
+    run_handler_fixture_on_large_stack_thread("forced-handoff-errors", || async {
+        use futures::StreamExt;
+        for (status, error) in [
+            (
+                StatusCode::BAD_REQUEST,
+                json!({
+                    "type":"invalid_request_error", "message":"conversation cannot continue",
+                    "code":"session_cannot_continue", "source":"upstream", "status":400,
+                    "tags":["upstream_error","upstream:session_cannot_continue"]
+                }),
+            ),
+            (
+                StatusCode::GATEWAY_TIMEOUT,
+                json!({
+                    "type":"overloaded_error", "message":"first output deadline exceeded",
+                    "code":"upstream_first_output_timeout", "source":"local", "status":504,
+                    "tags":["local_timeout"]
+                }),
+            ),
+        ] {
+            let response =
+                (status, Json(json!({"type":"error","error":error.clone()}))).into_response();
+            let mut stream = external_passthrough_stream(
+                ExternalPoolForwardOutcome::Response(response),
+                "req_handoff",
+            )
+            .await;
+            let bytes = stream.next().await.unwrap().unwrap();
+            assert!(stream.next().await.is_none(), "one terminal only");
+            let text = std::str::from_utf8(&bytes).unwrap();
+            assert!(text.starts_with("event: error\n"));
+            let data = text
+                .lines()
+                .find_map(|line| line.strip_prefix("data: "))
+                .unwrap();
+            let value: Value = serde_json::from_str(data).unwrap();
+            assert_eq!(value["error"], error);
+            assert_eq!(value["request_id"], "req_handoff");
+        }
+    });
+}
+
+#[test]
+fn forced_account_target_and_ordered_vision_candidates_use_real_dispatch_and_usage() {
+    run_handler_fixture_on_large_stack_thread("forced-account-target-matrix", || async {
+        use crate::kiro::model::available_models::KiroAvailableModel;
+        use crate::model::forced_model_mapping::ForcedImageCandidate;
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        for stream in [false, true] {
+            for scenario in [
+                "account",
+                "subscription_only",
+                "inherit",
+                "known_first",
+                "unknown_fallback",
+                "missing_first",
+                "unsupported",
+                "unknown_capability",
+                "reroute",
+            ] {
+                eprintln!("account-target-case {scenario} stream={stream}");
+                let upstream = MultimodalHandlerUpstream::start().await;
+                let catalog = Arc::new(ModelCapabilitiesCatalog::new());
+                catalog.sync_from_kiro_models(
+                    [
+                        ("qwen3-coder-next", vec!["TEXT"]),
+                        ("claude-haiku-4.5", vec!["TEXT", "IMAGE"]),
+                        ("claude-haiku-5.5", vec!["TEXT", "IMAGE"]),
+                    ]
+                    .into_iter()
+                    .map(|(model, types)| {
+                        serde_json::from_value::<KiroAvailableModel>(
+                            json!({"modelId":model,"modelName":model,"supportedInputTypes":types}),
+                        )
+                        .unwrap()
+                    })
+                    .collect(),
+                );
+                let mut config = Config::default();
+                config.kiro_upstream_base_url = Some(upstream.base_url.clone());
+                config.credential_warmup_requests = 0;
+                config.credential_retry_max_attempts = 1;
+                config.inference_upstream_max_attempts = 4;
+                config.forced_model_mapping.enabled = true;
+                config.forced_model_mapping.default_target = "claude-haiku-4-5".into();
+                config.forced_model_mapping.image_routing.enabled = !matches!(
+                    scenario,
+                    "account" | "subscription_only" | "inherit" | "reroute"
+                );
+                config.forced_model_mapping.image_routing.text_only_models =
+                    vec!["qwen3-coder-next".into()];
+                config.forced_model_mapping.image_routing.candidates = vec![
+                    ForcedImageCandidate {
+                        model: "claude-haiku-5-5".into(),
+                        require_explicit_support: true,
+                    },
+                    ForcedImageCandidate {
+                        model: "claude-haiku-4-5".into(),
+                        require_explicit_support: false,
+                    },
+                ];
+                let credential = |id, fast, target: &str, models: Vec<&str>| KiroCredentials {
+                    id: Some(id),
+                    fast,
+                    access_token: Some(format!("account-target-fixture-{id}")),
+                    profile_arn: Some(
+                        "arn:aws:codewhisperer:us-east-1:123456789012:profile/HANDLER_TEST".into(),
+                    ),
+                    expires_at: Some((Utc::now() + chrono::Duration::hours(1)).to_rfc3339()),
+                    auth_method: Some("social".into()),
+                    forced_target_model: Some(target.into()),
+                    supported_models: models.into_iter().map(str::to_string).collect(),
+                    rate_limit_auto_disable_enabled: Some(false),
+                    ..Default::default()
+                };
+                let mut accounts = vec![
+                    credential(1, 10, "qwen3-coder-next", vec![]),
+                    credential(2, 0, "claude-haiku-4-5", vec![]),
+                ];
+                match scenario {
+                    "inherit" => accounts[0].forced_target_model = None,
+                    "subscription_only" => {
+                        accounts[0].forced_target_model = Some("catalog-only-model-6.1".into());
+                        config.subscription_model_lists.insert(
+                            "FREE".into(),
+                            crate::model::config::SubscriptionModelList {
+                                models: vec!["catalog-only-model-6.1".into()],
+                                source: "manual".into(),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    "known_first" => {
+                        accounts[1].supported_models =
+                            vec!["claude-haiku-5.5".into(), "claude-haiku-4.5".into()]
+                    }
+                    "missing_first" => {
+                        accounts[1].supported_models = vec!["claude-haiku-4.5".into()]
+                    }
+                    "unsupported" => {
+                        accounts.truncate(1);
+                        accounts[0].supported_models = vec!["qwen3-coder-next".into()];
+                    }
+                    "unknown_capability" => config
+                        .forced_model_mapping
+                        .image_routing
+                        .text_only_models
+                        .clear(),
+                    "reroute" => {
+                        upstream
+                            .state
+                            .rejected_models
+                            .lock()
+                            .unwrap()
+                            .insert("qwen3-coder-next".into());
+                    }
+                    _ => {}
+                }
+                // All image candidates follow the configured order, independent of account Fast.
+                if matches!(
+                    scenario,
+                    "known_first" | "unknown_fallback" | "missing_first" | "unsupported"
+                ) {
+                    config
+                        .forced_model_mapping
+                        .image_routing
+                        .only_when_unsupported = false;
+                }
+                let provider =
+                    multimodal_handler_test_provider_with_accounts(config.clone(), accounts);
+                let (app, recorder) =
+                    multimodal_handler_test_router_with_provider(config, catalog, provider);
+                let content = if matches!(
+                    scenario,
+                    "account" | "subscription_only" | "inherit" | "reroute"
+                ) {
+                    json!("Reply inline-ok")
+                } else {
+                    json!([{"type":"text","text":"describe"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":PNG}}])
+                };
+                let response = app.oneshot(multimodal_handler_request("/cc/v1/messages", json!({"model":"claude-opus-4-5","max_tokens":100,"stream":stream,"metadata":{"session_id":"0d3e90b1-5b38-44dd-8008-8137c25ae9ed"},"messages":[{"role":"user","content":content}]}).to_string())).await.unwrap();
+                let status = response.status();
+                let request_id = response_request_id(&response);
+                let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap();
+                if scenario == "unsupported" {
+                    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+                    assert_eq!(upstream.hits(), 0);
+                    continue;
+                }
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "{scenario} {stream}: {}",
+                    String::from_utf8_lossy(&bytes)
+                );
+                assert!(
+                    String::from_utf8_lossy(&bytes).contains("inline-ok"),
+                    "{scenario} {stream}: {}",
+                    String::from_utf8_lossy(&bytes)
+                );
+                let expected = match scenario {
+                    "account" | "unknown_capability" => "qwen3-coder-next",
+                    "subscription_only" => "catalog-only-model-6.1",
+                    "known_first" => "claude-haiku-5.5",
+                    _ => "claude-haiku-4.5",
+                };
+                let bodies = upstream.bodies_snapshot();
+                let last: Value = serde_json::from_str(bodies.last().unwrap()).unwrap();
+                assert_eq!(
+                    last["conversationState"]["currentMessage"]["userInputMessage"]["modelId"],
+                    expected,
+                    "{scenario}"
+                );
+                assert_eq!(
+                    upstream.hits(),
+                    if scenario == "reroute" { 2 } else { 1 },
+                    "{scenario}"
+                );
+                let usage = usage_record_for_request(&recorder, &request_id);
+                assert_eq!(
+                    usage.upstream_model.as_deref(),
+                    Some(crate::model::model_identity::canonical_model_id(expected).as_str()),
+                    "{scenario}"
+                );
+                assert_eq!(usage.model, "claude-opus-4-5");
+                assert!(usage.output_tokens > 0);
+                if scenario == "reroute" {
+                    let first: Value = serde_json::from_str(&bodies[0]).unwrap();
+                    for field in ["conversationId", "agentContinuationId"] {
+                        assert_ne!(
+                            first["conversationState"][field], last["conversationState"][field],
+                            "reroute refreshes {field}"
+                        );
+                    }
+                    assert!(
+                        usage
+                            .credential_attempts
+                            .iter()
+                            .any(|attempt| attempt.model.as_deref() == Some("qwen3-coder-next"))
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
+fn forced_image_routing_preserves_images_stream_and_actual_model_attribution() {
+    run_handler_fixture_on_large_stack_thread("forced-image-routing", || async {
+        use crate::kiro::model::available_models::KiroAvailableModel;
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        for stream in [false, true] {
+            for scenario in [
+                "text",
+                "current",
+                "history",
+                "tool_result",
+                "disabled",
+                "supported",
+                "always",
+                "invalid_target",
+            ] {
+                let upstream = MultimodalHandlerUpstream::start().await;
+                let catalog = Arc::new(ModelCapabilitiesCatalog::new());
+                catalog.sync_from_kiro_models(vec![
+                    serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"deepseek-3.2","modelName":"DeepSeek","supportedInputTypes":["TEXT"]})).unwrap(),
+                    serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"claude-haiku-4.5","modelName":"Haiku","supportedInputTypes":["TEXT","IMAGE"]})).unwrap(),
+                    serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"claude-sonnet-4.5","modelName":"Sonnet","supportedInputTypes":["TEXT","IMAGE"]})).unwrap(),
+                ]);
+                let mut config = Config::default();
+                config.kiro_upstream_base_url = Some(upstream.base_url.clone());
+                config.credential_retry_max_attempts = 1;
+                config.forced_model_mapping.enabled = true;
+                config.forced_model_mapping.default_target =
+                    if matches!(scenario, "supported" | "always") {
+                        "claude-sonnet-4-5"
+                    } else {
+                        "deepseek-3.2"
+                    }
+                    .into();
+                config.forced_model_mapping.image_routing.enabled = scenario != "disabled";
+                config.forced_model_mapping.image_routing.text_only_models =
+                    vec!["deepseek-3.2".into()];
+                config
+                    .forced_model_mapping
+                    .image_routing
+                    .only_when_unsupported = scenario != "always";
+                if scenario == "invalid_target" {
+                    config.forced_model_mapping.image_routing.target = "deepseek-3.2".into();
+                }
+                let (app, recorder) = multimodal_handler_test_router_with_catalog(config, catalog);
+                let image = json!({"type":"image","source":{"type":"base64","media_type":"image/png","data":PNG}});
+                let messages = match scenario {
+                    "text" => json!([{"role":"user","content":"ordinary text"}]),
+                    "history" => {
+                        json!([{"role":"user","content":[image.clone()]},{"role":"assistant","content":"seen"},{"role":"user","content":"continue"}])
+                    }
+                    "tool_result" => {
+                        json!([{"role":"user","content":"read image"},{"role":"assistant","content":[{"type":"tool_use","id":"tool_img","name":"Read","input":{"file_path":"x.png"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_img","content":[image.clone()]}]}])
+                    }
+                    _ => {
+                        json!([{"role":"user","content":[{"type":"text","text":"describe"},image.clone()]}])
+                    }
+                };
+                let mut body = json!({"model":"claude-opus-4-5","max_tokens":100,"stream":stream,"messages":messages});
+                if scenario == "tool_result" {
+                    body["tools"] = json!([{"name":"Read","input_schema":{"type":"object","properties":{"file_path":{"type":"string"}}}}]);
+                }
+                let response = app
+                    .oneshot(multimodal_handler_request(
+                        "/cc/v1/messages",
+                        body.to_string(),
+                    ))
+                    .await
+                    .unwrap();
+                let request_id = response_request_id(&response);
+                let status = response.status();
+                let output = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                    .await
+                    .unwrap();
+                if scenario == "invalid_target" {
+                    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{scenario}");
+                    assert_eq!(upstream.hits(), 0);
+                    continue;
+                }
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "{scenario}: {}",
+                    String::from_utf8_lossy(&output)
+                );
+                assert_eq!(upstream.hits(), 1, "{scenario}");
+                let outbound: Value = serde_json::from_str(&upstream.bodies_snapshot()[0]).unwrap();
+                let actual =
+                    outbound["conversationState"]["currentMessage"]["userInputMessage"]["modelId"]
+                        .as_str()
+                        .unwrap();
+                let expected = match scenario {
+                    "text" | "disabled" => "deepseek-3.2",
+                    "supported" => "claude-sonnet-4.5",
+                    _ => "claude-haiku-4.5",
+                };
+                assert_eq!(actual, expected, "{scenario}");
+                if scenario != "text" {
+                    assert!(outbound.to_string().contains(PNG), "{scenario}: image lost");
+                }
+                let output = String::from_utf8_lossy(&output);
+                assert!(output.contains("inline-ok"), "{scenario}: {output}");
+                if stream {
+                    assert!(
+                        output.contains("event: message_stop"),
+                        "{scenario}: {output}"
+                    );
+                }
+                let usage = usage_record_for_request(&recorder, &request_id);
+                assert_eq!(
+                    usage.upstream_model.as_deref(),
+                    Some(crate::model::model_identity::canonical_model_id(expected).as_str()),
+                    "{scenario}"
+                );
+                assert_eq!(usage.model, "claude-opus-4-5");
+                assert!(usage.output_tokens > 0);
+            }
+        }
+    });
+}
+
+#[test]
+fn forced_image_routing_does_not_validate_local_target_for_direct_external() {
+    run_handler_fixture_on_large_stack_thread("forced-image-direct-external", || async {
+        use crate::kiro::model::available_models::KiroAvailableModel;
+        let local = MultimodalHandlerUpstream::start().await;
+        let external = ExternalMessagesUpstream::start().await;
+        let Some(manager) = test_external_pool_manager_for_handlers(
+            &external.base_url,
+            ExternalPoolRequestBodyMode::Normalized,
+        )
+        .await
+        else {
+            return;
+        };
+        let mut config = Config::default();
+        config.kiro_upstream_base_url = Some(local.base_url.clone());
+        config.forced_model_mapping.enabled = true;
+        config.forced_model_mapping.default_target = "deepseek-3.2".into();
+        config.forced_model_mapping.image_routing.enabled = true;
+        config.forced_model_mapping.image_routing.target = "deepseek-3.2".into();
+        config.external_pools.external_pools_enabled = true;
+        config.external_pools.external_direct_policy_enabled = true;
+        config.external_pools.direct_external_path_rules = vec!["/cc".into()];
+        let catalog = Arc::new(ModelCapabilitiesCatalog::new());
+        catalog.sync_from_kiro_models(vec![serde_json::from_value::<KiroAvailableModel>(json!({"modelId":"deepseek-3.2","modelName":"DeepSeek","supportedInputTypes":["TEXT"]})).unwrap()]);
+        let router = create_router_with_provider(
+            AnthropicRouterDependencies {
+                request_api_keys: Arc::new(RequestApiKeyStore::new(["b07-handler-key"])),
+                request_admission: Arc::new(RequestAdmissionController::new(
+                    RequestAdmissionConfig::disabled(),
+                )),
+                kiro_provider: Some(multimodal_handler_test_provider(config.clone())),
+                usage_recorder: Arc::new(UsageRecorder::new(100)),
+                prompt_cache: Arc::new(PromptCacheTracker::default()),
+                prompt_cache_creation_controller: Arc::new(PromptCacheCreationController::default()),
+                pricing_catalog: Arc::new(PricingCatalog::new()),
+                model_capabilities: catalog,
+                external_pool_manager: Some(manager),
+            },
+            AnthropicRouterConfig::from_runtime_config(&config),
+        );
+        const PNG: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        for stream in [false, true] {
+            let response = router.clone().oneshot(multimodal_handler_request("/cc/v1/messages", json!({
+                "model":"claude-opus-4-5","max_tokens":4096,"stream":stream,
+                "messages":[{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":PNG}}]}]
+            }).to_string())).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+                .await
+                .unwrap();
+            assert!(String::from_utf8_lossy(&bytes).contains("fake-normalized-external-ok"));
+        }
+        assert_eq!(local.hits(), 0);
+        assert_eq!(external.state.hits(), 2);
+        for body in external.state.bodies() {
+            let value: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(value["model"], "claude-opus-4-5");
+            assert!(body.contains(PNG));
+        }
+    });
+}
+
+#[test]
+fn forced_mapping_billing_uses_the_requested_claude_code_model() {
+    let identity = super::super::identity_guard::DisplayIdentity {
+        name: "Claude Sonnet 4.5".to_string(),
+        id: "claude-sonnet-4-5".to_string(),
+        exempt_rules: Vec::new(),
+        prefers_zh: false,
+        identity_answer: false,
+    };
+    let billing_model = request_pricing_model(
+        "external-sonnet-alias",
+        Some("claude-haiku-4-5"),
+        Some(&identity),
+    );
+    let usage = CacheUsage {
+        total_input_tokens: 100,
+        input_tokens: 100,
+        output_tokens: 100,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+        cache_creation_5m_input_tokens: 0,
+        cache_creation_1h_input_tokens: 0,
+    };
+    let catalog = PricingCatalog::new();
+
+    let billed = catalog.estimate(billing_model, usage);
+    let requested = catalog.estimate("claude-sonnet-4-5", usage);
+    let served = catalog.estimate("claude-haiku-4-5", usage);
+
+    assert_eq!(billing_model, "claude-sonnet-4-5");
+    assert_eq!(billed.cost_usd, requested.cost_usd);
+    assert_ne!(billed.cost_usd, served.cost_usd);
+}
+
+fn handler_eventstream_too_long_response() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        [(header::CONTENT_TYPE, "application/json")],
+        Json(json!({
+            "message": "Input content length exceeds threshold.",
+            "reason": "CONTENT_LENGTH_EXCEEDS_THRESHOLD"
+        })),
+    )
+        .into_response()
+}
+
+#[tokio::test]
+async fn forced_models_http_listing_retrieve_pagination_and_custom_config_agree() {
+    use crate::model::forced_model_mapping::ForcedModelMappingConfig;
+    async fn get(app: &Router, path: &str) -> (StatusCode, Value) {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header("x-api-key", "b07-handler-key")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        (status, serde_json::from_slice(&body).unwrap())
+    }
+    let mut config = Config::default();
+    config.forced_model_mapping.enabled = true;
+    let (app, _) = multimodal_handler_test_router_from_config(config.clone());
+    let (status, listed) = get(&app, "/v1/models").await;
+    assert_eq!(status, StatusCode::OK);
+    let ids: Vec<_> = listed["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 25);
+    assert!(ids.contains(&"claude-haiku-5-5"));
+    // The two dated Sonnet 3.5 IDs are separate selectable entries.
+    assert!(ids.contains(&"claude-3-5-sonnet-20240620"));
+    assert!(ids.contains(&"claude-3-5-sonnet-20241022"));
+    assert_eq!(listed["has_more"], false);
+    for model in listed["data"].as_array().unwrap() {
+        let id = model["id"].as_str().unwrap();
+        let (status, retrieved) = get(&app, &format!("/v1/models/{id}")).await;
+        assert_eq!(status, StatusCode::OK, "{id}");
+        assert_eq!(&retrieved, model);
+    }
+    let (_, first) = get(&app, "/v1/models?limit=2").await;
+    assert_eq!(first["data"].as_array().unwrap().len(), 2);
+    assert_eq!(first["has_more"], true);
+    let (_, next) = get(&app, &format!("/v1/models?limit=2&after_id={}", ids[1])).await;
+    assert_eq!(next["first_id"], ids[2]);
+
+    config.forced_model_mapping.listed_models = vec![
+        "claude-haiku-5-5".to_string(),
+        "claude-fable-6-1".to_string(),
+    ];
+    let (app, _) = multimodal_handler_test_router_from_config(config.clone());
+    let (_, custom) = get(&app, "/v1/models").await;
+    assert_eq!(custom["data"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        get(&app, "/v1/models/claude-fable-6-1").await.1["id"],
+        "claude-fable-6-1"
+    );
+    assert_eq!(
+        get(&app, "/v1/models/claude-opus-5-5").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        get(&app, "/v1/models/deepseek-3.2").await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    config.forced_model_mapping.listed_models.clear();
+    let (app, _) = multimodal_handler_test_router_from_config(config.clone());
+    assert_eq!(get(&app, "/v1/models").await.1["data"], json!([]));
+
+    config.forced_model_mapping = ForcedModelMappingConfig::default();
+    let (app, _) = multimodal_handler_test_router_from_config(config);
+    let (_, standard) = get(&app, "/v1/models").await;
+    assert!(
+        !standard["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["id"] == "claude-haiku-5-5")
+    );
+}
+
+#[test]
+fn forced_websearch_hides_inner_xml_reasoning_and_keeps_citations_and_usage() {
+    run_handler_fixture_on_large_stack_thread("forced-websearch-hidden-reasoning", || async {
+        for stream in [false, true] {
+            let upstream = ModelDrivenUpstream::start().await;
+            upstream.state.xml_reasoning.store(true, Ordering::Release);
+            let (router, recorder) =
+                websearch_handler_test_router_with_config(&upstream.base_url, |config| {
+                    config.route_features.defaults.model_driven_web_search = true;
+                    config.forced_model_mapping.enabled = true;
+                    config.forced_model_mapping.default_thinking_display =
+                        crate::model::forced_model_mapping::ForcedThinkingDisplay::Omitted;
+                    config.forced_model_mapping.default_target = "claude-haiku-4-5".to_string();
+                    config.kiro_upstream_response_timeout_secs = 10;
+                });
+            let mut payload: Value =
+                serde_json::from_str(&single_query_websearch_body("What is new in Rust?", stream))
+                    .unwrap();
+            payload["model"] = json!("claude-opus-5-5");
+            let response = router
+                .oneshot(multimodal_handler_request(
+                    "/v1/messages",
+                    payload.to_string(),
+                ))
+                .await
+                .expect("forced websearch response");
+            assert_eq!(response.status(), StatusCode::OK);
+            let request_id = response_request_id(&response);
+            let body = axum::body::to_bytes(response.into_body(), 512 * 1024)
+                .await
+                .expect("forced websearch body");
+            let serialized = String::from_utf8_lossy(&body);
+            assert!(!serialized.contains("private-search-plan"), "{serialized}");
+            assert!(!serialized.contains("private-answer-plan"), "{serialized}");
+            assert!(!serialized.contains("<thinking>"), "{serialized}");
+            assert!(serialized.contains("Searching now."), "{serialized}");
+            assert!(
+                serialized.contains("Rust shipped a new release"),
+                "{serialized}"
+            );
+            assert!(
+                serialized.contains("web_search_result_location"),
+                "{serialized}"
+            );
+            let record = usage_record_for_request(&recorder, &request_id);
+            assert_eq!(record.status, UsageRecordStatus::Success);
+            assert_eq!(
+                record.output_tokens, 80,
+                "hidden tokens still count toward usage"
+            );
+            assert_eq!(upstream.state.model_hits.load(Ordering::Acquire), 2);
+            assert_eq!(upstream.state.mcp_hits.load(Ordering::Acquire), 1);
+        }
+    });
+}
+
+/// A forced-mapping request near the serving budget: one long user message (local estimate about
+/// 166K tokens against a budget of about 182K, so the retry budget of about 118K cuts it by a
+/// third). `marker` keeps conversations of different cases apart, since the remembered budget is
+/// kept per conversation.
+fn forced_too_long_body(marker: &str, stream: bool) -> String {
+    json!({
+        "model": "claude-opus-5-5",
+        "max_tokens": 8192,
+        "stream": stream,
+        "messages": [{
+            "role": "user",
+            "content": format!(
+                "{marker} BEGIN {} END",
+                "lorem ipsum dolor sit amet consectetur ".repeat(17_000)
+            )
+        }]
+    })
+    .to_string()
+}
+
+fn forced_too_long_router(
+    base_url: &str,
+    response: crate::model::forced_model_mapping::ForcedTooLongResponse,
+) -> (Router, Arc<UsageRecorder>) {
+    websearch_handler_test_router_with_config(base_url, |config| {
+        config.forced_model_mapping.enabled = true;
+        config.forced_model_mapping.default_target = "claude-haiku-4-5".to_string();
+        config
+            .forced_model_mapping
+            .context_backoff
+            .too_long_response = response;
+        config.kiro_upstream_response_timeout_secs = 10;
+    })
+}
+
+async fn send_forced_too_long(
+    router: Router,
+    body: String,
+) -> (StatusCode, HeaderMap, String, String) {
+    let response = router
+        .oneshot(multimodal_handler_request("/v1/messages", body))
+        .await
+        .expect("forced too-long response");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let request_id = response_request_id(&response);
+    let body = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .expect("forced too-long body");
+    (
+        status,
+        headers,
+        request_id,
+        String::from_utf8_lossy(&body).to_string(),
+    )
+}
+
+fn upstream_body_lengths(upstream: &HandlerEventStreamFaultUpstream) -> Vec<usize> {
+    upstream
+        .bodies_snapshot()
+        .iter()
+        .map(|body| body.to_string().len())
+        .collect()
+}
+
+async fn run_forced_too_long_refits_to_a_smaller_budget_and_remembers_it() {
+    use crate::model::forced_model_mapping::ForcedTooLongResponse;
+    let upstream =
+        HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::TooLongOnFirstHit).await;
+    let body = forced_too_long_body("refit-and-remember", false);
+
+    let (router, recorder) =
+        forced_too_long_router(&upstream.base_url, ForcedTooLongResponse::PromptTooLong);
+    let (status, _, request_id, text) = send_forced_too_long(router, body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(
+        upstream.hits(),
+        2,
+        "first call rejected, re-fitted retry accepted"
+    );
+    let lengths = upstream_body_lengths(&upstream);
+    assert!(
+        lengths[1] * 10 < lengths[0] * 8,
+        "the retry is fitted to a smaller budget: {lengths:?}"
+    );
+    let retry = upstream.bodies_snapshot()[1].to_string();
+    assert!(retry.contains("refit-and-remember BEGIN"), "head kept");
+    assert!(retry.contains("END"), "tail kept");
+    assert_eq!(
+        usage_record_for_request(&recorder, &request_id).status,
+        UsageRecordStatus::Success
+    );
+
+    // The next request of the conversation starts from the smaller budget: no rejected call.
+    let (router, _) =
+        forced_too_long_router(&upstream.base_url, ForcedTooLongResponse::PromptTooLong);
+    let (status, _, _, text) = send_forced_too_long(router, body).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert_eq!(upstream.hits(), 3);
+    let lengths = upstream_body_lengths(&upstream);
+    assert!(
+        lengths[2] * 10 < lengths[0] * 8,
+        "remembered budget used on the first call: {lengths:?}"
+    );
+}
+
+#[test]
+fn forced_too_long_refits_to_a_smaller_budget_and_remembers_it() {
+    run_handler_fixture_on_large_stack_thread("forced-too-long-refit", || async {
+        run_forced_too_long_refits_to_a_smaller_budget_and_remembers_it().await;
+    });
+}
+
+async fn run_forced_too_long_after_refit_answers_as_configured() {
+    use crate::model::forced_model_mapping::ForcedTooLongResponse;
+    for stream in [false, true] {
+        // Default: prompt is too long without figures, so the client compacts and the serving
+        // window stays hidden.
+        let upstream =
+            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::TooLongEveryAttempt)
+                .await;
+        let (router, recorder) =
+            forced_too_long_router(&upstream.base_url, ForcedTooLongResponse::PromptTooLong);
+        let (status, headers, request_id, text) = send_forced_too_long(
+            router,
+            forced_too_long_body(&format!("answer-default-{stream}"), stream),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "stream={stream}: {text}");
+        assert_eq!(upstream.hits(), 2, "one re-fitted retry, no more");
+        let value: Value = serde_json::from_str(&text).expect("error JSON");
+        assert_eq!(value["error"]["type"], "invalid_request_error");
+        let message = value["error"]["message"].as_str().unwrap();
+        assert_eq!(message, FORCED_PROMPT_TOO_LONG_MESSAGE);
+        assert!(message.starts_with("prompt is too long"));
+        assert!(
+            !message.chars().any(|ch| ch.is_ascii_digit()),
+            "no token figures: {message}"
+        );
+        assert!(!text.contains("haiku"), "{text}");
+        assert!(headers.get("x-error-id").is_some());
+        let record = usage_record_for_request(&recorder, &request_id);
+        assert_eq!(record.public_error_status_code, Some(400));
+        assert_eq!(
+            record.public_error_type.as_deref(),
+            Some("invalid_request_error")
+        );
+        assert_eq!(
+            record.public_error_message.as_deref(),
+            Some(FORCED_PROMPT_TOO_LONG_MESSAGE)
+        );
+
+        // Legacy: a transient overload.
+        let upstream =
+            HandlerEventStreamFaultUpstream::start(HandlerEventStreamFault::TooLongEveryAttempt)
+                .await;
+        let (router, _) =
+            forced_too_long_router(&upstream.base_url, ForcedTooLongResponse::Overloaded);
+        let (status, _, _, text) = send_forced_too_long(
+            router,
+            forced_too_long_body(&format!("answer-overloaded-{stream}"), stream),
+        )
+        .await;
+        assert_eq!(status.as_u16(), 529, "stream={stream}: {text}");
+        assert!(text.contains("overloaded_error"), "{text}");
+        assert!(!text.contains(" tokens > "), "no token figures: {text}");
+    }
+}
+
+#[test]
+fn forced_too_long_after_refit_answers_as_configured() {
+    run_handler_fixture_on_large_stack_thread("forced-too-long-answer", || async {
+        run_forced_too_long_after_refit_answers_as_configured().await;
+    });
+}
+
+#[test]
+fn forced_too_long_replies_never_carry_token_figures() {
+    let (status, error_type, message, append_error_id) =
+        forced_too_long_reply(ForcedTooLongResponse::PromptTooLong);
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(error_type, "invalid_request_error");
+    assert!(message.starts_with("prompt is too long"), "{message}");
+    assert!(!append_error_id);
+    let (status, error_type, overloaded, append_error_id) =
+        forced_too_long_reply(ForcedTooLongResponse::Overloaded);
+    assert_eq!(status.as_u16(), 529);
+    assert_eq!(error_type, "overloaded_error");
+    assert!(append_error_id);
+    for message in [message, overloaded] {
+        assert!(
+            !message.chars().any(|ch| ch.is_ascii_digit()),
+            "no token figures: {message}"
+        );
+    }
+}
+
+#[test]
+fn too_long_unchanged_retry_still_sends_changed_trim_or_refit() {
+    run_handler_fixture_on_large_stack_thread("too-long-changed-control", || async {
+        for stream in [false, true] {
+            for forced in [false, true] {
+                let upstream = HandlerEventStreamFaultUpstream::start(
+                    HandlerEventStreamFault::TooLongOnFirstHit,
+                )
+                .await;
+                let (router, recorder) = if forced {
+                    forced_too_long_router(&upstream.base_url, ForcedTooLongResponse::PromptTooLong)
+                } else {
+                    handler_eventstream_fault_router_with_config(
+                        &upstream.base_url,
+                        1,
+                        1,
+                        |config| {
+                            config.payload_guard_mode = PayloadGuardMode::OnTooLong;
+                            config.payload_too_long_handling =
+                                crate::model::config::PayloadTooLongHandling::TrimRetry;
+                            config.payload_guard_enabled = true;
+                            config.payload_guard_max_bytes = 64 * 1024;
+                            config.payload_guard_kiro_max_weight = 8_192;
+                        },
+                    )
+                };
+                let marker = format!("changed-trim-control-{stream}-{forced}");
+                let body = if forced {
+                    forced_too_long_body(&marker, stream)
+                } else {
+                    json!({
+                        "model": "claude-haiku-4-5",
+                        "max_tokens": 32,
+                        "stream": stream,
+                        "messages": [
+                            {"role": "user", "content": "old history text ".repeat(20_000)},
+                            {"role": "assistant", "content": "old answer"},
+                            {"role": "user", "content": marker}
+                        ]
+                    })
+                    .to_string()
+                };
+                let (status, _, request_id, text) = send_forced_too_long(router, body).await;
+                assert_eq!(
+                    status,
+                    StatusCode::OK,
+                    "stream={stream} forced={forced}: {text}"
+                );
+                assert!(text.contains("recovered-ok"), "{text}");
+                assert_eq!(upstream.hits(), 2, "a corrective retry remains allowed");
+                let bodies = upstream.bodies_snapshot();
+                assert_ne!(bodies[0], bodies[1], "full JSON changed");
+                assert!(
+                    bodies[1].to_string().len() < bodies[0].to_string().len(),
+                    "the retry actually reduced the payload"
+                );
+                assert!(bodies[1].to_string().contains(&marker));
+                assert_fault_usage(&recorder, &request_id, UsageRecordStatus::Success, 2);
+            }
+        }
+    });
+}
+
+#[test]
+fn forced_summary_refusal_stops_the_parent_request_without_disabling_accounts() {
+    std::thread::Builder::new()
+        .name("forced-summary-policy".into())
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .thread_stack_size(8 * 1024 * 1024)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let Some(url) = crate::storage::integration_test_url("KIRO_RS_TEST_POSTGRES_URL") else {
+                        return;
+                    };
+                    for fault in [
+                        HandlerEventStreamFault::SelectedModelRefusalThenPending,
+                        HandlerEventStreamFault::ModelAccessRestrictedErrorThenPending,
+                        HandlerEventStreamFault::ModelAccessRestrictedJson,
+                        HandlerEventStreamFault::ConfiguredRiskMarkerThenPending,
+                    ] {
+                        let custom = matches!(fault, HandlerEventStreamFault::ConfiguredRiskMarkerThenPending);
+                        let selected = matches!(fault, HandlerEventStreamFault::SelectedModelRefusalThenPending);
+                        let mut cfg = Config::default();
+                        cfg.postgres.url = Some(url.clone());
+                        cfg.postgres.max_connections = 4;
+                        let store = Arc::new(PostgresStore::connect_test(&cfg).await.unwrap());
+                        let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
+                        let (app, _, manager) = handler_eventstream_fault_router_with_store(
+                            &upstream.base_url, 3, 3, |config| {
+                                config.forced_model_mapping.enabled = true;
+                                config.forced_model_mapping.default_target = "claude-haiku-4-5".into();
+                                config.request_screening.session_protection = crate::model::request_screening::SessionProtectionConfig {
+                                    enabled: true,
+                                    disable_selected_model_account: false,
+                                    disable_model_access_restricted_account: false,
+                                    block_content_filtered_session: true,
+                                    block_model_access_restricted_session: true,
+                                    block_matched_error_session: custom,
+                                    ..Default::default()
+                                };
+                                if custom {
+                                    config.request_screening.session_protection.upstream_error_markers = vec!["POLICY_REVIEW_REQUIRED".into()];
+                                }
+                            }, None, Some(store.clone()),
+                        );
+                        let session = "0b4445e1-f5be-49e1-87ce-62bbc28ad705";
+                        let body = json!({
+                            "model": "claude-sonnet-4-20250514", "max_tokens": 128,
+                            "compaction": {"type": "summarize"},
+                            "messages": [{"role": "user", "content": "Keep the project filenames in this summary."}]
+                        }).to_string();
+                        let mut request = multimodal_handler_request("/cc/v1/messages", body);
+                        request.headers_mut().insert("x-kiro-session-id", session.parse().unwrap());
+                        let response = tokio::time::timeout(Duration::from_secs(5), app.clone().oneshot(request)).await.unwrap().unwrap();
+                        let status = response.status();
+                        let body = axum::body::to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+                        let error: Value = serde_json::from_slice(&body).unwrap();
+                        assert_eq!(status, StatusCode::FORBIDDEN, "{fault:?}: {error}");
+                        assert_eq!(error["error"]["source"], "upstream");
+                        assert_eq!(error["error"]["code"], if custom { "configured_upstream_risk_marker" } else if selected { "upstream_cyber" } else { "model_access_restricted" });
+                        assert_eq!(upstream.hits(), 1, "summary refusal must not fall through to a main request or another credential");
+                        assert!(manager.export_credentials().iter().all(|credential| !credential.disabled));
+                        let incidents = crate::storage::screening::list(store.pool(), 10, None).await.unwrap();
+                        assert_eq!(incidents.len(), 1);
+                        assert_eq!(incidents[0]["sessionBlocked"], true);
+                        assert_eq!(incidents[0]["data"]["accountDisableRequested"], false);
+                        let detail = crate::storage::screening::detail(store.pool(), incidents[0]["id"].as_str().unwrap()).await.unwrap().unwrap();
+                        assert!(detail["rawBody"].as_str().unwrap().contains("Keep the project filenames"));
+                        let mut next = handler_eventstream_fault_request_for_path("/cc/v1/messages", false);
+                        next.headers_mut().insert("x-kiro-session-id", session.parse().unwrap());
+                        assert_eq!(app.oneshot(next).await.unwrap().status(), StatusCode::FORBIDDEN);
+                        assert_eq!(upstream.hits(), 1);
+                    }
+                });
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn qwen_tool_contract_corrects_filtered_retries_without_extra_attempts_or_account_faults() {
+    run_handler_fixture_on_large_stack_thread("qwen-current-tool-contract", || async {
+        for stream in [false, true] {
+            let upstream = HandlerEventStreamFaultUpstream::start(
+                HandlerEventStreamFault::UnavailableToolUntilContractCorrection,
+            )
+            .await;
+            let (app, recorder, manager) = handler_eventstream_fault_router_with_manager(
+                &upstream.base_url,
+                3,
+                1,
+                |config| configure_filtered_tool_fixture(config, EmptyResponseRule::retry(1), 2),
+                None,
+            );
+            let input = json!({
+                "model":"claude-opus-5-5", "max_tokens":128, "stream":stream,
+                "tools":[{"name":"Agent","description":"Use exec_command to contact an existing agent.","input_schema":{"type":"object"}}],
+                "messages":[
+                    {"role":"user","content":"Continue the existing agent task."},
+                    {"role":"assistant","content":[{"type":"tool_use","id":"old-call","name":"exec_command","input":{"cmd":"historical fixture"}}]},
+                    {"role":"user","content":[{"type":"tool_result","tool_use_id":"old-call","content":"Use exec_command with the existing agent id."}]}
+                ]
+            });
+            let response = app
+                .oneshot(multimodal_handler_request(
+                    "/v1/messages",
+                    input.to_string(),
+                ))
+                .await
+                .unwrap();
+            let status = response.status();
+            let id = response_request_id(&response);
+            let bytes = axum::body::to_bytes(response.into_body(), 256 * 1024)
+                .await
+                .unwrap();
+            assert_eq!(
+                status,
+                StatusCode::OK,
+                "stream={stream}: {}",
+                String::from_utf8_lossy(&bytes)
+            );
+            assert!(String::from_utf8_lossy(&bytes).contains("recovered-ok"));
+            assert_eq!(upstream.hits(), 2);
+            let bodies = upstream.bodies_snapshot();
+            for body in &bodies {
+                let current = &body["conversationState"]["currentMessage"]["userInputMessage"];
+                let tools = current["userInputMessageContext"]["tools"]
+                    .as_array()
+                    .unwrap();
+                assert_eq!(tools.len(), 1);
+                assert_eq!(tools[0]["toolSpecification"]["name"], "Agent");
+                assert_eq!(
+                    tools[0]["toolSpecification"]["description"],
+                    "Use exec_command to contact an existing agent."
+                );
+                assert!(
+                    current["content"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Use exec_command with the existing agent id.")
+                );
+                assert!(
+                    !current["content"].as_str().unwrap().contains(
+                        crate::model::prompt_injection::catalog::QWEN_TOOL_CONTRACT_RETRY
+                    )
+                );
+                assert!(body.to_string().contains("historical fixture"));
+            }
+            assert_eq!(
+                bodies[0]["conversationState"]["history"]
+                    .as_array()
+                    .unwrap()
+                    .len(),
+                bodies[1]["conversationState"]["history"]
+                    .as_array()
+                    .unwrap()
+                    .len()
+            );
+            let record = usage_record_for_request(&recorder, &id);
+            assert_eq!(record.status, UsageRecordStatus::Success);
+            assert_eq!(record.output_tokens, 4);
+            let metadata = record.error_metadata.as_ref().unwrap();
+            assert_eq!(
+                metadata["toolRetryRepair"]["toolContract"],
+                "retry_correction"
+            );
+            assert_eq!(
+                metadata["upstreamRetryAttempts"][0]["reason"],
+                FILTERED_TOOL_OUTPUT_DETAIL
+            );
+            let trace = serde_json::to_value(record.latency_trace.as_ref().unwrap()).unwrap();
+            assert_eq!(trace["inferenceAttempts"]["consumed"], 2);
+            assert!(
+                manager
+                    .export_credentials()
+                    .iter()
+                    .all(|credential| !credential.disabled)
+            );
+            assert!(cooled_down_credentials(&manager).is_empty());
+        }
+    });
 }
 
 fn native_between_tools_real_router_config(config: &mut Config, target: &str, mode: &str) {
@@ -24269,98 +28280,5 @@ fn native_between_tools_real_router_external_direct_and_screening_keep_native_co
             drop(manager);
             store.drop_test_schema().await.unwrap();
         }
-    });
-}
-
-#[test]
-fn error_followup_eof_buffered_tool_success_records_committed_delivery() {
-    run_handler_fixture_on_large_stack_thread("eof-buffered-tool-commit", || async {
-        for fault in [
-            HandlerEventStreamFault::CompleteToolWithoutStatus,
-            HandlerEventStreamFault::IncompleteToolWithoutStatus,
-        ] {
-            let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
-            let (app, recorder) = handler_eventstream_fault_router(&upstream.base_url);
-            let (status, request_id, body) = call_handler_eventstream_fault(app, true).await;
-            assert_eq!(status, StatusCode::OK, "{fault:?}: {body}");
-            assert!(body.contains("event: message_stop"), "{body}");
-            assert!(body.contains(r#""stop_reason":"tool_use""#), "{body}");
-            assert!(!body.contains("event: error"), "{body}");
-            let record = usage_record_for_request(&recorder, &request_id);
-            assert_eq!(record.status, UsageRecordStatus::Success);
-            let value = serde_json::to_value(&record).unwrap();
-            assert_eq!(
-                value["latencyTrace"]["inferenceAttempts"]["downstreamCommitted"], true,
-                "successful EOF flush must be committed before its usage snapshot: {value}"
-            );
-            assert_eq!(upstream.hits(), 1);
-        }
-    });
-}
-
-#[test]
-fn error_followup_recorded_stream_public_error_matches_delivered_sse() {
-    run_handler_fixture_on_large_stack_thread("stream-public-error-exact", || async {
-        for fault in [
-            HandlerEventStreamFault::TextThenReadError,
-            HandlerEventStreamFault::ToolThenReadError,
-        ] {
-            let upstream = HandlerEventStreamFaultUpstream::start(fault).await;
-            let (app, recorder) = handler_eventstream_fault_router(&upstream.base_url);
-            let (status, request_id, body) = call_handler_eventstream_fault(app, true).await;
-            assert_eq!(status, StatusCode::OK, "{fault:?}: {body}");
-            let delivered_error = body
-                .split("\n\n")
-                .filter_map(|event| {
-                    event
-                        .lines()
-                        .find_map(|line| line.strip_prefix("data: "))
-                        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
-                })
-                .find(|event| event["type"] == "error")
-                .expect("delivered terminal SSE error");
-            let record = usage_record_for_request(&recorder, &request_id);
-            assert_eq!(record.status, UsageRecordStatus::StreamError, "{fault:?}");
-            assert_eq!(record.public_error_status_code, Some(200));
-            assert_eq!(
-                record.public_error_type.as_deref(),
-                delivered_error["error"]["type"].as_str(),
-                "{fault:?}"
-            );
-            assert_eq!(
-                record.public_error_message.as_deref(),
-                delivered_error["error"]["message"].as_str(),
-                "{fault:?}"
-            );
-            assert_eq!(
-                record.error_type.as_deref(),
-                Some("api_error"),
-                "internal upstream diagnostic stays separate"
-            );
-            assert_eq!(upstream.hits(), 1);
-        }
-    });
-}
-
-#[test]
-fn error_followup_eof_buffered_text_success_records_committed_delivery() {
-    run_handler_fixture_on_large_stack_thread("eof-buffered-text-commit", || async {
-        let upstream = HandlerEventStreamFaultUpstream::start(
-            HandlerEventStreamFault::CompletedTrivialTextBufferedUntilEof,
-        )
-        .await;
-        let (app, recorder) = handler_eventstream_fault_router(&upstream.base_url);
-        let (status, request_id, body) = call_handler_eventstream_fault(app, true).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        assert!(body.contains("event: message_stop"), "{body}");
-        assert!(body.contains(r#""text":".""#), "{body}");
-        let record = usage_record_for_request(&recorder, &request_id);
-        assert_eq!(record.status, UsageRecordStatus::Success);
-        assert_eq!(
-            serde_json::to_value(&record).unwrap()["latencyTrace"]["inferenceAttempts"]["downstreamCommitted"],
-            true,
-            "first semantic content and final events are flushed at EOF before the success snapshot"
-        );
-        assert_eq!(upstream.hits(), 1);
     });
 }

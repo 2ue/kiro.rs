@@ -319,6 +319,7 @@ pub struct CredentialListQuery {
     pub rpm: Option<u32>,
     pub concurrency: Option<u32>,
     pub status: Option<String>,
+    pub disabled_reason: Option<String>,
     pub enabled: Option<bool>,
     pub runtime_status: Option<String>,
     pub auth_method: Option<String>,
@@ -702,6 +703,9 @@ fn request_api_key_items(
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| format!("请求 Key {}", index + 1)),
                 enabled: policy.map(|policy| policy.enabled).unwrap_or(true),
+                trusted_internal_probe: policy
+                    .map(|policy| policy.trusted_internal_probe)
+                    .unwrap_or(false),
                 request_admission: policy.and_then(|policy| policy.request_admission),
                 usage_limits: policy
                     .map(|policy| policy.usage_limits.clone())
@@ -1367,6 +1371,7 @@ impl AdminService {
             enabled: req.enabled.unwrap_or(true),
             request_admission: Some(admission),
             usage_limits,
+            trusted_internal_probe: req.trusted_internal_probe.unwrap_or(false),
         });
         self.persist_request_api_keys(
             keys,
@@ -1445,10 +1450,14 @@ impl AdminService {
             if let Some(usage_limits) = req.usage_limits.clone() {
                 policy.usage_limits = usage_limits;
             }
+            if let Some(trusted_internal_probe) = req.trusted_internal_probe {
+                policy.trusted_internal_probe = trusted_internal_probe;
+            }
         } else if req.name.is_some()
             || req.enabled.is_some()
             || req.request_admission.is_some()
             || req.usage_limits.is_some()
+            || req.trusted_internal_probe.is_some()
         {
             policies.push(RequestApiKeyPolicy {
                 api_key: next_key.clone(),
@@ -1456,6 +1465,7 @@ impl AdminService {
                 enabled: req.enabled.unwrap_or(true),
                 request_admission: req.request_admission,
                 usage_limits: req.usage_limits.clone().unwrap_or_default(),
+                trusted_internal_probe: req.trusted_internal_probe.unwrap_or(false),
             });
         }
         self.persist_request_api_keys(
@@ -10635,6 +10645,16 @@ fn credential_matches_query(
         }
     }
 
+    if query.disabled_reason.as_deref().is_some_and(|expected| {
+        credential
+            .disabled_reason
+            .as_deref()
+            .map(|reason| !reason.eq_ignore_ascii_case(expected.trim()))
+            .unwrap_or(true)
+    }) {
+        return false;
+    }
+
     if let Some(account) = query.account.as_deref() {
         let account = account.trim().to_lowercase();
         if !account.is_empty()
@@ -10815,6 +10835,16 @@ fn credential_base_matches_query(
         if credential.id != credential_id {
             return false;
         }
+    }
+
+    if query.disabled_reason.as_deref().is_some_and(|expected| {
+        credential
+            .disabled_reason
+            .as_deref()
+            .map(|reason| !reason.eq_ignore_ascii_case(expected.trim()))
+            .unwrap_or(true)
+    }) {
+        return false;
     }
 
     if let Some(account) = query.account.as_deref() {
@@ -11031,6 +11061,46 @@ fn subscription_search_terms(title: Option<&str>) -> Vec<String> {
     vec![title.to_string(), key, label.to_string()]
 }
 
+fn disabled_reason_search_label(reason: &str) -> &'static str {
+    match reason {
+        "Manual" => "手动禁用",
+        "TooManyFailures" => "连续失败禁用",
+        "TooManyRefreshFailures" => "刷新失败禁用",
+        "QuotaExceeded" => "额度用尽",
+        "InvalidRefreshToken" => "Token 失效",
+        "InvalidConfig" => "配置无效",
+        "TemporarilySuspended" => "账号暂停",
+        "AccountSuspended" => "账号封禁",
+        "AccountLocked" => "账号锁定",
+        "NoClaudeModels" => "无可用 Claude 模型",
+        "SelectedModelRefusal" => "selected-model 拒答",
+        "ModelAccessRestricted" => "上游模型访问受限",
+        _ => "",
+    }
+}
+
+fn credential_system_tag_search_label(tag: &str) -> &'static str {
+    match tag {
+        "上游模型访问受限" => "模型权限受限",
+        "上游selected-model拒答" => "selected-model 拒答",
+        _ => "",
+    }
+}
+
+fn credential_tag_search_terms(tags: &[String]) -> String {
+    tags.iter()
+        .flat_map(|tag| {
+            let label = credential_system_tag_search_label(tag);
+            if label.is_empty() {
+                vec![tag.as_str()]
+            } else {
+                vec![tag.as_str(), label]
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn credential_search_text(credential: &CredentialStatusItem) -> String {
     [
         Some(credential.id.to_string()),
@@ -11050,6 +11120,15 @@ fn credential_search_text(credential: &CredentialStatusItem) -> String {
         credential.effective_proxy_url.clone(),
         Some(credential.effective_proxy_source.clone()),
         credential.disabled_reason.clone(),
+        credential.disabled_reason.as_deref().map(|reason| {
+            let label = disabled_reason_search_label(reason);
+            if label.is_empty() {
+                reason.to_string()
+            } else {
+                label.to_string()
+            }
+        }),
+        Some(credential_tag_search_terms(&credential.tags)),
         credential.cooldown_reason.clone(),
         credential.last_error_kind.clone(),
         credential.last_error_reason.clone(),
@@ -11098,6 +11177,15 @@ fn credential_base_search_text(credential: &CredentialListItem) -> String {
         credential.effective_proxy_url.clone(),
         Some(credential.effective_proxy_source.clone()),
         credential.disabled_reason.clone(),
+        credential.disabled_reason.as_deref().map(|reason| {
+            let label = disabled_reason_search_label(reason);
+            if label.is_empty() {
+                reason.to_string()
+            } else {
+                label.to_string()
+            }
+        }),
+        Some(credential_tag_search_terms(&credential.tags)),
         Some(credential.endpoint.clone()),
         credential.auth_method.clone(),
         credential.provider.clone(),
@@ -12174,6 +12262,10 @@ fn export_filter_audit_detail(filter: &CredentialListQuery) -> serde_json::Value
     put("rpm", filter.rpm.map(Into::into));
     put("concurrency", filter.concurrency.map(Into::into));
     put("status", filter.status.clone().map(Into::into));
+    put(
+        "disabledReason",
+        filter.disabled_reason.clone().map(Into::into),
+    );
     put("enabled", filter.enabled.map(Into::into));
     put(
         "runtimeStatus",
@@ -12226,6 +12318,7 @@ const ACCOUNT_ERROR_DISABLE_REASONS: &[&str] = &[
     "AccountSuspended",
     "AccountLocked",
     "NoClaudeModels",
+    "ModelAccessRestricted",
 ];
 
 fn route_scenario_disabled_reason_is_unusable(reason: &str) -> bool {
@@ -12384,6 +12477,8 @@ fn credential_filter_facets(
     enable_query.status = None;
     let mut health_query = query.clone();
     health_query.status = None;
+    let mut reason_query = query.clone();
+    reason_query.disabled_reason = None;
     let mut response = super::types::CredentialFacetsResponse::default();
     for credential in credentials {
         if credential_matches_query(credential, &enable_query) {
@@ -12402,6 +12497,17 @@ fn credential_filter_facets(
                 "account_error" => response.account_error += 1,
                 _ => response.unknown += 1,
             }
+        }
+        if credential_matches_query(credential, &reason_query)
+            && let Some(reason) = credential
+                .disabled_reason
+                .as_deref()
+                .filter(|reason| !reason.is_empty())
+        {
+            *response
+                .disabled_reason_counts
+                .entry(reason.to_string())
+                .or_default() += 1;
         }
     }
     response.health_by_id = credentials

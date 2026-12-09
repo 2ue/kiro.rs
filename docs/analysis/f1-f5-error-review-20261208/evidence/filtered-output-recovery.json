@@ -1,0 +1,99 @@
+{
+  "timeBasis": "same frozen one-hour usage window",
+  "selection": "status=success and errorMetadata.upstreamRetryAttempts contains reason=upstream_tool_output_filtered",
+  "countsByServiceAndTotalConsumed": {
+    "forced-1": [
+      {
+        "consumed": 2,
+        "records": 11
+      },
+      {
+        "consumed": 3,
+        "records": 2
+      },
+      {
+        "consumed": 6,
+        "records": 1
+      }
+    ],
+    "forced-2": [
+      {
+        "consumed": 2,
+        "records": 10
+      },
+      {
+        "consumed": 3,
+        "records": 2
+      },
+      {
+        "consumed": 6,
+        "records": 2
+      },
+      {
+        "consumed": 8,
+        "records": 1
+      }
+    ],
+    "forced-3": [
+      {
+        "consumed": 2,
+        "records": 5
+      },
+      {
+        "consumed": 3,
+        "records": 3
+      },
+      {
+        "consumed": 4,
+        "records": 1
+      },
+      {
+        "consumed": 5,
+        "records": 1
+      }
+    ],
+    "forced-4": [
+      {
+        "consumed": 2,
+        "records": 13
+      },
+      {
+        "consumed": 3,
+        "records": 4
+      },
+      {
+        "consumed": 5,
+        "records": 2
+      }
+    ],
+    "forced-5": [
+      {
+        "consumed": 2,
+        "records": 13
+      },
+      {
+        "consumed": 3,
+        "records": 2
+      },
+      {
+        "consumed": 4,
+        "records": 3
+      },
+      {
+        "consumed": 5,
+        "records": 1
+      },
+      {
+        "consumed": 9,
+        "records": 1
+      },
+      {
+        "consumed": 12,
+        "records": 2
+      }
+    ]
+  },
+  "successRecords": 80,
+  "highestConsumed": 12,
+  "caution": "consumed counts all sends in those requests; not an isolated causal estimate of filtered-tool retries"
+}
